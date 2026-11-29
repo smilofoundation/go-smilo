@@ -299,7 +299,12 @@ func runTest(t *testing.T, test *testCase) {
 
 	// check topology
 	if test.topology != nil {
+		// Two nodes which dial each other at once can both lose the connection,
+		// which p2p retries only after 35s.
 		err := test.topology.CheckTopology(nodes)
+		for deadline := time.Now().Add(45 * time.Second); err != nil && time.Now().Before(deadline); err = test.topology.CheckTopology(nodes) {
+			time.Sleep(time.Second)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -453,11 +458,7 @@ func (t *Topology) CheckTopology(nodes map[string]*testNode) error {
 		m := t.transformPeerListToMap(peers, nodes)
 		for j := range v {
 			if _, ok := m[j]; !ok && !isExternalUser(j) {
-				spew.Dump(m)
-				spew.Dump(v)
-				spew.Dump(connections)
-
-				return fmt.Errorf("CheckTopology incorrect topology for block %v for node %v", blockNum, i)
+				return fmt.Errorf("CheckTopology incorrect topology for block %v: node %v is not connected to %v", blockNum, i, j)
 			}
 		}
 

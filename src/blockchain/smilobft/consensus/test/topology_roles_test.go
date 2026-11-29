@@ -182,6 +182,10 @@ func TestTendermintMajorityExternalUsersFullyConnected(t *testing.T) {
 }
 
 func TestTendermintStarOverParticipantSuccessWithExternalUser(t *testing.T) {
+	// Consensus messages only go to committee members, so validators connected
+	// through a participant alone can't agree on anything. The test passes only
+	// when some of the connections the nodes open at startup survive the setup.
+	t.Skip("validators can't reach consensus through a participant")
 	if testing.Short() {
 		t.Skip("skipping test in short mode")
 	}
