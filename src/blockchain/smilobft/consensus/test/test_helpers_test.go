@@ -177,11 +177,13 @@ func makePeer(genesis *core.Genesis, nodekey *ecdsa.PrivateKey, listenAddr strin
 		Version: params.Version,
 		DataDir: datadir,
 		P2P: p2p.Config{
-			ListenAddr:            listenAddr,
-			NoDiscovery:           true,
-			MaxPeers:              25,
-			PrivateKey:            nodekey,
-			//DialHistoryExpiration: time.Millisecond,
+			ListenAddr:  listenAddr,
+			NoDiscovery: true,
+			MaxPeers:    25,
+			PrivateKey:  nodekey,
+			// The topology tests drop and add back connections within seconds,
+			// and two nodes dialing each other at once can lose a connection.
+			DialHistoryExpiration: time.Second,
 		},
 		NoUSB: true,
 	}

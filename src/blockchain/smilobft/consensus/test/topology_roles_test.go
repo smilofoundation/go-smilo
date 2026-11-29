@@ -264,7 +264,6 @@ func TestTendermintChangeTopologyFromBusToStarSuccessWithExternalUser(t *testing
 		t.Skip("skipping test in short mode")
 	}
 
-	// p2p doesn't redial a peer for 35s, so edges can only be added back after that
 	topologyStr := `graph TB
     subgraph b1
 		VA---VB
@@ -273,7 +272,7 @@ func TestTendermintChangeTopologyFromBusToStarSuccessWithExternalUser(t *testing
 		VE---VD
 		VE---EF
     end
-    subgraph b45
+    subgraph b7
 		VA---VB
 		VA---VC
 		VA---VD
@@ -291,7 +290,7 @@ func TestTendermintChangeTopologyFromBusToStarSuccessWithExternalUser(t *testing
 		{
 			name:          "no malicious",
 			numValidators: 5,
-			numBlocks:     60,
+			numBlocks:     20,
 			txPerPeer:     1,
 			topology: &Topology{
 				graph: *topology,
@@ -312,7 +311,6 @@ func TestTendermintChangeTopologyFromStarToBusSuccessWithExternalUser(t *testing
 		t.Skip("skipping test in short mode")
 	}
 
-	// p2p doesn't redial a peer for 35s, so edges can only be added back after that
 	topologyStr := `graph TB
     subgraph b1
 		VA---VB
@@ -321,7 +319,7 @@ func TestTendermintChangeTopologyFromStarToBusSuccessWithExternalUser(t *testing
 		VA-->VE
 		VA---EF
 	end
-    subgraph b45
+    subgraph b7
 		VA---VB
 		VC---VB
 		VD---VC
@@ -340,7 +338,7 @@ func TestTendermintChangeTopologyFromStarToBusSuccessWithExternalUser(t *testing
 		{
 			name:          "no malicious",
 			numValidators: 5,
-			numBlocks:     60,
+			numBlocks:     20,
 			txPerPeer:     1,
 			topology: &Topology{
 				graph: *topology,
@@ -361,7 +359,6 @@ func TestTendermintAddConnectionToTopologySuccessWithExternalUser(t *testing.T) 
 		t.Skip("skipping test in short mode")
 	}
 
-	// p2p doesn't redial a peer for 35s, so edges can only be added back after that
 	topologyStr := `graph TB
     subgraph b7
 		VA---VB
@@ -370,7 +367,7 @@ func TestTendermintAddConnectionToTopologySuccessWithExternalUser(t *testing.T) 
 		VE---VD
 		VE---EF
     end
-    subgraph b45
+    subgraph b20
 		VA---VB
 		VA---VC
 		VC---VB
@@ -389,7 +386,7 @@ func TestTendermintAddConnectionToTopologySuccessWithExternalUser(t *testing.T) 
 		{
 			name:          "no malicious",
 			numValidators: 5,
-			numBlocks:     60,
+			numBlocks:     30,
 			txPerPeer:     1,
 			topology: &Topology{
 				graph: *topology,
@@ -410,7 +407,6 @@ func TestTendermintAddValidatorsToTopologySuccessWithExternalUser(t *testing.T) 
 		t.Skip("skipping test in short mode")
 	}
 
-	// p2p doesn't redial a peer for 35s, so edges can only be added back after that
 	topologyStr := `graph TB
     subgraph b7
 		VA---VB
@@ -420,7 +416,7 @@ func TestTendermintAddValidatorsToTopologySuccessWithExternalUser(t *testing.T) 
 		VF---VG
 		VF---EH
     end
-    subgraph b45
+    subgraph b20
 		VA---VB
 		VA---VF
 		VC---VB
@@ -440,7 +436,7 @@ func TestTendermintAddValidatorsToTopologySuccessWithExternalUser(t *testing.T) 
 		{
 			name:          "no malicious",
 			numValidators: 5,
-			numBlocks:     60,
+			numBlocks:     30,
 			txPerPeer:     1,
 			topology: &Topology{
 				graph: *topology,
@@ -461,7 +457,6 @@ func TestTendermintAddParticipantsToTopologySuccessWithExternalUser(t *testing.T
 		t.Skip("skipping test in short mode")
 	}
 
-	// p2p doesn't redial a peer for 35s, so edges can only be added back after that
 	topologyStr := `graph TB
     subgraph b7
 		VA---VB
@@ -471,7 +466,7 @@ func TestTendermintAddParticipantsToTopologySuccessWithExternalUser(t *testing.T
 		PF---PG
 		PF---EH
     end
-    subgraph b45
+    subgraph b20
 		VA---VB
 		VA---PF
 		VC---VB
@@ -491,7 +486,7 @@ func TestTendermintAddParticipantsToTopologySuccessWithExternalUser(t *testing.T
 		{
 			name:          "no malicious",
 			numValidators: 5,
-			numBlocks:     60,
+			numBlocks:     30,
 			txPerPeer:     1,
 			topology: &Topology{
 				graph: *topology,
@@ -512,7 +507,6 @@ func TestTendermintAddStakeholdersToTopologySuccessWithExternalUser(t *testing.T
 		t.Skip("skipping test in short mode")
 	}
 
-	// p2p doesn't redial a peer for 35s, so edges can only be added back after that
 	topologyStr := `graph TB
     subgraph b7
 		VA---VB
@@ -522,7 +516,7 @@ func TestTendermintAddStakeholdersToTopologySuccessWithExternalUser(t *testing.T
 		SF---SG
 		SF---EH
     end
-    subgraph b45
+    subgraph b20
 		VA---VB
 		VA---SF
 		VC---VB
@@ -542,7 +536,7 @@ func TestTendermintAddStakeholdersToTopologySuccessWithExternalUser(t *testing.T
 		{
 			name:          "no malicious",
 			numValidators: 5,
-			numBlocks:     60,
+			numBlocks:     30,
 			txPerPeer:     1,
 			topology: &Topology{
 				graph: *topology,

@@ -83,6 +83,10 @@ type Config struct {
 	// Zero defaults to preset values.
 	MaxPendingPeers int `toml:",omitempty"`
 
+	// DialHistoryExpiration is the time to wait before dialing the same node again.
+	// Zero means 35 seconds.
+	DialHistoryExpiration time.Duration `toml:",omitempty"`
+
 	// DialRatio controls the ratio of inbound to dialed connections.
 	// Example: a DialRatio of 2 allows 1/2 of connections to be dialed.
 	// Setting DialRatio to zero defaults it to 3.
@@ -548,7 +552,7 @@ func (srv *Server) Start() (err error) {
 		srv.NoDiscovery = true
 		srv.StaticNodes = nil
 		//srv.TrustedNodes = nil //-> breaks TestServerAtCap
-		dialer = newDialState(srv.localnode.ID(), 0, &Config{NetRestrict: srv.Config.NetRestrict})
+		dialer = newDialState(srv.localnode.ID(), 0, &Config{NetRestrict: srv.Config.NetRestrict, DialHistoryExpiration: srv.Config.DialHistoryExpiration})
 	}
 
 	srv.loopWG.Add(1)

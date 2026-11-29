@@ -299,10 +299,9 @@ func runTest(t *testing.T, test *testCase) {
 
 	// check topology
 	if test.topology != nil {
-		// Two nodes which dial each other at once can both lose the connection,
-		// which p2p retries only after 35s.
+		// a lost connection may still be waiting to be redialed
 		err := test.topology.CheckTopology(nodes)
-		for deadline := time.Now().Add(45 * time.Second); err != nil && time.Now().Before(deadline); err = test.topology.CheckTopology(nodes) {
+		for deadline := time.Now().Add(10 * time.Second); err != nil && time.Now().Before(deadline); err = test.topology.CheckTopology(nodes) {
 			time.Sleep(time.Second)
 		}
 		if err != nil {
@@ -563,25 +562,13 @@ func (t *Topology) ConnectNodesForIndex(index string, nodes map[string]*testNode
 			continue
 		}
 		fmt.Println("node", index, "connects to", k)
-		if dialsPeer(index, k) {
-			nodes[index].node.Server().AddPeer(nodes[k].node.Server().Self())
-		}
+		nodes[index].node.Server().AddPeer(nodes[k].node.Server().Self())
 		nodes[index].node.Server().AddTrustedPeer(nodes[k].node.Server().Self())
 	}
 
 	return nil
 }
 
-// dialsPeer decides which end of a new edge dials. Both ends see the same block at
-// about the same time, and two simultaneous dials can drop each other's connection,
-// which p2p only retries 35s later. A validator dials for any other kind of node,
-// as that node may not be following the chain yet.
-func dialsPeer(from, to string) bool {
-	if !strings.HasPrefix(to, ValidatorPrefix) {
-		return true
-	}
-	return strings.HasPrefix(from, ValidatorPrefix) && from < to
-}
 func getNodeNames() []string {
 	return []string{
 		"VA", "VB", "VC", "VD", "VE", "VF", "VG", "VH", "VI", "VJ", "VK",

@@ -80,6 +80,7 @@ type dialstate struct {
 	lookupBuf     []*enode.Node // current discovery lookup results
 	static        map[enode.ID]*dialTask
 	hist          expHeap
+	histExpiry    time.Duration // how long a dialed node stays in hist
 }
 
 type task interface {
@@ -95,6 +96,10 @@ func newDialState(self enode.ID, maxdyn int, cfg *Config) *dialstate {
 		static:      make(map[enode.ID]*dialTask),
 		dialing:     make(map[enode.ID]connFlag),
 		bootnodes:   make([]*enode.Node, len(cfg.BootstrapNodes)),
+		histExpiry:  cfg.DialHistoryExpiration,
+	}
+	if s.histExpiry == 0 {
+		s.histExpiry = dialHistoryExpiration
 	}
 	copy(s.bootnodes, cfg.BootstrapNodes)
 	if s.log == nil {
@@ -226,7 +231,7 @@ func (s *dialstate) checkDial(n *enode.Node, peers map[enode.ID]*Peer) error {
 func (s *dialstate) taskDone(t task, now time.Time) {
 	switch t := t.(type) {
 	case *dialTask:
-		s.hist.add(string(t.dest.ID().Bytes()), now.Add(dialHistoryExpiration))
+		s.hist.add(string(t.dest.ID().Bytes()), now.Add(s.histExpiry))
 		delete(s.dialing, t.dest.ID())
 	case *discoverTask:
 		s.lookupRunning = false
