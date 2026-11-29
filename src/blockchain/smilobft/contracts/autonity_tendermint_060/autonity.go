@@ -244,6 +244,14 @@ func (ac *Contract) performContractUpgrade(statedb *state.StateDB, header *types
 		return err
 	}
 
+	// The constructor of the new contract does not select a committee, which is
+	// needed already to pick the proposer of the next block. A contract unable to
+	// compute one would halt the chain, so the upgrade is rolled back instead.
+	if err := ac.callComputeCommittee(statedb, header, newAbi); err != nil {
+		statedb.RevertToSnapshot(snapshot)
+		return err
+	}
+
 	// save new abi in persistent, once node reset, it load from persistent level db.
 	if err := ac.bc.PutKeyValue([]byte(ABISPEC), []byte(newAbi)); err != nil {
 		statedb.RevertToSnapshot(snapshot)

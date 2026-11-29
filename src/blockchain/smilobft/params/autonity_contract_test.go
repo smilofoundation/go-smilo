@@ -74,7 +74,6 @@ func TestPrepareAutonityContract_ByteCodeMissed_Fail(t *testing.T) {
 }
 
 func TestPrepareAutonityContract_InvalidAddrOrEnode_Fail(t *testing.T) {
-	t.Skip("Do we need it?")
 	address := common.HexToAddress("0x123")
 	contractConfig := AutonityContractGenesis{
 		Bytecode: "some code",

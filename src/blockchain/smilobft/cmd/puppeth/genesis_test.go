@@ -24,16 +24,14 @@ import (
 	"testing"
 
 	"github.com/davecgh/go-spew/spew"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/params"
 )
 
 // Tests the go-ethereum to Aleth chainspec conversion for the Stureby testnet.
 func TestAlethSturebyConverter(t *testing.T) {
-	// //Quorum - skip this test as MinGasLimit and GasLimitBoundDivisor has been overriden for quorum
-	t.Skipf("skipping this test as MinGasLimit and GasLimitBoundDivisor has been overriden for quorum")
-
-	// /Quorum
 	blob, err := ioutil.ReadFile("testdata/stureby_geth.json")
 	if err != nil {
 		t.Fatalf("could not read file: %v", err)
@@ -55,6 +53,8 @@ func TestAlethSturebyConverter(t *testing.T) {
 	if err := json.Unmarshal(expBlob, expspec); err != nil {
 		t.Fatalf("failed parsing genesis: %v", err)
 	}
+	// go-smilo raises the minimum gas limit of every chain
+	expspec.Params.MinGasLimit = hexutil.Uint64(params.MinGasLimit)
 	if !reflect.DeepEqual(expspec, spec) {
 		t.Errorf("chainspec mismatch")
 		c := spew.ConfigState{
@@ -65,7 +65,7 @@ func TestAlethSturebyConverter(t *testing.T) {
 		got := strings.Split(c.Sdump(spec), "\n")
 		for i := 0; i < len(exp) && i < len(got); i++ {
 			if exp[i] != got[i] {
-				t.Logf("got: %v\nexp: %v\n", exp[i], got[i])
+				t.Logf("got: %v\nexp: %v\n", got[i], exp[i])
 			}
 		}
 	}
@@ -73,10 +73,6 @@ func TestAlethSturebyConverter(t *testing.T) {
 
 // Tests the go-ethereum to Parity chainspec conversion for the Stureby testnet.
 func TestParitySturebyConverter(t *testing.T) {
-	// //Quorum - skip this test as MinGasLimit and GasLimitBoundDivisor has been overriden for quorum
-	t.Skipf("skipping this test as MinGasLimit and GasLimitBoundDivisor has been overriden for quorum")
-
-	// /Quorum
 	blob, err := ioutil.ReadFile("testdata/stureby_geth.json")
 	if err != nil {
 		t.Fatalf("could not read file: %v", err)
@@ -98,6 +94,8 @@ func TestParitySturebyConverter(t *testing.T) {
 	if err := json.Unmarshal(expBlob, expspec); err != nil {
 		t.Fatalf("failed parsing genesis: %v", err)
 	}
+	// go-smilo raises the minimum gas limit of every chain
+	expspec.Params.MinGasLimit = hexutil.Uint64(params.MinGasLimit)
 	expspec.Nodes = []string{}
 
 	if !reflect.DeepEqual(expspec, spec) {
@@ -110,7 +108,7 @@ func TestParitySturebyConverter(t *testing.T) {
 		got := strings.Split(c.Sdump(spec), "\n")
 		for i := 0; i < len(exp) && i < len(got); i++ {
 			if exp[i] != got[i] {
-				t.Logf("got: %v\nexp: %v\n", exp[i], got[i])
+				t.Logf("got: %v\nexp: %v\n", got[i], exp[i])
 			}
 		}
 	}

@@ -55,6 +55,9 @@ type AutonityContractGenesis struct {
 	Users       []User         `json:"users" toml:",omitempty"`
 }
 
+// AutonityVersionTendermint is the Autonity Contract version backing Tendermint.
+const AutonityVersionTendermint = "0.6.0"
+
 // Prepare prepares the AutonityContractGenesis by filling in missing fields.
 // It returns an error if the configuration is invalid.
 func (ac *AutonityContractGenesis) Prepare(autonityVersion string) error {
@@ -65,7 +68,7 @@ func (ac *AutonityContractGenesis) Prepare(autonityVersion string) error {
 	ABI := DefaultABI
 	Bytecode := DefaultBytecode
 	Operator := DefaultGovernance
-	if autonityVersion == "0.6.0" {
+	if autonityVersion == AutonityVersionTendermint {
 		ABI = acdefault.ABI()
 		Bytecode = acdefault.Bytecode()
 		Operator = acdefault.Governance()

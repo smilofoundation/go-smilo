@@ -39,9 +39,15 @@ func (c *core) finalizeMessage(msg *message) ([]byte, error) {
 
 	// Add proof of consensus
 	msg.CommittedSeal = []byte{}
-	// Assign the CommittedSeal if it's a COMMIT message and proposal is not nil
-	if msg.Code == msgCommit && c.current.BlockProposal() != nil {
-		seal := PrepareCommittedSeal(c.current.BlockProposal().Hash())
+	// Assign the CommittedSeal if it's a COMMIT message
+	if msg.Code == msgCommit {
+		var subject *sport.Subject
+		if err = msg.Decode(&subject); err != nil {
+			return nil, err
+		}
+		// the seal covers the committed block, which is not the current proposal
+		// when committing again for an old block
+		seal := PrepareCommittedSeal(subject.Digest)
 		msg.CommittedSeal, err = c.backend.Sign(seal)
 		if err != nil {
 			return nil, err
@@ -73,6 +79,11 @@ func (c *core) broadcast(msg *message) {
 	payload, err := c.finalizeMessage(msg)
 	if err != nil {
 		logger.Error("Failed to finalize message", "msg", msg, "err", err)
+		return
+	}
+
+	payload, send := c.injectFault(msg, payload)
+	if !send {
 		return
 	}
 

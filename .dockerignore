@@ -7,3 +7,6 @@
 build/_workspace
 build/_bin
 tests/testdata
+
+# The regression suite has its own repository and dependencies
+src/blockchain/regression

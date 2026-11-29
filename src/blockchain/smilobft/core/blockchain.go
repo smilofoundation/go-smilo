@@ -20,7 +20,6 @@ package core
 import (
 	"errors"
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_060"
 	"io"
 	"math/big"
@@ -201,10 +200,9 @@ type BlockChain struct {
 	shouldPreserve  func(*types.Block) bool        // Function used to determine whether should preserve the given block.
 	terminateInsert func(common.Hash, uint64) bool // Testing hook used to terminate ancient receipt chain insertion.
 
-	privateStateCache             state.Database // Private state database to reuse between imports (contains state cache)
-	autonityContract              *autonity.Contract
-	autonityContractTendermint    *autonity_tendermint.Contract
-	autonityContractTendermint060 *autonity_tendermint_060.Contract
+	privateStateCache          state.Database // Private state database to reuse between imports (contains state cache)
+	autonityContract           *autonity.Contract
+	autonityContractTendermint *autonity_tendermint_060.Contract
 }
 
 // NewBlockChain returns a fully initialised block chain using information
@@ -304,7 +302,8 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 			return nil, err
 		}
 
-		bc.autonityContractTendermint060 = contract
+		bc.autonityContractTendermint = contract
+		bc.processor.SetAutonityContractTendermint(bc.autonityContractTendermint)
 	} else {
 		logmsg := "Wont set Istanbul Tendermint SportDAO autonityContract, is this correct ? "
 		log.Warn(logmsg, "chainConfig", chainConfig)
@@ -964,6 +963,10 @@ func (bc *BlockChain) Stop() {
 	bc.scope.Close()
 	close(bc.quit)
 	bc.StopInsert()
+	// Let the insertion in progress finish. Later ones see the interrupt flag under
+	// chainmu and don't register themselves, so wg.Wait cannot race with wg.Add.
+	bc.chainmu.Lock()
+	bc.chainmu.Unlock() //nolint:staticcheck
 	bc.wg.Wait()
 
 	// Ensure the state of a recent block is also stored to disk before exiting.
@@ -999,6 +1002,17 @@ func (bc *BlockChain) Stop() {
 // calling this method.
 func (bc *BlockChain) StopInsert() {
 	atomic.StoreInt32(&bc.procInterrupt, 1)
+}
+
+// beginInsert registers an insertion with the shutdown wait group, unless the chain
+// is stopping. It has to be called with chainmu held, and a true result has to be
+// paired with bc.wg.Done.
+func (bc *BlockChain) beginInsert() bool {
+	if bc.insertStopped() {
+		return false
+	}
+	bc.wg.Add(1)
+	return true
 }
 
 // insertStopped returns true after StopInsert has been called.
@@ -1120,9 +1134,14 @@ type numberHash struct {
 // InsertReceiptChain attempts to complete an already existing header chain with
 // transaction and receipt data.
 func (bc *BlockChain) InsertReceiptChain(blockChain types.Blocks, receiptChain []types.Receipts, ancientLimit uint64) (int, error) {
-	// We don't require the chainMu here since we want to maximize the
+	// We don't hold the chainMu here since we want to maximize the
 	// concurrency of header insertion and receipt insertion.
-	bc.wg.Add(1)
+	bc.chainmu.Lock()
+	registered := bc.beginInsert()
+	bc.chainmu.Unlock()
+	if !registered {
+		return 0, nil
+	}
 	defer bc.wg.Done()
 
 	var (
@@ -1447,6 +1466,11 @@ func (bc *BlockChain) WriteBlockWithState(block *types.Block, receipts []*types.
 	bc.chainmu.Lock()
 	defer bc.chainmu.Unlock()
 
+	if !bc.beginInsert() {
+		return NonStatTy, errInsertionInterrupted
+	}
+	defer bc.wg.Done()
+
 	return bc.writeBlockWithState(block, receipts, logs, state, privateState, emitHeadEvent)
 }
 
@@ -1466,28 +1490,27 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 	localTd := bc.GetTd(currentBlock.Hash(), currentBlock.NumberU64())
 	externTd := new(big.Int).Add(block.Difficulty(), ptd)
 
-	// Irrelevant of the canonical status, write the block itself to the database
+	// Irrelevant of the canonical status, write the block itself to the database.
+	// Going through the header chain also keeps the TD of the new block cached.
 	if err := bc.hc.WriteTd(block.Hash(), block.NumberU64(), externTd); err != nil {
 		return NonStatTy, err
 	}
 
-	log.Warn("Call network permissioning logic before committing the state, UpdateEnodesWhitelist")
+	log.Debug("Call network permissioning logic before committing the state, UpdateEnodesWhitelist")
 	if bc.chainConfig.Istanbul != nil || bc.chainConfig.SportDAO != nil {
 		err = bc.GetAutonityContract().UpdateEnodesWhitelist(state, block)
 		if err != nil && err != autonity.ErrAutonityContract {
 			log.Error("Could not UpdateEnodesWhitelist with SmartContract, ", "err", err)
 			return NonStatTy, err
 		}
-	} else if bc.chainConfig.Tendermint != nil {
+	} else if bc.chainConfig.Tendermint != nil && bc.GetAutonityContractTendermint() != nil {
 		err = bc.GetAutonityContractTendermint().UpdateEnodesWhitelist(state, block)
-		if err != nil && err != autonity.ErrAutonityContract {
+		if err != nil && err != autonity_tendermint_060.ErrAutonityContract {
 			log.Error("Could not UpdateEnodesWhitelist with SmartContract, ", "err", err)
 			return NonStatTy, err
 		}
 		// Measure network economic metrics.
-		if bc.chainConfig.Tendermint != nil {
-			bc.GetAutonityContractTendermint().MeasureMetricsOfNetworkEconomic(block.Header(), state)
-		}
+		bc.GetAutonityContractTendermint().MeasureMetricsOfNetworkEconomic(block.Header(), state)
 	} else {
 		msg := "Wont set Istanbul Tendermint SportDAO UpdateEnodesWhitelist, is this correct ? "
 		log.Warn(msg)
@@ -1678,13 +1701,15 @@ func (bc *BlockChain) InsertChain(chain types.Blocks) (int, error) {
 		}
 	}
 	// Pre-checks passed, start the full block imports
-	bc.wg.Add(1)
 	bc.chainmu.Lock()
-	n, err := bc.insertChain(chain, true)
-	bc.chainmu.Unlock()
-	bc.wg.Done()
+	defer bc.chainmu.Unlock()
 
-	return n, err
+	if !bc.beginInsert() {
+		return 0, nil
+	}
+	defer bc.wg.Done()
+
+	return bc.insertChain(chain, true)
 }
 
 // Given a slice of public receipts and an overlapping (smaller) slice of
@@ -1726,7 +1751,6 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals bool) (int, er
 
 	var (
 		stats     = insertStats{startTime: mclock.Now()}
-		events    = make([]interface{}, 0, len(chain))
 		lastCanon *types.Block
 	)
 	// Fire a single chain head event if we've progressed the chain
@@ -1965,7 +1989,8 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals bool) (int, er
 
 		// Write the block to the chain and get the status.
 
-		status, err := bc.WriteBlockWithState(block, allReceipts, logs, thisstate, privateState, false)
+		// chainmu is already held here, so the unlocked variant must be used.
+		status, err := bc.writeBlockWithState(block, allReceipts, logs, thisstate, privateState, false)
 		if err != nil {
 			atomic.StoreUint32(&followupInterrupt, 1)
 			return it.index, err
@@ -1989,8 +2014,6 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals bool) (int, er
 				"elapsed", common.PrettyDuration(time.Since(start)),
 				"root", block.Root())
 
-			//coalescedLogs = append(coalescedLogs, logs...)
-			events = append(events, ChainEvent{block, block.Hash(), logs})
 			lastCanon = block
 
 			// Only count canonical blocks for GC processing time
@@ -2001,7 +2024,6 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals bool) (int, er
 				"diff", block.Difficulty(), "elapsed", common.PrettyDuration(time.Since(start)),
 				"txs", len(block.Transactions()), "gas", block.GasUsed(), "uncles", len(block.Uncles()),
 				"root", block.Root())
-			events = append(events, ChainSideEvent{block})
 
 		default:
 			// This in theory is impossible, but lets be nice to our future selves and leave
@@ -2042,10 +2064,6 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals bool) (int, er
 	}
 	stats.ignored += it.remaining()
 
-	// Append a single chain head event if we've progressed the chain
-	if lastCanon != nil && bc.CurrentBlock().Hash() == lastCanon.Hash() {
-		events = append(events, ChainHeadEvent{lastCanon})
-	}
 	return it.index, err
 }
 
@@ -2420,7 +2438,9 @@ func (bc *BlockChain) InsertHeaderChain(chain []*types.Header, checkFreq int) (i
 	bc.chainmu.Lock()
 	defer bc.chainmu.Unlock()
 
-	bc.wg.Add(1)
+	if !bc.beginInsert() {
+		return 0, nil
+	}
 	defer bc.wg.Done()
 
 	whFunc := func(header *types.Header) error {
@@ -2537,11 +2557,8 @@ func (bc *BlockChain) GetTransactionLookup(hash common.Hash) *rawdb.LegacyTxLook
 // Config retrieves the chain's fork configuration.
 func (bc *BlockChain) Config() *params.ChainConfig             { return bc.chainConfig }
 func (bc *BlockChain) GetAutonityContract() *autonity.Contract { return bc.autonityContract }
-func (bc *BlockChain) GetAutonityContractTendermint() *autonity_tendermint.Contract {
+func (bc *BlockChain) GetAutonityContractTendermint() *autonity_tendermint_060.Contract {
 	return bc.autonityContractTendermint
-}
-func (bc *BlockChain) GetAutonityContractTendermint060() *autonity_tendermint_060.Contract {
-	return bc.autonityContractTendermint060
 }
 
 // Engine retrieves the blockchain's consensus engine.

@@ -19,7 +19,7 @@ package eth
 import (
 	"context"
 	"errors"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_060"
 	"math/big"
 
 	"go-smilo/src/blockchain/smilobft/cmn"
@@ -326,7 +326,7 @@ func (b *EthAPIBackend) AutonityContract() *autonity.Contract {
 	return b.eth.blockchain.GetAutonityContract()
 }
 
-func (b *EthAPIBackend) AutonityContractTendermint() *autonity_tendermint.Contract {
+func (b *EthAPIBackend) AutonityContractTendermint() *autonity_tendermint_060.Contract {
 	return b.eth.blockchain.GetAutonityContractTendermint()
 }
 

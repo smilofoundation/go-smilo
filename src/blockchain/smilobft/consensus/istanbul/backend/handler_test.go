@@ -81,7 +81,6 @@ func makeMsg(msgcode uint64, data interface{}) p2p.Msg {
 }
 
 func TestHandleNewBlockMessage_whenTypical(t *testing.T) {
-	t.Skip("Implementation of this test was removed")
 	_, backend, _ := newBlockChain(1)
 	arbitraryAddress := cmn.StringToAddress("arbitrary")
 	arbitraryBlock, arbitraryP2PMessage := buildArbitraryP2PNewBlockMessage(t, false)
@@ -170,7 +169,7 @@ func buildArbitraryP2PNewBlockMessage(t *testing.T, invalidMsg bool) (*types.Blo
 	arbitraryBlock := types.NewBlock(&types.Header{
 		Number:    big.NewInt(1),
 		GasLimit:  0,
-		MixDigest: types.SportDigest,
+		MixDigest: types.BFTDigest,
 	}, nil, nil, nil)
 	request := []interface{}{&arbitraryBlock, big.NewInt(1)}
 	if invalidMsg {

@@ -113,9 +113,13 @@ const (
 	CreateBySelfdestructGas uint64 = 25000
 
 	MaxCodeSize = 24576 // Maximum bytecode to permit for a contract
+	// MaxAutonityCodeSize applies to the Autonity Contract of Tendermint chains,
+	// which doesn't fit in MaxCodeSize. Same value as upstream Autonity.
+	MaxAutonityCodeSize = 2457600
 
 	// Precompiled contract gas prices
 
+	EnodeCheckGas       uint64 = 1    // Gas needed to validate an enode URL
 	EcrecoverGas        uint64 = 3000 // Elliptic curve sender recovery gas price
 	Sha256BaseGas       uint64 = 60   // Base price for a SHA256 operation
 	Sha256PerWordGas    uint64 = 12   // Per-word price for a SHA256 operation

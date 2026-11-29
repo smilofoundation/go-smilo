@@ -21,7 +21,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
 	"math/big"
 	"time"
@@ -342,30 +341,15 @@ func (sb *Backend) Finalize(chain consensus.ChainReader, header *types.Header, s
 	return types.NewBlock(header, txs, nil, receipts), nil
 }
 
-// AutonityContractFinalize is called to deploy the Autonity Contract at block #1. it returns as well the
-// committee field containaining the list of committee members allowed to participate in consensus for the next block.
+// AutonityContractFinalize runs the Autonity Contract finalize function, which was deployed
+// in the genesis block. It returns the committee field containing the list of committee
+// members allowed to participate in consensus for the next block.
 func (sb *Backend) AutonityContractFinalize(header *types.Header, chain consensus.ChainReader, state *state.StateDB,
 	txs []*types.Transaction, receipts []*types.Receipt) (types.Committee, *types.Receipt, error) {
 	sb.contractsMu.Lock()
 	defer sb.contractsMu.Unlock()
 
-	if header.Number.Int64() == 1 {
-		log.Info("Autonity Contract Deployer", "Address", chain.Config().AutonityContractConfig.Deployer)
-
-		contractAddress, err := sb.blockchain.GetAutonityContractTendermint().DeployAutonityContract(chain, header, state)
-		if err != nil {
-			sb.logger.Error("Deploy autonity contract error", "error", err)
-			return nil, nil, err
-		}
-		sb.autonityContractAddress = contractAddress
-	}
-
-	if sb.autonityContractAddress == (common.Address{}) {
-		sb.autonityContractAddress = crypto.CreateAddress(sb.blockchain.Config().AutonityContractConfig.Deployer, 0)
-	}
-
 	committeeSet, receipt, err := sb.blockchain.GetAutonityContractTendermint().FinalizeAndGetCommittee(txs, receipts, header, state)
-
 	if err != nil {
 		sb.logger.Error("Autonity Contract finalize returns err", "err", err)
 		return nil, nil, err
@@ -408,7 +392,7 @@ func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 	select {
 	case <-time.After(delay):
 	case <-stop:
-		log.Error("Seal, Bail out <-stop")
+		log.Debug("Seal, Bail out <-stop")
 		return nil, nil
 	}
 
@@ -437,7 +421,11 @@ func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 
 	for {
 		select {
-		case result := <-sb.commitCh:
+		case result, ok := <-sb.commitCh:
+			if !ok {
+				// the engine was restarted
+				return nil, nil
+			}
 			sb.logger.Debug("Seal, got back the committed block from commitChBlock")
 			// if the block hash and the hash from channel are the same,
 			// return the result. Otherwise, keep waiting the next hash.
@@ -545,7 +533,6 @@ func (sb *Backend) Start(_ context.Context, chain consensus.ChainReader, current
 	sb.currentBlock = currentBlock
 	sb.hasBadBlock = hasBadBlock
 
-	//TODO: is this required or not ?
 	if err := sb.core.Start(context.Background(), chain, currentBlock, hasBadBlock); err != nil {
 		return err
 	}
@@ -559,20 +546,18 @@ func (sb *Backend) Start(_ context.Context, chain consensus.ChainReader, current
 func (sb *Backend) Stop() error {
 	// the mutex along with coreStarted should prevent double stop
 	sb.coreMu.Lock()
-	defer sb.coreMu.Unlock()
-
 	if !sb.coreStarted {
+		sb.coreMu.Unlock()
 		return ErrStoppedEngine
 	}
-
-	// Stop Tendermint
-	sb.core.Stop()
-
 	sb.coreStarted = false
-
+	// unblocks a commit waiting to be picked up by Seal
 	close(sb.stopped)
+	sb.coreMu.Unlock()
 
-	return nil
+	// Stop Tendermint. Not under coreMu: this waits for the core goroutines, which
+	// may be calling back into the backend.
+	return sb.core.Stop()
 }
 
 func (sb *Backend) SealHash(header *types.Header) common.Hash {

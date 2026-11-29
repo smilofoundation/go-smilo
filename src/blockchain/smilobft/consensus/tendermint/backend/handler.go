@@ -128,7 +128,7 @@ func (sb *Backend) HandleMsg(addr common.Address, msg p2p.Msg) (bool, error) {
 			if err != nil {
 				log.Error("Could not send sb.eventMux.Post, tendermintMsg", "err", err, "msg", msg.String())
 			} else {
-				log.Error("Sent sb.eventMux.Post, tendermintMsg", "msg", msg.String())
+				log.Debug("Sent sb.eventMux.Post, tendermintMsg", "msg", msg.String())
 			}
 		}()
 		return true, nil
@@ -144,7 +144,7 @@ func (sb *Backend) HandleMsg(addr common.Address, msg p2p.Msg) (bool, error) {
 			if err != nil {
 				log.Error("Could not send sb.eventMux.Post, tendermintSyncMsg", "err", err, "msg", msg.String())
 			} else {
-				log.Error("Sent sb.eventMux.Post, tendermintSyncMsg", "msg", msg.String())
+				log.Debug("Sent sb.eventMux.Post, tendermintSyncMsg", "msg", msg.String())
 			}
 		}()
 

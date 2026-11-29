@@ -70,6 +70,13 @@ func (c *core) handleCommit(msg *message, src sport.Fullnode) error {
 		return err
 	}
 
+	// The committed seals end up in the block: a bad one, as a byzantine fullnode
+	// can send, makes the block invalid for every other node and stops the chain.
+	if err := c.backend.CheckSignature(PrepareCommittedSeal(commit.Digest), msg.Address, msg.CommittedSeal); err != nil {
+		c.logger.Warn("Invalid committed seal", "from", src, "err", err)
+		return errInvalidCommittedSeal
+	}
+
 	err = c.acceptCommit(msg, src)
 	if err != nil {
 		log.Error("handleCommit, could not process acceptCommit, ", "error", err)

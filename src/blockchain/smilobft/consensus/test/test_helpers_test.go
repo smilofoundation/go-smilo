@@ -161,7 +161,7 @@ func makeGenesis(nodes map[string]*testNode, stakeholderName string) *core.Genes
 	return genesis
 }
 
-func makePeer(genesis *core.Genesis, nodekey *ecdsa.PrivateKey, listenAddr string, rpcPort int, inRate, outRate int64, cons func(basic consensus.Engine) consensus.Engine) (*node.Node, error) { //здесь эта переменная-функция называется cons
+func makePeer(genesis *core.Genesis, nodekey *ecdsa.PrivateKey, listenAddr string, rpcPort int, inRate, outRate int64, permissioned bool, cons func(basic consensus.Engine) consensus.Engine) (*node.Node, error) { //здесь эта переменная-функция называется cons
 	// Define the basic configurations for the Ethereum node
 	datadir, err := ioutil.TempDir("", "")
 	if err != nil {
@@ -208,6 +208,8 @@ func makePeer(genesis *core.Genesis, nodekey *ecdsa.PrivateKey, listenAddr strin
 			DatabaseHandles: 256,
 			TxPool:          core.DefaultTxPoolConfig,
 			Tendermint:      *config.DefaultConfig(),
+			// reject peers which are not on the autonity whitelist (--permissioned)
+			EnableNodePermissionFlag: permissioned,
 		}, cons)
 	}); err != nil {
 		return nil, err
@@ -323,8 +325,13 @@ func runHook(validatorHook hook, test *testCase, block *types.Block, validator *
 
 	err := validatorHook(block, validator, test, time.Now())
 	if err != nil {
-		return fmt.Errorf("error while executing before hook for validator index %s and block %v, err %v",
-			index, block.NumberU64(), err)
+		// there is no block when the hook runs for a stopped node
+		var number interface{} = "none"
+		if block != nil {
+			number = block.NumberU64()
+		}
+		return fmt.Errorf("error while executing hook for validator index %s and block %v, err %v",
+			index, number, err)
 	}
 
 	return nil

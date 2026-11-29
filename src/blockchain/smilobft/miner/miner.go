@@ -143,6 +143,12 @@ func (self *Miner) Stop() {
 	atomic.StoreInt32(&self.shouldStart, 0)
 }
 
+// Close stops mining for good and ends the miner's background loop.
+func (self *Miner) Close() {
+	self.Stop()
+	self.worker.close()
+}
+
 func (self *Miner) Register(agent Agent) {
 	if self.Mining() {
 		agent.Start()

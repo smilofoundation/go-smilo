@@ -131,13 +131,13 @@ type Backend struct {
 	recentMessages *lru.ARCCache // the cache of peer's messages
 	knownMessages  *lru.ARCCache // the cache of self messages
 
-	autonityContractAddress common.Address // Ethereum address of the white list contract
-	contractsMu             sync.RWMutex
-	vmConfig                *vm.Config
+	contractsMu sync.RWMutex
+	vmConfig    *vm.Config
 }
 
+// GetCurrentHeightMessages returns the consensus messages of the current height.
 func (sb *Backend) GetCurrentHeightMessages() []*tendermintCore.Message {
-	panic("implement me")
+	return sb.core.GetCurrentHeightMessages()
 }
 
 func (sb *Backend) BlockChain() *core.BlockChain {
@@ -271,7 +271,10 @@ func (sb *Backend) Commit(proposal *types.Block, round int64, seals [][]byte) er
 	if sb.proposedBlockHash == updatedBlock.Hash() && sb.commitCh != nil {
 		// feed block hash to Seal() and wait the Seal() result
 		sb.logger.Debug("SUCCESS to compare proposedBlockHash with actual sealed updatedBlock hash", "proposedBlockHash", sb.proposedBlockHash, "updatedBlock.Hash", updatedBlock.Hash())
-		sb.commitCh <- updatedBlock
+		select {
+		case sb.commitCh <- updatedBlock:
+		case <-sb.stopped:
+		}
 		return nil
 	}
 
@@ -373,8 +376,10 @@ func (sb *Backend) VerifyProposal(proposal types.Block) (time.Duration, error) {
 			sb.logger.Error("Error when Finalize ", "err", err)
 			return 0, err
 		}
-		committeeSet := header.Committee
-		//receipts = append(receipts, receipt)
+		// Finalize writes the committee computed by the contract into the header of the
+		// assembled block, while the proposal still carries what the proposer claims.
+		committeeSet := block.Header().Committee
+		proposed := proposal.Header().Committee
 		//Validate the state of the proposal
 		if err = sb.blockchain.Validator().ValidateState(block, parent, state, receipts, *usedGas); err != nil {
 			sb.logger.Error("Error when ValidateState ", "err", err)
@@ -382,27 +387,27 @@ func (sb *Backend) VerifyProposal(proposal types.Block) (time.Duration, error) {
 		}
 
 		//Perform the actual comparison
-		if len(header.Committee) != len(committeeSet) {
+		if len(proposed) != len(committeeSet) {
 			sb.logger.Error("wrong committee set",
 				"proposalNumber", proposalNumber,
-				"extraLen", len(header.Committee),
+				"extraLen", len(proposed),
 				"currentLen", len(committeeSet),
-				"committee", header.Committee,
+				"committee", proposed,
 				"current", committeeSet,
 			)
 			return 0, consensus.ErrInconsistentCommitteeSet
 		}
 
 		for i := range committeeSet {
-			if header.Committee[i].Address != committeeSet[i].Address ||
-				header.Committee[i].VotingPower.Cmp(committeeSet[i].VotingPower) != 0 {
+			if proposed[i].Address != committeeSet[i].Address ||
+				proposed[i].VotingPower.Cmp(committeeSet[i].VotingPower) != 0 {
 				sb.logger.Error("wrong committee member in the set",
 					"index", i,
 					"currentVerifier", sb.address.String(),
 					"proposalNumber", proposalNumber,
-					"headerCommittee", header.Committee[i],
+					"headerCommittee", proposed[i],
 					"computedCommittee", committeeSet[i],
-					"fullHeader", header.Committee,
+					"fullHeader", proposed,
 					"fullComputed", committeeSet,
 				)
 				return 0, consensus.ErrInconsistentCommitteeSet
@@ -525,15 +530,10 @@ func (sb *Backend) RemoveMessageFromLocalCache(payload []byte) {
 }
 
 
+// Close implements consensus.Engine.Close. It stops the engine if it is running.
 func (sb *Backend) Close() error {
-	sb.coreMu.Lock()
-	defer sb.coreMu.Unlock()
-	if !sb.coreStarted {
-		return ErrStoppedEngine
+	if err := sb.Stop(); err != nil && err != ErrStoppedEngine {
+		return err
 	}
-	sb.coreStarted = false
-
-	close(sb.stopped)
-
 	return nil
 }

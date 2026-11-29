@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
@@ -105,6 +106,24 @@ func (ac *Contract) updateAutonityContract(header *types.Header, statedb *state.
 	_, _, _, vmerr := evm.CreateWithAddress(vm.AccountRef(Deployer), data, gas, value, ContractAddress, false)
 	if vmerr != nil {
 		log.Error("updateAutonityContract evm.Create", "err", vmerr)
+		return vmerr
+	}
+	return nil
+}
+
+// callComputeCommittee makes the contract, described by contractABI, select its committee.
+func (ac *Contract) callComputeCommittee(statedb *state.StateDB, header *types.Header, contractABI string) error {
+	newABI, err := abi.JSON(strings.NewReader(contractABI))
+	if err != nil {
+		return err
+	}
+	input, err := newABI.Pack("computeCommittee")
+	if err != nil {
+		return err
+	}
+	evm := ac.evmProvider.EVM(header, Deployer, statedb)
+	if _, _, vmerr := evm.Call(vm.AccountRef(Deployer), ContractAddress, input, uint64(math.MaxUint64), new(big.Int), false); vmerr != nil {
+		log.Error("Error Autonity Contract", "function", "computeCommittee", "err", vmerr)
 		return vmerr
 	}
 	return nil

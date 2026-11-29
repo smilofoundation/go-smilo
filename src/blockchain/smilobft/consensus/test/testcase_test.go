@@ -170,6 +170,10 @@ func runTest(t *testing.T, test *testCase) {
 		nodeNames = append(nodeNames, externalNames...)
 	}
 
+	// External users must not get any block, which is only guaranteed by nodes
+	// running in permissioned mode.
+	permissioned := len(getNodeNamesByPrefix(nodeNames, ExternalPrefix)) > 0
+
 	nodesNum := len(nodeNames)
 	// Generate a batch of accounts to seal and fund with
 	nodes := make(map[string]*testNode, nodesNum)
@@ -205,7 +209,7 @@ func runTest(t *testing.T, test *testCase) {
 		peer.listener[1].Close()
 
 		rates := test.networkRates[i]
-		peer.node, err = makePeer(genesis, peer.privateKey, fmt.Sprintf("127.0.0.1:%d", peer.port), peer.rpcPort, rates.in, rates.out, engineConstructor)
+		peer.node, err = makePeer(genesis, peer.privateKey, fmt.Sprintf("127.0.0.1:%d", peer.port), peer.rpcPort, rates.in, rates.out, permissioned, engineConstructor)
 		if err != nil {
 			t.Fatal("cant make a node", i, err)
 		}
@@ -307,14 +311,10 @@ func runTest(t *testing.T, test *testCase) {
 }
 
 func TestResolve(t *testing.T) {
-	//customResolve := func(host string) (ips []net.IP, e error) {
-	//	return []net.IP{
-	//		net.ParseIP("127.0.0.1"),
-	//	}, nil
-	//}
-	//
-	//// Set the resolver function for the enode package
-	//enode.V4ResolveFunc = customResolve
+	// don't depend on the DNS of the machine running the test
+	enode.SetResolveFunc(func(host string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("127.0.0.1")}, nil
+	})
 
 	en := "enode://57fa76dc95ef02461ce1a38d70181c27384f628a23a98fa801933ac2a45709b847d4ab42ed0fe0ebd03df5d464c064585a85a154e4443fb9143bfb6c369d5544@VD:45736"
 	_, err := enode.ParseV4WithResolve(en)
@@ -446,10 +446,13 @@ func (t *Topology) CheckTopology(nodes map[string]*testNode) error {
 	connections := t.getPeerConnections(edges)
 
 	for i, v := range connections {
+		if isExternalUser(i) {
+			continue
+		}
 		peers := nodes[i].node.Server().Peers()
 		m := t.transformPeerListToMap(peers, nodes)
 		for j := range v {
-			if _, ok := v[j]; !ok {
+			if _, ok := m[j]; !ok && !isExternalUser(j) {
 				spew.Dump(m)
 				spew.Dump(v)
 				spew.Dump(connections)
@@ -513,7 +516,8 @@ func (t *Topology) CheckTopologyForIndex(index string, nodes map[string]*testNod
 	peers := node.node.Server().Peers()
 	m := t.transformPeerListToMap(peers, nodes)
 	for i := range indexConnections {
-		if _, ok := m[i]; !ok {
+		// the whitelist never lets a node keep a connection to an external user
+		if _, ok := m[i]; !ok && !isExternalUser(i) {
 			fmt.Println("current", dumpConnections(index, m))
 			fmt.Println()
 			fmt.Println("must", dumpConnections(index, indexConnections))
@@ -558,11 +562,24 @@ func (t *Topology) ConnectNodesForIndex(index string, nodes map[string]*testNode
 			continue
 		}
 		fmt.Println("node", index, "connects to", k)
-		nodes[index].node.Server().AddPeer(nodes[k].node.Server().Self())
+		if dialsPeer(index, k) {
+			nodes[index].node.Server().AddPeer(nodes[k].node.Server().Self())
+		}
 		nodes[index].node.Server().AddTrustedPeer(nodes[k].node.Server().Self())
 	}
 
 	return nil
+}
+
+// dialsPeer decides which end of a new edge dials. Both ends see the same block at
+// about the same time, and two simultaneous dials can drop each other's connection,
+// which p2p only retries 35s later. A validator dials for any other kind of node,
+// as that node may not be following the chain yet.
+func dialsPeer(from, to string) bool {
+	if !strings.HasPrefix(to, ValidatorPrefix) {
+		return true
+	}
+	return strings.HasPrefix(from, ValidatorPrefix) && from < to
 }
 func getNodeNames() []string {
 	return []string{

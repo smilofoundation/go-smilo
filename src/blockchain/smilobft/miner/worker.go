@@ -122,6 +122,9 @@ type worker struct {
 	agents map[Agent]struct{}
 	recv   chan *Result
 
+	exitCh    chan struct{} // closed to end the result loop
+	closeOnce sync.Once
+
 	resubmitIntervalCh chan time.Duration
 
 	eth     Backend
@@ -163,6 +166,7 @@ func newWorker(config *Config, chainConfig *params.ChainConfig, engine consensus
 		chainSideCh:          make(chan core.ChainSideEvent, chainSideChanSize),
 		chainDb:              eth.ChainDb(),
 		recv:                 make(chan *Result, resultQueueSize),
+		exitCh:               make(chan struct{}),
 		chain:                eth.BlockChain(),
 		proc:                 eth.BlockChain().Validator(),
 		possibleUncles:       make(map[common.Hash]*types.Block),
@@ -360,10 +364,17 @@ func (self *worker) update() {
 	}
 }
 
+// close ends the result loop, the worker can't be used afterwards.
+func (self *worker) close() {
+	self.closeOnce.Do(func() { close(self.exitCh) })
+}
+
 func (self *worker) wait() {
 	for {
-		for result := range self.recv {
-
+		select {
+		case <-self.exitCh:
+			return
+		case result := <-self.recv:
 			atomic.AddInt32(&self.atWork, -1)
 
 			if result == nil {
@@ -372,10 +383,7 @@ func (self *worker) wait() {
 			block := result.Block
 			work := result.Work
 
-			var (
-				events []interface{}
-				logs   = append(work.state.Logs(), work.privateState.Logs()...)
-			)
+			var logs []*types.Log
 
 			// Update the block hash in all logs since it is now available and not when the
 			// receipt/log of individual transactions were created.
@@ -394,19 +402,15 @@ func (self *worker) wait() {
 			core.WritePrivateStateRoot(self.chainDb, block.Root(), privateStateRoot)
 			allReceipts := mergeReceipts(work.receipts, work.vaultReceipts)
 
-			stat, err := self.chain.WriteBlockWithState(block, allReceipts, logs, work.state, nil, true)
+			// The private state has to be passed through so that its trie is flushed to disk.
+			// WriteBlockWithState also emits the chain, head, side and log events.
+			_, err := self.chain.WriteBlockWithState(block, allReceipts, logs, work.state, work.privateState, true)
 			if err != nil {
 				log.Error("Failed writWriteBlockAndStating block to chain", "err", err)
 				continue
 			}
 			// Broadcast the block and announce chain insertion event
 			self.mux.Post(core.NewMinedBlockEvent{Block: block})
-
-			events = append(events, core.ChainEvent{Block: block, Hash: block.Hash(), Logs: logs})
-			if stat == core.CanonStatTy {
-				events = append(events, core.ChainHeadEvent{Block: block})
-			}
-			self.chain.PostChainEvents(events, logs)
 
 			// Insert the block into the set of pending ones to wait for confirmations
 			self.unconfirmed.Insert(block.NumberU64(), block.Hash())

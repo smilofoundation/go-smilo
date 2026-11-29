@@ -22,6 +22,26 @@ import (
 const minSize, maxSize = 4, 100
 const timeoutDuration, sleepDuration = 1 * time.Microsecond, 1 * time.Millisecond
 
+// waitPosted waits for a timeout to post its event: the timer goroutine can be
+// scheduled much later than the timer duration on a loaded machine.
+func waitPosted(t *testing.T, posted <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-posted:
+	case <-time.After(5 * time.Second):
+		t.Error("timeout event was not posted")
+	}
+}
+
+// stopTimeouts stops the pending timers of c, so that they cannot fire and post
+// to the mock backend after the test which owns them is over.
+func stopTimeouts(c *core) {
+	_ = c.proposeTimeout.stopTimer()
+	_ = c.prevoteTimeout.stopTimer()
+	_ = c.precommitTimeout.stopTimer()
+	c.stopFutureProposalTimer()
+}
+
 func setCommitteeAndSealOnBlock(t *testing.T, b *types.Block, c committee, keys map[common.Address]*ecdsa.PrivateKey, signerIndex int) {
 	h := b.Header()
 	h.Committee = c.Committee()
@@ -46,7 +66,7 @@ func TestStartRoundVariables(t *testing.T) {
 	committeeSet, keys := prepareCommittee(t, committeeSizeAndMaxRound)
 
 	// This header now needs to be signed  and have a committee to be able to construct a round robin committeeSet.
-	setCommitteeAndSealOnBlock(t, prevBlock, committeeSet, keys, 0)
+	setCommitteeAndSealOnBlock(t, prevBlock, committeeSet, keys, committeeSizeAndMaxRound-1)
 	members := committeeSet.Committee()
 	clientAddress := members[len(members)-1].Address
 
@@ -263,15 +283,17 @@ func TestStartRound(t *testing.T) {
 		backendMock := NewMockBackend(ctrl)
 		backendMock.EXPECT().Address().Return(clientAddr)
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setCommitteeSet(committeeSet)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 
 		assert.False(t, c.proposeTimeout.timerStarted())
-		backendMock.EXPECT().Post(TimeoutEvent{currentRound, currentHeight, msgProposal})
+		posted := make(chan struct{})
+		backendMock.EXPECT().Post(TimeoutEvent{currentRound, currentHeight, msgProposal}).Do(func(interface{}) { close(posted) })
 		c.prevoteTimeout.scheduleTimeout(timeoutDuration, c.Round(), c.Height(), c.onTimeoutPropose)
 		assert.True(t, c.prevoteTimeout.timerStarted())
-		time.Sleep(sleepDuration)
+		waitPosted(t, posted)
 	})
 	t.Run("at reception of proposal timeout event prevote nil is sent", func(t *testing.T) {
 		currentHeight := big.NewInt(int64(rand.Intn(maxSize) + 1))
@@ -285,6 +307,7 @@ func TestStartRound(t *testing.T) {
 		backendMock := NewMockBackend(ctrl)
 		backendMock.EXPECT().Address().Return(clientAddr)
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setCommitteeSet(committeeSet)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
@@ -316,6 +339,7 @@ func TestNewProposal(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		c.setStep(propose)
@@ -353,6 +377,7 @@ func TestNewProposal(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		// if lockedRround = - 1 then lockedValue = nil
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
@@ -387,6 +412,7 @@ func TestNewProposal(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		c.setStep(propose)
@@ -425,6 +451,7 @@ func TestNewProposal(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		c.setStep(propose)
@@ -460,7 +487,7 @@ func TestOldProposal(t *testing.T) {
 
 	t.Run("receive proposal with vr >= 0 and client's lockedRound <= vr", func(t *testing.T) {
 		currentHeight := big.NewInt(int64(rand.Intn(maxSize) + 1))
-		currentRound := int64(rand.Intn(committeeSizeAndMaxRound))
+		currentRound := int64(rand.Intn(committeeSizeAndMaxRound-1) + 1) // >= 1, so that vr can be < round
 		// vr >= 0 && vr < round_p
 		proposalValidRound := int64(rand.Intn(int(currentRound)))
 		// -1 <= c.lockedRound <= vr
@@ -475,6 +502,7 @@ func TestOldProposal(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		c.setStep(propose)
@@ -503,7 +531,7 @@ func TestOldProposal(t *testing.T) {
 	})
 	t.Run("receive proposal with vr >= 0 and client's lockedValue is same as proposal block", func(t *testing.T) {
 		currentHeight := big.NewInt(int64(rand.Intn(maxSize) + 1))
-		currentRound := int64(rand.Intn(committeeSizeAndMaxRound))
+		currentRound := int64(rand.Intn(committeeSizeAndMaxRound-1) + 1) // >= 1, so that vr can be < round
 		// vr >= 0 && vr < round_p
 		proposalValidRound := int64(rand.Intn(int(currentRound)))
 		proposalMsg, proposal := generateBlockProposal(t, currentRound, currentHeight, proposalValidRound, members[currentRound].Address, false)
@@ -516,6 +544,7 @@ func TestOldProposal(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		c.setStep(propose)
@@ -544,7 +573,7 @@ func TestOldProposal(t *testing.T) {
 	})
 	t.Run("receive proposal with vr >= 0 and clients is lockedRound > vr with a different value", func(t *testing.T) {
 		currentHeight := big.NewInt(int64(rand.Intn(maxSize) + 1))
-		currentRound := int64(rand.Intn(committeeSizeAndMaxRound))
+		currentRound := int64(rand.Intn(committeeSizeAndMaxRound-1) + 1) // >= 1, so that vr can be < round
 		clientLockedValue := generateBlock(currentHeight)
 		// vr >= 0 && vr < round_p
 		proposalValidRound := int64(rand.Intn(int(currentRound)))
@@ -558,6 +587,7 @@ func TestOldProposal(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		c.setStep(propose)
@@ -638,9 +668,9 @@ func TestOldProposal(t *testing.T) {
 		currentHeight := big.NewInt(int64(rand.Intn(maxSize) + 1))
 
 		// ensure the client is not the proposer for current round
-		currentRound := int64(rand.Intn(committeeSizeAndMaxRound))
+		currentRound := int64(rand.Intn(committeeSizeAndMaxRound-1) + 1)
 		for currentRound%int64(clientIndex) == 0 {
-			currentRound = int64(rand.Intn(committeeSizeAndMaxRound))
+			currentRound = int64(rand.Intn(committeeSizeAndMaxRound-1) + 1)
 		}
 
 		// vr >= 0 && vr < round_p
@@ -648,7 +678,7 @@ func TestOldProposal(t *testing.T) {
 
 		// -1 <= c.lockedRound < vr, if the client lockedValue = vr then the client had received the prevotes in a
 		// timely manner thus there are no old prevote yet to arrive
-		clientLockedRound := int64(rand.Intn(int(proposalValidRound)) - 1)
+		clientLockedRound := int64(rand.Intn(int(proposalValidRound)+1) - 1)
 
 		// the new round proposal
 		proposalMsg, proposal := generateBlockProposal(t, currentRound, currentHeight, proposalValidRound, members[currentRound].Address, false)
@@ -669,6 +699,7 @@ func TestOldProposal(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setCommitteeSet(committeeSet)
 		// construct round state with: old round's quorum-1 prevote for v on valid round.
 		c.messages.getOrCreate(proposalValidRound).AddPrevote(proposal.ProposalBlock.Hash(), Message{Code: msgPrevote, power: c.committeeSet().Quorum() - 1})
@@ -733,6 +764,7 @@ func TestPrevoteTimeout(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		c.setStep(prevote)
@@ -769,6 +801,7 @@ func TestPrevoteTimeout(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		c.setStep(prevote)
@@ -809,19 +842,21 @@ func TestPrevoteTimeout(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		c.setStep(prevote)
 		c.setCommitteeSet(committeeSet)
 
 		assert.False(t, c.prevoteTimeout.timerStarted())
-		backendMock.EXPECT().Post(TimeoutEvent{currentRound, currentHeight, msgPrevote})
+		posted := make(chan struct{})
+		backendMock.EXPECT().Post(TimeoutEvent{currentRound, currentHeight, msgPrevote}).Do(func(interface{}) { close(posted) })
 		c.prevoteTimeout.scheduleTimeout(timeoutDuration, c.Round(), c.Height(), c.onTimeoutPrevote)
 		assert.True(t, c.prevoteTimeout.timerStarted())
 		assert.Equal(t, currentHeight, c.Height())
 		assert.Equal(t, currentRound, c.Round())
 		assert.Equal(t, prevote, c.step)
-		time.Sleep(sleepDuration)
+		waitPosted(t, posted)
 	})
 	t.Run("at reception of prevote timeout event precommit nil is sent", func(t *testing.T) {
 		currentHeight := big.NewInt(int64(rand.Intn(maxSize) + 1))
@@ -837,6 +872,7 @@ func TestPrevoteTimeout(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		c.setStep(prevote)
@@ -866,7 +902,7 @@ func TestQuorumPrevote(t *testing.T) {
 		currentRound := int64(rand.Intn(committeeSizeAndMaxRound))
 		//randomly choose prevote or precommit step
 		currentStep := Step(rand.Intn(2) + 1)
-		proposalMsg, proposal := generateBlockProposal(t, currentRound, currentHeight, int64(rand.Intn(int(currentRound+1)-1)), members[currentRound].Address, false)
+		proposalMsg, proposal := generateBlockProposal(t, currentRound, currentHeight, int64(rand.Intn(int(currentRound+1))-1), members[currentRound].Address, false)
 		sender := 1
 		prevoteMsg, _, _ := prepareVote(t, msgPrevote, currentRound, currentHeight, proposal.ProposalBlock.Hash(), members[sender].Address, privateKeys[members[sender].Address])
 		precommitMsg, precommitMsgRLPNoSig, precommitMsgRLPWithSig := prepareVote(t, msgPrecommit, currentRound, currentHeight, proposal.ProposalBlock.Hash(), clientAddr, privateKeys[clientAddr])
@@ -878,6 +914,7 @@ func TestQuorumPrevote(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		c.setStep(currentStep)
@@ -915,7 +952,7 @@ func TestQuorumPrevote(t *testing.T) {
 		currentRound := int64(rand.Intn(committeeSizeAndMaxRound))
 		//randomly choose prevote or precommit step
 		currentStep := Step(rand.Intn(2) + 1)
-		proposalMsg, proposal := generateBlockProposal(t, currentRound, currentHeight, int64(rand.Intn(int(currentRound+1)-1)), members[currentRound].Address, false)
+		proposalMsg, proposal := generateBlockProposal(t, currentRound, currentHeight, int64(rand.Intn(int(currentRound+1))-1), members[currentRound].Address, false)
 		sender1 := 1
 		prevoteMsg1, _, _ := prepareVote(t, msgPrevote, currentRound, currentHeight, proposal.ProposalBlock.Hash(), members[sender1].Address, privateKeys[members[sender1].Address])
 		sender2 := 2
@@ -929,6 +966,7 @@ func TestQuorumPrevote(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		c.setStep(currentStep)
@@ -999,6 +1037,7 @@ func TestQuorumPrevoteNil(t *testing.T) {
 	backendMock.EXPECT().Address().Return(clientAddr)
 
 	c := New(backendMock, config.DefaultConfig())
+	defer stopTimeouts(c)
 	c.setHeight(currentHeight)
 	c.setRound(currentRound)
 	c.setStep(prevote)
@@ -1038,6 +1077,7 @@ func TestPrecommitTimeout(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		//TODO: this should be changed to Step(rand.Intn(3)) to make sure precommit timeout can be started from any step
@@ -1075,6 +1115,7 @@ func TestPrecommitTimeout(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		//TODO: this should be changed to Step(rand.Intn(3)) to make sure precommit timeout can be started from any step
@@ -1116,6 +1157,7 @@ func TestPrecommitTimeout(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		//TODO: this should be changed to Step(rand.Intn(3)) to make sure precommit timeout can be started from any step
@@ -1147,6 +1189,7 @@ func TestPrecommitTimeout(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		//TODO: this should be changed to Step(rand.Intn(3)) to make sure precommit timeout can be started from any step
@@ -1177,10 +1220,11 @@ func TestQuorumPrecommit(t *testing.T) {
 	nextProposal := generateBlock(big.NewInt(int64(nextHeight)))
 	nextProposalMsg, nextProposalMsgRLPNoSig, nextProposalMsgRLPWithSig := prepareProposal(t, 0, big.NewInt(int64(nextHeight)), int64(-1), nextProposal, clientAddr, privateKeys[clientAddr])
 	currentRound := int64(rand.Intn(committeeSizeAndMaxRound))
-	proposalMsg, proposal := generateBlockProposal(t, currentRound, currentHeight, int64(rand.Intn(int(currentRound+1)-1)), members[currentRound].Address, false)
+	proposalMsg, proposal := generateBlockProposal(t, currentRound, currentHeight, int64(rand.Intn(int(currentRound+1))-1), members[currentRound].Address, false)
 	sender := 1
+	// The committee and seal are part of the block hash, so set them before voting on it.
+	setCommitteeAndSealOnBlock(t, proposal.ProposalBlock, committeeSet, privateKeys, int(currentRound))
 	precommitMsg, _, _ := prepareVote(t, msgPrecommit, currentRound, currentHeight, proposal.ProposalBlock.Hash(), members[sender].Address, privateKeys[members[sender].Address])
-	setCommitteeAndSealOnBlock(t, proposal.ProposalBlock, committeeSet, privateKeys, 1)
 
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
@@ -1189,6 +1233,8 @@ func TestQuorumPrecommit(t *testing.T) {
 	backendMock.EXPECT().Address().Return(clientAddr)
 
 	c := New(backendMock, config.RoundRobinConfig())
+	defer stopTimeouts(c)
+	defer stopTimeouts(c)
 	c.setHeight(currentHeight)
 	c.setRound(currentRound)
 	c.setStep(precommit)
@@ -1200,8 +1246,7 @@ func TestQuorumPrecommit(t *testing.T) {
 	// The committed seal order is unpredictable, therefore, using gomock.Any()
 	// TODO: investigate what order should be on committed seals
 
-	//TODO: FIXME why is this failing ??
-	//backendMock.EXPECT().Commit(proposal.ProposalBlock, currentRound, gomock.Any())
+	backendMock.EXPECT().Commit(proposal.ProposalBlock, currentRound, gomock.Any())
 
 	err := c.handleCheckedMsg(context.Background(), precommitMsg)
 	assert.NoError(t, err)
@@ -1215,7 +1260,7 @@ func TestQuorumPrecommit(t *testing.T) {
 		c.pendingUnminedBlocks[nextHeight] = nextProposal
 		backendMock.EXPECT().SetProposedBlockHash(nextProposal.Hash())
 		backendMock.EXPECT().Sign(nextProposalMsgRLPNoSig).Return(nextProposalMsg.Signature, nil)
-		backendMock.EXPECT().Broadcast(context.Background(), committeeSet, nextProposalMsgRLPWithSig).Return(nil)
+		backendMock.EXPECT().Broadcast(context.Background(), committeeSet.Committee(), nextProposalMsgRLPWithSig).Return(nil)
 	}
 
 	// It is hard to control tendermint's state machine if we construct the full backend since it overwrites the
@@ -1232,7 +1277,9 @@ func TestQuorumPrecommit(t *testing.T) {
 // https://arxiv.org/pdf/1807.04938.pdf.
 func TestFutureRoundChange(t *testing.T) {
 	// In the following tests we are assuming that no committee member has voting power more than or equal to F()
-	committeeSizeAndMaxRound := rand.Intn(maxSize-minSize) + minSize
+	// Two senders of power F-1 can only exceed F when F > 2, which needs at least 10 members.
+	const minRoundChangeSize = 10
+	committeeSizeAndMaxRound := rand.Intn(maxSize-minRoundChangeSize) + minRoundChangeSize
 	committeeSet, privateKeys := prepareCommittee(t, committeeSizeAndMaxRound)
 	members := committeeSet.Committee()
 	clientAddr := members[0].Address
@@ -1262,6 +1309,7 @@ func TestFutureRoundChange(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		c.setStep(currentStep)
@@ -1296,6 +1344,7 @@ func TestFutureRoundChange(t *testing.T) {
 		backendMock.EXPECT().Address().Return(clientAddr)
 
 		c := New(backendMock, config.DefaultConfig())
+		defer stopTimeouts(c)
 		c.setHeight(currentHeight)
 		c.setRound(currentRound)
 		c.setStep(currentStep)
@@ -1482,7 +1531,7 @@ func generateBlock(height *big.Int) *types.Block {
 	// use random nonce to create different blocks
 	var nonce types.BlockNonce
 	for i := 0; i < len(nonce); i++ {
-		nonce[0] = byte(rand.Intn(256))
+		nonce[i] = byte(rand.Intn(256))
 	}
 	header := &types.Header{
 		Number: height,

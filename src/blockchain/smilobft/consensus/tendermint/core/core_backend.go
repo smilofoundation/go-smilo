@@ -2,98 +2,15 @@ package core
 
 import (
 	"context"
-	"go-smilo/src/blockchain/smilobft/cmn"
-	"go-smilo/src/blockchain/smilobft/consensus"
-	"go-smilo/src/blockchain/smilobft/core/state"
-	"go-smilo/src/blockchain/smilobft/p2p"
-	"go-smilo/src/blockchain/smilobft/rpc"
-	"math/big"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+
+	"go-smilo/src/blockchain/smilobft/cmn"
+	"go-smilo/src/blockchain/smilobft/consensus"
 	ethcore "go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
-
-func (c *core) Author(header *types.Header) (common.Address, error) {
-	return c.backend.Author(header)
-}
-
-func (c *core) VerifyHeader(chain consensus.ChainReader, header *types.Header, seal bool) error {
-	return c.backend.VerifyHeader(chain, header, seal)
-}
-
-func (c *core) VerifyHeaders(chain consensus.ChainReader, headers []*types.Header, seals []bool) (chan<- struct{}, <-chan error) {
-	return c.backend.VerifyHeaders(chain, headers, seals)
-}
-
-func (c *core) VerifyUncles(chain consensus.ChainReader, block *types.Block) error {
-	return c.backend.VerifyUncles(chain, block)
-}
-
-func (c *core) VerifySeal(chain consensus.ChainReader, header *types.Header) error {
-	return c.backend.VerifySeal(chain, header)
-}
-
-func (c *core) Prepare(chain consensus.ChainReader, header *types.Header) error {
-	return c.backend.Prepare(chain, header)
-}
-
-func (c *core) Finalize(chain consensus.ChainReader, header *types.Header, state *state.StateDB, txs []*types.Transaction,
-	uncles []*types.Header, receipts []*types.Receipt) (*types.Block, error) {
-	return c.backend.Finalize(chain, header, state, txs, uncles, receipts)
-}
-
-func (c *core) Seal(chain consensus.ChainReader, block *types.Block, stop <-chan struct{}) (*types.Block, error) {
-	return c.backend.Seal(chain, block, stop)
-}
-
-func (c *core) SealHash(header *types.Header) common.Hash {
-	return c.backend.SealHash(header)
-}
-
-func (c *core) CalcDifficulty(chain consensus.ChainReader, time uint64, parent *types.Header) *big.Int {
-	return c.backend.CalcDifficulty(chain, time, parent)
-}
-
-func (c *core) APIs(chain consensus.ChainReader) []rpc.API {
-	return c.backend.APIs(chain)
-}
-
-func (c *core) Close() error {
-	return c.backend.Close()
-}
-
-func (c *core) NewChainHead() error {
-	return c.backend.NewChainHead()
-}
-
-func (c *core) HandleMsg(address common.Address, data p2p.Msg) (bool, error) {
-	return c.backend.HandleMsg(address, data)
-}
-
-func (c *core) SetBroadcaster(b consensus.Broadcaster) {
-	c.backend.SetBroadcaster(b)
-}
-
-func (c *core) ProtocolOld() consensus.Protocol {
-	return c.backend.ProtocolOld()
-}
-
-func (c *core) Protocol() (protocolName string, extraMsgCodes uint64) {
-	return c.backend.Protocol()
-}
-
-// Synchronize new connected peer with current height state
-func (c *core) SyncPeer(address common.Address) {
-	if c.IsMember(address) {
-		c.backend.SyncPeer(address)
-	}
-}
-
-//func (c *core) ResetPeerCache(address common.Address) {
-//	c.backend.ResetPeerCache(address)
-//}
 
 // Backend provides application specific functions for Istanbul core
 type Backend interface {
@@ -135,6 +52,9 @@ type Backend interface {
 	Subscribe(types ...interface{}) *cmn.TypeMuxSubscription
 
 	SyncPeer(address common.Address)
+
+	// ResetPeerCache forgets which messages were sent to the peer.
+	ResetPeerCache(address common.Address)
 
 	// VerifyProposal verifies the proposal. If a consensus.ErrFutureBlock error is returned,
 	// the time difference of the proposal and current time is also returned.

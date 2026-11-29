@@ -583,7 +583,7 @@ func newBlockChain(n int) (*core.BlockChain, *Backend) {
 	}
 	b.SetBlockchain(blockchain)
 
-	err = b.core.Start(context.Background(), blockchain, blockchain.CurrentBlock, blockchain.HasBadBlock)
+	err = b.Start(context.Background(), blockchain, blockchain.CurrentBlock, blockchain.HasBadBlock)
 	if err != nil {
 		panic(err)
 	}

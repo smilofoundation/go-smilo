@@ -57,10 +57,11 @@ var (
 		Lengths:  map[uint]uint64{eth64: 18, eth63: 18},
 	}
 
+	// Tendermint adds two message codes to eth: consensus (0x11) and sync request (0x12).
 	TendermintProtocol = Protocol{
 		Name:     "tendermint",
 		Versions: []uint{eth64, eth63},
-		Lengths:  map[uint]uint64{eth64: 18, eth63: 18},
+		Lengths:  map[uint]uint64{eth64: 19, eth63: 19},
 	}
 
 	SportProtocol = Protocol{

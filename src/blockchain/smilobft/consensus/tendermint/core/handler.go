@@ -29,16 +29,12 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
-// Start implements core.Tendermint.Start
+// Start implements core.Tendermint.Start. It is called by the backend, once the
+// blockchain has been bound to it.
 func (c *core) Start(ctx context.Context, chain consensus.ChainReader, currentBlock func() *types.Block, hasBadBlock func(hash common.Hash) bool) error {
 	// Set the autonity contract
-	c.autonityContract = c.backend.BlockChain().GetAutonityContractTendermint060()
+	c.autonityContract = c.backend.BlockChain().GetAutonityContractTendermint()
 	ctx, c.cancel = context.WithCancel(ctx)
-
-	err := c.backend.Start(ctx, chain, currentBlock, hasBadBlock)
-	if err != nil {
-		return err
-	}
 
 	c.subscribeEvents()
 
@@ -58,15 +54,17 @@ func (c *core) Start(ctx context.Context, chain consensus.ChainReader, currentBl
 
 // Stop implements core.Engine.Stop
 func (c *core) Stop() error {
+	// Nothing is running, waiting on c.stopped below would block forever.
+	if c.cancel == nil {
+		return nil
+	}
 	c.logger.Info("stopping tendermint.core", "addr", c.address.String())
 
 	_ = c.proposeTimeout.stopTimer()
 	_ = c.prevoteTimeout.stopTimer()
 	_ = c.precommitTimeout.stopTimer()
 
-	if c.cancel != nil {
-		c.cancel()
-	}
+	c.cancel()
 
 	c.stopFutureProposalTimer()
 	c.unsubscribeEvents()
@@ -75,6 +73,7 @@ func (c *core) Stop() error {
 	<-c.stopped
 	<-c.stopped
 	<-c.stopped
+	c.cancel = nil
 
 	return nil
 }

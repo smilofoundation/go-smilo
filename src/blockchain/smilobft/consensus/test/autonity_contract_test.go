@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"fmt"
-	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/log"
 	"go-smilo/src/blockchain/smilobft/cmn/acdefault"
 	"go-smilo/src/blockchain/smilobft/cmn/graph"
@@ -36,6 +35,13 @@ var (
 )
 
 
+// operatorBalance funds the contract operator like the validators. go-smilo limits
+// the gas an account can use per block through SmiloPay, which grows with the square
+// root of its balance: a small balance could never afford the contract calls.
+func operatorBalance() *big.Int {
+	return new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil)
+}
+
 func TestCheckFeeRedirectionAndRedistribution(t *testing.T) {
 	//if testing.Short() || CONSENSUS_TEST_MODE != "tendermint" {
 	//	t.Skip("skipping test in short mode")
@@ -46,27 +52,19 @@ func TestCheckFeeRedirectionAndRedistribution(t *testing.T) {
 		prevSTBalance := new(big.Int)
 
 		fBefore := func(block *types.Block, validator *testNode, tCase *testCase, currentTime time.Time) error {
-			addr, err := validator.service.BlockChain().Config().AutonityContractConfig.GetContractAddress()
-			if err != nil {
-				return err
-			}
-			st,_, _ := validator.service.BlockChain().State()
-			if block.NumberU64() == 1 && st.GetBalance(addr).Uint64() != 0 {
+			st, _, _ := validator.service.BlockChain().State()
+			if block.NumberU64() == 1 && st.GetBalance(autonity_tendermint_060.ContractAddress).Uint64() != 0 {
 				return fmt.Errorf("incorrect balance on the first block")
 			}
 			return nil
 		}
 		fAfter := func(block *types.Block, validator *testNode, tCase *testCase, currentTime time.Time) error {
-			autonityContractAddress, err := validator.service.BlockChain().Config().AutonityContractConfig.GetContractAddress()
-			if err != nil {
-				return err
-			}
-			st, _,_ := validator.service.BlockChain().State()
+			st, _, _ := validator.service.BlockChain().State()
 
 			if block.NumberU64() == 1 && prevBlockBalance != 0 {
 				return fmt.Errorf("incorrect balance on the first block")
 			}
-			contractBalance := st.GetBalance(autonityContractAddress)
+			contractBalance := st.GetBalance(autonity_tendermint_060.ContractAddress)
 			if block.NumberU64() > 1 && len(block.Transactions()) > 0 && block.NumberU64() <= uint64(tCase.numBlocks) {
 				if contractBalance.Uint64() < prevBlockBalance {
 					return fmt.Errorf("balance must be increased")
@@ -261,7 +259,7 @@ func TestRemoveFromValidatorsList(t *testing.T) {
 		genesisHook: func(g *core.Genesis) *core.Genesis {
 			g.Config.AutonityContractConfig.Operator = operatorAddress
 			g.Alloc[operatorAddress] = core.GenesisAccount{
-				Balance: big.NewInt(100000000000000000),
+				Balance: operatorBalance(),
 			}
 			return g
 		},
@@ -276,7 +274,7 @@ func TestRemoveFromValidatorsList(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			validatorList, err := validators["VE"].service.BlockChain().GetAutonityContractTendermint060().GetCommittee(
+			validatorList, err := validators["VE"].service.BlockChain().GetAutonityContractTendermint().GetCommittee(
 				validators["VE"].service.BlockChain().CurrentHeader(),
 				stateDB,
 			)
@@ -365,7 +363,7 @@ func TestAddIncorrectStakeholdersToList(t *testing.T) {
 		genesisHook: func(g *core.Genesis) *core.Genesis {
 			g.Config.AutonityContractConfig.Operator = operatorAddress
 			g.Alloc[operatorAddress] = core.GenesisAccount{
-				Balance: big.NewInt(100000000000000000),
+				Balance: operatorBalance(),
 			}
 			return g
 		},
@@ -441,7 +439,7 @@ func TestAddStakeholderWithCorruptedEnodeToList(t *testing.T) {
 		genesisHook: func(g *core.Genesis) *core.Genesis {
 			g.Config.AutonityContractConfig.Operator = operatorAddress
 			g.Alloc[operatorAddress] = core.GenesisAccount{
-				Balance: big.NewInt(100000000000000000),
+				Balance: operatorBalance(),
 			}
 			return g
 		},
@@ -511,12 +509,13 @@ func TestContractUpgrade_Success(t *testing.T) {
 		genesisHook: func(g *core.Genesis) *core.Genesis {
 			g.Config.AutonityContractConfig.Operator = operatorAddress
 			g.Alloc[operatorAddress] = core.GenesisAccount{
-				Balance: big.NewInt(math.MaxInt64),
+				Balance: operatorBalance(),
 			}
-			// XXX: size limit increased in order to enable autonity contract upgrade is mandatory
-			g.Config.CustomTransactionSizeLimit = 64
+			// XXX: size limit increased in order to enable autonity contract upgrade is mandatory.
+			g.Config.CustomTransactionSizeLimit = 128 // the 0.6.0 contract upgrade needs about 96KB
 			return g
 		},
+		finalAssert: assertContractUpgraded,
 		afterHooks: map[string]hook{
 			"VD": upgradeHook(t, map[uint64]struct{}{
 				5: {},
@@ -549,12 +548,13 @@ func TestContractUpgradeSeveralUpgrades(t *testing.T) {
 		genesisHook: func(g *core.Genesis) *core.Genesis {
 			g.Config.AutonityContractConfig.Operator = operatorAddress
 			g.Alloc[operatorAddress] = core.GenesisAccount{
-				Balance: big.NewInt(math.MaxInt64),
+				Balance: operatorBalance(),
 			}
-			// XXX: size limit increased in order to enable autonity contract upgrade is mandatory
-			g.Config.CustomTransactionSizeLimit = 64
+			// XXX: size limit increased in order to enable autonity contract upgrade is mandatory.
+			g.Config.CustomTransactionSizeLimit = 128 // the 0.6.0 contract upgrade needs about 96KB
 			return g
 		},
+		finalAssert: assertContractUpgraded,
 		afterHooks: map[string]hook{
 			"VD": upgradeHook(t, map[uint64]struct{}{
 				5:  {},
@@ -601,12 +601,13 @@ func TestContractUpgradeSeveralUpgradesOnBusTopology(t *testing.T) {
 		genesisHook: func(g *core.Genesis) *core.Genesis {
 			g.Config.AutonityContractConfig.Operator = operatorAddress
 			g.Alloc[operatorAddress] = core.GenesisAccount{
-				Balance: big.NewInt(math.MaxInt64),
+				Balance: operatorBalance(),
 			}
-			// XXX: size limit increased in order to enable autonity contract upgrade is mandatory
-			g.Config.CustomTransactionSizeLimit = 64
+			// XXX: size limit increased in order to enable autonity contract upgrade is mandatory.
+			g.Config.CustomTransactionSizeLimit = 128 // the 0.6.0 contract upgrade needs about 96KB
 			return g
 		},
+		finalAssert: assertContractUpgraded,
 		afterHooks: map[string]hook{
 			"VD": upgradeHook(t, map[uint64]struct{}{
 				5:  {},
@@ -633,12 +634,16 @@ func TestContractUpgradeSeveralUpgradesOnStarTopology(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The center of the star has to be a validator: consensus messages are only
+	// gossiped to, and relayed by, committee members. With a non validator center the
+	// test depended on the validators keeping direct connections which the topology
+	// removes (https://github.com/clearmatics/autonity/issues/496).
 	topologyStr := `graph TB
-    SF---VA
-    SF---VB
-    SF---VC
-    SF---VD
-    SF-->VE`
+    VA---VB
+    VA---VC
+    VA---VD
+    VA---VE
+    SF---VA`
 
 	topology, err := graph.Parse(strings.NewReader(topologyStr))
 	if err != nil {
@@ -656,12 +661,13 @@ func TestContractUpgradeSeveralUpgradesOnStarTopology(t *testing.T) {
 		genesisHook: func(g *core.Genesis) *core.Genesis {
 			g.Config.AutonityContractConfig.Operator = operatorAddress
 			g.Alloc[operatorAddress] = core.GenesisAccount{
-				Balance: big.NewInt(math.MaxInt64),
+				Balance: operatorBalance(),
 			}
-			// XXX: size limit increased in order to enable autonity contract upgrade is mandatory
-			g.Config.CustomTransactionSizeLimit = 64
+			// XXX: size limit increased in order to enable autonity contract upgrade is mandatory.
+			g.Config.CustomTransactionSizeLimit = 128 // the 0.6.0 contract upgrade needs about 96KB
 			return g
 		},
+		finalAssert: assertContractUpgraded,
 		afterHooks: map[string]hook{
 			"VD": upgradeHook(t, map[uint64]struct{}{
 				5:  {},
@@ -676,6 +682,23 @@ func TestContractUpgradeSeveralUpgradesOnStarTopology(t *testing.T) {
 		},
 	}
 	runTest(t, testCase)
+}
+
+// upgradeGas covers storing the new bytecode and ABI (about 95KB, ~59M gas).
+const upgradeGas = uint64(100000000)
+
+// assertContractUpgraded checks that every running node executed the upgrade: a
+// node persists the ABI of the new contract only when its upgrade succeeded.
+func assertContractUpgraded(t *testing.T, nodes map[string]*testNode) {
+	for name, n := range nodes {
+		if !n.isRunning {
+			continue
+		}
+		newABI, err := n.service.BlockChain().GetKeyValue([]byte(autonity_tendermint_060.ABISPEC))
+		if err != nil || string(newABI) != acdefault.ABI() {
+			t.Errorf("node %s did not upgrade the autonity contract (err: %v)", name, err)
+		}
+	}
 }
 
 func upgradeHook(t *testing.T, upgradeBlocks map[uint64]struct{}, operatorAddress common.Address, operatorKey *ecdsa.PrivateKey) hook {
@@ -703,7 +726,7 @@ func upgradeHook(t *testing.T, upgradeBlocks map[uint64]struct{}, operatorAddres
 		auth := bind.NewKeyedTransactor(operatorKey)
 		auth.From = operatorAddress
 		auth.Nonce = big.NewInt(int64(nonce))
-		auth.GasLimit = uint64(30000000) // in units
+		auth.GasLimit = upgradeGas
 		auth.GasPrice = gasPrice
 
 		instance, err := NewAutonity(autonity_tendermint_060.ContractAddress, conn)
@@ -711,7 +734,7 @@ func upgradeHook(t *testing.T, upgradeBlocks map[uint64]struct{}, operatorAddres
 			t.Fatal(err)
 		}
 
-		_, err = instance.UpgradeContract(auth, acdefault.Bytecode(), acdefault.ABI())
+		_, err = instance.UpgradeContract(auth, acdefault.Bytecode(), acdefault.ABI(), "v0.0.1")
 		if err != nil {
 			t.Fatal(err)
 		}

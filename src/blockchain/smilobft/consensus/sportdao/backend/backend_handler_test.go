@@ -73,7 +73,6 @@ func TestBackendHandler(t *testing.T) {
 }
 
 func TestHandleNewBlockMessage_whenTypical(t *testing.T) {
-	t.Skip("Implementation of this test was removed")
 	_, backend, err := newBlockChain(1)
 	require.Nil(t, err)
 

@@ -19,7 +19,7 @@ package core
 import (
 	"errors"
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_060"
 	"math"
 	"math/big"
 	"sort"
@@ -145,7 +145,7 @@ type blockChain interface {
 
 	SubscribeChainHeadEvent(ch chan<- ChainHeadEvent) event.Subscription
 	GetAutonityContract() *autonity.Contract
-	GetAutonityContractTendermint() *autonity_tendermint.Contract
+	GetAutonityContractTendermint() *autonity_tendermint_060.Contract
 	Config() *params.ChainConfig
 }
 

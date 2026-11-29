@@ -197,6 +197,12 @@ func (w *weightedRandomSamplingCommittee) GetProposer(round int64) types.Committ
 	}
 	proposer := w.autonityContract.GetProposerFromAC(w.previousHeader, statedb, w.previousHeader.Number.Uint64(), round)
 	member := w.previousHeader.CommitteeMember(proposer)
+	if member == nil {
+		// Nobody gets to propose, which must not take the node down with it.
+		log.Error("proposer returned by the autonity contract is not a committee member",
+			"proposer", proposer, "height", w.previousHeader.Number, "round", round)
+		return types.CommitteeMember{}
+	}
 	return *member
 	// TODO make this return an error
 }

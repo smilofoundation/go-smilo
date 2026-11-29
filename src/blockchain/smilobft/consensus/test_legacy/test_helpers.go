@@ -164,8 +164,10 @@ func makeGenesis(validators []*testNode) *core.Genesis {
 	addr := crypto.PubkeyToAddress(shKey.PublicKey)
 	users = append(users, params.User{
 		Address: &addr,
-		Type:    params.UserStakeHolder,
-		Stake:   200,
+		// the autonity contract requires an enode for every user
+		Enode: enode.NewV4(&shKey.PublicKey, net.ParseIP("127.0.0.1"), 30303, 30303).URLv4(),
+		Type:  params.UserStakeHolder,
+		Stake: 200,
 	})
 	genesis.Config.AutonityContractConfig.Users = users
 	err = genesis.Config.AutonityContractConfig.Prepare("0.6.0")
