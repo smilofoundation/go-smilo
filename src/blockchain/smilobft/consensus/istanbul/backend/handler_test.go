@@ -21,6 +21,7 @@ import (
 	"io/ioutil"
 	"math/big"
 	"testing"
+	"time"
 
 	"go-smilo/src/blockchain/smilobft/core/types"
 
@@ -85,6 +86,10 @@ func TestHandleNewBlockMessage_whenTypical(t *testing.T) {
 	arbitraryAddress := cmn.StringToAddress("arbitrary")
 	arbitraryBlock, arbitraryP2PMessage := buildArbitraryP2PNewBlockMessage(t, false)
 	postAndWait(backend, arbitraryBlock, t)
+	// the event is delivered, the core may still have to handle it
+	for deadline := time.Now().Add(5 * time.Second); !backend.core.IsCurrentProposal(arbitraryBlock.Hash()) && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
 
 	handled, err := backend.HandleMsg(arbitraryAddress, arbitraryP2PMessage)
 

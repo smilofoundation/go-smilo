@@ -408,20 +408,29 @@ func TestCheckBlockWithSmallFee(t *testing.T) {
 					}
 
 					//step 2 valid transaction
-					tx, err = types.SignTx(
-						types.NewTransaction(
-							nonce,
-							toAddr,
-							big.NewInt(1),
-							210000000,
-							big.NewInt(DefaultTestGasPrice+200),
-							nil,
-						),
-						types.HomesteadSigner{}, key)
-					if err != nil {
-						return nil, err
+					// The nonce may belong to a transaction which is still queued, as
+					// happens when it was added while the pool handled a new block.
+					// Take the next one then, like sendTx does.
+					for retry := 0; ; retry++ {
+						tx, err = types.SignTx(
+							types.NewTransaction(
+								nonce,
+								toAddr,
+								big.NewInt(1),
+								210000000,
+								big.NewInt(DefaultTestGasPrice+200),
+								nil,
+							),
+							types.HomesteadSigner{}, key)
+						if err != nil {
+							return nil, err
+						}
+						err = service.TxPool().AddLocal(tx)
+						if err != core.ErrReplaceUnderpriced || retry == 10 {
+							break
+						}
+						nonce++
 					}
-					err = service.TxPool().AddLocal(tx)
 					if err != nil {
 						return nil, err
 					}
