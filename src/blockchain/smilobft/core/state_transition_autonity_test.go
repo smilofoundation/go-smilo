@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_060"
@@ -15,13 +16,36 @@ import (
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
-// The gas spent by the EVM has to be charged on Tendermint chains and the fee goes
-// to the Autonity Contract.
-func TestStateTransitionTendermintChargesExecutionGas(t *testing.T) {
+// The gas spent by the EVM has to be charged on chains with an Autonity Contract,
+// and the fee goes to that contract.
+func TestStateTransitionChargesExecutionGas(t *testing.T) {
+	deployer := common.HexToAddress("0x4444")
+	deployed := crypto.CreateAddress(deployer, 0)
+
+	t.Run("tendermint", func(t *testing.T) {
+		testChargesExecutionGas(t, autonity_tendermint_060.ContractAddress, func(config *params.ChainConfig) {
+			config.Tendermint = &params.TendermintConfig{}
+		})
+	})
+	t.Run("istanbul", func(t *testing.T) {
+		testChargesExecutionGas(t, deployed, func(config *params.ChainConfig) {
+			config.Istanbul = &params.IstanbulConfig{}
+			config.AutonityContractConfig.Deployer = deployer
+		})
+	})
+	t.Run("sportdao", func(t *testing.T) {
+		testChargesExecutionGas(t, deployed, func(config *params.ChainConfig) {
+			config.SportDAO = &params.SportDAOConfig{}
+			config.AutonityContractConfig.Deployer = deployer
+		})
+	})
+}
+
+func testChargesExecutionGas(t *testing.T, feeCollector common.Address, engine func(*params.ChainConfig)) {
 	config := *params.TestChainConfig
-	config.Tendermint = &params.TendermintConfig{}
 	config.Ethash = nil
 	config.AutonityContractConfig = &params.AutonityContractGenesis{}
+	engine(&config)
 
 	var (
 		sender     = common.HexToAddress("0x1111")
@@ -47,6 +71,6 @@ func TestStateTransitionTendermintChargesExecutionGas(t *testing.T) {
 	// 21000 intrinsic gas, plus at least the 20000 of a fresh SSTORE
 	require.True(t, gasUsed > 41000, "execution gas was not charged: %d", gasUsed)
 	fee := new(big.Int).Mul(new(big.Int).SetUint64(gasUsed), gasPrice)
-	require.Equal(t, fee, statedb.GetBalance(autonity_tendermint_060.ContractAddress))
+	require.Equal(t, fee, statedb.GetBalance(feeCollector))
 	require.Equal(t, new(big.Int).Sub(balance, fee), statedb.GetBalance(sender))
 }
