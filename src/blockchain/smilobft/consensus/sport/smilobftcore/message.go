@@ -23,6 +23,8 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/rlp"
+
+	"go-smilo/src/blockchain/smilobft/consensus/sport"
 )
 
 // ==============================================
@@ -70,7 +72,13 @@ func (m *message) FromPayload(b []byte, validateFn func([]byte, []byte) (common.
 			return err
 		}
 
-		_, err = validateFn(payload, m.Signature)
+		// The signature has to be the claimed sender's, otherwise one validator
+		// could vote in the name of another.
+		var signer common.Address
+		signer, err = validateFn(payload, m.Signature)
+		if err == nil && signer != m.Address {
+			err = sport.ErrUnauthorizedAddress
+		}
 	}
 	// Still return the message even the err is not nil
 	return err

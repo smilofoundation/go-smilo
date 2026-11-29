@@ -67,6 +67,13 @@ func (c *core) handleCommit(msg *message, src istanbul.Validator) error {
 		return err
 	}
 
+	// The committed seals end up in the block: a bad one, as a byzantine validator
+	// can send, makes the block invalid for every other node and stops the chain.
+	if err := c.backend.CheckSignature(PrepareCommittedSeal(commit.Digest), msg.Address, msg.CommittedSeal); err != nil {
+		c.logger.Warn("Invalid committed seal", "from", src, "err", err)
+		return errInvalidCommittedSeal
+	}
+
 	c.acceptCommit(msg, src)
 
 	// Commit the proposal once we have enough COMMIT messages and we are not in the Committed state.

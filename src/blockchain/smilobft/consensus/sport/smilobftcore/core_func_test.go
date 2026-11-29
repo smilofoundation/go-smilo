@@ -27,6 +27,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	elog "github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/rlp"
 
 	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/consensus/sport"
@@ -123,7 +124,12 @@ func (self *testSystemBackend) CheckSignature([]byte, common.Address, []byte) er
 }
 
 func (self *testSystemBackend) CheckFullnodeSignature(data []byte, sig []byte) (common.Address, error) {
-	return common.Address{}, nil
+	// the fake signatures carry no key, trust the sender the message claims
+	var m message
+	if err := rlp.DecodeBytes(data, &m); err != nil {
+		return common.Address{}, err
+	}
+	return m.Address, nil
 }
 
 func (self *testSystemBackend) Hash(b interface{}) common.Hash {
