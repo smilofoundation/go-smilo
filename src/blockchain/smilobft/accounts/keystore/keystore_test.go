@@ -289,16 +289,19 @@ func TestWalletNotifications(t *testing.T) {
 
 	// Subscribe to the wallet feed and collect events.
 	var (
-		events  []walletEvent
-		updates = make(chan accounts.WalletEvent)
-		sub     = ks.Subscribe(updates)
+		eventsMu sync.Mutex
+		events   []walletEvent
+		updates  = make(chan accounts.WalletEvent)
+		sub      = ks.Subscribe(updates)
 	)
 	defer sub.Unsubscribe()
 	go func() {
 		for {
 			select {
 			case ev := <-updates:
+				eventsMu.Lock()
 				events = append(events, walletEvent{ev, ev.Wallet.Accounts()[0]})
+				eventsMu.Unlock()
 			case <-sub.Err():
 				close(updates)
 				return
@@ -332,6 +335,17 @@ func TestWalletNotifications(t *testing.T) {
 			}
 			delete(live, account.Address)
 			wantEvents = append(wantEvents, walletEvent{accounts.WalletEvent{Kind: accounts.WalletDropped}, account})
+		}
+	}
+
+	// The keystore's file watcher also refreshes the wallets, so an event may still
+	// be on its way, and the wallet list may need a moment to settle.
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		eventsMu.Lock()
+		missing := missingEvent(wantEvents, events)
+		eventsMu.Unlock()
+		if missing == nil && len(ks.Wallets()) == len(live) {
+			break
 		}
 	}
 
@@ -444,19 +458,31 @@ func checkAccounts(t *testing.T, live map[common.Address]accounts.Account, walle
 	}
 }
 
-// checkEvents checks that all events in 'want' are present in 'have'. Events may be present multiple times.
+// missingEvent returns an event of 'want' which is not in 'have', or nil. The order
+// is not compared: concurrent refreshes may send their events in either order.
+func missingEvent(want []walletEvent, have []walletEvent) *walletEvent {
+	type key struct {
+		kind    accounts.WalletEventType
+		address common.Address
+	}
+	count := make(map[key]int)
+	for _, ev := range have {
+		count[key{ev.Kind, ev.a.Address}]++
+	}
+	for i, ev := range want {
+		k := key{ev.Kind, ev.a.Address}
+		if count[k] == 0 {
+			return &want[i]
+		}
+		count[k]--
+	}
+	return nil
+}
+
+// checkEvents checks that all events in 'want' are present in 'have'.
 func checkEvents(t *testing.T, want []walletEvent, have []walletEvent) {
-	for _, wantEv := range want {
-		nmatch := 0
-		for ; len(have) > 0; nmatch++ {
-			if have[0].Kind != wantEv.Kind || have[0].a != wantEv.a {
-				break
-			}
-			have = have[1:]
-		}
-		if nmatch == 0 {
-			t.Fatalf("can't find event with Kind=%v for %x", wantEv.Kind, wantEv.a.Address)
-		}
+	if ev := missingEvent(want, have); ev != nil {
+		t.Fatalf("can't find event with Kind=%v for %x", ev.Kind, ev.a.Address)
 	}
 }
 

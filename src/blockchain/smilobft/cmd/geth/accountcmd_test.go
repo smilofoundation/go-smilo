@@ -165,20 +165,24 @@ Password: {{.InputLine "foobar"}}
 	}
 }
 
-func TestGethDoesntStartWithoutPrivateTransactionManagerVariableSet(t *testing.T) {
-	t.Skip("Smilo does not have this requirement")
+// Unlike Quorum, Smilo doesn't require a private transaction manager.
+func TestGethStartsWithoutPrivateTransactionManagerVariableSet(t *testing.T) {
 	defer SetResetPrivateConfig("")()
 
 	datadir := tmpDatadirWithKeystore(t)
 	geth := runGeth(t,
 		"--datadir", datadir, "--nat", "none", "--nodiscover", "--maxpeers", "0", "--port", "0",
-		"--unlock", "f466859ead1932d743d622cb74fc058882e8648a")
+		"--unlock", "f466859ead1932d743d622cb74fc058882e8648a",
+		"js", "testdata/empty.js")
+	geth.Expect(`
+Unlocking account f466859ead1932d743d622cb74fc058882e8648a | Attempt 1/3
+!! Unsupported terminal, password will be echoed.
+Password: {{.InputLine "foobar"}}
+`)
 	geth.ExpectExit()
 
-	expectedText := "the PRIVATE_CONFIG environment variable must be specified for Quorum"
-	result := strings.TrimSpace(geth.StderrText())
-	if strings.Index(result, expectedText) == -1 {
-		geth.Fatalf("bad stderr text. want '%s', got '%s'", expectedText, result)
+	if !strings.Contains(geth.StderrText(), "Unlocked account") {
+		t.Errorf("geth did not get as far as unlocking the account: %s", geth.StderrText())
 	}
 }
 

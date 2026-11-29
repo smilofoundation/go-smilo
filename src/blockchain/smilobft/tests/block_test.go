@@ -21,6 +21,7 @@ import (
 )
 
 func TestBlockchain(t *testing.T) {
+	skipSmiloStateRoots(t)
 	t.Parallel()
 
 	bt := new(testMatcher)

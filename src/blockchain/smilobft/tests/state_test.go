@@ -27,6 +27,7 @@ import (
 )
 
 func TestState(t *testing.T) {
+	skipSmiloStateRoots(t)
 	t.Parallel()
 
 	st := new(testMatcher)

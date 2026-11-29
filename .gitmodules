@@ -1,3 +1,4 @@
 [submodule "tests"]
-	path = tests/testdata
+	path = src/blockchain/smilobft/tests/testdata
 	url = https://github.com/Smilo-platform/tests
+	shallow = true
