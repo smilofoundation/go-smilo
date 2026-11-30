@@ -88,6 +88,9 @@ var (
 	// errMismatchTxhashes is returned if the TxHash in header is mismatch.
 
 	errMismatchTxhashes = errors.New("mismatch transaction hashes")
+	// errProposalNotOnHead is returned for a proposal which does not extend the
+	// head of the chain.
+	errProposalNotOnHead = errors.New("the proposed block does not extend the head of the chain")
 
 	// errWaitTransactions is returned if an empty block is attempted to be sealed
 	// on an instant chain (0 second period). It's important to refuse these as the

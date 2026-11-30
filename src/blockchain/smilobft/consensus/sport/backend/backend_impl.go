@@ -173,6 +173,12 @@ func (sb *backend) Verify(proposal sport.BlockProposal) (time.Duration, error) {
 		return 0, errInvalidUncleHash
 	}
 
+	// The proposal has to be the next block of the chain, otherwise a quorum could
+	// form on a second block for a height which is decided already.
+	if head := sb.currentBlock(); block.NumberU64() != head.NumberU64()+1 || block.ParentHash() != head.Hash() {
+		return 0, errProposalNotOnHead
+	}
+
 	// verify the header of proposed block
 	err := sb.VerifyHeader(sb.chain, block.Header(), false)
 	// ignore errEmptyCommittedSeals error because we don't have the committed seals yet

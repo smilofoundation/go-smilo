@@ -77,7 +77,10 @@ var (
 	//errInvalidVote = errors.New("vote nonce not 0x00..0 or 0xff..f")
 	// errMismatchTxhashes is returned if the TxHash in header is mismatch.
 	errMismatchTxhashes = errors.New("mismatch transactions hashes")
-	errWaitTransactions = errors.New("waiting for transactions")
+	// errProposalNotOnHead is returned for a proposal which does not extend the
+	// head of the chain.
+	errProposalNotOnHead = errors.New("the proposed block does not extend the head of the chain")
+	errWaitTransactions  = errors.New("waiting for transactions")
 )
 var (
 	defaultDifficulty = big.NewInt(1)
