@@ -53,6 +53,10 @@ make test-regression                                 # Docker specs
 - Merge with merge commits.
 - A change to consensus rules or state transition changes what old blocks replay to. Say so in the pull request.
 
+## Fees
+
+SmiloPay applies under every consensus engine. Read [Fees and SmiloPay](docs/fees.md) before changing anything about gas, fees or staking.
+
 ## Runbooks
 
 - [Port an Autonity release](docs/runbooks/autonity-release.md)

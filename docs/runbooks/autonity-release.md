@@ -36,6 +36,8 @@ python3 -I .github/scripts/replay-upstream.py /path/to/autonity <commit>
 - Do not copy what would hurt go-smilo. Examples so far: removing `geth init`, skipping tests which pass here, stopping the node when metrics fail.
 - Check upstream's change for bugs too. 0.7.0 recorded no economic metrics and could hang a new RPC.
 
+- Upstream knows nothing of SmiloPay. Don't take over a fee or staking rule without checking [Fees and SmiloPay](../fees.md), which also lists what is decided and not built yet.
+
 ## 3. The contract, if `autonity/solidity` changed
 
 - The compiler version is `SOLC_VERSION` in upstream's `Makefile`.
