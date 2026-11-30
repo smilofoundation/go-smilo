@@ -138,6 +138,11 @@ func printHelp(out io.Writer, templ string, data interface{}) {
 
 var (
 	// General settings
+	InitGenesisFlag = cli.StringFlag{
+		Name: "genesis",
+		Usage: "Path to a genesis JSON file to initialise the node with at start, as \"geth init\" does. " +
+			"A node which already has a chain only accepts a file with the same genesis block and a compatible configuration",
+	}
 	DataDirFlag = DirectoryFlag{
 		Name:  "datadir",
 		Usage: "Data directory for the databases and keystore",

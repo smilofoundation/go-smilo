@@ -36,6 +36,8 @@ type Backend interface {
 	// Gossip sends a message to all validators (exclude self)
 	Gossip(ctx context.Context, committee types.Committee, payload []byte)
 
+	KnownMsgHash() []common.Hash
+
 	HandleUnhandledMsgs(ctx context.Context)
 
 	// LastCommittedProposal retrieves latest committed proposal and the address of proposer
@@ -73,4 +75,5 @@ type Backend interface {
 	// It is called by core when some unprocessed messages are removed from the untrusted backlog buffer.
 	RemoveMessageFromLocalCache(payload []byte)
 	GetCurrentHeightMessages() []*Message
+	CoreState() TendermintState
 }

@@ -428,6 +428,16 @@ func (s *Smilo) APIs() []rpc.API {
 	// Append any APIs exposed explicitly by the consensus engine
 	apis = append(apis, s.engine.APIs(s.BlockChain())...)
 
+	// expose the view functions of the Autonity contract
+	if s.blockchain.Config().Tendermint != nil && s.blockchain.GetAutonityContractTendermint() != nil {
+		apis = append(apis, rpc.API{
+			Namespace: "aut",
+			Version:   params.Version,
+			Service:   NewAutonityContractAPI(s.BlockChain(), s.blockchain.GetAutonityContractTendermint()),
+			Public:    true,
+		})
+	}
+
 	// Append any APIs exposed explicitly by the les server
 	if s.lesServer != nil {
 		apis = append(apis, s.lesServer.APIs()...)

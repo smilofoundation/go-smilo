@@ -30,7 +30,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_060"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 
@@ -416,7 +416,7 @@ func (g *Genesis) deployAutonityContract(statedb *state.StateDB) error {
 		CanTransfer: CanTransfer,
 		Transfer:    Transfer,
 		GetHash:     func(n uint64) common.Hash { return common.Hash{} },
-		Origin:      autonity_tendermint_060.Deployer,
+		Origin:      autonity_tendermint_070.Deployer,
 		Coinbase:    g.Coinbase,
 		BlockNumber: big.NewInt(0),
 		Time:        new(big.Int).SetUint64(g.Timestamp),
@@ -425,7 +425,7 @@ func (g *Genesis) deployAutonityContract(statedb *state.StateDB) error {
 		GasPrice:    new(big.Int),
 	}
 	evm := vm.NewEVM(evmContext, statedb, statedb, g.Config, vm.Config{})
-	if err := autonity_tendermint_060.DeployContract(&contractABI, g.Config.AutonityContractConfig, evm); err != nil {
+	if err := autonity_tendermint_070.DeployContract(&contractABI, g.Config.AutonityContractConfig, evm); err != nil {
 		return fmt.Errorf("could not deploy the autonity contract in genesis: %v", err)
 	}
 	return nil

@@ -27,6 +27,7 @@ type Engine interface {
 	Start(context.Context, consensus.ChainReader, func() *types.Block, func(hash common.Hash) bool) error
 	Stop() error
 	GetCurrentHeightMessages() []*Message
+	CoreState() TendermintState
 }
 
 func (p *Proposal) Hash() common.Hash {

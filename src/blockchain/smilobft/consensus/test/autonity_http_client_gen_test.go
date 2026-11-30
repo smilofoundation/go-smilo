@@ -32,18 +32,25 @@ type AutonityCommitteeMember struct {
 	VotingPower *big.Int
 }
 
-// AutonityEconomicsMetricData is an auto generated low-level Go binding around an user-defined struct.
-type AutonityEconomicsMetricData struct {
-	Accounts        []common.Address
-	Usertypes       []uint8
-	Stakes          []*big.Int
-	Commissionrates []*big.Int
-	Mingasprice     *big.Int
-	Stakesupply     *big.Int
+// AutonityEconomicMetrics is an auto generated low-level Go binding around an user-defined struct.
+type AutonityEconomicMetrics struct {
+	Accounts    []common.Address
+	Usertypes   []uint8
+	Stakes      []*big.Int
+	Mingasprice *big.Int
+	Stakesupply *big.Int
+}
+
+// AutonityUser is an auto generated low-level Go binding around an user-defined struct.
+type AutonityUser struct {
+	Addr     common.Address
+	UserType uint8
+	Stake    *big.Int
+	Enode    string
 }
 
 // AutonityABI is the input ABI used to generate the binding from.
-const AutonityABI = "[{\"inputs\":[{\"internalType\":\"address[]\",\"name\":\"_participantAddress\",\"type\":\"address[]\"},{\"internalType\":\"string[]\",\"name\":\"_participantEnode\",\"type\":\"string[]\"},{\"internalType\":\"uint256[]\",\"name\":\"_participantType\",\"type\":\"uint256[]\"},{\"internalType\":\"uint256[]\",\"name\":\"_participantStake\",\"type\":\"uint256[]\"},{\"internalType\":\"uint256[]\",\"name\":\"_commissionRate\",\"type\":\"uint256[]\"},{\"internalType\":\"address\",\"name\":\"_operatorAccount\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"_minGasPrice\",\"type\":\"uint256\"},{\"internalType\":\"uint256\",\"name\":\"_bondingPeriod\",\"type\":\"uint256\"},{\"internalType\":\"uint256\",\"name\":\"_committeeSize\",\"type\":\"uint256\"},{\"internalType\":\"string\",\"name\":\"_contractVersion\",\"type\":\"string\"}],\"stateMutability\":\"nonpayable\",\"type\":\"constructor\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"uint256\",\"name\":\"_stake\",\"type\":\"uint256\"}],\"name\":\"AddParticipant\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"uint256\",\"name\":\"_stake\",\"type\":\"uint256\"}],\"name\":\"AddStakeholder\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"uint256\",\"name\":\"_stake\",\"type\":\"uint256\"}],\"name\":\"AddValidator\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"uint256\",\"name\":\"_amount\",\"type\":\"uint256\"}],\"name\":\"BlockReward\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"enumAutonity.UserType\",\"name\":\"_oldType\",\"type\":\"uint8\"},{\"indexed\":false,\"internalType\":\"enumAutonity.UserType\",\"name\":\"_newType\",\"type\":\"uint8\"}],\"name\":\"ChangeUserType\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"uint256\",\"name\":\"_amount\",\"type\":\"uint256\"}],\"name\":\"MintStake\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"uint256\",\"name\":\"_amount\",\"type\":\"uint256\"}],\"name\":\"RedeemStake\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"enumAutonity.UserType\",\"name\":\"_type\",\"type\":\"uint8\"}],\"name\":\"RemoveUser\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"uint256\",\"name\":\"_value\",\"type\":\"uint256\"}],\"name\":\"SetCommissionRate\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"uint256\",\"name\":\"_gasPrice\",\"type\":\"uint256\"}],\"name\":\"SetMinimumGasPrice\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":true,\"internalType\":\"address\",\"name\":\"from\",\"type\":\"address\"},{\"indexed\":true,\"internalType\":\"address\",\"name\":\"to\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"uint256\",\"name\":\"value\",\"type\":\"uint256\"}],\"name\":\"Transfer\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"string\",\"name\":\"version\",\"type\":\"string\"}],\"name\":\"Version\",\"type\":\"event\"},{\"stateMutability\":\"payable\",\"type\":\"fallback\"},{\"inputs\":[{\"internalType\":\"addresspayable\",\"name\":\"_address\",\"type\":\"address\"},{\"internalType\":\"string\",\"name\":\"_enode\",\"type\":\"string\"}],\"name\":\"addParticipant\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"addresspayable\",\"name\":\"_address\",\"type\":\"address\"},{\"internalType\":\"string\",\"name\":\"_enode\",\"type\":\"string\"},{\"internalType\":\"uint256\",\"name\":\"_stake\",\"type\":\"uint256\"}],\"name\":\"addStakeholder\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"addresspayable\",\"name\":\"_address\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"_stake\",\"type\":\"uint256\"},{\"internalType\":\"string\",\"name\":\"_enode\",\"type\":\"string\"}],\"name\":\"addValidator\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"bondingPeriod\",\"outputs\":[{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"},{\"internalType\":\"enumAutonity.UserType\",\"name\":\"newUserType\",\"type\":\"uint8\"}],\"name\":\"changeUserType\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"_account\",\"type\":\"address\"}],\"name\":\"checkMember\",\"outputs\":[{\"internalType\":\"bool\",\"name\":\"\",\"type\":\"bool\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"committeeSize\",\"outputs\":[{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"computeCommittee\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"contractVersion\",\"outputs\":[{\"internalType\":\"string\",\"name\":\"\",\"type\":\"string\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"deployer\",\"outputs\":[{\"internalType\":\"address\",\"name\":\"\",\"type\":\"address\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"dumpEconomicsMetricData\",\"outputs\":[{\"components\":[{\"internalType\":\"address[]\",\"name\":\"accounts\",\"type\":\"address[]\"},{\"internalType\":\"enumAutonity.UserType[]\",\"name\":\"usertypes\",\"type\":\"uint8[]\"},{\"internalType\":\"uint256[]\",\"name\":\"stakes\",\"type\":\"uint256[]\"},{\"internalType\":\"uint256[]\",\"name\":\"commissionrates\",\"type\":\"uint256[]\"},{\"internalType\":\"uint256\",\"name\":\"mingasprice\",\"type\":\"uint256\"},{\"internalType\":\"uint256\",\"name\":\"stakesupply\",\"type\":\"uint256\"}],\"internalType\":\"structAutonity.EconomicsMetricData\",\"name\":\"economics\",\"type\":\"tuple\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"}],\"name\":\"enodesWhitelist\",\"outputs\":[{\"internalType\":\"string\",\"name\":\"\",\"type\":\"string\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"uint256\",\"name\":\"_amount\",\"type\":\"uint256\"}],\"name\":\"finalize\",\"outputs\":[{\"internalType\":\"bool\",\"name\":\"\",\"type\":\"bool\"},{\"components\":[{\"internalType\":\"addresspayable\",\"name\":\"addr\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"votingPower\",\"type\":\"uint256\"}],\"internalType\":\"structAutonity.CommitteeMember[]\",\"name\":\"\",\"type\":\"tuple[]\"}],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"_account\",\"type\":\"address\"}],\"name\":\"getAccountStake\",\"outputs\":[{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getCommittee\",\"outputs\":[{\"components\":[{\"internalType\":\"addresspayable\",\"name\":\"addr\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"votingPower\",\"type\":\"uint256\"}],\"internalType\":\"structAutonity.CommitteeMember[]\",\"name\":\"\",\"type\":\"tuple[]\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getCurrentCommiteeSize\",\"outputs\":[{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getMaxCommitteeSize\",\"outputs\":[{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getMinimumGasPrice\",\"outputs\":[{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"uint256\",\"name\":\"height\",\"type\":\"uint256\"},{\"internalType\":\"uint256\",\"name\":\"round\",\"type\":\"uint256\"}],\"name\":\"getProposer\",\"outputs\":[{\"internalType\":\"address\",\"name\":\"\",\"type\":\"address\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"_account\",\"type\":\"address\"}],\"name\":\"getRate\",\"outputs\":[{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getStake\",\"outputs\":[{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getStakeholders\",\"outputs\":[{\"internalType\":\"address[]\",\"name\":\"\",\"type\":\"address[]\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getValidators\",\"outputs\":[{\"internalType\":\"address[]\",\"name\":\"\",\"type\":\"address[]\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getVersion\",\"outputs\":[{\"internalType\":\"string\",\"name\":\"\",\"type\":\"string\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getWhitelist\",\"outputs\":[{\"internalType\":\"string[]\",\"name\":\"\",\"type\":\"string[]\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"_account\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"_amount\",\"type\":\"uint256\"}],\"name\":\"mintStake\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"myUserType\",\"outputs\":[{\"internalType\":\"enumAutonity.UserType\",\"name\":\"\",\"type\":\"uint8\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"operatorAccount\",\"outputs\":[{\"internalType\":\"address\",\"name\":\"\",\"type\":\"address\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"_account\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"_amount\",\"type\":\"uint256\"}],\"name\":\"redeemStake\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"}],\"name\":\"removeUser\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"retrieveContract\",\"outputs\":[{\"internalType\":\"string\",\"name\":\"\",\"type\":\"string\"},{\"internalType\":\"string\",\"name\":\"\",\"type\":\"string\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"retrieveState\",\"outputs\":[{\"internalType\":\"address[]\",\"name\":\"\",\"type\":\"address[]\"},{\"internalType\":\"string[]\",\"name\":\"\",\"type\":\"string[]\"},{\"internalType\":\"uint256[]\",\"name\":\"\",\"type\":\"uint256[]\"},{\"internalType\":\"uint256[]\",\"name\":\"\",\"type\":\"uint256[]\"},{\"internalType\":\"uint256[]\",\"name\":\"\",\"type\":\"uint256[]\"},{\"internalType\":\"address\",\"name\":\"\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"},{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"},{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"},{\"internalType\":\"string\",\"name\":\"\",\"type\":\"string\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"_recipient\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"_amount\",\"type\":\"uint256\"}],\"name\":\"send\",\"outputs\":[{\"internalType\":\"bool\",\"name\":\"\",\"type\":\"bool\"}],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"uint256\",\"name\":\"_rate\",\"type\":\"uint256\"}],\"name\":\"setCommissionRate\",\"outputs\":[{\"internalType\":\"bool\",\"name\":\"\",\"type\":\"bool\"}],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"uint256\",\"name\":\"_size\",\"type\":\"uint256\"}],\"name\":\"setCommitteeSize\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"uint256\",\"name\":\"_value\",\"type\":\"uint256\"}],\"name\":\"setMinimumGasPrice\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"totalSupply\",\"outputs\":[{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"string\",\"name\":\"_bytecode\",\"type\":\"string\"},{\"internalType\":\"string\",\"name\":\"_abi\",\"type\":\"string\"},{\"internalType\":\"string\",\"name\":\"_version\",\"type\":\"string\"}],\"name\":\"upgradeContract\",\"outputs\":[{\"internalType\":\"bool\",\"name\":\"\",\"type\":\"bool\"}],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"stateMutability\":\"payable\",\"type\":\"receive\"}]"
+const AutonityABI = "[{\"inputs\":[{\"internalType\":\"address[]\",\"name\":\"_participantAddress\",\"type\":\"address[]\"},{\"internalType\":\"string[]\",\"name\":\"_participantEnode\",\"type\":\"string[]\"},{\"internalType\":\"uint256[]\",\"name\":\"_participantType\",\"type\":\"uint256[]\"},{\"internalType\":\"uint256[]\",\"name\":\"_participantStake\",\"type\":\"uint256[]\"},{\"internalType\":\"address\",\"name\":\"_operatorAccount\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"_minGasPrice\",\"type\":\"uint256\"},{\"internalType\":\"uint256\",\"name\":\"_committeeSize\",\"type\":\"uint256\"},{\"internalType\":\"string\",\"name\":\"_contractVersion\",\"type\":\"string\"}],\"stateMutability\":\"nonpayable\",\"type\":\"constructor\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":true,\"internalType\":\"address\",\"name\":\"owner\",\"type\":\"address\"},{\"indexed\":true,\"internalType\":\"address\",\"name\":\"spender\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"uint256\",\"name\":\"value\",\"type\":\"uint256\"}],\"name\":\"Approval\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"uint256\",\"name\":\"_amount\",\"type\":\"uint256\"}],\"name\":\"BurnedStake\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"enumAutonity.UserType\",\"name\":\"_oldType\",\"type\":\"uint8\"},{\"indexed\":false,\"internalType\":\"enumAutonity.UserType\",\"name\":\"_newType\",\"type\":\"uint8\"}],\"name\":\"ChangedUserType\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"string\",\"name\":\"version\",\"type\":\"string\"}],\"name\":\"ContractUpgraded\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"uint256\",\"name\":\"gasPrice\",\"type\":\"uint256\"}],\"name\":\"MinimumGasPriceUpdated\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"uint256\",\"name\":\"_amount\",\"type\":\"uint256\"}],\"name\":\"MintedStake\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"enumAutonity.UserType\",\"name\":\"_type\",\"type\":\"uint8\"}],\"name\":\"RemovedUser\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"uint256\",\"name\":\"_amount\",\"type\":\"uint256\"}],\"name\":\"Rewarded\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":true,\"internalType\":\"address\",\"name\":\"from\",\"type\":\"address\"},{\"indexed\":true,\"internalType\":\"address\",\"name\":\"to\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"uint256\",\"name\":\"value\",\"type\":\"uint256\"}],\"name\":\"Transfer\",\"type\":\"event\"},{\"anonymous\":false,\"inputs\":[{\"indexed\":false,\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"},{\"indexed\":false,\"internalType\":\"enumAutonity.UserType\",\"name\":\"_type\",\"type\":\"uint8\"},{\"indexed\":false,\"internalType\":\"uint256\",\"name\":\"_stake\",\"type\":\"uint256\"}],\"name\":\"UserAdded\",\"type\":\"event\"},{\"stateMutability\":\"payable\",\"type\":\"fallback\"},{\"inputs\":[{\"internalType\":\"addresspayable\",\"name\":\"_address\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"_stake\",\"type\":\"uint256\"},{\"internalType\":\"string\",\"name\":\"_enode\",\"type\":\"string\"},{\"internalType\":\"enumAutonity.UserType\",\"name\":\"_role\",\"type\":\"uint8\"}],\"name\":\"addUser\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"owner\",\"type\":\"address\"},{\"internalType\":\"address\",\"name\":\"spender\",\"type\":\"address\"}],\"name\":\"allowance\",\"outputs\":[{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"spender\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"amount\",\"type\":\"uint256\"}],\"name\":\"approve\",\"outputs\":[{\"internalType\":\"bool\",\"name\":\"\",\"type\":\"bool\"}],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"_account\",\"type\":\"address\"}],\"name\":\"balanceOf\",\"outputs\":[{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"_account\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"_amount\",\"type\":\"uint256\"}],\"name\":\"burn\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"_address\",\"type\":\"address\"},{\"internalType\":\"enumAutonity.UserType\",\"name\":\"newUserType\",\"type\":\"uint8\"}],\"name\":\"changeUserType\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"committeeSize\",\"outputs\":[{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"computeCommittee\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"deployer\",\"outputs\":[{\"internalType\":\"address\",\"name\":\"\",\"type\":\"address\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"dumpEconomicMetrics\",\"outputs\":[{\"components\":[{\"internalType\":\"address[]\",\"name\":\"accounts\",\"type\":\"address[]\"},{\"internalType\":\"enumAutonity.UserType[]\",\"name\":\"usertypes\",\"type\":\"uint8[]\"},{\"internalType\":\"uint256[]\",\"name\":\"stakes\",\"type\":\"uint256[]\"},{\"internalType\":\"uint256\",\"name\":\"mingasprice\",\"type\":\"uint256\"},{\"internalType\":\"uint256\",\"name\":\"stakesupply\",\"type\":\"uint256\"}],\"internalType\":\"structAutonity.EconomicMetrics\",\"name\":\"\",\"type\":\"tuple\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"uint256\",\"name\":\"amount\",\"type\":\"uint256\"}],\"name\":\"finalize\",\"outputs\":[{\"internalType\":\"bool\",\"name\":\"\",\"type\":\"bool\"},{\"components\":[{\"internalType\":\"addresspayable\",\"name\":\"addr\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"votingPower\",\"type\":\"uint256\"}],\"internalType\":\"structAutonity.CommitteeMember[]\",\"name\":\"\",\"type\":\"tuple[]\"}],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getCommittee\",\"outputs\":[{\"components\":[{\"internalType\":\"addresspayable\",\"name\":\"addr\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"votingPower\",\"type\":\"uint256\"}],\"internalType\":\"structAutonity.CommitteeMember[]\",\"name\":\"\",\"type\":\"tuple[]\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getMaxCommitteeSize\",\"outputs\":[{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getMinimumGasPrice\",\"outputs\":[{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getNewContract\",\"outputs\":[{\"internalType\":\"string\",\"name\":\"\",\"type\":\"string\"},{\"internalType\":\"string\",\"name\":\"\",\"type\":\"string\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"uint256\",\"name\":\"height\",\"type\":\"uint256\"},{\"internalType\":\"uint256\",\"name\":\"round\",\"type\":\"uint256\"}],\"name\":\"getProposer\",\"outputs\":[{\"internalType\":\"address\",\"name\":\"\",\"type\":\"address\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getStakeholders\",\"outputs\":[{\"internalType\":\"address[]\",\"name\":\"\",\"type\":\"address[]\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getState\",\"outputs\":[{\"internalType\":\"address[]\",\"name\":\"_addr\",\"type\":\"address[]\"},{\"internalType\":\"string[]\",\"name\":\"_enode\",\"type\":\"string[]\"},{\"internalType\":\"uint256[]\",\"name\":\"_userType\",\"type\":\"uint256[]\"},{\"internalType\":\"uint256[]\",\"name\":\"_stake\",\"type\":\"uint256[]\"},{\"internalType\":\"address\",\"name\":\"_operatorAccount\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"_minGasPrice\",\"type\":\"uint256\"},{\"internalType\":\"uint256\",\"name\":\"_committeeSize\",\"type\":\"uint256\"},{\"internalType\":\"string\",\"name\":\"_contractVersion\",\"type\":\"string\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"_account\",\"type\":\"address\"}],\"name\":\"getUser\",\"outputs\":[{\"components\":[{\"internalType\":\"addresspayable\",\"name\":\"addr\",\"type\":\"address\"},{\"internalType\":\"enumAutonity.UserType\",\"name\":\"userType\",\"type\":\"uint8\"},{\"internalType\":\"uint256\",\"name\":\"stake\",\"type\":\"uint256\"},{\"internalType\":\"string\",\"name\":\"enode\",\"type\":\"string\"}],\"internalType\":\"structAutonity.User\",\"name\":\"\",\"type\":\"tuple\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getValidators\",\"outputs\":[{\"internalType\":\"address[]\",\"name\":\"\",\"type\":\"address[]\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getVersion\",\"outputs\":[{\"internalType\":\"string\",\"name\":\"\",\"type\":\"string\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"getWhitelist\",\"outputs\":[{\"internalType\":\"string[]\",\"name\":\"\",\"type\":\"string[]\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"_account\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"_amount\",\"type\":\"uint256\"}],\"name\":\"mint\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"name\",\"outputs\":[{\"internalType\":\"string\",\"name\":\"\",\"type\":\"string\"}],\"stateMutability\":\"pure\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"operatorAccount\",\"outputs\":[{\"internalType\":\"address\",\"name\":\"\",\"type\":\"address\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"account\",\"type\":\"address\"}],\"name\":\"removeUser\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"uint256\",\"name\":\"size\",\"type\":\"uint256\"}],\"name\":\"setCommitteeSize\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"uint256\",\"name\":\"price\",\"type\":\"uint256\"}],\"name\":\"setMinimumGasPrice\",\"outputs\":[],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"symbol\",\"outputs\":[{\"internalType\":\"string\",\"name\":\"\",\"type\":\"string\"}],\"stateMutability\":\"pure\",\"type\":\"function\"},{\"inputs\":[],\"name\":\"totalSupply\",\"outputs\":[{\"internalType\":\"uint256\",\"name\":\"\",\"type\":\"uint256\"}],\"stateMutability\":\"view\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"_recipient\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"_amount\",\"type\":\"uint256\"}],\"name\":\"transfer\",\"outputs\":[{\"internalType\":\"bool\",\"name\":\"\",\"type\":\"bool\"}],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"address\",\"name\":\"sender\",\"type\":\"address\"},{\"internalType\":\"address\",\"name\":\"recipient\",\"type\":\"address\"},{\"internalType\":\"uint256\",\"name\":\"amount\",\"type\":\"uint256\"}],\"name\":\"transferFrom\",\"outputs\":[{\"internalType\":\"bool\",\"name\":\"\",\"type\":\"bool\"}],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"inputs\":[{\"internalType\":\"string\",\"name\":\"_bytecode\",\"type\":\"string\"},{\"internalType\":\"string\",\"name\":\"_abi\",\"type\":\"string\"},{\"internalType\":\"string\",\"name\":\"_version\",\"type\":\"string\"}],\"name\":\"upgradeContract\",\"outputs\":[{\"internalType\":\"bool\",\"name\":\"\",\"type\":\"bool\"}],\"stateMutability\":\"nonpayable\",\"type\":\"function\"},{\"stateMutability\":\"payable\",\"type\":\"receive\"}]"
 
 // Autonity is an auto generated Go binding around an Ethereum contract.
 type Autonity struct {
@@ -187,56 +194,56 @@ func (_Autonity *AutonityTransactorRaw) Transact(opts *bind.TransactOpts, method
 	return _Autonity.Contract.contract.Transact(opts, method, params...)
 }
 
-// BondingPeriod is a free data retrieval call binding the contract method 0xc31c6fb9.
+// Allowance is a free data retrieval call binding the contract method 0xdd62ed3e.
 //
-// Solidity: function bondingPeriod() view returns(uint256)
-func (_Autonity *AutonityCaller) BondingPeriod(opts *bind.CallOpts) (*big.Int, error) {
+// Solidity: function allowance(address owner, address spender) view returns(uint256)
+func (_Autonity *AutonityCaller) Allowance(opts *bind.CallOpts, owner common.Address, spender common.Address) (*big.Int, error) {
 	var (
 		ret0 = new(*big.Int)
 	)
 	out := ret0
-	err := _Autonity.contract.Call(opts, out, "bondingPeriod")
+	err := _Autonity.contract.Call(opts, out, "allowance", owner, spender)
 	return *ret0, err
 }
 
-// BondingPeriod is a free data retrieval call binding the contract method 0xc31c6fb9.
+// Allowance is a free data retrieval call binding the contract method 0xdd62ed3e.
 //
-// Solidity: function bondingPeriod() view returns(uint256)
-func (_Autonity *AutonitySession) BondingPeriod() (*big.Int, error) {
-	return _Autonity.Contract.BondingPeriod(&_Autonity.CallOpts)
+// Solidity: function allowance(address owner, address spender) view returns(uint256)
+func (_Autonity *AutonitySession) Allowance(owner common.Address, spender common.Address) (*big.Int, error) {
+	return _Autonity.Contract.Allowance(&_Autonity.CallOpts, owner, spender)
 }
 
-// BondingPeriod is a free data retrieval call binding the contract method 0xc31c6fb9.
+// Allowance is a free data retrieval call binding the contract method 0xdd62ed3e.
 //
-// Solidity: function bondingPeriod() view returns(uint256)
-func (_Autonity *AutonityCallerSession) BondingPeriod() (*big.Int, error) {
-	return _Autonity.Contract.BondingPeriod(&_Autonity.CallOpts)
+// Solidity: function allowance(address owner, address spender) view returns(uint256)
+func (_Autonity *AutonityCallerSession) Allowance(owner common.Address, spender common.Address) (*big.Int, error) {
+	return _Autonity.Contract.Allowance(&_Autonity.CallOpts, owner, spender)
 }
 
-// CheckMember is a free data retrieval call binding the contract method 0xaaf2e5d8.
+// BalanceOf is a free data retrieval call binding the contract method 0x70a08231.
 //
-// Solidity: function checkMember(address _account) view returns(bool)
-func (_Autonity *AutonityCaller) CheckMember(opts *bind.CallOpts, _account common.Address) (bool, error) {
+// Solidity: function balanceOf(address _account) view returns(uint256)
+func (_Autonity *AutonityCaller) BalanceOf(opts *bind.CallOpts, _account common.Address) (*big.Int, error) {
 	var (
-		ret0 = new(bool)
+		ret0 = new(*big.Int)
 	)
 	out := ret0
-	err := _Autonity.contract.Call(opts, out, "checkMember", _account)
+	err := _Autonity.contract.Call(opts, out, "balanceOf", _account)
 	return *ret0, err
 }
 
-// CheckMember is a free data retrieval call binding the contract method 0xaaf2e5d8.
+// BalanceOf is a free data retrieval call binding the contract method 0x70a08231.
 //
-// Solidity: function checkMember(address _account) view returns(bool)
-func (_Autonity *AutonitySession) CheckMember(_account common.Address) (bool, error) {
-	return _Autonity.Contract.CheckMember(&_Autonity.CallOpts, _account)
+// Solidity: function balanceOf(address _account) view returns(uint256)
+func (_Autonity *AutonitySession) BalanceOf(_account common.Address) (*big.Int, error) {
+	return _Autonity.Contract.BalanceOf(&_Autonity.CallOpts, _account)
 }
 
-// CheckMember is a free data retrieval call binding the contract method 0xaaf2e5d8.
+// BalanceOf is a free data retrieval call binding the contract method 0x70a08231.
 //
-// Solidity: function checkMember(address _account) view returns(bool)
-func (_Autonity *AutonityCallerSession) CheckMember(_account common.Address) (bool, error) {
-	return _Autonity.Contract.CheckMember(&_Autonity.CallOpts, _account)
+// Solidity: function balanceOf(address _account) view returns(uint256)
+func (_Autonity *AutonityCallerSession) BalanceOf(_account common.Address) (*big.Int, error) {
+	return _Autonity.Contract.BalanceOf(&_Autonity.CallOpts, _account)
 }
 
 // CommitteeSize is a free data retrieval call binding the contract method 0x9cf4364b.
@@ -265,32 +272,6 @@ func (_Autonity *AutonityCallerSession) CommitteeSize() (*big.Int, error) {
 	return _Autonity.Contract.CommitteeSize(&_Autonity.CallOpts)
 }
 
-// ContractVersion is a free data retrieval call binding the contract method 0xa0a8e460.
-//
-// Solidity: function contractVersion() view returns(string)
-func (_Autonity *AutonityCaller) ContractVersion(opts *bind.CallOpts) (string, error) {
-	var (
-		ret0 = new(string)
-	)
-	out := ret0
-	err := _Autonity.contract.Call(opts, out, "contractVersion")
-	return *ret0, err
-}
-
-// ContractVersion is a free data retrieval call binding the contract method 0xa0a8e460.
-//
-// Solidity: function contractVersion() view returns(string)
-func (_Autonity *AutonitySession) ContractVersion() (string, error) {
-	return _Autonity.Contract.ContractVersion(&_Autonity.CallOpts)
-}
-
-// ContractVersion is a free data retrieval call binding the contract method 0xa0a8e460.
-//
-// Solidity: function contractVersion() view returns(string)
-func (_Autonity *AutonityCallerSession) ContractVersion() (string, error) {
-	return _Autonity.Contract.ContractVersion(&_Autonity.CallOpts)
-}
-
 // Deployer is a free data retrieval call binding the contract method 0xd5f39488.
 //
 // Solidity: function deployer() view returns(address)
@@ -317,82 +298,30 @@ func (_Autonity *AutonityCallerSession) Deployer() (common.Address, error) {
 	return _Autonity.Contract.Deployer(&_Autonity.CallOpts)
 }
 
-// DumpEconomicsMetricData is a free data retrieval call binding the contract method 0x0f4f1176.
+// DumpEconomicMetrics is a free data retrieval call binding the contract method 0xace954cf.
 //
-// Solidity: function dumpEconomicsMetricData() view returns((address[],uint8[],uint256[],uint256[],uint256,uint256) economics)
-func (_Autonity *AutonityCaller) DumpEconomicsMetricData(opts *bind.CallOpts) (AutonityEconomicsMetricData, error) {
+// Solidity: function dumpEconomicMetrics() view returns((address[],uint8[],uint256[],uint256,uint256))
+func (_Autonity *AutonityCaller) DumpEconomicMetrics(opts *bind.CallOpts) (AutonityEconomicMetrics, error) {
 	var (
-		ret0 = new(AutonityEconomicsMetricData)
+		ret0 = new(AutonityEconomicMetrics)
 	)
 	out := ret0
-	err := _Autonity.contract.Call(opts, out, "dumpEconomicsMetricData")
+	err := _Autonity.contract.Call(opts, out, "dumpEconomicMetrics")
 	return *ret0, err
 }
 
-// DumpEconomicsMetricData is a free data retrieval call binding the contract method 0x0f4f1176.
+// DumpEconomicMetrics is a free data retrieval call binding the contract method 0xace954cf.
 //
-// Solidity: function dumpEconomicsMetricData() view returns((address[],uint8[],uint256[],uint256[],uint256,uint256) economics)
-func (_Autonity *AutonitySession) DumpEconomicsMetricData() (AutonityEconomicsMetricData, error) {
-	return _Autonity.Contract.DumpEconomicsMetricData(&_Autonity.CallOpts)
+// Solidity: function dumpEconomicMetrics() view returns((address[],uint8[],uint256[],uint256,uint256))
+func (_Autonity *AutonitySession) DumpEconomicMetrics() (AutonityEconomicMetrics, error) {
+	return _Autonity.Contract.DumpEconomicMetrics(&_Autonity.CallOpts)
 }
 
-// DumpEconomicsMetricData is a free data retrieval call binding the contract method 0x0f4f1176.
+// DumpEconomicMetrics is a free data retrieval call binding the contract method 0xace954cf.
 //
-// Solidity: function dumpEconomicsMetricData() view returns((address[],uint8[],uint256[],uint256[],uint256,uint256) economics)
-func (_Autonity *AutonityCallerSession) DumpEconomicsMetricData() (AutonityEconomicsMetricData, error) {
-	return _Autonity.Contract.DumpEconomicsMetricData(&_Autonity.CallOpts)
-}
-
-// EnodesWhitelist is a free data retrieval call binding the contract method 0xa7b05df5.
-//
-// Solidity: function enodesWhitelist(uint256 ) view returns(string)
-func (_Autonity *AutonityCaller) EnodesWhitelist(opts *bind.CallOpts, arg0 *big.Int) (string, error) {
-	var (
-		ret0 = new(string)
-	)
-	out := ret0
-	err := _Autonity.contract.Call(opts, out, "enodesWhitelist", arg0)
-	return *ret0, err
-}
-
-// EnodesWhitelist is a free data retrieval call binding the contract method 0xa7b05df5.
-//
-// Solidity: function enodesWhitelist(uint256 ) view returns(string)
-func (_Autonity *AutonitySession) EnodesWhitelist(arg0 *big.Int) (string, error) {
-	return _Autonity.Contract.EnodesWhitelist(&_Autonity.CallOpts, arg0)
-}
-
-// EnodesWhitelist is a free data retrieval call binding the contract method 0xa7b05df5.
-//
-// Solidity: function enodesWhitelist(uint256 ) view returns(string)
-func (_Autonity *AutonityCallerSession) EnodesWhitelist(arg0 *big.Int) (string, error) {
-	return _Autonity.Contract.EnodesWhitelist(&_Autonity.CallOpts, arg0)
-}
-
-// GetAccountStake is a free data retrieval call binding the contract method 0x5e30913f.
-//
-// Solidity: function getAccountStake(address _account) view returns(uint256)
-func (_Autonity *AutonityCaller) GetAccountStake(opts *bind.CallOpts, _account common.Address) (*big.Int, error) {
-	var (
-		ret0 = new(*big.Int)
-	)
-	out := ret0
-	err := _Autonity.contract.Call(opts, out, "getAccountStake", _account)
-	return *ret0, err
-}
-
-// GetAccountStake is a free data retrieval call binding the contract method 0x5e30913f.
-//
-// Solidity: function getAccountStake(address _account) view returns(uint256)
-func (_Autonity *AutonitySession) GetAccountStake(_account common.Address) (*big.Int, error) {
-	return _Autonity.Contract.GetAccountStake(&_Autonity.CallOpts, _account)
-}
-
-// GetAccountStake is a free data retrieval call binding the contract method 0x5e30913f.
-//
-// Solidity: function getAccountStake(address _account) view returns(uint256)
-func (_Autonity *AutonityCallerSession) GetAccountStake(_account common.Address) (*big.Int, error) {
-	return _Autonity.Contract.GetAccountStake(&_Autonity.CallOpts, _account)
+// Solidity: function dumpEconomicMetrics() view returns((address[],uint8[],uint256[],uint256,uint256))
+func (_Autonity *AutonityCallerSession) DumpEconomicMetrics() (AutonityEconomicMetrics, error) {
+	return _Autonity.Contract.DumpEconomicMetrics(&_Autonity.CallOpts)
 }
 
 // GetCommittee is a free data retrieval call binding the contract method 0xab8f6ffe.
@@ -419,32 +348,6 @@ func (_Autonity *AutonitySession) GetCommittee() ([]AutonityCommitteeMember, err
 // Solidity: function getCommittee() view returns((address,uint256)[])
 func (_Autonity *AutonityCallerSession) GetCommittee() ([]AutonityCommitteeMember, error) {
 	return _Autonity.Contract.GetCommittee(&_Autonity.CallOpts)
-}
-
-// GetCurrentCommiteeSize is a free data retrieval call binding the contract method 0xfec1830f.
-//
-// Solidity: function getCurrentCommiteeSize() view returns(uint256)
-func (_Autonity *AutonityCaller) GetCurrentCommiteeSize(opts *bind.CallOpts) (*big.Int, error) {
-	var (
-		ret0 = new(*big.Int)
-	)
-	out := ret0
-	err := _Autonity.contract.Call(opts, out, "getCurrentCommiteeSize")
-	return *ret0, err
-}
-
-// GetCurrentCommiteeSize is a free data retrieval call binding the contract method 0xfec1830f.
-//
-// Solidity: function getCurrentCommiteeSize() view returns(uint256)
-func (_Autonity *AutonitySession) GetCurrentCommiteeSize() (*big.Int, error) {
-	return _Autonity.Contract.GetCurrentCommiteeSize(&_Autonity.CallOpts)
-}
-
-// GetCurrentCommiteeSize is a free data retrieval call binding the contract method 0xfec1830f.
-//
-// Solidity: function getCurrentCommiteeSize() view returns(uint256)
-func (_Autonity *AutonityCallerSession) GetCurrentCommiteeSize() (*big.Int, error) {
-	return _Autonity.Contract.GetCurrentCommiteeSize(&_Autonity.CallOpts)
 }
 
 // GetMaxCommitteeSize is a free data retrieval call binding the contract method 0x819b6463.
@@ -499,6 +402,36 @@ func (_Autonity *AutonityCallerSession) GetMinimumGasPrice() (*big.Int, error) {
 	return _Autonity.Contract.GetMinimumGasPrice(&_Autonity.CallOpts)
 }
 
+// GetNewContract is a free data retrieval call binding the contract method 0xb66b3e79.
+//
+// Solidity: function getNewContract() view returns(string, string)
+func (_Autonity *AutonityCaller) GetNewContract(opts *bind.CallOpts) (string, string, error) {
+	var (
+		ret0 = new(string)
+		ret1 = new(string)
+	)
+	out := &[]interface{}{
+		ret0,
+		ret1,
+	}
+	err := _Autonity.contract.Call(opts, out, "getNewContract")
+	return *ret0, *ret1, err
+}
+
+// GetNewContract is a free data retrieval call binding the contract method 0xb66b3e79.
+//
+// Solidity: function getNewContract() view returns(string, string)
+func (_Autonity *AutonitySession) GetNewContract() (string, string, error) {
+	return _Autonity.Contract.GetNewContract(&_Autonity.CallOpts)
+}
+
+// GetNewContract is a free data retrieval call binding the contract method 0xb66b3e79.
+//
+// Solidity: function getNewContract() view returns(string, string)
+func (_Autonity *AutonityCallerSession) GetNewContract() (string, string, error) {
+	return _Autonity.Contract.GetNewContract(&_Autonity.CallOpts)
+}
+
 // GetProposer is a free data retrieval call binding the contract method 0x5f7d3949.
 //
 // Solidity: function getProposer(uint256 height, uint256 round) view returns(address)
@@ -525,58 +458,6 @@ func (_Autonity *AutonityCallerSession) GetProposer(height *big.Int, round *big.
 	return _Autonity.Contract.GetProposer(&_Autonity.CallOpts, height, round)
 }
 
-// GetRate is a free data retrieval call binding the contract method 0x37cef791.
-//
-// Solidity: function getRate(address _account) view returns(uint256)
-func (_Autonity *AutonityCaller) GetRate(opts *bind.CallOpts, _account common.Address) (*big.Int, error) {
-	var (
-		ret0 = new(*big.Int)
-	)
-	out := ret0
-	err := _Autonity.contract.Call(opts, out, "getRate", _account)
-	return *ret0, err
-}
-
-// GetRate is a free data retrieval call binding the contract method 0x37cef791.
-//
-// Solidity: function getRate(address _account) view returns(uint256)
-func (_Autonity *AutonitySession) GetRate(_account common.Address) (*big.Int, error) {
-	return _Autonity.Contract.GetRate(&_Autonity.CallOpts, _account)
-}
-
-// GetRate is a free data retrieval call binding the contract method 0x37cef791.
-//
-// Solidity: function getRate(address _account) view returns(uint256)
-func (_Autonity *AutonityCallerSession) GetRate(_account common.Address) (*big.Int, error) {
-	return _Autonity.Contract.GetRate(&_Autonity.CallOpts, _account)
-}
-
-// GetStake is a free data retrieval call binding the contract method 0xfc0e3d90.
-//
-// Solidity: function getStake() view returns(uint256)
-func (_Autonity *AutonityCaller) GetStake(opts *bind.CallOpts) (*big.Int, error) {
-	var (
-		ret0 = new(*big.Int)
-	)
-	out := ret0
-	err := _Autonity.contract.Call(opts, out, "getStake")
-	return *ret0, err
-}
-
-// GetStake is a free data retrieval call binding the contract method 0xfc0e3d90.
-//
-// Solidity: function getStake() view returns(uint256)
-func (_Autonity *AutonitySession) GetStake() (*big.Int, error) {
-	return _Autonity.Contract.GetStake(&_Autonity.CallOpts)
-}
-
-// GetStake is a free data retrieval call binding the contract method 0xfc0e3d90.
-//
-// Solidity: function getStake() view returns(uint256)
-func (_Autonity *AutonityCallerSession) GetStake() (*big.Int, error) {
-	return _Autonity.Contract.GetStake(&_Autonity.CallOpts)
-}
-
 // GetStakeholders is a free data retrieval call binding the contract method 0xb6992247.
 //
 // Solidity: function getStakeholders() view returns(address[])
@@ -601,6 +482,92 @@ func (_Autonity *AutonitySession) GetStakeholders() ([]common.Address, error) {
 // Solidity: function getStakeholders() view returns(address[])
 func (_Autonity *AutonityCallerSession) GetStakeholders() ([]common.Address, error) {
 	return _Autonity.Contract.GetStakeholders(&_Autonity.CallOpts)
+}
+
+// GetState is a free data retrieval call binding the contract method 0x1865c57d.
+//
+// Solidity: function getState() view returns(address[] _addr, string[] _enode, uint256[] _userType, uint256[] _stake, address _operatorAccount, uint256 _minGasPrice, uint256 _committeeSize, string _contractVersion)
+func (_Autonity *AutonityCaller) GetState(opts *bind.CallOpts) (struct {
+	Addr            []common.Address
+	Enode           []string
+	UserType        []*big.Int
+	Stake           []*big.Int
+	OperatorAccount common.Address
+	MinGasPrice     *big.Int
+	CommitteeSize   *big.Int
+	ContractVersion string
+}, error) {
+	ret := new(struct {
+		Addr            []common.Address
+		Enode           []string
+		UserType        []*big.Int
+		Stake           []*big.Int
+		OperatorAccount common.Address
+		MinGasPrice     *big.Int
+		CommitteeSize   *big.Int
+		ContractVersion string
+	})
+	out := ret
+	err := _Autonity.contract.Call(opts, out, "getState")
+	return *ret, err
+}
+
+// GetState is a free data retrieval call binding the contract method 0x1865c57d.
+//
+// Solidity: function getState() view returns(address[] _addr, string[] _enode, uint256[] _userType, uint256[] _stake, address _operatorAccount, uint256 _minGasPrice, uint256 _committeeSize, string _contractVersion)
+func (_Autonity *AutonitySession) GetState() (struct {
+	Addr            []common.Address
+	Enode           []string
+	UserType        []*big.Int
+	Stake           []*big.Int
+	OperatorAccount common.Address
+	MinGasPrice     *big.Int
+	CommitteeSize   *big.Int
+	ContractVersion string
+}, error) {
+	return _Autonity.Contract.GetState(&_Autonity.CallOpts)
+}
+
+// GetState is a free data retrieval call binding the contract method 0x1865c57d.
+//
+// Solidity: function getState() view returns(address[] _addr, string[] _enode, uint256[] _userType, uint256[] _stake, address _operatorAccount, uint256 _minGasPrice, uint256 _committeeSize, string _contractVersion)
+func (_Autonity *AutonityCallerSession) GetState() (struct {
+	Addr            []common.Address
+	Enode           []string
+	UserType        []*big.Int
+	Stake           []*big.Int
+	OperatorAccount common.Address
+	MinGasPrice     *big.Int
+	CommitteeSize   *big.Int
+	ContractVersion string
+}, error) {
+	return _Autonity.Contract.GetState(&_Autonity.CallOpts)
+}
+
+// GetUser is a free data retrieval call binding the contract method 0x6f77926b.
+//
+// Solidity: function getUser(address _account) view returns((address,uint8,uint256,string))
+func (_Autonity *AutonityCaller) GetUser(opts *bind.CallOpts, _account common.Address) (AutonityUser, error) {
+	var (
+		ret0 = new(AutonityUser)
+	)
+	out := ret0
+	err := _Autonity.contract.Call(opts, out, "getUser", _account)
+	return *ret0, err
+}
+
+// GetUser is a free data retrieval call binding the contract method 0x6f77926b.
+//
+// Solidity: function getUser(address _account) view returns((address,uint8,uint256,string))
+func (_Autonity *AutonitySession) GetUser(_account common.Address) (AutonityUser, error) {
+	return _Autonity.Contract.GetUser(&_Autonity.CallOpts, _account)
+}
+
+// GetUser is a free data retrieval call binding the contract method 0x6f77926b.
+//
+// Solidity: function getUser(address _account) view returns((address,uint8,uint256,string))
+func (_Autonity *AutonityCallerSession) GetUser(_account common.Address) (AutonityUser, error) {
+	return _Autonity.Contract.GetUser(&_Autonity.CallOpts, _account)
 }
 
 // GetValidators is a free data retrieval call binding the contract method 0xb7ab4db5.
@@ -681,30 +648,30 @@ func (_Autonity *AutonityCallerSession) GetWhitelist() ([]string, error) {
 	return _Autonity.Contract.GetWhitelist(&_Autonity.CallOpts)
 }
 
-// MyUserType is a free data retrieval call binding the contract method 0x74be8f02.
+// Name is a free data retrieval call binding the contract method 0x06fdde03.
 //
-// Solidity: function myUserType() view returns(uint8)
-func (_Autonity *AutonityCaller) MyUserType(opts *bind.CallOpts) (uint8, error) {
+// Solidity: function name() pure returns(string)
+func (_Autonity *AutonityCaller) Name(opts *bind.CallOpts) (string, error) {
 	var (
-		ret0 = new(uint8)
+		ret0 = new(string)
 	)
 	out := ret0
-	err := _Autonity.contract.Call(opts, out, "myUserType")
+	err := _Autonity.contract.Call(opts, out, "name")
 	return *ret0, err
 }
 
-// MyUserType is a free data retrieval call binding the contract method 0x74be8f02.
+// Name is a free data retrieval call binding the contract method 0x06fdde03.
 //
-// Solidity: function myUserType() view returns(uint8)
-func (_Autonity *AutonitySession) MyUserType() (uint8, error) {
-	return _Autonity.Contract.MyUserType(&_Autonity.CallOpts)
+// Solidity: function name() pure returns(string)
+func (_Autonity *AutonitySession) Name() (string, error) {
+	return _Autonity.Contract.Name(&_Autonity.CallOpts)
 }
 
-// MyUserType is a free data retrieval call binding the contract method 0x74be8f02.
+// Name is a free data retrieval call binding the contract method 0x06fdde03.
 //
-// Solidity: function myUserType() view returns(uint8)
-func (_Autonity *AutonityCallerSession) MyUserType() (uint8, error) {
-	return _Autonity.Contract.MyUserType(&_Autonity.CallOpts)
+// Solidity: function name() pure returns(string)
+func (_Autonity *AutonityCallerSession) Name() (string, error) {
+	return _Autonity.Contract.Name(&_Autonity.CallOpts)
 }
 
 // OperatorAccount is a free data retrieval call binding the contract method 0x2801643d.
@@ -733,80 +700,30 @@ func (_Autonity *AutonityCallerSession) OperatorAccount() (common.Address, error
 	return _Autonity.Contract.OperatorAccount(&_Autonity.CallOpts)
 }
 
-// RetrieveContract is a free data retrieval call binding the contract method 0x61d9d615.
+// Symbol is a free data retrieval call binding the contract method 0x95d89b41.
 //
-// Solidity: function retrieveContract() view returns(string, string)
-func (_Autonity *AutonityCaller) RetrieveContract(opts *bind.CallOpts) (string, string, error) {
+// Solidity: function symbol() pure returns(string)
+func (_Autonity *AutonityCaller) Symbol(opts *bind.CallOpts) (string, error) {
 	var (
 		ret0 = new(string)
-		ret1 = new(string)
 	)
-	out := &[]interface{}{
-		ret0,
-		ret1,
-	}
-	err := _Autonity.contract.Call(opts, out, "retrieveContract")
-	return *ret0, *ret1, err
+	out := ret0
+	err := _Autonity.contract.Call(opts, out, "symbol")
+	return *ret0, err
 }
 
-// RetrieveContract is a free data retrieval call binding the contract method 0x61d9d615.
+// Symbol is a free data retrieval call binding the contract method 0x95d89b41.
 //
-// Solidity: function retrieveContract() view returns(string, string)
-func (_Autonity *AutonitySession) RetrieveContract() (string, string, error) {
-	return _Autonity.Contract.RetrieveContract(&_Autonity.CallOpts)
+// Solidity: function symbol() pure returns(string)
+func (_Autonity *AutonitySession) Symbol() (string, error) {
+	return _Autonity.Contract.Symbol(&_Autonity.CallOpts)
 }
 
-// RetrieveContract is a free data retrieval call binding the contract method 0x61d9d615.
+// Symbol is a free data retrieval call binding the contract method 0x95d89b41.
 //
-// Solidity: function retrieveContract() view returns(string, string)
-func (_Autonity *AutonityCallerSession) RetrieveContract() (string, string, error) {
-	return _Autonity.Contract.RetrieveContract(&_Autonity.CallOpts)
-}
-
-// RetrieveState is a free data retrieval call binding the contract method 0x11879449.
-//
-// Solidity: function retrieveState() view returns(address[], string[], uint256[], uint256[], uint256[], address, uint256, uint256, uint256, string)
-func (_Autonity *AutonityCaller) RetrieveState(opts *bind.CallOpts) ([]common.Address, []string, []*big.Int, []*big.Int, []*big.Int, common.Address, *big.Int, *big.Int, *big.Int, string, error) {
-	var (
-		ret0 = new([]common.Address)
-		ret1 = new([]string)
-		ret2 = new([]*big.Int)
-		ret3 = new([]*big.Int)
-		ret4 = new([]*big.Int)
-		ret5 = new(common.Address)
-		ret6 = new(*big.Int)
-		ret7 = new(*big.Int)
-		ret8 = new(*big.Int)
-		ret9 = new(string)
-	)
-	out := &[]interface{}{
-		ret0,
-		ret1,
-		ret2,
-		ret3,
-		ret4,
-		ret5,
-		ret6,
-		ret7,
-		ret8,
-		ret9,
-	}
-	err := _Autonity.contract.Call(opts, out, "retrieveState")
-	return *ret0, *ret1, *ret2, *ret3, *ret4, *ret5, *ret6, *ret7, *ret8, *ret9, err
-}
-
-// RetrieveState is a free data retrieval call binding the contract method 0x11879449.
-//
-// Solidity: function retrieveState() view returns(address[], string[], uint256[], uint256[], uint256[], address, uint256, uint256, uint256, string)
-func (_Autonity *AutonitySession) RetrieveState() ([]common.Address, []string, []*big.Int, []*big.Int, []*big.Int, common.Address, *big.Int, *big.Int, *big.Int, string, error) {
-	return _Autonity.Contract.RetrieveState(&_Autonity.CallOpts)
-}
-
-// RetrieveState is a free data retrieval call binding the contract method 0x11879449.
-//
-// Solidity: function retrieveState() view returns(address[], string[], uint256[], uint256[], uint256[], address, uint256, uint256, uint256, string)
-func (_Autonity *AutonityCallerSession) RetrieveState() ([]common.Address, []string, []*big.Int, []*big.Int, []*big.Int, common.Address, *big.Int, *big.Int, *big.Int, string, error) {
-	return _Autonity.Contract.RetrieveState(&_Autonity.CallOpts)
+// Solidity: function symbol() pure returns(string)
+func (_Autonity *AutonityCallerSession) Symbol() (string, error) {
+	return _Autonity.Contract.Symbol(&_Autonity.CallOpts)
 }
 
 // TotalSupply is a free data retrieval call binding the contract method 0x18160ddd.
@@ -835,67 +752,67 @@ func (_Autonity *AutonityCallerSession) TotalSupply() (*big.Int, error) {
 	return _Autonity.Contract.TotalSupply(&_Autonity.CallOpts)
 }
 
-// AddParticipant is a paid mutator transaction binding the contract method 0xb68feb84.
+// AddUser is a paid mutator transaction binding the contract method 0x4102efb1.
 //
-// Solidity: function addParticipant(address _address, string _enode) returns()
-func (_Autonity *AutonityTransactor) AddParticipant(opts *bind.TransactOpts, _address common.Address, _enode string) (*types.Transaction, error) {
-	return _Autonity.contract.Transact(opts, "addParticipant", _address, _enode)
+// Solidity: function addUser(address _address, uint256 _stake, string _enode, uint8 _role) returns()
+func (_Autonity *AutonityTransactor) AddUser(opts *bind.TransactOpts, _address common.Address, _stake *big.Int, _enode string, _role uint8) (*types.Transaction, error) {
+	return _Autonity.contract.Transact(opts, "addUser", _address, _stake, _enode, _role)
 }
 
-// AddParticipant is a paid mutator transaction binding the contract method 0xb68feb84.
+// AddUser is a paid mutator transaction binding the contract method 0x4102efb1.
 //
-// Solidity: function addParticipant(address _address, string _enode) returns()
-func (_Autonity *AutonitySession) AddParticipant(_address common.Address, _enode string) (*types.Transaction, error) {
-	return _Autonity.Contract.AddParticipant(&_Autonity.TransactOpts, _address, _enode)
+// Solidity: function addUser(address _address, uint256 _stake, string _enode, uint8 _role) returns()
+func (_Autonity *AutonitySession) AddUser(_address common.Address, _stake *big.Int, _enode string, _role uint8) (*types.Transaction, error) {
+	return _Autonity.Contract.AddUser(&_Autonity.TransactOpts, _address, _stake, _enode, _role)
 }
 
-// AddParticipant is a paid mutator transaction binding the contract method 0xb68feb84.
+// AddUser is a paid mutator transaction binding the contract method 0x4102efb1.
 //
-// Solidity: function addParticipant(address _address, string _enode) returns()
-func (_Autonity *AutonityTransactorSession) AddParticipant(_address common.Address, _enode string) (*types.Transaction, error) {
-	return _Autonity.Contract.AddParticipant(&_Autonity.TransactOpts, _address, _enode)
+// Solidity: function addUser(address _address, uint256 _stake, string _enode, uint8 _role) returns()
+func (_Autonity *AutonityTransactorSession) AddUser(_address common.Address, _stake *big.Int, _enode string, _role uint8) (*types.Transaction, error) {
+	return _Autonity.Contract.AddUser(&_Autonity.TransactOpts, _address, _stake, _enode, _role)
 }
 
-// AddStakeholder is a paid mutator transaction binding the contract method 0x27e06247.
+// Approve is a paid mutator transaction binding the contract method 0x095ea7b3.
 //
-// Solidity: function addStakeholder(address _address, string _enode, uint256 _stake) returns()
-func (_Autonity *AutonityTransactor) AddStakeholder(opts *bind.TransactOpts, _address common.Address, _enode string, _stake *big.Int) (*types.Transaction, error) {
-	return _Autonity.contract.Transact(opts, "addStakeholder", _address, _enode, _stake)
+// Solidity: function approve(address spender, uint256 amount) returns(bool)
+func (_Autonity *AutonityTransactor) Approve(opts *bind.TransactOpts, spender common.Address, amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.contract.Transact(opts, "approve", spender, amount)
 }
 
-// AddStakeholder is a paid mutator transaction binding the contract method 0x27e06247.
+// Approve is a paid mutator transaction binding the contract method 0x095ea7b3.
 //
-// Solidity: function addStakeholder(address _address, string _enode, uint256 _stake) returns()
-func (_Autonity *AutonitySession) AddStakeholder(_address common.Address, _enode string, _stake *big.Int) (*types.Transaction, error) {
-	return _Autonity.Contract.AddStakeholder(&_Autonity.TransactOpts, _address, _enode, _stake)
+// Solidity: function approve(address spender, uint256 amount) returns(bool)
+func (_Autonity *AutonitySession) Approve(spender common.Address, amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.Contract.Approve(&_Autonity.TransactOpts, spender, amount)
 }
 
-// AddStakeholder is a paid mutator transaction binding the contract method 0x27e06247.
+// Approve is a paid mutator transaction binding the contract method 0x095ea7b3.
 //
-// Solidity: function addStakeholder(address _address, string _enode, uint256 _stake) returns()
-func (_Autonity *AutonityTransactorSession) AddStakeholder(_address common.Address, _enode string, _stake *big.Int) (*types.Transaction, error) {
-	return _Autonity.Contract.AddStakeholder(&_Autonity.TransactOpts, _address, _enode, _stake)
+// Solidity: function approve(address spender, uint256 amount) returns(bool)
+func (_Autonity *AutonityTransactorSession) Approve(spender common.Address, amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.Contract.Approve(&_Autonity.TransactOpts, spender, amount)
 }
 
-// AddValidator is a paid mutator transaction binding the contract method 0x01736c35.
+// Burn is a paid mutator transaction binding the contract method 0x9dc29fac.
 //
-// Solidity: function addValidator(address _address, uint256 _stake, string _enode) returns()
-func (_Autonity *AutonityTransactor) AddValidator(opts *bind.TransactOpts, _address common.Address, _stake *big.Int, _enode string) (*types.Transaction, error) {
-	return _Autonity.contract.Transact(opts, "addValidator", _address, _stake, _enode)
+// Solidity: function burn(address _account, uint256 _amount) returns()
+func (_Autonity *AutonityTransactor) Burn(opts *bind.TransactOpts, _account common.Address, _amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.contract.Transact(opts, "burn", _account, _amount)
 }
 
-// AddValidator is a paid mutator transaction binding the contract method 0x01736c35.
+// Burn is a paid mutator transaction binding the contract method 0x9dc29fac.
 //
-// Solidity: function addValidator(address _address, uint256 _stake, string _enode) returns()
-func (_Autonity *AutonitySession) AddValidator(_address common.Address, _stake *big.Int, _enode string) (*types.Transaction, error) {
-	return _Autonity.Contract.AddValidator(&_Autonity.TransactOpts, _address, _stake, _enode)
+// Solidity: function burn(address _account, uint256 _amount) returns()
+func (_Autonity *AutonitySession) Burn(_account common.Address, _amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.Contract.Burn(&_Autonity.TransactOpts, _account, _amount)
 }
 
-// AddValidator is a paid mutator transaction binding the contract method 0x01736c35.
+// Burn is a paid mutator transaction binding the contract method 0x9dc29fac.
 //
-// Solidity: function addValidator(address _address, uint256 _stake, string _enode) returns()
-func (_Autonity *AutonityTransactorSession) AddValidator(_address common.Address, _stake *big.Int, _enode string) (*types.Transaction, error) {
-	return _Autonity.Contract.AddValidator(&_Autonity.TransactOpts, _address, _stake, _enode)
+// Solidity: function burn(address _account, uint256 _amount) returns()
+func (_Autonity *AutonityTransactorSession) Burn(_account common.Address, _amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.Contract.Burn(&_Autonity.TransactOpts, _account, _amount)
 }
 
 // ChangeUserType is a paid mutator transaction binding the contract method 0x766f1fa6.
@@ -942,170 +859,149 @@ func (_Autonity *AutonityTransactorSession) ComputeCommittee() (*types.Transacti
 
 // Finalize is a paid mutator transaction binding the contract method 0x05261aea.
 //
-// Solidity: function finalize(uint256 _amount) returns(bool, (address,uint256)[])
-func (_Autonity *AutonityTransactor) Finalize(opts *bind.TransactOpts, _amount *big.Int) (*types.Transaction, error) {
-	return _Autonity.contract.Transact(opts, "finalize", _amount)
+// Solidity: function finalize(uint256 amount) returns(bool, (address,uint256)[])
+func (_Autonity *AutonityTransactor) Finalize(opts *bind.TransactOpts, amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.contract.Transact(opts, "finalize", amount)
 }
 
 // Finalize is a paid mutator transaction binding the contract method 0x05261aea.
 //
-// Solidity: function finalize(uint256 _amount) returns(bool, (address,uint256)[])
-func (_Autonity *AutonitySession) Finalize(_amount *big.Int) (*types.Transaction, error) {
-	return _Autonity.Contract.Finalize(&_Autonity.TransactOpts, _amount)
+// Solidity: function finalize(uint256 amount) returns(bool, (address,uint256)[])
+func (_Autonity *AutonitySession) Finalize(amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.Contract.Finalize(&_Autonity.TransactOpts, amount)
 }
 
 // Finalize is a paid mutator transaction binding the contract method 0x05261aea.
 //
-// Solidity: function finalize(uint256 _amount) returns(bool, (address,uint256)[])
-func (_Autonity *AutonityTransactorSession) Finalize(_amount *big.Int) (*types.Transaction, error) {
-	return _Autonity.Contract.Finalize(&_Autonity.TransactOpts, _amount)
+// Solidity: function finalize(uint256 amount) returns(bool, (address,uint256)[])
+func (_Autonity *AutonityTransactorSession) Finalize(amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.Contract.Finalize(&_Autonity.TransactOpts, amount)
 }
 
-// MintStake is a paid mutator transaction binding the contract method 0xca43c38f.
+// Mint is a paid mutator transaction binding the contract method 0x40c10f19.
 //
-// Solidity: function mintStake(address _account, uint256 _amount) returns()
-func (_Autonity *AutonityTransactor) MintStake(opts *bind.TransactOpts, _account common.Address, _amount *big.Int) (*types.Transaction, error) {
-	return _Autonity.contract.Transact(opts, "mintStake", _account, _amount)
+// Solidity: function mint(address _account, uint256 _amount) returns()
+func (_Autonity *AutonityTransactor) Mint(opts *bind.TransactOpts, _account common.Address, _amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.contract.Transact(opts, "mint", _account, _amount)
 }
 
-// MintStake is a paid mutator transaction binding the contract method 0xca43c38f.
+// Mint is a paid mutator transaction binding the contract method 0x40c10f19.
 //
-// Solidity: function mintStake(address _account, uint256 _amount) returns()
-func (_Autonity *AutonitySession) MintStake(_account common.Address, _amount *big.Int) (*types.Transaction, error) {
-	return _Autonity.Contract.MintStake(&_Autonity.TransactOpts, _account, _amount)
+// Solidity: function mint(address _account, uint256 _amount) returns()
+func (_Autonity *AutonitySession) Mint(_account common.Address, _amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.Contract.Mint(&_Autonity.TransactOpts, _account, _amount)
 }
 
-// MintStake is a paid mutator transaction binding the contract method 0xca43c38f.
+// Mint is a paid mutator transaction binding the contract method 0x40c10f19.
 //
-// Solidity: function mintStake(address _account, uint256 _amount) returns()
-func (_Autonity *AutonityTransactorSession) MintStake(_account common.Address, _amount *big.Int) (*types.Transaction, error) {
-	return _Autonity.Contract.MintStake(&_Autonity.TransactOpts, _account, _amount)
-}
-
-// RedeemStake is a paid mutator transaction binding the contract method 0xdfa6bd46.
-//
-// Solidity: function redeemStake(address _account, uint256 _amount) returns()
-func (_Autonity *AutonityTransactor) RedeemStake(opts *bind.TransactOpts, _account common.Address, _amount *big.Int) (*types.Transaction, error) {
-	return _Autonity.contract.Transact(opts, "redeemStake", _account, _amount)
-}
-
-// RedeemStake is a paid mutator transaction binding the contract method 0xdfa6bd46.
-//
-// Solidity: function redeemStake(address _account, uint256 _amount) returns()
-func (_Autonity *AutonitySession) RedeemStake(_account common.Address, _amount *big.Int) (*types.Transaction, error) {
-	return _Autonity.Contract.RedeemStake(&_Autonity.TransactOpts, _account, _amount)
-}
-
-// RedeemStake is a paid mutator transaction binding the contract method 0xdfa6bd46.
-//
-// Solidity: function redeemStake(address _account, uint256 _amount) returns()
-func (_Autonity *AutonityTransactorSession) RedeemStake(_account common.Address, _amount *big.Int) (*types.Transaction, error) {
-	return _Autonity.Contract.RedeemStake(&_Autonity.TransactOpts, _account, _amount)
+// Solidity: function mint(address _account, uint256 _amount) returns()
+func (_Autonity *AutonityTransactorSession) Mint(_account common.Address, _amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.Contract.Mint(&_Autonity.TransactOpts, _account, _amount)
 }
 
 // RemoveUser is a paid mutator transaction binding the contract method 0x98575188.
 //
-// Solidity: function removeUser(address _address) returns()
-func (_Autonity *AutonityTransactor) RemoveUser(opts *bind.TransactOpts, _address common.Address) (*types.Transaction, error) {
-	return _Autonity.contract.Transact(opts, "removeUser", _address)
+// Solidity: function removeUser(address account) returns()
+func (_Autonity *AutonityTransactor) RemoveUser(opts *bind.TransactOpts, account common.Address) (*types.Transaction, error) {
+	return _Autonity.contract.Transact(opts, "removeUser", account)
 }
 
 // RemoveUser is a paid mutator transaction binding the contract method 0x98575188.
 //
-// Solidity: function removeUser(address _address) returns()
-func (_Autonity *AutonitySession) RemoveUser(_address common.Address) (*types.Transaction, error) {
-	return _Autonity.Contract.RemoveUser(&_Autonity.TransactOpts, _address)
+// Solidity: function removeUser(address account) returns()
+func (_Autonity *AutonitySession) RemoveUser(account common.Address) (*types.Transaction, error) {
+	return _Autonity.Contract.RemoveUser(&_Autonity.TransactOpts, account)
 }
 
 // RemoveUser is a paid mutator transaction binding the contract method 0x98575188.
 //
-// Solidity: function removeUser(address _address) returns()
-func (_Autonity *AutonityTransactorSession) RemoveUser(_address common.Address) (*types.Transaction, error) {
-	return _Autonity.Contract.RemoveUser(&_Autonity.TransactOpts, _address)
-}
-
-// Send is a paid mutator transaction binding the contract method 0xd0679d34.
-//
-// Solidity: function send(address _recipient, uint256 _amount) returns(bool)
-func (_Autonity *AutonityTransactor) Send(opts *bind.TransactOpts, _recipient common.Address, _amount *big.Int) (*types.Transaction, error) {
-	return _Autonity.contract.Transact(opts, "send", _recipient, _amount)
-}
-
-// Send is a paid mutator transaction binding the contract method 0xd0679d34.
-//
-// Solidity: function send(address _recipient, uint256 _amount) returns(bool)
-func (_Autonity *AutonitySession) Send(_recipient common.Address, _amount *big.Int) (*types.Transaction, error) {
-	return _Autonity.Contract.Send(&_Autonity.TransactOpts, _recipient, _amount)
-}
-
-// Send is a paid mutator transaction binding the contract method 0xd0679d34.
-//
-// Solidity: function send(address _recipient, uint256 _amount) returns(bool)
-func (_Autonity *AutonityTransactorSession) Send(_recipient common.Address, _amount *big.Int) (*types.Transaction, error) {
-	return _Autonity.Contract.Send(&_Autonity.TransactOpts, _recipient, _amount)
-}
-
-// SetCommissionRate is a paid mutator transaction binding the contract method 0x19fac8fd.
-//
-// Solidity: function setCommissionRate(uint256 _rate) returns(bool)
-func (_Autonity *AutonityTransactor) SetCommissionRate(opts *bind.TransactOpts, _rate *big.Int) (*types.Transaction, error) {
-	return _Autonity.contract.Transact(opts, "setCommissionRate", _rate)
-}
-
-// SetCommissionRate is a paid mutator transaction binding the contract method 0x19fac8fd.
-//
-// Solidity: function setCommissionRate(uint256 _rate) returns(bool)
-func (_Autonity *AutonitySession) SetCommissionRate(_rate *big.Int) (*types.Transaction, error) {
-	return _Autonity.Contract.SetCommissionRate(&_Autonity.TransactOpts, _rate)
-}
-
-// SetCommissionRate is a paid mutator transaction binding the contract method 0x19fac8fd.
-//
-// Solidity: function setCommissionRate(uint256 _rate) returns(bool)
-func (_Autonity *AutonityTransactorSession) SetCommissionRate(_rate *big.Int) (*types.Transaction, error) {
-	return _Autonity.Contract.SetCommissionRate(&_Autonity.TransactOpts, _rate)
+// Solidity: function removeUser(address account) returns()
+func (_Autonity *AutonityTransactorSession) RemoveUser(account common.Address) (*types.Transaction, error) {
+	return _Autonity.Contract.RemoveUser(&_Autonity.TransactOpts, account)
 }
 
 // SetCommitteeSize is a paid mutator transaction binding the contract method 0x8bac7dad.
 //
-// Solidity: function setCommitteeSize(uint256 _size) returns()
-func (_Autonity *AutonityTransactor) SetCommitteeSize(opts *bind.TransactOpts, _size *big.Int) (*types.Transaction, error) {
-	return _Autonity.contract.Transact(opts, "setCommitteeSize", _size)
+// Solidity: function setCommitteeSize(uint256 size) returns()
+func (_Autonity *AutonityTransactor) SetCommitteeSize(opts *bind.TransactOpts, size *big.Int) (*types.Transaction, error) {
+	return _Autonity.contract.Transact(opts, "setCommitteeSize", size)
 }
 
 // SetCommitteeSize is a paid mutator transaction binding the contract method 0x8bac7dad.
 //
-// Solidity: function setCommitteeSize(uint256 _size) returns()
-func (_Autonity *AutonitySession) SetCommitteeSize(_size *big.Int) (*types.Transaction, error) {
-	return _Autonity.Contract.SetCommitteeSize(&_Autonity.TransactOpts, _size)
+// Solidity: function setCommitteeSize(uint256 size) returns()
+func (_Autonity *AutonitySession) SetCommitteeSize(size *big.Int) (*types.Transaction, error) {
+	return _Autonity.Contract.SetCommitteeSize(&_Autonity.TransactOpts, size)
 }
 
 // SetCommitteeSize is a paid mutator transaction binding the contract method 0x8bac7dad.
 //
-// Solidity: function setCommitteeSize(uint256 _size) returns()
-func (_Autonity *AutonityTransactorSession) SetCommitteeSize(_size *big.Int) (*types.Transaction, error) {
-	return _Autonity.Contract.SetCommitteeSize(&_Autonity.TransactOpts, _size)
+// Solidity: function setCommitteeSize(uint256 size) returns()
+func (_Autonity *AutonityTransactorSession) SetCommitteeSize(size *big.Int) (*types.Transaction, error) {
+	return _Autonity.Contract.SetCommitteeSize(&_Autonity.TransactOpts, size)
 }
 
 // SetMinimumGasPrice is a paid mutator transaction binding the contract method 0xd249b31c.
 //
-// Solidity: function setMinimumGasPrice(uint256 _value) returns()
-func (_Autonity *AutonityTransactor) SetMinimumGasPrice(opts *bind.TransactOpts, _value *big.Int) (*types.Transaction, error) {
-	return _Autonity.contract.Transact(opts, "setMinimumGasPrice", _value)
+// Solidity: function setMinimumGasPrice(uint256 price) returns()
+func (_Autonity *AutonityTransactor) SetMinimumGasPrice(opts *bind.TransactOpts, price *big.Int) (*types.Transaction, error) {
+	return _Autonity.contract.Transact(opts, "setMinimumGasPrice", price)
 }
 
 // SetMinimumGasPrice is a paid mutator transaction binding the contract method 0xd249b31c.
 //
-// Solidity: function setMinimumGasPrice(uint256 _value) returns()
-func (_Autonity *AutonitySession) SetMinimumGasPrice(_value *big.Int) (*types.Transaction, error) {
-	return _Autonity.Contract.SetMinimumGasPrice(&_Autonity.TransactOpts, _value)
+// Solidity: function setMinimumGasPrice(uint256 price) returns()
+func (_Autonity *AutonitySession) SetMinimumGasPrice(price *big.Int) (*types.Transaction, error) {
+	return _Autonity.Contract.SetMinimumGasPrice(&_Autonity.TransactOpts, price)
 }
 
 // SetMinimumGasPrice is a paid mutator transaction binding the contract method 0xd249b31c.
 //
-// Solidity: function setMinimumGasPrice(uint256 _value) returns()
-func (_Autonity *AutonityTransactorSession) SetMinimumGasPrice(_value *big.Int) (*types.Transaction, error) {
-	return _Autonity.Contract.SetMinimumGasPrice(&_Autonity.TransactOpts, _value)
+// Solidity: function setMinimumGasPrice(uint256 price) returns()
+func (_Autonity *AutonityTransactorSession) SetMinimumGasPrice(price *big.Int) (*types.Transaction, error) {
+	return _Autonity.Contract.SetMinimumGasPrice(&_Autonity.TransactOpts, price)
+}
+
+// Transfer is a paid mutator transaction binding the contract method 0xa9059cbb.
+//
+// Solidity: function transfer(address _recipient, uint256 _amount) returns(bool)
+func (_Autonity *AutonityTransactor) Transfer(opts *bind.TransactOpts, _recipient common.Address, _amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.contract.Transact(opts, "transfer", _recipient, _amount)
+}
+
+// Transfer is a paid mutator transaction binding the contract method 0xa9059cbb.
+//
+// Solidity: function transfer(address _recipient, uint256 _amount) returns(bool)
+func (_Autonity *AutonitySession) Transfer(_recipient common.Address, _amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.Contract.Transfer(&_Autonity.TransactOpts, _recipient, _amount)
+}
+
+// Transfer is a paid mutator transaction binding the contract method 0xa9059cbb.
+//
+// Solidity: function transfer(address _recipient, uint256 _amount) returns(bool)
+func (_Autonity *AutonityTransactorSession) Transfer(_recipient common.Address, _amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.Contract.Transfer(&_Autonity.TransactOpts, _recipient, _amount)
+}
+
+// TransferFrom is a paid mutator transaction binding the contract method 0x23b872dd.
+//
+// Solidity: function transferFrom(address sender, address recipient, uint256 amount) returns(bool)
+func (_Autonity *AutonityTransactor) TransferFrom(opts *bind.TransactOpts, sender common.Address, recipient common.Address, amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.contract.Transact(opts, "transferFrom", sender, recipient, amount)
+}
+
+// TransferFrom is a paid mutator transaction binding the contract method 0x23b872dd.
+//
+// Solidity: function transferFrom(address sender, address recipient, uint256 amount) returns(bool)
+func (_Autonity *AutonitySession) TransferFrom(sender common.Address, recipient common.Address, amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.Contract.TransferFrom(&_Autonity.TransactOpts, sender, recipient, amount)
+}
+
+// TransferFrom is a paid mutator transaction binding the contract method 0x23b872dd.
+//
+// Solidity: function transferFrom(address sender, address recipient, uint256 amount) returns(bool)
+func (_Autonity *AutonityTransactorSession) TransferFrom(sender common.Address, recipient common.Address, amount *big.Int) (*types.Transaction, error) {
+	return _Autonity.Contract.TransferFrom(&_Autonity.TransactOpts, sender, recipient, amount)
 }
 
 // UpgradeContract is a paid mutator transaction binding the contract method 0xf072929d.
@@ -1171,9 +1067,9 @@ func (_Autonity *AutonityTransactorSession) Receive() (*types.Transaction, error
 	return _Autonity.Contract.Receive(&_Autonity.TransactOpts)
 }
 
-// AutonityAddParticipantIterator is returned from FilterAddParticipant and is used to iterate over the raw logs and unpacked data for AddParticipant events raised by the Autonity contract.
-type AutonityAddParticipantIterator struct {
-	Event *AutonityAddParticipant // Event containing the contract specifics and raw log
+// AutonityApprovalIterator is returned from FilterApproval and is used to iterate over the raw logs and unpacked data for Approval events raised by the Autonity contract.
+type AutonityApprovalIterator struct {
+	Event *AutonityApproval // Event containing the contract specifics and raw log
 
 	contract *bind.BoundContract // Generic contract to use for unpacking event data
 	event    string              // Event name to use for unpacking event data
@@ -1187,7 +1083,7 @@ type AutonityAddParticipantIterator struct {
 // Next advances the iterator to the subsequent event, returning whether there
 // are any more events found. In case of a retrieval or parsing error, false is
 // returned and Error() can be queried for the exact failure.
-func (it *AutonityAddParticipantIterator) Next() bool {
+func (it *AutonityApprovalIterator) Next() bool {
 	// If the iterator failed, stop iterating
 	if it.fail != nil {
 		return false
@@ -1196,7 +1092,7 @@ func (it *AutonityAddParticipantIterator) Next() bool {
 	if it.done {
 		select {
 		case log := <-it.logs:
-			it.Event = new(AutonityAddParticipant)
+			it.Event = new(AutonityApproval)
 			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
 				it.fail = err
 				return false
@@ -1211,7 +1107,7 @@ func (it *AutonityAddParticipantIterator) Next() bool {
 	// Iterator still in progress, wait for either a data or an error event
 	select {
 	case log := <-it.logs:
-		it.Event = new(AutonityAddParticipant)
+		it.Event = new(AutonityApproval)
 		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
 			it.fail = err
 			return false
@@ -1227,42 +1123,61 @@ func (it *AutonityAddParticipantIterator) Next() bool {
 }
 
 // Error returns any retrieval or parsing error occurred during filtering.
-func (it *AutonityAddParticipantIterator) Error() error {
+func (it *AutonityApprovalIterator) Error() error {
 	return it.fail
 }
 
 // Close terminates the iteration process, releasing any pending underlying
 // resources.
-func (it *AutonityAddParticipantIterator) Close() error {
+func (it *AutonityApprovalIterator) Close() error {
 	it.sub.Unsubscribe()
 	return nil
 }
 
-// AutonityAddParticipant represents a AddParticipant event raised by the Autonity contract.
-type AutonityAddParticipant struct {
-	Address common.Address
-	Stake   *big.Int
+// AutonityApproval represents a Approval event raised by the Autonity contract.
+type AutonityApproval struct {
+	Owner   common.Address
+	Spender common.Address
+	Value   *big.Int
 	Raw     types.Log // Blockchain specific contextual infos
 }
 
-// FilterAddParticipant is a free log retrieval operation binding the contract event 0x9a3241a61899aa3b76752287aeacbe5298c70570fac9796bbf4716964d1a0147.
+// FilterApproval is a free log retrieval operation binding the contract event 0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925.
 //
-// Solidity: event AddParticipant(address _address, uint256 _stake)
-func (_Autonity *AutonityFilterer) FilterAddParticipant(opts *bind.FilterOpts) (*AutonityAddParticipantIterator, error) {
+// Solidity: event Approval(address indexed owner, address indexed spender, uint256 value)
+func (_Autonity *AutonityFilterer) FilterApproval(opts *bind.FilterOpts, owner []common.Address, spender []common.Address) (*AutonityApprovalIterator, error) {
 
-	logs, sub, err := _Autonity.contract.FilterLogs(opts, "AddParticipant")
+	var ownerRule []interface{}
+	for _, ownerItem := range owner {
+		ownerRule = append(ownerRule, ownerItem)
+	}
+	var spenderRule []interface{}
+	for _, spenderItem := range spender {
+		spenderRule = append(spenderRule, spenderItem)
+	}
+
+	logs, sub, err := _Autonity.contract.FilterLogs(opts, "Approval", ownerRule, spenderRule)
 	if err != nil {
 		return nil, err
 	}
-	return &AutonityAddParticipantIterator{contract: _Autonity.contract, event: "AddParticipant", logs: logs, sub: sub}, nil
+	return &AutonityApprovalIterator{contract: _Autonity.contract, event: "Approval", logs: logs, sub: sub}, nil
 }
 
-// WatchAddParticipant is a free log subscription operation binding the contract event 0x9a3241a61899aa3b76752287aeacbe5298c70570fac9796bbf4716964d1a0147.
+// WatchApproval is a free log subscription operation binding the contract event 0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925.
 //
-// Solidity: event AddParticipant(address _address, uint256 _stake)
-func (_Autonity *AutonityFilterer) WatchAddParticipant(opts *bind.WatchOpts, sink chan<- *AutonityAddParticipant) (event.Subscription, error) {
+// Solidity: event Approval(address indexed owner, address indexed spender, uint256 value)
+func (_Autonity *AutonityFilterer) WatchApproval(opts *bind.WatchOpts, sink chan<- *AutonityApproval, owner []common.Address, spender []common.Address) (event.Subscription, error) {
 
-	logs, sub, err := _Autonity.contract.WatchLogs(opts, "AddParticipant")
+	var ownerRule []interface{}
+	for _, ownerItem := range owner {
+		ownerRule = append(ownerRule, ownerItem)
+	}
+	var spenderRule []interface{}
+	for _, spenderItem := range spender {
+		spenderRule = append(spenderRule, spenderItem)
+	}
+
+	logs, sub, err := _Autonity.contract.WatchLogs(opts, "Approval", ownerRule, spenderRule)
 	if err != nil {
 		return nil, err
 	}
@@ -1272,8 +1187,8 @@ func (_Autonity *AutonityFilterer) WatchAddParticipant(opts *bind.WatchOpts, sin
 			select {
 			case log := <-logs:
 				// New log arrived, parse the event and forward to the user
-				event := new(AutonityAddParticipant)
-				if err := _Autonity.contract.UnpackLog(event, "AddParticipant", log); err != nil {
+				event := new(AutonityApproval)
+				if err := _Autonity.contract.UnpackLog(event, "Approval", log); err != nil {
 					return err
 				}
 				event.Raw = log
@@ -1294,20 +1209,20 @@ func (_Autonity *AutonityFilterer) WatchAddParticipant(opts *bind.WatchOpts, sin
 	}), nil
 }
 
-// ParseAddParticipant is a log parse operation binding the contract event 0x9a3241a61899aa3b76752287aeacbe5298c70570fac9796bbf4716964d1a0147.
+// ParseApproval is a log parse operation binding the contract event 0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925.
 //
-// Solidity: event AddParticipant(address _address, uint256 _stake)
-func (_Autonity *AutonityFilterer) ParseAddParticipant(log types.Log) (*AutonityAddParticipant, error) {
-	event := new(AutonityAddParticipant)
-	if err := _Autonity.contract.UnpackLog(event, "AddParticipant", log); err != nil {
+// Solidity: event Approval(address indexed owner, address indexed spender, uint256 value)
+func (_Autonity *AutonityFilterer) ParseApproval(log types.Log) (*AutonityApproval, error) {
+	event := new(AutonityApproval)
+	if err := _Autonity.contract.UnpackLog(event, "Approval", log); err != nil {
 		return nil, err
 	}
 	return event, nil
 }
 
-// AutonityAddStakeholderIterator is returned from FilterAddStakeholder and is used to iterate over the raw logs and unpacked data for AddStakeholder events raised by the Autonity contract.
-type AutonityAddStakeholderIterator struct {
-	Event *AutonityAddStakeholder // Event containing the contract specifics and raw log
+// AutonityBurnedStakeIterator is returned from FilterBurnedStake and is used to iterate over the raw logs and unpacked data for BurnedStake events raised by the Autonity contract.
+type AutonityBurnedStakeIterator struct {
+	Event *AutonityBurnedStake // Event containing the contract specifics and raw log
 
 	contract *bind.BoundContract // Generic contract to use for unpacking event data
 	event    string              // Event name to use for unpacking event data
@@ -1321,7 +1236,7 @@ type AutonityAddStakeholderIterator struct {
 // Next advances the iterator to the subsequent event, returning whether there
 // are any more events found. In case of a retrieval or parsing error, false is
 // returned and Error() can be queried for the exact failure.
-func (it *AutonityAddStakeholderIterator) Next() bool {
+func (it *AutonityBurnedStakeIterator) Next() bool {
 	// If the iterator failed, stop iterating
 	if it.fail != nil {
 		return false
@@ -1330,7 +1245,7 @@ func (it *AutonityAddStakeholderIterator) Next() bool {
 	if it.done {
 		select {
 		case log := <-it.logs:
-			it.Event = new(AutonityAddStakeholder)
+			it.Event = new(AutonityBurnedStake)
 			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
 				it.fail = err
 				return false
@@ -1345,7 +1260,7 @@ func (it *AutonityAddStakeholderIterator) Next() bool {
 	// Iterator still in progress, wait for either a data or an error event
 	select {
 	case log := <-it.logs:
-		it.Event = new(AutonityAddStakeholder)
+		it.Event = new(AutonityBurnedStake)
 		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
 			it.fail = err
 			return false
@@ -1361,310 +1276,42 @@ func (it *AutonityAddStakeholderIterator) Next() bool {
 }
 
 // Error returns any retrieval or parsing error occurred during filtering.
-func (it *AutonityAddStakeholderIterator) Error() error {
+func (it *AutonityBurnedStakeIterator) Error() error {
 	return it.fail
 }
 
 // Close terminates the iteration process, releasing any pending underlying
 // resources.
-func (it *AutonityAddStakeholderIterator) Close() error {
+func (it *AutonityBurnedStakeIterator) Close() error {
 	it.sub.Unsubscribe()
 	return nil
 }
 
-// AutonityAddStakeholder represents a AddStakeholder event raised by the Autonity contract.
-type AutonityAddStakeholder struct {
-	Address common.Address
-	Stake   *big.Int
-	Raw     types.Log // Blockchain specific contextual infos
-}
-
-// FilterAddStakeholder is a free log retrieval operation binding the contract event 0xd08cf8a1921ddc51bc560b9f60369fe04e20c696b01c7cf4e8a49c692ee83ed4.
-//
-// Solidity: event AddStakeholder(address _address, uint256 _stake)
-func (_Autonity *AutonityFilterer) FilterAddStakeholder(opts *bind.FilterOpts) (*AutonityAddStakeholderIterator, error) {
-
-	logs, sub, err := _Autonity.contract.FilterLogs(opts, "AddStakeholder")
-	if err != nil {
-		return nil, err
-	}
-	return &AutonityAddStakeholderIterator{contract: _Autonity.contract, event: "AddStakeholder", logs: logs, sub: sub}, nil
-}
-
-// WatchAddStakeholder is a free log subscription operation binding the contract event 0xd08cf8a1921ddc51bc560b9f60369fe04e20c696b01c7cf4e8a49c692ee83ed4.
-//
-// Solidity: event AddStakeholder(address _address, uint256 _stake)
-func (_Autonity *AutonityFilterer) WatchAddStakeholder(opts *bind.WatchOpts, sink chan<- *AutonityAddStakeholder) (event.Subscription, error) {
-
-	logs, sub, err := _Autonity.contract.WatchLogs(opts, "AddStakeholder")
-	if err != nil {
-		return nil, err
-	}
-	return event.NewSubscription(func(quit <-chan struct{}) error {
-		defer sub.Unsubscribe()
-		for {
-			select {
-			case log := <-logs:
-				// New log arrived, parse the event and forward to the user
-				event := new(AutonityAddStakeholder)
-				if err := _Autonity.contract.UnpackLog(event, "AddStakeholder", log); err != nil {
-					return err
-				}
-				event.Raw = log
-
-				select {
-				case sink <- event:
-				case err := <-sub.Err():
-					return err
-				case <-quit:
-					return nil
-				}
-			case err := <-sub.Err():
-				return err
-			case <-quit:
-				return nil
-			}
-		}
-	}), nil
-}
-
-// ParseAddStakeholder is a log parse operation binding the contract event 0xd08cf8a1921ddc51bc560b9f60369fe04e20c696b01c7cf4e8a49c692ee83ed4.
-//
-// Solidity: event AddStakeholder(address _address, uint256 _stake)
-func (_Autonity *AutonityFilterer) ParseAddStakeholder(log types.Log) (*AutonityAddStakeholder, error) {
-	event := new(AutonityAddStakeholder)
-	if err := _Autonity.contract.UnpackLog(event, "AddStakeholder", log); err != nil {
-		return nil, err
-	}
-	return event, nil
-}
-
-// AutonityAddValidatorIterator is returned from FilterAddValidator and is used to iterate over the raw logs and unpacked data for AddValidator events raised by the Autonity contract.
-type AutonityAddValidatorIterator struct {
-	Event *AutonityAddValidator // Event containing the contract specifics and raw log
-
-	contract *bind.BoundContract // Generic contract to use for unpacking event data
-	event    string              // Event name to use for unpacking event data
-
-	logs chan types.Log        // Log channel receiving the found contract events
-	sub  ethereum.Subscription // Subscription for errors, completion and termination
-	done bool                  // Whether the subscription completed delivering logs
-	fail error                 // Occurred error to stop iteration
-}
-
-// Next advances the iterator to the subsequent event, returning whether there
-// are any more events found. In case of a retrieval or parsing error, false is
-// returned and Error() can be queried for the exact failure.
-func (it *AutonityAddValidatorIterator) Next() bool {
-	// If the iterator failed, stop iterating
-	if it.fail != nil {
-		return false
-	}
-	// If the iterator completed, deliver directly whatever's available
-	if it.done {
-		select {
-		case log := <-it.logs:
-			it.Event = new(AutonityAddValidator)
-			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
-				it.fail = err
-				return false
-			}
-			it.Event.Raw = log
-			return true
-
-		default:
-			return false
-		}
-	}
-	// Iterator still in progress, wait for either a data or an error event
-	select {
-	case log := <-it.logs:
-		it.Event = new(AutonityAddValidator)
-		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
-			it.fail = err
-			return false
-		}
-		it.Event.Raw = log
-		return true
-
-	case err := <-it.sub.Err():
-		it.done = true
-		it.fail = err
-		return it.Next()
-	}
-}
-
-// Error returns any retrieval or parsing error occurred during filtering.
-func (it *AutonityAddValidatorIterator) Error() error {
-	return it.fail
-}
-
-// Close terminates the iteration process, releasing any pending underlying
-// resources.
-func (it *AutonityAddValidatorIterator) Close() error {
-	it.sub.Unsubscribe()
-	return nil
-}
-
-// AutonityAddValidator represents a AddValidator event raised by the Autonity contract.
-type AutonityAddValidator struct {
-	Address common.Address
-	Stake   *big.Int
-	Raw     types.Log // Blockchain specific contextual infos
-}
-
-// FilterAddValidator is a free log retrieval operation binding the contract event 0x228a1437a402e19b16880154e2c1f2edc5600a20524c05d21f880e2efefe54ae.
-//
-// Solidity: event AddValidator(address _address, uint256 _stake)
-func (_Autonity *AutonityFilterer) FilterAddValidator(opts *bind.FilterOpts) (*AutonityAddValidatorIterator, error) {
-
-	logs, sub, err := _Autonity.contract.FilterLogs(opts, "AddValidator")
-	if err != nil {
-		return nil, err
-	}
-	return &AutonityAddValidatorIterator{contract: _Autonity.contract, event: "AddValidator", logs: logs, sub: sub}, nil
-}
-
-// WatchAddValidator is a free log subscription operation binding the contract event 0x228a1437a402e19b16880154e2c1f2edc5600a20524c05d21f880e2efefe54ae.
-//
-// Solidity: event AddValidator(address _address, uint256 _stake)
-func (_Autonity *AutonityFilterer) WatchAddValidator(opts *bind.WatchOpts, sink chan<- *AutonityAddValidator) (event.Subscription, error) {
-
-	logs, sub, err := _Autonity.contract.WatchLogs(opts, "AddValidator")
-	if err != nil {
-		return nil, err
-	}
-	return event.NewSubscription(func(quit <-chan struct{}) error {
-		defer sub.Unsubscribe()
-		for {
-			select {
-			case log := <-logs:
-				// New log arrived, parse the event and forward to the user
-				event := new(AutonityAddValidator)
-				if err := _Autonity.contract.UnpackLog(event, "AddValidator", log); err != nil {
-					return err
-				}
-				event.Raw = log
-
-				select {
-				case sink <- event:
-				case err := <-sub.Err():
-					return err
-				case <-quit:
-					return nil
-				}
-			case err := <-sub.Err():
-				return err
-			case <-quit:
-				return nil
-			}
-		}
-	}), nil
-}
-
-// ParseAddValidator is a log parse operation binding the contract event 0x228a1437a402e19b16880154e2c1f2edc5600a20524c05d21f880e2efefe54ae.
-//
-// Solidity: event AddValidator(address _address, uint256 _stake)
-func (_Autonity *AutonityFilterer) ParseAddValidator(log types.Log) (*AutonityAddValidator, error) {
-	event := new(AutonityAddValidator)
-	if err := _Autonity.contract.UnpackLog(event, "AddValidator", log); err != nil {
-		return nil, err
-	}
-	return event, nil
-}
-
-// AutonityBlockRewardIterator is returned from FilterBlockReward and is used to iterate over the raw logs and unpacked data for BlockReward events raised by the Autonity contract.
-type AutonityBlockRewardIterator struct {
-	Event *AutonityBlockReward // Event containing the contract specifics and raw log
-
-	contract *bind.BoundContract // Generic contract to use for unpacking event data
-	event    string              // Event name to use for unpacking event data
-
-	logs chan types.Log        // Log channel receiving the found contract events
-	sub  ethereum.Subscription // Subscription for errors, completion and termination
-	done bool                  // Whether the subscription completed delivering logs
-	fail error                 // Occurred error to stop iteration
-}
-
-// Next advances the iterator to the subsequent event, returning whether there
-// are any more events found. In case of a retrieval or parsing error, false is
-// returned and Error() can be queried for the exact failure.
-func (it *AutonityBlockRewardIterator) Next() bool {
-	// If the iterator failed, stop iterating
-	if it.fail != nil {
-		return false
-	}
-	// If the iterator completed, deliver directly whatever's available
-	if it.done {
-		select {
-		case log := <-it.logs:
-			it.Event = new(AutonityBlockReward)
-			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
-				it.fail = err
-				return false
-			}
-			it.Event.Raw = log
-			return true
-
-		default:
-			return false
-		}
-	}
-	// Iterator still in progress, wait for either a data or an error event
-	select {
-	case log := <-it.logs:
-		it.Event = new(AutonityBlockReward)
-		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
-			it.fail = err
-			return false
-		}
-		it.Event.Raw = log
-		return true
-
-	case err := <-it.sub.Err():
-		it.done = true
-		it.fail = err
-		return it.Next()
-	}
-}
-
-// Error returns any retrieval or parsing error occurred during filtering.
-func (it *AutonityBlockRewardIterator) Error() error {
-	return it.fail
-}
-
-// Close terminates the iteration process, releasing any pending underlying
-// resources.
-func (it *AutonityBlockRewardIterator) Close() error {
-	it.sub.Unsubscribe()
-	return nil
-}
-
-// AutonityBlockReward represents a BlockReward event raised by the Autonity contract.
-type AutonityBlockReward struct {
+// AutonityBurnedStake represents a BurnedStake event raised by the Autonity contract.
+type AutonityBurnedStake struct {
 	Address common.Address
 	Amount  *big.Int
 	Raw     types.Log // Blockchain specific contextual infos
 }
 
-// FilterBlockReward is a free log retrieval operation binding the contract event 0x50ca1c2d30c586dd994bef9af36d7563e66a1a15f24dfe9198614bb463a6bce5.
+// FilterBurnedStake is a free log retrieval operation binding the contract event 0x5024dbeedf0c06664c9bd7be836915730c955e936972c020683dadf11d5488a3.
 //
-// Solidity: event BlockReward(address _address, uint256 _amount)
-func (_Autonity *AutonityFilterer) FilterBlockReward(opts *bind.FilterOpts) (*AutonityBlockRewardIterator, error) {
+// Solidity: event BurnedStake(address _address, uint256 _amount)
+func (_Autonity *AutonityFilterer) FilterBurnedStake(opts *bind.FilterOpts) (*AutonityBurnedStakeIterator, error) {
 
-	logs, sub, err := _Autonity.contract.FilterLogs(opts, "BlockReward")
+	logs, sub, err := _Autonity.contract.FilterLogs(opts, "BurnedStake")
 	if err != nil {
 		return nil, err
 	}
-	return &AutonityBlockRewardIterator{contract: _Autonity.contract, event: "BlockReward", logs: logs, sub: sub}, nil
+	return &AutonityBurnedStakeIterator{contract: _Autonity.contract, event: "BurnedStake", logs: logs, sub: sub}, nil
 }
 
-// WatchBlockReward is a free log subscription operation binding the contract event 0x50ca1c2d30c586dd994bef9af36d7563e66a1a15f24dfe9198614bb463a6bce5.
+// WatchBurnedStake is a free log subscription operation binding the contract event 0x5024dbeedf0c06664c9bd7be836915730c955e936972c020683dadf11d5488a3.
 //
-// Solidity: event BlockReward(address _address, uint256 _amount)
-func (_Autonity *AutonityFilterer) WatchBlockReward(opts *bind.WatchOpts, sink chan<- *AutonityBlockReward) (event.Subscription, error) {
+// Solidity: event BurnedStake(address _address, uint256 _amount)
+func (_Autonity *AutonityFilterer) WatchBurnedStake(opts *bind.WatchOpts, sink chan<- *AutonityBurnedStake) (event.Subscription, error) {
 
-	logs, sub, err := _Autonity.contract.WatchLogs(opts, "BlockReward")
+	logs, sub, err := _Autonity.contract.WatchLogs(opts, "BurnedStake")
 	if err != nil {
 		return nil, err
 	}
@@ -1674,8 +1321,8 @@ func (_Autonity *AutonityFilterer) WatchBlockReward(opts *bind.WatchOpts, sink c
 			select {
 			case log := <-logs:
 				// New log arrived, parse the event and forward to the user
-				event := new(AutonityBlockReward)
-				if err := _Autonity.contract.UnpackLog(event, "BlockReward", log); err != nil {
+				event := new(AutonityBurnedStake)
+				if err := _Autonity.contract.UnpackLog(event, "BurnedStake", log); err != nil {
 					return err
 				}
 				event.Raw = log
@@ -1696,20 +1343,20 @@ func (_Autonity *AutonityFilterer) WatchBlockReward(opts *bind.WatchOpts, sink c
 	}), nil
 }
 
-// ParseBlockReward is a log parse operation binding the contract event 0x50ca1c2d30c586dd994bef9af36d7563e66a1a15f24dfe9198614bb463a6bce5.
+// ParseBurnedStake is a log parse operation binding the contract event 0x5024dbeedf0c06664c9bd7be836915730c955e936972c020683dadf11d5488a3.
 //
-// Solidity: event BlockReward(address _address, uint256 _amount)
-func (_Autonity *AutonityFilterer) ParseBlockReward(log types.Log) (*AutonityBlockReward, error) {
-	event := new(AutonityBlockReward)
-	if err := _Autonity.contract.UnpackLog(event, "BlockReward", log); err != nil {
+// Solidity: event BurnedStake(address _address, uint256 _amount)
+func (_Autonity *AutonityFilterer) ParseBurnedStake(log types.Log) (*AutonityBurnedStake, error) {
+	event := new(AutonityBurnedStake)
+	if err := _Autonity.contract.UnpackLog(event, "BurnedStake", log); err != nil {
 		return nil, err
 	}
 	return event, nil
 }
 
-// AutonityChangeUserTypeIterator is returned from FilterChangeUserType and is used to iterate over the raw logs and unpacked data for ChangeUserType events raised by the Autonity contract.
-type AutonityChangeUserTypeIterator struct {
-	Event *AutonityChangeUserType // Event containing the contract specifics and raw log
+// AutonityChangedUserTypeIterator is returned from FilterChangedUserType and is used to iterate over the raw logs and unpacked data for ChangedUserType events raised by the Autonity contract.
+type AutonityChangedUserTypeIterator struct {
+	Event *AutonityChangedUserType // Event containing the contract specifics and raw log
 
 	contract *bind.BoundContract // Generic contract to use for unpacking event data
 	event    string              // Event name to use for unpacking event data
@@ -1723,7 +1370,7 @@ type AutonityChangeUserTypeIterator struct {
 // Next advances the iterator to the subsequent event, returning whether there
 // are any more events found. In case of a retrieval or parsing error, false is
 // returned and Error() can be queried for the exact failure.
-func (it *AutonityChangeUserTypeIterator) Next() bool {
+func (it *AutonityChangedUserTypeIterator) Next() bool {
 	// If the iterator failed, stop iterating
 	if it.fail != nil {
 		return false
@@ -1732,7 +1379,7 @@ func (it *AutonityChangeUserTypeIterator) Next() bool {
 	if it.done {
 		select {
 		case log := <-it.logs:
-			it.Event = new(AutonityChangeUserType)
+			it.Event = new(AutonityChangedUserType)
 			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
 				it.fail = err
 				return false
@@ -1747,7 +1394,7 @@ func (it *AutonityChangeUserTypeIterator) Next() bool {
 	// Iterator still in progress, wait for either a data or an error event
 	select {
 	case log := <-it.logs:
-		it.Event = new(AutonityChangeUserType)
+		it.Event = new(AutonityChangedUserType)
 		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
 			it.fail = err
 			return false
@@ -1763,43 +1410,43 @@ func (it *AutonityChangeUserTypeIterator) Next() bool {
 }
 
 // Error returns any retrieval or parsing error occurred during filtering.
-func (it *AutonityChangeUserTypeIterator) Error() error {
+func (it *AutonityChangedUserTypeIterator) Error() error {
 	return it.fail
 }
 
 // Close terminates the iteration process, releasing any pending underlying
 // resources.
-func (it *AutonityChangeUserTypeIterator) Close() error {
+func (it *AutonityChangedUserTypeIterator) Close() error {
 	it.sub.Unsubscribe()
 	return nil
 }
 
-// AutonityChangeUserType represents a ChangeUserType event raised by the Autonity contract.
-type AutonityChangeUserType struct {
+// AutonityChangedUserType represents a ChangedUserType event raised by the Autonity contract.
+type AutonityChangedUserType struct {
 	Address common.Address
 	OldType uint8
 	NewType uint8
 	Raw     types.Log // Blockchain specific contextual infos
 }
 
-// FilterChangeUserType is a free log retrieval operation binding the contract event 0xd0130a9bb3215941e8f5c45cbc58d41998d4d14fbe446b04f70ab24d78c847ff.
+// FilterChangedUserType is a free log retrieval operation binding the contract event 0xef4bc6ae70fb99fbbe8c762bf255267bd89ee3ecf96d846a57a13e6a701a6a69.
 //
-// Solidity: event ChangeUserType(address _address, uint8 _oldType, uint8 _newType)
-func (_Autonity *AutonityFilterer) FilterChangeUserType(opts *bind.FilterOpts) (*AutonityChangeUserTypeIterator, error) {
+// Solidity: event ChangedUserType(address _address, uint8 _oldType, uint8 _newType)
+func (_Autonity *AutonityFilterer) FilterChangedUserType(opts *bind.FilterOpts) (*AutonityChangedUserTypeIterator, error) {
 
-	logs, sub, err := _Autonity.contract.FilterLogs(opts, "ChangeUserType")
+	logs, sub, err := _Autonity.contract.FilterLogs(opts, "ChangedUserType")
 	if err != nil {
 		return nil, err
 	}
-	return &AutonityChangeUserTypeIterator{contract: _Autonity.contract, event: "ChangeUserType", logs: logs, sub: sub}, nil
+	return &AutonityChangedUserTypeIterator{contract: _Autonity.contract, event: "ChangedUserType", logs: logs, sub: sub}, nil
 }
 
-// WatchChangeUserType is a free log subscription operation binding the contract event 0xd0130a9bb3215941e8f5c45cbc58d41998d4d14fbe446b04f70ab24d78c847ff.
+// WatchChangedUserType is a free log subscription operation binding the contract event 0xef4bc6ae70fb99fbbe8c762bf255267bd89ee3ecf96d846a57a13e6a701a6a69.
 //
-// Solidity: event ChangeUserType(address _address, uint8 _oldType, uint8 _newType)
-func (_Autonity *AutonityFilterer) WatchChangeUserType(opts *bind.WatchOpts, sink chan<- *AutonityChangeUserType) (event.Subscription, error) {
+// Solidity: event ChangedUserType(address _address, uint8 _oldType, uint8 _newType)
+func (_Autonity *AutonityFilterer) WatchChangedUserType(opts *bind.WatchOpts, sink chan<- *AutonityChangedUserType) (event.Subscription, error) {
 
-	logs, sub, err := _Autonity.contract.WatchLogs(opts, "ChangeUserType")
+	logs, sub, err := _Autonity.contract.WatchLogs(opts, "ChangedUserType")
 	if err != nil {
 		return nil, err
 	}
@@ -1809,8 +1456,8 @@ func (_Autonity *AutonityFilterer) WatchChangeUserType(opts *bind.WatchOpts, sin
 			select {
 			case log := <-logs:
 				// New log arrived, parse the event and forward to the user
-				event := new(AutonityChangeUserType)
-				if err := _Autonity.contract.UnpackLog(event, "ChangeUserType", log); err != nil {
+				event := new(AutonityChangedUserType)
+				if err := _Autonity.contract.UnpackLog(event, "ChangedUserType", log); err != nil {
 					return err
 				}
 				event.Raw = log
@@ -1831,20 +1478,20 @@ func (_Autonity *AutonityFilterer) WatchChangeUserType(opts *bind.WatchOpts, sin
 	}), nil
 }
 
-// ParseChangeUserType is a log parse operation binding the contract event 0xd0130a9bb3215941e8f5c45cbc58d41998d4d14fbe446b04f70ab24d78c847ff.
+// ParseChangedUserType is a log parse operation binding the contract event 0xef4bc6ae70fb99fbbe8c762bf255267bd89ee3ecf96d846a57a13e6a701a6a69.
 //
-// Solidity: event ChangeUserType(address _address, uint8 _oldType, uint8 _newType)
-func (_Autonity *AutonityFilterer) ParseChangeUserType(log types.Log) (*AutonityChangeUserType, error) {
-	event := new(AutonityChangeUserType)
-	if err := _Autonity.contract.UnpackLog(event, "ChangeUserType", log); err != nil {
+// Solidity: event ChangedUserType(address _address, uint8 _oldType, uint8 _newType)
+func (_Autonity *AutonityFilterer) ParseChangedUserType(log types.Log) (*AutonityChangedUserType, error) {
+	event := new(AutonityChangedUserType)
+	if err := _Autonity.contract.UnpackLog(event, "ChangedUserType", log); err != nil {
 		return nil, err
 	}
 	return event, nil
 }
 
-// AutonityMintStakeIterator is returned from FilterMintStake and is used to iterate over the raw logs and unpacked data for MintStake events raised by the Autonity contract.
-type AutonityMintStakeIterator struct {
-	Event *AutonityMintStake // Event containing the contract specifics and raw log
+// AutonityContractUpgradedIterator is returned from FilterContractUpgraded and is used to iterate over the raw logs and unpacked data for ContractUpgraded events raised by the Autonity contract.
+type AutonityContractUpgradedIterator struct {
+	Event *AutonityContractUpgraded // Event containing the contract specifics and raw log
 
 	contract *bind.BoundContract // Generic contract to use for unpacking event data
 	event    string              // Event name to use for unpacking event data
@@ -1858,7 +1505,7 @@ type AutonityMintStakeIterator struct {
 // Next advances the iterator to the subsequent event, returning whether there
 // are any more events found. In case of a retrieval or parsing error, false is
 // returned and Error() can be queried for the exact failure.
-func (it *AutonityMintStakeIterator) Next() bool {
+func (it *AutonityContractUpgradedIterator) Next() bool {
 	// If the iterator failed, stop iterating
 	if it.fail != nil {
 		return false
@@ -1867,7 +1514,7 @@ func (it *AutonityMintStakeIterator) Next() bool {
 	if it.done {
 		select {
 		case log := <-it.logs:
-			it.Event = new(AutonityMintStake)
+			it.Event = new(AutonityContractUpgraded)
 			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
 				it.fail = err
 				return false
@@ -1882,7 +1529,7 @@ func (it *AutonityMintStakeIterator) Next() bool {
 	// Iterator still in progress, wait for either a data or an error event
 	select {
 	case log := <-it.logs:
-		it.Event = new(AutonityMintStake)
+		it.Event = new(AutonityContractUpgraded)
 		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
 			it.fail = err
 			return false
@@ -1898,42 +1545,308 @@ func (it *AutonityMintStakeIterator) Next() bool {
 }
 
 // Error returns any retrieval or parsing error occurred during filtering.
-func (it *AutonityMintStakeIterator) Error() error {
+func (it *AutonityContractUpgradedIterator) Error() error {
 	return it.fail
 }
 
 // Close terminates the iteration process, releasing any pending underlying
 // resources.
-func (it *AutonityMintStakeIterator) Close() error {
+func (it *AutonityContractUpgradedIterator) Close() error {
 	it.sub.Unsubscribe()
 	return nil
 }
 
-// AutonityMintStake represents a MintStake event raised by the Autonity contract.
-type AutonityMintStake struct {
+// AutonityContractUpgraded represents a ContractUpgraded event raised by the Autonity contract.
+type AutonityContractUpgraded struct {
+	Version string
+	Raw     types.Log // Blockchain specific contextual infos
+}
+
+// FilterContractUpgraded is a free log retrieval operation binding the contract event 0xb8751b0dd53b85bff7c80c820320c0c7993e4af340a036b112cb9b5714106a61.
+//
+// Solidity: event ContractUpgraded(string version)
+func (_Autonity *AutonityFilterer) FilterContractUpgraded(opts *bind.FilterOpts) (*AutonityContractUpgradedIterator, error) {
+
+	logs, sub, err := _Autonity.contract.FilterLogs(opts, "ContractUpgraded")
+	if err != nil {
+		return nil, err
+	}
+	return &AutonityContractUpgradedIterator{contract: _Autonity.contract, event: "ContractUpgraded", logs: logs, sub: sub}, nil
+}
+
+// WatchContractUpgraded is a free log subscription operation binding the contract event 0xb8751b0dd53b85bff7c80c820320c0c7993e4af340a036b112cb9b5714106a61.
+//
+// Solidity: event ContractUpgraded(string version)
+func (_Autonity *AutonityFilterer) WatchContractUpgraded(opts *bind.WatchOpts, sink chan<- *AutonityContractUpgraded) (event.Subscription, error) {
+
+	logs, sub, err := _Autonity.contract.WatchLogs(opts, "ContractUpgraded")
+	if err != nil {
+		return nil, err
+	}
+	return event.NewSubscription(func(quit <-chan struct{}) error {
+		defer sub.Unsubscribe()
+		for {
+			select {
+			case log := <-logs:
+				// New log arrived, parse the event and forward to the user
+				event := new(AutonityContractUpgraded)
+				if err := _Autonity.contract.UnpackLog(event, "ContractUpgraded", log); err != nil {
+					return err
+				}
+				event.Raw = log
+
+				select {
+				case sink <- event:
+				case err := <-sub.Err():
+					return err
+				case <-quit:
+					return nil
+				}
+			case err := <-sub.Err():
+				return err
+			case <-quit:
+				return nil
+			}
+		}
+	}), nil
+}
+
+// ParseContractUpgraded is a log parse operation binding the contract event 0xb8751b0dd53b85bff7c80c820320c0c7993e4af340a036b112cb9b5714106a61.
+//
+// Solidity: event ContractUpgraded(string version)
+func (_Autonity *AutonityFilterer) ParseContractUpgraded(log types.Log) (*AutonityContractUpgraded, error) {
+	event := new(AutonityContractUpgraded)
+	if err := _Autonity.contract.UnpackLog(event, "ContractUpgraded", log); err != nil {
+		return nil, err
+	}
+	return event, nil
+}
+
+// AutonityMinimumGasPriceUpdatedIterator is returned from FilterMinimumGasPriceUpdated and is used to iterate over the raw logs and unpacked data for MinimumGasPriceUpdated events raised by the Autonity contract.
+type AutonityMinimumGasPriceUpdatedIterator struct {
+	Event *AutonityMinimumGasPriceUpdated // Event containing the contract specifics and raw log
+
+	contract *bind.BoundContract // Generic contract to use for unpacking event data
+	event    string              // Event name to use for unpacking event data
+
+	logs chan types.Log        // Log channel receiving the found contract events
+	sub  ethereum.Subscription // Subscription for errors, completion and termination
+	done bool                  // Whether the subscription completed delivering logs
+	fail error                 // Occurred error to stop iteration
+}
+
+// Next advances the iterator to the subsequent event, returning whether there
+// are any more events found. In case of a retrieval or parsing error, false is
+// returned and Error() can be queried for the exact failure.
+func (it *AutonityMinimumGasPriceUpdatedIterator) Next() bool {
+	// If the iterator failed, stop iterating
+	if it.fail != nil {
+		return false
+	}
+	// If the iterator completed, deliver directly whatever's available
+	if it.done {
+		select {
+		case log := <-it.logs:
+			it.Event = new(AutonityMinimumGasPriceUpdated)
+			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+				it.fail = err
+				return false
+			}
+			it.Event.Raw = log
+			return true
+
+		default:
+			return false
+		}
+	}
+	// Iterator still in progress, wait for either a data or an error event
+	select {
+	case log := <-it.logs:
+		it.Event = new(AutonityMinimumGasPriceUpdated)
+		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+			it.fail = err
+			return false
+		}
+		it.Event.Raw = log
+		return true
+
+	case err := <-it.sub.Err():
+		it.done = true
+		it.fail = err
+		return it.Next()
+	}
+}
+
+// Error returns any retrieval or parsing error occurred during filtering.
+func (it *AutonityMinimumGasPriceUpdatedIterator) Error() error {
+	return it.fail
+}
+
+// Close terminates the iteration process, releasing any pending underlying
+// resources.
+func (it *AutonityMinimumGasPriceUpdatedIterator) Close() error {
+	it.sub.Unsubscribe()
+	return nil
+}
+
+// AutonityMinimumGasPriceUpdated represents a MinimumGasPriceUpdated event raised by the Autonity contract.
+type AutonityMinimumGasPriceUpdated struct {
+	GasPrice *big.Int
+	Raw      types.Log // Blockchain specific contextual infos
+}
+
+// FilterMinimumGasPriceUpdated is a free log retrieval operation binding the contract event 0x58841da31675d02939f5efa0add356e7af0a24703fe398e1eba9ea4ea4db253a.
+//
+// Solidity: event MinimumGasPriceUpdated(uint256 gasPrice)
+func (_Autonity *AutonityFilterer) FilterMinimumGasPriceUpdated(opts *bind.FilterOpts) (*AutonityMinimumGasPriceUpdatedIterator, error) {
+
+	logs, sub, err := _Autonity.contract.FilterLogs(opts, "MinimumGasPriceUpdated")
+	if err != nil {
+		return nil, err
+	}
+	return &AutonityMinimumGasPriceUpdatedIterator{contract: _Autonity.contract, event: "MinimumGasPriceUpdated", logs: logs, sub: sub}, nil
+}
+
+// WatchMinimumGasPriceUpdated is a free log subscription operation binding the contract event 0x58841da31675d02939f5efa0add356e7af0a24703fe398e1eba9ea4ea4db253a.
+//
+// Solidity: event MinimumGasPriceUpdated(uint256 gasPrice)
+func (_Autonity *AutonityFilterer) WatchMinimumGasPriceUpdated(opts *bind.WatchOpts, sink chan<- *AutonityMinimumGasPriceUpdated) (event.Subscription, error) {
+
+	logs, sub, err := _Autonity.contract.WatchLogs(opts, "MinimumGasPriceUpdated")
+	if err != nil {
+		return nil, err
+	}
+	return event.NewSubscription(func(quit <-chan struct{}) error {
+		defer sub.Unsubscribe()
+		for {
+			select {
+			case log := <-logs:
+				// New log arrived, parse the event and forward to the user
+				event := new(AutonityMinimumGasPriceUpdated)
+				if err := _Autonity.contract.UnpackLog(event, "MinimumGasPriceUpdated", log); err != nil {
+					return err
+				}
+				event.Raw = log
+
+				select {
+				case sink <- event:
+				case err := <-sub.Err():
+					return err
+				case <-quit:
+					return nil
+				}
+			case err := <-sub.Err():
+				return err
+			case <-quit:
+				return nil
+			}
+		}
+	}), nil
+}
+
+// ParseMinimumGasPriceUpdated is a log parse operation binding the contract event 0x58841da31675d02939f5efa0add356e7af0a24703fe398e1eba9ea4ea4db253a.
+//
+// Solidity: event MinimumGasPriceUpdated(uint256 gasPrice)
+func (_Autonity *AutonityFilterer) ParseMinimumGasPriceUpdated(log types.Log) (*AutonityMinimumGasPriceUpdated, error) {
+	event := new(AutonityMinimumGasPriceUpdated)
+	if err := _Autonity.contract.UnpackLog(event, "MinimumGasPriceUpdated", log); err != nil {
+		return nil, err
+	}
+	return event, nil
+}
+
+// AutonityMintedStakeIterator is returned from FilterMintedStake and is used to iterate over the raw logs and unpacked data for MintedStake events raised by the Autonity contract.
+type AutonityMintedStakeIterator struct {
+	Event *AutonityMintedStake // Event containing the contract specifics and raw log
+
+	contract *bind.BoundContract // Generic contract to use for unpacking event data
+	event    string              // Event name to use for unpacking event data
+
+	logs chan types.Log        // Log channel receiving the found contract events
+	sub  ethereum.Subscription // Subscription for errors, completion and termination
+	done bool                  // Whether the subscription completed delivering logs
+	fail error                 // Occurred error to stop iteration
+}
+
+// Next advances the iterator to the subsequent event, returning whether there
+// are any more events found. In case of a retrieval or parsing error, false is
+// returned and Error() can be queried for the exact failure.
+func (it *AutonityMintedStakeIterator) Next() bool {
+	// If the iterator failed, stop iterating
+	if it.fail != nil {
+		return false
+	}
+	// If the iterator completed, deliver directly whatever's available
+	if it.done {
+		select {
+		case log := <-it.logs:
+			it.Event = new(AutonityMintedStake)
+			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+				it.fail = err
+				return false
+			}
+			it.Event.Raw = log
+			return true
+
+		default:
+			return false
+		}
+	}
+	// Iterator still in progress, wait for either a data or an error event
+	select {
+	case log := <-it.logs:
+		it.Event = new(AutonityMintedStake)
+		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+			it.fail = err
+			return false
+		}
+		it.Event.Raw = log
+		return true
+
+	case err := <-it.sub.Err():
+		it.done = true
+		it.fail = err
+		return it.Next()
+	}
+}
+
+// Error returns any retrieval or parsing error occurred during filtering.
+func (it *AutonityMintedStakeIterator) Error() error {
+	return it.fail
+}
+
+// Close terminates the iteration process, releasing any pending underlying
+// resources.
+func (it *AutonityMintedStakeIterator) Close() error {
+	it.sub.Unsubscribe()
+	return nil
+}
+
+// AutonityMintedStake represents a MintedStake event raised by the Autonity contract.
+type AutonityMintedStake struct {
 	Address common.Address
 	Amount  *big.Int
 	Raw     types.Log // Blockchain specific contextual infos
 }
 
-// FilterMintStake is a free log retrieval operation binding the contract event 0x96a9a8981a322aeae183999165c1fa2610a0c066a01fe86ae3194afade9b4968.
+// FilterMintedStake is a free log retrieval operation binding the contract event 0x48490b4407bb949b708ec5f514b4167f08f4969baaf78d53b05028adf369bfcf.
 //
-// Solidity: event MintStake(address _address, uint256 _amount)
-func (_Autonity *AutonityFilterer) FilterMintStake(opts *bind.FilterOpts) (*AutonityMintStakeIterator, error) {
+// Solidity: event MintedStake(address _address, uint256 _amount)
+func (_Autonity *AutonityFilterer) FilterMintedStake(opts *bind.FilterOpts) (*AutonityMintedStakeIterator, error) {
 
-	logs, sub, err := _Autonity.contract.FilterLogs(opts, "MintStake")
+	logs, sub, err := _Autonity.contract.FilterLogs(opts, "MintedStake")
 	if err != nil {
 		return nil, err
 	}
-	return &AutonityMintStakeIterator{contract: _Autonity.contract, event: "MintStake", logs: logs, sub: sub}, nil
+	return &AutonityMintedStakeIterator{contract: _Autonity.contract, event: "MintedStake", logs: logs, sub: sub}, nil
 }
 
-// WatchMintStake is a free log subscription operation binding the contract event 0x96a9a8981a322aeae183999165c1fa2610a0c066a01fe86ae3194afade9b4968.
+// WatchMintedStake is a free log subscription operation binding the contract event 0x48490b4407bb949b708ec5f514b4167f08f4969baaf78d53b05028adf369bfcf.
 //
-// Solidity: event MintStake(address _address, uint256 _amount)
-func (_Autonity *AutonityFilterer) WatchMintStake(opts *bind.WatchOpts, sink chan<- *AutonityMintStake) (event.Subscription, error) {
+// Solidity: event MintedStake(address _address, uint256 _amount)
+func (_Autonity *AutonityFilterer) WatchMintedStake(opts *bind.WatchOpts, sink chan<- *AutonityMintedStake) (event.Subscription, error) {
 
-	logs, sub, err := _Autonity.contract.WatchLogs(opts, "MintStake")
+	logs, sub, err := _Autonity.contract.WatchLogs(opts, "MintedStake")
 	if err != nil {
 		return nil, err
 	}
@@ -1943,8 +1856,8 @@ func (_Autonity *AutonityFilterer) WatchMintStake(opts *bind.WatchOpts, sink cha
 			select {
 			case log := <-logs:
 				// New log arrived, parse the event and forward to the user
-				event := new(AutonityMintStake)
-				if err := _Autonity.contract.UnpackLog(event, "MintStake", log); err != nil {
+				event := new(AutonityMintedStake)
+				if err := _Autonity.contract.UnpackLog(event, "MintedStake", log); err != nil {
 					return err
 				}
 				event.Raw = log
@@ -1965,20 +1878,20 @@ func (_Autonity *AutonityFilterer) WatchMintStake(opts *bind.WatchOpts, sink cha
 	}), nil
 }
 
-// ParseMintStake is a log parse operation binding the contract event 0x96a9a8981a322aeae183999165c1fa2610a0c066a01fe86ae3194afade9b4968.
+// ParseMintedStake is a log parse operation binding the contract event 0x48490b4407bb949b708ec5f514b4167f08f4969baaf78d53b05028adf369bfcf.
 //
-// Solidity: event MintStake(address _address, uint256 _amount)
-func (_Autonity *AutonityFilterer) ParseMintStake(log types.Log) (*AutonityMintStake, error) {
-	event := new(AutonityMintStake)
-	if err := _Autonity.contract.UnpackLog(event, "MintStake", log); err != nil {
+// Solidity: event MintedStake(address _address, uint256 _amount)
+func (_Autonity *AutonityFilterer) ParseMintedStake(log types.Log) (*AutonityMintedStake, error) {
+	event := new(AutonityMintedStake)
+	if err := _Autonity.contract.UnpackLog(event, "MintedStake", log); err != nil {
 		return nil, err
 	}
 	return event, nil
 }
 
-// AutonityRedeemStakeIterator is returned from FilterRedeemStake and is used to iterate over the raw logs and unpacked data for RedeemStake events raised by the Autonity contract.
-type AutonityRedeemStakeIterator struct {
-	Event *AutonityRedeemStake // Event containing the contract specifics and raw log
+// AutonityRemovedUserIterator is returned from FilterRemovedUser and is used to iterate over the raw logs and unpacked data for RemovedUser events raised by the Autonity contract.
+type AutonityRemovedUserIterator struct {
+	Event *AutonityRemovedUser // Event containing the contract specifics and raw log
 
 	contract *bind.BoundContract // Generic contract to use for unpacking event data
 	event    string              // Event name to use for unpacking event data
@@ -1992,7 +1905,7 @@ type AutonityRedeemStakeIterator struct {
 // Next advances the iterator to the subsequent event, returning whether there
 // are any more events found. In case of a retrieval or parsing error, false is
 // returned and Error() can be queried for the exact failure.
-func (it *AutonityRedeemStakeIterator) Next() bool {
+func (it *AutonityRemovedUserIterator) Next() bool {
 	// If the iterator failed, stop iterating
 	if it.fail != nil {
 		return false
@@ -2001,7 +1914,7 @@ func (it *AutonityRedeemStakeIterator) Next() bool {
 	if it.done {
 		select {
 		case log := <-it.logs:
-			it.Event = new(AutonityRedeemStake)
+			it.Event = new(AutonityRemovedUser)
 			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
 				it.fail = err
 				return false
@@ -2016,7 +1929,7 @@ func (it *AutonityRedeemStakeIterator) Next() bool {
 	// Iterator still in progress, wait for either a data or an error event
 	select {
 	case log := <-it.logs:
-		it.Event = new(AutonityRedeemStake)
+		it.Event = new(AutonityRemovedUser)
 		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
 			it.fail = err
 			return false
@@ -2032,176 +1945,42 @@ func (it *AutonityRedeemStakeIterator) Next() bool {
 }
 
 // Error returns any retrieval or parsing error occurred during filtering.
-func (it *AutonityRedeemStakeIterator) Error() error {
+func (it *AutonityRemovedUserIterator) Error() error {
 	return it.fail
 }
 
 // Close terminates the iteration process, releasing any pending underlying
 // resources.
-func (it *AutonityRedeemStakeIterator) Close() error {
+func (it *AutonityRemovedUserIterator) Close() error {
 	it.sub.Unsubscribe()
 	return nil
 }
 
-// AutonityRedeemStake represents a RedeemStake event raised by the Autonity contract.
-type AutonityRedeemStake struct {
-	Address common.Address
-	Amount  *big.Int
-	Raw     types.Log // Blockchain specific contextual infos
-}
-
-// FilterRedeemStake is a free log retrieval operation binding the contract event 0x4258db2358b464608335ef14dc2734bb42b15a6d03279d5cf12cb066af068f9c.
-//
-// Solidity: event RedeemStake(address _address, uint256 _amount)
-func (_Autonity *AutonityFilterer) FilterRedeemStake(opts *bind.FilterOpts) (*AutonityRedeemStakeIterator, error) {
-
-	logs, sub, err := _Autonity.contract.FilterLogs(opts, "RedeemStake")
-	if err != nil {
-		return nil, err
-	}
-	return &AutonityRedeemStakeIterator{contract: _Autonity.contract, event: "RedeemStake", logs: logs, sub: sub}, nil
-}
-
-// WatchRedeemStake is a free log subscription operation binding the contract event 0x4258db2358b464608335ef14dc2734bb42b15a6d03279d5cf12cb066af068f9c.
-//
-// Solidity: event RedeemStake(address _address, uint256 _amount)
-func (_Autonity *AutonityFilterer) WatchRedeemStake(opts *bind.WatchOpts, sink chan<- *AutonityRedeemStake) (event.Subscription, error) {
-
-	logs, sub, err := _Autonity.contract.WatchLogs(opts, "RedeemStake")
-	if err != nil {
-		return nil, err
-	}
-	return event.NewSubscription(func(quit <-chan struct{}) error {
-		defer sub.Unsubscribe()
-		for {
-			select {
-			case log := <-logs:
-				// New log arrived, parse the event and forward to the user
-				event := new(AutonityRedeemStake)
-				if err := _Autonity.contract.UnpackLog(event, "RedeemStake", log); err != nil {
-					return err
-				}
-				event.Raw = log
-
-				select {
-				case sink <- event:
-				case err := <-sub.Err():
-					return err
-				case <-quit:
-					return nil
-				}
-			case err := <-sub.Err():
-				return err
-			case <-quit:
-				return nil
-			}
-		}
-	}), nil
-}
-
-// ParseRedeemStake is a log parse operation binding the contract event 0x4258db2358b464608335ef14dc2734bb42b15a6d03279d5cf12cb066af068f9c.
-//
-// Solidity: event RedeemStake(address _address, uint256 _amount)
-func (_Autonity *AutonityFilterer) ParseRedeemStake(log types.Log) (*AutonityRedeemStake, error) {
-	event := new(AutonityRedeemStake)
-	if err := _Autonity.contract.UnpackLog(event, "RedeemStake", log); err != nil {
-		return nil, err
-	}
-	return event, nil
-}
-
-// AutonityRemoveUserIterator is returned from FilterRemoveUser and is used to iterate over the raw logs and unpacked data for RemoveUser events raised by the Autonity contract.
-type AutonityRemoveUserIterator struct {
-	Event *AutonityRemoveUser // Event containing the contract specifics and raw log
-
-	contract *bind.BoundContract // Generic contract to use for unpacking event data
-	event    string              // Event name to use for unpacking event data
-
-	logs chan types.Log        // Log channel receiving the found contract events
-	sub  ethereum.Subscription // Subscription for errors, completion and termination
-	done bool                  // Whether the subscription completed delivering logs
-	fail error                 // Occurred error to stop iteration
-}
-
-// Next advances the iterator to the subsequent event, returning whether there
-// are any more events found. In case of a retrieval or parsing error, false is
-// returned and Error() can be queried for the exact failure.
-func (it *AutonityRemoveUserIterator) Next() bool {
-	// If the iterator failed, stop iterating
-	if it.fail != nil {
-		return false
-	}
-	// If the iterator completed, deliver directly whatever's available
-	if it.done {
-		select {
-		case log := <-it.logs:
-			it.Event = new(AutonityRemoveUser)
-			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
-				it.fail = err
-				return false
-			}
-			it.Event.Raw = log
-			return true
-
-		default:
-			return false
-		}
-	}
-	// Iterator still in progress, wait for either a data or an error event
-	select {
-	case log := <-it.logs:
-		it.Event = new(AutonityRemoveUser)
-		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
-			it.fail = err
-			return false
-		}
-		it.Event.Raw = log
-		return true
-
-	case err := <-it.sub.Err():
-		it.done = true
-		it.fail = err
-		return it.Next()
-	}
-}
-
-// Error returns any retrieval or parsing error occurred during filtering.
-func (it *AutonityRemoveUserIterator) Error() error {
-	return it.fail
-}
-
-// Close terminates the iteration process, releasing any pending underlying
-// resources.
-func (it *AutonityRemoveUserIterator) Close() error {
-	it.sub.Unsubscribe()
-	return nil
-}
-
-// AutonityRemoveUser represents a RemoveUser event raised by the Autonity contract.
-type AutonityRemoveUser struct {
+// AutonityRemovedUser represents a RemovedUser event raised by the Autonity contract.
+type AutonityRemovedUser struct {
 	Address common.Address
 	Type    uint8
 	Raw     types.Log // Blockchain specific contextual infos
 }
 
-// FilterRemoveUser is a free log retrieval operation binding the contract event 0x0a9b5000d97f68a05b3d86a812e2d8e403fc40244cff1942ccc94fb4b96757d9.
+// FilterRemovedUser is a free log retrieval operation binding the contract event 0x4646e2253e66f30baa225c41db8d98e72402d5fab9e17d8b891a474e1d60ce1c.
 //
-// Solidity: event RemoveUser(address _address, uint8 _type)
-func (_Autonity *AutonityFilterer) FilterRemoveUser(opts *bind.FilterOpts) (*AutonityRemoveUserIterator, error) {
+// Solidity: event RemovedUser(address _address, uint8 _type)
+func (_Autonity *AutonityFilterer) FilterRemovedUser(opts *bind.FilterOpts) (*AutonityRemovedUserIterator, error) {
 
-	logs, sub, err := _Autonity.contract.FilterLogs(opts, "RemoveUser")
+	logs, sub, err := _Autonity.contract.FilterLogs(opts, "RemovedUser")
 	if err != nil {
 		return nil, err
 	}
-	return &AutonityRemoveUserIterator{contract: _Autonity.contract, event: "RemoveUser", logs: logs, sub: sub}, nil
+	return &AutonityRemovedUserIterator{contract: _Autonity.contract, event: "RemovedUser", logs: logs, sub: sub}, nil
 }
 
-// WatchRemoveUser is a free log subscription operation binding the contract event 0x0a9b5000d97f68a05b3d86a812e2d8e403fc40244cff1942ccc94fb4b96757d9.
+// WatchRemovedUser is a free log subscription operation binding the contract event 0x4646e2253e66f30baa225c41db8d98e72402d5fab9e17d8b891a474e1d60ce1c.
 //
-// Solidity: event RemoveUser(address _address, uint8 _type)
-func (_Autonity *AutonityFilterer) WatchRemoveUser(opts *bind.WatchOpts, sink chan<- *AutonityRemoveUser) (event.Subscription, error) {
+// Solidity: event RemovedUser(address _address, uint8 _type)
+func (_Autonity *AutonityFilterer) WatchRemovedUser(opts *bind.WatchOpts, sink chan<- *AutonityRemovedUser) (event.Subscription, error) {
 
-	logs, sub, err := _Autonity.contract.WatchLogs(opts, "RemoveUser")
+	logs, sub, err := _Autonity.contract.WatchLogs(opts, "RemovedUser")
 	if err != nil {
 		return nil, err
 	}
@@ -2211,8 +1990,8 @@ func (_Autonity *AutonityFilterer) WatchRemoveUser(opts *bind.WatchOpts, sink ch
 			select {
 			case log := <-logs:
 				// New log arrived, parse the event and forward to the user
-				event := new(AutonityRemoveUser)
-				if err := _Autonity.contract.UnpackLog(event, "RemoveUser", log); err != nil {
+				event := new(AutonityRemovedUser)
+				if err := _Autonity.contract.UnpackLog(event, "RemovedUser", log); err != nil {
 					return err
 				}
 				event.Raw = log
@@ -2233,20 +2012,20 @@ func (_Autonity *AutonityFilterer) WatchRemoveUser(opts *bind.WatchOpts, sink ch
 	}), nil
 }
 
-// ParseRemoveUser is a log parse operation binding the contract event 0x0a9b5000d97f68a05b3d86a812e2d8e403fc40244cff1942ccc94fb4b96757d9.
+// ParseRemovedUser is a log parse operation binding the contract event 0x4646e2253e66f30baa225c41db8d98e72402d5fab9e17d8b891a474e1d60ce1c.
 //
-// Solidity: event RemoveUser(address _address, uint8 _type)
-func (_Autonity *AutonityFilterer) ParseRemoveUser(log types.Log) (*AutonityRemoveUser, error) {
-	event := new(AutonityRemoveUser)
-	if err := _Autonity.contract.UnpackLog(event, "RemoveUser", log); err != nil {
+// Solidity: event RemovedUser(address _address, uint8 _type)
+func (_Autonity *AutonityFilterer) ParseRemovedUser(log types.Log) (*AutonityRemovedUser, error) {
+	event := new(AutonityRemovedUser)
+	if err := _Autonity.contract.UnpackLog(event, "RemovedUser", log); err != nil {
 		return nil, err
 	}
 	return event, nil
 }
 
-// AutonitySetCommissionRateIterator is returned from FilterSetCommissionRate and is used to iterate over the raw logs and unpacked data for SetCommissionRate events raised by the Autonity contract.
-type AutonitySetCommissionRateIterator struct {
-	Event *AutonitySetCommissionRate // Event containing the contract specifics and raw log
+// AutonityRewardedIterator is returned from FilterRewarded and is used to iterate over the raw logs and unpacked data for Rewarded events raised by the Autonity contract.
+type AutonityRewardedIterator struct {
+	Event *AutonityRewarded // Event containing the contract specifics and raw log
 
 	contract *bind.BoundContract // Generic contract to use for unpacking event data
 	event    string              // Event name to use for unpacking event data
@@ -2260,7 +2039,7 @@ type AutonitySetCommissionRateIterator struct {
 // Next advances the iterator to the subsequent event, returning whether there
 // are any more events found. In case of a retrieval or parsing error, false is
 // returned and Error() can be queried for the exact failure.
-func (it *AutonitySetCommissionRateIterator) Next() bool {
+func (it *AutonityRewardedIterator) Next() bool {
 	// If the iterator failed, stop iterating
 	if it.fail != nil {
 		return false
@@ -2269,7 +2048,7 @@ func (it *AutonitySetCommissionRateIterator) Next() bool {
 	if it.done {
 		select {
 		case log := <-it.logs:
-			it.Event = new(AutonitySetCommissionRate)
+			it.Event = new(AutonityRewarded)
 			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
 				it.fail = err
 				return false
@@ -2284,7 +2063,7 @@ func (it *AutonitySetCommissionRateIterator) Next() bool {
 	// Iterator still in progress, wait for either a data or an error event
 	select {
 	case log := <-it.logs:
-		it.Event = new(AutonitySetCommissionRate)
+		it.Event = new(AutonityRewarded)
 		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
 			it.fail = err
 			return false
@@ -2300,42 +2079,42 @@ func (it *AutonitySetCommissionRateIterator) Next() bool {
 }
 
 // Error returns any retrieval or parsing error occurred during filtering.
-func (it *AutonitySetCommissionRateIterator) Error() error {
+func (it *AutonityRewardedIterator) Error() error {
 	return it.fail
 }
 
 // Close terminates the iteration process, releasing any pending underlying
 // resources.
-func (it *AutonitySetCommissionRateIterator) Close() error {
+func (it *AutonityRewardedIterator) Close() error {
 	it.sub.Unsubscribe()
 	return nil
 }
 
-// AutonitySetCommissionRate represents a SetCommissionRate event raised by the Autonity contract.
-type AutonitySetCommissionRate struct {
+// AutonityRewarded represents a Rewarded event raised by the Autonity contract.
+type AutonityRewarded struct {
 	Address common.Address
-	Value   *big.Int
+	Amount  *big.Int
 	Raw     types.Log // Blockchain specific contextual infos
 }
 
-// FilterSetCommissionRate is a free log retrieval operation binding the contract event 0xfb621a017bb038be49d13b22e821cbca1b2f153f0a4933795e7a363aa47fdf88.
+// FilterRewarded is a free log retrieval operation binding the contract event 0xb3b7a071186534c03b40695710096f289fd4ed6c1a374aff0bb648955e4fe563.
 //
-// Solidity: event SetCommissionRate(address _address, uint256 _value)
-func (_Autonity *AutonityFilterer) FilterSetCommissionRate(opts *bind.FilterOpts) (*AutonitySetCommissionRateIterator, error) {
+// Solidity: event Rewarded(address _address, uint256 _amount)
+func (_Autonity *AutonityFilterer) FilterRewarded(opts *bind.FilterOpts) (*AutonityRewardedIterator, error) {
 
-	logs, sub, err := _Autonity.contract.FilterLogs(opts, "SetCommissionRate")
+	logs, sub, err := _Autonity.contract.FilterLogs(opts, "Rewarded")
 	if err != nil {
 		return nil, err
 	}
-	return &AutonitySetCommissionRateIterator{contract: _Autonity.contract, event: "SetCommissionRate", logs: logs, sub: sub}, nil
+	return &AutonityRewardedIterator{contract: _Autonity.contract, event: "Rewarded", logs: logs, sub: sub}, nil
 }
 
-// WatchSetCommissionRate is a free log subscription operation binding the contract event 0xfb621a017bb038be49d13b22e821cbca1b2f153f0a4933795e7a363aa47fdf88.
+// WatchRewarded is a free log subscription operation binding the contract event 0xb3b7a071186534c03b40695710096f289fd4ed6c1a374aff0bb648955e4fe563.
 //
-// Solidity: event SetCommissionRate(address _address, uint256 _value)
-func (_Autonity *AutonityFilterer) WatchSetCommissionRate(opts *bind.WatchOpts, sink chan<- *AutonitySetCommissionRate) (event.Subscription, error) {
+// Solidity: event Rewarded(address _address, uint256 _amount)
+func (_Autonity *AutonityFilterer) WatchRewarded(opts *bind.WatchOpts, sink chan<- *AutonityRewarded) (event.Subscription, error) {
 
-	logs, sub, err := _Autonity.contract.WatchLogs(opts, "SetCommissionRate")
+	logs, sub, err := _Autonity.contract.WatchLogs(opts, "Rewarded")
 	if err != nil {
 		return nil, err
 	}
@@ -2345,8 +2124,8 @@ func (_Autonity *AutonityFilterer) WatchSetCommissionRate(opts *bind.WatchOpts, 
 			select {
 			case log := <-logs:
 				// New log arrived, parse the event and forward to the user
-				event := new(AutonitySetCommissionRate)
-				if err := _Autonity.contract.UnpackLog(event, "SetCommissionRate", log); err != nil {
+				event := new(AutonityRewarded)
+				if err := _Autonity.contract.UnpackLog(event, "Rewarded", log); err != nil {
 					return err
 				}
 				event.Raw = log
@@ -2367,145 +2146,12 @@ func (_Autonity *AutonityFilterer) WatchSetCommissionRate(opts *bind.WatchOpts, 
 	}), nil
 }
 
-// ParseSetCommissionRate is a log parse operation binding the contract event 0xfb621a017bb038be49d13b22e821cbca1b2f153f0a4933795e7a363aa47fdf88.
+// ParseRewarded is a log parse operation binding the contract event 0xb3b7a071186534c03b40695710096f289fd4ed6c1a374aff0bb648955e4fe563.
 //
-// Solidity: event SetCommissionRate(address _address, uint256 _value)
-func (_Autonity *AutonityFilterer) ParseSetCommissionRate(log types.Log) (*AutonitySetCommissionRate, error) {
-	event := new(AutonitySetCommissionRate)
-	if err := _Autonity.contract.UnpackLog(event, "SetCommissionRate", log); err != nil {
-		return nil, err
-	}
-	return event, nil
-}
-
-// AutonitySetMinimumGasPriceIterator is returned from FilterSetMinimumGasPrice and is used to iterate over the raw logs and unpacked data for SetMinimumGasPrice events raised by the Autonity contract.
-type AutonitySetMinimumGasPriceIterator struct {
-	Event *AutonitySetMinimumGasPrice // Event containing the contract specifics and raw log
-
-	contract *bind.BoundContract // Generic contract to use for unpacking event data
-	event    string              // Event name to use for unpacking event data
-
-	logs chan types.Log        // Log channel receiving the found contract events
-	sub  ethereum.Subscription // Subscription for errors, completion and termination
-	done bool                  // Whether the subscription completed delivering logs
-	fail error                 // Occurred error to stop iteration
-}
-
-// Next advances the iterator to the subsequent event, returning whether there
-// are any more events found. In case of a retrieval or parsing error, false is
-// returned and Error() can be queried for the exact failure.
-func (it *AutonitySetMinimumGasPriceIterator) Next() bool {
-	// If the iterator failed, stop iterating
-	if it.fail != nil {
-		return false
-	}
-	// If the iterator completed, deliver directly whatever's available
-	if it.done {
-		select {
-		case log := <-it.logs:
-			it.Event = new(AutonitySetMinimumGasPrice)
-			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
-				it.fail = err
-				return false
-			}
-			it.Event.Raw = log
-			return true
-
-		default:
-			return false
-		}
-	}
-	// Iterator still in progress, wait for either a data or an error event
-	select {
-	case log := <-it.logs:
-		it.Event = new(AutonitySetMinimumGasPrice)
-		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
-			it.fail = err
-			return false
-		}
-		it.Event.Raw = log
-		return true
-
-	case err := <-it.sub.Err():
-		it.done = true
-		it.fail = err
-		return it.Next()
-	}
-}
-
-// Error returns any retrieval or parsing error occurred during filtering.
-func (it *AutonitySetMinimumGasPriceIterator) Error() error {
-	return it.fail
-}
-
-// Close terminates the iteration process, releasing any pending underlying
-// resources.
-func (it *AutonitySetMinimumGasPriceIterator) Close() error {
-	it.sub.Unsubscribe()
-	return nil
-}
-
-// AutonitySetMinimumGasPrice represents a SetMinimumGasPrice event raised by the Autonity contract.
-type AutonitySetMinimumGasPrice struct {
-	GasPrice *big.Int
-	Raw      types.Log // Blockchain specific contextual infos
-}
-
-// FilterSetMinimumGasPrice is a free log retrieval operation binding the contract event 0xb58ce08a43dbde3538e0851b84afb70f6ffe3ecfbc4d8383e9e92d552f9b41bb.
-//
-// Solidity: event SetMinimumGasPrice(uint256 _gasPrice)
-func (_Autonity *AutonityFilterer) FilterSetMinimumGasPrice(opts *bind.FilterOpts) (*AutonitySetMinimumGasPriceIterator, error) {
-
-	logs, sub, err := _Autonity.contract.FilterLogs(opts, "SetMinimumGasPrice")
-	if err != nil {
-		return nil, err
-	}
-	return &AutonitySetMinimumGasPriceIterator{contract: _Autonity.contract, event: "SetMinimumGasPrice", logs: logs, sub: sub}, nil
-}
-
-// WatchSetMinimumGasPrice is a free log subscription operation binding the contract event 0xb58ce08a43dbde3538e0851b84afb70f6ffe3ecfbc4d8383e9e92d552f9b41bb.
-//
-// Solidity: event SetMinimumGasPrice(uint256 _gasPrice)
-func (_Autonity *AutonityFilterer) WatchSetMinimumGasPrice(opts *bind.WatchOpts, sink chan<- *AutonitySetMinimumGasPrice) (event.Subscription, error) {
-
-	logs, sub, err := _Autonity.contract.WatchLogs(opts, "SetMinimumGasPrice")
-	if err != nil {
-		return nil, err
-	}
-	return event.NewSubscription(func(quit <-chan struct{}) error {
-		defer sub.Unsubscribe()
-		for {
-			select {
-			case log := <-logs:
-				// New log arrived, parse the event and forward to the user
-				event := new(AutonitySetMinimumGasPrice)
-				if err := _Autonity.contract.UnpackLog(event, "SetMinimumGasPrice", log); err != nil {
-					return err
-				}
-				event.Raw = log
-
-				select {
-				case sink <- event:
-				case err := <-sub.Err():
-					return err
-				case <-quit:
-					return nil
-				}
-			case err := <-sub.Err():
-				return err
-			case <-quit:
-				return nil
-			}
-		}
-	}), nil
-}
-
-// ParseSetMinimumGasPrice is a log parse operation binding the contract event 0xb58ce08a43dbde3538e0851b84afb70f6ffe3ecfbc4d8383e9e92d552f9b41bb.
-//
-// Solidity: event SetMinimumGasPrice(uint256 _gasPrice)
-func (_Autonity *AutonityFilterer) ParseSetMinimumGasPrice(log types.Log) (*AutonitySetMinimumGasPrice, error) {
-	event := new(AutonitySetMinimumGasPrice)
-	if err := _Autonity.contract.UnpackLog(event, "SetMinimumGasPrice", log); err != nil {
+// Solidity: event Rewarded(address _address, uint256 _amount)
+func (_Autonity *AutonityFilterer) ParseRewarded(log types.Log) (*AutonityRewarded, error) {
+	event := new(AutonityRewarded)
+	if err := _Autonity.contract.UnpackLog(event, "Rewarded", log); err != nil {
 		return nil, err
 	}
 	return event, nil
@@ -2664,9 +2310,9 @@ func (_Autonity *AutonityFilterer) ParseTransfer(log types.Log) (*AutonityTransf
 	return event, nil
 }
 
-// AutonityVersionIterator is returned from FilterVersion and is used to iterate over the raw logs and unpacked data for Version events raised by the Autonity contract.
-type AutonityVersionIterator struct {
-	Event *AutonityVersion // Event containing the contract specifics and raw log
+// AutonityUserAddedIterator is returned from FilterUserAdded and is used to iterate over the raw logs and unpacked data for UserAdded events raised by the Autonity contract.
+type AutonityUserAddedIterator struct {
+	Event *AutonityUserAdded // Event containing the contract specifics and raw log
 
 	contract *bind.BoundContract // Generic contract to use for unpacking event data
 	event    string              // Event name to use for unpacking event data
@@ -2680,7 +2326,7 @@ type AutonityVersionIterator struct {
 // Next advances the iterator to the subsequent event, returning whether there
 // are any more events found. In case of a retrieval or parsing error, false is
 // returned and Error() can be queried for the exact failure.
-func (it *AutonityVersionIterator) Next() bool {
+func (it *AutonityUserAddedIterator) Next() bool {
 	// If the iterator failed, stop iterating
 	if it.fail != nil {
 		return false
@@ -2689,7 +2335,7 @@ func (it *AutonityVersionIterator) Next() bool {
 	if it.done {
 		select {
 		case log := <-it.logs:
-			it.Event = new(AutonityVersion)
+			it.Event = new(AutonityUserAdded)
 			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
 				it.fail = err
 				return false
@@ -2704,7 +2350,7 @@ func (it *AutonityVersionIterator) Next() bool {
 	// Iterator still in progress, wait for either a data or an error event
 	select {
 	case log := <-it.logs:
-		it.Event = new(AutonityVersion)
+		it.Event = new(AutonityUserAdded)
 		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
 			it.fail = err
 			return false
@@ -2720,41 +2366,43 @@ func (it *AutonityVersionIterator) Next() bool {
 }
 
 // Error returns any retrieval or parsing error occurred during filtering.
-func (it *AutonityVersionIterator) Error() error {
+func (it *AutonityUserAddedIterator) Error() error {
 	return it.fail
 }
 
 // Close terminates the iteration process, releasing any pending underlying
 // resources.
-func (it *AutonityVersionIterator) Close() error {
+func (it *AutonityUserAddedIterator) Close() error {
 	it.sub.Unsubscribe()
 	return nil
 }
 
-// AutonityVersion represents a Version event raised by the Autonity contract.
-type AutonityVersion struct {
-	Version string
+// AutonityUserAdded represents a UserAdded event raised by the Autonity contract.
+type AutonityUserAdded struct {
+	Address common.Address
+	Type    uint8
+	Stake   *big.Int
 	Raw     types.Log // Blockchain specific contextual infos
 }
 
-// FilterVersion is a free log retrieval operation binding the contract event 0x2d8e32500d5075f9103fe815a436a455ffe264e3b6a008c88d40a21b21b1204d.
+// FilterUserAdded is a free log retrieval operation binding the contract event 0xf35addd78a9e6921f9cec55fd935989f180980597c8bd0c05bba14c56dbb4fb7.
 //
-// Solidity: event Version(string version)
-func (_Autonity *AutonityFilterer) FilterVersion(opts *bind.FilterOpts) (*AutonityVersionIterator, error) {
+// Solidity: event UserAdded(address _address, uint8 _type, uint256 _stake)
+func (_Autonity *AutonityFilterer) FilterUserAdded(opts *bind.FilterOpts) (*AutonityUserAddedIterator, error) {
 
-	logs, sub, err := _Autonity.contract.FilterLogs(opts, "Version")
+	logs, sub, err := _Autonity.contract.FilterLogs(opts, "UserAdded")
 	if err != nil {
 		return nil, err
 	}
-	return &AutonityVersionIterator{contract: _Autonity.contract, event: "Version", logs: logs, sub: sub}, nil
+	return &AutonityUserAddedIterator{contract: _Autonity.contract, event: "UserAdded", logs: logs, sub: sub}, nil
 }
 
-// WatchVersion is a free log subscription operation binding the contract event 0x2d8e32500d5075f9103fe815a436a455ffe264e3b6a008c88d40a21b21b1204d.
+// WatchUserAdded is a free log subscription operation binding the contract event 0xf35addd78a9e6921f9cec55fd935989f180980597c8bd0c05bba14c56dbb4fb7.
 //
-// Solidity: event Version(string version)
-func (_Autonity *AutonityFilterer) WatchVersion(opts *bind.WatchOpts, sink chan<- *AutonityVersion) (event.Subscription, error) {
+// Solidity: event UserAdded(address _address, uint8 _type, uint256 _stake)
+func (_Autonity *AutonityFilterer) WatchUserAdded(opts *bind.WatchOpts, sink chan<- *AutonityUserAdded) (event.Subscription, error) {
 
-	logs, sub, err := _Autonity.contract.WatchLogs(opts, "Version")
+	logs, sub, err := _Autonity.contract.WatchLogs(opts, "UserAdded")
 	if err != nil {
 		return nil, err
 	}
@@ -2764,8 +2412,8 @@ func (_Autonity *AutonityFilterer) WatchVersion(opts *bind.WatchOpts, sink chan<
 			select {
 			case log := <-logs:
 				// New log arrived, parse the event and forward to the user
-				event := new(AutonityVersion)
-				if err := _Autonity.contract.UnpackLog(event, "Version", log); err != nil {
+				event := new(AutonityUserAdded)
+				if err := _Autonity.contract.UnpackLog(event, "UserAdded", log); err != nil {
 					return err
 				}
 				event.Raw = log
@@ -2786,12 +2434,12 @@ func (_Autonity *AutonityFilterer) WatchVersion(opts *bind.WatchOpts, sink chan<
 	}), nil
 }
 
-// ParseVersion is a log parse operation binding the contract event 0x2d8e32500d5075f9103fe815a436a455ffe264e3b6a008c88d40a21b21b1204d.
+// ParseUserAdded is a log parse operation binding the contract event 0xf35addd78a9e6921f9cec55fd935989f180980597c8bd0c05bba14c56dbb4fb7.
 //
-// Solidity: event Version(string version)
-func (_Autonity *AutonityFilterer) ParseVersion(log types.Log) (*AutonityVersion, error) {
-	event := new(AutonityVersion)
-	if err := _Autonity.contract.UnpackLog(event, "Version", log); err != nil {
+// Solidity: event UserAdded(address _address, uint8 _type, uint256 _stake)
+func (_Autonity *AutonityFilterer) ParseUserAdded(log types.Log) (*AutonityUserAdded, error) {
+	event := new(AutonityUserAdded)
+	if err := _Autonity.contract.UnpackLog(event, "UserAdded", log); err != nil {
 		return nil, err
 	}
 	return event, nil

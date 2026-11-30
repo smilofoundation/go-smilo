@@ -75,6 +75,15 @@ func (arguments Arguments) isTuple() bool {
 	return len(arguments) > 1
 }
 
+// Types returns the list of underlying []reflect.Type for Arguments.
+func (arguments Arguments) Types() []reflect.Type {
+	var ret = make([]reflect.Type, len(arguments))
+	for i, a := range arguments {
+		ret[i] = a.Type.getType()
+	}
+	return ret
+}
+
 // Unpack performs the operation hexdata -> Go format
 func (arguments Arguments) Unpack(v interface{}, data []byte) error {
 	if len(data) == 0 {

@@ -637,3 +637,17 @@ func TestPrecompiledEcrecover(t *testing.T) {
 	}
 
 }
+
+// CVE-2020-26241: the result of the identity precompile must not share memory
+// with its input, as the EVM goes on to write to that memory.
+func TestPrecompiledIdentityCopiesInput(t *testing.T) {
+	in := []byte{1, 2, 3}
+	out, err := new(dataCopy).Run(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in[0] = 9
+	if !bytes.Equal(out, []byte{1, 2, 3}) {
+		t.Errorf("the output changed with the input: %v", out)
+	}
+}
