@@ -19,7 +19,7 @@ package core
 import (
 	"crypto/ecdsa"
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_060"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
 	"io/ioutil"
 	"math/big"
 	"math/rand"
@@ -86,7 +86,7 @@ func (bc *testBlockChain) GetAutonityContract() *autonity.Contract {
 	return nil
 }
 
-func (bc *testBlockChain) GetAutonityContractTendermint() *autonity_tendermint_060.Contract {
+func (bc *testBlockChain) GetAutonityContractTendermint() *autonity_tendermint_070.Contract {
 	return nil
 }
 

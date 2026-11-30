@@ -25,7 +25,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/accounts/keystore"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	tendermintBackend "go-smilo/src/blockchain/smilobft/consensus/tendermint/backend"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_060"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/eth"
@@ -260,7 +260,7 @@ func TestCheckFeeRedirectionAndRedistribution(t *testing.T) {
 		prevSTBalance := new(big.Int)
 
 		fBefore := func(block *types.Block, validator *testNode, tCase *testCase, currentTime time.Time) error {
-			addr := autonity_tendermint_060.ContractAddress
+			addr := autonity_tendermint_070.ContractAddress
 			st, _, _ := validator.service.BlockChain().State()
 			if block.NumberU64() == 1 && st.GetBalance(addr).Uint64() != 0 {
 				t.Fatal("incorrect balance on the first block")
@@ -268,7 +268,7 @@ func TestCheckFeeRedirectionAndRedistribution(t *testing.T) {
 			return nil
 		}
 		fAfter := func(block *types.Block, validator *testNode, tCase *testCase, currentTime time.Time) error {
-			autonityContractAddress := autonity_tendermint_060.ContractAddress
+			autonityContractAddress := autonity_tendermint_070.ContractAddress
 			st, _, _ := validator.service.BlockChain().State()
 
 			if block.NumberU64() == 1 && prevBlockBalance != 0 {
@@ -355,7 +355,7 @@ func TestCheckBlockWithSmallFee(t *testing.T) {
 	hookGenerator := func() (hook, hook) {
 		prevBlockBalance := uint64(0)
 		fBefore := func(block *types.Block, validator *testNode, tCase *testCase, currentTime time.Time) error {
-			addr := autonity_tendermint_060.ContractAddress
+			addr := autonity_tendermint_070.ContractAddress
 			st, _, _ := validator.service.BlockChain().State()
 			if block.NumberU64() == 1 && st.GetBalance(addr).Uint64() != 0 {
 				t.Fatal("incorrect balance on the first block")
@@ -363,7 +363,7 @@ func TestCheckBlockWithSmallFee(t *testing.T) {
 			return nil
 		}
 		fAfter := func(block *types.Block, validator *testNode, tCase *testCase, currentTime time.Time) error {
-			autonityContractAddress := autonity_tendermint_060.ContractAddress
+			autonityContractAddress := autonity_tendermint_070.ContractAddress
 			st, _, _ := validator.service.BlockChain().State()
 
 			if block.NumberU64() == 1 && prevBlockBalance != 0 {

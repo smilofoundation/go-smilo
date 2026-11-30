@@ -19,7 +19,7 @@ package les
 import (
 	"context"
 	"errors"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_060"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
 	"math/big"
 
 	"go-smilo/src/blockchain/smilobft/cmn"
@@ -227,7 +227,7 @@ func (b *LesApiBackend) AutonityContract() *autonity.Contract {
 	return nil
 }
 
-func (b *LesApiBackend) AutonityContractTendermint() *autonity_tendermint_060.Contract {
+func (b *LesApiBackend) AutonityContractTendermint() *autonity_tendermint_070.Contract {
 	//todo add autonity contract integration to LES
 	return nil
 }

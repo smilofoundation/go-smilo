@@ -46,6 +46,8 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/eth/downloader"
+	"go-smilo/src/blockchain/smilobft/node"
+	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/trie"
 )
 
@@ -233,20 +235,43 @@ func initGenesis(ctx *cli.Context) error {
 	if len(genesisPath) == 0 {
 		utils.Fatalf("Must supply path to genesis JSON file")
 	}
+	genesis, err := loadGenesis(genesisPath)
+	if err != nil {
+		return err
+	}
+
+	// Open an initialise both full and light databases
+	stack := makeFullNode(ctx)
+	defer stack.Close()
+
+	if err := writeGenesis(stack, genesis); err != nil {
+		utils.Fatalf("%v", err)
+	}
+	return nil
+}
+
+// loadGenesis reads and validates a JSON format genesis file, and fills in the
+// defaults of the consensus engine and the Autonity contract.
+func loadGenesis(genesisPath string) (*core.Genesis, error) {
 	log.Info("Will open Genesis file, ", "genesisPath", genesisPath)
 	file, err := os.Open(genesisPath)
 	if err != nil {
-		utils.Fatalf("Failed to read genesis file: %v", err)
+		return nil, fmt.Errorf("failed to read genesis file: %v", err)
 	}
 	defer file.Close()
 
 	genesis := new(core.Genesis)
 	if err := json.NewDecoder(file).Decode(genesis); err != nil {
-		utils.Fatalf("initGenesis, invalid genesis file: %v", err)
+		return nil, fmt.Errorf("invalid genesis file: %v", err)
+	}
+	if genesis.Config == nil {
+		return nil, fmt.Errorf("invalid genesis file: no config section")
 	}
 	log.Info("Decoded Genesis file, ", "genesis", genesis, "genesis.Config", genesis.Config, "genesis.Config.AutonityContractConfig", genesis.Config.AutonityContractConfig, "genesis.Config.SportDAO", genesis.Config.SportDAO)
 
-	file.Seek(0, 0)
+	if _, err := file.Seek(0, 0); err != nil {
+		return nil, err
+	}
 
 	//define config for gas option
 	//define config for smilo option
@@ -258,11 +283,11 @@ func initGenesis(ctx *cli.Context) error {
 		log.Info("$$$$$$$$$$ Init, AutonityContractConfig, ", "genesis.Config.AutonityContractConfig", genesis.Config.AutonityContractConfig)
 		consensusVersion := ""
 		if genesis.Config.Tendermint != nil {
-			consensusVersion = "0.6.0"
+			consensusVersion = params.AutonityVersionTendermint
 		}
 		if err := genesis.Config.AutonityContractConfig.Prepare(consensusVersion); err != nil {
 			spew.Dump(genesis.Config.AutonityContractConfig)
-			return fmt.Errorf("autonity contract section is invalid. error:%v", err.Error())
+			return nil, fmt.Errorf("autonity contract section is invalid. error:%v", err.Error())
 		}
 		log.Info("$$$$$$$$$$ Init, AFTER AutonityContractConfig Prepare", "genesis.Config.AutonityContractConfig", genesis.Config.AutonityContractConfig)
 
@@ -273,30 +298,47 @@ func initGenesis(ctx *cli.Context) error {
 
 	// check the data given as a part of newMaxConfigData to ensure that
 	// its in expected order
-	err = genesis.Config.CheckMaxCodeConfigData()
-	if err != nil {
-		utils.Fatalf("maxCodeSize data invalid: %v", err)
+	if err := genesis.Config.CheckMaxCodeConfigData(); err != nil {
+		return nil, fmt.Errorf("maxCodeSize data invalid: %v", err)
 	}
 
 	setupBFTDefaults(genesis)
+	return genesis, nil
+}
 
-	// Open an initialise both full and light databases
-	stack := makeFullNode(ctx)
-	defer stack.Close()
-
+// writeGenesis writes the genesis block into both the full and the light database
+// of the node. It fails when a database already holds a different or an
+// incompatible chain.
+func writeGenesis(stack *node.Node, genesis *core.Genesis) error {
 	for _, name := range []string{"chaindata", "lightchaindata"} {
 		chaindb, err := stack.OpenDatabase(name, 0, 0, "")
 		if err != nil {
-			utils.Fatalf("Failed to open database: %v", err)
+			return fmt.Errorf("failed to open database: %v", err)
 		}
 		_, hash, err := core.SetupGenesisBlock(chaindb, genesis)
-		if err != nil {
-			utils.Fatalf("Failed to write genesis block: %v", err)
-		}
 		chaindb.Close()
+		if err != nil {
+			return fmt.Errorf("failed to write genesis block: %v", err)
+		}
 		log.Info("Successfully wrote genesis state", "database", name, "hash", hash, "genesis", genesis)
 	}
 	return nil
+}
+
+// initGenesisOnStart applies the file given with --genesis before the node
+// starts, so that a new node does not need a separate "geth init".
+func initGenesisOnStart(ctx *cli.Context, stack *node.Node) {
+	genesisPath := ctx.GlobalString(utils.InitGenesisFlag.Name)
+	if genesisPath == "" {
+		return
+	}
+	genesis, err := loadGenesis(genesisPath)
+	if err != nil {
+		utils.Fatalf("%v", err)
+	}
+	if err := writeGenesis(stack, genesis); err != nil {
+		utils.Fatalf("%v", err)
+	}
 }
 
 func setupBFTDefaults(genesis *core.Genesis) {

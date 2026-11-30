@@ -183,6 +183,8 @@ func makeFullNode(ctx *cli.Context) *node.Node {
 		cfg.Eth.OverrideIstanbul = new(big.Int).SetUint64(ctx.GlobalUint64(utils.OverrideIstanbulFlag.Name))
 	}
 
+	initGenesisOnStart(ctx, stack)
+
 	utils.RegisterEthService(stack, &cfg.Eth)
 
 	// this must be done first to make sure plugin manager is fully up.

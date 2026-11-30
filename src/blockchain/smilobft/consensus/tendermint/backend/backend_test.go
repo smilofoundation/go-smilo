@@ -615,7 +615,7 @@ func getGenesisAndKeys(n int) (*core.Genesis, []*ecdsa.PrivateKey) {
 	genesis.Mixhash = types.TendermintDigest
 
 	AppendValidators(genesis, addrs)
-	err := genesis.Config.AutonityContractConfig.Prepare("0.6.0")
+	err := genesis.Config.AutonityContractConfig.Prepare(params.AutonityVersionTendermint)
 	if err != nil {
 		panic(err)
 	}

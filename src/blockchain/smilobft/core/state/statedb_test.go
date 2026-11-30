@@ -714,3 +714,20 @@ func TestDeleteCreateRevert(t *testing.T) {
 		t.Fatalf("self-destructed contract came alive")
 	}
 }
+
+// CVE-2020-26265: an account deleted earlier in the block must not hand its
+// balance to the account created again at the same address.
+func TestDeletedAccountBalanceNotRevived(t *testing.T) {
+	state, _ := New(common.Hash{}, NewDatabase(rawdb.NewMemoryDatabase()))
+	addr := common.HexToAddress("0xaa")
+
+	state.AddBalance(addr, big.NewInt(3), common.Big0)
+	state.Suicide(addr)
+	state.AddBalance(addr, big.NewInt(1), common.Big0) // sent after the self destruct
+	state.Finalise(true)                              // the end of the transaction deletes the account
+
+	state.CreateAccount(addr)
+	if balance := state.GetBalance(addr); balance.Sign() != 0 {
+		t.Errorf("the deleted account's balance came back: %v", balance)
+	}
+}

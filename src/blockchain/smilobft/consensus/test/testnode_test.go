@@ -54,6 +54,10 @@ type netNode struct {
 	rpcPort                 int
 }
 
+func (n *netNode) EthAddress() common.Address {
+	return crypto.PubkeyToAddress(n.privateKey.PublicKey)
+}
+
 type block struct {
 	hash common.Hash
 	txs  int

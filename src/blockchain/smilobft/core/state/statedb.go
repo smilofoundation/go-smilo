@@ -571,7 +571,11 @@ func (s *StateDB) createObject(addr common.Address) (newobj, prev *stateObject) 
 		s.journal.append(resetObjectChange{prev: prev})
 	}
 	s.setStateObject(newobj)
-	return newobj, prev
+	if prev != nil && !prev.deleted {
+		return newobj, prev
+	}
+	// A deleted account hands nothing to the new one (CVE-2020-26265).
+	return newobj, nil
 }
 
 // CreateAccount explicitly creates a state object. If a state object with the address
