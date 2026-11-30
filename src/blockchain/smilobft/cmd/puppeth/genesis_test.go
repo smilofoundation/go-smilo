@@ -17,7 +17,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"io/ioutil"
 	"reflect"
 	"strings"
@@ -85,31 +87,27 @@ func TestParitySturebyConverter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed creating chainspec: %v", err)
 	}
-
-	expBlob, err := ioutil.ReadFile("testdata/stureby_parity.json")
+	enc, err := json.MarshalIndent(spec, "", "  ")
+	if err != nil {
+		t.Fatalf("failed encoding chainspec: %v", err)
+	}
+	upstream, err := ioutil.ReadFile("testdata/stureby_parity.json")
 	if err != nil {
 		t.Fatalf("could not read file: %v", err)
 	}
-	expspec := &parityChainSpec{}
-	if err := json.Unmarshal(expBlob, expspec); err != nil {
-		t.Fatalf("failed parsing genesis: %v", err)
-	}
 	// go-smilo raises the minimum gas limit of every chain
-	expspec.Params.MinGasLimit = hexutil.Uint64(params.MinGasLimit)
-	expspec.Nodes = []string{}
-
-	if !reflect.DeepEqual(expspec, spec) {
-		t.Errorf("chainspec mismatch")
-		c := spew.ConfigState{
-			DisablePointerAddresses: true,
-			SortKeys:                true,
-		}
-		exp := strings.Split(c.Sdump(expspec), "\n")
-		got := strings.Split(c.Sdump(spec), "\n")
+	expBlob := bytes.Replace(upstream, []byte(`"minGasLimit": "0x1388"`),
+		[]byte(fmt.Sprintf(`"minGasLimit": "%#x"`, params.MinGasLimit)), 1)
+	if bytes.Equal(expBlob, upstream) {
+		t.Fatal("the expected file no longer has the minimum gas limit of go-ethereum")
+	}
+	if !bytes.Equal(expBlob, enc) {
+		exp, got := strings.Split(string(expBlob), "\n"), strings.Split(string(enc), "\n")
 		for i := 0; i < len(exp) && i < len(got); i++ {
 			if exp[i] != got[i] {
-				t.Logf("got: %v\nexp: %v\n", got[i], exp[i])
+				t.Fatalf("chainspec mismatch at line %d: got %q, want %q", i+1, got[i], exp[i])
 			}
 		}
+		t.Fatalf("chainspec mismatch: got %d lines, want %d", len(got), len(exp))
 	}
 }

@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""Apply one upstream Autonity commit to the go-smilo working tree.
+"""Apply upstream changes to the go-smilo working tree.
 
-usage: python3 -I .github/scripts/replay-upstream.py <upstream clone> <commit>
+usage: python3 -I .github/scripts/replay-upstream.py [-n] <upstream clone> <commit>
+       python3 -I .github/scripts/replay-upstream.py [-n] <upstream clone> <from>..<to>
 
-For every file the commit changes, a three-way merge is done with the file before
-the commit as base, the file after it as theirs, and ours from the working tree.
-Upstream paths and import paths are mapped to the ones of go-smilo. Conflicts are
-left in the files as markers and listed. See docs/runbooks/autonity-release.md.
+One Autonity commit, or a range such as two go-ethereum releases. For every file
+the change touches, a three-way merge is done with the file before it as base,
+the file after it as theirs, and ours from the working tree. Upstream paths and
+import paths are mapped to the ones of go-smilo. Conflicts are left in the files
+as markers and listed. -n writes nothing. See docs/runbooks/.
+
+For a range, upstream's build and repository files are left out, and so are the
+packages which go-smilo takes from the vendored go-ethereum: check that the
+vendored version already contains those changes.
 
 Run it from the root of go-smilo. The upstream clone is only read.
 """
@@ -25,6 +31,10 @@ SKIP = re.compile(
     r"^(vendor/|docker_e2e_test/|e2e_test/|nodejsconsole/|\.github/|helloworld/|tests/testdata$|Makefile$|README|readme)"
     r"|node_modules|bindata\.go$"
 )
+# of a go-ethereum release: how upstream is built and run, not the node
+SKIP_RANGE = re.compile(
+    r"^(build/|\.|go\.(mod|sum)$|appveyor\.yml|circle\.yml|Dockerfile|COPYING|SECURITY|AUTHORS|fuzzbuzz|interfaces\.go$)"
+)
 
 
 def contract_dir():
@@ -36,6 +46,7 @@ def contract_dir():
 
 
 def our_path(path, contract):
+    # cmn is not a copy of common: changes to common belong to the vendored package
     if path.split("/")[0] in VENDORED:
         return "vendor/github.com/ethereum/go-ethereum/" + path
     for prefix, target in (
@@ -90,9 +101,15 @@ def three_way(ours, base, theirs):
 
 
 def main():
-    if len(sys.argv) != 3:
+    args = sys.argv[1:]
+    dry = args[:1] == ["-n"]
+    if dry:
+        args = args[1:]
+    if len(args) != 2:
         sys.exit(__doc__)
-    upstream, commit = sys.argv[1:]
+    upstream, commit = args
+    ranged = ".." in commit
+    before, after = commit.split("..") if ranged else (f"{commit}^1", commit)
     contract = contract_dir()
 
     def blob(rev, path):
@@ -100,29 +117,39 @@ def main():
         return done.stdout if done.returncode == 0 else None
 
     changes = subprocess.run(
-        ["git", "diff", "-M", "--name-status", f"{commit}^1", commit],
+        ["git", "diff", "-M", "--name-status", before, after],
         cwd=upstream, check=True, capture_output=True).stdout.decode()
 
     for line in changes.splitlines():
         parts = line.split("\t")
         status, source, target = parts[0][0], parts[1], parts[-1]
-        if SKIP.search(target):
+        if SKIP.search(target) or ranged and SKIP_RANGE.search(target):
             print(f"skipped    {target}")
             continue
         old, new = our_path(source, contract), our_path(target, contract)
+        if ranged and new.startswith("vendor/"):
+            print(f"vendored   {new}")
+            continue
         current = old if os.path.exists(old) else new
 
         if status == "D":
             if os.path.exists(old):
-                os.remove(old)
+                with open(old, "rb") as f:
+                    changed = f.read() != rewrite_imports(blob(before, source), source, contract)
+                if changed:
+                    print(f"KEPT       {old} (upstream deleted it, ours differs)")
+                    continue
+                if not dry:
+                    os.remove(old)
                 print(f"deleted    {old}")
             continue
 
-        base = rewrite_imports(blob(f"{commit}^1", source), source, contract)
-        theirs = rewrite_imports(blob(commit, target), target, contract)
+        base = rewrite_imports(blob(before, source), source, contract)
+        theirs = rewrite_imports(blob(after, target), target, contract)
         if not os.path.exists(current):
             if status == "A":
-                write(new, theirs)
+                if not dry:
+                    write(new, theirs)
                 print(f"new        {new}")
             else:
                 print(f"ABSENT     {new} (upstream changed it, go-smilo does not have it)")
@@ -137,9 +164,10 @@ def main():
             continue
 
         merged = three_way(ours, base, theirs)
-        write(new, merged)
-        if current != new:
-            os.remove(current)
+        if not dry:
+            write(new, merged)
+            if current != new:
+                os.remove(current)
         conflicts = merged.count(b"\n<<<<<<< ")
         print(f"{'CONFLICT ' + str(conflicts) if conflicts else 'merged'}\t {new}")
 

@@ -46,13 +46,29 @@ git for-each-ref --merged <autonity tag> --format='%(refname:lstrip=2)' refs/get
 
 ## Each step
 
-- Three-way merge per file: base is the previous upstream release, theirs the next, ours go-smilo. `.github/scripts/replay-upstream.py` shows the method, its path mapping is for Autonity.
-- Update the vendored packages together with `vendor/modules.txt`, and the `go` line of `go.mod` if upstream needs it.
+Branch from `master`, clone go-ethereum outside of go-smilo, then from the root of go-smilo:
+
+```
+python3 -I .github/scripts/replay-upstream.py -n /path/to/geth v1.9.8..v1.9.9   # count only
+python3 -I .github/scripts/replay-upstream.py /path/to/geth v1.9.8..v1.9.9
+```
+
+- Read upstream's own commits before resolving: `git log v1.9.8..v1.9.9 -- <file>`. "Theirs" is wrong where go-smilo is ahead (`accounts/abi`, enode URLs) or on an older generation (`miner`, `les`).
+- `KEPT`: upstream deleted a file which we had changed. Decide for each.
+- `vendored`: not merged. Check that the vendored version has the change already (`vendor/modules.txt`).
+- A new dependency may be vendored already. It still needs a line in `go.mod`, `## explicit` in `vendor/modules.txt`, and the same content as the official module.
+- Then `go build` and `go vet` of all packages, which finds imports a resolution has doubled.
+- Before the unit tests: `git submodule update --init src/blockchain/smilobft/tests/testdata`, or the vector tests pass without running anything.
+- In `params/version.go`, set both `VersionPatch` and `SmiloVersionPatch`, and set `SmiloMinorPatch` to 0. Check with `go run ./src/blockchain/smilobft/cmd/geth version`.
+- Load a config file written by `dumpconfig` of the previous release in the new `geth`: `geth --config old.toml dumpconfig`. It must start.
+- Read the commits of the next release for fixes of this one, and take those along: `git log v<this>..v<next> --format=%s`. 1.9.8 needed one from 1.9.9.
+- Write down in the pull request what was left out.
 - Look closely where go-smilo differs from geth:
   - private state and blackbox
   - accounts also hold SmiloPay, so state roots differ from Ethereum's
   - the BFT engines and their hooks in `core`, `miner` and `eth`
   - the Autonity contract calls during block processing
-- Check go-ethereum's security advisories up to the new version.
+- Check go-ethereum's security advisories up to the new version:
+  `gh api '/repos/ethereum/go-ethereum/security-advisories?per_page=100&state=published'`
 - Verify as for an [Autonity release](autonity-release.md), including the end to end and Docker tests.
 - Write down every consensus or database format change. Existing chains need to know whether they can upgrade.

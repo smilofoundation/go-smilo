@@ -27,6 +27,22 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - A private transaction with a gas price splits the chain: only its parties run it, so balances differ.
 - A contract change can make old chains impossible to upgrade, as from 0.6.0 to 0.7.0. Say so in the release notes.
 
+## Merging go-ethereum
+
+**TLDR:** resolve against what upstream's own commits changed, not by side.
+
+- go-smilo is ahead of its go-ethereum base in some places (`accounts/abi`, enode URLs) and a generation behind in others (`miner`, `les`). Upstream's work on those does not apply.
+- A call which disappears in a conflict may have moved. In 1.9.8 the peer metrics call went further down `p2p/server.go`.
+- Taking upstream's side of an import conflict can import a package twice.
+- `cmn/` is not a copy of upstream's `common/`.
+- `params/version.go` has the go-ethereum version twice. `geth version` prints `SmiloVersion*`, not `Version*`.
+- Upstream renames reach code only we have: `rpc.NewJSONCodec` was also used by our rate limited client.
+- Removing a service removes its config section. `dumpconfig` had written it into config files, and the node then refuses to start. 1.9.8 did this with the dashboard.
+- A patch release can contain a regression. 1.9.8 compares header hashes in the freezer, and that broke the rebuild of indexes from it, which 1.9.9 fixed.
+- A pull request text is a claim too: we first wrote that this hash check had been here already. It had not, and that hid the regression.
+- An upstream test may not fit as it is: the new Parity test compares bytes, and ours has to change the gas limit of the expected file first.
+- The command wrapper on our machine condenses `git diff`: filtering its output for `+` and `-` lines can show no change where there is one.
+
 ## Consensus code
 
 **TLDR:** an engine is stopped and started again in normal operation, and most bugs we found live there.
@@ -44,6 +60,8 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 **TLDR:** a test which has not failed proves nothing, and a flaky test is a bug until shown otherwise.
 
 - An old test hung in CI once in many runs: it sent on an abort channel which nobody reads when the work is already done. Callers `close` such a channel. A test should do what callers do.
+- Get the test vectors first: `git submodule update --init src/blockchain/smilobft/tests/testdata`. Without them those tests run nothing and still pass. We found this when CI failed on 1.9.8 after a green run here.
+- Our vectors are from 2019 and have no Istanbul entries. Upstream switching on an Istanbul case made every one fail.
 - Run every new test without the fix first. A test for CVE-2020-26265 passed without it, and a first timer test held the engine in the wrong place.
 - Of three failures which looked flaky, two were bugs in the node (a dropped message, a deadlock) and one in a Docker spec. We first raised a timeout for the dropped message, which hid nothing and fixed nothing.
 - A new Docker network needs about 26 seconds for its first block, sometimes 75. A spec has to wait for it before changing the validators.

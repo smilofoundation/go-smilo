@@ -6,7 +6,7 @@
 
 **TLDR:** the version follows the go-ethereum base, not the Autonity version.
 
-- Tag format: `v<geth major>.<minor>.<patch>.<n>`, today `v1.9.7.<n>`. `n` goes up with each release.
+- Tag format: `v<geth major>.<minor>.<patch>.<n>`, today `v1.9.8.<n>`. `n` goes up with each release.
 - A new go-ethereum base starts again at `.0`.
 - Releases so far:
   - `v1.9.7.1`: Autonity 0.4.0
@@ -16,7 +16,7 @@
 - Tags are annotated, with a message naming the Autonity version and the geth base.
 - Every tag gets a GitHub release, titled `Smilodon PoS - Autonity <version> (GETH <base>)`.
 - `params/version.go` holds the numbers:
-  - `Version*`: the go-ethereum base.
+  - `Version*` and `SmiloVersion*`: the go-ethereum base, set both. `geth version` prints `SmiloVersion*`.
   - `AutonityVersion*`: the last Autonity release ported.
   - `SmiloMinorPatch`: the `<n>` of the tag. Set it in the PR of the release.
 - `AutonityVersionTendermint` in `params/autonity_contract.go` is the version of the Autonity contract. It changes only when the contract does.
