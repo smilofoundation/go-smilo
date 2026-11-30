@@ -56,6 +56,7 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 
 **TLDR:** a test which has not failed proves nothing, and a flaky test is a bug until shown otherwise.
 
+- An old test hung in CI once in many runs: it sent on an abort channel which nobody reads when the work is already done. Callers `close` such a channel. A test should do what callers do.
 - Run every new test without the fix first. A test for CVE-2020-26265 passed without it, and a first timer test held the engine in the wrong place.
 - Of three failures which looked flaky, two were bugs in the node (a dropped message, a deadlock) and one in a Docker spec. We first raised a timeout for the dropped message, which hid nothing and fixed nothing.
 - A new Docker network needs about 26 seconds for its first block, sometimes 75. A spec has to wait for it before changing the validators.
