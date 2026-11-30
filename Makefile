@@ -76,6 +76,7 @@ REGRESSION_TEST = go test -mod=mod -modfile=build/regression.mod -count=1 -v -ti
 test-regression: docker-images ## Run the docker based regression tests
 	$(REGRESSION_TEST) ./src/blockchain/regression/functional/
 	$(REGRESSION_TEST) ./src/blockchain/regression/smilo/functional/
+	$(REGRESSION_TEST) ./src/blockchain/regression/tendermint/functional/
 
 lint: lint-eth ## Run linters
 
