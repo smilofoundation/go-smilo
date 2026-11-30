@@ -188,6 +188,10 @@ func (sb *backend) Start(_ context.Context, chain consensus.ChainReader, current
 	sb.currentBlock = currentBlock
 	sb.hasBadBlock = hasBadBlock
 
+	if err := sb.checkLotteryChain(currentBlock()); err != nil {
+		return err
+	}
+
 	if err := sb.core.Start(); err != nil {
 		return err
 	}

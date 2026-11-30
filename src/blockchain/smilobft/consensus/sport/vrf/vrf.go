@@ -90,8 +90,11 @@ func Verify(key *ecdsa.PublicKey, alpha, proof []byte) (beta []byte, err error) 
 	if err != nil {
 		return nil, err
 	}
-	u := sub(scalarBaseMult(s), scalarMult(pk, c))   // s*B - c*Y
-	v := sub(scalarMult(h, s), scalarMult(gamma, c)) // s*H - c*gamma
+	u, uOK := sub(scalarBaseMult(s), scalarMult(pk, c))   // s*B - c*Y
+	v, vOK := sub(scalarMult(h, s), scalarMult(gamma, c)) // s*H - c*gamma
+	if !uOK || !vOK {
+		return nil, errInvalidProof
+	}
 	if hashPoints(h, gamma, u, v).Cmp(c) != 0 {
 		return nil, errInvalidProof
 	}
@@ -213,9 +216,15 @@ func scalarBaseMult(k *big.Int) point {
 	return point{x, y}
 }
 
-func sub(a, b point) point {
+// sub returns a-b. It refuses two points with the same x, so a-a, which is the
+// point at infinity, and a-(-a), which is a doubling: the addition with cgo
+// handles neither, and an honest proof doesn't need them.
+func sub(a, b point) (point, bool) {
+	if a.x.Cmp(b.x) == 0 {
+		return point{}, false
+	}
 	x, y := curve().Add(a.x, a.y, b.x, new(big.Int).Sub(curve().Params().P, b.y))
-	return point{x, y}
+	return point{x, y}, true
 }
 
 func pad(v *big.Int, length int) []byte {

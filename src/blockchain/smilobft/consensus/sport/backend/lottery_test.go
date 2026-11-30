@@ -151,3 +151,23 @@ func TestLotterySpeakers(t *testing.T) {
 	// the shared snapshot must not carry the seed of one height into another
 	assert.Equal(t, speakers(engine, chain.Genesis(), rounds), speakers(other, chain.Genesis(), rounds))
 }
+
+// A chain which ran round robin with "policy": 1 can't be switched to the lottery.
+func TestLotteryRefusesRoundRobinChain(t *testing.T) {
+	chain, engine, keys := newLotteryChain(t, 1)
+	require.NoError(t, engine.Stop())
+
+	// a block as made without the lottery
+	block := sealedBlock(t, chain, engine, chain.Genesis())
+	header := withProof(t, engine, chain.Genesis(), block, nil)
+	roundRobin := *engine.config
+	roundRobin.SpeakerPolicy = sport.RoundRobin
+	engine.config = &roundRobin
+	old := commit(t, chain, keys, block.WithSeal(header))
+
+	lottery := *engine.config
+	lottery.SpeakerPolicy = sport.Lottery
+	engine.config = &lottery
+	head := func() *types.Block { return old }
+	assert.Equal(t, errNoLotteryOnChain, engine.Start(context.Background(), chain, head, chain.HasBadBlock))
+}

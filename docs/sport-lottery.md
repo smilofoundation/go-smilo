@@ -12,7 +12,7 @@ Set the speaker policy in the genesis file of a new chain:
 
 - `0` (default) is round robin, `1` is the lottery.
 - Every node takes the policy from the genesis block. There is no command line flag.
-- Switching an existing chain over is not supported.
+- Switching an existing chain over is not supported. A chain whose genesis block already said `"policy": 1` ran round robin before the lottery existed, and the engine now refuses to start on it.
 
 ## How it works
 
@@ -28,15 +28,18 @@ speaker    = validators[ keccak256(seed(n-1) | round) mod count ]
 - A VRF (verifiable random function) output is fixed by the key and the input. Anybody can check it against the proposer's public key, which is recovered from the block seal.
 - The proof is a fourth element of the Sport extra data. Round robin blocks are encoded as before, and refuse a proof.
 - A header is invalid without a correct proof, so syncing nodes check it too.
-- A proposal must be built by the speaker of its round, or of an earlier round when a locked block is proposed again.
+- A proposal must be built by a speaker of its round or of an earlier one, so that a locked block can be proposed again. No proof of the lock is asked for.
 - Voting is the unchanged Sport protocol.
 - The VRF is ECVRF-SECP256K1-SHA256-TAI on the node keys, ported from `vechain/go-ecvrf` and checked against its test vectors.
 
 ## What it gives, and what it does not
 
-- Nobody can choose the next seed by changing what is in a block.
+- Nobody can change a seed by changing what is in a block: it depends only on the proposer's key, the previous seed and the block number.
 - **Not secret:** once block `n-1` is committed, everybody knows who speaks at `n`. The speaker can be targeted, as with round robin.
-- **Some bias is possible:** a speaker who dislikes its seed can stay silent. It loses its block, and the next round's speaker decides.
+- **Some bias is possible:**
+  - A speaker who dislikes its seed can stay silent. It loses its block, and the next round's speaker decides.
+  - The speaker of a later round can propose its own block, or the block of an earlier round even if nobody locked it, and so pick among their seeds.
+  - The draw is taken modulo the number of validators. The proposer of block `n-1`, who knows its seed, can pick which set that is when its own vote decides whether a validator joins or leaves.
 - **Not weighted:** stake plays no part.
 - **Sport only:** SportDAO ignores the policy.
 - The VRF follows draft 06 of the IETF specification, not the final RFC 9381.

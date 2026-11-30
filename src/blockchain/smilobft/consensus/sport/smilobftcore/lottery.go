@@ -11,10 +11,11 @@ import (
 
 var errWrongLotteryAuthor = errors.New("the block was not built by a speaker of this height")
 
-// checkLotteryAuthor makes sure that a proposed block was built by the speaker
-// of this round, or of an earlier one when a locked block is proposed again.
-// Otherwise a speaker could pick the randomness of the next height out of the
-// blocks of several nodes.
+// checkLotteryAuthor makes sure that a proposed block was built by a speaker of
+// this round or of an earlier one, whose block may be proposed again because it
+// is locked. Otherwise a speaker could pick the randomness of the next height
+// out of the blocks of any validator. In rounds after the first it can still
+// pick among those of the earlier speakers, as no proof of the lock is checked.
 func (c *core) checkLotteryAuthor(proposal sport.BlockProposal, round uint64) error {
 	if c.fullnodeSet.Policy() != sport.Lottery {
 		return nil

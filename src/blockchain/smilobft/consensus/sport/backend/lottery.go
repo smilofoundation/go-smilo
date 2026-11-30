@@ -23,7 +23,21 @@ import (
 var (
 	errInvalidLotteryProof    = errors.New("invalid lottery proof")
 	errUnexpectedLotteryProof = errors.New("lottery proof on a chain without the lottery policy")
+	errNoLotteryOnChain       = errors.New("the genesis block asks for the lottery speaker policy, but this chain was built without it")
 )
+
+// checkLotteryChain refuses to take part in a chain which has the lottery policy
+// in its genesis block but was built without it. Before the policy existed, such
+// a chain ran round robin.
+func (sb *backend) checkLotteryChain(head *types.Block) error {
+	if sb.config.SpeakerPolicy != sport.Lottery || head.NumberU64() == 0 {
+		return nil
+	}
+	if _, err := lotterySeed(head.Header()); err != nil {
+		return errNoLotteryOnChain
+	}
+	return nil
+}
 
 // lotterySeed returns the randomness of a block which has been verified already.
 // The genesis block has no proof, its hash is the first seed.

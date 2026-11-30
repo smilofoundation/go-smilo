@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io/ioutil"
+	"math/big"
 	"strings"
 	"testing"
 
@@ -66,4 +67,23 @@ func TestVerifyRejects(t *testing.T) {
 		_, err = Verify(&key.PublicKey, alpha, changed)
 		assert.Error(t, err, "byte %d changed", i)
 	}
+}
+
+// A proof made with a zero nonce puts both check points at infinity. The curve
+// code with and without cgo would answer differently, so it is refused outright.
+func TestVerifyRefusesZeroNonce(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	alpha := []byte("input")
+	h, err := hashToCurve(point{key.X, key.Y}, alpha)
+	require.NoError(t, err)
+	gamma := scalarMult(h, key.D)
+
+	infinity := point{new(big.Int), new(big.Int)}
+	c := hashPoints(h, gamma, infinity, infinity)
+	s := new(big.Int).Mod(new(big.Int).Mul(c, key.D), order())
+	proof := append(append(marshal(gamma), pad(c, challengeLen)...), pad(s, scalarLen)...)
+
+	_, err = Verify(&key.PublicKey, alpha, proof)
+	assert.Error(t, err)
 }
