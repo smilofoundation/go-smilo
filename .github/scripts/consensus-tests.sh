@@ -30,6 +30,13 @@ for t in $tests; do
 		echo "FAIL $t ($((SECONDS - started))s)"
 		echo "::group::$t log"
 		grep -aE '_test\.go:[0-9]+:|--- FAIL|^panic:' "$work/$t.log" | head -n 40 || true
+		# A test which hung ends in the stack of every goroutine, far more than the
+		# tail below keeps: show those which are in consensus or miner code.
+		if grep -aq '^panic: test timed out' "$work/$t.log"; then
+			echo "--- goroutines in the consensus and miner code:"
+			awk 'BEGIN { RS = ""; ORS = "\n\n" } /(^|\n)goroutine [0-9]+ / && /smilobft\/(consensus\/[a-z]+\/|miner\/)/' "$work/$t.log" | head -n 1500 || true
+			echo "--- end of the log:"
+		fi
 		tail -n 100 "$work/$t.log"
 		echo "::endgroup::"
 	fi
