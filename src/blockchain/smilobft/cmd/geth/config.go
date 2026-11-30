@@ -186,6 +186,9 @@ func makeFullNode(ctx *cli.Context) *node.Node {
 
 	initGenesisOnStart(ctx, stack)
 
+	if ctx.GlobalIsSet(utils.OverrideMuirGlacierFlag.Name) {
+		cfg.Eth.OverrideMuirGlacier = new(big.Int).SetUint64(ctx.GlobalUint64(utils.OverrideMuirGlacierFlag.Name))
+	}
 	utils.RegisterEthService(stack, &cfg.Eth)
 
 	// this must be done first to make sure plugin manager is fully up.

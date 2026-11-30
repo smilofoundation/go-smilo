@@ -37,6 +37,8 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - `cmn/` is not a copy of upstream's `common/`.
 - `params/version.go` has the go-ethereum version twice. `geth version` prints `SmiloVersion*`, not `Version*`.
 - Upstream renames reach code only we have: `rpc.NewJSONCodec` was also used by our rate limited client.
+- go-smilo may have taken a change already. 1.9.9's Muir Glacier delay was here, and half of its `PostChainEvents` removal. Check before merging, and after: count the event sends before and after.
+- `params/config.go` has `ChainConfig` literals without field names. A new fork field needs a value at the right position in each.
 - Removing a service removes its config section. `dumpconfig` had written it into config files, and the node then refuses to start. 1.9.8 did this with the dashboard.
 - An upstream test may not fit as it is: the new Parity test compares bytes, and ours has to change the gas limit of the expected file first.
 - The command wrapper on our machine condenses `git diff`: filtering its output for `+` and `-` lines can show no change where there is one.
