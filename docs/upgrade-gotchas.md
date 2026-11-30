@@ -64,6 +64,7 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - An old test hung in CI once in many runs: it sent on an abort channel which nobody reads when the work is already done. Callers `close` such a channel. A test should do what callers do.
 - Get the test vectors first: `git submodule update --init src/blockchain/smilobft/tests/testdata`. Without them those tests run nothing and still pass. We found this when CI failed on 1.9.8 after a green run here.
 - Our vectors are from 2019 and have no Istanbul entries. Upstream switching on an Istanbul case made every one fail.
+- A test network must take its ports below the system's own range (`/proc/sys/net/ipv4/ip_local_port_range`), or an outgoing connection can take one before the node binds it.
 - Run every new test without the fix first. A test for CVE-2020-26265 passed without it, and a first timer test held the engine in the wrong place.
 - Of three failures which looked flaky, two were bugs in the node (a dropped message, a deadlock) and one in a Docker spec. We first raised a timeout for the dropped message, which hid nothing and fixed nothing.
 - A new Docker network needs about 26 seconds for its first block, sometimes 75. A spec has to wait for it before changing the validators.
