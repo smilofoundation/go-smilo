@@ -60,6 +60,7 @@ python3 -I .github/scripts/replay-upstream.py /path/to/geth v1.9.8..v1.9.9
 - Then `go build` and `go vet` of all packages, which finds imports a resolution has doubled.
 - In `params/version.go`, set both `VersionPatch` and `SmiloVersionPatch`, and set `SmiloMinorPatch` to 0. Check with `go run ./src/blockchain/smilobft/cmd/geth version`.
 - Load a config file written by `dumpconfig` of the previous release in the new `geth`: `geth --config old.toml dumpconfig`. It must start.
+- Read the commits of the next release for fixes of this one, and take those along: `git log v<this>..v<next> --format=%s`. 1.9.8 needed one from 1.9.9.
 - Write down in the pull request what was left out.
 - Look closely where go-smilo differs from geth:
   - private state and blackbox
