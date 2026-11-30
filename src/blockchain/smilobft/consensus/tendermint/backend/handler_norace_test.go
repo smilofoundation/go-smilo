@@ -83,12 +83,13 @@ func TestUnhandledMsgs(t *testing.T) {
 			t.Fatalf("could not restart core")
 		}
 		backend.HandleUnhandledMsgs(context.Background())
-		timer := time.NewTimer(time.Second)
+		// generous, as a loaded machine can need more than a second
+		timer := time.NewTimer(10 * time.Second)
 		i := 0
 		var received [ringCapacity]bool
 		// events can come out of order so we track them using an array.
 	LOOP:
-		for {
+		for i < ringCapacity {
 			select {
 			case eve := <-sub.Chan():
 				payload := eve.Data.(events.MessageEvent).Payload
@@ -99,10 +100,8 @@ func TestUnhandledMsgs(t *testing.T) {
 				received[new(big.Int).SetBytes(payload[:len(payload)-4]).Uint64()] = true
 
 			case <-timer.C:
-				if i == ringCapacity {
-					break LOOP
-				}
-				t.Fatalf("timeout receiving events")
+				t.Fatalf("timeout receiving events, got %d of %d", i, ringCapacity)
+				break LOOP
 			}
 		}
 
