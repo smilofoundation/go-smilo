@@ -14,7 +14,7 @@ import (
 
 var smilobftFaultyModeFlag = cli.Uint64Flag{
 	Name:  "smilobft.faultymode",
-	Usage: "TEST BUILDS ONLY: byzantine behaviour (0=off, 1=random, 2=no broadcast, 3=wrong message, 4=bad signature)",
+	Usage: "TEST BUILDS ONLY: byzantine behaviour (0=off, 1=random, 2=no broadcast, 3=wrong message, 4=bad signature, 5=always propose, 6=always round change, 7=bad block)",
 }
 
 func init() {

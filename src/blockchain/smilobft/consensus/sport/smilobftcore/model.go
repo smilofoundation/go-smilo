@@ -69,6 +69,8 @@ type core struct {
 	sequenceMeter metrics.Meter
 	// the timer to record consensus duration (from accepting a preprepare to final committed stage)
 	consensusTimer metrics.Timer
+	// byzantine behaviour of test builds, see fault_on.go
+	faults faults
 }
 
 // New creates an smilobft consensus core
@@ -76,6 +78,7 @@ func New(backend sport.Backend, config *sport.Config) Engine {
 	r := metrics.NewRegistry()
 	c := &core{
 		config:             config,
+		faults:             newFaults(),
 		address:            backend.Address(),
 		state:              StateAcceptRequest,
 		handlerWg:          new(sync.WaitGroup),
