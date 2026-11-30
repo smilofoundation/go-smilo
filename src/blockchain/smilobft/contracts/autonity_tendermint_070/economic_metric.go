@@ -1,16 +1,14 @@
 package autonity_tendermint_070
 
 import (
-	"errors"
 	"fmt"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/metrics"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/params"
 	"math/big"
 	"sync"
-
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/metrics"
 )
 
 const (
@@ -21,7 +19,7 @@ const (
 
 const (
 	/*
-		gauge metrics which tracks stake and balance of per user, when user is removed, metric
+		gauge metrics which tracks stake, and balance of per user, when user is removed, metric
 		should be removed from memory too.
 		contract/user/0xefqefea...214dafaff/validator/stake
 		contract/user/0xefqefea...214dafaff/stakeholder/stake
@@ -88,9 +86,6 @@ type EconomicMetrics struct {
 }
 
 func (em *EconomicMetrics) recordMetric(name string, value *big.Int, isWei bool) {
-	if value == nil {
-		return
-	}
 	switch isWei {
 	case true:
 		// float64 metric using different interface and type.
@@ -105,19 +100,10 @@ func (em *EconomicMetrics) recordMetric(name string, value *big.Int, isWei bool)
 
 // measure metrics of user's meta data by regarding of network economic.
 func (em *EconomicMetrics) SubmitEconomicMetrics(v *EconomicMetaData, stateDB *state.StateDB, height uint64, operator common.Address) {
-	if v == nil || stateDB == nil {
-		return
-	}
 
 	em.recordMetric(GlobalMetricIDGasPrice, v.Mingasprice, true)
 	em.recordMetric(GlobalMetricIDStakeSupply, v.Stakesupply, false)
 	em.recordMetric(GlobalOperatorBalanceMetricID, stateDB.GetBalance(operator), true)
-
-	// measure user metrics
-	if len(v.Accounts) != len(v.Usertypes) || len(v.Accounts) != len(v.Stakes) {
-		log.Warn("Mismatched data set dumped from autonity contract")
-		return
-	}
 
 	for i := 0; i < len(v.Accounts); i++ {
 		user := v.Accounts[i]
@@ -132,12 +118,7 @@ func (em *EconomicMetrics) SubmitEconomicMetrics(v *EconomicMetaData, stateDB *s
 			"balance", balance)
 
 		// generate metric ID.
-		stakeID, balanceID, err := em.generateUserMetricsID(user, userType)
-		if err != nil {
-			log.Warn("generateUserMetricsID failed")
-			return
-		}
-
+		stakeID, balanceID := em.generateUserMetricsID(user, userType)
 		em.recordMetric(stakeID, stake, false)
 		em.recordMetric(balanceID, balance, true)
 	}
@@ -190,24 +171,20 @@ func (em *EconomicMetrics) resolveUserTypeName(role uint8) string {
 }
 
 func (em *EconomicMetrics) generateUserMetricsID(address common.Address, role uint8) (stakeID string,
-	balanceID string, err error) {
-	if role > Validator {
-		return "", "", errors.New("invalid parameter")
-	}
+	balanceID string) {
 	userType := em.resolveUserTypeName(role)
 	stakeID = fmt.Sprintf(UserMetricIDTemplate, address.String(), userType, "stake")
 	balanceID = fmt.Sprintf(UserMetricIDTemplate, address.String(), userType, "balance")
-	return stakeID, balanceID, nil
+	return stakeID, balanceID
 }
 
 func (em *EconomicMetrics) removeMetricsFromRegistry(user common.Address, blockNumber uint64) {
 
-	// clean up metrics which counts user's stake and balance.
+	// clean up metrics which counts user's stake, and balance
 	for role := Participant; role <= Validator; role++ {
-		if stakeID, balanceID, err := em.generateUserMetricsID(user, role); err == nil {
-			metrics.DefaultRegistry.Unregister(stakeID)
-			metrics.DefaultRegistry.Unregister(balanceID)
-		}
+		stakeID, balanceID := em.generateUserMetricsID(user, role)
+		metrics.DefaultRegistry.Unregister(stakeID)
+		metrics.DefaultRegistry.Unregister(balanceID)
 	}
 	// clean up metrics which counts the removed user's reward.
 	for height := em.heightLowBounder; height <= blockNumber; height++ {

@@ -133,7 +133,7 @@ func TestDefaultContractBindings(t *testing.T) {
 
 	assert.Contains(t, validators, contract.GetProposerFromAC(header(2), statedb, 2, 0))
 
-	contract.MeasureMetricsOfNetworkEconomic(header(2), statedb)
+	require.NoError(t, contract.MeasureMetricsOfNetworkEconomic(header(2), statedb))
 	stakeMetric := fmt.Sprintf(autonity.UserMetricIDTemplate, validators[0].String(), autonity.RoleValidator, "stake")
 	assert.NotNil(t, metrics.DefaultRegistry.Get(stakeMetric), "the economic metrics were not recorded")
 
@@ -151,4 +151,17 @@ func TestDefaultContractBindings(t *testing.T) {
 	whitelist, err = contract.GetWhitelist(block(4), statedb)
 	require.NoError(t, err)
 	assert.Len(t, whitelist.StrList, len(enodes), "the upgrade lost the users")
+}
+
+// Without the contract the metrics call must report an error, which the node logs.
+func TestMetricsErrorWithoutContract(t *testing.T) {
+	chain := &testChain{config: &params.ChainConfig{ChainID: big.NewInt(1)}, stored: map[string][]byte{}}
+	statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()))
+	require.NoError(t, err)
+
+	contract, err := autonity.NewAutonityContract(chain, common.Address{1}, 0, acdefault.ABI(), chain)
+	require.NoError(t, err)
+
+	header := &types.Header{Number: big.NewInt(2), GasLimit: math.MaxUint64 / 2, Difficulty: big.NewInt(1)}
+	assert.Error(t, contract.MeasureMetricsOfNetworkEconomic(header, statedb))
 }

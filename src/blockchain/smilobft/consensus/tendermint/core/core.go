@@ -91,7 +91,7 @@ func New(backend Backend, config *config.Config) *core {
 		backlogs:              make(map[common.Address][]*Message),
 		backlogUnchecked:      make(map[uint64][]*Message),
 		pendingUnminedBlocks:  make(map[uint64]*types.Block),
-		pendingUnminedBlockCh: make(chan *types.Block),
+		pendingUnminedBlockCh: make(chan *types.Block, 1),
 		stopped:               make(chan struct{}, 4),
 		committee:             nil,
 		futureRoundChange:     make(map[int64]map[common.Address]uint64),

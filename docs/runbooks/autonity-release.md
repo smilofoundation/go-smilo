@@ -1,0 +1,98 @@
+# Port an Autonity release
+
+**TLDR:** one release, one pull request, one tag. Port Autonity's own changes commit by commit, verify, merge, tag.
+
+## Which releases
+
+- Finished releases only. Skip tags marked alpha, internal, dev, pre or testnet (such as `-bakerloo`).
+- In order, without gaps.
+- Later releases are built on a much newer go-ethereum than go-smilo. Read [Sync with go-ethereum](geth-sync.md) first.
+
+## 1. Look at the release
+
+Clone upstream outside of go-smilo. It is only read.
+
+```
+git clone --filter=blob:none --no-checkout https://github.com/autonity/autonity /path/to/autonity
+cd /path/to/autonity
+git log --first-parent --reverse --format='%h %s' v0.7.0..v0.7.1
+git diff --stat v0.7.0 v0.7.1
+```
+
+- Separate the commits which are Autonity's own from merges of go-ethereum. The latter belong to the geth sync.
+- Decide per commit whether it applies. Write down why one does not.
+
+## 2. Port
+
+Branch from `master`, then apply the commits in order, from the root of go-smilo:
+
+```
+python3 -I .github/scripts/replay-upstream.py /path/to/autonity <commit>
+```
+
+- The script does a three-way merge per file and maps paths and imports. It leaves conflict markers.
+- Resolve, build, test, and commit each upstream commit on its own. Name the upstream commit in the message, without `#` numbers, which GitHub would link.
+- Upstream may use APIs of a newer go-ethereum. Adapt to ours.
+- Do not copy what would hurt go-smilo. Examples so far: removing `geth init`, skipping tests which pass here, stopping the node when metrics fail.
+- Check upstream's change for bugs too. 0.7.0 recorded no economic metrics and could hang a new RPC.
+
+- Upstream knows nothing of SmiloPay. Don't take over a fee or staking rule without checking [Fees and SmiloPay](../fees.md), which also lists what is decided and not built yet.
+
+## 3. The contract, if `autonity/solidity` changed
+
+- The compiler version is `SOLC_VERSION` in upstream's `Makefile`.
+- Check the toolchain first: rebuild the previous release and compare with the embedded bytecode. They must be equal apart from the metadata hash at the end.
+
+```
+docker run --rm --network none -v <contracts>:/src:ro -v <out>:/out -w /src \
+  ethereum/solc:<version> --overwrite --abi --bin -o /out /src/Autonity.sol
+```
+
+- Copy the new sources into the contract package and embed bytecode and ABI in `cmn/acdefault/default.go`.
+- Regenerate the test client: `go run ./src/blockchain/smilobft/cmd/abigen --abi <abi> --pkg test --type Autonity --out src/blockchain/smilobft/consensus/test/autonity_http_client_gen_test.go`
+- Rename the package to `autonity_tendermint_<version>` and set `AutonityVersionTendermint`.
+- `contract_test.go` in that package must pass: it deploys the contract and runs the contract functions the node uses, including an upgrade. Add any new one to it.
+- State whether a chain with the previous contract can be upgraded.
+
+## 4. Security
+
+- List go-ethereum's advisories and check which apply to our code:
+
+```
+gh api '/repos/ethereum/go-ethereum/security-advisories?per_page=100&state=published'
+```
+
+- Port those fixed in the go-ethereum version of the release, with a test which fails without the fix.
+
+## 5. Versions
+
+In `params/version.go`: `AutonityVersion*` and `SmiloMinorPatch`. See `CLAUDE.md`.
+
+## 6. Verify
+
+- All commands under "Tests" in `CLAUDE.md`. CI runs them all.
+- Add tests for what the release changes, including a Docker spec in the regression repository for new behaviour a user can see.
+- Make sure a new test fails without the change it covers.
+- Never skip or weaken a test to get a release through. If one stays broken, say so in the pull request.
+
+## 7. Merge, tag and release
+
+- Open the pull request: what was ported, what was left out and why, behaviour changes.
+- When `ci` passes, merge the tested commit: `gh pr merge <n> --merge --match-head-commit <sha>`.
+- Wait for the run on `master`, then tag the merge commit:
+
+```
+git tag -a v1.9.7.<n> <merge commit> -m "go-smilo v1.9.7.<n>: Autonity <version> (geth 1.9.7)"
+git push origin v1.9.7.<n>
+```
+
+Every tag gets a GitHub release:
+
+```
+gh release create v1.9.7.<n> --verify-tag --latest --notes-file <notes.md> \
+  --title "Smilodon PoS - Autonity <version> (GETH 1.9.7)"
+```
+
+- The notes say what changed, what an upgrade needs to know, and the known issues of that very commit.
+- Check each statement against the tagged commit, not against `master`.
+- Releases up to `v1.9.7.1` carry cross compiled binaries. Later ones have none so far.
