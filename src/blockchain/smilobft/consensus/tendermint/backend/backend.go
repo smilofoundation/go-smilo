@@ -483,7 +483,7 @@ func (sb *Backend) HasBadProposal(hash common.Hash) bool {
 
 func (sb *Backend) GetContractABI() string {
 	// after the contract is upgradable, call it from contract object rather than from conf.
-	return sb.blockchain.GetAutonityContractTendermint().GetContractABI()
+	return sb.blockchain.GetAutonityContractTendermint().StringABI()
 }
 
 func (sb *Backend) CoreState() tendermintCore.TendermintState {
