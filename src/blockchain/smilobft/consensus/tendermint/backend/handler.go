@@ -56,12 +56,12 @@ func (sb *Backend) Protocol() (protocolName string, extraMsgCodes uint64) {
 }
 
 func (sb *Backend) HandleUnhandledMsgs(ctx context.Context) {
-	for unhandled := sb.pendingMessages.Dequeue(); unhandled != nil; unhandled = sb.pendingMessages.Dequeue() {
-		select {
-		case <-ctx.Done():
+	// Checked before a message is taken out of the queue: a drain which is told to
+	// stop, for example the one of an earlier start of the engine, must not drop it.
+	for ctx.Err() == nil {
+		unhandled := sb.pendingMessages.Dequeue()
+		if unhandled == nil {
 			return
-		default:
-			// nothing to do
 		}
 
 		addr := unhandled.(UnhandledMsg).addr

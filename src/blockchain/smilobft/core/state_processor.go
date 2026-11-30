@@ -175,6 +175,12 @@ func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common
 	if !config.IsGas && tx.GasPrice() != nil && tx.GasPrice().Cmp(common.Big0) > 0 {
 		return nil, nil, ErrInvalidGasPrice
 	}
+	// Only the parties of a private transaction run it, so what it uses must not
+	// reach the public state: with a gas price, nodes would end up with different
+	// balances. The pool refuses one, a block must not carry one either.
+	if config.IsSmilo && tx.IsPrivate() && tx.GasPrice() != nil && tx.GasPrice().Sign() != 0 {
+		return nil, nil, ErrInvalidGasPrice
+	}
 
 	msg, err := tx.AsMessage(types.MakeSigner(config, header.Number))
 	if err != nil {
