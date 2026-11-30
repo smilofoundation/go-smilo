@@ -173,6 +173,12 @@ func (sb *backend) Verify(proposal sport.BlockProposal) (time.Duration, error) {
 		return 0, errInvalidUncleHash
 	}
 
+	// The proposal has to be the next block of the chain, otherwise a quorum could
+	// form on a second block for a height which is decided already.
+	if head := sb.currentBlock(); block.NumberU64() != head.NumberU64()+1 || block.ParentHash() != head.Hash() {
+		return 0, errProposalNotOnHead
+	}
+
 	// verify the header of proposed block
 	err := sb.VerifyHeader(sb.chain, block.Header(), false)
 	// ignore errEmptyCommittedSeals error because we don't have the committed seals yet
@@ -233,7 +239,23 @@ func (sb *backend) getFullnodes(number uint64, hash common.Hash) sport.FullnodeS
 		sb.logger.Error("Failed to getFullnodes from snapshot", "err", err)
 		return fullnode.NewFullnodeSet(nil, sb.config.SpeakerPolicy)
 	}
-	return snap.FullnodeSet
+	if sb.config.SpeakerPolicy != sport.Lottery {
+		return snap.FullnodeSet
+	}
+	// a copy, as the snapshot is shared and the seed belongs to this height
+	set := snap.FullnodeSet.Copy()
+	header := sb.chain.GetHeader(hash, number)
+	if header == nil {
+		sb.logger.Error("No header for the lottery seed", "number", number, "hash", hash)
+		return set
+	}
+	seed, err := lotterySeed(header)
+	if err != nil {
+		sb.logger.Error("Failed to get the lottery seed", "number", number, "err", err)
+		return set
+	}
+	set.SetSeed(seed)
+	return set
 }
 
 // LastBlockProposal returns the last block header and speaker

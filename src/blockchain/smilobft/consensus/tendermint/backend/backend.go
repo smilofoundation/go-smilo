@@ -306,6 +306,9 @@ func (sb *Backend) Subscribe(types ...interface{}) *cmn.TypeMuxSubscription {
 
 var (
 	errMismatchTxhashes = errors.New("mismatch transactions hashes")
+	// errProposalNotOnHead is returned for a proposal which does not extend the
+	// head of the chain.
+	errProposalNotOnHead = errors.New("the proposed block does not extend the head of the chain")
 	errInvalidProposal  = errors.New("invalid proposal")
 )
 
@@ -336,6 +339,12 @@ func (sb *Backend) VerifyProposal(proposal types.Block) (time.Duration, error) {
 	if uncleHash != nilUncleHash {
 		sb.logger.Error("Invalid proposal, errInvalidUncleHash %v", proposal)
 		return 0, errInvalidUncleHash
+	}
+
+	// The proposal has to be the next block of the chain, otherwise a quorum could
+	// form on a second block for a height which is decided already.
+	if head := sb.currentBlock(); block.NumberU64() != head.NumberU64()+1 || block.ParentHash() != head.Hash() {
+		return 0, errProposalNotOnHead
 	}
 
 	// verify the header of proposed block

@@ -154,6 +154,22 @@ func TestVerifyHeader(t *testing.T) {
 		t.Errorf("error mismatch: have %v, want %v", err, types.ErrEmptyCommittedSeals)
 	}
 
+	// a lottery proof, which only Sport knows
+	withProof := block.Header()
+	extra, err := types.ExtractSportExtra(withProof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra.LotteryProof = make([]byte, 81)
+	payload, err := rlp.EncodeToBytes(&extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withProof.Extra = append(withProof.Extra[:types.SportExtraVanity], payload...)
+	if err := engine.VerifyHeader(chain, withProof, false); err != errInvalidExtraDataFormat {
+		t.Errorf("error mismatch: have %v, want %v", err, errInvalidExtraDataFormat)
+	}
+
 	// short extra data
 	header := block.Header()
 	header.Extra = []byte{}
