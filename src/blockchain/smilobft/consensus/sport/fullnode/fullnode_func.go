@@ -18,7 +18,11 @@
 package fullnode
 
 import (
+	"encoding/binary"
+	"math/big"
+
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 
 	"go-smilo/src/blockchain/smilobft/consensus/sport"
 )
@@ -33,6 +37,21 @@ func calcSeed(fullnodeSet sport.FullnodeSet, speaker common.Address, round uint6
 
 func emptyAddress(addr common.Address) bool {
 	return addr == common.Address{}
+}
+
+// lotterySpeaker draws the speaker of a round from the seed of the height. All
+// nodes have the same seed and validators, so they agree on the winner. The last
+// speaker does not matter.
+func (fullnodeSet *fullnodeSet) lotterySpeaker(_ sport.FullnodeSet, _ common.Address, round uint64) sport.Fullnode {
+	// not using the methods which lock: CalcSpeaker holds the lock already
+	size := uint64(len(fullnodeSet.fullnodes))
+	if size == 0 {
+		return nil
+	}
+	var number [8]byte
+	binary.BigEndian.PutUint64(number[:], round)
+	draw := new(big.Int).SetBytes(crypto.Keccak256(fullnodeSet.seed, number[:]))
+	return fullnodeSet.fullnodes[draw.Mod(draw, new(big.Int).SetUint64(size)).Uint64()]
 }
 
 func roundRobinSpeaker(fullnodeSet sport.FullnodeSet, speaker common.Address, round uint64) sport.Fullnode {

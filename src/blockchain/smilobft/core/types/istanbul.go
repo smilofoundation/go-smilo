@@ -37,15 +37,22 @@ type SportExtra struct {
 	Fullnodes     []common.Address
 	Seal          []byte
 	CommittedSeal [][]byte
+	// LotteryProof is the proposer's VRF proof on chains with the lottery
+	// speaker policy. It is left out of the encoding when empty.
+	LotteryProof []byte
 }
 
 // EncodeRLP serializes ist into the Ethereum RLP format.
 func (ist *SportExtra) EncodeRLP(w io.Writer) error {
-	return rlp.Encode(w, []interface{}{
+	fields := []interface{}{
 		ist.Fullnodes,
 		ist.Seal,
 		ist.CommittedSeal,
-	})
+	}
+	if len(ist.LotteryProof) > 0 {
+		fields = append(fields, ist.LotteryProof)
+	}
+	return rlp.Encode(w, fields)
 }
 
 // DecodeRLP implements rlp.Decoder, and load the sport fields from a RLP stream.
@@ -54,11 +61,20 @@ func (ist *SportExtra) DecodeRLP(s *rlp.Stream) error {
 		Fullnodes     []common.Address
 		Seal          []byte
 		CommittedSeal [][]byte
+		Rest          [][]byte `rlp:"tail"`
 	}
 	if err := s.Decode(&sportExtra); err != nil {
 		return err
 	}
 	ist.Fullnodes, ist.Seal, ist.CommittedSeal = sportExtra.Fullnodes, sportExtra.Seal, sportExtra.CommittedSeal
+	ist.LotteryProof = nil
+	switch {
+	case len(sportExtra.Rest) == 0:
+	case len(sportExtra.Rest) == 1 && len(sportExtra.Rest[0]) > 0:
+		ist.LotteryProof = sportExtra.Rest[0]
+	default:
+		return ErrInvalidSportHeaderExtra
+	}
 	return nil
 }
 

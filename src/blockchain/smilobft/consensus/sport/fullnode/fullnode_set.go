@@ -112,7 +112,16 @@ func (fullnodeSet *fullnodeSet) Copy() sport.FullnodeSet {
 	for _, v := range fullnodeSet.fullnodes {
 		addresses = append(addresses, v.Address())
 	}
-	return NewFullnodeSet(addresses, fullnodeSet.policy)
+	copied := newFullnodeSet(addresses, fullnodeSet.policy)
+	copied.seed = fullnodeSet.seed
+	return copied
+}
+
+// SetSeed sets the randomness the lottery policy draws the speaker from.
+func (fullnodeSet *fullnodeSet) SetSeed(seed []byte) {
+	fullnodeSet.fullnodeMu.Lock()
+	defer fullnodeSet.fullnodeMu.Unlock()
+	fullnodeSet.seed = append([]byte{}, seed...)
 }
 
 func (fullnodeSet *fullnodeSet) MaxFaulty() int {

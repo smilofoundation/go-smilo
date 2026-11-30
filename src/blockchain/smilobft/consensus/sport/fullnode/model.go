@@ -50,6 +50,7 @@ type fullnodeSet struct {
 	speaker    sport.Fullnode
 	fullnodeMu sync.RWMutex
 	selector   sport.BlockProposalSelector
+	seed       []byte // the lottery's randomness for the current height
 }
 
 func NewFullnodeSet(addrs []common.Address, policy sport.SpeakerPolicy) sport.FullnodeSet {
@@ -73,6 +74,9 @@ func newFullnodeSet(addrs []common.Address, policy sport.SpeakerPolicy) *fullnod
 		log.Debug("newFullnodeSet, Going to set initial speaker, ", "new speaker", fullnodeSet.speaker.String())
 	}
 	fullnodeSet.selector = roundRobinSpeaker
+	if policy == sport.Lottery {
+		fullnodeSet.selector = fullnodeSet.lotterySpeaker
+	}
 
 	return fullnodeSet
 }

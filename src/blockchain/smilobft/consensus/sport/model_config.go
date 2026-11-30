@@ -22,6 +22,9 @@ type SpeakerPolicy uint64
 
 const (
 	RoundRobin SpeakerPolicy = iota
+	// Lottery draws the speaker from randomness which the proposer of the
+	// previous block proves with a VRF, see backend/lottery.go
+	Lottery
 )
 
 type Config struct {

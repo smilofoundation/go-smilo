@@ -377,6 +377,7 @@ func (st *StateTransition) refundGas() {
 
 	//refund gas, only what was not used for the transaction, if any
 	st.state.AddBalance(st.msg.From(), remaining, st.evm.BlockNumber)
+	st.refundSmiloPay()
 
 	// Also return remaining gas to the block gas counter so it is
 	// available for the next transaction.
@@ -392,9 +393,9 @@ func (st *StateTransition) refundGasSmiloVersion() {
 	//	refund = st.state.GetRefund()
 	//}
 
-	// Apply refund, return whole deposit
+	// Gas is free here: return the whole deposit, also the part for unused gas.
 	// Return ETH for deposited gas, exchanged at the original rate.
-	deposit := new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.gasPrice)
+	deposit := new(big.Int).Mul(new(big.Int).SetUint64(st.initialGas), st.gasPrice)
 	//refund deposit gas
 	st.state.AddBalance(st.msg.From(), deposit, st.evm.BlockNumber)
 
@@ -404,28 +405,19 @@ func (st *StateTransition) refundGasSmiloVersion() {
 		refund = st.state.GetRefund()
 	}
 	st.gas += refund
+	st.refundSmiloPay()
 	// Also return remaining gas to the block gas counter so it is
 	// available for the next transaction.
 	st.gp.AddGas(st.gas)
 }
 
 func (st *StateTransition) refundSmiloPay() {
-	// Apply refund counter, capped to half of the used gas.
-	refund := st.gasUsed() / 2
-	if refund > st.state.GetRefund() {
-		refund = st.state.GetRefund()
+	// buyGas takes SmiloPay for the whole gas limit: give back the part for the
+	// gas which was not used.
+	unused := new(big.Int).Mul(new(big.Int).SetUint64(st.gas), st.gasPrice)
+	if unused.Sign() > 0 {
+		st.state.AddSmiloPay(st.msg.From(), unused)
 	}
-	st.gas += refund
-
-	// Return ETH for remaining gas, exchanged at the original rate.
-	remaining := new(big.Int).Mul(new(big.Int).SetUint64(st.gas), st.gasPrice)
-
-	//refund smiloPay
-	st.state.AddSmiloPay(st.msg.From(), remaining)
-
-	// Also return remaining gas to the block gas counter so it is
-	// available for the next transaction.
-	st.gp.AddGas(st.gas)
 }
 
 // gasUsed returns the amount of gas used up by the state transition.
