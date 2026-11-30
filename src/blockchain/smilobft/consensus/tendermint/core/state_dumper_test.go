@@ -141,7 +141,7 @@ func TestGetCoreState(t *testing.T) {
 
 func randomProposal(t *testing.T) (*Message, Proposal) {
 	currentHeight := big.NewInt(int64(rand.Intn(100) + 1))
-	currentRound := int64(rand.Intn(100) + 1)
+	currentRound := int64(rand.Intn(MaxRound) + 1) // a higher round is refused
 
 	proposer := common.BytesToAddress([]byte("proposer"))
 	return generateBlockProposal(t, currentRound, currentHeight, currentRound-1, proposer, false)
