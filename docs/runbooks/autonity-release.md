@@ -73,7 +73,7 @@ In `params/version.go`: `AutonityVersion*` and `SmiloMinorPatch`. See `CLAUDE.md
 - Make sure a new test fails without the change it covers.
 - Never skip or weaken a test to get a release through. If one stays broken, say so in the pull request.
 
-## 7. Merge and tag
+## 7. Merge, tag and release
 
 - Open the pull request: what was ported, what was left out and why, behaviour changes.
 - When `ci` passes, merge the tested commit: `gh pr merge <n> --merge --match-head-commit <sha>`.
@@ -83,3 +83,14 @@ In `params/version.go`: `AutonityVersion*` and `SmiloMinorPatch`. See `CLAUDE.md
 git tag -a v1.9.7.<n> <merge commit> -m "go-smilo v1.9.7.<n>: Autonity <version> (geth 1.9.7)"
 git push origin v1.9.7.<n>
 ```
+
+Every tag gets a GitHub release:
+
+```
+gh release create v1.9.7.<n> --verify-tag --latest --notes-file <notes.md> \
+  --title "Smilodon PoS - Autonity <version> (GETH 1.9.7)"
+```
+
+- The notes say what changed, what an upgrade needs to know, and the known issues of that very commit.
+- Check each statement against the tagged commit, not against `master`.
+- Releases up to `v1.9.7.1` carry cross compiled binaries. Later ones have none so far.

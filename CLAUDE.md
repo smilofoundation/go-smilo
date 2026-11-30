@@ -14,6 +14,7 @@
   - `v1.9.7.3`: Autonity 0.7.0
   - `v1.9.7.4`: Autonity 0.7.1
 - Tags are annotated, with a message naming the Autonity version and the geth base.
+- Every tag gets a GitHub release, titled `Smilodon PoS - Autonity <version> (GETH <base>)`.
 - `params/version.go` holds the numbers:
   - `Version*`: the go-ethereum base.
   - `AutonityVersion*`: the last Autonity release ported.
