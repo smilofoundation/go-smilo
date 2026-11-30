@@ -38,6 +38,8 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - `params/version.go` has the go-ethereum version twice. `geth version` prints `SmiloVersion*`, not `Version*`.
 - Upstream renames reach code only we have: `rpc.NewJSONCodec` was also used by our rate limited client.
 - Removing a service removes its config section. `dumpconfig` had written it into config files, and the node then refuses to start. 1.9.8 did this with the dashboard.
+- A patch release can contain a regression. 1.9.8 compares header hashes in the freezer, and that broke the rebuild of indexes from it, which 1.9.9 fixed.
+- A pull request text is a claim too: we first wrote that this hash check had been here already. It had not, and that hid the regression.
 - An upstream test may not fit as it is: the new Parity test compares bytes, and ours has to change the gas limit of the expected file first.
 - The command wrapper on our machine condenses `git diff`: filtering its output for `+` and `-` lines can show no change where there is one.
 
