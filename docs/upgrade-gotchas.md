@@ -1,0 +1,64 @@
+# Upgrade gotchas
+
+**TLDR:** what went wrong, or nearly did, while porting Autonity 0.6.0 to 0.7.1 and releasing it. Read it before porting Autonity or syncing go-ethereum, and add to it afterwards.
+
+The steps are in the runbooks: [port an Autonity release](runbooks/autonity-release.md) and [sync with go-ethereum](runbooks/geth-sync.md).
+
+## Knowing what upstream is
+
+**TLDR:** check with git, not from memory or from version files.
+
+- An Autonity release says nothing about its go-ethereum base. Ask git which geth tags it contains. 0.6.0 is on 1.9.15, not on 1.9.13 as we first wrote.
+- An Autonity clone also carries go-ethereum's tags. `v1.0.0` and `v1.1.0` are go-ethereum from 2015, `v1.1.1` is Autonity from 2025.
+- `v0.13.0` and `v1.1.1` do not descend from the Autonity release before them. A list of commits between the tags is not the whole change there.
+- Our node code and our vendored go-ethereum packages are on different versions: see `vendor/modules.txt`. A go-ethereum fix can belong to either.
+- `Liquid.sol` of 0.10.1 is marked `UNLICENSED`. Check licences of new files before taking them.
+
+## Porting upstream code
+
+**TLDR:** upstream has bugs too, and it does not know what go-smilo added.
+
+- Upstream stops the node with a panic where a log line is right: a contract upgrade can change what the contract returns.
+- Upstream 0.7.0 recorded no economic metrics at all.
+- Our own genesis test passed even when `geth init` failed: it checked a nonce which the default chain has too.
+- Upstream removes things we keep, such as `geth init`.
+- Before fixing code which came from upstream, read its later history. Autonity rebuilt the unmined block handling in 2022 (commit 84f1590f7, a liveness fix), the code we found a deadlock in.
+- Upstream has no SmiloPay and no private transactions. Check every change to gas, fees or state processing against [Fees and SmiloPay](fees.md).
+- A private transaction with a gas price splits the chain: only its parties run it, so balances differ.
+- A contract change can make old chains impossible to upgrade, as from 0.6.0 to 0.7.0. Say so in the release notes.
+
+## Consensus code
+
+**TLDR:** an engine is stopped and started again in normal operation, and most bugs we found live there.
+
+- The miner stops the engine when a sync starts and starts it afterwards, on the same objects. State, flags and timers survive.
+- Stop timers after the event loop has ended, not before: the loop starts new ones while it works.
+- Count a goroutine in a `WaitGroup` before starting it, not inside it.
+- Never send on a channel while holding a mutex, unless the send can't block. Nobody may be receiving after a stop.
+- Take a message out of a queue only once you are sure to handle it.
+- Every engine has to check that a proposed block extends the head of the chain. None of ours did.
+- A fix in one engine is probably needed in the other three. Look at all four: Sport, SportDAO, Istanbul, Tendermint.
+
+## Tests
+
+**TLDR:** a test which has not failed proves nothing, and a flaky test is a bug until shown otherwise.
+
+- Run every new test without the fix first. A test for CVE-2020-26265 passed without it, and a first timer test held the engine in the wrong place.
+- Of three failures which looked flaky, two were bugs in the node (a dropped message, a deadlock) and one in a Docker spec. We first raised a timeout for the dropped message, which hid nothing and fixed nothing.
+- A new Docker network needs about 26 seconds for its first block, sometimes 75. A spec has to wait for it before changing the validators.
+- Until `v1.9.7.4` the Docker specs ran only Sport. Check which engines a suite really starts.
+- Consensus tests need one process each: `.github/scripts/consensus-tests.sh`.
+- The `start-stop` groups take 46 to 49 minutes. Compare with earlier runs before calling a run stuck. A single test is killed after 40 minutes.
+- Running the tests can leave `_bindtest*` directories behind. Add files by name, never `git add -A`.
+- Repeating a heavy test hundreds of times can run a shared machine out of memory.
+
+## Merging and releasing
+
+**TLDR:** one pull request at a time, and claim only what the tagged commit does.
+
+- Merging cancels the run on `master` which is still going. Let it finish when it covers something new.
+- `gh pr edit` fails on this repository with a Projects (classic) error. Put what has to last into the merge commit message.
+- A branch of the regression repository with the same name is picked up by CI. Merge it no later than the go-smilo branch.
+- Write release notes against the tagged commit, and check each line there.
+- When a flaw is found, add it to the known issues of the releases which have it.
+- "Found by reading the code" is not the same as reproduced. Reproduce it before saying which parts it affects: a timer bug we listed for three engines was in all four.

@@ -61,3 +61,4 @@ SmiloPay applies under every consensus engine. Read [Fees and SmiloPay](docs/fee
 
 - [Port an Autonity release](docs/runbooks/autonity-release.md)
 - [Sync with go-ethereum](docs/runbooks/geth-sync.md)
+- [Upgrade gotchas](docs/upgrade-gotchas.md): read before either, add to it after.
