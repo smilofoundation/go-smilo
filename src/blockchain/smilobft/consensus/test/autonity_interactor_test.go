@@ -9,7 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_060"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
 	"go-smilo/src/blockchain/smilobft/ethclient"
 )
 
@@ -32,7 +32,7 @@ func interact(rpcPort int) *interactor {
 		return i
 	}
 
-	instance, err := NewAutonity(autonity_tendermint_060.ContractAddress, client)
+	instance, err := NewAutonity(autonity_tendermint_070.ContractAddress, client)
 	if err != nil {
 		i.err = err
 		return i

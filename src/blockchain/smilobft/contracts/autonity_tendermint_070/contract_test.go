@@ -1,4 +1,4 @@
-package autonity_tendermint_060_test
+package autonity_tendermint_070_test
 
 import (
 	"fmt"
@@ -15,7 +15,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
 	"go-smilo/src/blockchain/smilobft/cmn/acdefault"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_060"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"

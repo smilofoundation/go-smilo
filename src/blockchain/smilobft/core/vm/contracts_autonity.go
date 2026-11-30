@@ -14,11 +14,11 @@ import (
 )
 
 // checkEnodeAddress is where the Autonity Contract expects the enode check, see
-// contracts/autonity_tendermint_060/contract/contracts/Precompiled.sol.
+// contracts/autonity_tendermint_070/contract/contracts/Precompiled.sol.
 var checkEnodeAddress = common.BytesToAddress([]byte{255})
 
 // autonityContractAddress is where the protocol deploys the Autonity Contract
-// from the zero address, see contracts/autonity_tendermint_060.
+// from the zero address, see contracts/autonity_tendermint_070.
 var autonityContractAddress = crypto.CreateAddress(common.Address{}, 0)
 
 // maxCodeSize returns the size limit for a contract created by caller at address.

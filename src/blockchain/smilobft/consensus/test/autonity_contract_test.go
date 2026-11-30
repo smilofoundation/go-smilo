@@ -8,7 +8,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/cmn/acdefault"
 	"go-smilo/src/blockchain/smilobft/cmn/graph"
 	"go-smilo/src/blockchain/smilobft/cmn/keygenerator"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_060"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
 	"math/big"
 	"net"
@@ -52,7 +52,7 @@ func TestCheckFeeRedirectionAndRedistribution(t *testing.T) {
 
 		fBefore := func(block *types.Block, validator *testNode, tCase *testCase, currentTime time.Time) error {
 			st, _, _ := validator.service.BlockChain().State()
-			if block.NumberU64() == 1 && st.GetBalance(autonity_tendermint_060.ContractAddress).Uint64() != 0 {
+			if block.NumberU64() == 1 && st.GetBalance(autonity_tendermint_070.ContractAddress).Uint64() != 0 {
 				return fmt.Errorf("incorrect balance on the first block")
 			}
 			return nil
@@ -63,7 +63,7 @@ func TestCheckFeeRedirectionAndRedistribution(t *testing.T) {
 			if block.NumberU64() == 1 && prevBlockBalance != 0 {
 				return fmt.Errorf("incorrect balance on the first block")
 			}
-			contractBalance := st.GetBalance(autonity_tendermint_060.ContractAddress)
+			contractBalance := st.GetBalance(autonity_tendermint_070.ContractAddress)
 			if block.NumberU64() > 1 && len(block.Transactions()) > 0 && block.NumberU64() <= uint64(tCase.numBlocks) {
 				if contractBalance.Uint64() < prevBlockBalance {
 					return fmt.Errorf("balance must be increased")
@@ -145,7 +145,7 @@ func TestCheckBlockWithSmallFee(t *testing.T) {
 		prevBlockBalance := uint64(0)
 		fBefore := func(block *types.Block, validator *testNode, tCase *testCase, currentTime time.Time) error {
 			st, _, _ := validator.service.BlockChain().State()
-			if block.NumberU64() == 1 && st.GetBalance(autonity_tendermint_060.ContractAddress).Uint64() != 0 {
+			if block.NumberU64() == 1 && st.GetBalance(autonity_tendermint_070.ContractAddress).Uint64() != 0 {
 				return fmt.Errorf("incorrect balance on the first block")
 			}
 			return nil
@@ -156,7 +156,7 @@ func TestCheckBlockWithSmallFee(t *testing.T) {
 			if block.NumberU64() == 1 && prevBlockBalance != 0 {
 				return fmt.Errorf("incorrect balance on the first block")
 			}
-			contractBalance := st.GetBalance(autonity_tendermint_060.ContractAddress)
+			contractBalance := st.GetBalance(autonity_tendermint_070.ContractAddress)
 
 			prevBlockBalance = contractBalance.Uint64()
 			return nil
@@ -332,7 +332,7 @@ func TestRemoveFromValidatorsList(t *testing.T) {
 			auth.GasLimit = uint64(300000) // in units
 			auth.GasPrice = gasPrice
 
-			instance, err := NewAutonity(autonity_tendermint_060.ContractAddress, conn)
+			instance, err := NewAutonity(autonity_tendermint_070.ContractAddress, conn)
 			if err != nil {
 				errOuter = err
 				return
@@ -626,7 +626,7 @@ func assertContractUpgraded(t *testing.T, nodes map[string]*testNode) {
 		if !n.isRunning {
 			continue
 		}
-		newABI, err := n.service.BlockChain().GetKeyValue([]byte(autonity_tendermint_060.ABISPEC))
+		newABI, err := n.service.BlockChain().GetKeyValue([]byte(autonity_tendermint_070.ABISPEC))
 		if err != nil || string(newABI) != acdefault.ABI() {
 			t.Errorf("node %s did not upgrade the autonity contract (err: %v)", name, err)
 		}
@@ -661,7 +661,7 @@ func upgradeHook(upgradeBlocks map[uint64]struct{}, operatorAddress common.Addre
 		auth.GasLimit = upgradeGas
 		auth.GasPrice = gasPrice
 
-		instance, err := NewAutonity(autonity_tendermint_060.ContractAddress, conn)
+		instance, err := NewAutonity(autonity_tendermint_070.ContractAddress, conn)
 		if err != nil {
 			return err
 		}
@@ -712,7 +712,7 @@ func addStakeholder(en string, stakeholderKey, operatorKey *ecdsa.PrivateKey) se
 			auth.GasLimit = uint64(300000) // in units
 			auth.GasPrice = gasPrice
 
-			instance, err := NewAutonity(autonity_tendermint_060.ContractAddress, conn)
+			instance, err := NewAutonity(autonity_tendermint_070.ContractAddress, conn)
 			if err != nil {
 				errOuter = err
 				return
