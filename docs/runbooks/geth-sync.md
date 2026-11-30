@@ -59,6 +59,7 @@ python3 -I .github/scripts/replay-upstream.py /path/to/geth v1.9.8..v1.9.9
 - A new dependency may be vendored already. It still needs a line in `go.mod`, `## explicit` in `vendor/modules.txt`, and the same content as the official module.
 - Then `go build` and `go vet` of all packages, which finds imports a resolution has doubled.
 - In `params/version.go`, set both `VersionPatch` and `SmiloVersionPatch`, and set `SmiloMinorPatch` to 0. Check with `go run ./src/blockchain/smilobft/cmd/geth version`.
+- Load a config file written by `dumpconfig` of the previous release in the new `geth`: `geth --config old.toml dumpconfig`. It must start.
 - Write down in the pull request what was left out.
 - Look closely where go-smilo differs from geth:
   - private state and blackbox

@@ -64,6 +64,12 @@ var tomlSettings = toml.Config{
 		return field
 	},
 	MissingField: func(rt reflect.Type, field string) error {
+		// The dashboard is gone, as in go-ethereum 1.9.8. dumpconfig wrote its
+		// section into every config file, which must not stop the node now.
+		if field == "Dashboard" && rt == reflect.TypeOf(gethConfig{}) {
+			log.Warn("The dashboard has been removed, ignoring the [Dashboard] section of the config file")
+			return nil
+		}
 		link := ""
 		if unicode.IsUpper(rune(rt.Name()[0])) && rt.PkgPath() != "main" {
 			link = fmt.Sprintf(", see https://godoc.org/%s#%s for available fields", rt.PkgPath(), rt.Name())
