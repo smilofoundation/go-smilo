@@ -184,6 +184,10 @@ func (c *core) handleCheckedMsg(msg *message, src sport.Fullnode) error {
 		return err
 	}
 
+	if c.answerWithRoundChange(msg) {
+		return nil
+	}
+
 	switch msg.Code {
 	case msgPreprepare:
 		return testBacklog(c.handlePreprepare(msg, src))

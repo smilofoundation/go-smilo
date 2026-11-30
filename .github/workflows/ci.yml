@@ -27,6 +27,8 @@ jobs:
           cache: false # dependencies are vendored
       - name: Unit tests
         run: go test -timeout 20m $(go list ./src/blockchain/smilobft/... | grep -v '/consensus/test$\|/consensus/test_legacy$')
+      - name: Byzantine validators (the faulty test build)
+        run: go test -tags faulty -timeout 5m ./src/blockchain/smilobft/consensus/sport/smilobftcore/
       - name: Private transactions with blackbox
         run: |
           TEST_MODE=blackbox go test -count=1 -race -run TestPrivateTransactionBlackbox ./src/blockchain/smilobft/core
