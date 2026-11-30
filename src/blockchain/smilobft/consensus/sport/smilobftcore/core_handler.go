@@ -31,6 +31,8 @@ func (c *core) Start() error {
 	// Tests will handle events itself, so we have to make subscribeEvents()
 	// be able to call in test.
 	c.subscribeEvents()
+	// counted here: Stop must wait also for a handler which has not run yet
+	c.handlerWg.Add(1)
 	go c.handleEvents()
 
 	return nil
@@ -38,11 +40,12 @@ func (c *core) Start() error {
 
 // Stop implements core.Engine.Stop
 func (c *core) Stop() error {
-	c.stopTimer()
 	c.unsubscribeEvents()
 
 	// Make sure the handler goroutine exits
 	c.handlerWg.Wait()
+	// only now: the handler starts timers while it runs
+	c.stopTimer()
 	return nil
 }
 
@@ -78,8 +81,6 @@ func (c *core) handleEvents() {
 		c.current = nil
 		c.handlerWg.Done()
 	}()
-
-	c.handlerWg.Add(1)
 
 	for {
 		select {

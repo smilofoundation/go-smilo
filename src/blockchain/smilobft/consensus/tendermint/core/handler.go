@@ -60,13 +60,7 @@ func (c *core) Stop() error {
 	}
 	c.logger.Info("stopping tendermint.core", "addr", c.address.String())
 
-	_ = c.proposeTimeout.stopTimer()
-	_ = c.prevoteTimeout.stopTimer()
-	_ = c.precommitTimeout.stopTimer()
-
 	c.cancel()
-
-	c.stopFutureProposalTimer()
 	c.unsubscribeEvents()
 
 	// Ensure all event handling go routines exit
@@ -74,6 +68,12 @@ func (c *core) Stop() error {
 	<-c.stopped
 	<-c.stopped
 	c.cancel = nil
+
+	// only now: the event loop starts timers while it runs
+	_ = c.proposeTimeout.stopTimer()
+	_ = c.prevoteTimeout.stopTimer()
+	_ = c.precommitTimeout.stopTimer()
+	c.stopFutureProposalTimer()
 
 	return nil
 }
