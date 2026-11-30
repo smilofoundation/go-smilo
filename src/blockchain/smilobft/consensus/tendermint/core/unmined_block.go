@@ -53,6 +53,9 @@ func (c *core) updatePendingUnminedBlocks(unminedBlock *types.Block) {
 		}
 	}
 
+	// This never blocks: the channel holds one block, and getUnminedBlock empties
+	// it before it asks for another. It must not block, as the wait is given up
+	// when the engine stops, and the mutex is held here.
 	if c.isWaitingForUnminedBlock {
 		c.pendingUnminedBlockCh <- unminedBlock
 		c.isWaitingForUnminedBlock = false
@@ -70,6 +73,11 @@ func (c *core) getUnminedBlock() *types.Block {
 		return ub
 	}
 
+	// drop a block which was handed to a wait which was given up
+	select {
+	case <-c.pendingUnminedBlockCh:
+	default:
+	}
 	c.isWaitingForUnminedBlock = true
 	return nil
 
