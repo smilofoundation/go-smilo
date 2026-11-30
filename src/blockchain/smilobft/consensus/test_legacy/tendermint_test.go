@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"fmt"
-	tendermintCore "go-smilo/src/blockchain/smilobft/consensus/tendermint/core"
 	"math/big"
 	"net"
 	"os"
@@ -25,6 +24,8 @@ import (
 	"go-smilo/src/blockchain/smilobft/accounts"
 	"go-smilo/src/blockchain/smilobft/accounts/keystore"
 	"go-smilo/src/blockchain/smilobft/consensus"
+	tendermintBackend "go-smilo/src/blockchain/smilobft/consensus/tendermint/backend"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_060"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/eth"
@@ -61,11 +62,19 @@ func TestTendermintSuccess(t *testing.T) {
 	}
 }
 
+// alwaysAcceptEngine is a faulty engine whose node accepts any block into its chain.
+type alwaysAcceptEngine struct {
+	*tendermintBackend.Backend
+}
+
+func (alwaysAcceptEngine) VerifyHeader(consensus.ChainReader, *types.Header, bool) error {
+	return nil
+}
+
 func TestTendermintOneMalicious(t *testing.T) {
 	if testing.Short() || CONSENSUS_TEST_MODE != "tendermint" {
 		t.Skip("skipping test in short mode")
 	}
-
 	cases := []*testCase{
 		{
 			name:      "one node - always accepts blocks",
@@ -74,7 +83,7 @@ func TestTendermintOneMalicious(t *testing.T) {
 			txPerPeer: 1,
 			maliciousPeers: map[int]func(basic consensus.Engine) consensus.Engine{
 				4: func(basic consensus.Engine) consensus.Engine {
-					return tendermintCore.NewVerifyHeaderAlwaysTrueEngine(basic)
+					return alwaysAcceptEngine{basic.(*tendermintBackend.Backend)}
 				},
 			},
 		},
@@ -251,10 +260,7 @@ func TestCheckFeeRedirectionAndRedistribution(t *testing.T) {
 		prevSTBalance := new(big.Int)
 
 		fBefore := func(block *types.Block, validator *testNode, tCase *testCase, currentTime time.Time) error {
-			addr, err := validator.service.BlockChain().Config().AutonityContractConfig.GetContractAddress()
-			if err != nil {
-				t.Fatal(err)
-			}
+			addr := autonity_tendermint_060.ContractAddress
 			st, _, _ := validator.service.BlockChain().State()
 			if block.NumberU64() == 1 && st.GetBalance(addr).Uint64() != 0 {
 				t.Fatal("incorrect balance on the first block")
@@ -262,26 +268,23 @@ func TestCheckFeeRedirectionAndRedistribution(t *testing.T) {
 			return nil
 		}
 		fAfter := func(block *types.Block, validator *testNode, tCase *testCase, currentTime time.Time) error {
-			autonityContractAddress, err := validator.service.BlockChain().Config().AutonityContractConfig.GetContractAddress()
-			if err != nil {
-				t.Fatal(err)
-			}
+			autonityContractAddress := autonity_tendermint_060.ContractAddress
 			st, _, _ := validator.service.BlockChain().State()
 
 			if block.NumberU64() == 1 && prevBlockBalance != 0 {
 				t.Fatal("incorrect balance on the first block")
 			}
 			contractBalance := st.GetBalance(autonityContractAddress)
-			if block.NumberU64() > 1 && block.NumberU64() <= uint64(tCase.numBlocks) {
+			if block.NumberU64() > 1 && len(block.Transactions()) > 0 && block.NumberU64() <= uint64(tCase.numBlocks) {
 				if contractBalance.Uint64() < prevBlockBalance {
 					t.Fatal("Balance must be increased")
 				}
 			}
 			prevBlockBalance = contractBalance.Uint64()
 
-			if block.NumberU64() > 1 && block.NumberU64() <= uint64(tCase.numBlocks) {
+			if block.NumberU64() > 1 && len(block.Transactions()) > 0 && block.NumberU64() <= uint64(tCase.numBlocks) {
 				sh := validator.service.BlockChain().Config().AutonityContractConfig.GetStakeHolderUsers()[0]
-				stakeHolderBalance := st.GetBalance(sh.Address)
+				stakeHolderBalance := st.GetBalance(*sh.Address)
 				if stakeHolderBalance.Cmp(prevSTBalance) != 1 {
 					t.Fatal("Balance must be increased")
 				}
@@ -352,10 +355,7 @@ func TestCheckBlockWithSmallFee(t *testing.T) {
 	hookGenerator := func() (hook, hook) {
 		prevBlockBalance := uint64(0)
 		fBefore := func(block *types.Block, validator *testNode, tCase *testCase, currentTime time.Time) error {
-			addr, err := validator.service.BlockChain().Config().AutonityContractConfig.GetContractAddress()
-			if err != nil {
-				t.Fatal(err)
-			}
+			addr := autonity_tendermint_060.ContractAddress
 			st, _, _ := validator.service.BlockChain().State()
 			if block.NumberU64() == 1 && st.GetBalance(addr).Uint64() != 0 {
 				t.Fatal("incorrect balance on the first block")
@@ -363,10 +363,7 @@ func TestCheckBlockWithSmallFee(t *testing.T) {
 			return nil
 		}
 		fAfter := func(block *types.Block, validator *testNode, tCase *testCase, currentTime time.Time) error {
-			autonityContractAddress, err := validator.service.BlockChain().Config().AutonityContractConfig.GetContractAddress()
-			if err != nil {
-				t.Fatal(err)
-			}
+			autonityContractAddress := autonity_tendermint_060.ContractAddress
 			st, _, _ := validator.service.BlockChain().State()
 
 			if block.NumberU64() == 1 && prevBlockBalance != 0 {
@@ -411,20 +408,29 @@ func TestCheckBlockWithSmallFee(t *testing.T) {
 					}
 
 					//step 2 valid transaction
-					tx, err = types.SignTx(
-						types.NewTransaction(
-							nonce,
-							toAddr,
-							big.NewInt(1),
-							210000000,
-							big.NewInt(DefaultTestGasPrice+200),
-							nil,
-						),
-						types.HomesteadSigner{}, key)
-					if err != nil {
-						return nil, err
+					// The nonce may belong to a transaction which is still queued, as
+					// happens when it was added while the pool handled a new block.
+					// Take the next one then, like sendTx does.
+					for retry := 0; ; retry++ {
+						tx, err = types.SignTx(
+							types.NewTransaction(
+								nonce,
+								toAddr,
+								big.NewInt(1),
+								210000000,
+								big.NewInt(DefaultTestGasPrice+200),
+								nil,
+							),
+							types.HomesteadSigner{}, key)
+						if err != nil {
+							return nil, err
+						}
+						err = service.TxPool().AddLocal(tx)
+						if err != core.ErrReplaceUnderpriced || retry == 10 {
+							break
+						}
+						nonce++
 					}
-					err = service.TxPool().AddLocal(tx)
 					if err != nil {
 						return nil, err
 					}
@@ -1255,7 +1261,9 @@ func (validator *testNode) startService() error {
 }
 
 func sendTransactions(t *testing.T, test *testCase, validators []*testNode, txPerPeer int, errorOnTx bool) {
-	const blocksToWait = 15
+	// a restarted node only mines, and so only gets its pending transactions into a
+	// block, once its sync is done
+	const blocksToWait = 60
 	const emptyHash = "0x0000000000000000000000000000000000000000000000000000000000000000"
 	txs := make(map[uint64]int) // blockNumber to count
 	txsMu := sync.Mutex{}

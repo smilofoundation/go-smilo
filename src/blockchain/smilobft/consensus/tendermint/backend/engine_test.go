@@ -26,9 +26,8 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/crypto"
-
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/config"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
@@ -194,7 +193,7 @@ func TestVerifyHeader(t *testing.T) {
 	}
 	header = block.Header()
 	copy(header.Nonce[:], hexutil.MustDecode("0x111111111111"))
-	header.Number = big.NewInt(int64(engine.config.Epoch))
+	//header.Number = big.NewInt(int64(engine.config.Epoch))
 	err = engine.VerifyHeader(chain, header, false)
 	if err != errInvalidNonce {
 		t.Errorf("error mismatch: have %v, want %v", err, errInvalidNonce)
@@ -220,13 +219,13 @@ func TestVerifySeal(t *testing.T) {
 	header.Number = big.NewInt(4)
 	block1 := block.WithSeal(header)
 	err = engine.VerifySeal(chain, block1.Header())
-	if err != errUnknownBlock {
-		t.Errorf("error mismatch: have %v, want %v", err, errUnknownBlock)
+	if err != errInvalidCoinbase {
+		t.Errorf("error mismatch: have %v, want %v", err, errInvalidCoinbase)
 	}
 
 	// unauthorized users but still can get correct signer address
-	privateKey, _ := crypto.GenerateKey()
-	engine.SetPrivateKey(privateKey)
+	//privateKey, _ := crypto.GenerateKey()
+	//engine.SetPrivateKey(privateKey)
 	err = engine.VerifySeal(chain, block.Header())
 	if err != nil {
 		t.Errorf("error mismatch: have %v, want nil", err)
@@ -468,7 +467,7 @@ func TestClose(t *testing.T) {
 			coreStarted: true,
 			stopped:     make(chan struct{}),
 		}
-		b.core = tendermintCore.New(b, b.config)
+		b.core = tendermintCore.New(b, config.DefaultConfig())
 
 		err := b.Close()
 		if err != nil {

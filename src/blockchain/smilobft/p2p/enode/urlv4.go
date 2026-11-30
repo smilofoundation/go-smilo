@@ -86,6 +86,11 @@ func ParseV4(rawurl string) (*Node, error) {
 	return parseV4(rawurl, nil)
 }
 
+// ParseV4CustomResolve parses a node URL, using resolve for hosts which are not IP addresses.
+func ParseV4CustomResolve(rawurl string, resolve func(host string) ([]net.IP, error)) (*Node, error) {
+	return parseV4(rawurl, resolve)
+}
+
 func parseV4(rawurl string, resolve func(host string) ([]net.IP, error)) (*Node, error) {
 	if m := incompleteNodeURL.FindStringSubmatch(rawurl); m != nil {
 		id, err := parsePubkey(m[1])

@@ -65,6 +65,13 @@ var (
 	testBank       = crypto.PubkeyToAddress(testBankKey.PublicKey)
 )
 
+// testChainConfig returns a private copy of params.TestChainConfig. The helpers
+// below set consensus specific fields on it, which must not leak between tests.
+func testChainConfig() *params.ChainConfig {
+	config := *params.TestChainConfig
+	return &config
+}
+
 // newTestProtocolManager creates a new protocol manager for testing purposes,
 // with the given number of blocks already known, and potential notification
 // channels for different events.
@@ -74,7 +81,7 @@ func newTestProtocolManager(mode downloader.SyncMode, blocks int, generator func
 		engine = ethash.NewFaker()
 		db     = rawdb.NewMemoryDatabase()
 		gspec  = &core.Genesis{
-			Config: params.TestChainConfig,
+			Config: testChainConfig(),
 			Alloc:  core.GenesisAlloc{testBank: {Balance: big.NewInt(1000000)}},
 		}
 	)
@@ -91,7 +98,7 @@ func newTestProtocolManager(mode downloader.SyncMode, blocks int, generator func
 			},
 		)
 	}
-	err := gspec.Config.AutonityContractConfig.AddDefault("").Validate()
+	err := gspec.Config.AutonityContractConfig.Prepare("")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -132,7 +139,7 @@ func newTestProtocolManagerConsensus(consensusAlgo string,
 		engine consensus.Engine = ethash.NewFaker()
 		db                      = rawdb.NewMemoryDatabase()
 		gspec                   = &core.Genesis{
-			Config: params.TestChainConfig,
+			Config: testChainConfig(),
 			Alloc:  core.GenesisAlloc{testBank: {Balance: big.NewInt(1000000)}},
 		}
 		genesis       = gspec.MustCommit(db)

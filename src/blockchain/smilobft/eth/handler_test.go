@@ -539,7 +539,7 @@ func testCheckpointChallenge(t *testing.T, syncmode downloader.SyncMode, checkpo
 		},
 	}
 
-	if err := config.AutonityContractConfig.AddDefault("").Validate(); err != nil {
+	if err := config.AutonityContractConfig.Prepare(""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -662,7 +662,7 @@ func testBroadcastBlock(t *testing.T, totalPeers, broadcastExpected int) {
 			},
 		)
 	}
-	if err := config.AutonityContractConfig.AddDefault("").Validate(); err != nil {
+	if err := config.AutonityContractConfig.Prepare(""); err != nil {
 		t.Fatal(err)
 	}
 	//gspec.Difficulty = big.NewInt(1)
@@ -694,6 +694,13 @@ func testBroadcastBlock(t *testing.T, totalPeers, broadcastExpected int) {
 	}
 	chain, _ := core.GenerateChain(gspec.Config, genesis, ethash.NewFaker(), db, 1, func(i int, gen *core.BlockGen) {})
 
+	// the number of peers sent to depends on how many are registered
+	for deadline := time.Now().Add(5 * time.Second); pm.peers.Len() < totalPeers; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d of %d peers registered", pm.peers.Len(), totalPeers)
+		}
+	}
+
 	pm.BroadcastBlock(chain[0], true /*propagate*/)
 
 	errCh := make(chan error, totalPeers)
@@ -701,14 +708,14 @@ func testBroadcastBlock(t *testing.T, totalPeers, broadcastExpected int) {
 	for _, peer := range peers {
 		go func(p *testPeer) {
 			if err := p2p.ExpectMsg(p.app, NewBlockMsg, &newBlockData{Block: chain[0], TD: big.NewInt(131136)}); err != nil {
-				t.Log("eth/handler_test.go:688 p2p.ExpectMsg err", err)
+				// peers which get no block end up here when closed, possibly after the test
 				errCh <- err
 			} else {
 				doneCh <- struct{}{}
 			}
 		}(peer)
 	}
-	timeout := time.After(300 * time.Millisecond)
+	timeout := time.After(5 * time.Second)
 	var receivedCount int
 outer:
 	for {
@@ -719,6 +726,10 @@ outer:
 			receivedCount++
 			if receivedCount == totalPeers {
 				break outer
+			}
+			if receivedCount == broadcastExpected {
+				// leave time for unexpected deliveries to show up
+				timeout = time.After(300 * time.Millisecond)
 			}
 		case <-timeout:
 			break outer

@@ -22,6 +22,7 @@ import (
 	"math/big"
 
 	"go-smilo/src/blockchain/smilobft/cmn"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_060"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/math"
@@ -316,10 +317,19 @@ func (st *StateTransition) TransitionDb() (ret []byte, usedGas uint64, failed bo
 
 	if !isPrivate && st.evm.ChainConfig().AutonityContractConfig != nil && (st.evm.ChainConfig().Istanbul != nil || st.evm.ChainConfig().SportDAO != nil || st.evm.ChainConfig().Tendermint != nil) {
 
+		// Charge what the execution used, not only the intrinsic gas. Blocks produced
+		// before this on Istanbul or SportDAO chains don't replay to the same state.
+		st.gas = leftoverGas
 		st.refundGas()
-		addr, innerErr := st.evm.ChainConfig().AutonityContractConfig.GetContractAddress()
-		if innerErr != nil {
-			return nil, 0, true, innerErr
+		// Autonity 0.6.0 (Tendermint) has a fixed contract address, the older
+		// versions derive it from the configured deployer.
+		addr := autonity_tendermint_060.ContractAddress
+		if st.evm.ChainConfig().Tendermint == nil {
+			var innerErr error
+			addr, innerErr = st.evm.ChainConfig().AutonityContractConfig.GetContractAddress()
+			if innerErr != nil {
+				return nil, 0, true, innerErr
+			}
 		}
 		st.state.AddBalance(addr, new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.gasPrice), st.evm.BlockNumber)
 

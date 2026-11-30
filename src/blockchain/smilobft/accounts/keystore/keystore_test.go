@@ -17,12 +17,15 @@
 package keystore
 
 import (
+	"github.com/ethereum/go-ethereum/crypto"
 	"io/ioutil"
 	"math/rand"
 	"os"
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -286,16 +289,19 @@ func TestWalletNotifications(t *testing.T) {
 
 	// Subscribe to the wallet feed and collect events.
 	var (
-		events  []walletEvent
-		updates = make(chan accounts.WalletEvent)
-		sub     = ks.Subscribe(updates)
+		eventsMu sync.Mutex
+		events   []walletEvent
+		updates  = make(chan accounts.WalletEvent)
+		sub      = ks.Subscribe(updates)
 	)
 	defer sub.Unsubscribe()
 	go func() {
 		for {
 			select {
 			case ev := <-updates:
+				eventsMu.Lock()
 				events = append(events, walletEvent{ev, ev.Wallet.Accounts()[0]})
+				eventsMu.Unlock()
 			case <-sub.Err():
 				close(updates)
 				return
@@ -332,11 +338,104 @@ func TestWalletNotifications(t *testing.T) {
 		}
 	}
 
+	// The keystore's file watcher also refreshes the wallets, so an event may still
+	// be on its way, and the wallet list may need a moment to settle.
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		eventsMu.Lock()
+		missing := missingEvent(wantEvents, events)
+		eventsMu.Unlock()
+		if missing == nil && len(ks.Wallets()) == len(live) {
+			break
+		}
+	}
+
 	// Shut down the event collector and check events.
 	sub.Unsubscribe()
 	<-updates
 	checkAccounts(t, live, ks.Wallets())
 	checkEvents(t, wantEvents, events)
+}
+
+// TestImportExport tests the import functionality of a keystore.
+func TestImportECDSA(t *testing.T) {
+	dir, ks := tmpKeyStore(t, true)
+	defer os.RemoveAll(dir)
+	key, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatalf("failed to generate key: %v", key)
+	}
+	if _, err = ks.ImportECDSA(key, "old"); err != nil {
+		t.Errorf("importing failed: %v", err)
+	}
+	if _, err = ks.ImportECDSA(key, "old"); err == nil {
+		t.Errorf("importing same key twice succeeded")
+	}
+	if _, err = ks.ImportECDSA(key, "new"); err == nil {
+		t.Errorf("importing same key twice succeeded")
+	}
+}
+
+// TestImportECDSA tests the import and export functionality of a keystore.
+func TestImportExport(t *testing.T) {
+	dir, ks := tmpKeyStore(t, true)
+	defer os.RemoveAll(dir)
+	acc, err := ks.NewAccount("old")
+	if err != nil {
+		t.Fatalf("failed to create account: %v", acc)
+	}
+	json, err := ks.Export(acc, "old", "new")
+	if err != nil {
+		t.Fatalf("failed to export account: %v", acc)
+	}
+	dir2, ks2 := tmpKeyStore(t, true)
+	defer os.RemoveAll(dir2)
+	if _, err = ks2.Import(json, "old", "old"); err == nil {
+		t.Errorf("importing with invalid password succeeded")
+	}
+	acc2, err := ks2.Import(json, "new", "new")
+	if err != nil {
+		t.Errorf("importing failed: %v", err)
+	}
+	if acc.Address != acc2.Address {
+		t.Error("imported account does not match exported account")
+	}
+	if _, err = ks2.Import(json, "new", "new"); err == nil {
+		t.Errorf("importing a key twice succeeded")
+	}
+
+}
+
+// TestImportRace tests the keystore on races.
+// This test should fail under -race if importing races.
+func TestImportRace(t *testing.T) {
+	dir, ks := tmpKeyStore(t, true)
+	defer os.RemoveAll(dir)
+	acc, err := ks.NewAccount("old")
+	if err != nil {
+		t.Fatalf("failed to create account: %v", acc)
+	}
+	json, err := ks.Export(acc, "old", "new")
+	if err != nil {
+		t.Fatalf("failed to export account: %v", acc)
+	}
+	dir2, ks2 := tmpKeyStore(t, true)
+	defer os.RemoveAll(dir2)
+	var atom uint32
+	var wg sync.WaitGroup
+	wg.Add(2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			defer wg.Done()
+			if _, err := ks2.Import(json, "new", "new"); err != nil {
+				atomic.AddUint32(&atom, 1)
+			}
+
+		}()
+	}
+	wg.Wait()
+	if atom != 1 {
+		t.Errorf("Import is racy")
+	}
 }
 
 // checkAccounts checks that all known live accounts are present in the wallet list.
@@ -359,19 +458,31 @@ func checkAccounts(t *testing.T, live map[common.Address]accounts.Account, walle
 	}
 }
 
-// checkEvents checks that all events in 'want' are present in 'have'. Events may be present multiple times.
+// missingEvent returns an event of 'want' which is not in 'have', or nil. The order
+// is not compared: concurrent refreshes may send their events in either order.
+func missingEvent(want []walletEvent, have []walletEvent) *walletEvent {
+	type key struct {
+		kind    accounts.WalletEventType
+		address common.Address
+	}
+	count := make(map[key]int)
+	for _, ev := range have {
+		count[key{ev.Kind, ev.a.Address}]++
+	}
+	for i, ev := range want {
+		k := key{ev.Kind, ev.a.Address}
+		if count[k] == 0 {
+			return &want[i]
+		}
+		count[k]--
+	}
+	return nil
+}
+
+// checkEvents checks that all events in 'want' are present in 'have'.
 func checkEvents(t *testing.T, want []walletEvent, have []walletEvent) {
-	for _, wantEv := range want {
-		nmatch := 0
-		for ; len(have) > 0; nmatch++ {
-			if have[0].Kind != wantEv.Kind || have[0].a != wantEv.a {
-				break
-			}
-			have = have[1:]
-		}
-		if nmatch == 0 {
-			t.Fatalf("can't find event with Kind=%v for %x", wantEv.Kind, wantEv.a.Address)
-		}
+	if ev := missingEvent(want, have); ev != nil {
+		t.Fatalf("can't find event with Kind=%v for %x", ev.Kind, ev.a.Address)
 	}
 }
 

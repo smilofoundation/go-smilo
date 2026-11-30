@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true # the ethereum/tests vectors
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false # dependencies are vendored
+      - name: Unit tests
+        run: go test -timeout 20m $(go list ./src/blockchain/smilobft/... | grep -v '/consensus/test$\|/consensus/test_legacy$')
+      - name: Private transactions with blackbox
+        run: |
+          TEST_MODE=blackbox go test -count=1 -race -run TestPrivateTransactionBlackbox ./src/blockchain/smilobft/core
+          make test-e2e
+
+  consensus:
+    name: consensus (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: contract
+            dir: test
+            run: "^Test(CheckFee|CheckBlock|RemoveFrom|AddIncorrect|AddStakeholderWith|ContractUpgrade)"
+          - name: topology
+            dir: test
+            run: "Topology|Star(Success|Over)|Bus|ExternalUser"
+            skip: "^TestContractUpgrade"
+          - name: start-stop
+            dir: test
+            run: "^TestTendermintStartStop"
+          - name: memory-and-recovery
+            dir: test
+            run: "^TestTendermint(MemoryLeak|TC7)$"
+          # everything the groups above don't take, so that new tests can't be missed
+          - name: base
+            dir: test
+            run: "."
+            skip: "^Test(CheckFee|CheckBlock|RemoveFrom|AddIncorrect|AddStakeholderWith|ContractUpgrade|TendermintStartStop|TendermintMemoryLeak$|TendermintTC7$)|Topology|Star(Success|Over)|Bus|ExternalUser"
+          - name: legacy
+            dir: test_legacy
+            run: "."
+            skip: "^TestTendermintStartStop"
+          - name: legacy-start-stop
+            dir: test_legacy
+            run: "^TestTendermintStartStop"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - name: Consensus tests
+        env:
+          DIR: ${{ matrix.dir }}
+          RUN: ${{ matrix.run }}
+          SKIP: ${{ matrix.skip }}
+        run: .github/scripts/consensus-tests.sh "$DIR" "$RUN" "$SKIP"
+
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      # the branch with the same name as this one if there is one, else the default
+      - name: Clone the regression specs
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          url=https://github.com/smilofoundation/go_smilo_regression
+          git clone --depth 1 --branch "$BRANCH" "$url" src/blockchain/regression ||
+            git clone --depth 1 "$url" src/blockchain/regression
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - name: Docker regression specs
+        run: make test-regression
+
+  # one check to require in the branch protection of master
+  ci:
+    needs: [unit, consensus, regression]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: All jobs passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ]; done

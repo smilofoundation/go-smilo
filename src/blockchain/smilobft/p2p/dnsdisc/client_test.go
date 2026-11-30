@@ -19,6 +19,8 @@ package dnsdisc
 import (
 	"context"
 	"crypto/ecdsa"
+	"io"
+	"math/big"
 	"math/rand"
 	"reflect"
 	"testing"
@@ -250,14 +252,25 @@ func makeTestTree(domain string, nodes []*enode.Node, links []string) (*Tree, st
 }
 
 // testKeys creates deterministic private keys for testing.
+// testKeys derives deterministic keys from seed. The signed records used by these
+// tests depend on the exact keys, which ecdsa.GenerateKey no longer produces from
+// a seeded reader on newer Go releases, so the former derivation is spelled out here.
 func testKeys(seed int64, n int) []*ecdsa.PrivateKey {
 	rand := rand.New(rand.NewSource(seed))
+	curve := crypto.S256().Params()
 	keys := make([]*ecdsa.PrivateKey, n)
 	for i := 0; i < n; i++ {
-		key, err := ecdsa.GenerateKey(crypto.S256(), rand)
-		if err != nil {
+		b := make([]byte, curve.BitSize/8+8)
+		if _, err := io.ReadFull(rand, b); err != nil {
 			panic("can't generate key: " + err.Error())
 		}
+		d := new(big.Int).SetBytes(b)
+		d.Mod(d, new(big.Int).Sub(curve.N, big.NewInt(1)))
+		d.Add(d, big.NewInt(1))
+
+		key := &ecdsa.PrivateKey{D: d}
+		key.PublicKey.Curve = crypto.S256()
+		key.PublicKey.X, key.PublicKey.Y = crypto.S256().ScalarBaseMult(d.Bytes())
 		keys[i] = key
 	}
 	return keys

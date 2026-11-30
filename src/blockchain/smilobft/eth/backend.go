@@ -34,7 +34,6 @@ import (
 	istanbulBackend "go-smilo/src/blockchain/smilobft/consensus/istanbul/backend"
 	"go-smilo/src/blockchain/smilobft/consensus/sportdao"
 	tendermintBackend "go-smilo/src/blockchain/smilobft/consensus/tendermint/backend"
-	tendermintCore "go-smilo/src/blockchain/smilobft/consensus/tendermint/core"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -395,8 +394,8 @@ func CreateConsensusEngine(ctx *node.ServiceContext, chainConfig *params.ChainCo
 	}
 	if chainConfig.Tendermint != nil {
 		log.Warn("$$$ Tendermint Consensus activated, will set it up", "chainConfig.Tendermint", chainConfig.Tendermint, "chainConfig", chainConfig)
-		back := tendermintBackend.New(&config.Tendermint, ctx.NodeKey(), db, chainConfig, vmConfig)
-		return tendermintCore.New(back, &config.Tendermint)
+		// The backend is the engine: it owns and drives the one tendermint core.
+		return tendermintBackend.New(&config.Tendermint, ctx.NodeKey(), db, chainConfig, vmConfig)
 	}
 
 	// Otherwise assume proof-of-work
@@ -758,18 +757,22 @@ func (s *Smilo) glienickeEventLoop(server *p2p.Server, EnableNodePermissionFlag 
 // Stop implements node.Service, terminating all internal goroutines used by the
 // Smilo protocol.
 func (s *Smilo) Stop() error {
-	s.bloomIndexer.Close()
-	if s.glienickeSub != nil {
-		s.glienickeSub.Unsubscribe()
-	}
-	s.blockchain.Stop()
-	s.engine.Close()
+	// Abort any long running block insertion, then stop everything which can write
+	// to the chain (peers, miner) before stopping the chain itself.
+	s.blockchain.StopInsert()
 	s.protocolManager.Stop()
 	if s.lesServer != nil {
 		s.lesServer.Stop()
 	}
+	s.miner.Close()
+	s.engine.Close()
+
+	s.bloomIndexer.Close()
+	if s.glienickeSub != nil {
+		s.glienickeSub.Unsubscribe()
+	}
 	s.txPool.Stop()
-	s.miner.Stop()
+	s.blockchain.Stop()
 	s.eventMux.Stop()
 
 	s.chainDb.Close()

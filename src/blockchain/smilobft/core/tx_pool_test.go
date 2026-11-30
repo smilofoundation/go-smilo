@@ -19,7 +19,7 @@ package core
 import (
 	"crypto/ecdsa"
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_060"
 	"io/ioutil"
 	"math/big"
 	"math/rand"
@@ -86,7 +86,7 @@ func (bc *testBlockChain) GetAutonityContract() *autonity.Contract {
 	return nil
 }
 
-func (bc *testBlockChain) GetAutonityContractTendermint() *autonity_tendermint.Contract {
+func (bc *testBlockChain) GetAutonityContractTendermint() *autonity_tendermint_060.Contract {
 	return nil
 }
 
@@ -570,8 +570,6 @@ func TestTransactionNonceRecovery(t *testing.T) {
 // are dropped.
 func TestTransactionDropping(t *testing.T) {
 	//t.Parallel()
-
-	t.SkipNow()
 
 	// Create a test account and fund it
 	pool, key := setupTxPool()

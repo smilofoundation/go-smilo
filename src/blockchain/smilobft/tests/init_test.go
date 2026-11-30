@@ -290,3 +290,10 @@ func runTestFunc(runTest interface{}, t *testing.T, name string, m reflect.Value
 		m.MapIndex(reflect.ValueOf(key)),
 	})
 }
+
+// skipSmiloStateRoots skips vectors which compare state roots or block hashes with
+// Ethereum's. go-smilo accounts also hold SmiloPay and the block it was updated at,
+// so those never match.
+func skipSmiloStateRoots(t *testing.T) {
+	t.Skip("Ethereum state roots don't apply: go-smilo accounts also hold SmiloPay")
+}

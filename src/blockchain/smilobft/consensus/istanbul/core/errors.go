@@ -41,6 +41,9 @@ var (
 	errFailedDecodePrepare = errors.New("failed to decode PREPARE")
 	// errFailedDecodeCommit is returned when the COMMIT message is malformed.
 	errFailedDecodeCommit = errors.New("failed to decode COMMIT")
+	// errInvalidCommittedSeal is returned when a COMMIT message carries a seal which
+	// is not the sender's signature of the committed block.
+	errInvalidCommittedSeal = errors.New("invalid committed seal")
 	// errFailedDecodeMessageSet is returned when the message set is malformed.
 	//errFailedDecodeMessageSet = errors.New("failed to decode message set")
 )

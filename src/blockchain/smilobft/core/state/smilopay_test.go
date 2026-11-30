@@ -304,15 +304,15 @@ func TestSmiloPayCalculations(t *testing.T) {
 
 			maxSmallTx := new(big.Int).Div(maxSmiloPay, smallTxPrice)
 			t.Log("MaxSmallTx : ", maxSmallTx) // 1 Gwei * 21000 Gas
-			require.Equal(t, test.maxSmallTx, maxSmallTx)
+			require.Equal(t, test.maxSmallTx.String(), maxSmallTx.String())
 
 			maxAverageTx := new(big.Int).Div(maxSmiloPay, averageTxPrice)
 			t.Log("MaxAverageTx : ", maxAverageTx) // 4 Gwei * 21000 Gas
-			require.Equal(t, test.maxAverageTx, maxAverageTx)
+			require.Equal(t, test.maxAverageTx.String(), maxAverageTx.String())
 
 			maxBigTx := new(big.Int).Div(maxSmiloPay, bigTxPrice)
 			t.Log("MaxBigTx : ", maxBigTx) // 20 Gwei * 21000 Gas
-			require.Equal(t, test.maxBigTx, maxBigTx)
+			require.Equal(t, test.maxBigTx.String(), maxBigTx.String())
 
 			prevBlock := big.NewInt(100)
 			newBlock := big.NewInt(101)
@@ -325,19 +325,19 @@ func TestSmiloPayCalculations(t *testing.T) {
 
 			maxSmallTxPerBlock := new(big.Int).Div(smiloPay, smallTxPrice)
 			t.Log("MaxSmallTx/block : ", maxSmallTxPerBlock) // 1 Gwei * 21000 Gas
-			require.Equal(t, test.maxSmallTxPerBlock, maxSmallTxPerBlock)
+			require.Equal(t, test.maxSmallTxPerBlock.String(), maxSmallTxPerBlock.String())
 
 			maxAverageTxPerBlock := new(big.Int).Div(smiloPay, averageTxPrice)
 			t.Log("MaxAverageTx/block : ", maxAverageTxPerBlock) // 4 Gwei * 21000 Gas
-			require.Equal(t, test.maxAverageTxPerBlock, maxAverageTxPerBlock)
+			require.Equal(t, test.maxAverageTxPerBlock.String(), maxAverageTxPerBlock.String())
 
 			maxBigTxPerBlock := new(big.Int).Div(smiloPay, bigTxPrice)
 			t.Log("MaxBigTx/block : ", maxBigTxPerBlock) // 20 Gwei * 21000 Gas
-			require.Equal(t, test.maxBigTxPerBlock, maxBigTxPerBlock)
+			require.Equal(t, test.maxBigTxPerBlock.String(), maxBigTxPerBlock.String())
 
 			blocksTillFull := new(big.Int).Div(maxSmiloPay, smiloPay)
 			t.Log("Blocks till full : ", blocksTillFull)
-			require.Equal(t, test.blocksTillFull, blocksTillFull)
+			require.Equal(t, test.blocksTillFull.String(), blocksTillFull.String())
 
 		})
 	}

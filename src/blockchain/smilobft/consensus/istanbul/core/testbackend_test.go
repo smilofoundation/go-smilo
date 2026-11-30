@@ -28,6 +28,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	elog "github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/rlp"
 
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul/validator"
@@ -145,7 +146,12 @@ func (b *testSystemBackend) CheckSignature([]byte, common.Address, []byte) error
 }
 
 func (b *testSystemBackend) CheckValidatorSignature(data []byte, sig []byte) (common.Address, error) {
-	return common.Address{}, nil
+	// the fake signatures carry no key, trust the sender the message claims
+	var m message
+	if err := rlp.DecodeBytes(data, &m); err != nil {
+		return common.Address{}, err
+	}
+	return m.Address, nil
 }
 
 func (b *testSystemBackend) Hash(_ interface{}) common.Hash {

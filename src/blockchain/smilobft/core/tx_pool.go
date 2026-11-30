@@ -19,7 +19,7 @@ package core
 import (
 	"errors"
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_060"
 	"math"
 	"math/big"
 	"sort"
@@ -145,7 +145,7 @@ type blockChain interface {
 
 	SubscribeChainHeadEvent(ch chan<- ChainHeadEvent) event.Subscription
 	GetAutonityContract() *autonity.Contract
-	GetAutonityContractTendermint() *autonity_tendermint.Contract
+	GetAutonityContractTendermint() *autonity_tendermint_060.Contract
 	Config() *params.ChainConfig
 }
 
@@ -598,7 +598,12 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 	}
 	// Drop non-local transactions (when isGas=true and tx IsPrivate=false) under our own minimal accepted gas price
 	local = local || pool.locals.contains(from) // account may be local even if the transaction arrived from the network
-	if !isGas || !local && pool.gasPrice.Cmp(tx.GasPrice()) > 0 && !IsPrivate {
+	if !isGas {
+		// the chain doesn't charge gas, and execution refuses any gas price
+		if tx.GasPrice().Sign() != 0 {
+			return ErrInvalidGasPrice
+		}
+	} else if !local && pool.gasPrice.Cmp(tx.GasPrice()) > 0 && !IsPrivate {
 		return ErrUnderpriced
 	}
 	// Ensure the transaction adheres to nonce ordering
@@ -632,6 +637,10 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 			}
 		}
 
+		if err := pool.checkSmiloPay(from, tx); err != nil {
+			return err
+		}
+
 		if tx.Gas() < intrGas {
 			return ErrIntrinsicGas
 		}
@@ -652,6 +661,10 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 			}
 		}
 
+		if err := pool.checkSmiloPay(from, tx); err != nil {
+			return err
+		}
+
 		if tx.Gas() < intrGas {
 			return ErrIntrinsicGas
 		}
@@ -664,15 +677,8 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 			return ErrInsufficientMinFunds
 		}
 
-		actualSmiloPay := pool.currentState.GetSmiloPay(from, pool.chain.CurrentBlock().Number())
-		//actualCost := new(big.Int).Sub(tx.Cost(), tx.Value())
-		actualCost := new(big.Int).Mul(tx.GasPrice(), new(big.Int).SetUint64(tx.Gas()))
-
-		if actualSmiloPay.Cmp(actualCost) < 0 {
-			log.Error("ErrInsufficientSmiloPay", "from", from.String(), "value", tx.Value(), "blockNum", pool.chain.CurrentBlock().Number(), "TX-Hash", tx.Hash().Hex(), "TotalCost", tx.Cost(), "actualCost", actualCost, "actualSmiloPay", actualSmiloPay, "GasPrice", gasPrice, "Gas", gas, "pool.gasPrice", pool.gasPrice)
-			return ErrInsufficientSmiloPay
-		} else {
-			log.Trace("validateTx smiloPay ok, ", "from", from.String(), "value", tx.Value(), "blockNum", pool.chain.CurrentBlock().Number(), "TX-Hash", tx.Hash().Hex(), "TotalCost", tx.Cost(), "actualCost", actualCost, "actualSmiloPay", actualSmiloPay, "GasPrice", gasPrice, "Gas", gas, "pool.gasPrice", pool.gasPrice)
+		if err := pool.checkSmiloPay(from, tx); err != nil {
+			return err
 		}
 		// END SMILO SPECIFICS
 
@@ -687,6 +693,20 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 		}
 	}
 	log.Debug("Transaction passed validateTx with no errors. ", "from", from.String(), "TX COST", tx.Cost(), "TX-Hash", tx.Hash().Hex(), "balance", pool.currentState.GetBalance(from), "value", tx.Value(), "GasPrice", gasPrice, "Gas", gas, "pool.gasPrice", pool.gasPrice)
+	return nil
+}
+
+// checkSmiloPay rejects a transaction whose sender can't pay for its gas with
+// SmiloPay. Execution enforces it on every chain, so the pool would otherwise keep
+// a transaction which is never mined.
+func (pool *TxPool) checkSmiloPay(from common.Address, tx *types.Transaction) error {
+	blockNumber := pool.chain.CurrentBlock().Number()
+	available := pool.currentState.GetSmiloPay(from, blockNumber)
+	cost := new(big.Int).Mul(tx.GasPrice(), new(big.Int).SetUint64(tx.Gas()))
+	if available.Cmp(cost) < 0 {
+		log.Error("ErrInsufficientSmiloPay", "from", from.String(), "blockNum", blockNumber, "TX-Hash", tx.Hash().Hex(), "cost", cost, "available", available)
+		return ErrInsufficientSmiloPay
+	}
 	return nil
 }
 

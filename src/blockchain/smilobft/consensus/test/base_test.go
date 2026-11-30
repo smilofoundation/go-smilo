@@ -2,6 +2,7 @@ package test
 
 import (
 	"fmt"
+	"runtime"
 	"testing"
 	"time"
 
@@ -77,13 +78,11 @@ type stats struct {
 }
 
 func TestTendermintMemoryLeak(t *testing.T) {
-	t.Skip("Fails")
-
 	if testing.Short() {
 		t.Skip("skipping test in short mode")
 	}
 
-	const thresholdPerBlock = 1024 // bytes
+	const thresholdPerBlock = 1024 // live heap objects
 
 	cases := []*testCase{
 		{
@@ -106,12 +105,20 @@ func TestTendermintMemoryLeak(t *testing.T) {
 	for _, testCase := range cases {
 		testCase := testCase
 
+		// caches and pools which live as long as the process fill up on the first run
+		t.Run(fmt.Sprintf("test case %s, warm up", testCase.name), func(t *testing.T) {
+			runTest(t, testCase)
+		})
+
 		leaks := make([]float64, repeats)
 		for n := 0; n < repeats; n++ {
 			n := n
 			t.Run(fmt.Sprintf("test case %s, try %d", testCase.name, n), func(t *testing.T) {
 				m := leak.MarkMemory()
 				runTest(t, testCase)
+				// let the goroutines of the stopped nodes exit, and finalizers run
+				time.Sleep(5 * time.Second)
+				runtime.GC()
 				leaks[n] = float64(m.Release()) / float64(testCase.numBlocks)
 			})
 		}
@@ -169,8 +176,6 @@ func TestTendermintLongRun(t *testing.T) {
 }
 
 func TestTendermintTC7(t *testing.T) {
-	t.Skip("Too long to run on CI")
-
 	if testing.Short() || CONSENSUS_TEST_MODE != "tendermint" {
 		t.Skip("skipping test in short mode")
 	}
@@ -195,7 +200,8 @@ func TestTendermintTC7(t *testing.T) {
 		stopTime: make(map[string]time.Time),
 	}
 
-	for i := 0; i < 20; i++ {
+	// each run takes about two minutes, a few repeats catch an unstable recovery
+	for i := 0; i < 3; i++ {
 		t.Run(fmt.Sprintf("test case %s - %d", test.name, i), func(t *testing.T) {
 			runTest(t, test)
 		})

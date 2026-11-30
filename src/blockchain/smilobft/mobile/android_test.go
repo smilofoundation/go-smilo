@@ -23,7 +23,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
-	"time"
 
 	"go-smilo/src/blockchain/smilobft/internal/build"
 )
@@ -171,17 +170,9 @@ func TestAndroid(t *testing.T) {
 		}
 		os.Setenv("ANDROID_HOME", autopath)
 	}
+	// not installed here: "go get" no longer installs programs
 	if _, err := exec.Command("which", "gomobile").CombinedOutput(); err != nil {
-		t.Log("gomobile missing, installing it...")
-		if out, err := exec.Command("go", "get", "golang.org/x/mobile/cmd/gomobile").CombinedOutput(); err != nil {
-			t.Fatalf("install failed: %v\n%s", err, string(out))
-		}
-		t.Log("initializing gomobile...")
-		start := time.Now()
-		if _, err := exec.Command("gomobile", "init").CombinedOutput(); err != nil {
-			t.Fatalf("initialization failed: %v", err)
-		}
-		t.Logf("initialization took %v", time.Since(start))
+		t.Skip("command gomobile not found, skipping")
 	}
 	// Create and switch to a temporary workspace
 	workspace, err := ioutil.TempDir("", "geth-android-")

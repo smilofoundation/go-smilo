@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-.PHONY: geth android ios geth-cross swarm evm all test clean
+.PHONY: geth android ios geth-cross swarm evm all test clean docker-images test-regression test-e2e
 .PHONY: geth-linux geth-linux-386 geth-linux-amd64 geth-linux-mips64 geth-linux-mips64le
 .PHONY: geth-linux-arm geth-linux-arm-5 geth-linux-arm-6 geth-linux-arm-7 geth-linux-arm64
 .PHONY: geth-darwin geth-darwin-386 geth-darwin-amd64
@@ -11,14 +11,15 @@ COMPANY=Smilo
 AUTHOR=go-smilo
 
 DIR = $(shell pwd)
-PACKAGES = $(shell find ./src -type d -not -path '\./src')
+# The regression suite is excluded: it is run by test-regression with its own modfile
+PACKAGES = $(shell find ./src -type d -not -path '\./src' -not -path './src/blockchain/regression*')
 PACKAGES_ETH = $(shell find src/blockchain/smilobft -type d -not -path '\src/blockchain/smilobft')
 
 SRC_DIR = "src/blockchain/smilobft"
 
 
 GOBIN = $(shell pwd)/build/bin
-GO ?= 1.12
+GO ?= latest
 
 build: clean
 	go build -o go-smilo main.go
@@ -31,20 +32,23 @@ vendor:
 	vend
 
 test: clean ## Run tests
-	go test ./src/blockchain/... -timeout=10m
+	go test ./src/blockchain/smilobft/... -timeout=10m
 
 test-c: clean ## Run tests with coverage
-	go test ./src/... -timeout=15m -cover
+	go test ./src/blockchain/smilobft/... -timeout=15m -cover
 
 test-blackbox: clean ## Run tests
 	TEST_MODE=blackbox  go test -v -race ./src/blockchain/smilobft/core -test.run TestPrivateTransactionBlackbox
+
+test-e2e: ## Run a tendermint network with blackbox, using real processes
+	TEST_MODE=blackbox go test -v -count=1 -timeout 10m ./src/blockchain/smilobft/consensus/e2e/
 
 test-all: clean
 	$(foreach pkg,$(PACKAGES),\
 		go test $(pkg) -timeout=5m;)
 
 test-race: clean ## Run tests with -race. Note: expected to fail, but look for "DATA RACE" failures specifically
-	go test ./src/... -timeout=5m -race
+	go test ./src/blockchain/smilobft/... -timeout=5m -race
 
 test-tendermint:
 	CONSENSUS_TEST_MODE=tendermint go test ./src/blockchain/smilobft/consensus/test/... --count=1 -timeout 10m -test.run ^TestTendermintSuccess
@@ -59,6 +63,20 @@ test-tendermint-slow:
 	CONSENSUS_TEST_MODE=tendermint go test ./src/blockchain/smilobft/consensus/test/... --count=1 -timeout 20m -test.run ^TestTendermintStartStopFNodes
 	CONSENSUS_TEST_MODE=tendermint go test ./src/blockchain/smilobft/consensus/test/... --count=1 -timeout 20m -test.run ^TestTendermintStartStopFPlusOneNodes
 	CONSENSUS_TEST_MODE=tendermint go test ./src/blockchain/smilobft/consensus/test/... --count=1 -timeout 20m -test.run ^TestTendermintStartStopFPlusTwoNodes
+docker-images: ## Build the images used by the regression tests
+	docker build -t quay.io/smilo/go-smilo:latest .
+	docker build --build-arg GO_TAGS=faulty -t quay.io/smilo/go-smilo:regression_test .
+	docker build -f build/docker/blackbox.Dockerfile -t quay.io/smilo/smilo-blackbox:latest build/third-party
+
+# The regression suite is a separate repository (go_smilo_regression) cloned into
+# src/blockchain/regression. It needs a newer docker client than the vendored one,
+# hence its own modfile.
+REGRESSION_TEST = go test -mod=mod -modfile=build/regression.mod -count=1 -v -timeout 60m
+
+test-regression: docker-images ## Run the docker based regression tests
+	$(REGRESSION_TEST) ./src/blockchain/regression/functional/
+	$(REGRESSION_TEST) ./src/blockchain/regression/smilo/functional/
+
 lint: lint-eth ## Run linters
 
 lint-eth: clean

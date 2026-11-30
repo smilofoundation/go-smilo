@@ -143,7 +143,7 @@ func testSubjectWithSignature(t *testing.T) {
 	// 2.1 Test normal validate func
 	decodedMsg := new(message)
 	err = decodedMsg.FromPayload(msgPayload, func(data []byte, sig []byte) (common.Address, error) {
-		return common.Address{}, nil
+		return m.Address, nil
 	})
 	if err != nil {
 		t.Errorf("error mismatch: have %v, want nil", err)
@@ -151,6 +151,14 @@ func testSubjectWithSignature(t *testing.T) {
 
 	if !reflect.DeepEqual(decodedMsg, m) {
 		t.Errorf("error mismatch: have %v, want nil", err)
+	}
+
+	// a signature of another validator than the claimed sender is refused
+	err = new(message).FromPayload(msgPayload, func(data []byte, sig []byte) (common.Address, error) {
+		return common.HexToAddress("0xbad"), nil
+	})
+	if err != istanbul.ErrUnauthorizedAddress {
+		t.Errorf("error mismatch: have %v, want %v", err, istanbul.ErrUnauthorizedAddress)
 	}
 
 	// 2.2 Test nil validate func

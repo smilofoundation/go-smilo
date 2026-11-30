@@ -29,7 +29,10 @@ import (
 
 	"github.com/ethereum/go-ethereum/crypto"
 
+	"go-smilo/src/blockchain/smilobft/accounts/abi"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_060"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/core/vm"
 
 	"go-smilo/src/blockchain/smilobft/params"
 
@@ -306,8 +309,39 @@ func (g *Genesis) configOrDefault(ghash common.Hash) *params.ChainConfig {
 }
 
 // ToBlock creates the genesis block and writes state of a genesis specification
-// to the given database (or discards it if nil).
+// to the given database (or discards it if nil). It panics if the specification
+// cannot be turned into a block, use Commit to get the error instead.
 func (g *Genesis) ToBlock(db ethdb.Database) *types.Block {
+	block, err := g.toBlock(db)
+	if err != nil {
+		panic(err)
+	}
+	return block
+}
+
+// usesTendermintAutonity reports whether the genesis block has to be built with
+// the Tendermint committee and the Autonity Contract deployed in its state.
+func (g *Genesis) usesTendermintAutonity() bool {
+	return g.Config != nil && g.Config.Tendermint != nil && g.Config.AutonityContractConfig != nil
+}
+
+func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
+	// The Tendermint genesis (committee, difficulty, mix digest and contract) is
+	// derived here so that every caller computes the same genesis hash.
+	if g.usesTendermintAutonity() {
+		// The contract uses opcodes of the Istanbul fork. Without it the genesis
+		// would be accepted but no block could ever be finalized.
+		if !g.Config.IsIstanbul(new(big.Int).SetUint64(g.Number)) {
+			return nil, errors.New(`the autonity contract of tendermint chains requires "istanbulBlock": 0 in the genesis config`)
+		}
+		if err := g.Config.AutonityContractConfig.Prepare(params.AutonityVersionTendermint); err != nil {
+			return nil, fmt.Errorf("invalid autonity contract config: %v", err)
+		}
+		if err := g.SetBFT(); err != nil {
+			return nil, err
+		}
+	}
+
 	if db == nil {
 		db = rawdb.NewMemoryDatabase()
 	}
@@ -320,6 +354,13 @@ func (g *Genesis) ToBlock(db ethdb.Database) *types.Block {
 			statedb.SetState(addr, key, value)
 		}
 	}
+
+	if g.usesTendermintAutonity() {
+		if err := g.deployAutonityContract(statedb); err != nil {
+			return nil, err
+		}
+	}
+
 	root := statedb.IntermediateRoot(false)
 
 	g.mu.RLock()
@@ -343,8 +384,8 @@ func (g *Genesis) ToBlock(db ethdb.Database) *types.Block {
 		MixDigest:  g.Mixhash,
 		Coinbase:   g.Coinbase,
 		Root:       root,
-		Committee:  g.Committee,
 		Round:      0,
+		Committee:  g.Committee,
 	}
 	if g.GasLimit == 0 {
 		head.GasLimit = params.GenesisGasLimit
@@ -352,7 +393,42 @@ func (g *Genesis) ToBlock(db ethdb.Database) *types.Block {
 	statedb.Commit(false)
 	statedb.Database().TrieDB().Commit(root, true)
 
-	return types.NewBlock(head, nil, nil, nil)
+	return types.NewBlock(head, nil, nil, nil), nil
+}
+
+// deployAutonityContract deploys the Autonity Contract into the genesis state.
+func (g *Genesis) deployAutonityContract(statedb *state.StateDB) error {
+	// The contract rejects users without an enode, but only with a bare revert.
+	for _, user := range g.Config.AutonityContractConfig.Users {
+		if user.Enode == "" {
+			return fmt.Errorf("autonity contract user %s has no enode, one is required for every user", user.Address.Hex())
+		}
+	}
+	contractABI, err := abi.JSON(strings.NewReader(g.Config.AutonityContractConfig.ABI))
+	if err != nil {
+		return fmt.Errorf("invalid autonity contract abi: %v", err)
+	}
+	gasLimit := g.GasLimit
+	if gasLimit == 0 {
+		gasLimit = params.GenesisGasLimit
+	}
+	evmContext := vm.Context{
+		CanTransfer: CanTransfer,
+		Transfer:    Transfer,
+		GetHash:     func(n uint64) common.Hash { return common.Hash{} },
+		Origin:      autonity_tendermint_060.Deployer,
+		Coinbase:    g.Coinbase,
+		BlockNumber: big.NewInt(0),
+		Time:        new(big.Int).SetUint64(g.Timestamp),
+		GasLimit:    gasLimit,
+		Difficulty:  g.Difficulty,
+		GasPrice:    new(big.Int),
+	}
+	evm := vm.NewEVM(evmContext, statedb, statedb, g.Config, vm.Config{})
+	if err := autonity_tendermint_060.DeployContract(&contractABI, g.Config.AutonityContractConfig, evm); err != nil {
+		return fmt.Errorf("could not deploy the autonity contract in genesis: %v", err)
+	}
+	return nil
 }
 
 // Commit writes the block and state of a genesis specification to the database.
@@ -367,7 +443,8 @@ func (g *Genesis) Commit(db ethdb.Database) (*types.Block, error) {
 		return nil, err
 	}
 
-	if g.Config != nil && (g.Config.Istanbul != nil || g.Config.SportDAO != nil || g.Config.Tendermint != nil) {
+	// Tendermint with the Autonity Contract is prepared by toBlock.
+	if g.Config != nil && (g.Config.Istanbul != nil || g.Config.SportDAO != nil || (g.Config.Tendermint != nil && !g.usesTendermintAutonity())) {
 		log.Warn("Genesis, core/genesis.go, Commit(), Will SetBFT ")
 		err := g.SetBFT()
 		if err != nil {
@@ -380,7 +457,10 @@ func (g *Genesis) Commit(db ethdb.Database) (*types.Block, error) {
 		//panic(msg)
 	}
 
-	block := g.ToBlock(db)
+	block, err := g.toBlock(db)
+	if err != nil {
+		return nil, err
+	}
 	if block.Number().Sign() != 0 {
 		return nil, fmt.Errorf("can't commit genesis block with number > 0")
 	}
@@ -409,6 +489,29 @@ func (g *Genesis) Commit(db ethdb.Database) (*types.Block, error) {
 	rawdb.WriteChainConfig(db, block.Hash(), config)
 	return block, nil
 }
+// extractCommittee takes a slice of autonity users and extracts the validators
+// into a new type 'types.Committee' which is returned. It returns an error if
+// the provided users contained no validators.
+func extractCommittee(users []params.User) (types.Committee, error) {
+	var committee types.Committee
+	for _, v := range users {
+		if v.Type == params.UserValidator {
+			member := types.CommitteeMember{
+				Address:     *v.Address,
+				VotingPower: new(big.Int).SetUint64(v.Stake),
+			}
+			committee = append(committee, member)
+		}
+	}
+
+	if len(committee) == 0 {
+		return nil, fmt.Errorf("no validators specified in the initial autonity users")
+	}
+
+	sort.Sort(committee)
+	log.Info("starting BFT consensus", "validators", committee)
+	return committee, nil
+}
 
 // SetBFT sets default BFT(IBFT or Tendermint or SportDAO) config values
 func (g *Genesis) SetBFT() error {
@@ -436,7 +539,7 @@ func (g *Genesis) SetBFT() error {
 		for _, v := range g.Config.AutonityContractConfig.Users {
 			if v.Type == params.UserValidator {
 				member := types.CommitteeMember{
-					Address:     v.Address,
+					Address:     *v.Address,
 					VotingPower: new(big.Int).SetUint64(v.Stake),
 				}
 				committee = append(committee, member)

@@ -1,0 +1,356 @@
+//go:build linux
+// +build linux
+
+package e2e
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"encoding/json"
+	"fmt"
+	"io/ioutil"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/stretchr/testify/require"
+
+	"go-smilo/src/blockchain/smilobft/accounts/keystore"
+	"go-smilo/src/blockchain/smilobft/p2p/enode"
+	"go-smilo/src/blockchain/smilobft/rpc"
+)
+
+const (
+	validators  = 4
+	chainID     = 2017
+	keyPassword = "e2e"
+	// PUSH1 42, PUSH1 0, SSTORE, then return a single STOP byte as runtime code
+	storeContract = "0x602a600055600060005360016000f3"
+)
+
+type node struct {
+	dir       string
+	address   common.Address
+	key       *ecdsa.PrivateKey
+	p2pPort   int
+	rpcPort   int
+	bbPort    int
+	publicKey string // blackbox public key, the privateFor identifier
+	client    *rpc.Client
+}
+
+func TestTendermintPrivateTransactions(t *testing.T) {
+	if os.Getenv("TEST_MODE") != "blackbox" {
+		t.Skip("set TEST_MODE=blackbox to run")
+	}
+	_, file, _, _ := runtime.Caller(0)
+	root, err := filepath.Abs(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", ".."))
+	require.NoError(t, err)
+
+	// unix socket paths are limited to about 100 characters, keep the directory short
+	dir, err := ioutil.TempDir("", "tm")
+	require.NoError(t, err)
+	defer func() {
+		if t.Failed() {
+			t.Logf("node and blackbox logs are kept in %s", dir)
+			return
+		}
+		os.RemoveAll(dir)
+	}()
+
+	geth := filepath.Join(dir, "geth")
+	run(t, root, "go", "build", "-o", geth, "./src/blockchain/smilobft/cmd/geth")
+	blackbox := filepath.Join(root, "build", "third-party", "blackbox-v2-0")
+
+	nodes := make([]*node, validators)
+	ports := freePorts(t, 3*validators)
+	for i := range nodes {
+		key, err := crypto.GenerateKey()
+		require.NoError(t, err)
+		nodes[i] = &node{
+			dir:     filepath.Join(dir, fmt.Sprintf("n%d", i)),
+			key:     key,
+			address: crypto.PubkeyToAddress(key.PublicKey),
+			p2pPort: ports[3*i],
+			rpcPort: ports[3*i+1],
+			bbPort:  ports[3*i+2],
+		}
+		require.NoError(t, os.MkdirAll(nodes[i].dir, 0700))
+	}
+
+	// Private transaction managers
+	for i, n := range nodes {
+		run(t, n.dir, blackbox, "--generate-keys=key")
+		pub, err := ioutil.ReadFile(filepath.Join(n.dir, "key.pub"))
+		require.NoError(t, err)
+		n.publicKey = strings.TrimSpace(string(pub))
+		writeBlackboxConfig(t, nodes, i)
+	}
+	for _, n := range nodes {
+		stop := start(t, n.dir, "blackbox.log", nil, blackbox, "--configfile="+filepath.Join(n.dir, "bb.json"))
+		defer stop()
+	}
+	for _, n := range nodes {
+		n := n
+		eventually(t, 30*time.Second, "blackbox socket", func() error {
+			_, err := os.Stat(filepath.Join(n.dir, "bb.ipc"))
+			return err
+		})
+	}
+
+	// Tendermint validators
+	genesis := writeGenesis(t, dir, nodes)
+	password := filepath.Join(dir, "password")
+	require.NoError(t, ioutil.WriteFile(password, []byte(keyPassword), 0600))
+	for _, n := range nodes {
+		ks := keystore.NewKeyStore(filepath.Join(n.dir, "keystore"), keystore.LightScryptN, keystore.LightScryptP)
+		_, err := ks.ImportECDSA(n.key, keyPassword)
+		require.NoError(t, err)
+		require.NoError(t, ioutil.WriteFile(filepath.Join(n.dir, "nodekey"), []byte(fmt.Sprintf("%x", crypto.FromECDSA(n.key))), 0600))
+		run(t, root, geth, "--datadir", n.dir, "init", genesis)
+
+		stop := start(t, n.dir, "geth.log", []string{"PRIVATE_CONFIG=" + filepath.Join(n.dir, "bb.ipc")}, geth,
+			"--datadir", n.dir,
+			"--nodekey", filepath.Join(n.dir, "nodekey"),
+			"--networkid", fmt.Sprint(chainID),
+			"--port", fmt.Sprint(n.p2pPort), "--nat", "none", "--nodiscover",
+			"--rpc", "--rpcaddr", "127.0.0.1", "--rpcport", fmt.Sprint(n.rpcPort), "--rpcapi", "eth,net,web3,personal,tendermint,admin",
+			"--ipcdisable", "--nousb", "--syncmode", "full",
+			"--unlock", n.address.Hex(), "--password", password, "--allow-insecure-unlock",
+			"--etherbase", n.address.Hex(), "--mine", "--miner.threads", "1",
+		)
+		defer stop()
+	}
+	for _, n := range nodes {
+		n := n
+		eventually(t, 60*time.Second, "rpc endpoint", func() error {
+			client, err := rpc.Dial(fmt.Sprintf("http://127.0.0.1:%d", n.rpcPort))
+			if err != nil {
+				return err
+			}
+			n.client = client
+			_, err = blockNumber(client)
+			return err
+		})
+	}
+
+	// The chain starts and produces blocks
+	waitForBlock(t, nodes, 3)
+
+	// A public transaction
+	recipient := common.HexToAddress("0x00000000000000000000000000000000000000aa")
+	sendAndWait(t, nodes, 0, map[string]interface{}{
+		"from": nodes[0].address, "to": recipient, "value": "0x2a", "gas": "0x5208", "gasPrice": "0x3b9aca00",
+	})
+	for i, n := range nodes {
+		var balance hexutil.Big
+		require.NoError(t, n.client.Call(&balance, "eth_getBalance", recipient, "latest"))
+		require.Equal(t, int64(42), balance.ToInt().Int64(), "balance on node %d", i)
+	}
+
+	// A private contract between node 0 and node 1. The vaults need to know each
+	// other's keys first, which takes a few seconds after they start.
+	private := map[string]interface{}{
+		"from": nodes[0].address, "data": storeContract, "gas": "0x30d40", "gasPrice": "0x0",
+		"privateFor": []string{nodes[1].publicKey},
+	}
+	receipt := sendAndWait(t, nodes, 0, private)
+	require.NotNil(t, receipt.ContractAddress)
+
+	for i, n := range nodes {
+		participant := i < 2
+		var value, code hexutil.Bytes
+		require.NoError(t, n.client.Call(&value, "eth_getStorageAt", receipt.ContractAddress, "0x0", "latest"))
+		require.NoError(t, n.client.Call(&code, "eth_getCode", receipt.ContractAddress, "latest"))
+		if participant {
+			require.Equal(t, int64(42), common.BytesToHash(value).Big().Int64(), "private state on node %d", i)
+			require.Equal(t, 1, len(code), "private code on node %d", i)
+		} else {
+			require.Equal(t, common.Hash{}, common.BytesToHash(value), "node %d must not see the private state", i)
+			require.Len(t, code, 0, "node %d must not see the private code", i)
+		}
+	}
+
+	// The chain keeps going and every node agrees on it
+	sendAndWait(t, nodes, 2, map[string]interface{}{
+		"from": nodes[2].address, "to": recipient, "value": "0x1", "gas": "0x5208", "gasPrice": "0x3b9aca00",
+	})
+	height, err := blockNumber(nodes[0].client)
+	require.NoError(t, err)
+	waitForBlock(t, nodes, height+2)
+	var first string
+	for i, n := range nodes {
+		var block struct{ Hash, StateRoot string }
+		require.NoError(t, n.client.Call(&block, "eth_getBlockByNumber", hexutil.Uint64(height), false))
+		if i == 0 {
+			first = block.Hash
+		}
+		require.Equal(t, first, block.Hash, "block %d on node %d", height, i)
+	}
+}
+
+type txReceipt struct {
+	Status          hexutil.Uint64  `json:"status"`
+	BlockNumber     *hexutil.Big    `json:"blockNumber"`
+	ContractAddress *common.Address `json:"contractAddress"`
+}
+
+// sendAndWait submits a transaction and waits until every node has included it.
+func sendAndWait(t *testing.T, nodes []*node, from int, args map[string]interface{}) txReceipt {
+	t.Helper()
+	var hash common.Hash
+	eventually(t, 60*time.Second, "transaction submission", func() error {
+		return nodes[from].client.Call(&hash, "eth_sendTransaction", args)
+	})
+	var receipt txReceipt
+	for i, n := range nodes {
+		n := n
+		eventually(t, 60*time.Second, fmt.Sprintf("receipt of %s on node %d", hash.Hex(), i), func() error {
+			var r *txReceipt
+			if err := n.client.Call(&r, "eth_getTransactionReceipt", hash); err != nil {
+				return err
+			}
+			if r == nil || r.BlockNumber == nil {
+				return fmt.Errorf("not mined yet")
+			}
+			receipt = *r
+			return nil
+		})
+		require.Equal(t, hexutil.Uint64(1), receipt.Status, "transaction failed on node %d", i)
+	}
+	return receipt
+}
+
+func blockNumber(client *rpc.Client) (uint64, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var number hexutil.Uint64
+	err := client.CallContext(ctx, &number, "eth_blockNumber")
+	return uint64(number), err
+}
+
+func waitForBlock(t *testing.T, nodes []*node, height uint64) {
+	t.Helper()
+	for i, n := range nodes {
+		n := n
+		eventually(t, 90*time.Second, fmt.Sprintf("block %d on node %d", height, i), func() error {
+			number, err := blockNumber(n.client)
+			if err == nil && number < height {
+				err = fmt.Errorf("at block %d", number)
+			}
+			return err
+		})
+	}
+}
+
+func eventually(t *testing.T, timeout time.Duration, what string, f func() error) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		err := f()
+		if err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s: %v", what, err)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+func writeBlackboxConfig(t *testing.T, nodes []*node, i int) {
+	n := nodes[i]
+	var peers []map[string]string
+	for j, other := range nodes {
+		if i != j {
+			peers = append(peers, map[string]string{"url": fmt.Sprintf("http://127.0.0.1:%d", other.bbPort)})
+		}
+	}
+	writeJSON(t, filepath.Join(n.dir, "bb.json"), map[string]interface{}{
+		"server":   map[string]interface{}{"port": n.bbPort, "hostaddr": "127.0.0.1"},
+		"hostName": "http://127.0.0.1",
+		"peer":     peers,
+		"keys": map[string]interface{}{
+			"passwords": []string{},
+			"keyData": []map[string]string{
+				{"config": filepath.Join(n.dir, "key.key"), "publicKey": filepath.Join(n.dir, "key.pub")},
+			},
+		},
+		"socket":      filepath.Join(n.dir, "bb.ipc"),
+		"dbfile":      filepath.Join(n.dir, "bb.db"),
+		"peersdbfile": filepath.Join(n.dir, "bb-peers.db"),
+	})
+}
+
+func writeGenesis(t *testing.T, dir string, nodes []*node) string {
+	var users []map[string]interface{}
+	alloc := map[string]interface{}{}
+	for _, n := range nodes {
+		url := enode.NewV4(&n.key.PublicKey, net.ParseIP("127.0.0.1"), n.p2pPort, n.p2pPort).URLv4()
+		users = append(users, map[string]interface{}{"enode": url, "type": "validator", "stake": 100})
+		alloc[n.address.Hex()] = map[string]string{"balance": "0x100000000000000000000000000000000"}
+	}
+	path := filepath.Join(dir, "genesis.json")
+	writeJSON(t, path, map[string]interface{}{
+		"config": map[string]interface{}{
+			"chainId": chainID, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
+			"byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0, "istanbulBlock": 0,
+			"isSmilo": true, "isGas": true, "isGasRefunded": true,
+			"tendermint":       map[string]interface{}{},
+			"autonityContract": map[string]interface{}{"users": users, "minGasPrice": 0},
+		},
+		"difficulty": "0x1",
+		"gasLimit":   "0x20000000",
+		"alloc":      alloc,
+	})
+	return path
+}
+
+func writeJSON(t *testing.T, path string, value interface{}) {
+	data, err := json.MarshalIndent(value, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, ioutil.WriteFile(path, data, 0600))
+}
+
+func freePorts(t *testing.T, n int) []int {
+	ports := make([]int, n)
+	for i := range ports {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		defer l.Close()
+		ports[i] = l.Addr().(*net.TCPAddr).Port
+	}
+	return ports
+}
+
+func run(t *testing.T, dir, name string, args ...string) {
+	t.Helper()
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s %v\n%s", name, args, out)
+}
+
+// start runs a long lived process logging to dir/logName, and returns its killer.
+func start(t *testing.T, dir, logName string, env []string, name string, args ...string) func() {
+	log, err := os.Create(filepath.Join(dir, logName))
+	require.NoError(t, err)
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
+	cmd.Stdout, cmd.Stderr = log, log
+	require.NoError(t, cmd.Start())
+	return func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		_ = log.Close()
+	}
+}

@@ -163,15 +163,19 @@ func ExpandPackagesNoVendor(patterns []string) []string {
 		}
 	}
 	if expand {
-		cmd := GoTool("list", patterns...)
-		out, err := cmd.CombinedOutput()
+		// -e: the regression suite, filtered out below, has dependencies of its own
+		// which are not vendored. Errors in other packages surface when building them.
+		cmd := GoTool("list", append([]string{"-e"}, patterns...)...)
+		cmd.Stderr = os.Stderr
+		out, err := cmd.Output()
 		if err != nil {
 			log.Fatalf("package listing failed: %v\n%s", err, string(out))
 		}
 		var packages []string
 		for _, line := range strings.Split(string(out), "\n") {
-			if !strings.Contains(line, "/vendor/") {
-				packages = append(packages, strings.TrimSpace(line))
+			line = strings.TrimSpace(line)
+			if line != "" && !strings.Contains(line, "/vendor/") && !strings.Contains(line, "/blockchain/regression") {
+				packages = append(packages, line)
 			}
 		}
 		return packages
