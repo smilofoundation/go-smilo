@@ -70,6 +70,8 @@ type FullnodeSet interface {
 	RemoveFullnode(address common.Address) bool
 	// Copy fullnode set
 	Copy() FullnodeSet
+	// SetSeed sets the randomness the lottery policy draws the speaker from
+	SetSeed(seed []byte)
 	// Get the maximum number of faulty nodes
 	MaxFaulty() int
 	// Minimum nodes to approve on Consensus

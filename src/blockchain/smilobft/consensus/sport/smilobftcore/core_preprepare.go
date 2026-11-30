@@ -93,6 +93,12 @@ func (c *core) handlePreprepare(msg *message, src sport.Fullnode) error {
 		return errNotFromSpeaker
 	}
 
+	if err := c.checkLotteryAuthor(preprepare.BlockProposal, preprepare.View.Round.Uint64()); err != nil {
+		logger.Warn("Ignore preprepare with a block of the wrong author", "err", err)
+		c.sendNextRoundChange()
+		return err
+	}
+
 	// Verify the proposal we received
 	if duration, err := c.backend.Verify(preprepare.BlockProposal); err != nil {
 		logger.Warn("Failed to verify proposal", "err", err, "duration", duration)

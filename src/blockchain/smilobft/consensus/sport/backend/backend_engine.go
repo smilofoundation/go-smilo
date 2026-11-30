@@ -218,6 +218,9 @@ func (sb *backend) verifyCascadingFields(chain consensus.ChainReader, header *ty
 	if err := sb.verifySigner(chain, header, parents); err != nil {
 		return err
 	}
+	if err := sb.verifyLottery(header, parent); err != nil {
+		return err
+	}
 
 	return sb.verifyCommittedSeals(chain, header, parents)
 }
@@ -348,6 +351,10 @@ func (sb *backend) Prepare(chain consensus.ChainReader, header *types.Header) er
 		return err
 	}
 	header.Extra = extra
+	if err := sb.addLotteryProof(header, parent); err != nil {
+		log.Error("Could not add the lottery proof", "err", err)
+		return err
+	}
 
 	// set header's timestamp
 	header.Time = parent.Time + sb.config.BlockPeriod

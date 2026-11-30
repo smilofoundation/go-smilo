@@ -158,7 +158,8 @@ func (sb *Backend) verifyHeader(chain consensus.ChainReader, header *types.Heade
 	}
 
 	// Ensure that the extra data format is satisfied
-	if _, err := types.ExtractSportExtra(header); err != nil {
+	// SportDAO has no lottery, which would add a proof
+	if extra, err := types.ExtractSportExtra(header); err != nil || len(extra.LotteryProof) > 0 {
 		return errInvalidExtraDataFormat
 	}
 
