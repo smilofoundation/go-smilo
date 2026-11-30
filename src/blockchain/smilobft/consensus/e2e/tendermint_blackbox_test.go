@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/ioutil"
+	"math/rand"
 	"net"
 	"os"
 	"os/exec"
@@ -354,13 +355,22 @@ func writeJSON(t *testing.T, path string, value interface{}) {
 	require.NoError(t, ioutil.WriteFile(path, data, 0600))
 }
 
+// freePorts returns n ports which are free now. They are below the range the
+// system picks from: a port out of that range can be taken by an outgoing
+// connection again before geth binds it, which failed a run.
 func freePorts(t *testing.T, n int) []int {
-	ports := make([]int, n)
-	for i := range ports {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		require.NoError(t, err)
+	random := rand.New(rand.NewSource(time.Now().UnixNano()))
+	var ports []int
+	for tries := 0; len(ports) < n; tries++ {
+		require.Less(t, tries, 1000, "no free ports")
+		port := 20000 + random.Intn(10000)
+		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			continue
+		}
+		// held until all are chosen, so that none is chosen twice
 		defer l.Close()
-		ports[i] = l.Addr().(*net.TCPAddr).Port
+		ports = append(ports, port)
 	}
 	return ports
 }
