@@ -21,6 +21,7 @@ import (
 	tendermintCore "go-smilo/src/blockchain/smilobft/consensus/tendermint/core"
 	"math/big"
 	"reflect"
+	"runtime"
 	"testing"
 	"time"
 
@@ -323,30 +324,29 @@ func TestVerifyHeadersAbortValidation(t *testing.T) {
 	const timeoutDura = 2 * time.Second
 
 	// abort cases
+	// Callers close the channel, which never blocks. With one thread it is closed
+	// before any header has been verified, so the verification has to stop short
+	// of the last one. Sending on it used to hang when the verification was done.
+	procs := runtime.GOMAXPROCS(1)
 	abort, results := engine.VerifyHeaders(chain, headers, nil)
-	timeout := time.NewTimer(timeoutDura)
+	close(abort)
 	index := 0
 OUT2:
 	for {
 		select {
 		case err := <-results:
-			if err != nil {
-				if err != types.ErrEmptyCommittedSeals && err != types.ErrInvalidCommittedSeals {
-					t.Errorf("error mismatch: have %v, want errEmptyCommittedSeals|errInvalidCommittedSeals", err)
-					break OUT2
-				}
-			}
-			index++
-			if index == 5 {
-				abort <- struct{}{}
-			}
-			if index >= size {
-				t.Errorf("verifyheaders should be aborted")
+			if err != nil && err != types.ErrEmptyCommittedSeals && err != types.ErrInvalidCommittedSeals {
+				t.Errorf("error mismatch: have %v, want errEmptyCommittedSeals|errInvalidCommittedSeals", err)
 				break OUT2
 			}
-		case <-timeout.C:
+			index++
+		case <-time.After(200 * time.Millisecond):
 			break OUT2
 		}
+	}
+	runtime.GOMAXPROCS(procs)
+	if index >= size {
+		t.Errorf("verifyheaders should be aborted")
 	}
 }
 
