@@ -1510,7 +1510,11 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 			return NonStatTy, err
 		}
 		// Measure network economic metrics.
-		bc.GetAutonityContractTendermint().MeasureMetricsOfNetworkEconomic(block.Header(), state)
+		// Upstream panics here. Metrics must not stop the node, a contract upgrade
+		// can change what the contract returns.
+		if err := bc.GetAutonityContractTendermint().MeasureMetricsOfNetworkEconomic(block.Header(), state); err != nil {
+			log.Error("Could not measure the network economic metrics", "number", block.NumberU64(), "err", err)
+		}
 	} else {
 		msg := "Wont set Istanbul Tendermint SportDAO UpdateEnodesWhitelist, is this correct ? "
 		log.Warn(msg)
