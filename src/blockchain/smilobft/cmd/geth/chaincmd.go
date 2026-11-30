@@ -47,6 +47,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/eth/downloader"
 	"go-smilo/src/blockchain/smilobft/node"
+	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/trie"
 )
 
@@ -282,7 +283,7 @@ func loadGenesis(genesisPath string) (*core.Genesis, error) {
 		log.Info("$$$$$$$$$$ Init, AutonityContractConfig, ", "genesis.Config.AutonityContractConfig", genesis.Config.AutonityContractConfig)
 		consensusVersion := ""
 		if genesis.Config.Tendermint != nil {
-			consensusVersion = "0.6.0"
+			consensusVersion = params.AutonityVersionTendermint
 		}
 		if err := genesis.Config.AutonityContractConfig.Prepare(consensusVersion); err != nil {
 			spew.Dump(genesis.Config.AutonityContractConfig)

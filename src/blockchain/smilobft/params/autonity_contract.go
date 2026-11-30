@@ -56,7 +56,7 @@ type AutonityContractGenesis struct {
 }
 
 // AutonityVersionTendermint is the Autonity Contract version backing Tendermint.
-const AutonityVersionTendermint = "0.6.0"
+const AutonityVersionTendermint = "0.7.0"
 
 // Prepare prepares the AutonityContractGenesis by filling in missing fields.
 // It returns an error if the configuration is invalid.
