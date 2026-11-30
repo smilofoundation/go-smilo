@@ -27,6 +27,19 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - A private transaction with a gas price splits the chain: only its parties run it, so balances differ.
 - A contract change can make old chains impossible to upgrade, as from 0.6.0 to 0.7.0. Say so in the release notes.
 
+## Merging go-ethereum
+
+**TLDR:** resolve against what upstream's own commits changed, not by side.
+
+- go-smilo is ahead of its go-ethereum base in some places (`accounts/abi`, enode URLs) and a generation behind in others (`miner`, `les`). Upstream's work on those does not apply.
+- A call which disappears in a conflict may have moved. In 1.9.8 the peer metrics call went further down `p2p/server.go`.
+- Taking upstream's side of an import conflict can import a package twice.
+- `cmn/` is not a copy of upstream's `common/`.
+- `params/version.go` has the go-ethereum version twice. `geth version` prints `SmiloVersion*`, not `Version*`.
+- Upstream renames reach code only we have: `rpc.NewJSONCodec` was also used by our rate limited client.
+- An upstream test may not fit as it is: the new Parity test compares bytes, and ours has to change the gas limit of the expected file first.
+- The command wrapper on our machine condenses `git diff`: filtering its output for `+` and `-` lines can show no change where there is one.
+
 ## Consensus code
 
 **TLDR:** an engine is stopped and started again in normal operation, and most bugs we found live there.

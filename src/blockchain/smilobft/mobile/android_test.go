@@ -24,7 +24,7 @@ import (
 	"runtime"
 	"testing"
 
-	"go-smilo/src/blockchain/smilobft/internal/build"
+	"github.com/cespare/cp"
 )
 
 // androidTestClass is a Java class to do some lightweight tests against the Android
@@ -204,7 +204,7 @@ func TestAndroid(t *testing.T) {
 		//t.Fatalf("failed to run gomobile bind: %v", err)
 		t.Skip("skipping test in short mode")
 	}
-	build.CopyFile(filepath.Join("libs", "geth.aar"), "geth.aar", os.ModePerm)
+	cp.CopyFile(filepath.Join("libs", "geth.aar"), "geth.aar")
 
 	if err = ioutil.WriteFile(filepath.Join("src", "androidTest", "java", "org", "ethereum", "gethtest", "AndroidTest.java"), []byte(androidTestClass), os.ModePerm); err != nil {
 		t.Fatalf("failed to write Android test class: %v", err)

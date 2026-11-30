@@ -46,9 +46,7 @@ def contract_dir():
 
 
 def our_path(path, contract):
-    # go-smilo keeps a few additions to common in cmn
-    if path.startswith("common/") and path != "common/acdefault" and os.path.exists(SM + "cmn/" + path[len("common/"):]):
-        return SM + "cmn/" + path[len("common/"):]
+    # cmn is not a copy of common: changes to common belong to the vendored package
     if path.split("/")[0] in VENDORED:
         return "vendor/github.com/ethereum/go-ethereum/" + path
     for prefix, target in (

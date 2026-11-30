@@ -8,6 +8,7 @@ require (
 	github.com/BurntSushi/toml v0.3.1
 	github.com/JekaMas/notify v0.9.4
 	github.com/JekaMas/pretty v0.0.0-20161213095928-bfc6f9ec9574
+	github.com/VictoriaMetrics/fastcache v1.5.7
 	github.com/alecthomas/participle v0.7.1
 	github.com/allegro/bigcache v1.2.1-0.20190218064605-e24eb225f156
 	github.com/apilayer/freegeoip v3.5.0+incompatible

@@ -89,15 +89,15 @@ In `params/version.go`: `AutonityVersion*` and `SmiloMinorPatch`. See `CLAUDE.md
 - Wait for the run on `master`, then tag the merge commit:
 
 ```
-git tag -a v1.9.7.<n> <merge commit> -m "go-smilo v1.9.7.<n>: Autonity <version> (geth 1.9.7)"
-git push origin v1.9.7.<n>
+git tag -a v<geth>.<n> <merge commit> -m "go-smilo v<geth>.<n>: Autonity <version> (geth <geth>)"
+git push origin v<geth>.<n>
 ```
 
 Every tag gets a GitHub release:
 
 ```
-gh release create v1.9.7.<n> --verify-tag --latest --notes-file <notes.md> \
-  --title "Smilodon PoS - Autonity <version> (GETH 1.9.7)"
+gh release create v<geth>.<n> --verify-tag --latest --notes-file <notes.md> \
+  --title "Smilodon PoS - Autonity <version> (GETH <geth>)"
 ```
 
 - The notes say what changed, what an upgrade needs to know, and the known issues of that very commit.
