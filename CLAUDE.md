@@ -1,0 +1,58 @@
+# go-smilo
+
+**TLDR:** a go-ethereum node (on a Quorum base) with Autonity's Tendermint consensus and Smilo's own engines. go-smilo follows two upstreams, go-ethereum and Autonity.
+
+## Versions and tags
+
+**TLDR:** the version follows the go-ethereum base, not the Autonity version.
+
+- Tag format: `v<geth major>.<minor>.<patch>.<n>`, today `v1.9.7.<n>`. `n` goes up with each release.
+- A new go-ethereum base starts again at `.0`.
+- Releases so far:
+  - `v1.9.7.1`: Autonity 0.4.0
+  - `v1.9.7.2`: Autonity 0.6.0 (this commit still reports Autonity 0.2.1)
+  - `v1.9.7.3`: Autonity 0.7.0
+  - `v1.9.7.4`: Autonity 0.7.1
+- Tags are annotated, with a message naming the Autonity version and the geth base.
+- `params/version.go` holds the numbers:
+  - `Version*`: the go-ethereum base.
+  - `AutonityVersion*`: the last Autonity release ported.
+  - `SmiloMinorPatch`: the `<n>` of the tag. Set it in the PR of the release.
+- `AutonityVersionTendermint` in `params/autonity_contract.go` is the version of the Autonity contract. It changes only when the contract does.
+
+## Layout
+
+All node code is in `src/blockchain/smilobft/`. The module is `go-smilo` and dependencies are vendored.
+
+- Consensus engines in `consensus/`: `tendermint` (Autonity), `sport`, `sportdao`, `istanbul`.
+- `contracts/autonity_tendermint_<version>`: the Autonity contract of Tendermint chains.
+- `contracts/autonity`: the older contract, used by the other BFT engines.
+- `cmn/acdefault`: bytecode and ABI of the default Tendermint contract.
+- Private transactions go through blackbox (`PRIVATE_CONFIG`).
+
+## Tests
+
+```
+go test $(go list ./src/blockchain/smilobft/... | grep -v '/consensus/test$\|/consensus/test_legacy$')
+go test -tags faulty ./src/blockchain/smilobft/consensus/sport/smilobftcore/   # byzantine validators
+.github/scripts/consensus-tests.sh test '.'          # live Tendermint networks, hours
+.github/scripts/consensus-tests.sh test_legacy '.'
+make test-e2e                                        # real geth and blackbox processes
+make test-regression                                 # Docker specs
+```
+
+- Run the consensus tests through the script: each test needs its own process.
+- The Docker specs are a separate repository, cloned into `src/blockchain/regression`. Never add it to a go-smilo commit.
+- A change which needs new specs needs a branch of the same name there. CI picks it up. Merge it no later than the go-smilo branch.
+
+## Working rules
+
+- Commits, pull requests and tags carry no AI attribution lines.
+- `master` is protected, for admins too: the `ci` check must pass on a branch which is up to date with `master`. So merge one pull request at a time.
+- Merge with merge commits.
+- A change to consensus rules or state transition changes what old blocks replay to. Say so in the pull request.
+
+## Runbooks
+
+- [Port an Autonity release](docs/runbooks/autonity-release.md)
+- [Sync with go-ethereum](docs/runbooks/geth-sync.md)
