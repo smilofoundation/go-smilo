@@ -38,11 +38,12 @@ func (c *core) Start() error {
 
 // Stop implements core.Engine.Stop
 func (c *core) Stop() error {
-	c.stopTimer()
 	c.unsubscribeEvents()
 
 	// Make sure the handler goroutine exits
 	c.handlerStopCh <- struct{}{}
+	// only now: the handler starts timers while it runs
+	c.stopTimer()
 	return nil
 }
 

@@ -1,6 +1,8 @@
 # Sync with go-ethereum
 
-**TLDR:** go-smilo's node code is based on go-ethereum 1.9.7. Autonity 0.10.1 and later are based on 1.10.16, so this sync should come before porting them. The procedure below has not been run yet.
+**TLDR:** go-smilo's node code is based on go-ethereum 1.9.7. Autonity 0.10.1 and later are based on 1.10.16, so this sync comes before porting them. Take go-ethereum one patch release at a time. No step has been finished yet.
+
+Read the [upgrade gotchas](../upgrade-gotchas.md) first.
 
 ## Where things stand (checked 2026-11-30)
 
@@ -21,16 +23,18 @@
 - geth 1.9.23 to 1.10.16 changes 859 Go files, vendored and generated ones not counted.
 - The ports of Autonity 0.7.0 and 0.7.1 left out the geth upgrade which 0.7.0 contains.
 
-## Proposed path
+## The path
 
-**TLDR:** let Quorum's merges do the hard part as far as they go, then follow geth directly.
+**TLDR:** one go-ethereum patch release per pull request and tag, 1.9.8 first. Quorum's merges are the reference for private state.
 
-- Step 1: Quorum 21.4.0 (geth 1.9.20)
-- Step 2: Quorum 21.10.0 (geth 1.9.25)
-- Step 3: Quorum 22.4.0, then 23.4.0 (geth 1.10.3)
-- Step 4: geth 1.10.3 to 1.10.16, from the go-ethereum repository
-
-Quorum already merged geth with private state, which go-smilo shares. One step is one pull request and one tag, `v<geth>.0`.
+- Small steps can each be tested, merged and tagged `v<geth>.0`. A single jump can't be checked half way.
+- Measured on 2026-11-30 by a trial three-way merge which writes nothing:
+  - 1.9.7 to 1.9.8: conflicts in 46 files, 92 places.
+  - Quorum 2.6.0 to 21.4.0 (geth 1.9.20) in one jump: 239 files, 863 places.
+- Later patch steps can only be measured once the step before is merged.
+- The cost: the same places may conflict in several steps, and we resolve private state ourselves.
+- Where a conflict involves private state, look at how Quorum resolved it: 21.4.0 (geth 1.9.20), 21.10.0 (1.9.25), 22.4.0 (1.10.0), 23.4.0 (1.10.3).
+- Vendored go-ethereum packages are at 1.9.15 already. Check `vendor/modules.txt` before changing them.
 
 ## Check how an Autonity release relates to geth
 
