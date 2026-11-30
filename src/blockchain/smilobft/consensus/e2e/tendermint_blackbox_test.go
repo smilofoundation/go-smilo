@@ -47,7 +47,29 @@ type node struct {
 	client    *rpc.Client
 }
 
-func TestTendermintPrivateTransactions(t *testing.T) {
+// network is a set of validators with their private transaction managers.
+type network struct {
+	t     *testing.T
+	root  string
+	dir   string
+	geth  string
+	nodes []*node
+	stops []func()
+}
+
+func (n *network) stop() {
+	for i := len(n.stops) - 1; i >= 0; i-- {
+		n.stops[i]()
+	}
+	if n.t.Failed() {
+		n.t.Logf("node and blackbox logs are kept in %s", n.dir)
+		return
+	}
+	os.RemoveAll(n.dir)
+}
+
+// newNetwork builds geth, makes the keys of the nodes and starts their vaults.
+func newNetwork(t *testing.T) *network {
 	if os.Getenv("TEST_MODE") != "blackbox" {
 		t.Skip("set TEST_MODE=blackbox to run")
 	}
@@ -58,16 +80,10 @@ func TestTendermintPrivateTransactions(t *testing.T) {
 	// unix socket paths are limited to about 100 characters, keep the directory short
 	dir, err := ioutil.TempDir("", "tm")
 	require.NoError(t, err)
-	defer func() {
-		if t.Failed() {
-			t.Logf("node and blackbox logs are kept in %s", dir)
-			return
-		}
-		os.RemoveAll(dir)
-	}()
+	nw := &network{t: t, root: root, dir: dir}
 
-	geth := filepath.Join(dir, "geth")
-	run(t, root, "go", "build", "-o", geth, "./src/blockchain/smilobft/cmd/geth")
+	nw.geth = filepath.Join(dir, "geth")
+	run(t, root, "go", "build", "-o", nw.geth, "./src/blockchain/smilobft/cmd/geth")
 	blackbox := filepath.Join(root, "build", "third-party", "blackbox-v2-0")
 
 	nodes := make([]*node, validators)
@@ -95,8 +111,7 @@ func TestTendermintPrivateTransactions(t *testing.T) {
 		writeBlackboxConfig(t, nodes, i)
 	}
 	for _, n := range nodes {
-		stop := start(t, n.dir, "blackbox.log", nil, blackbox, "--configfile="+filepath.Join(n.dir, "bb.json"))
-		defer stop()
+		nw.stops = append(nw.stops, start(t, n.dir, "blackbox.log", nil, blackbox, "--configfile="+filepath.Join(n.dir, "bb.json")))
 	}
 	for _, n := range nodes {
 		n := n
@@ -106,8 +121,13 @@ func TestTendermintPrivateTransactions(t *testing.T) {
 		})
 	}
 
-	// Tendermint validators
-	genesis := writeGenesis(t, dir, nodes)
+	nw.nodes = nodes
+	return nw
+}
+
+// startValidators initialises the nodes with the genesis file and starts them.
+func (nw *network) startValidators(genesis, rpcAPI string) {
+	t, root, dir, geth, nodes := nw.t, nw.root, nw.dir, nw.geth, nw.nodes
 	password := filepath.Join(dir, "password")
 	require.NoError(t, ioutil.WriteFile(password, []byte(keyPassword), 0600))
 	for _, n := range nodes {
@@ -122,12 +142,12 @@ func TestTendermintPrivateTransactions(t *testing.T) {
 			"--nodekey", filepath.Join(n.dir, "nodekey"),
 			"--networkid", fmt.Sprint(chainID),
 			"--port", fmt.Sprint(n.p2pPort), "--nat", "none", "--nodiscover",
-			"--rpc", "--rpcaddr", "127.0.0.1", "--rpcport", fmt.Sprint(n.rpcPort), "--rpcapi", "eth,net,web3,personal,tendermint,admin",
+			"--rpc", "--rpcaddr", "127.0.0.1", "--rpcport", fmt.Sprint(n.rpcPort), "--rpcapi", rpcAPI,
 			"--ipcdisable", "--nousb", "--syncmode", "full",
 			"--unlock", n.address.Hex(), "--password", password, "--allow-insecure-unlock",
 			"--etherbase", n.address.Hex(), "--mine", "--miner.threads", "1",
 		)
-		defer stop()
+		nw.stops = append(nw.stops, stop)
 	}
 	for _, n := range nodes {
 		n := n
@@ -141,10 +161,24 @@ func TestTendermintPrivateTransactions(t *testing.T) {
 			return err
 		})
 	}
+}
+
+func TestTendermintPrivateTransactions(t *testing.T) {
+	nw := newNetwork(t)
+	defer nw.stop()
+	nw.startValidators(writeGenesis(t, nw.dir, nw.nodes), "eth,net,web3,personal,tendermint,admin")
+	nodes := nw.nodes
 
 	// The chain starts and produces blocks
 	waitForBlock(t, nodes, 3)
 
+	checkTransactions(t, nodes)
+}
+
+// checkTransactions sends public and private transactions through a running
+// network, and checks that all nodes agree on the chain afterwards.
+func checkTransactions(t *testing.T, nodes []*node) {
+	t.Helper()
 	// A public transaction
 	recipient := common.HexToAddress("0x00000000000000000000000000000000000000aa")
 	sendAndWait(t, nodes, 0, map[string]interface{}{

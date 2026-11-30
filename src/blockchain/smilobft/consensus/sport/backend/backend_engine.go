@@ -89,6 +89,9 @@ var (
 	// errMismatchTxhashes is returned if the TxHash in header is mismatch.
 
 	errMismatchTxhashes = errors.New("mismatch transaction hashes")
+	// errProposalNotOnHead is returned for a proposal which does not extend the
+	// head of the chain.
+	errProposalNotOnHead = errors.New("the proposed block does not extend the head of the chain")
 
 	// errWaitTransactions is returned if an empty block is attempted to be sealed
 	// on an instant chain (0 second period). It's important to refuse these as the
@@ -216,6 +219,9 @@ func (sb *backend) verifyCascadingFields(chain consensus.ChainReader, header *ty
 		copy(fullnodes[i*common.AddressLength:], f[:])
 	}
 	if err := sb.verifySigner(chain, header, parents); err != nil {
+		return err
+	}
+	if err := sb.verifyLottery(header, parent); err != nil {
 		return err
 	}
 
@@ -348,6 +354,10 @@ func (sb *backend) Prepare(chain consensus.ChainReader, header *types.Header) er
 		return err
 	}
 	header.Extra = extra
+	if err := sb.addLotteryProof(header, parent); err != nil {
+		log.Error("Could not add the lottery proof", "err", err)
+		return err
+	}
 
 	// set header's timestamp
 	header.Time = parent.Time + sb.config.BlockPeriod
