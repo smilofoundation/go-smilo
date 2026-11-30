@@ -30,11 +30,11 @@ func (c *core) sendPreprepare(request *sport.Request) {
 	logger := c.logger.New("state", c.state)
 
 	// If I'm the speaker and I have the same sequence with the proposal
-	if c.current.Sequence().Cmp(request.BlockProposal.Number()) == 0 && c.IsSpeaker() {
+	if c.current.Sequence().Cmp(request.BlockProposal.Number()) == 0 && (c.IsSpeaker() || c.proposesOutOfTurn()) {
 		curView := c.currentView()
 		preprepare, err := Encode(&sport.Preprepare{
 			View:          curView,
-			BlockProposal: request.BlockProposal,
+			BlockProposal: c.proposalToSend(request.BlockProposal),
 		})
 		if err != nil {
 			logger.Error("$$$ SmiloBFT, sendPreprepare, Failed to encode", "view", curView)

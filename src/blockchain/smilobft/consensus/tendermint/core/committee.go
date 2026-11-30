@@ -2,7 +2,7 @@ package core
 
 import (
 	"errors"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_060"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
 	"sort"
 	"sync"
 
@@ -139,11 +139,11 @@ func getMemberIndex(members types.Committee, memberAddr common.Address) int64 {
 type weightedRandomSamplingCommittee struct {
 	previousHeader         *types.Header
 	bc                     *ethcore.BlockChain
-	autonityContract       *autonity_tendermint_060.Contract
+	autonityContract       *autonity_tendermint_070.Contract
 	previousBlockStateRoot common.Hash
 }
 
-func newWeightedRandomSamplingCommittee(previousBlock *types.Block, autonityContract *autonity_tendermint_060.Contract, bc *ethcore.BlockChain) *weightedRandomSamplingCommittee {
+func newWeightedRandomSamplingCommittee(previousBlock *types.Block, autonityContract *autonity_tendermint_070.Contract, bc *ethcore.BlockChain) *weightedRandomSamplingCommittee {
 	return &weightedRandomSamplingCommittee{
 		previousHeader:         previousBlock.Header(),
 		bc:                     bc,

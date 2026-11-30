@@ -20,11 +20,14 @@ import (
 	"io/ioutil"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
 //1000000000000000000000000000 == 0x446c3b15f9926687d2c40534fdb564000000000000
 
+// The nonces differ from the default genesis block's, so that a failed init
+// cannot pass the tests.
 var customGenesisTests = []struct {
 	name    string
 	genesis string
@@ -40,14 +43,14 @@ var customGenesisTests = []struct {
 			"difficulty" : "0x20000",
 			"extraData"  : "",
 			"gasLimit"   : "0x2fefd8",
-			"nonce"      : "0x0000000000000042",
+			"nonce"      : "0x0000000000001338",
 			"mixhash"    : "0x0000000000000000000000000000000000000000000000000000000000000000",
 			"parentHash" : "0x0000000000000000000000000000000000000000000000000000000000000000",
 			"timestamp"  : "0x00",
 			"config"     : {"isSmilo":false}
 		}`,
 		query:  "eth.getBlock(0).nonce",
-		result: "0x0000000000000042",
+		result: "0x0000000000001338",
 	},
 	// Genesis file with an empty chain configuration (ensure missing fields work)
 	{
@@ -58,14 +61,14 @@ var customGenesisTests = []struct {
 			"difficulty" : "0x20000",
 			"extraData"  : "",
 			"gasLimit"   : "0x2fefd8",
-			"nonce"      : "0x0000000000000042",
+			"nonce"      : "0x0000000000001338",
 			"mixhash"    : "0x0000000000000000000000000000000000000000000000000000000000000000",
 			"parentHash" : "0x0000000000000000000000000000000000000000000000000000000000000000",
 			"timestamp"  : "0x00",
 			"config"     : {"isSmilo":false }
 		}`,
 		query:  "eth.getBlock(0).nonce",
-		result: "0x0000000000000042",
+		result: "0x0000000000001338",
 	},
 	// Genesis file with specific chain configurations
 	{
@@ -76,7 +79,7 @@ var customGenesisTests = []struct {
 			"difficulty" : "0x20000",
 			"extraData"  : "",
 			"gasLimit"   : "0x2fefd8",
-			"nonce"      : "0x0000000000000042",
+			"nonce"      : "0x0000000000001338",
 			"mixhash"    : "0x0000000000000000000000000000000000000000000000000000000000000000",
 			"parentHash" : "0x0000000000000000000000000000000000000000000000000000000000000000",
 			"timestamp"  : "0x00",
@@ -89,7 +92,7 @@ var customGenesisTests = []struct {
 			}
 		}`,
 		query:  "eth.getBlock(0).nonce",
-		result: "0x0000000000000042",
+		result: "0x0000000000001338",
 	},
 	{
 		name: "Genesis file with --testnet configuration",
@@ -119,13 +122,14 @@ var customGenesisTests = []struct {
   },
   "coinbase": "0x0000000000000000000000000000000000000000",
   "config": {
-    "byzantiumBlock": 1,
-    "eip150Block": 2,
+    "homesteadBlock": 0,
+    "byzantiumBlock": 0,
+    "eip150Block": 0,
     "eip150Hash": "0x0000000000000000000000000000000000000000000000000000000000000000",
     "eip155Block": 0,
-    "eip158Block": 3,
-    "petersburgBlock": 4,
-    "constantinopleBlock": 5,
+    "eip158Block": 0,
+    "petersburgBlock": 0,
+    "constantinopleBlock": 0,
     "sport": {
       "epoch": 30000,
       "policy": 0
@@ -140,12 +144,12 @@ var customGenesisTests = []struct {
   "gasLimit": "0xE0000000",
   "difficulty": "0x1",
   "mixHash": "0x63746963616c2062797a616e74696e65206661756c7420746f6c6572616e6365",
-  "nonce": "0x0000000000000042",
+  "nonce": "0x0000000000001338",
   "parentHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
   "timestamp": "0x00"
 }`,
 		query:  "eth.getBlock(0).nonce",
-		result: "0x0000000000000042",
+		result: "0x0000000000001338",
 	},
 }
 
@@ -164,7 +168,11 @@ func TestCustomGenesis(t *testing.T) {
 			if err := ioutil.WriteFile(json, []byte(tt.genesis), 0600); err != nil {
 				t.Fatalf("test %d: failed to write genesis file: %v", i, err)
 			}
-			runGeth(t, "--datadir", datadir, "init", json).WaitExit()
+			init := runGeth(t, "--datadir", datadir, "init", json)
+			init.WaitExit()
+			if status := init.ExitStatus(); status != 0 {
+				t.Fatalf("test %d: init failed with status %d:\n%s", i, status, init.StderrText())
+			}
 
 			// Query the custom genesis block
 			geth := runGeth(t,
@@ -174,5 +182,44 @@ func TestCustomGenesis(t *testing.T) {
 			geth.ExpectRegexp(tt.result)
 			geth.ExpectExit()
 		})
+	}
+}
+
+// Tests that --genesis initialises a new node at start, that the node keeps its
+// chain without the flag, and that another genesis block is refused.
+func TestGenesisFlag(t *testing.T) {
+	tt := customGenesisTests[0]
+
+	datadir := tmpdir(t)
+	defer os.RemoveAll(datadir)
+
+	genesisFile := filepath.Join(datadir, "genesis.json")
+	if err := ioutil.WriteFile(genesisFile, []byte(tt.genesis), 0600); err != nil {
+		t.Fatalf("failed to write genesis file: %v", err)
+	}
+	other := strings.Replace(tt.genesis, tt.result, "0x0000000000001339", 1)
+	otherFile := filepath.Join(datadir, "other.json")
+	if err := ioutil.WriteFile(otherFile, []byte(other), 0600); err != nil {
+		t.Fatalf("failed to write genesis file: %v", err)
+	}
+
+	console := func(extra ...string) *testgeth {
+		args := append([]string{
+			"--datadir", datadir, "--maxpeers", "0", "--port", "0",
+			"--nodiscover", "--nat", "none", "--ipcdisable",
+		}, extra...)
+		return runGeth(t, append(args, "--exec", tt.query, "console")...)
+	}
+
+	for _, extra := range [][]string{{"--genesis", genesisFile}, nil, {"--genesis", genesisFile}} {
+		geth := console(extra...)
+		geth.ExpectRegexp(tt.result)
+		geth.ExpectExit()
+	}
+
+	geth := console("--genesis", otherFile)
+	geth.WaitExit()
+	if !strings.Contains(geth.StderrText(), "failed to write genesis block") {
+		t.Errorf("another genesis block was not refused, stderr:\n%s", geth.StderrText())
 	}
 }

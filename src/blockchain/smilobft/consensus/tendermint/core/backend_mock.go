@@ -188,6 +188,34 @@ func (mr *MockBackendMockRecorder) SealHash(header interface{}) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SealHash", reflect.TypeOf((*MockBackend)(nil).SealHash), header)
 }
 
+// KnownMsgHash mocks base method
+func (m *MockBackend) KnownMsgHash() []common.Hash {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "KnownMsgHash")
+	ret0, _ := ret[0].([]common.Hash)
+	return ret0
+}
+
+// KnownMsgHash indicates an expected call of KnownMsgHash
+func (mr *MockBackendMockRecorder) KnownMsgHash() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "KnownMsgHash", reflect.TypeOf((*MockBackend)(nil).KnownMsgHash))
+}
+
+// CoreState mocks base method
+func (m *MockBackend) CoreState() TendermintState {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CoreState")
+	ret0, _ := ret[0].(TendermintState)
+	return ret0
+}
+
+// CoreState indicates an expected call of CoreState
+func (mr *MockBackendMockRecorder) CoreState() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CoreState", reflect.TypeOf((*MockBackend)(nil).CoreState))
+}
+
 // CalcDifficulty mocks base method
 func (m *MockBackend) CalcDifficulty(chain consensus.ChainReader, time uint64, parent *types.Header) *big.Int {
 	m.ctrl.T.Helper()

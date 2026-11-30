@@ -170,7 +170,7 @@ func makeGenesis(validators []*testNode) *core.Genesis {
 		Stake: 200,
 	})
 	genesis.Config.AutonityContractConfig.Users = users
-	err = genesis.Config.AutonityContractConfig.Prepare("0.6.0")
+	err = genesis.Config.AutonityContractConfig.Prepare(params.AutonityVersionTendermint)
 	if err != nil {
 		panic(err)
 	}
