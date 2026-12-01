@@ -16,7 +16,7 @@ import (
 // storage of their own.
 func TestStateRootsAreUnchanged(t *testing.T) {
 	db := NewDatabase(rawdb.NewMemoryDatabase())
-	state, err := New(common.Hash{}, db)
+	state, err := New(common.Hash{}, db, nil)
 	require.NoError(t, err)
 
 	var (
@@ -36,7 +36,7 @@ func TestStateRootsAreUnchanged(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, db.TrieDB().Commit(root, false))
 		roots = append(roots, root)
-		state, err = New(root, db)
+		state, err = New(root, db, nil)
 		require.NoError(t, err)
 	}
 

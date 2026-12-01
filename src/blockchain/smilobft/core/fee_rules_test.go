@@ -68,7 +68,7 @@ func TestFeeRules(t *testing.T) {
 	for _, c := range cases {
 		c := c
 		t.Run(c.name, func(t *testing.T) {
-			statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()))
+			statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 			require.NoError(t, err)
 			start := new(big.Int).Mul(big.NewInt(1000000), big.NewInt(params.Ether))
 			statedb.SetBalance(from, start, big.NewInt(0))
@@ -121,7 +121,7 @@ func TestFeeRules(t *testing.T) {
 func TestPrivateTransactionWithGasPriceRefused(t *testing.T) {
 	config := feeTestConfig(func(c *params.ChainConfig) { c.Sport = &params.SportConfig{} })
 	apply := func(price int64) error {
-		statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()))
+		statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 		require.NoError(t, err)
 		tx := types.NewTransaction(0, common.Address{2}, new(big.Int), 100000, big.NewInt(price), make([]byte, 64))
 		tx.SetPrivate()

@@ -99,7 +99,7 @@ func TestDefaultContractBindings(t *testing.T) {
 		},
 		stored: map[string][]byte{},
 	}
-	statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()))
+	statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 	require.NoError(t, err)
 
 	header := func(number int64) *types.Header {
@@ -156,7 +156,7 @@ func TestDefaultContractBindings(t *testing.T) {
 // Without the contract the metrics call must report an error, which the node logs.
 func TestMetricsErrorWithoutContract(t *testing.T) {
 	chain := &testChain{config: &params.ChainConfig{ChainID: big.NewInt(1)}, stored: map[string][]byte{}}
-	statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()))
+	statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 	require.NoError(t, err)
 
 	contract, err := autonity.NewAutonityContract(chain, common.Address{1}, 0, acdefault.ABI(), chain)

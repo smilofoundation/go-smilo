@@ -3,10 +3,12 @@ package eth
 import (
 	"context"
 	"io/ioutil"
+	"math/big"
 	"os"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -22,15 +24,20 @@ import (
 )
 
 // eth_call without "from" runs as the zero address, not as the node's first
-// account as it did before. The zero address has no funds or SmiloPay, and
-// needs none.
+// account as it did before. A call is not given funds or SmiloPay: at the
+// default gas price of zero it needs none, with a gas price it needs both.
 func TestCallWithoutSender(t *testing.T) {
 	// returns its caller: CALLER PUSH1 0 MSTORE PUSH1 32 PUSH1 0 RETURN
 	contract := common.HexToAddress("0xc0de")
+	// returns the balance of its caller
+	balance := common.HexToAddress("0xba1a")
 	db := rawdb.NewMemoryDatabase()
 	gspec := &core.Genesis{
 		Config: params.TestChainConfig,
-		Alloc:  core.GenesisAlloc{contract: {Code: common.FromHex("0x3360005260206000f3"), Balance: common.Big0}},
+		Alloc: core.GenesisAlloc{
+			contract: {Code: common.FromHex("0x3360005260206000f3"), Balance: common.Big0},
+			balance:  {Code: common.FromHex("0x333160005260206000f3"), Balance: common.Big0},
+		},
 	}
 	gspec.MustCommit(db)
 	chain, err := core.NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil)
@@ -63,4 +70,14 @@ func TestCallWithoutSender(t *testing.T) {
 	caller, err = api.Call(context.Background(), ethapi.CallArgs{From: &account.Address, To: &contract}, latest, nil)
 	require.NoError(t, err)
 	assert.Equal(t, account.Address.Hash().Bytes(), []byte(caller))
+
+	// the caller's balance is what it is
+	got, err := api.Call(context.Background(), ethapi.CallArgs{From: &account.Address, To: &balance}, latest, nil)
+	require.NoError(t, err)
+	assert.Equal(t, common.Hash{}.Bytes(), []byte(got))
+
+	// and a gas price has to be paid for
+	_, err = api.Call(context.Background(), ethapi.CallArgs{From: &account.Address, To: &contract, GasPrice: (*hexutil.Big)(big.NewInt(1))}, latest, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "insufficient")
 }
