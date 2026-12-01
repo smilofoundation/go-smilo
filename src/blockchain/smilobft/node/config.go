@@ -89,7 +89,11 @@ type Config struct {
 	KeyStoreDir string `toml:",omitempty"`
 
 	// ExternalSigner specifies an external URI for a clef-type signer
-	ExternalSigner string `toml:"omitempty"`
+	ExternalSigner string `toml:",omitempty"`
+
+	// OldExternalSigner is ExternalSigner under the key which a wrong struct tag
+	// gave it up to v1.9.14.0. dumpconfig wrote it into every config file.
+	OldExternalSigner string `toml:"omitempty,omitempty"`
 
 	// UseLightweightKDF lowers the memory and CPU requirements of the key store
 	// scrypt KDF at the expense of security.

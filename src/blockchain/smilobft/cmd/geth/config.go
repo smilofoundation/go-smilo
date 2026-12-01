@@ -100,6 +100,12 @@ func loadConfig(file string, cfg *gethConfig) error {
 	if _, ok := err.(*toml.LineError); ok {
 		err = errors.New(file + ", " + err.Error())
 	}
+	// the key of the external signer in older config files
+	if old := cfg.Node.OldExternalSigner; old != "" && cfg.Node.ExternalSigner == "" {
+		log.Warn("The config key omitempty is deprecated, use ExternalSigner", "signer", old)
+		cfg.Node.ExternalSigner = old
+	}
+	cfg.Node.OldExternalSigner = ""
 	return err
 }
 

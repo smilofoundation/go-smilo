@@ -19,7 +19,7 @@ var send = function () {
 };
 send() + " " + send() + " in block " + eth.blockNumber`
 
-	geth := runGeth(t, "--dev",
+	geth := runGeth(t, "--dev", "--lightkdf",
 		"--datadir", datadir, "--maxpeers", "0", "--port", "0",
 		"--nodiscover", "--nat", "none", "--ipcdisable",
 		"--exec", script, "console")

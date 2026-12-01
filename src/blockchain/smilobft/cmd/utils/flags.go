@@ -1859,7 +1859,6 @@ func setDNSDiscoveryDefaults(cfg *eth.Config, url string) {
 	if cfg.DiscoveryURLs != nil || url == "" {
 		return
 	}
-	cfg.DiscoveryURLs = []string{url}
 }
 
 // RegisterEthService adds an Ethereum client to the stack.

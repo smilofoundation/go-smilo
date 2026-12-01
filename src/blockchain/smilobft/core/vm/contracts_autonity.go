@@ -84,6 +84,9 @@ func (evm *EVM) precompile(addr common.Address) PrecompiledContract {
 	if evm.chainRules.IsIstanbul {
 		precompiles = PrecompiledContractsIstanbul
 	}
+	if evm.chainRules.IsYoloV1 {
+		precompiles = PrecompiledContractsYoloV1
+	}
 	if p := precompiles[addr]; p != nil {
 		return p
 	}

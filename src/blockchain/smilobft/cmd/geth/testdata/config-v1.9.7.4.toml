@@ -1,0 +1,116 @@
+# Written by dumpconfig of v1.9.7.4 with --sport --rpc --rpcapi eth,net, paths changed.
+# Note: this config doesn't contain the genesis block.
+
+[Eth]
+NetworkId = 20080914
+SyncMode = "fast"
+NoPruning = false
+NoPrefetch = false
+LightPeers = 100
+UltraLightFraction = 75
+DatabaseCache = 768
+DatabaseFreezer = ""
+TrieCleanCache = 256
+TrieDirtyCache = 256
+TrieTimeout = 3600000000000
+EnablePreimageRecording = false
+EnableNodePermissionFlag = false
+EWASMInterpreter = ""
+EVMInterpreter = ""
+PowMode = 0
+SolcPath = ""
+SmiloCodeAnalysisPath = ""
+
+[Eth.Miner]
+GasFloor = 190000000
+GasCeil = 230000000
+GasPrice = 1000000000
+Recommit = 3000000000
+Noverify = false
+
+[Eth.Ethash]
+CacheDir = "ethash"
+CachesInMem = 2
+CachesOnDisk = 3
+DatasetDir = "ethash"
+DatasetsInMem = 1
+DatasetsOnDisk = 2
+PowMode = 0
+
+[Eth.Istanbul]
+RequestTimeout = 10000
+MaxTimeout = 60
+BlockPeriod = 1
+Epoch = 30000
+MinBlocksEmptyMining = 20000000
+
+[Eth.SportDAO]
+DataDir = "data"
+MinBlocksEmptyMining = 20000000
+
+[Eth.TxPool]
+Locals = []
+NoLocals = false
+Journal = "transactions.rlp"
+Rejournal = 3600000000000
+PriceLimit = 1
+PriceBump = 10
+AccountSlots = 16
+GlobalSlots = 4096
+AccountQueue = 64
+GlobalQueue = 1024
+Lifetime = 10800000000000
+CustomTransactionSizeLimit = 32
+MaxCodeSize = 24
+Blacklist = ""
+
+[Eth.GPO]
+Blocks = 20
+Percentile = 60
+
+[Eth.Sport]
+RequestTimeout = 10000
+MaxTimeout = 60
+BlockPeriod = 1
+Epoch = 30000
+DataDir = "data"
+MinFunds = 1
+MinBlocksEmptyMining = 20000000
+
+[Shh]
+MaxMessageSize = 1048576
+MinimumAcceptedPOW = 2e-01
+RestrictConnectionBetweenLightClients = true
+
+[Node]
+DataDir = "data"
+omitempty = ""
+IPCPath = "geth.ipc"
+HTTPHost = "127.0.0.1"
+HTTPPort = 8545
+HTTPVirtualHosts = ["localhost"]
+HTTPModules = ["eth", "net"]
+WSPort = 8546
+WSModules = ["net", "web3", "eth", "shh"]
+GraphQLPort = 8547
+GraphQLVirtualHosts = ["localhost"]
+
+[Node.P2P]
+MaxPeers = 50
+NoDiscovery = false
+BootstrapNodes = ["enode://179cb79e71c87b93a2bbe63b60ca9a3dc14dcbffcf50cf5a6cc32db538aa3660febea920423aa9c5041d8b040d11b6f779adfa82d07bcd5bfd78664ef000c822@94.23.218.88:21010", "enode://ead8adbf5665051890b6f56083ef2aab1af668125d94c6974836920c5c6a67c33ced4eb1a61b37d63328e6e7d242bac668a36eb5a779bcdcaa5a3ff455a47ce1@94.23.218.88:21011", "enode://c000fccd79cde43b0deb10a70af9fac7cbd6c95b5eadd77102bd1e1bac6e963df9b6df4b31d24a7e5561deb97c384e88dc656397f1f8def1c791632f38399b62@94.23.218.88:21012", "enode://cb5354cadffd4431cf471cac38132afdbc2c9ffee02002939563119c361ac7441f5ea66378ebb7fb53d2a5e32ae284fd510db5434fa4e7634bd20115e6450a90@94.23.218.88:21013", "enode://5558db3ef0061c34dfc86eefd7c6a86c0ce7a251dc1a06d51e449cfa6b9b0e2a5e651f60a09d03995f67535962eda95f8a897175ef02fd5f3d7871c0afdd42eb@94.23.218.88:21014"]
+BootstrapNodesV5 = ["enode://179cb79e71c87b93a2bbe63b60ca9a3dc14dcbffcf50cf5a6cc32db538aa3660febea920423aa9c5041d8b040d11b6f779adfa82d07bcd5bfd78664ef000c822@94.23.218.88:21010", "enode://ead8adbf5665051890b6f56083ef2aab1af668125d94c6974836920c5c6a67c33ced4eb1a61b37d63328e6e7d242bac668a36eb5a779bcdcaa5a3ff455a47ce1@94.23.218.88:21011", "enode://c000fccd79cde43b0deb10a70af9fac7cbd6c95b5eadd77102bd1e1bac6e963df9b6df4b31d24a7e5561deb97c384e88dc656397f1f8def1c791632f38399b62@94.23.218.88:21012", "enode://cb5354cadffd4431cf471cac38132afdbc2c9ffee02002939563119c361ac7441f5ea66378ebb7fb53d2a5e32ae284fd510db5434fa4e7634bd20115e6450a90@94.23.218.88:21013", "enode://5558db3ef0061c34dfc86eefd7c6a86c0ce7a251dc1a06d51e449cfa6b9b0e2a5e651f60a09d03995f67535962eda95f8a897175ef02fd5f3d7871c0afdd42eb@94.23.218.88:21014"]
+StaticNodes = []
+TrustedNodes = []
+ListenAddr = ":30303"
+EnableMsgEvents = false
+
+[Node.HTTPTimeouts]
+ReadTimeout = 30000000000
+WriteTimeout = 30000000000
+IdleTimeout = 120000000000
+
+[Dashboard]
+Host = "localhost"
+Port = 8080
+Refresh = 5000000000
