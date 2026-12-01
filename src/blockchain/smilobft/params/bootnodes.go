@@ -16,6 +16,8 @@
 
 package params
 
+import "github.com/ethereum/go-ethereum/common"
+
 // MainnetBootnodes are the enode URLs of the P2P bootstrap nodes running on
 // the main Ethereum network.
 //TODO: config bootnodes
@@ -54,3 +56,8 @@ var SportBootnodes = []string{
 // experimental RLPx v5 topic-discovery network.
 //TODO: config bootnodes
 var DiscoveryV5Bootnodes = []string{}
+
+// KnownDNSNetworks lists the DNS discovery trees used by default, per genesis
+// hash. go-ethereum's trees hold nodes of the Ethereum networks, so go-smilo
+// has none: DNS discovery is used when --discovery.dns names a tree.
+var KnownDNSNetworks = map[common.Hash]string{}

@@ -51,12 +51,14 @@ github.com/davecgh/go-spew/spew
 ## explicit
 github.com/deckarep/golang-set
 # github.com/dlclark/regexp2 v1.2.0
+## explicit
 github.com/dlclark/regexp2
 github.com/dlclark/regexp2/syntax
 # github.com/docker/docker v1.13.1
 ## explicit
 github.com/docker/docker/pkg/reexec
 # github.com/dop251/goja v0.0.0-20200219165308-d1232e640a87
+## explicit
 github.com/dop251/goja
 github.com/dop251/goja/ast
 github.com/dop251/goja/file
@@ -151,6 +153,7 @@ github.com/gballet/go-libpcsclite
 github.com/go-ole/go-ole
 github.com/go-ole/go-ole/oleutil
 # github.com/go-sourcemap/sourcemap v2.1.2+incompatible
+## explicit
 github.com/go-sourcemap/sourcemap
 github.com/go-sourcemap/sourcemap/internal/base64vlq
 # github.com/go-stack/stack v1.8.0
@@ -304,15 +307,6 @@ github.com/prometheus/tsdb/fileutil
 # github.com/rjeczalik/notify v0.9.2
 ## explicit
 github.com/rjeczalik/notify
-# github.com/robertkrimen/otto v0.0.0-20180617131154-15f95af6e78d
-## explicit
-github.com/robertkrimen/otto
-github.com/robertkrimen/otto/ast
-github.com/robertkrimen/otto/dbg
-github.com/robertkrimen/otto/file
-github.com/robertkrimen/otto/parser
-github.com/robertkrimen/otto/registry
-github.com/robertkrimen/otto/token
 # github.com/rs/cors v1.5.0
 ## explicit
 github.com/rs/cors
@@ -550,10 +544,6 @@ gopkg.in/natefinch/npipe.v2
 # gopkg.in/olebedev/go-duktape.v3 v3.0.0-20200603215123-a4a8cb9d2cbc
 ## explicit
 gopkg.in/olebedev/go-duktape.v3
-# gopkg.in/sourcemap.v1 v1.0.5
-## explicit
-gopkg.in/sourcemap.v1
-gopkg.in/sourcemap.v1/base64vlq
 # gopkg.in/urfave/cli.v1 v1.20.0
 ## explicit
 gopkg.in/urfave/cli.v1

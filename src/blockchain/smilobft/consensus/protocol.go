@@ -23,10 +23,15 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
-// Constants to match up protocol versions and messages
+// Constants to match up protocol versions and messages.
+//
+// Every table below needs each of eth.ProtocolVersions: the protocol manager
+// takes the number of message codes of a version from the engine's table, and
+// panics on a version which is not in it.
 const (
 	eth63 = 63
 	eth64 = 64
+	eth65 = 65
 	//Istanbul64 = 64
 	//Istanbul99 = 99
 )
@@ -34,15 +39,15 @@ const (
 var (
 	CliqueProtocol = Protocol{
 		Name:     "clique",
-		Versions: []uint{eth64, eth63},
-		Lengths:  map[uint]uint64{eth64: 17, eth63: 17},
+		Versions: []uint{eth65, eth64, eth63},
+		Lengths:  map[uint]uint64{eth65: 17, eth64: 17, eth63: 17},
 	}
 
 	// Default: Keep up-to-date with eth/protocol.go
 	EthProtocol = Protocol{
 		Name:     "eth",
-		Versions: []uint{eth64, eth63},
-		Lengths:  map[uint]uint64{eth64: 17, eth63: 17},
+		Versions: []uint{eth65, eth64, eth63},
+		Lengths:  map[uint]uint64{eth65: 17, eth64: 17, eth63: 17},
 	}
 
 	NorewardsProtocol = Protocol{
@@ -53,27 +58,27 @@ var (
 
 	IstanbulProtocol = Protocol{
 		Name:     "istanbul",
-		Versions: []uint{eth64, eth63},
-		Lengths:  map[uint]uint64{eth64: 18, eth63: 18},
+		Versions: []uint{eth65, eth64, eth63},
+		Lengths:  map[uint]uint64{eth65: 18, eth64: 18, eth63: 18},
 	}
 
 	// Tendermint adds two message codes to eth: consensus (0x11) and sync request (0x12).
 	TendermintProtocol = Protocol{
 		Name:     "tendermint",
-		Versions: []uint{eth64, eth63},
-		Lengths:  map[uint]uint64{eth64: 19, eth63: 19},
+		Versions: []uint{eth65, eth64, eth63},
+		Lengths:  map[uint]uint64{eth65: 19, eth64: 19, eth63: 19},
 	}
 
 	SportProtocol = Protocol{
 		Name:     "smilobft",
-		Versions: []uint{eth64, eth63},
-		Lengths:  map[uint]uint64{eth64: 18, eth63: 18},
+		Versions: []uint{eth65, eth64, eth63},
+		Lengths:  map[uint]uint64{eth65: 18, eth64: 18, eth63: 18},
 	}
 
 	SportDAOProtocol = Protocol{
 		Name:     "smilobftdao",
-		Versions: []uint{eth64, eth63},
-		Lengths:  map[uint]uint64{eth64: 18, eth63: 18},
+		Versions: []uint{eth65, eth64, eth63},
+		Lengths:  map[uint]uint64{eth65: 18, eth64: 18, eth63: 18},
 	}
 )
 
