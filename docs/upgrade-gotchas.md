@@ -57,6 +57,7 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - A new default can point at Ethereum. 1.9.11 turns on DNS discovery of Ethereum's nodes: our list of trees is empty on purpose.
 - Our copy of a Quorum function may differ from Quorum's. A commit to fix lint turned the permission check around. Where code looks odd, compare it with where it came from.
 - When upstream renames a file we changed, check that our change arrived in the new one.
+- A rewrite brings bugs which upstream fixes many releases later. 1.9.11's `goja` console crashed on `admin.sleep()`; the fixes came from 1.9.14 to 1.9.23, and one case never was. Its new send loops could block the node, fixed in 1.9.16.
 
 ## Consensus code
 
@@ -88,6 +89,7 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - Repeating a heavy test hundreds of times can run a shared machine out of memory.
 - A flag which no test turns on can be broken for years. `--permissioned` refused every listed node, and the node panicked when it stopped.
 - To check that a test guards a change, remove the whole behaviour. Reverting half of upstream's dialer left a test passing for the wrong reason.
+- Loading something is not using it. A test which loaded every console extension passed while the commands crashed.
 
 ## Merging and releasing
 

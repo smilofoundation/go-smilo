@@ -63,6 +63,7 @@ python3 -I .github/scripts/replay-upstream.py /path/to/geth v1.9.8..v1.9.9
 - Load a config file written by `dumpconfig` of the previous release in the new `geth`: `geth --config old.toml dumpconfig`. It must start.
 - Read the commits of the next release for fixes of this one, and take those along: `git log v<this>..v<next> --format=%s`. 1.9.8 needed one from 1.9.9.
 - Write down in the pull request what was left out.
+- Where a release rewrites a component, read upstream's later commits to those files, not only the next release: `git log v<this>..v1.10.16 -- <files>`. Take the fixes of what it brought in before releasing.
 - Compare each package upstream rewrote with upstream's, file by file. The merge can miss what raises no conflict.
 - A new `eth` protocol version goes into every table of `consensus/protocol.go`.
 - State roots must not move: `core/state/state_roots_test.go` holds those of an earlier release. A new fork is the only reason to change them.
