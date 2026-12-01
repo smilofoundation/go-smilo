@@ -91,6 +91,7 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - The `start-stop` groups take 46 to 49 minutes. Compare with earlier runs before calling a run stuck. A single test is killed after 40 minutes.
 - Running the tests can leave `_bindtest*` directories behind. Add files by name, never `git add -A`.
 - Repeating a heavy test hundreds of times can run a shared machine out of memory.
+- A test can fail by chance of the process: the snapshot's bloom filter picks random byte offsets at start, so `-count` repeats don't vary them. Force the values to reproduce. 1.9.13's tests for stale layers failed about one run in 25.
 - The `eth/downloader` tests can hang when the machine is loaded: two of six runs of `v1.9.11.0`'s code at once hung in the throttling tests. Before blaming a step, run the same load on the release before it.
 - A flag which no test turns on can be broken for years. `--permissioned` refused every listed node, and the node panicked when it stopped.
 - To check that a test guards a change, remove the whole behaviour. Reverting half of upstream's dialer left a test passing for the wrong reason.
