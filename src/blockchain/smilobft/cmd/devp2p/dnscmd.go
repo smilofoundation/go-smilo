@@ -20,7 +20,6 @@ import (
 	"crypto/ecdsa"
 	"encoding/json"
 	"fmt"
-	"github.com/ethereum/go-ethereum/console/prompt"
 	"go-smilo/src/blockchain/smilobft/accounts/keystore"
 	"go-smilo/src/blockchain/smilobft/p2p/dnsdisc"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
@@ -30,6 +29,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"go-smilo/src/blockchain/smilobft/console/prompt"
 	cli "gopkg.in/urfave/cli.v1"
 )
 

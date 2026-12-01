@@ -22,7 +22,6 @@ require (
 	github.com/docker/docker v1.13.1
 	github.com/dop251/goja v0.0.0-20200219165308-d1232e640a87
 	github.com/edsrzf/mmap-go v0.0.0-20170320065105-0bce6a688712
-	github.com/elastic/gosigar v0.10.5
 	github.com/ethereum/go-ethereum v1.9.15
 	github.com/fatih/color v1.7.0
 	github.com/fjl/memsize v0.0.0-20180929194037-2a09253e352a
@@ -63,6 +62,7 @@ require (
 	github.com/prometheus/tsdb v0.9.1
 	github.com/rjeczalik/notify v0.9.2
 	github.com/rs/cors v1.5.0
+	github.com/shirou/gopsutil v2.20.5-0.20200531151128-663af789c085+incompatible
 	github.com/status-im/keycard-go v0.0.0-20190424133014-d95853db0f48
 	github.com/steakknife/bloomfilter v0.0.0-20180922174646-6819c0d2a570
 	github.com/stretchr/testify v1.6.1
