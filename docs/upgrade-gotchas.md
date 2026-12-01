@@ -87,9 +87,12 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - The `start-stop` groups take 46 to 49 minutes. Compare with earlier runs before calling a run stuck. A single test is killed after 40 minutes.
 - Running the tests can leave `_bindtest*` directories behind. Add files by name, never `git add -A`.
 - Repeating a heavy test hundreds of times can run a shared machine out of memory.
+- The `eth/downloader` tests can hang when the machine is loaded: two of six runs of `v1.9.11.0`'s code at once hung in the throttling tests. Before blaming a step, run the same load on the release before it.
 - A flag which no test turns on can be broken for years. `--permissioned` refused every listed node, and the node panicked when it stopped.
 - To check that a test guards a change, remove the whole behaviour. Reverting half of upstream's dialer left a test passing for the wrong reason.
 - Loading something is not using it. A test which loaded every console extension passed while the commands crashed.
+- Throw every kind of argument at what users type into: `console/robustness_test.go` found a timer and a printer crash after the known ones were fixed.
+- blackbox can come up without its socket, which failed the end to end test twice on CI. Its server start defers a removal of the socket path and creates the socket in a goroutine (`src/server/server.go` of Smilo-blackbox). When the removal runs second, the socket is gone and blackbox runs on. The test restarts it; a real node needs the same until blackbox is fixed.
 
 ## Merging and releasing
 

@@ -173,22 +173,17 @@ loop:
 		select {
 		case timer := <-ready:
 			// execute callback, remove/reschedule the timer
-			var arguments []interface{}
+			// The callback gets the arguments after the delay. A mistake is printed:
+			// the node runs in the console's process, which a panic would end.
+			var arguments []goja.Value
 			if len(timer.call.Arguments) > 2 {
-				tmp := timer.call.Arguments[2:]
-				arguments = make([]interface{}, 2+len(tmp))
-				for i, value := range tmp {
-					arguments[i+2] = value
-				}
-			} else {
-				arguments = make([]interface{}, 1)
+				arguments = timer.call.Arguments[2:]
 			}
-			arguments[0] = timer.call.Arguments[0]
-			call, isFunc := goja.AssertFunction(timer.call.Arguments[0])
-			if !isFunc {
-				panic(re.vm.ToValue("js error: timer/timeout callback is not a function"))
+			if call, isFunc := goja.AssertFunction(timer.call.Argument(0)); !isFunc {
+				fmt.Println("js error: timer/timeout callback is not a function")
+			} else if _, err := call(goja.Null(), arguments...); err != nil {
+				fmt.Println("js error:", err)
 			}
-			call(goja.Null(), timer.call.Arguments...)
 
 			_, inreg := registry[timer] // when clearInterval is called from within the callback don't reset it
 			if timer.interval && inreg {

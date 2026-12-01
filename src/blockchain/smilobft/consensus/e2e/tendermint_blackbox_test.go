@@ -130,19 +130,46 @@ func newNetwork(t *testing.T) *network {
 		n.publicKey = strings.TrimSpace(string(pub))
 		writeBlackboxConfig(t, nodes, i)
 	}
-	for _, n := range nodes {
-		nw.stops = append(nw.stops, start(t, n.dir, "blackbox.log", nil, blackbox, "--configfile="+filepath.Join(n.dir, "bb.json")))
-	}
-	for _, n := range nodes {
+	restart := make([]func(), len(nodes))
+	for i, n := range nodes {
 		n := n
-		eventually(t, 30*time.Second, "blackbox socket", func() error {
-			_, err := os.Stat(filepath.Join(n.dir, "bb.ipc"))
-			return err
-		})
+		var stop func()
+		restart[i] = func() {
+			if stop != nil {
+				stop()
+			}
+			stop = start(t, n.dir, "blackbox.log", nil, blackbox, "--configfile="+filepath.Join(n.dir, "bb.json"))
+		}
+		restart[i]()
+		nw.stops = append(nw.stops, func() { stop() })
+	}
+	// blackbox can delete its own socket while it starts: it creates the socket
+	// in a goroutine, and a deferred removal of the same path may run after that.
+	// It keeps running without one, so it is started again.
+	for i, n := range nodes {
+		socket := filepath.Join(n.dir, "bb.ipc")
+		for attempt := 1; !appears(socket, 10*time.Second); attempt++ {
+			require.True(t, attempt < 3, "no blackbox socket %s", socket)
+			t.Logf("no blackbox socket %s, starting blackbox again", socket)
+			restart[i]()
+		}
 	}
 
 	nw.nodes = nodes
 	return nw
+}
+
+// appears reports whether a file shows up within the timeout, and is still
+// there a moment later.
+func appears(path string, timeout time.Duration) bool {
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if _, err := os.Stat(path); err == nil {
+			time.Sleep(500 * time.Millisecond)
+			_, err = os.Stat(path)
+			return err == nil
+		}
+	}
+	return false
 }
 
 // startValidators initialises the nodes with the genesis file and starts them.

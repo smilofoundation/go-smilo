@@ -54,6 +54,13 @@ var boringKeys = map[string]bool{
 
 // prettyPrint writes value to standard output.
 func prettyPrint(vm *goja.Runtime, value goja.Value, w io.Writer) {
+	// The printer walks whatever a command or script made. A value it can't
+	// handle must not end the process, which with "geth console" is the node.
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprint(w, ErrorColor("<unprintable: %v>", r))
+		}
+	}()
 	ppctx{vm: vm, w: w}.printValue(value, 0, false)
 }
 
@@ -268,9 +275,10 @@ func iterOwnKeys(vm *goja.Runtime, obj *goja.Object, f func(string)) {
 }
 
 func (ctx ppctx) isBigNumber(v *goja.Object) bool {
-	// Handle numbers with custom constructor.
-	if obj := v.Get("constructor").ToObject(ctx.vm); obj != nil {
-		if strings.HasPrefix(toString(obj), "function BigNumber") {
+	// Handle numbers with custom constructor. An object may have none, as one
+	// made by Object.create(null).
+	if c := v.Get("constructor"); isSet(c) {
+		if strings.HasPrefix(toString(c.ToObject(ctx.vm)), "function BigNumber") {
 			return true
 		}
 	}
@@ -288,13 +296,18 @@ func (ctx ppctx) isBigNumber(v *goja.Object) bool {
 	return bv.ToBoolean()
 }
 
+// isSet reports whether a property has a value which can be used as an object.
+func isSet(v goja.Value) bool {
+	return v != nil && !goja.IsNull(v) && !goja.IsUndefined(v)
+}
+
 func toString(obj *goja.Object) string {
 	return obj.ToString().String()
 }
 
 func constructorPrototype(vm *goja.Runtime, obj *goja.Object) *goja.Object {
-	if v := obj.Get("constructor"); v != nil {
-		if v := v.ToObject(vm).Get("prototype"); v != nil {
+	if v := obj.Get("constructor"); isSet(v) {
+		if v := v.ToObject(vm).Get("prototype"); isSet(v) {
 			return v.ToObject(vm)
 		}
 	}
