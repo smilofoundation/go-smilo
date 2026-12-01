@@ -181,6 +181,19 @@ func (pool *serverPool) start(server *p2p.Server, topic discv5.Topic) {
 	}
 	pool.checkDial()
 	go pool.eventLoop()
+
+	// Inject the bootstrap nodes as initial dial candiates.
+	pool.wg.Add(1)
+	go func() {
+		defer pool.wg.Done()
+		for _, n := range server.BootstrapNodes {
+			select {
+			case pool.discNodes <- n:
+			case <-pool.quit:
+				return
+			}
+		}
+	}()
 }
 
 // discoverNodes wraps SearchTopic, converting result nodes to enode.Node.

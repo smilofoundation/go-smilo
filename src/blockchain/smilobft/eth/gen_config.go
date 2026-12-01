@@ -26,6 +26,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		Genesis                  *core.Genesis `toml:",omitempty"`
 		NetworkId                uint64
 		SyncMode                 downloader.SyncMode
+		DiscoveryURLs            []string
 		NoPruning                bool
 		NoPrefetch               bool
 		Whitelist                map[uint64]common.Hash `toml:"-"`
@@ -62,11 +63,14 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		PowMode                  Mode
 		SolcPath                 string
 		SmiloCodeAnalysisPath    string
+		OverrideIstanbul         *big.Int `toml:",omitempty"`
+		OverrideMuirGlacier      *big.Int `toml:",omitempty"`
 	}
 	var enc Config
 	enc.Genesis = c.Genesis
 	enc.NetworkId = c.NetworkId
 	enc.SyncMode = c.SyncMode
+	enc.DiscoveryURLs = c.DiscoveryURLs
 	enc.NoPruning = c.NoPruning
 	enc.NoPrefetch = c.NoPrefetch
 	enc.Whitelist = c.Whitelist
@@ -103,6 +107,8 @@ func (c Config) MarshalTOML() (interface{}, error) {
 	enc.PowMode = c.PowMode
 	enc.SolcPath = c.SolcPath
 	enc.SmiloCodeAnalysisPath = c.SmiloCodeAnalysisPath
+	enc.OverrideIstanbul = c.OverrideIstanbul
+	enc.OverrideMuirGlacier = c.OverrideMuirGlacier
 	return &enc, nil
 }
 
@@ -112,6 +118,7 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		Genesis                  *core.Genesis `toml:",omitempty"`
 		NetworkId                *uint64
 		SyncMode                 *downloader.SyncMode
+		DiscoveryURLs            []string
 		NoPruning                *bool
 		NoPrefetch               *bool
 		Whitelist                map[uint64]common.Hash `toml:"-"`
@@ -148,6 +155,8 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		PowMode                  *Mode
 		SolcPath                 *string
 		SmiloCodeAnalysisPath    *string
+		OverrideIstanbul         *big.Int `toml:",omitempty"`
+		OverrideMuirGlacier      *big.Int `toml:",omitempty"`
 	}
 	var dec Config
 	if err := unmarshal(&dec); err != nil {
@@ -161,6 +170,9 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	}
 	if dec.SyncMode != nil {
 		c.SyncMode = *dec.SyncMode
+	}
+	if dec.DiscoveryURLs != nil {
+		c.DiscoveryURLs = dec.DiscoveryURLs
 	}
 	if dec.NoPruning != nil {
 		c.NoPruning = *dec.NoPruning
@@ -269,6 +281,12 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	}
 	if dec.SmiloCodeAnalysisPath != nil {
 		c.SmiloCodeAnalysisPath = *dec.SmiloCodeAnalysisPath
+	}
+	if dec.OverrideIstanbul != nil {
+		c.OverrideIstanbul = dec.OverrideIstanbul
+	}
+	if dec.OverrideMuirGlacier != nil {
+		c.OverrideMuirGlacier = dec.OverrideMuirGlacier
 	}
 	return nil
 }

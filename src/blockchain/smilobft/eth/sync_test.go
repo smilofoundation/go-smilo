@@ -25,9 +25,13 @@ import (
 	"go-smilo/src/blockchain/smilobft/p2p"
 )
 
+func TestFastSyncDisabling63(t *testing.T) { testFastSyncDisabling(t, 63) }
+func TestFastSyncDisabling64(t *testing.T) { testFastSyncDisabling(t, 64) }
+func TestFastSyncDisabling65(t *testing.T) { testFastSyncDisabling(t, 65) }
+
 // Tests that fast sync gets disabled as soon as a real block is successfully
 // imported into the blockchain.
-func TestFastSyncDisabling(t *testing.T) {
+func testFastSyncDisabling(t *testing.T, protocol int) {
 	// Create a pristine protocol manager, check that fast sync is left enabled
 	p2pPeerEmpty := newTestP2PPeer("peerEmpty")
 	p2pPeerFull := newTestP2PPeer("peerFull")
@@ -47,8 +51,8 @@ func TestFastSyncDisabling(t *testing.T) {
 	// Sync up the two peers
 	io1, io2 := p2p.MsgPipe()
 
-	go pmFull.handle(pmFull.newPeer(63, p2pPeerEmpty, io2))
-	go pmEmpty.handle(pmEmpty.newPeer(63, p2pPeerFull, io1))
+	go pmFull.handle(pmFull.newPeer(protocol, p2pPeerEmpty, io2, pmFull.txpool.Get))
+	go pmEmpty.handle(pmEmpty.newPeer(protocol, p2pPeerFull, io1, pmEmpty.txpool.Get))
 
 	time.Sleep(250 * time.Millisecond)
 	pmEmpty.synchronise(pmEmpty.peers.BestPeer())
@@ -89,28 +93,28 @@ func TestFastSyncDisablingMany(t *testing.T) {
 	// p2pPeerEmpty <-> p2pPeerFull
 	io1, io2 := p2p.MsgPipe()
 	go func() {
-		_ = pmFull.handle(pmFull.newPeer(63, p2pPeerEmpty, io2))
+		_ = pmFull.handle(pmFull.newPeer(63, p2pPeerEmpty, io2, pmFull.txpool.Get))
 	}()
 	go func() {
-		_ = pmEmpty.handle(pmEmpty.newPeer(63, p2pPeerFull, io1))
+		_ = pmEmpty.handle(pmEmpty.newPeer(63, p2pPeerFull, io1, pmEmpty.txpool.Get))
 	}()
 
 	// p2pPeerEmpty1 <-> p2pPeerFull
 	io3, io4 := p2p.MsgPipe()
 	go func() {
-		_ = pmFull.handle(pmFull.newPeer(63, p2pPeerEmpty1, io3))
+		_ = pmFull.handle(pmFull.newPeer(63, p2pPeerEmpty1, io3, pmFull.txpool.Get))
 	}()
 	go func() {
-		_ = pmEmpty1.handle(pmEmpty.newPeer(63, p2pPeerFull, io4))
+		_ = pmEmpty1.handle(pmEmpty.newPeer(63, p2pPeerFull, io4, pmEmpty.txpool.Get))
 	}()
 
 	// p2pPeerEmpty1 <-> p2pPeerEmpty
 	io5, io6 := p2p.MsgPipe()
 	go func() {
-		_ = pmEmpty.handle(pmFull.newPeer(63, p2pPeerEmpty1, io5))
+		_ = pmEmpty.handle(pmFull.newPeer(63, p2pPeerEmpty1, io5, pmFull.txpool.Get))
 	}()
 	go func() {
-		_ = pmEmpty1.handle(pmEmpty.newPeer(63, p2pPeerEmpty, io6))
+		_ = pmEmpty1.handle(pmEmpty.newPeer(63, p2pPeerEmpty, io6, pmEmpty.txpool.Get))
 	}()
 
 	time.Sleep(250 * time.Millisecond)

@@ -1,12 +1,12 @@
 # Sync with go-ethereum
 
-**TLDR:** go-smilo's node code is based on go-ethereum 1.9.7. Autonity 0.10.1 and later are based on 1.10.16, so this sync comes before porting them. Take go-ethereum one patch release at a time. No step has been finished yet.
+**TLDR:** go-smilo's node code is based on go-ethereum 1.9.11, synced from 1.9.7 so far. Autonity 0.10.1 and later are based on 1.10.16, so this sync comes before porting them. Take go-ethereum one patch release at a time.
 
 Read the [upgrade gotchas](../upgrade-gotchas.md) first.
 
-## Where things stand (checked 2026-11-30)
+## Where things stand (checked 2026-12-01)
 
-- go-smilo node code: geth 1.9.7, Quorum 2.6.0 (`params/version.go`).
+- go-smilo node code: geth 1.9.11, Quorum 2.6.0 (`params/version.go`). Steps 1.9.8 to 1.9.11 are done.
 - Vendored go-ethereum packages (`common`, `crypto`, `rlp` and so on): 1.9.15 (`vendor/modules.txt`).
 - Autonity releases, by the newest geth release in their history:
   - 0.6.0: 1.9.15
@@ -63,6 +63,9 @@ python3 -I .github/scripts/replay-upstream.py /path/to/geth v1.9.8..v1.9.9
 - Load a config file written by `dumpconfig` of the previous release in the new `geth`: `geth --config old.toml dumpconfig`. It must start.
 - Read the commits of the next release for fixes of this one, and take those along: `git log v<this>..v<next> --format=%s`. 1.9.8 needed one from 1.9.9.
 - Write down in the pull request what was left out.
+- Compare each package upstream rewrote with upstream's, file by file. The merge can miss what raises no conflict.
+- A new `eth` protocol version goes into every table of `consensus/protocol.go`.
+- State roots must not move: `core/state/state_roots_test.go` holds those of an earlier release. A new fork is the only reason to change them.
 - Look closely where go-smilo differs from geth:
   - private state and blackbox
   - accounts also hold SmiloPay, so state roots differ from Ethereum's

@@ -49,6 +49,14 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - A pull request text is a claim too: we first wrote that this hash check had been here already. It had not, and that hid the regression.
 - An upstream test may not fit as it is: the new Parity test compares bytes, and ours has to change the gas limit of the expected file first.
 - The command wrapper on our machine condenses `git diff`: filtering its output for `+` and `-` lines can show no change where there is one.
+- A new `eth` protocol version has to reach every engine's message table (`consensus/protocol.go`). The node panics while starting if one is missing.
+- A rewritten component can drop behaviour of ours without a conflict in the lines which matter. 1.9.11's dialer counts static dials against the peer limit: a permissioned node, which has no dynamic slots, would have dialed nobody.
+- Where our file differs from upstream in a few lines, take upstream's new file and apply them again. It is safer than resolving its hunks one by one.
+- A shortcut upstream adds can rest on a line we left out. 1.9.11 no longer hashes the storage of an unchanged account, and ours kept a zero storage root for new accounts: a different state root, and a panic.
+- A line commented out with a `FIXME` has a reason, find it before going on. Ours was that `emptyRoot` of `core/state` was the hash of empty bytes, not the root of an empty trie.
+- A new default can point at Ethereum. 1.9.11 turns on DNS discovery of Ethereum's nodes: our list of trees is empty on purpose.
+- Our copy of a Quorum function may differ from Quorum's. A commit to fix lint turned the permission check around. Where code looks odd, compare it with where it came from.
+- When upstream renames a file we changed, check that our change arrived in the new one.
 
 ## Consensus code
 
@@ -78,6 +86,8 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - The `start-stop` groups take 46 to 49 minutes. Compare with earlier runs before calling a run stuck. A single test is killed after 40 minutes.
 - Running the tests can leave `_bindtest*` directories behind. Add files by name, never `git add -A`.
 - Repeating a heavy test hundreds of times can run a shared machine out of memory.
+- A flag which no test turns on can be broken for years. `--permissioned` refused every listed node, and the node panicked when it stopped.
+- To check that a test guards a change, remove the whole behaviour. Reverting half of upstream's dialer left a test passing for the wrong reason.
 
 ## Merging and releasing
 
