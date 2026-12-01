@@ -100,6 +100,8 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - Repeating a heavy test hundreds of times can run a shared machine out of memory.
 - A test can fail by chance of the process: the snapshot's bloom filter picks random byte offsets at start, so `-count` repeats don't vary them. Force the values to reproduce. 1.9.13's tests for stale layers failed about one run in 25.
 - The `eth/downloader` tests can hang when the machine is loaded: two of six runs of `v1.9.11.0`'s code at once hung in the throttling tests. Before blaming a step, run the same load on the release before it.
+- Start the plain modes too and send a transaction. No go-smilo Clique chain ever got past block 1, and `--dev` mined nothing: the engine signed the hash of a hash. Clique's own tests sign with their own function, so they passed. Test a signing path with a function which hashes, as a wallet does.
+- A test whose matcher times out reports empty output. Before reading a failure as the bug, check that the test passes with the fix: one of ours failed both ways.
 - A flag which no test turns on can be broken for years. `--permissioned` refused every listed node, and the node panicked when it stopped.
 - To check that a test guards a change, remove the whole behaviour. Reverting half of upstream's dialer left a test passing for the wrong reason.
 - Run a new test many times on one CPU too (`-cpu=1 -count=100`). One of ours passed here and failed 79 of 100 that way: `personal.newAccount` returns before the account manager has the account.
