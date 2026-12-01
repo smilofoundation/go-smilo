@@ -1,12 +1,12 @@
 # Sync with go-ethereum
 
-**TLDR:** go-smilo's node code is based on go-ethereum 1.9.11, synced from 1.9.7 so far. Autonity 0.10.1 and later are based on 1.10.16, so this sync comes before porting them. Take go-ethereum one patch release at a time.
+**TLDR:** go-smilo's node code is based on go-ethereum 1.9.13, synced from 1.9.7 so far. Autonity 0.10.1 and later are based on 1.10.16, so this sync comes before porting them. Take go-ethereum one patch release at a time.
 
 Read the [upgrade gotchas](../upgrade-gotchas.md) first.
 
 ## Where things stand (checked 2026-12-01)
 
-- go-smilo node code: geth 1.9.11, Quorum 2.6.0 (`params/version.go`). Steps 1.9.8 to 1.9.11 are done.
+- go-smilo node code: geth 1.9.13, Quorum 2.6.0 (`params/version.go`). Steps 1.9.8 to 1.9.13 are done.
 - Vendored go-ethereum packages (`common`, `crypto`, `rlp` and so on): 1.9.15 (`vendor/modules.txt`).
 - Autonity releases, by the newest geth release in their history:
   - 0.6.0: 1.9.15
@@ -66,6 +66,7 @@ python3 -I .github/scripts/replay-upstream.py /path/to/geth v1.9.8..v1.9.9
 - Where a release rewrites a component, read upstream's later commits to those files, not only the next release: `git log v<this>..v1.10.16 -- <files>`. Take the fixes of what it brought in before releasing.
 - Compare each package upstream rewrote with upstream's, file by file. The merge can miss what raises no conflict.
 - A new `eth` protocol version goes into every table of `consensus/protocol.go`.
+- Every network flag must start: `cmd/geth/presets_test.go`, `core/presets_test.go` and `consensus/e2e/sport_presets_blackbox_test.go`. A new check of the chain config applies to our presets too.
 - State roots must not move: `core/state/state_roots_test.go` holds those of an earlier release. A new fork is the only reason to change them.
 - Look closely where go-smilo differs from geth:
   - private state and blackbox

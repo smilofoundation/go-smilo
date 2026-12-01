@@ -103,15 +103,19 @@ var (
 	//	Threshold: 2,
 	//}
 
-	// TestnetChainConfig contains the chain parameters to run a node on the Ropsten test network.
+	// TestnetChainConfig contains the chain parameters to run a node on the Smilo test network.
+	//
+	// The forks are all on from the first block. Their blocks must not go down in
+	// the order of CheckConfigForkOrder, or the node doesn't start.
 	TestnetChainConfig = &ChainConfig{
-		ByzantiumBlock:       big.NewInt(1),
-		EIP150Block:          big.NewInt(2),
+		HomesteadBlock:       big.NewInt(0),
+		EIP150Block:          big.NewInt(0),
 		EIP150Hash:           common.HexToHash("0x0000000000000000000000000000000000000000000000000000000000000000"),
 		EIP155Block:          big.NewInt(0),
-		EIP158Block:          big.NewInt(3),
-		PetersburgBlock:      big.NewInt(4),
-		ConstantinopleBlock:  big.NewInt(5),
+		EIP158Block:          big.NewInt(0),
+		ByzantiumBlock:       big.NewInt(0),
+		ConstantinopleBlock:  big.NewInt(0),
+		PetersburgBlock:      big.NewInt(0),
 		SixtySixPercentBlock: big.NewInt(310000),
 
 		Sport: &SportConfig{
@@ -233,16 +237,17 @@ var (
 		Threshold: 2,
 	}
 
-	// SportChainConfig contains the chain parameters to run a node on the Sport test network.
+	// SportChainConfig contains the chain parameters to run a node on the Sport network.
+	// The forks are all on from the first block, as in TestnetChainConfig.
 	SportChainConfig = &ChainConfig{
-
-		ByzantiumBlock:      big.NewInt(1),
-		EIP150Block:         big.NewInt(2),
+		HomesteadBlock:      big.NewInt(0),
+		EIP150Block:         big.NewInt(0),
 		EIP150Hash:          common.HexToHash("0x0000000000000000000000000000000000000000000000000000000000000000"),
 		EIP155Block:         big.NewInt(0),
-		EIP158Block:         big.NewInt(3),
-		PetersburgBlock:     big.NewInt(4),
-		ConstantinopleBlock: big.NewInt(5),
+		EIP158Block:         big.NewInt(0),
+		ByzantiumBlock:      big.NewInt(0),
+		ConstantinopleBlock: big.NewInt(0),
+		PetersburgBlock:     big.NewInt(0),
 
 		SixtySixPercentBlock: big.NewInt(2000000),
 

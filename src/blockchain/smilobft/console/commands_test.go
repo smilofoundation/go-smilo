@@ -3,8 +3,10 @@ package console
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // A mistake in a command has to be answered, not panic: with "geth console" the
@@ -46,6 +48,10 @@ func TestSignAndSleepBlocks(t *testing.T) {
 		return strings.TrimSpace(tester.output.String())
 	}
 	account := evaluate(`personal.newAccount("password")`)
+	// the account manager hears of a new account after newAccount returns
+	for deadline := time.Now().Add(10 * time.Second); evaluate(`eth.accounts.length`) != "1"; time.Sleep(10 * time.Millisecond) {
+		require.True(t, time.Now().Before(deadline), "account %s not listed", account)
+	}
 	signature := evaluate(`personal.sign("0x01", eth.accounts[0], "password")`)
 	assert.Len(t, signature, 134, "account %s: %s", account, signature) // "0x" and 65 bytes, quoted
 	assert.Contains(t, evaluate(`admin.sleepBlocks(0, 1)`), "true")
