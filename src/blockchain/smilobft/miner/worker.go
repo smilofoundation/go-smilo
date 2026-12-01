@@ -349,7 +349,11 @@ func (self *worker) update() {
 			} else if self.current.header != nil && self.current.Block != nil {
 				// If we're mining, but nothing is being processed, wake on new transactions
 				log.Trace("If we're mining, but nothing is being processed, wake on new transactions ? ", "MinBlocksMining", self.minBlocksEmptyMining, "IsSport", self.chainConfig.Sport != nil, "BlockNum Cmp MinBlocksMining", self.current.Block.Number().Cmp(self.minBlocksEmptyMining))
-				if self.chainConfig.Sport != nil && self.current.Block.Number().Cmp(self.minBlocksEmptyMining) >= 0 {
+				// Clique with a period of zero (--dev) refuses empty blocks, so
+				// only a new transaction gets one sealed.
+				clique := self.chainConfig.Clique
+				if (clique != nil && clique.Period == 0) ||
+					(self.chainConfig.Sport != nil && self.current.Block.Number().Cmp(self.minBlocksEmptyMining) >= 0) {
 					self.commitNewWork(time.Now().Unix())
 				}
 			} else {
