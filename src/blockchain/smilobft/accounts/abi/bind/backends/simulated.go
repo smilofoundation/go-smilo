@@ -88,7 +88,7 @@ func NewSimulatedBackendWithDatabase(database ethdb.Database, alloc core.Genesis
 		database:   database,
 		blockchain: blockchain,
 		config:     genesis.Config,
-		events:     filters.NewEventSystem(new(cmn.TypeMux), &filterBackend{database, blockchain}, false),
+		events:     filters.NewEventSystem(&filterBackend{database, blockchain}, false),
 	}
 	backend.rollback()
 	return backend
@@ -102,7 +102,7 @@ func NewSimulatedBackendFrom(ethereum *eth.Smilo) *SimulatedBackend {
 		database:   ethereum.ChainDb(),
 		blockchain: ethereum.BlockChain(),
 		config:     ethereum.BlockChain().Config(),
-		events:     filters.NewEventSystem(new(cmn.TypeMux), &filterBackend{ethereum.ChainDb(), ethereum.BlockChain()}, false),
+		events:     filters.NewEventSystem(&filterBackend{ethereum.ChainDb(), ethereum.BlockChain()}, false),
 	}
 	backend.rollback()
 	return backend
@@ -717,10 +717,7 @@ func (fb *filterBackend) GetLogs(ctx context.Context, hash common.Hash) ([][]*ty
 }
 
 func (fb *filterBackend) SubscribeNewTxsEvent(ch chan<- core.NewTxsEvent) event.Subscription {
-	return event.NewSubscription(func(quit <-chan struct{}) error {
-		<-quit
-		return nil
-	})
+	return nullSubscription()
 }
 
 func (fb *filterBackend) SubscribeChainEvent(ch chan<- core.ChainEvent) event.Subscription {
