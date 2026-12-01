@@ -43,6 +43,8 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - When upstream changes how an event travels (1.9.10: pending logs from the bus to a feed), check the sender and the receivers. Merged receivers waiting on a feed our miner never fills fail silently.
 - An upstream test can assume a fixed limit which a go-smilo chain sets itself, such as the transaction size.
 - The Docker specs build against go-smilo's Go code. A rename there (1.9.14: `utils.RPCPortFlag` to `HTTPPortFlag`) stops them compiling: it needs a branch of the same name in the regression repository.
+- A release can add an Ethereum test network along with the code it tests (1.9.15: YoloV1). Take the code, inactive without its fork block, and leave out the flag, genesis and bootnodes. The new fork field still needs its place in every unnamed `ChainConfig` literal.
+- A callback replaced by a stand-in during a port stays unnoticed: the header chain was given `func() bool { return false }` for its interrupt since the Autonity 0.6.0 port, while Autonity passes the real one.
 - A tool upstream adds may need a large dependency, as the Route53 deployer needs the AWS SDK. Leaving it out means removing its command too.
 - A comment saying why we do something upstream doesn't is a warning. Resolving 1.9.10 we dropped a line whose comment said it kept the new block's difficulty cached, and the start-stop tests then crashed on a stopped node.
 - Removing a service removes its config section. `dumpconfig` had written it into config files, and the node then refuses to start. 1.9.8 did this with the dashboard.
