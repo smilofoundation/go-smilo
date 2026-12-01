@@ -215,6 +215,9 @@ func TestForkIDSplit(t *testing.T) {
 	case <-time.After(250 * time.Millisecond):
 		p2pNoFork.Close()
 		p2pProFork.Close()
+		// errc is used again: a handler answering late would fail the next step
+		<-errc
+		<-errc
 	}
 	// Progress into Homestead. Fork's match, so we don't care what the future holds
 	chainNoFork.InsertChain(blocksNoFork[:1])
@@ -234,6 +237,9 @@ func TestForkIDSplit(t *testing.T) {
 	case <-time.After(250 * time.Millisecond):
 		p2pNoFork.Close()
 		p2pProFork.Close()
+		// errc is used again: a handler answering late would fail the next step
+		<-errc
+		<-errc
 	}
 	// Progress into Spurious. Forks mismatch, signalling differing chains, reject
 	chainNoFork.InsertChain(blocksNoFork[1:2])
