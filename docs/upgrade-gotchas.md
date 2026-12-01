@@ -54,6 +54,10 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - Where our file differs from upstream in a few lines, take upstream's new file and apply them again. It is safer than resolving its hunks one by one.
 - A shortcut upstream adds can rest on a line we left out. 1.9.11 no longer hashes the storage of an unchanged account, and ours kept a zero storage root for new accounts: a different state root, and a panic.
 - A line commented out with a `FIXME` has a reason, find it before going on. Ours was that `emptyRoot` of `core/state` was the hash of empty bytes, not the root of an empty trie.
+- When upstream adds another way of storing accounts, it will not have SmiloPay. 1.9.13's snapshot held nonce, balance, root and code only. Search for every place which encodes or decodes an account: `core/state/snapshot` has four.
+- A feature which is off for the node can be on elsewhere: `core.NewBlockChain` with no cache config turns snapshots on, which the unit tests use.
+- A fix from the next release may patch code which only that release has. Read the conflict before resolving it: three of nine snapshot fixes did not apply to 1.9.13.
+- go-smilo's names can mean something else than upstream's: `--testnet` is Smilo's network. Upstream renaming it to Ropsten is not ours to follow.
 - A new default can point at Ethereum. 1.9.11 turns on DNS discovery of Ethereum's nodes: our list of trees is empty on purpose.
 - Our copy of a Quorum function may differ from Quorum's. A commit to fix lint turned the permission check around. Where code looks odd, compare it with where it came from.
 - When upstream renames a file we changed, check that our change arrived in the new one.
@@ -87,6 +91,7 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - The `start-stop` groups take 46 to 49 minutes. Compare with earlier runs before calling a run stuck. A single test is killed after 40 minutes.
 - Running the tests can leave `_bindtest*` directories behind. Add files by name, never `git add -A`.
 - Repeating a heavy test hundreds of times can run a shared machine out of memory.
+- A test can fail by chance of the process: the snapshot's bloom filter picks random byte offsets at start, so `-count` repeats don't vary them. Force the values to reproduce. 1.9.13's tests for stale layers failed about one run in 25.
 - The `eth/downloader` tests can hang when the machine is loaded: two of six runs of `v1.9.11.0`'s code at once hung in the throttling tests. Before blaming a step, run the same load on the release before it.
 - A flag which no test turns on can be broken for years. `--permissioned` refused every listed node, and the node panicked when it stopped.
 - To check that a test guards a change, remove the whole behaviour. Reverting half of upstream's dialer left a test passing for the wrong reason.

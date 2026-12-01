@@ -81,9 +81,6 @@ type Smilo struct {
 	config      *Config
 	chainConfig *params.ChainConfig
 
-	// Channel for shutting down the service
-	shutdownChan chan bool
-
 	server *p2p.Server
 
 	// Handlers
@@ -100,8 +97,9 @@ type Smilo struct {
 	engine         consensus.Engine
 	accountManager *accounts.Manager
 
-	bloomRequests chan chan *bloombits.Retrieval // Channel receiving bloom data retrieval requests
-	bloomIndexer  *core.ChainIndexer             // Bloom indexer operating during block imports
+	bloomRequests     chan chan *bloombits.Retrieval // Channel receiving bloom data retrieval requests
+	bloomIndexer      *core.ChainIndexer             // Bloom indexer operating during block imports
+	closeBloomHandler chan struct{}
 
 	APIBackend *EthAPIBackend
 
@@ -152,7 +150,12 @@ func New(ctx *node.ServiceContext, config *Config, cons func(basic consensus.Eng
 		config.Miner.GasPrice = new(big.Int).Set(DefaultConfig.Miner.GasPrice)
 	}
 	if config.NoPruning && config.TrieDirtyCache > 0 {
-		config.TrieCleanCache += config.TrieDirtyCache
+		if config.SnapshotCache > 0 {
+			config.TrieCleanCache += config.TrieDirtyCache * 3 / 5
+			config.SnapshotCache += config.TrieDirtyCache * 2 / 5
+		} else {
+			config.TrieCleanCache += config.TrieDirtyCache
+		}
 		config.TrieDirtyCache = 0
 	}
 	log.Info("Allocated trie memory caches", "clean", common.StorageSize(config.TrieCleanCache)*1024*1024, "dirty", common.StorageSize(config.TrieDirtyCache)*1024*1024)
@@ -191,6 +194,7 @@ func New(ctx *node.ServiceContext, config *Config, cons func(basic consensus.Eng
 			TrieCleanLimit: config.TrieCleanCache,
 			TrieDirtyLimit: config.TrieDirtyCache,
 			TrieTimeLimit:  config.TrieTimeout,
+			SnapshotLimit:  config.SnapshotCache,
 		}
 	)
 
@@ -200,19 +204,19 @@ func New(ctx *node.ServiceContext, config *Config, cons func(basic consensus.Eng
 	}
 
 	eth := &Smilo{
-		config:         config,
-		chainDb:        chainDb,
-		chainConfig:    chainConfig,
-		eventMux:       ctx.EventMux,
-		accountManager: ctx.AccountManager,
-		engine:         consEngine,
-		shutdownChan:   make(chan bool),
-		networkID:      config.NetworkId,
-		gasPrice:       config.Miner.GasPrice,
-		etherbase:      config.Miner.Etherbase,
-		bloomRequests:  make(chan chan *bloombits.Retrieval),
-		bloomIndexer:   NewBloomIndexer(chainDb, params.BloomBitsBlocks, params.BloomConfirms),
-		glienickeCh:    make(chan core.WhitelistEvent),
+		config:            config,
+		chainDb:           chainDb,
+		chainConfig:       chainConfig,
+		eventMux:          ctx.EventMux,
+		accountManager:    ctx.AccountManager,
+		engine:            consEngine,
+		closeBloomHandler: make(chan struct{}),
+		networkID:         config.NetworkId,
+		gasPrice:          config.Miner.GasPrice,
+		etherbase:         config.Miner.Etherbase,
+		bloomRequests:     make(chan chan *bloombits.Retrieval),
+		bloomIndexer:      NewBloomIndexer(chainDb, params.BloomBitsBlocks, params.BloomConfirms),
+		glienickeCh:       make(chan core.WhitelistEvent),
 	}
 
 	//// Quorum: Set protocol Name/Version
@@ -278,7 +282,7 @@ func New(ctx *node.ServiceContext, config *Config, cons func(basic consensus.Eng
 	eth.txPool = core.NewTxPool(config.TxPool, chainConfig, eth.blockchain)
 
 	// Permit the downloader to use the trie cache allowance during fast sync
-	cacheLimit := cacheConfig.TrieCleanLimit + cacheConfig.TrieDirtyLimit
+	cacheLimit := cacheConfig.TrieCleanLimit + cacheConfig.TrieDirtyLimit + cacheConfig.SnapshotLimit
 	checkpoint := config.Checkpoint
 	if checkpoint == nil {
 		checkpoint = params.TrustedCheckpoints[genesisHash]
@@ -785,6 +789,7 @@ func (s *Smilo) Stop() error {
 	s.engine.Close()
 
 	s.bloomIndexer.Close()
+	close(s.closeBloomHandler)
 	if s.glienickeSub != nil {
 		s.glienickeSub.Unsubscribe()
 	}
@@ -793,7 +798,6 @@ func (s *Smilo) Stop() error {
 	s.eventMux.Stop()
 
 	s.chainDb.Close()
-	close(s.shutdownChan)
 	return nil
 }
 

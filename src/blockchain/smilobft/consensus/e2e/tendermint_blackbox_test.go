@@ -172,19 +172,26 @@ func appears(path string, timeout time.Duration) bool {
 	return false
 }
 
+// usesSnapshot reports which nodes read their state from a snapshot: every
+// second one. go-smilo's snapshot accounts hold SmiloPay, and a node which got it
+// wrong would no longer agree with the others.
+func usesSnapshot(node int) bool {
+	return node%2 == 1
+}
+
 // startValidators initialises the nodes with the genesis file and starts them.
 func (nw *network) startValidators(genesis, rpcAPI string) {
 	t, root, dir, geth, nodes := nw.t, nw.root, nw.dir, nw.geth, nw.nodes
 	password := filepath.Join(dir, "password")
 	require.NoError(t, ioutil.WriteFile(password, []byte(keyPassword), 0600))
-	for _, n := range nodes {
+	for i, n := range nodes {
 		ks := keystore.NewKeyStore(filepath.Join(n.dir, "keystore"), keystore.LightScryptN, keystore.LightScryptP)
 		_, err := ks.ImportECDSA(n.key, keyPassword)
 		require.NoError(t, err)
 		require.NoError(t, ioutil.WriteFile(filepath.Join(n.dir, "nodekey"), []byte(fmt.Sprintf("%x", crypto.FromECDSA(n.key))), 0600))
 		run(t, root, geth, "--datadir", n.dir, "init", genesis)
 
-		stop := start(t, n.dir, "geth.log", []string{"PRIVATE_CONFIG=" + filepath.Join(n.dir, "bb.ipc")}, geth,
+		args := []string{
 			"--datadir", n.dir,
 			"--nodekey", filepath.Join(n.dir, "nodekey"),
 			"--networkid", fmt.Sprint(chainID),
@@ -193,7 +200,11 @@ func (nw *network) startValidators(genesis, rpcAPI string) {
 			"--ipcdisable", "--nousb", "--syncmode", "full",
 			"--unlock", n.address.Hex(), "--password", password, "--allow-insecure-unlock",
 			"--etherbase", n.address.Hex(), "--mine", "--miner.threads", "1",
-		)
+		}
+		if usesSnapshot(i) {
+			args = append(args, "--snapshot")
+		}
+		stop := start(t, n.dir, "geth.log", []string{"PRIVATE_CONFIG=" + filepath.Join(n.dir, "bb.ipc")}, geth, args...)
 		nw.stops = append(nw.stops, stop)
 	}
 	for _, n := range nodes {
@@ -274,6 +285,15 @@ func checkTransactions(t *testing.T, nodes []*node) {
 			first = block.Hash
 		}
 		require.Equal(t, first, block.Hash, "block %d on node %d", height, i)
+	}
+
+	// the snapshot nodes did build their snapshot, so the above used it
+	for i, n := range nodes {
+		if usesSnapshot(i) {
+			output, err := ioutil.ReadFile(filepath.Join(n.dir, "geth.log"))
+			require.NoError(t, err)
+			require.Contains(t, string(output), "Generated state snapshot", "node %d", i)
+		}
 	}
 }
 

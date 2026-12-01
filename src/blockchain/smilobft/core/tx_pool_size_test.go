@@ -21,7 +21,7 @@ func TestTransactionCustomSizeLimit(t *testing.T) {
 	config := *params.TestChainConfig
 	config.CustomTransactionSizeLimit = 128
 
-	statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()))
+	statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 	require.NoError(t, err)
 	pool := NewTxPool(testTxPoolConfig, &config, &testBlockChain{statedb, statedb, 10000000, new(event.Feed)})
 	defer pool.Stop()

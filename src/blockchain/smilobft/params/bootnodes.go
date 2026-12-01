@@ -24,7 +24,7 @@ import "github.com/ethereum/go-ethereum/common"
 // Ethereum Foundation Go Bootnodes
 var MainnetBootnodes = []string{}
 
-// TestnetBootnodes are the enode URLs of the P2P bootstrap nodes running on the
+// RopstenBootnodes are the enode URLs of the P2P bootstrap nodes running on the
 // Ropsten test network.
 var TestnetBootnodes = []string{
 	//TODO: config bootnodes

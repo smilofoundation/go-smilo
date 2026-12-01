@@ -32,6 +32,8 @@ func TestFastSyncDisabling65(t *testing.T) { testFastSyncDisabling(t, 65) }
 // Tests that fast sync gets disabled as soon as a real block is successfully
 // imported into the blockchain.
 func testFastSyncDisabling(t *testing.T, protocol int) {
+	t.Parallel()
+
 	// Create a pristine protocol manager, check that fast sync is left enabled
 	p2pPeerEmpty := newTestP2PPeer("peerEmpty")
 	p2pPeerFull := newTestP2PPeer("peerFull")
@@ -48,6 +50,7 @@ func testFastSyncDisabling(t *testing.T, protocol int) {
 	if atomic.LoadUint32(&pmFull.fastSync) == 1 {
 		t.Fatalf("fast sync not disabled on non-empty blockchain")
 	}
+
 	// Sync up the two peers
 	io1, io2 := p2p.MsgPipe()
 
@@ -55,7 +58,10 @@ func testFastSyncDisabling(t *testing.T, protocol int) {
 	go pmEmpty.handle(pmEmpty.newPeer(protocol, p2pPeerFull, io1, pmEmpty.txpool.Get))
 
 	time.Sleep(250 * time.Millisecond)
-	pmEmpty.synchronise(pmEmpty.peers.BestPeer())
+	op := peerToSyncOp(downloader.FastSync, pmEmpty.peers.BestPeer())
+	if err := pmEmpty.doSync(op); err != nil {
+		t.Fatal("sync failed:", err)
+	}
 
 	// Check that fast sync was disabled
 	if atomic.LoadUint32(&pmEmpty.fastSync) == 1 {
@@ -118,14 +124,18 @@ func TestFastSyncDisablingMany(t *testing.T) {
 	}()
 
 	time.Sleep(250 * time.Millisecond)
-	pmEmpty.synchronise(pmEmpty.peers.BestPeer())
+	if err := pmEmpty.doSync(peerToSyncOp(downloader.FastSync, pmEmpty.peers.BestPeer())); err != nil {
+		t.Fatal("sync failed:", err)
+	}
 
 	// Check that fast sync was disabled
 	if atomic.LoadUint32(&pmEmpty.fastSync) == 1 {
 		t.Fatalf("fast sync not disabled after successful synchronisation")
 	}
 
-	pmEmpty1.synchronise(pmEmpty1.peers.BestPeer())
+	if err := pmEmpty1.doSync(peerToSyncOp(downloader.FastSync, pmEmpty1.peers.BestPeer())); err != nil {
+		t.Fatal("sync failed:", err)
+	}
 	// Check that fast sync was disabled
 	if atomic.LoadUint32(&pmEmpty1.fastSync) == 1 {
 		t.Fatalf("fast sync not disabled after successful synchronisation")

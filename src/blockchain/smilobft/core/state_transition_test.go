@@ -47,8 +47,8 @@ func verifyGasPoolCalculation(t *testing.T, pm private.BlackboxVault) {
 	expectedGasPool := new(GasPool).AddGas(177988) // only intrinsic gas is deducted
 
 	db := rawdb.NewMemoryDatabase()
-	privateState, _ := state.New(common.Hash{}, state.NewDatabase(db))
-	publicState, _ := state.New(common.Hash{}, state.NewDatabase(db))
+	privateState, _ := state.New(common.Hash{}, state.NewDatabase(db), nil)
+	publicState, _ := state.New(common.Hash{}, state.NewDatabase(db), nil)
 	msg := privateCallMsg{
 		callmsg: callmsg{
 			addr:     common.Address{2},

@@ -190,7 +190,7 @@ func (w *weightedRandomSamplingCommittee) GetProposer(round int64) types.Committ
 	// state.New has started takig a snapshot.Tree but it seems to be only for
 	// performance, see - https://github.com/ethereum/go-ethereum/pull/20152
 	thisstate, _ := w.bc.StateCache()
-	statedb, err := state.New(w.previousBlockStateRoot, thisstate)
+	statedb, err := state.New(w.previousBlockStateRoot, thisstate, nil)
 	if err != nil {
 		log.Error("cannot load state from block chain.")
 		return types.CommitteeMember{}

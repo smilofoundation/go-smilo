@@ -52,7 +52,7 @@ func testChargesExecutionGas(t *testing.T, feeCollector common.Address, engine f
 		contract   = common.HexToAddress("0x2222")
 		balance    = new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil)
 		gasPrice   = big.NewInt(1000)
-		statedb, _ = state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()))
+		statedb, _ = state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 	)
 	statedb.AddBalance(sender, balance, big.NewInt(0))
 	// PUSH1 1 PUSH1 0 SSTORE STOP
