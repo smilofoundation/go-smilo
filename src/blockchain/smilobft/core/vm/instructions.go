@@ -18,7 +18,6 @@
 package vm
 
 import (
-	"errors"
 	"fmt"
 	"math/big"
 
@@ -33,12 +32,8 @@ import (
 )
 
 var (
-	bigZero                  = new(big.Int)
-	tt255                    = math.BigPow(2, 255)
-	errWriteProtection       = errors.New("evm: write protection")
-	errReturnDataOutOfBounds = errors.New("evm: return data out of bounds")
-	errExecutionReverted     = errors.New("evm: execution reverted")
-	errMaxCodeSizeExceeded   = errors.New("evm: max code size exceeded")
+	bigZero = new(big.Int)
+	tt255   = math.BigPow(2, 255)
 )
 
 func opAdd(pc *uint64, interpreter *EVMInterpreter, callContext *callCtx, IsPrivate bool) ([]byte, error) {
@@ -478,7 +473,7 @@ func opReturnDataCopy(pc *uint64, interpreter *EVMInterpreter, callContext *call
 	defer interpreter.intPool.put(memOffset, dataOffset, length, end)
 
 	if !end.IsUint64() || uint64(len(interpreter.returnData)) < end.Uint64() {
-		return nil, errReturnDataOutOfBounds
+		return nil, ErrReturnDataOutOfBounds
 	}
 	callContext.memory.Set(memOffset.Uint64(), length.Uint64(), interpreter.returnData[dataOffset.Uint64():end.Uint64()])
 
@@ -669,7 +664,7 @@ func opJump(pc *uint64, interpreter *EVMInterpreter, callContext *callCtx, IsPri
 	pos := callContext.stack.pop()
 	if !callContext.contract.validJumpdest(pos) {
 		nop := callContext.contract.GetOp(pos.Uint64())
-		return nil, fmt.Errorf("invalid jump destination (%v) %v", nop, pos)
+		return nil, fmt.Errorf("%w (%v) %v", ErrInvalidJump, nop, pos)
 	}
 	*pc = pos.Uint64()
 
@@ -682,7 +677,7 @@ func opJumpi(pc *uint64, interpreter *EVMInterpreter, callContext *callCtx, IsPr
 	if cond.Sign() != 0 {
 		if !callContext.contract.validJumpdest(pos) {
 			nop := callContext.contract.GetOp(pos.Uint64())
-			return nil, fmt.Errorf("invalid jump destination (%v) %v", nop, pos)
+			return nil, fmt.Errorf("%w (%v) %v", ErrInvalidJump, nop, pos)
 		}
 		*pc = pos.Uint64()
 	} else {
@@ -739,7 +734,7 @@ func opCreate(pc *uint64, interpreter *EVMInterpreter, callContext *callCtx, IsP
 	callContext.contract.Gas += returnGas
 	interpreter.intPool.put(value, offset, size)
 
-	if suberr == errExecutionReverted {
+	if suberr == ErrExecutionReverted {
 		return res, nil
 	}
 	return nil, nil
@@ -767,7 +762,7 @@ func opCreate2(pc *uint64, interpreter *EVMInterpreter, callContext *callCtx, Is
 	callContext.contract.Gas += returnGas
 	interpreter.intPool.put(endowment, offset, size, salt)
 
-	if suberr == errExecutionReverted {
+	if suberr == ErrExecutionReverted {
 		return res, nil
 	}
 	return nil, nil
@@ -793,7 +788,7 @@ func opCall(pc *uint64, interpreter *EVMInterpreter, callContext *callCtx, IsPri
 	} else {
 		callContext.stack.push(interpreter.intPool.get().SetUint64(1))
 	}
-	if err == nil || err == errExecutionReverted {
+	if err == nil || err == ErrExecutionReverted {
 		callContext.memory.Set(retOffset.Uint64(), retSize.Uint64(), ret)
 	}
 	callContext.contract.Gas += returnGas
@@ -822,7 +817,7 @@ func opCallCode(pc *uint64, interpreter *EVMInterpreter, callContext *callCtx, I
 	} else {
 		callContext.stack.push(interpreter.intPool.get().SetUint64(1))
 	}
-	if err == nil || err == errExecutionReverted {
+	if err == nil || err == ErrExecutionReverted {
 		callContext.memory.Set(retOffset.Uint64(), retSize.Uint64(), ret)
 	}
 	callContext.contract.Gas += returnGas
@@ -847,7 +842,7 @@ func opDelegateCall(pc *uint64, interpreter *EVMInterpreter, callContext *callCt
 	} else {
 		callContext.stack.push(interpreter.intPool.get().SetUint64(1))
 	}
-	if err == nil || err == errExecutionReverted {
+	if err == nil || err == ErrExecutionReverted {
 		callContext.memory.Set(retOffset.Uint64(), retSize.Uint64(), ret)
 	}
 	callContext.contract.Gas += returnGas
@@ -872,7 +867,7 @@ func opStaticCall(pc *uint64, interpreter *EVMInterpreter, callContext *callCtx,
 	} else {
 		callContext.stack.push(interpreter.intPool.get().SetUint64(1))
 	}
-	if err == nil || err == errExecutionReverted {
+	if err == nil || err == ErrExecutionReverted {
 		callContext.memory.Set(retOffset.Uint64(), retSize.Uint64(), ret)
 	}
 	callContext.contract.Gas += returnGas

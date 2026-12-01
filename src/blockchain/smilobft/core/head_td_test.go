@@ -17,7 +17,7 @@ import (
 func TestHeadTdIsCached(t *testing.T) {
 	db := rawdb.NewMemoryDatabase()
 	genesis := (&Genesis{Config: params.AllEthashProtocolChanges}).MustCommit(db)
-	chain, err := NewBlockChain(db, nil, params.AllEthashProtocolChanges, ethash.NewFaker(), vm.Config{}, nil)
+	chain, err := NewBlockChain(db, nil, params.AllEthashProtocolChanges, ethash.NewFaker(), vm.Config{}, nil, nil)
 	require.NoError(t, err)
 	defer chain.Stop()
 

@@ -67,10 +67,10 @@ func verifyGasPoolCalculation(t *testing.T, pm private.BlackboxVault) {
 
 	testObject := NewStateTransition(evm, msg, gasPool)
 
-	_, _, failed, err := testObject.TransitionDb()
+	result, err := testObject.TransitionDb()
 
 	require.NoError(t, err)
-	require.False(t, failed)
+	require.False(t, result.Failed())
 
 	require.Equal(t, new(big.Int).SetUint64(expectedGasPool.Gas()), new(big.Int).SetUint64(gasPool.Gas()), "gas pool must be calculated correctly")
 	require.Equal(t, arbitraryBalance, publicState.GetBalance(evm.Coinbase), "balance must not be changed")

@@ -63,8 +63,9 @@ func testChargesExecutionGas(t *testing.T, feeCollector common.Address, engine f
 	author := common.HexToAddress("0x3333")
 	evm := vm.NewEVM(NewEVMContext(msg, header, nil, &author), statedb, statedb, &config, vm.Config{})
 
-	_, gasUsed, failed, err := ApplyMessage(evm, msg, new(GasPool).AddGas(header.GasLimit))
+	result, err := ApplyMessage(evm, msg, new(GasPool).AddGas(header.GasLimit))
 	require.NoError(t, err)
+	gasUsed, failed := result.UsedGas, result.Failed()
 	require.False(t, failed)
 	require.Equal(t, common.BigToHash(big.NewInt(1)), statedb.GetState(contract, common.Hash{}))
 

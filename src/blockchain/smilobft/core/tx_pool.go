@@ -65,10 +65,6 @@ var (
 	// ErrInvalidSender is returned if the transaction contains an invalid signature.
 	ErrInvalidSender = errors.New("invalid sender")
 
-	// ErrNonceTooLow is returned if the nonce of a transaction is lower than the
-	// one present in the local chain.
-	ErrNonceTooLow = errors.New("nonce too low")
-
 	// ErrUnderpriced is returned if a transaction's gas price is below the minimum
 	// configured for the transaction pool.
 	ErrUnderpriced = errors.New("transaction underpriced")
@@ -77,10 +73,6 @@ var (
 	// with a different one without the required price bump.
 	ErrReplaceUnderpriced = errors.New("replacement transaction underpriced")
 
-	// ErrInsufficientFunds is returned if the total cost of executing a transaction
-	// is higher than the balance of the user's account.
-	ErrInsufficientFunds = errors.New("insufficient funds for gas * price + value")
-
 	// ErrInsufficientSmiloPay is returned if the total cost of executing a transaction
 	//	is higher than the SmiloPay balance of the user's account.
 	ErrInsufficientSmiloPay = errors.New("insufficient SmiloPay for gas * price")
@@ -88,10 +80,6 @@ var (
 	// ErrInsufficientMinFunds is returned if the total cost of executing a transaction
 	//	is higher than the min balance that the user's account should have. (0.01)
 	ErrInsufficientMinFunds = errors.New("insufficient funds, minimum required is 0.01")
-
-	// ErrIntrinsicGas is returned if the transaction is specified to use less gas
-	// than required to start the invocation.
-	ErrIntrinsicGas = errors.New("intrinsic gas too low")
 
 	// ErrGasLimit is returned if a transaction's requested gas limit exceeds the
 	// maximum allowance of the current block.

@@ -81,6 +81,7 @@ type ProtocolManager struct {
 
 	txpool      txPool
 	blockchain  *core.BlockChain
+	chaindb     ethdb.Database
 	chainconfig *params.ChainConfig
 	maxPeers    int
 
@@ -129,6 +130,7 @@ func NewProtocolManager(config *params.ChainConfig, checkpoint *params.TrustedCh
 		eventMux:                 mux,
 		txpool:                   txpool,
 		blockchain:               blockchain,
+		chaindb:                  chaindb,
 		chainconfig:              config,
 		peers:                    newPeerSet(),
 		whitelist:                whitelist,
