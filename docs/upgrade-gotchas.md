@@ -61,6 +61,8 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - A new default can point at Ethereum. 1.9.11 turns on DNS discovery of Ethereum's nodes: our list of trees is empty on purpose.
 - Our copy of a Quorum function may differ from Quorum's. A commit to fix lint turned the permission check around. Where code looks odd, compare it with where it came from.
 - When upstream renames a file we changed, check that our change arrived in the new one.
+- A new check at start-up can reject our own presets. `v1.9.7.0` brought go-ethereum's check of the fork order, and `--sport` and `--testnet` did not start until after `v1.9.13.0`. No test started them. Tests now start both and run a network with their rules.
+- `--rinkeby` and `--goerli` don't build Ethereum's genesis blocks, since at least `v1.9.2.5`: our accounts have SmiloPay. `params.RinkebyGenesisHash` and `GoerliGenesisHash` are not ours.
 - A rewrite brings bugs which upstream fixes many releases later. 1.9.11's `goja` console crashed on `admin.sleep()`; the fixes came from 1.9.14 to 1.9.23, and one case never was. Its new send loops could block the node, fixed in 1.9.16.
 
 ## Consensus code
@@ -95,9 +97,10 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - The `eth/downloader` tests can hang when the machine is loaded: two of six runs of `v1.9.11.0`'s code at once hung in the throttling tests. Before blaming a step, run the same load on the release before it.
 - A flag which no test turns on can be broken for years. `--permissioned` refused every listed node, and the node panicked when it stopped.
 - To check that a test guards a change, remove the whole behaviour. Reverting half of upstream's dialer left a test passing for the wrong reason.
+- Run a new test many times on one CPU too (`-cpu=1 -count=100`). One of ours passed here and failed 79 of 100 that way: `personal.newAccount` returns before the account manager has the account.
 - Loading something is not using it. A test which loaded every console extension passed while the commands crashed.
 - Throw every kind of argument at what users type into: `console/robustness_test.go` found a timer and a printer crash after the known ones were fixed.
-- blackbox can come up without its socket, which failed the end to end test twice on CI. Its server start defers a removal of the socket path and creates the socket in a goroutine (`src/server/server.go` of Smilo-blackbox). When the removal runs second, the socket is gone and blackbox runs on. The test restarts it; a real node needs the same until blackbox is fixed.
+- blackbox can come up without its socket, which failed the end to end test twice on CI. Its server start defers a removal of the socket path and creates the socket in a goroutine (`src/server/server.go` of Smilo-blackbox). When the removal runs second, the socket is gone and blackbox runs on. The test restarts it. The fix is Smilo-blackbox pull request #32; go-smilo ships built binaries (`build/third-party`), so it reaches nodes only once those are rebuilt, and until then a real node may need a restart too.
 
 ## Merging and releasing
 

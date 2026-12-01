@@ -64,20 +64,15 @@ func TestCreation(t *testing.T) {
 				{8280000, ID{Hash: checksumToBytes(0xd31f2b48), Next: 0}},       // Far future
 			},
 		},
-		// Ropsten test cases
+		// Smilo test network cases
 		{
 			params.TestnetChainConfig,
 			params.TestnetGenesisHash,
 			[]testcase{
-				{0, ID{Hash: checksumToBytes(0xc9e8ce8e), Next: 1}},           // Unsynced
-				{1, ID{Hash: checksumToBytes(0xd6a48f84), Next: 2}},           // First Byzantium block
-				{2, ID{Hash: checksumToBytes(0xa63b767f), Next: 3}},           // First Tangerine block
-				{3, ID{Hash: checksumToBytes(0x973975a6), Next: 4}},           // First Spurious block
-				{4, ID{Hash: checksumToBytes(0xf06ea792), Next: 5}},           // First Petersburg block
-				{5, ID{Hash: checksumToBytes(0x802b4bfd), Next: 310000}},      // First Constantinople block
-				{309999, ID{Hash: checksumToBytes(0x802b4bfd), Next: 310000}}, // Last block before SixtySixPercent
-				{310000, ID{Hash: checksumToBytes(0x3f53a6e4), Next: 0}},      // First SixtySixPercent block
-				{1310000, ID{Hash: checksumToBytes(0x3f53a6e4), Next: 0}},     // Far future
+				{0, ID{Hash: checksumToBytes(0xc9e8ce8e), Next: 310000}},      // Every fork but SixtySixPercent is active from genesis
+				{309999, ID{Hash: checksumToBytes(0xc9e8ce8e), Next: 310000}}, // Last block before SixtySixPercent
+				{310000, ID{Hash: checksumToBytes(0x053da3e0), Next: 0}},      // First SixtySixPercent block
+				{1310000, ID{Hash: checksumToBytes(0x053da3e0), Next: 0}},     // Far future
 			},
 		},
 		// Rinkeby test cases
