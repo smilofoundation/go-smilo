@@ -91,6 +91,8 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - A flag which no test turns on can be broken for years. `--permissioned` refused every listed node, and the node panicked when it stopped.
 - To check that a test guards a change, remove the whole behaviour. Reverting half of upstream's dialer left a test passing for the wrong reason.
 - Loading something is not using it. A test which loaded every console extension passed while the commands crashed.
+- Throw every kind of argument at what users type into: `console/robustness_test.go` found a timer and a printer crash after the known ones were fixed.
+- blackbox can come up without its socket, which failed the end to end test twice on CI. Its server start defers a removal of the socket path and creates the socket in a goroutine (`src/server/server.go` of Smilo-blackbox). When the removal runs second, the socket is gone and blackbox runs on. The test restarts it; a real node needs the same until blackbox is fixed.
 
 ## Merging and releasing
 
