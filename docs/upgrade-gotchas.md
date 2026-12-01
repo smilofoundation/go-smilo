@@ -43,6 +43,7 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - When upstream changes how an event travels (1.9.10: pending logs from the bus to a feed), check the sender and the receivers. Merged receivers waiting on a feed our miner never fills fail silently.
 - An upstream test can assume a fixed limit which a go-smilo chain sets itself, such as the transaction size.
 - A tool upstream adds may need a large dependency, as the Route53 deployer needs the AWS SDK. Leaving it out means removing its command too.
+- A comment saying why we do something upstream doesn't is a warning. Resolving 1.9.10 we dropped a line whose comment said it kept the new block's difficulty cached, and the start-stop tests then crashed on a stopped node.
 - Removing a service removes its config section. `dumpconfig` had written it into config files, and the node then refuses to start. 1.9.8 did this with the dashboard.
 - A patch release can contain a regression. 1.9.8 compares header hashes in the freezer, and that broke the rebuild of indexes from it, which 1.9.9 fixed.
 - A pull request text is a claim too: we first wrote that this hash check had been here already. It had not, and that hid the regression.

@@ -1527,6 +1527,9 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 	if err := blockBatch.Write(); err != nil {
 		log.Crit("Failed to write block into disk", "err", err)
 	}
+	// Keep the difficulty of the new block cached: parts of a stopping node still
+	// ask for the head's once the database is closed.
+	bc.hc.tdCache.Add(block.Hash(), new(big.Int).Set(externTd))
 	// Commit all cached state changes into underlying memory database.
 	root, err := state.Commit(bc.chainConfig.IsEIP158(block.Number()))
 	if err != nil {
