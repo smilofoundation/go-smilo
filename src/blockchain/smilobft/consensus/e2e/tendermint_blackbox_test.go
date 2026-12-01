@@ -270,6 +270,32 @@ func checkTransactions(t *testing.T, nodes []*node) {
 		}
 	}
 
+	// Value to an account which does not exist yet can be estimated, against the
+	// pending block of a running node
+	for i, n := range nodes {
+		var gas hexutil.Uint64
+		require.NoError(t, n.client.Call(&gas, "eth_estimateGas", map[string]interface{}{
+			"from": nodes[0].address, "to": common.HexToAddress("0x00000000000000000000000000000000000000bb"), "value": "0x1",
+		}), "estimate on node %d", i)
+		require.Equal(t, hexutil.Uint64(21000), gas, "estimate on node %d", i)
+	}
+
+	// Transactions which fail are included too, and every node agrees on what
+	// they used: a creation which reverts, and one which runs out of gas
+	const gasLimit = 100000
+	for _, failing := range []struct {
+		code      string
+		usesItAll bool
+	}{
+		{"0x60006000fd", false}, // PUSH1 0 PUSH1 0 REVERT
+		{"0x5b600056", true},    // JUMPDEST PUSH1 0 JUMP
+	} {
+		receipt := sendAndWaitStatus(t, nodes, 1, map[string]interface{}{
+			"from": nodes[1].address, "data": failing.code, "gas": hexutil.Uint64(gasLimit), "gasPrice": "0x3b9aca00",
+		}, 0)
+		require.Equal(t, failing.usesItAll, receipt.GasUsed == gasLimit, "%s used %d", failing.code, receipt.GasUsed)
+	}
+
 	// The chain keeps going and every node agrees on it
 	sendAndWait(t, nodes, 2, map[string]interface{}{
 		"from": nodes[2].address, "to": recipient, "value": "0x1", "gas": "0x5208", "gasPrice": "0x3b9aca00",
@@ -301,16 +327,25 @@ type txReceipt struct {
 	Status          hexutil.Uint64  `json:"status"`
 	BlockNumber     *hexutil.Big    `json:"blockNumber"`
 	ContractAddress *common.Address `json:"contractAddress"`
+	GasUsed         hexutil.Uint64  `json:"gasUsed"`
 }
 
 // sendAndWait submits a transaction and waits until every node has included it.
 func sendAndWait(t *testing.T, nodes []*node, from int, args map[string]interface{}) txReceipt {
+	t.Helper()
+	return sendAndWaitStatus(t, nodes, from, args, 1)
+}
+
+// sendAndWaitStatus is sendAndWait for a transaction which ends with the given
+// status. All nodes have to report the same gas used.
+func sendAndWaitStatus(t *testing.T, nodes []*node, from int, args map[string]interface{}, status uint64) txReceipt {
 	t.Helper()
 	var hash common.Hash
 	eventually(t, 60*time.Second, "transaction submission", func() error {
 		return nodes[from].client.Call(&hash, "eth_sendTransaction", args)
 	})
 	var receipt txReceipt
+	var used hexutil.Uint64
 	for i, n := range nodes {
 		n := n
 		eventually(t, 60*time.Second, fmt.Sprintf("receipt of %s on node %d", hash.Hex(), i), func() error {
@@ -324,7 +359,11 @@ func sendAndWait(t *testing.T, nodes []*node, from int, args map[string]interfac
 			receipt = *r
 			return nil
 		})
-		require.Equal(t, hexutil.Uint64(1), receipt.Status, "transaction failed on node %d", i)
+		require.Equal(t, hexutil.Uint64(status), receipt.Status, "status on node %d", i)
+		if i == 0 {
+			used = receipt.GasUsed
+		}
+		require.Equal(t, used, receipt.GasUsed, "gas used on node %d", i)
 	}
 	return receipt
 }

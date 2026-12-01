@@ -104,7 +104,7 @@ func newTestProtocolManager(mode downloader.SyncMode, blocks int, generator func
 	}
 
 	genesis := gspec.MustCommit(db)
-	blockchain, err := core.NewBlockChain(db, nil, gspec.Config, engine, vm.Config{}, nil)
+	blockchain, err := core.NewBlockChain(db, nil, gspec.Config, engine, vm.Config{}, nil, nil)
 	if err != nil {
 		panic(err)
 	}
@@ -143,7 +143,7 @@ func newTestProtocolManagerConsensus(consensusAlgo string,
 			Alloc:  core.GenesisAlloc{testBank: {Balance: big.NewInt(1000000)}},
 		}
 		genesis       = gspec.MustCommit(db)
-		blockchain, _ = core.NewBlockChain(db, nil, gspec.Config, engine, vm.Config{}, nil)
+		blockchain, _ = core.NewBlockChain(db, nil, gspec.Config, engine, vm.Config{}, nil, nil)
 	)
 	chainConfig, _ := core.GenerateChain(gspec.Config, genesis, ethash.NewFaker(), db, blocks, nil)
 	if _, err := blockchain.InsertChain(chainConfig); err != nil {

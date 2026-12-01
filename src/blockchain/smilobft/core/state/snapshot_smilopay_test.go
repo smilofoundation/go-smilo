@@ -61,7 +61,9 @@ func TestSnapshotKeepsSmiloPay(t *testing.T) {
 
 	accounts, err := snaps.AccountIterator(withSnapshot, common.Hash{})
 	require.NoError(t, err)
-	assert.Equal(t, withSnapshot, snapshot.GenerateTrieRoot(accounts), "the state rebuilt from the snapshot")
+	rebuilt, err := snapshot.GenerateAccountTrieRoot(accounts)
+	require.NoError(t, err)
+	assert.Equal(t, withSnapshot, rebuilt, "the state rebuilt from the snapshot")
 
 	updated, err := snaps.Snapshot(withSnapshot).Account(crypto.Keccak256Hash(other[:]))
 	require.NoError(t, err)

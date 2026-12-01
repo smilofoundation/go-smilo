@@ -208,7 +208,8 @@ func (b *EthAPIBackend) GetEVM(_ context.Context, msg core.Message, state vm.Smi
 
 	context := core.NewEVMContext(msg, header, b.eth.BlockChain(), nil)
 
-	// Set the private state to public state if contract address is not present in the private state
+	// Set the private state to public state if contract address is not present in the private state.
+	// Against an empty private state, a transfer to a new account fails: the sender has nothing there.
 	to := common.Address{}
 	if msg.To() != nil {
 		to = *msg.To()
@@ -220,7 +221,7 @@ func (b *EthAPIBackend) GetEVM(_ context.Context, msg core.Message, state vm.Smi
 		privateState = statedb.state
 	}
 
-	return vm.NewEVM(context, statedb.state, statedb.privateState, b.eth.chainConfig, vmCfg), vmError, nil
+	return vm.NewEVM(context, statedb.state, privateState, b.eth.chainConfig, vmCfg), vmError, nil
 }
 
 func (b *EthAPIBackend) SubscribeRemovedLogsEvent(ch chan<- core.RemovedLogsEvent) event.Subscription {

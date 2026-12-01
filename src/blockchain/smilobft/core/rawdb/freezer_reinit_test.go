@@ -37,7 +37,7 @@ func TestInitDatabaseFromFreezer(t *testing.T) {
 		blocks = append(blocks, block)
 	}
 
-	require.NoError(t, InitDatabaseFromFreezer(db))
+	InitDatabaseFromFreezer(db)
 
 	last := blocks[len(blocks)-1]
 	assert.Equal(t, last.Hash(), ReadHeadHeaderHash(db))

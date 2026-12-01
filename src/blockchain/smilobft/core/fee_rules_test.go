@@ -85,8 +85,9 @@ func TestFeeRules(t *testing.T) {
 			}, statedb, statedb, c.config, vm.Config{})
 			pool := new(GasPool).AddGas(10 * gasLimit)
 			msg := types.NewMessage(from, &to, 0, new(big.Int), gasLimit, big.NewInt(price), nil, false)
-			_, used, failed, err := ApplyMessage(evm, msg, pool)
+			result, err := ApplyMessage(evm, msg, pool)
 			require.NoError(t, err)
+			used, failed := result.UsedGas, result.Failed()
 			require.Equal(t, c.reverts, failed)
 			require.True(t, used >= 21000 && used < gasLimit, "used %d", used)
 

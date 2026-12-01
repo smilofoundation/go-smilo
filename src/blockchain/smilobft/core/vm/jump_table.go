@@ -18,8 +18,6 @@
 package vm
 
 import (
-	"errors"
-
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
@@ -29,8 +27,6 @@ type (
 	// memorySizeFunc returns the required size, and whether the operation overflowed a uint64
 	memorySizeFunc func(*Stack) (size uint64, overflow bool)
 )
-
-var errGasUintOverflow = errors.New("gas uint64 overflow")
 
 type operation struct {
 	// execute is the operation function

@@ -42,6 +42,7 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - go-smilo may have its own version of what upstream adds. Quorum had six `SimulatedBackend` methods before go-ethereum did, and the merge kept both copies.
 - When upstream changes how an event travels (1.9.10: pending logs from the bus to a feed), check the sender and the receivers. Merged receivers waiting on a feed our miner never fills fail silently.
 - An upstream test can assume a fixed limit which a go-smilo chain sets itself, such as the transaction size.
+- The Docker specs build against go-smilo's Go code. A rename there (1.9.14: `utils.RPCPortFlag` to `HTTPPortFlag`) stops them compiling: it needs a branch of the same name in the regression repository.
 - A tool upstream adds may need a large dependency, as the Route53 deployer needs the AWS SDK. Leaving it out means removing its command too.
 - A comment saying why we do something upstream doesn't is a warning. Resolving 1.9.10 we dropped a line whose comment said it kept the new block's difficulty cached, and the start-stop tests then crashed on a stopped node.
 - Removing a service removes its config section. `dumpconfig` had written it into config files, and the node then refuses to start. 1.9.8 did this with the dashboard.
@@ -61,6 +62,11 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - A new default can point at Ethereum. 1.9.11 turns on DNS discovery of Ethereum's nodes: our list of trees is empty on purpose.
 - Our copy of a Quorum function may differ from Quorum's. A commit to fix lint turned the permission check around. Where code looks odd, compare it with where it came from.
 - When upstream renames a file we changed, check that our change arrived in the new one.
+- A change go-smilo already ported can be applied a second time without a conflict. 1.9.14 locked `importMu` twice in `ImportECDSA`, and the test hung until its timeout. Compare added lines with their neighbours.
+- A shortcut upstream adds around funds does not know SmiloPay. 1.9.14 caps an estimate by the balance and then treats "insufficient funds" as final: it is capped by SmiloPay too.
+- Where two states are involved, check every place which makes an EVM, not only block processing. `GetEVM` chose a private state and passed another one, and the tracer's replays had none chosen: value to a new account failed from `v1.9.7.0` to `v1.9.13.0`. Block processing was right, so no chain test saw it.
+- Both sides can add a parameter of the same type. `MakeChain` had our `useExist bool` and upstream's `readOnly bool`: it needs both, in every caller.
+- Code upstream commented out of an earlier port can be the code a later release brings: the transaction indexer was here since Autonity 0.6.0. Check what it was waiting for.
 - A new check at start-up can reject our own presets. `v1.9.7.0` brought go-ethereum's check of the fork order, and `--sport` and `--testnet` did not start until after `v1.9.13.0`. No test started them. Tests now start both and run a network with their rules.
 - `--rinkeby` and `--goerli` don't build Ethereum's genesis blocks, since at least `v1.9.2.5`: our accounts have SmiloPay. `params.RinkebyGenesisHash` and `GoerliGenesisHash` are not ours.
 - A rewrite brings bugs which upstream fixes many releases later. 1.9.11's `goja` console crashed on `admin.sleep()`; the fixes came from 1.9.14 to 1.9.23, and one case never was. Its new send loops could block the node, fixed in 1.9.16.
@@ -95,9 +101,12 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - Repeating a heavy test hundreds of times can run a shared machine out of memory.
 - A test can fail by chance of the process: the snapshot's bloom filter picks random byte offsets at start, so `-count` repeats don't vary them. Force the values to reproduce. 1.9.13's tests for stale layers failed about one run in 25.
 - The `eth/downloader` tests can hang when the machine is loaded: two of six runs of `v1.9.11.0`'s code at once hung in the throttling tests. Before blaming a step, run the same load on the release before it.
+- Start the plain modes too and send a transaction. No go-smilo Clique chain ever got past block 1, and `--dev` mined nothing: the engine signed the hash of a hash. Clique's own tests sign with their own function, so they passed. Test a signing path with a function which hashes, as a wallet does.
+- A test whose matcher times out reports empty output. Before reading a failure as the bug, check that the test passes with the fix: one of ours failed both ways.
 - A flag which no test turns on can be broken for years. `--permissioned` refused every listed node, and the node panicked when it stopped.
 - To check that a test guards a change, remove the whole behaviour. Reverting half of upstream's dialer left a test passing for the wrong reason.
 - Run a new test many times on one CPU too (`-cpu=1 -count=100`). One of ours passed here and failed 79 of 100 that way: `personal.newAccount` returns before the account manager has the account.
+- A pipe hides a test's exit status: `go test | grep` succeeds when the tests fail to build. Use `set -o pipefail` before a commit which depends on it.
 - Loading something is not using it. A test which loaded every console extension passed while the commands crashed.
 - Throw every kind of argument at what users type into: `console/robustness_test.go` found a timer and a printer crash after the known ones were fixed.
 - blackbox can come up without its socket, which failed the end to end test twice on CI. Its server start defers a removal of the socket path and creates the socket in a goroutine (`src/server/server.go` of Smilo-blackbox). When the removal runs second, the socket is gone and blackbox runs on. The test restarts it. The fix is Smilo-blackbox pull request #32; go-smilo ships built binaries (`build/third-party`), so it reaches nodes only once those are rebuilt, and until then a real node may need a restart too.
