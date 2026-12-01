@@ -748,7 +748,7 @@ func (bc *BlockChain) ExportN(w io.Writer, first uint64, last uint64) error {
 	return nil
 }
 
-// insert injects a new head block into the current block chain. This method
+// writeHeadBlock injects a new head block into the current block chain. This method
 // assumes that the block is indeed a true head. It will also reset the head
 // header and the head fast sync block to this very same block if they are older
 // or if they are on a different side chain.
@@ -1490,12 +1490,6 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 	localTd := bc.GetTd(currentBlock.Hash(), currentBlock.NumberU64())
 	externTd := new(big.Int).Add(block.Difficulty(), ptd)
 
-	// Irrelevant of the canonical status, write the block itself to the database.
-	// Going through the header chain also keeps the TD of the new block cached.
-	if err := bc.hc.WriteTd(block.Hash(), block.NumberU64(), externTd); err != nil {
-		return NonStatTy, err
-	}
-
 	log.Debug("Call network permissioning logic before committing the state, UpdateEnodesWhitelist")
 	if bc.chainConfig.Istanbul != nil || bc.chainConfig.SportDAO != nil {
 		err = bc.GetAutonityContract().UpdateEnodesWhitelist(state, block)
@@ -1533,6 +1527,9 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 	if err := blockBatch.Write(); err != nil {
 		log.Crit("Failed to write block into disk", "err", err)
 	}
+	// Keep the difficulty of the new block cached: parts of a stopping node still
+	// ask for the head's once the database is closed.
+	bc.hc.tdCache.Add(block.Hash(), new(big.Int).Set(externTd))
 	// Commit all cached state changes into underlying memory database.
 	root, err := state.Commit(bc.chainConfig.IsEIP158(block.Number()))
 	if err != nil {

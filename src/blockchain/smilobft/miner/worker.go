@@ -104,6 +104,9 @@ type worker struct {
 	chainConfig *params.ChainConfig
 	engine      consensus.Engine
 
+	// Feeds
+	pendingLogsFeed event.Feed
+
 	mu sync.Mutex
 
 	gasFloor uint64
@@ -340,7 +343,7 @@ func (self *worker) update() {
 					txs[acc] = append(txs[acc], tx)
 				}
 				txset := types.NewTransactionsByPriceAndNonce(self.current.signer, txs)
-				self.current.commitTransactions(self.mux, txset, self.chain, self.coinbase)
+				self.current.commitTransactions(&self.pendingLogsFeed, txset, self.chain, self.coinbase)
 				self.updateSnapshot()
 				self.currentMu.Unlock()
 			} else if self.current.header != nil && self.current.Block != nil {
@@ -565,7 +568,7 @@ func (self *worker) commitNewWork(timestamp int64) {
 
 	txs := types.NewTransactionsByPriceAndNonce(self.current.signer, pending)
 
-	work.commitTransactions(self.mux, txs, self.chain, self.coinbase)
+	work.commitTransactions(&self.pendingLogsFeed, txs, self.chain, self.coinbase)
 
 	// compute uncles for the new block.
 	var (
@@ -634,7 +637,7 @@ func (self *worker) updateSnapshot() {
 	self.snapshotState = self.current.state.Copy()
 }
 
-func (env *Work) commitTransactions(mux *cmn.TypeMux, txs *types.TransactionsByPriceAndNonce, bc *core.BlockChain, coinbase common.Address) {
+func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.TransactionsByPriceAndNonce, bc *core.BlockChain, coinbase common.Address) {
 	if env.gasPool == nil {
 		env.gasPool = new(core.GasPool).AddGas(env.header.GasLimit)
 	}
@@ -700,23 +703,17 @@ func (env *Work) commitTransactions(mux *cmn.TypeMux, txs *types.TransactionsByP
 		}
 	}
 
-	if len(coalescedLogs) > 0 || env.tcount > 0 {
+	if len(coalescedLogs) > 0 {
 		// make a copy, the state caches the logs and these logs get "upgraded" from pending to mined
 		// logs by filling in the block hash when the block was mined by the local miner. This can
-		// cause a race condition if a log was "upgraded" before the PendingLogsEvent is processed.
+		// cause a race condition if a log was "upgraded" before they are processed.
 		cpy := make([]*types.Log, len(coalescedLogs))
 		for i, l := range coalescedLogs {
 			cpy[i] = new(types.Log)
 			*cpy[i] = *l
 		}
-		go func(logs []*types.Log, tcount int) {
-			if len(logs) > 0 {
-				mux.Post(core.PendingLogsEvent{Logs: logs})
-			}
-			if tcount > 0 {
-				mux.Post(core.PendingStateEvent{})
-			}
-		}(cpy, env.tcount)
+		// not under the miner's locks, a subscriber can be slow
+		go pendingLogs.Send(cpy)
 	}
 }
 
