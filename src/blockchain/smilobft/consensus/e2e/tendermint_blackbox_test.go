@@ -64,9 +64,26 @@ func (n *network) stop() {
 	}
 	if n.t.Failed() {
 		n.t.Logf("node and blackbox logs are kept in %s", n.dir)
+		// on CI the log lines are all there is to see
+		logs, _ := filepath.Glob(filepath.Join(n.dir, "n*", "*.log"))
+		for _, log := range logs {
+			n.t.Logf("== end of %s:\n%s", strings.TrimPrefix(log, n.dir), lastLines(log, 15))
+		}
 		return
 	}
 	os.RemoveAll(n.dir)
+}
+
+func lastLines(file string, n int) string {
+	data, err := ioutil.ReadFile(file)
+	if err != nil {
+		return err.Error()
+	}
+	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // newNetwork builds geth, makes the keys of the nodes and starts their vaults.
@@ -82,6 +99,8 @@ func newNetwork(t *testing.T) *network {
 	dir, err := ioutil.TempDir("", "tm")
 	require.NoError(t, err)
 	nw := &network{t: t, root: root, dir: dir}
+	// registered here, so that a failed set up also stops what it started
+	t.Cleanup(nw.stop)
 
 	nw.geth = filepath.Join(dir, "geth")
 	run(t, root, "go", "build", "-o", nw.geth, "./src/blockchain/smilobft/cmd/geth")
@@ -166,7 +185,6 @@ func (nw *network) startValidators(genesis, rpcAPI string) {
 
 func TestTendermintPrivateTransactions(t *testing.T) {
 	nw := newNetwork(t)
-	defer nw.stop()
 	nw.startValidators(writeGenesis(t, nw.dir, nw.nodes), "eth,net,web3,personal,tendermint,admin")
 	nodes := nw.nodes
 

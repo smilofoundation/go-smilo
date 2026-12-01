@@ -28,7 +28,6 @@ import (
 // proposers are the winners of the draws, and processes transactions.
 func TestSportLottery(t *testing.T) {
 	nw := newNetwork(t)
-	defer nw.stop()
 	nw.startValidators(writeSportGenesis(t, nw.dir, nw.nodes), "eth,net,web3,personal,smilobft,sport,admin")
 	nodes := nw.nodes
 
