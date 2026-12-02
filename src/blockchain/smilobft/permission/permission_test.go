@@ -135,35 +135,31 @@ func setup() {
 		t.Fatalf("failed to register New Ethereum protocol: %v", err)
 	}
 
-	if err := stack.Register(func(ctx *node.ServiceContext) (node.Service, error) {
-		return eth.New(ctx, &eth.Config{
-			Genesis:         genesis,
-			NetworkId:       genesis.Config.ChainID.Uint64(),
-			SyncMode:        downloader.FullSync,
-			DatabaseCache:   256,
-			DatabaseHandles: 256,
-			TxPool:          core.DefaultTxPoolConfig,
-			GPO:             eth.DefaultConfig.GPO,
-			Ethash:          eth.DefaultConfig.Ethash,
+	ethereum, err = eth.New(stack, &eth.Config{
+		Genesis:         genesis,
+		NetworkId:       genesis.Config.ChainID.Uint64(),
+		SyncMode:        downloader.FullSync,
+		DatabaseCache:   256,
+		DatabaseHandles: 256,
+		TxPool:          core.DefaultTxPoolConfig,
+		GPO:             eth.DefaultConfig.GPO,
+		Ethash:          eth.DefaultConfig.Ethash,
 
-			Miner: miner.Config{
-				Etherbase: guardianAddress,
-				GasFloor:  genesis.GasLimit * 9 / 10,
-				GasCeil:   genesis.GasLimit * 11 / 10,
-				GasPrice:  big.NewInt(1),
-				Recommit:  time.Second,
-			},
-		}, nil)
-	}); err != nil {
+		Miner: miner.Config{
+			Etherbase: guardianAddress,
+			GasFloor:  genesis.GasLimit * 9 / 10,
+			GasCeil:   genesis.GasLimit * 11 / 10,
+			GasPrice:  big.NewInt(1),
+			Recommit:  time.Second,
+		},
+	}, nil)
+	if err != nil {
 		t.Fatalf("failed to register Ethereum protocol: %v", err)
 	}
 
 	// Start the node and assemble the JavaScript console around it
 	if err = stack.Start(); err != nil {
 		t.Fatalf("failed to start test stack: %v", err)
-	}
-	if err := stack.Service(&ethereum); err != nil {
-		t.Fatal(err)
 	}
 	backend = backends.NewSimulatedBackendFrom(ethereum)
 
@@ -531,7 +527,7 @@ func typicalPermissionCtrl(t *testing.T) *PermissionCtrl {
 		},
 		SubOrgDepth:   big.NewInt(3),
 		SubOrgBreadth: big.NewInt(3),
-	})
+	}, ethereum)
 	if err != nil {
 		t.Fatal("NewQuorumPermissionCtrl", err)
 	}

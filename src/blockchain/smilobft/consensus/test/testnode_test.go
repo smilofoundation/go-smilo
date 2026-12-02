@@ -11,11 +11,11 @@ import (
 	"go-smilo/src/blockchain/smilobft/node"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/accounts"
 	"go-smilo/src/blockchain/smilobft/accounts/keystore"
-	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/core"
-	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/eth"
 )
 
@@ -30,6 +30,7 @@ type testNode struct {
 	isInited                bool
 	wasStopped              bool //fixme should be removed
 	node                    *node.Node
+	rebuild                 func() (*node.Node, *eth.Smilo, error) // makes the node again: a stopped node can not start
 	enode                   *enode.Node
 	service                 *eth.Smilo
 	eventChan               chan core.ChainEvent
@@ -46,12 +47,12 @@ type testNode struct {
 }
 
 type netNode struct {
-	listener                []net.Listener
-	privateKey              *ecdsa.PrivateKey
-	address                 string
-	port                    int
-	url                     string
-	rpcPort                 int
+	listener   []net.Listener
+	privateKey *ecdsa.PrivateKey
+	address    string
+	port       int
+	url        string
+	rpcPort    int
 }
 
 func (n *netNode) EthAddress() common.Address {
@@ -64,6 +65,13 @@ type block struct {
 }
 
 func (validator *testNode) startNode() error {
+	if validator.wasStopped {
+		// a stopped node is made again, on the same data, as a process which starts again
+		var err error
+		if validator.node, validator.service, err = validator.rebuild(); err != nil {
+			return fmt.Errorf("cannot make the node again %s", err)
+		}
+	}
 	// Inject the signer key and start sealing with it
 	store := validator.node.AccountManager().Backends(keystore.KeyStoreType)[0].(*keystore.KeyStore)
 
@@ -95,8 +103,6 @@ func (validator *testNode) startNode() error {
 	if err = store.Unlock(signer, ""); err != nil {
 		return fmt.Errorf("cant unlock: %s", err)
 	}
-
-	validator.node.ResetEventMux()
 
 	if err := validator.node.Start(); err != nil {
 		return fmt.Errorf("cannot start a node %s", err)
@@ -146,7 +152,7 @@ func (validator *testNode) stopNode() error {
 }
 
 func (validator *testNode) forceStopNode() error {
-	if err := validator.node.Stop(); err != nil {
+	if err := validator.node.Close(); err != nil {
 		return fmt.Errorf("cannot stop a node on block %d: %q", validator.lastBlock, err)
 	}
 	validator.node.Wait()
@@ -157,9 +163,9 @@ func (validator *testNode) forceStopNode() error {
 }
 
 func (validator *testNode) startService() error {
-	var ethereum *eth.Smilo
-	if err := validator.node.Service(&ethereum); err != nil {
-		return fmt.Errorf("cant start a node %s", err)
+	ethereum := validator.service
+	if ethereum == nil {
+		return fmt.Errorf("cant start a node: no ethereum service")
 	}
 
 	time.Sleep(100 * time.Millisecond)

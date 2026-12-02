@@ -90,7 +90,8 @@ func (sb *Backend) Author(header *types.Header) (common.Address, error) {
 // VerifyHeader checks whether a header conforms to the consensus rules of a
 // given engine. Verifying the seal may be done optionally here, or explicitly
 // via the VerifySeal method.
-func (sb *Backend) VerifyHeader(chain consensus.ChainReader, header *types.Header, _ bool) error {
+func (sb *Backend) VerifyHeader(headerChain consensus.ChainHeaderReader, header *types.Header, _ bool) error {
+	chain := consensus.ToChainReader(headerChain)
 	return sb.verifyHeader(header, chain.GetHeaderByHash(header.ParentHash))
 }
 
@@ -158,7 +159,8 @@ func (sb *Backend) verifyHeaderAgainstParent(header, parent *types.Header) error
 // concurrently. The method returns a quit channel to abort the operations and
 // a results channel to retrieve the async verifications (the order is that of
 // the input slice).
-func (sb *Backend) VerifyHeaders(chain consensus.ChainReader, headers []*types.Header, seals []bool) (chan<- struct{}, <-chan error) {
+func (sb *Backend) VerifyHeaders(headerChain consensus.ChainHeaderReader, headers []*types.Header, seals []bool) (chan<- struct{}, <-chan error) {
+	chain := consensus.ToChainReader(headerChain)
 	abort := make(chan struct{}, 1)
 	results := make(chan error, len(headers))
 	go func() {
@@ -266,7 +268,8 @@ func (sb *Backend) verifyCommittedSeals(header, parent *types.Header) error {
 
 // VerifySeal checks whether the crypto seal on a header is valid according to
 // the consensus rules of the given engine.
-func (sb *Backend) VerifySeal(chain consensus.ChainReader, header *types.Header) error {
+func (sb *Backend) VerifySeal(headerChain consensus.ChainHeaderReader, header *types.Header) error {
+	chain := consensus.ToChainReader(headerChain)
 	// Ensure the signer is part of the committee
 
 	// The genesis block is not signed.
@@ -289,7 +292,8 @@ func (sb *Backend) VerifySeal(chain consensus.ChainReader, header *types.Header)
 
 // Prepare initializes the consensus fields of a block header according to the
 // rules of a particular engine. The changes are executed inline.
-func (sb *Backend) Prepare(chain consensus.ChainReader, header *types.Header) error {
+func (sb *Backend) Prepare(headerChain consensus.ChainHeaderReader, header *types.Header) error {
+	chain := consensus.ToChainReader(headerChain)
 	// unused fields, force to set to empty
 	header.Coinbase = sb.Address()
 	header.Nonce = emptyNonce
@@ -467,7 +471,7 @@ func (sb *Backend) isResultChanNil() bool {
 // CalcDifficulty is the difficulty adjustment algorithm. It returns the difficulty
 // that a new block should have based on the previous blocks in the blockchain and the
 // current signer.
-func (sb *Backend) CalcDifficulty(chain consensus.ChainReader, time uint64, parent *types.Header) *big.Int {
+func (sb *Backend) CalcDifficulty(headerChain consensus.ChainHeaderReader, time uint64, parent *types.Header) *big.Int {
 	return defaultDifficulty
 }
 
@@ -493,7 +497,8 @@ func (sb *Backend) AddSeal(block *types.Block) (*types.Block, error) {
 }
 
 // APIs returns the RPC APIs this consensus engine provides.
-func (sb *Backend) APIs(chain consensus.ChainReader) []rpc.API {
+func (sb *Backend) APIs(headerChain consensus.ChainHeaderReader) []rpc.API {
+	chain := consensus.ToChainReader(headerChain)
 	return []rpc.API{{
 		Namespace: "tendermint",
 		Version:   "1.0",

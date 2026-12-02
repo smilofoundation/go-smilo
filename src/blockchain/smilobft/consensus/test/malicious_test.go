@@ -10,7 +10,7 @@ import (
 )
 
 func TestTendermintOneMalicious(t *testing.T) {
-	if testing.Short()  || CONSENSUS_TEST_MODE != "tendermint" {
+	if testing.Short() || CONSENSUS_TEST_MODE != "tendermint" {
 		t.Skip("skipping test in short mode")
 	}
 	addedValidatorsBlocks := make(map[common.Hash]uint64)

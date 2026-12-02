@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"fmt"
+	smilonode "go-smilo/src/blockchain/smilobft/node"
 	mrand "math/rand"
 	"sync"
 	"testing"
@@ -174,19 +175,24 @@ func initBloom(t *testing.T) {
 func initialize(t *testing.T) {
 	initBloom(t)
 
-	var err error
-
 	for i := 0; i < NumNodes; i++ {
 		var node TestNode
 		b := make([]byte, BloomFilterSize)
 		copy(b, masterBloomFilter)
-		node.shh = New(&DefaultConfig)
+		stack, err := smilonode.New(&smilonode.Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		node.shh, err = New(stack, &DefaultConfig)
+		if err != nil {
+			t.Fatal(err)
+		}
 		node.shh.SetMinimumPoW(masterPow)
 		node.shh.SetBloomFilter(b)
 		if !bytes.Equal(node.shh.BloomFilter(), masterBloomFilter) {
 			t.Fatalf("bloom mismatch on init.")
 		}
-		node.shh.Start(nil)
+		node.shh.Start()
 		topics := make([]TopicType, 0)
 		topics = append(topics, sharedTopic)
 		f := Filter{KeySym: sharedKey}
@@ -489,7 +495,7 @@ func checkBloomFilterExchange(t *testing.T) {
 	}
 }
 
-//two generic whisper node handshake
+// two generic whisper node handshake
 func TestPeerHandshakeWithTwoFullNode(t *testing.T) {
 	w1 := Whisper{}
 	p1 := newPeer(&w1, p2p.NewPeer(enode.ID{}, "test", []p2p.Cap{}), &rwStub{[]interface{}{ProtocolVersion, uint64(123), make([]byte, BloomFilterSize), false}})
@@ -499,7 +505,7 @@ func TestPeerHandshakeWithTwoFullNode(t *testing.T) {
 	}
 }
 
-//two generic whisper node handshake. one don't send light flag
+// two generic whisper node handshake. one don't send light flag
 func TestHandshakeWithOldVersionWithoutLightModeFlag(t *testing.T) {
 	w1 := Whisper{}
 	p1 := newPeer(&w1, p2p.NewPeer(enode.ID{}, "test", []p2p.Cap{}), &rwStub{[]interface{}{ProtocolVersion, uint64(123), make([]byte, BloomFilterSize)}})
@@ -509,7 +515,7 @@ func TestHandshakeWithOldVersionWithoutLightModeFlag(t *testing.T) {
 	}
 }
 
-//two light nodes handshake. restriction disabled
+// two light nodes handshake. restriction disabled
 func TestTwoLightPeerHandshakeRestrictionOff(t *testing.T) {
 	w1 := Whisper{}
 	w1.settings.Store(restrictConnectionBetweenLightClientsIdx, false)
@@ -521,7 +527,7 @@ func TestTwoLightPeerHandshakeRestrictionOff(t *testing.T) {
 	}
 }
 
-//two light nodes handshake. restriction enabled
+// two light nodes handshake. restriction enabled
 func TestTwoLightPeerHandshakeError(t *testing.T) {
 	w1 := Whisper{}
 	w1.settings.Store(restrictConnectionBetweenLightClientsIdx, true)

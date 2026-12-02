@@ -32,6 +32,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/cmd/utils"
 	"go-smilo/src/blockchain/smilobft/eth"
+	"go-smilo/src/blockchain/smilobft/internal/ethapi"
 	"go-smilo/src/blockchain/smilobft/node"
 	"go-smilo/src/blockchain/smilobft/params"
 	whisper "go-smilo/src/blockchain/smilobft/whisper/whisperv6"
@@ -119,6 +120,7 @@ func defaultNodeConfig() node.Config {
 	return cfg
 }
 
+// makeConfigNode loads geth configuration and creates a blank node instance.
 func makeConfigNode(ctx *cli.Context) (*node.Node, gethConfig) {
 
 	log.Warn(`
@@ -182,22 +184,26 @@ func enableWhisper(ctx *cli.Context) bool {
 	return false
 }
 
-func makeFullNode(ctx *cli.Context) *node.Node {
+// makeFullNode loads geth configuration and creates the Smilo backend.
+func makeFullNode(ctx *cli.Context) (*node.Node, ethapi.Backend) {
 	log.Info("$$$$$$$$$ makeFullNode, will RegisterEthService")
 	stack, cfg := makeConfigNode(ctx)
 
 	initGenesisOnStart(ctx, stack)
 
-	utils.RegisterEthService(stack, &cfg.Eth)
-
-	// this must be done first to make sure plugin manager is fully up.
-	// any fatal at this point is safe
+	// The plugin manager goes first: what is registered after it can use it, and it
+	// starts first. Any fatal error at this point is safe.
 	if cfg.Node.Plugins != nil {
 		utils.RegisterPluginService(stack, &cfg.Node, ctx.Bool(utils.PluginSkipVerifyFlag.Name), ctx.Bool(utils.PluginLocalVerifyFlag.Name), ctx.String(utils.PluginPublicKeyFlag.Name))
 	}
 
+	backend, ethService := utils.RegisterEthService(stack, &cfg.Eth)
+
 	if cfg.Node.IsPermissionEnabled() {
-		utils.RegisterPermissionService(stack)
+		if ethService == nil {
+			utils.Fatalf("Permissions need a full node, not a light client")
+		}
+		utils.RegisterPermissionService(stack, ethService)
 	}
 
 	// Whisper must be explicitly enabled by specifying at least 1 whisper flag or in dev mode
@@ -217,13 +223,13 @@ func makeFullNode(ctx *cli.Context) *node.Node {
 	}
 	// Configure GraphQL if requested
 	if ctx.GlobalIsSet(utils.GraphQLEnabledFlag.Name) {
-		utils.RegisterGraphQLService(stack, cfg.Node.GraphQLEndpoint(), cfg.Node.GraphQLCors, cfg.Node.GraphQLVirtualHosts, cfg.Node.HTTPTimeouts)
+		utils.RegisterGraphQLService(stack, backend, cfg.Node)
 	}
 	// Add the Ethereum Stats daemon if requested.
 	if cfg.Ethstats.URL != "" {
-		utils.RegisterEthStatsService(stack, cfg.Ethstats.URL)
+		utils.RegisterEthStatsService(stack, backend, cfg.Ethstats.URL)
 	}
-	return stack
+	return stack, backend
 }
 
 // dumpConfig is the dumpconfig command.
@@ -256,15 +262,13 @@ func dumpConfig(ctx *cli.Context) error {
 }
 
 // smiloValidateConsensus checks if a consensus was used. The node is killed if consensus was not used
-func smiloValidateConsensus(stack *node.Node) {
-	var smilo *eth.Smilo
-
-	err := stack.Service(&smilo)
-	if err != nil {
-		log.Warn("Error retrieving Smilo service:", "err", err)
+func smiloValidateConsensus(backend ethapi.Backend) {
+	if backend == nil || backend.ChainConfig() == nil {
+		log.Warn("Consensus not specified")
+		return
 	}
-
-	if smilo == nil || smilo.ChainConfig() == nil || smilo.ChainConfig().Sport == nil && smilo.ChainConfig().Istanbul == nil && smilo.ChainConfig().SportDAO == nil && smilo.ChainConfig().Tendermint == nil && smilo.ChainConfig().Clique == nil {
+	config := backend.ChainConfig()
+	if config.Sport == nil && config.Istanbul == nil && config.SportDAO == nil && config.Tendermint == nil && config.Clique == nil {
 		log.Warn("Consensus not specified")
 	}
 }

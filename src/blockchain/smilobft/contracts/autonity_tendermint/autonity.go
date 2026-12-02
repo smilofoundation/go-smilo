@@ -119,7 +119,7 @@ func (ac *Contract) MeasureMetricsOfNetworkEconomic(header *types.Header, stateD
 	ac.metrics.SubmitEconomicMetrics(&v, stateDB, header.Number.Uint64(), ac.bc.Config().AutonityContractConfig.Operator)
 }
 
-func (ac *Contract) GetCommittee(chain consensus.ChainReader, header *types.Header, statedb *state.StateDB) (types.Committee, error) {
+func (ac *Contract) GetCommittee(chain consensus.ChainHeaderReader, header *types.Header, statedb *state.StateDB) (types.Committee, error) {
 	// The Autonity Contract is not deployed yet at block #1, the committee is supposed to remains the same as genesis.
 	if header.Number.Cmp(big.NewInt(1)) == 0 {
 		return chain.GetHeaderByNumber(0).Committee, nil

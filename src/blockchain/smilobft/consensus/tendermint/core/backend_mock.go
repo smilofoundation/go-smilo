@@ -60,7 +60,8 @@ func (mr *MockBackendMockRecorder) Author(header interface{}) *gomock.Call {
 }
 
 // VerifyHeader mocks base method
-func (m *MockBackend) VerifyHeader(chain consensus.ChainReader, header *types.Header, seal bool) error {
+func (m *MockBackend) VerifyHeader(headerChain consensus.ChainHeaderReader, header *types.Header, seal bool) error {
+	chain := consensus.ToChainReader(headerChain)
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "VerifyHeader", chain, header, seal)
 	ret0, _ := ret[0].(error)
@@ -74,7 +75,8 @@ func (mr *MockBackendMockRecorder) VerifyHeader(chain, header, seal interface{})
 }
 
 // VerifyHeaders mocks base method
-func (m *MockBackend) VerifyHeaders(chain consensus.ChainReader, headers []*types.Header, seals []bool) (chan<- struct{}, <-chan error) {
+func (m *MockBackend) VerifyHeaders(headerChain consensus.ChainHeaderReader, headers []*types.Header, seals []bool) (chan<- struct{}, <-chan error) {
+	chain := consensus.ToChainReader(headerChain)
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "VerifyHeaders", chain, headers, seals)
 	ret0, _ := ret[0].(chan<- struct{})
@@ -103,7 +105,8 @@ func (mr *MockBackendMockRecorder) VerifyUncles(chain, block interface{}) *gomoc
 }
 
 // VerifySeal mocks base method
-func (m *MockBackend) VerifySeal(chain consensus.ChainReader, header *types.Header) error {
+func (m *MockBackend) VerifySeal(headerChain consensus.ChainHeaderReader, header *types.Header) error {
+	chain := consensus.ToChainReader(headerChain)
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "VerifySeal", chain, header)
 	ret0, _ := ret[0].(error)
@@ -117,7 +120,8 @@ func (mr *MockBackendMockRecorder) VerifySeal(chain, header interface{}) *gomock
 }
 
 // Prepare mocks base method
-func (m *MockBackend) Prepare(chain consensus.ChainReader, header *types.Header) error {
+func (m *MockBackend) Prepare(headerChain consensus.ChainHeaderReader, header *types.Header) error {
+	chain := consensus.ToChainReader(headerChain)
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Prepare", chain, header)
 	ret0, _ := ret[0].(error)
@@ -217,7 +221,8 @@ func (mr *MockBackendMockRecorder) CoreState() *gomock.Call {
 }
 
 // CalcDifficulty mocks base method
-func (m *MockBackend) CalcDifficulty(chain consensus.ChainReader, time uint64, parent *types.Header) *big.Int {
+func (m *MockBackend) CalcDifficulty(headerChain consensus.ChainHeaderReader, time uint64, parent *types.Header) *big.Int {
+	chain := consensus.ToChainReader(headerChain)
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "CalcDifficulty", chain, time, parent)
 	ret0, _ := ret[0].(*big.Int)
@@ -231,7 +236,8 @@ func (mr *MockBackendMockRecorder) CalcDifficulty(chain, time, parent interface{
 }
 
 // APIs mocks base method
-func (m *MockBackend) APIs(chain consensus.ChainReader) []rpc.API {
+func (m *MockBackend) APIs(headerChain consensus.ChainHeaderReader) []rpc.API {
+	chain := consensus.ToChainReader(headerChain)
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "APIs", chain)
 	ret0, _ := ret[0].([]rpc.API)

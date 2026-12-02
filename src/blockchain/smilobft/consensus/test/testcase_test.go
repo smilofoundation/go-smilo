@@ -210,7 +210,7 @@ func runTest(t *testing.T, test *testCase) {
 		peer.listener[1].Close()
 
 		rates := test.networkRates[i]
-		peer.node, err = makePeer(genesis, peer.privateKey, fmt.Sprintf("127.0.0.1:%d", peer.port), peer.rpcPort, rates.in, rates.out, permissioned, engineConstructor)
+		peer.node, peer.service, peer.rebuild, err = makePeer(genesis, peer.privateKey, fmt.Sprintf("127.0.0.1:%d", peer.port), peer.rpcPort, rates.in, rates.out, permissioned, engineConstructor)
 		if err != nil {
 			t.Fatal("cant make a node", i, err)
 		}

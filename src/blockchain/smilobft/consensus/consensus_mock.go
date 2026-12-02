@@ -319,7 +319,7 @@ func (mr *MockEngineMockRecorder) CalcDifficulty(chain, time, parent interface{}
 }
 
 // APIs mocks base method
-func (m *MockEngine) APIs(chain ChainReader) []rpc.API {
+func (m *MockEngine) APIs(chain ChainHeaderReader) []rpc.API {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "APIs", chain)
 	ret0, _ := ret[0].([]rpc.API)
@@ -604,7 +604,7 @@ func (mr *MockPoWMockRecorder) CalcDifficulty(chain, time, parent interface{}) *
 }
 
 // APIs mocks base method
-func (m *MockPoW) APIs(chain ChainReader) []rpc.API {
+func (m *MockPoW) APIs(chain ChainHeaderReader) []rpc.API {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "APIs", chain)
 	ret0, _ := ret[0].([]rpc.API)
@@ -824,7 +824,7 @@ func (mr *MockBFTMockRecorder) CalcDifficulty(chain, time, parent interface{}) *
 }
 
 // APIs mocks base method
-func (m *MockBFT) APIs(chain ChainReader) []rpc.API {
+func (m *MockBFT) APIs(chain ChainHeaderReader) []rpc.API {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "APIs", chain)
 	ret0, _ := ret[0].([]rpc.API)

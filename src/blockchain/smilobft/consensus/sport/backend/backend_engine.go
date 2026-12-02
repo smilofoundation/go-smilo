@@ -143,7 +143,8 @@ func (sb *backend) Author(header *types.Header) (common.Address, error) {
 // VerifyHeader (clique override) checks whether a header conforms to the consensus rules of a
 // given engine. Verifying the seal may be done optionally here, or explicitly
 // via the VerifySeal method.
-func (sb *backend) VerifyHeader(chain consensus.ChainReader, header *types.Header, seal bool) error {
+func (sb *backend) VerifyHeader(headerChain consensus.ChainHeaderReader, header *types.Header, seal bool) error {
+	chain := consensus.ToChainReader(headerChain)
 	return sb.verifyHeader(chain, header, nil)
 }
 
@@ -232,7 +233,8 @@ func (sb *backend) verifyCascadingFields(chain consensus.ChainReader, header *ty
 // concurrently. The method returns a quit channel to abort the operations and
 // a results channel to retrieve the async verifications (the order is that of
 // the input slice).
-func (sb *backend) VerifyHeaders(chain consensus.ChainReader, headers []*types.Header, seals []bool) (chan<- struct{}, <-chan error) {
+func (sb *backend) VerifyHeaders(headerChain consensus.ChainHeaderReader, headers []*types.Header, seals []bool) (chan<- struct{}, <-chan error) {
+	chain := consensus.ToChainReader(headerChain)
 	abort := make(chan struct{})
 	results := make(chan error, len(headers))
 	go func() {
@@ -260,7 +262,8 @@ func (sb *backend) VerifyUncles(chain consensus.ChainReader, block *types.Block)
 
 // VerifySeal (clique override) checks whether the crypto seal on a header is valid according to
 // the consensus rules of the given engine.
-func (sb *backend) VerifySeal(chain consensus.ChainReader, header *types.Header) error {
+func (sb *backend) VerifySeal(headerChain consensus.ChainHeaderReader, header *types.Header) error {
+	chain := consensus.ToChainReader(headerChain)
 	// get parent header and ensure the signer is in parent's fullnode set
 	number := header.Number.Uint64()
 	if number == 0 {
@@ -276,7 +279,8 @@ func (sb *backend) VerifySeal(chain consensus.ChainReader, header *types.Header)
 
 // Prepare (clique override) initializes the consensus fields of a block header according to the
 // rules of a particular engine. The changes are executed inline.
-func (sb *backend) Prepare(chain consensus.ChainReader, header *types.Header) error {
+func (sb *backend) Prepare(headerChain consensus.ChainHeaderReader, header *types.Header) error {
+	chain := consensus.ToChainReader(headerChain)
 	// unused fields, force to set to empty
 	header.Nonce = emptyNonce
 	header.MixDigest = types.SportDigest
@@ -477,7 +481,8 @@ func (sb *backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 }
 
 // APIs (clique override) returns the RPC APIs this consensus engine provides.
-func (sb *backend) APIs(chain consensus.ChainReader) []rpc.API {
+func (sb *backend) APIs(headerChain consensus.ChainHeaderReader) []rpc.API {
+	chain := consensus.ToChainReader(headerChain)
 	return []rpc.API{{
 		Namespace: "smilobft",
 		Version:   "1.0",

@@ -66,7 +66,7 @@ func New(config *sport.Config, privateKey *ecdsa.PrivateKey, db ethdb.Database) 
 // ----------------------------------------------------------------------------
 
 // CalcDifficulty (clique override) always return zero
-func (sb *backend) CalcDifficulty(chain consensus.ChainReader, time uint64, parent *types.Header) *big.Int {
+func (sb *backend) CalcDifficulty(headerChain consensus.ChainHeaderReader, time uint64, parent *types.Header) *big.Int {
 	return new(big.Int)
 }
 

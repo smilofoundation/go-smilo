@@ -19,14 +19,14 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/log"
 	"go-smilo/src/blockchain/smilobft/cmn/keygenerator"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
-	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/eth"
 	"go-smilo/src/blockchain/smilobft/eth/downloader"
-	"github.com/ethereum/go-ethereum/log"
 	"go-smilo/src/blockchain/smilobft/node"
 	"go-smilo/src/blockchain/smilobft/p2p"
 	"go-smilo/src/blockchain/smilobft/params"
@@ -161,12 +161,22 @@ func makeGenesis(nodes map[string]*testNode, stakeholderName string) *core.Genes
 	return genesis
 }
 
-func makePeer(genesis *core.Genesis, nodekey *ecdsa.PrivateKey, listenAddr string, rpcPort int, inRate, outRate int64, permissioned bool, cons func(basic consensus.Engine) consensus.Engine) (*node.Node, error) { //здесь эта переменная-функция называется cons
-	// Define the basic configurations for the Ethereum node
+// makePeer makes a node, and says how to make it again on the same data: a node can not be
+// started again after it was stopped, as a process which starts again does not.
+func makePeer(genesis *core.Genesis, nodekey *ecdsa.PrivateKey, listenAddr string, rpcPort int, inRate, outRate int64, permissioned bool, cons func(basic consensus.Engine) consensus.Engine) (*node.Node, *eth.Smilo, func() (*node.Node, *eth.Smilo, error), error) {
 	datadir, err := ioutil.TempDir("", "")
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
+	rebuild := func() (*node.Node, *eth.Smilo, error) {
+		return buildPeer(datadir, genesis, nodekey, listenAddr, rpcPort, inRate, outRate, permissioned, cons)
+	}
+	stack, service, err := rebuild()
+	return stack, service, rebuild, err
+}
+
+func buildPeer(datadir string, genesis *core.Genesis, nodekey *ecdsa.PrivateKey, listenAddr string, rpcPort int, inRate, outRate int64, permissioned bool, cons func(basic consensus.Engine) consensus.Engine) (*node.Node, *eth.Smilo, error) { //здесь эта переменная-функция называется cons
+	// Define the basic configurations for the Ethereum node
 
 	if listenAddr == "" {
 		listenAddr = "0.0.0.0:0"
@@ -199,26 +209,25 @@ func makePeer(genesis *core.Genesis, nodekey *ecdsa.PrivateKey, listenAddr strin
 	// Start the node and configure a full Ethereum node on it
 	stack, err := node.New(configNode)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := stack.Register(func(ctx *node.ServiceContext) (node.Service, error) {
-		return eth.New(ctx, &eth.Config{
-			Genesis:         genesis,
-			NetworkId:       genesis.Config.ChainID.Uint64(),
-			SyncMode:        downloader.FullSync,
-			DatabaseCache:   256,
-			DatabaseHandles: 256,
-			TxPool:          core.DefaultTxPoolConfig,
-			Tendermint:      *config.DefaultConfig(),
-			// reject peers which are not on the autonity whitelist (--permissioned)
-			EnableNodePermissionFlag: permissioned,
-		}, cons)
-	}); err != nil {
-		return nil, err
+	ethService, err := eth.New(stack, &eth.Config{
+		Genesis:         genesis,
+		NetworkId:       genesis.Config.ChainID.Uint64(),
+		SyncMode:        downloader.FullSync,
+		DatabaseCache:   256,
+		DatabaseHandles: 256,
+		TxPool:          core.DefaultTxPoolConfig,
+		Tendermint:      *config.DefaultConfig(),
+		// reject peers which are not on the autonity whitelist (--permissioned)
+		EnableNodePermissionFlag: permissioned,
+	}, cons)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	// Start the node and return if successful
-	return stack, nil
+	return stack, ethService, nil
 }
 
 func maliciousTest(t *testing.T, test *testCase, validators map[string]*testNode) {
