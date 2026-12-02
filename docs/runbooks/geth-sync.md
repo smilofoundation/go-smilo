@@ -1,13 +1,13 @@
 # Sync with go-ethereum
 
-**TLDR:** go-smilo's node code is based on go-ethereum 1.9.16, synced from 1.9.7 so far. Autonity 0.10.1 and later are based on 1.10.16, so this sync comes before porting them. Take go-ethereum one patch release at a time.
+**TLDR:** go-smilo's node code is based on go-ethereum 1.9.17, synced from 1.9.7 so far. Autonity 0.10.1 and later are based on 1.10.16, so this sync comes before porting them. Take go-ethereum one patch release at a time.
 
 Read the [upgrade gotchas](../upgrade-gotchas.md) first.
 
 ## Where things stand (checked 2026-12-02)
 
-- go-smilo node code: geth 1.9.16, Quorum 2.6.0 (`params/version.go`). Steps 1.9.8 to 1.9.16 are done.
-- Vendored go-ethereum packages (`common`, `crypto`, `rlp` and so on): 1.9.16 (`vendor/modules.txt`).
+- go-smilo node code: geth 1.9.17, Quorum 2.6.0 (`params/version.go`). Steps 1.9.8 to 1.9.17 are done.
+- Vendored go-ethereum packages (`common`, `crypto`, `rlp` and so on): 1.9.17 (`vendor/modules.txt`).
 - Autonity releases, by the newest geth release in their history:
   - 0.6.0: 1.9.15
   - 0.7.0 and 0.7.1: 1.9.23
@@ -55,7 +55,7 @@ python3 -I .github/scripts/replay-upstream.py /path/to/geth v1.9.8..v1.9.9
 
 - Read upstream's own commits before resolving: `git log v1.9.8..v1.9.9 -- <file>`. "Theirs" is wrong where go-smilo is ahead (`accounts/abi`, enode URLs) or on an older generation (`miner`, `les`).
 - `KEPT`: upstream deleted a file which we had changed. Decide for each.
-- `vendored`: not merged. Check that the vendored version has the change already (`vendor/modules.txt`). If it has not, move the module to the release you are merging: `GOFLAGS=-mod=mod go get github.com/ethereum/go-ethereum@v1.9.16`, change the version lines of `vendor/modules.txt`, and run `python3 -I .github/scripts/vendor-sync.py github.com/ethereum/go-ethereum v1.9.16`. It prints the files it changes. Do the same for what `go get` moved with it (`git diff go.mod`). Don't run `go mod tidy`, which moves the language version to 1.23, nor `go mod vendor`, which needs it.
+- `vendored`: not merged. Check that the vendored version has the change already (`vendor/modules.txt`). If it has not, move the module to the release you are merging: `GOFLAGS=-mod=mod go get github.com/ethereum/go-ethereum@v1.9.17`, change the version lines of `vendor/modules.txt`, and run `python3 -I .github/scripts/vendor-sync.py github.com/ethereum/go-ethereum v1.9.17`. It prints the files it changes. Do the same for what `go get` moved with it (`git diff go.mod`). Don't run `go mod tidy`, which moves the language version to 1.23, nor `go mod vendor`, which needs it.
 - A new dependency may be vendored already. It still needs a line in `go.mod`, `## explicit` in `vendor/modules.txt`, and the same content as the official module.
 - Then `go build` and `go vet` of all packages, which finds imports a resolution has doubled.
 - Before the unit tests: `git submodule update --init src/blockchain/smilobft/tests/testdata`, or the vector tests pass without running anything.
@@ -73,7 +73,7 @@ python3 -I .github/scripts/replay-upstream.py /path/to/geth v1.9.8..v1.9.9
   - accounts also hold SmiloPay, so state roots differ from Ethereum's
   - the BFT engines and their hooks in `core`, `miner` and `eth`
   - the Autonity contract calls during block processing
-- Check go-ethereum's security advisories against the new version, by their vulnerable range, not only by the version which fixes them. One can be about what the release brings in: CVE-2020-26242 (`MULMOD` with a modulus of 0 crashes block processing) hits 1.9.16 and 1.9.17 only, through version 1.1.0 of the `uint256` library. Release 1.9.16 is only safe with `uint256` v1.1.1.
+- Check go-ethereum's security advisories against the new version, by their vulnerable range, not only by the version which fixes them. One can be about what the release brings in: CVE-2020-26242 (`MULMOD` with a modulus of 0 crashes block processing) hits 1.9.16 and 1.9.17 only, through version 1.1.0 of the `uint256` library. Releases 1.9.16 and 1.9.17 are only safe with `uint256` v1.1.1, which 1.9.18 adopted.
   `gh api '/repos/ethereum/go-ethereum/security-advisories?per_page=100&state=published' --jq '.[]|"\(.cve_id) \(.vulnerabilities[0].vulnerable_version_range)"'`
 - Verify as for an [Autonity release](autonity-release.md), including the end to end and Docker tests.
 - Write down every consensus or database format change. Existing chains need to know whether they can upgrade.

@@ -185,3 +185,8 @@ func TestPrivateContractSelfdestruct(t *testing.T) {
 		t.Error("the public state was touched by a private self destruct")
 	}
 }
+
+// isPrivate says whether the contract at addr lives in the private state.
+func (w *privateWorld) isPrivate(addr common.Address) bool {
+	return w.private.Exist(addr) && !w.public.Exist(addr)
+}

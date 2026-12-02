@@ -76,24 +76,25 @@ func (c *checkEnode) Run(input []byte) ([]byte, error) {
 }
 
 // precompile returns the precompiled contract at addr under the active rules.
-func (evm *EVM) precompile(addr common.Address) PrecompiledContract {
-	precompiles := PrecompiledContractsHomestead
-	if evm.chainRules.IsByzantium {
-		precompiles = PrecompiledContractsByzantium
-	}
-	if evm.chainRules.IsIstanbul {
-		precompiles = PrecompiledContractsIstanbul
-	}
-	if evm.chainRules.IsYoloV1 {
+func (evm *EVM) precompile(addr common.Address) (PrecompiledContract, bool) {
+	var precompiles map[common.Address]PrecompiledContract
+	switch {
+	case evm.chainRules.IsYoloV1:
 		precompiles = PrecompiledContractsYoloV1
+	case evm.chainRules.IsIstanbul:
+		precompiles = PrecompiledContractsIstanbul
+	case evm.chainRules.IsByzantium:
+		precompiles = PrecompiledContractsByzantium
+	default:
+		precompiles = PrecompiledContractsHomestead
 	}
-	if p := precompiles[addr]; p != nil {
-		return p
+	if p, ok := precompiles[addr]; ok {
+		return p, true
 	}
 	// Only Tendermint chains run the Autonity Contract version that needs this.
 	// Enabling it elsewhere would change the state transition of existing chains.
 	if addr == checkEnodeAddress && evm.chainConfig.Tendermint != nil {
-		return &checkEnode{}
+		return &checkEnode{}, true
 	}
-	return nil
+	return nil, false
 }
