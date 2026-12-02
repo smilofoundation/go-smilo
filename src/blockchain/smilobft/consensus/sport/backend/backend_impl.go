@@ -33,6 +33,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/sport/fullnode"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/trie"
 )
 
 // Fullnodes implements sport.Backend.Fullnodes
@@ -162,7 +163,7 @@ func (sb *backend) Verify(proposal sport.BlockProposal) (time.Duration, error) {
 	}
 
 	// check block body
-	txnHash := types.DeriveSha(block.Transactions())
+	txnHash := types.DeriveSha(block.Transactions(), new(trie.Trie))
 	uncleHash := types.CalcUncleHash(block.Uncles())
 	if txnHash != block.Header().TxHash {
 		sb.logger.Error("Invalid proposal, errMismatchTxhashes %v", proposal)

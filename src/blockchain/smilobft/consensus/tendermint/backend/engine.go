@@ -31,6 +31,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/trie"
 	"go-smilo/src/blockchain/smilobft/rpc"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -342,7 +343,7 @@ func (sb *Backend) Finalize(chain consensus.ChainReader, header *types.Header, s
 	// add committee to extraData's committee section
 	header.Committee = committeeSet
 	// Assemble and return the final block for sealing
-	return types.NewBlock(header, txs, nil, receipts), nil
+	return types.NewBlock(header, txs, nil, receipts, new(trie.Trie)), nil
 }
 
 // AutonityContractFinalize runs the Autonity Contract finalize function, which was deployed

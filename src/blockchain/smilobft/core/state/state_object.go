@@ -391,7 +391,7 @@ func (s *stateObject) CommitTrie(db Database) error {
 	return err
 }
 
-// AddBalance removes amount from c's balance.
+// AddBalance adds amount to s's balance.
 // It is used to add funds to the destination account of a transfer.
 func (s *stateObject) AddBalance(amount *big.Int, blockNumber *big.Int) {
 	// EIP158: We must check emptiness for the objects such that the account
@@ -416,13 +416,12 @@ func (s *stateObject) AddSmiloPay(amount *big.Int) {
 		if s.empty() {
 			s.touch()
 		}
-
 		return
 	}
 	s.SetSmiloPay(new(big.Int).Add(s.SmiloPay(), amount))
 }
 
-// SubBalance removes amount from c's balance.
+// SubBalance removes amount from s's balance.
 // It is used to remove funds from the origin account of a transfer.
 func (s *stateObject) SubBalance(amount *big.Int, blockNumber *big.Int) {
 	if amount.Sign() == 0 {
@@ -525,7 +524,7 @@ func (s *stateObject) Code(db Database) []byte {
 }
 
 // CodeSize returns the size of the contract code associated with this object,
-// or zero if none. This methos is an almost mirror of Code, but uses a cache
+// or zero if none. This method is an almost mirror of Code, but uses a cache
 // inside the database to avoid loading codes seen recently.
 func (s *stateObject) CodeSize(db Database) int {
 	if s.code != nil {

@@ -13,6 +13,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/config"
 	tcrypto "go-smilo/src/blockchain/smilobft/consensus/tendermint/crypto"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/trie"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
@@ -1501,7 +1502,7 @@ func generateBlockProposal(t *testing.T, r int64, h *big.Int, vr int64, src comm
 	if invalid {
 		header := &types.Header{Number: h}
 		header.Difficulty = nil
-		block = types.NewBlock(header, nil, nil, nil)
+		block = types.NewBlock(header, nil, nil, nil, new(trie.Trie))
 	} else {
 		block = generateBlock(h)
 	}
