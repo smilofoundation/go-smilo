@@ -1,8 +1,13 @@
 package main
 
 import (
+	"io/ioutil"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"go-smilo/src/blockchain/smilobft/accounts/keystore"
 )
 
 // On the --dev chain, whose Clique refuses empty blocks, a transaction gets a
@@ -24,5 +29,32 @@ send() + " " + send() + " in block " + eth.blockNumber`
 		"--nodiscover", "--nat", "none", "--ipcdisable",
 		"--exec", script, "console")
 	geth.ExpectRegexp(`"mined mined in block 2"`)
+	geth.ExpectExit()
+}
+
+// --dev works with an account of the keystore: --password and --miner.etherbase
+// name it. Before go-ethereum 1.9.18 both were ignored, the empty password was
+// tried and the node stopped with "could not decrypt key with given password".
+func TestDevModeWithExistingAccount(t *testing.T) {
+	datadir := tmpdir(t)
+	defer os.RemoveAll(datadir)
+
+	ks := keystore.NewKeyStore(filepath.Join(datadir, "keystore"), keystore.LightScryptN, keystore.LightScryptP)
+	account, err := ks.NewAccount("secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	passwords := filepath.Join(datadir, "password.txt")
+	if err := ioutil.WriteFile(passwords, []byte("secret\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	geth := runGeth(t, "--dev", "--lightkdf",
+		"--datadir", datadir, "--maxpeers", "0", "--port", "0",
+		"--nodiscover", "--nat", "none", "--ipcdisable",
+		"--password", passwords, "--miner.etherbase", account.Address.Hex(),
+		"--exec", `eth.accounts.length + " " + eth.accounts[0] + " " + eth.coinbase`, "console")
+	address := strings.ToLower(account.Address.Hex())
+	geth.ExpectRegexp(`"1 ` + address + ` ` + address + `"`)
 	geth.ExpectExit()
 }

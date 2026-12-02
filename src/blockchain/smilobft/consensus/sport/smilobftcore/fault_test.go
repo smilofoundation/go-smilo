@@ -136,8 +136,13 @@ func TestByzantineAlwaysRoundChange(t *testing.T) {
 	backends[0].NewRequest(good)
 
 	assertCommits(t, backends, []int{0, 1, 2}, good)
-	if backends[bad].count(msgRoundChange) == 0 {
-		t.Error("the faulty node asked for no round change")
+	// The others commit without waiting for it: its request may be sent after that.
+	deadline := time.Now().Add(5 * time.Second)
+	for backends[bad].count(msgRoundChange) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the faulty node asked for no round change")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	if n := backends[bad].count(msgPrepare) + backends[bad].count(msgCommit); n != 0 {
 		t.Errorf("the faulty node voted %d times", n)
