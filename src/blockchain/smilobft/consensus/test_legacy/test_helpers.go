@@ -43,6 +43,7 @@ type testNode struct {
 	url            string
 	listener       net.Listener
 	node           *node.Node
+	rebuild        func() (*node.Node, *eth.Smilo, error) // makes the node again: a stopped node can not start
 	enode          *enode.Node
 	service        *eth.Smilo
 	eventChan      chan core.ChainEvent
@@ -183,12 +184,22 @@ func makeGenesis(validators []*testNode) *core.Genesis {
 	return genesis
 }
 
-func makeValidator(genesis *core.Genesis, nodekey *ecdsa.PrivateKey, listenAddr string, inRate, outRate int64, cons func(basic consensus.Engine) consensus.Engine) (*node.Node, error) {
-	// Define the basic configurations for the Ethereum node
+// makeValidator makes a node, and says how to make it again on the same data: a node can not be
+// started again after it was stopped, as a process which starts again does not.
+func makeValidator(genesis *core.Genesis, nodekey *ecdsa.PrivateKey, listenAddr string, inRate, outRate int64, cons func(basic consensus.Engine) consensus.Engine) (*node.Node, *eth.Smilo, func() (*node.Node, *eth.Smilo, error), error) {
 	datadir, err := ioutil.TempDir("", "")
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
+	rebuild := func() (*node.Node, *eth.Smilo, error) {
+		return buildValidator(datadir, genesis, nodekey, listenAddr, inRate, outRate, cons)
+	}
+	stack, service, err := rebuild()
+	return stack, service, rebuild, err
+}
+
+func buildValidator(datadir string, genesis *core.Genesis, nodekey *ecdsa.PrivateKey, listenAddr string, inRate, outRate int64, cons func(basic consensus.Engine) consensus.Engine) (*node.Node, *eth.Smilo, error) {
+	// Define the basic configurations for the Ethereum node
 
 	if listenAddr == "" {
 		listenAddr = "0.0.0.0:0"
@@ -216,25 +227,23 @@ func makeValidator(genesis *core.Genesis, nodekey *ecdsa.PrivateKey, listenAddr 
 	// Start the node and configure a full Ethereum node on it
 	stack, err := node.New(configNode)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := stack.Register(func(ctx *node.ServiceContext) (node.Service, error) {
-		config := &eth.Config{
-			Genesis:         genesis,
-			NetworkId:       genesis.Config.ChainID.Uint64(),
-			SyncMode:        downloader.FullSync,
-			DatabaseCache:   256,
-			DatabaseHandles: 256,
-			TxPool:          core.DefaultTxPoolConfig,
-			Tendermint:      *config.DefaultConfig(),
-		}
-		config.Ethash.PowMode = ethash.ModeFake
-
-		return eth.New(ctx, config, cons)
-	}); err != nil {
-		return nil, err
+	config := &eth.Config{
+		Genesis:         genesis,
+		NetworkId:       genesis.Config.ChainID.Uint64(),
+		SyncMode:        downloader.FullSync,
+		DatabaseCache:   256,
+		DatabaseHandles: 256,
+		TxPool:          core.DefaultTxPoolConfig,
+		Tendermint:      *config.DefaultConfig(),
+	}
+	config.Ethash.PowMode = ethash.ModeFake
+	ethService, err := eth.New(stack, config, cons)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	// Start the node and return if successful
-	return stack, nil
+	return stack, ethService, nil
 }

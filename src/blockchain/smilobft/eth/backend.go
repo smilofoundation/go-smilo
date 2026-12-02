@@ -81,7 +81,7 @@ type Smilo struct {
 	config      *Config
 	chainConfig *params.ChainConfig
 
-	server *p2p.Server
+	p2pServer *p2p.Server
 
 	// Handlers
 	txPool          *core.TxPool
@@ -136,7 +136,7 @@ func (s *Smilo) SetContractBackend(backend bind.ContractBackend) {
 
 // New creates a new Smilo object (including the
 // initialisation of the common Smilo object)
-func New(ctx *node.ServiceContext, config *Config, cons func(basic consensus.Engine) consensus.Engine) (*Smilo, error) {
+func New(stack *node.Node, config *Config, cons func(basic consensus.Engine) consensus.Engine) (*Smilo, error) {
 	log.Info("$$$$$$$ Going to create a new Smilo backend config object ")
 	// Ensure configuration values are compatible and sane
 	if config.SyncMode == downloader.LightSync {
@@ -161,7 +161,7 @@ func New(ctx *node.ServiceContext, config *Config, cons func(basic consensus.Eng
 	log.Info("Allocated trie memory caches", "clean", common.StorageSize(config.TrieCleanCache)*1024*1024, "dirty", common.StorageSize(config.TrieDirtyCache)*1024*1024)
 
 	// Assemble the Smilo object
-	chainDb, err := ctx.OpenDatabaseWithFreezer("chaindata", config.DatabaseCache, config.DatabaseHandles, config.DatabaseFreezer, "eth/db/chaindata/")
+	chainDb, err := stack.OpenDatabaseWithFreezer("chaindata", config.DatabaseCache, config.DatabaseHandles, config.DatabaseFreezer, "eth/db/chaindata/")
 	if err != nil {
 		return nil, err
 	}
@@ -191,14 +191,16 @@ func New(ctx *node.ServiceContext, config *Config, cons func(basic consensus.Eng
 			EVMInterpreter:          config.EVMInterpreter,
 		}
 		cacheConfig = &core.CacheConfig{
-			TrieCleanLimit: config.TrieCleanCache,
-			TrieDirtyLimit: config.TrieDirtyCache,
-			TrieTimeLimit:  config.TrieTimeout,
-			SnapshotLimit:  config.SnapshotCache,
+			TrieCleanLimit:     config.TrieCleanCache,
+			TrieCleanJournal:   stack.ResolvePath(config.TrieCleanCacheJournal),
+			TrieCleanRejournal: config.TrieCleanCacheRejournal,
+			TrieDirtyLimit:     config.TrieDirtyCache,
+			TrieTimeLimit:      config.TrieTimeout,
+			SnapshotLimit:      config.SnapshotCache,
 		}
 	)
 
-	consEngine := CreateConsensusEngine(ctx, chainConfig, config, config.Miner.Notify, config.Miner.Noverify, chainDb, &vmConfig)
+	consEngine := CreateConsensusEngine(stack, chainConfig, config, config.Miner.Notify, config.Miner.Noverify, chainDb, &vmConfig)
 	if cons != nil {
 		consEngine = cons(consEngine)
 	}
@@ -207,8 +209,9 @@ func New(ctx *node.ServiceContext, config *Config, cons func(basic consensus.Eng
 		config:            config,
 		chainDb:           chainDb,
 		chainConfig:       chainConfig,
-		eventMux:          ctx.EventMux,
-		accountManager:    ctx.AccountManager,
+		eventMux:          stack.EventMux(),
+		accountManager:    stack.AccountManager(),
+		p2pServer:         stack.Server(),
 		engine:            consEngine,
 		closeBloomHandler: make(chan struct{}),
 		networkID:         config.NetworkId,
@@ -229,7 +232,7 @@ func New(ctx *node.ServiceContext, config *Config, cons func(basic consensus.Eng
 	// force to set the etherbase to node key address
 	if chainConfig.Istanbul != nil || chainConfig.SportDAO != nil || chainConfig.Tendermint != nil || chainConfig.Sport != nil {
 		log.Info("force to set the etherbase to node key address")
-		eth.etherbase = crypto.PubkeyToAddress(ctx.NodeKey().PublicKey)
+		eth.etherbase = crypto.PubkeyToAddress(stack.GetNodeKey().PublicKey)
 	}
 
 	//if h, ok := eth.engine.(consensus.Handler); ok {
@@ -273,10 +276,10 @@ func New(ctx *node.ServiceContext, config *Config, cons func(basic consensus.Eng
 	eth.bloomIndexer.Start(eth.blockchain)
 
 	if config.TxPool.Journal != "" {
-		config.TxPool.Journal = ctx.ResolvePath(config.TxPool.Journal)
+		config.TxPool.Journal = stack.ResolvePath(config.TxPool.Journal)
 	}
 	if config.TxPool.Blacklist != "" {
-		config.TxPool.Blacklist = ctx.ResolvePath(config.TxPool.Blacklist)
+		config.TxPool.Blacklist = stack.ResolvePath(config.TxPool.Blacklist)
 	}
 
 	eth.txPool = core.NewTxPool(config.TxPool, chainConfig, eth.blockchain)
@@ -287,7 +290,7 @@ func New(ctx *node.ServiceContext, config *Config, cons func(basic consensus.Eng
 	if checkpoint == nil {
 		checkpoint = params.TrustedCheckpoints[genesisHash]
 	}
-	if eth.protocolManager, err = NewProtocolManager(chainConfig, checkpoint, config.SyncMode, config.NetworkId, eth.eventMux, eth.txPool, eth.engine, eth.blockchain, chainDb, cacheLimit, config.Whitelist, config.EnableNodePermissionFlag, &ctx.NodeKey().PublicKey); err != nil {
+	if eth.protocolManager, err = NewProtocolManager(chainConfig, checkpoint, config.SyncMode, config.NetworkId, eth.eventMux, eth.txPool, eth.engine, eth.blockchain, chainDb, cacheLimit, config.Whitelist, config.EnableNodePermissionFlag, &stack.GetNodeKey().PublicKey); err != nil {
 		return nil, err
 	}
 	var MinBlocksEmptyMining = big.NewInt(20000000)
@@ -307,19 +310,26 @@ func New(ctx *node.ServiceContext, config *Config, cons func(basic consensus.Eng
 		return nil, err
 	}
 
-	hexNodeId := fmt.Sprintf("%x", crypto.FromECDSAPub(&ctx.NodeKey().PublicKey)[1:]) // Quorum
-	eth.APIBackend = &EthAPIBackend{ctx.ExtRPCEnabled(), eth, nil, hexNodeId}
+	hexNodeId := fmt.Sprintf("%x", crypto.FromECDSAPub(&stack.GetNodeKey().PublicKey)[1:]) // Quorum
+	eth.APIBackend = &EthAPIBackend{stack.Config().ExtRPCEnabled(), eth, nil, hexNodeId}
 	gpoParams := config.GPO
 	if gpoParams.Default == nil {
 		gpoParams.Default = config.Miner.GasPrice
 	}
 	eth.APIBackend.gpo = gasprice.NewOracle(eth.APIBackend, gpoParams)
 
-	eth.dialCandidates, err = eth.setupDiscovery(&ctx.Config.P2P)
+	eth.dialCandidates, err = eth.setupDiscovery(&stack.Config().P2P)
 	if err != nil {
 		return nil, err
 	}
 
+	// Start the RPC service
+	eth.netRPCService = ethapi.NewPublicNetAPI(eth.p2pServer, eth.NetVersion())
+
+	// Register the backend on the node
+	stack.RegisterAPIs(eth.APIs())
+	stack.RegisterProtocols(eth.Protocols())
+	stack.RegisterLifecycle(eth)
 	return eth, nil
 }
 
@@ -341,7 +351,7 @@ func makeExtraData(extra []byte, isSmilo bool) []byte {
 }
 
 // CreateConsensusEngine creates the required type of consensus engine instance for an Smilo service
-func CreateConsensusEngine(ctx *node.ServiceContext, chainConfig *params.ChainConfig, config *Config, notify []string, noverify bool, db ethdb.Database, vmConfig *vm.Config) consensus.Engine {
+func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, config *Config, notify []string, noverify bool, db ethdb.Database, vmConfig *vm.Config) consensus.Engine {
 	log.Info("****************** Going to create the required type of consensus engine instance for an Smilo service !!!!!!!!!!!!!!!!!!!")
 
 	// If proof-of-authority is requested, set it up
@@ -362,7 +372,7 @@ func CreateConsensusEngine(ctx *node.ServiceContext, chainConfig *params.ChainCo
 			config.Sport.MinFunds = chainConfig.Sport.MinFunds
 		}
 
-		return smiloBackend.New(&config.Sport, ctx.NodeKey(), db)
+		return smiloBackend.New(&config.Sport, stack.GetNodeKey(), db)
 	}
 	if chainConfig.SportDAO != nil {
 		if chainConfig.SportDAO.Epoch != 0 {
@@ -383,7 +393,7 @@ func CreateConsensusEngine(ctx *node.ServiceContext, chainConfig *params.ChainCo
 		}
 
 		log.Warn("$$$ SportDAO Consensus activated, will set it up", "&config.SportDAO", &config.SportDAO, "chainConfig", chainConfig)
-		return smiloDAOBackend.New(&config.SportDAO, ctx.NodeKey(), db, chainConfig, vmConfig)
+		return smiloDAOBackend.New(&config.SportDAO, stack.GetNodeKey(), db, chainConfig, vmConfig)
 	}
 
 	if chainConfig.Istanbul != nil {
@@ -400,12 +410,12 @@ func CreateConsensusEngine(ctx *node.ServiceContext, chainConfig *params.ChainCo
 		//config.Istanbul.AllowedFutureBlockTime = config.AllowedFutureBlockTime
 
 		log.Warn("$$$ Istanbul Consensus activated, will set it up", "chainConfig.Istanbul", chainConfig.Istanbul, "chainConfig", chainConfig)
-		return istanbulBackend.New(&config.Istanbul, ctx.NodeKey(), db, chainConfig, vmConfig)
+		return istanbulBackend.New(&config.Istanbul, stack.GetNodeKey(), db, chainConfig, vmConfig)
 	}
 	if chainConfig.Tendermint != nil {
 		log.Warn("$$$ Tendermint Consensus activated, will set it up", "chainConfig.Tendermint", chainConfig.Tendermint, "chainConfig", chainConfig)
 		// The backend is the engine: it owns and drives the one tendermint core.
-		return tendermintBackend.New(&config.Tendermint, ctx.NodeKey(), db, chainConfig, vmConfig)
+		return tendermintBackend.New(&config.Tendermint, stack.GetNodeKey(), db, chainConfig, vmConfig)
 	}
 
 	// Otherwise assume proof-of-work
@@ -676,6 +686,7 @@ func (s *Smilo) ChainDb() ethdb.Database            { return s.chainDb }
 func (s *Smilo) IsListening() bool                  { return true } // Always listening
 func (s *Smilo) EthVersion() int                    { return int(ProtocolVersions[0]) }
 func (s *Smilo) NetVersion() uint64                 { return s.networkID }
+func (s *Smilo) BloomIndexer() *core.ChainIndexer   { return s.bloomIndexer }
 func (s *Smilo) Downloader() *downloader.Downloader { return s.protocolManager.downloader }
 func (s *Smilo) Synced() bool                       { return atomic.LoadUint32(&s.protocolManager.acceptTxs) == 1 }
 func (s *Smilo) ArchiveMode() bool                  { return s.config.NoPruning }
@@ -695,9 +706,10 @@ func (s *Smilo) Protocols() []p2p.Protocol {
 	return protos
 }
 
-// Start implements node.Service, starting all internal goroutines needed by the
+// Start implements node.Lifecycle, starting all internal goroutines needed by the
 // Smilo protocol implementation.
-func (s *Smilo) Start(srvr *p2p.Server) error {
+func (s *Smilo) Start() error {
+	srvr := s.p2pServer
 
 	if (s.blockchain.Config().Tendermint != nil || s.blockchain.Config().Istanbul != nil || s.blockchain.Config().SportDAO != nil) && s.blockchain.Config().AutonityContractConfig != nil {
 		//if srvr.EnableNodePermissionFlag {
@@ -715,9 +727,6 @@ func (s *Smilo) Start(srvr *p2p.Server) error {
 
 	// Start the bloom bits servicing goroutines
 	s.startBloomHandlers(params.BloomBitsBlocks)
-
-	// Start the RPC service
-	s.netRPCService = ethapi.NewPublicNetAPI(srvr, s.NetVersion())
 
 	// Figure out a max peers count based on the server limits
 	maxPeers := srvr.MaxPeers
@@ -775,7 +784,7 @@ func (s *Smilo) glienickeEventLoop(server *p2p.Server, EnableNodePermissionFlag 
 	}
 }
 
-// Stop implements node.Service, terminating all internal goroutines used by the
+// Stop implements node.Lifecycle, terminating all internal goroutines used by the
 // Smilo protocol.
 func (s *Smilo) Stop() error {
 	// Abort any long running block insertion, then stop everything which can write

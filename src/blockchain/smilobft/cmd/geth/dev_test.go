@@ -58,3 +58,19 @@ func TestDevModeWithExistingAccount(t *testing.T) {
 	geth.ExpectRegexp(`"1 ` + address + ` ` + address + `"`)
 	geth.ExpectExit()
 }
+
+// The flags which gave GraphQL a server of its own are accepted still: a command line of
+// an earlier release starts, and GraphQL is served with the HTTP-RPC server.
+func TestGraphQLLegacyFlags(t *testing.T) {
+	datadir := tmpdir(t)
+	defer os.RemoveAll(datadir)
+
+	geth := runGeth(t, "--dev", "--lightkdf",
+		"--datadir", datadir, "--maxpeers", "0", "--port", "0",
+		"--nodiscover", "--nat", "none", "--ipcdisable",
+		"--http", "--http.port", "0", "--graphql",
+		"--graphql.addr", "127.0.0.1", "--graphql.port", "18554",
+		"--exec", "eth.blockNumber", "console")
+	geth.ExpectRegexp(`^0\n`)
+	geth.ExpectExit()
+}

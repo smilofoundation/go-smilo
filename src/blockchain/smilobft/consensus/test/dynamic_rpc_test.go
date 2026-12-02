@@ -44,7 +44,7 @@ func TestDynamicRpcs(t *testing.T) {
 		finalAssert: func(t *testing.T, validators map[string]*testNode) {
 			n := validators["VA"]
 			validatorAddress := n.EthAddress().String()
-			ep := "http://" + n.node.HTTPEndpoint() // no scheme in this geth version
+			ep := n.node.HTTPEndpoint()
 			for _, method := range dynamicRpcs {
 				body := &rpcCall{
 					Method:  method,

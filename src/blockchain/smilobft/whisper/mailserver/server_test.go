@@ -27,7 +27,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
-
+	"go-smilo/src/blockchain/smilobft/node"
 	whisper "go-smilo/src/blockchain/smilobft/whisper/whisperv6"
 )
 
@@ -90,7 +90,11 @@ func TestMailServer(t *testing.T) {
 	}
 
 	var server WMailServer
-	shh = whisper.New(&whisper.DefaultConfig)
+
+	stack, w := newNode(t)
+	defer stack.Close()
+	shh = w
+
 	shh.RegisterServer(&server)
 
 	err = server.Init(shh, dir, password, powRequirement)
@@ -210,4 +214,28 @@ func createRequest(t *testing.T, p *ServerTestParams) *whisper.Envelope {
 		t.Fatalf("failed to wrap with seed %d: %s.", seed, err)
 	}
 	return env
+}
+
+// newNode creates a new node using a default config and
+// creates and registers a new Whisper service on it.
+func newNode(t *testing.T) (*node.Node, *whisper.Whisper) {
+	// The packages of the tests run at the same time: a port and a data directory of their
+	// own for each node, not the default ones.
+	config := node.DefaultConfig
+	config.DataDir = ""
+	config.P2P.ListenAddr = "127.0.0.1:0"
+	config.P2P.NoDiscovery = true
+	stack, err := node.New(&config)
+	if err != nil {
+		t.Fatalf("could not create new node: %v", err)
+	}
+	w, err := whisper.New(stack, &whisper.DefaultConfig)
+	if err != nil {
+		t.Fatalf("could not create new whisper service: %v", err)
+	}
+	err = stack.Start()
+	if err != nil {
+		t.Fatalf("could not start node: %v", err)
+	}
+	return stack, w
 }

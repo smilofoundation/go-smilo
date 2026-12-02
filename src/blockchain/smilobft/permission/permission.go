@@ -40,6 +40,7 @@ const (
 
 type PermissionCtrl struct {
 	node       *node.Node
+	ethService *eth.Smilo // the full node the permissions depend on
 	ethClnt    bind.ContractBackend
 	eth        *eth.Smilo
 	key        *ecdsa.PrivateKey
@@ -106,11 +107,12 @@ func ParsePermissionConfig(dir string) (types.PermissionConfig, error) {
 // 1. EthService to be ready
 // 2. Downloader to sync up blocks
 // 3. InProc RPC server to be ready
-func NewQuorumPermissionCtrl(stack *node.Node, pconfig *types.PermissionConfig) (*PermissionCtrl, error) {
+func NewQuorumPermissionCtrl(stack *node.Node, pconfig *types.PermissionConfig, ethereum *eth.Smilo) (*PermissionCtrl, error) {
 	wg := &sync.WaitGroup{}
 	wg.Add(1)
 	p := &PermissionCtrl{
 		node:           stack,
+		ethService:     ethereum,
 		key:            stack.GetNodeKey(),
 		dataDir:        stack.DataDir(),
 		permConfig:     pconfig,
@@ -202,9 +204,8 @@ func (p *PermissionCtrl) AfterStart() error {
 
 // start service asynchronously due to dependencies
 func (p *PermissionCtrl) asyncStart() {
-	var ethereum *eth.Smilo
-	// will be blocked here until node is up
-	if err := p.node.Service(&ethereum); err != nil {
+	ethereum := p.ethService
+	if ethereum == nil {
 		p.errorChan <- fmt.Errorf("dependent ethereum service not started")
 		return
 	}
@@ -248,7 +249,7 @@ func (p *PermissionCtrl) asyncStart() {
 	p.eth = ethereum
 }
 
-func (p *PermissionCtrl) Start(srvr *p2p.Server) error {
+func (p *PermissionCtrl) Start() error {
 	log.Debug("permission service: starting")
 	go func() {
 		log.Debug("permission service: starting async")

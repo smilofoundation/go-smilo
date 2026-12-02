@@ -9,7 +9,7 @@ import (
 )
 
 func TestTendermintStarSuccess(t *testing.T) {
-	if testing.Short()  || CONSENSUS_TEST_MODE != "tendermint" {
+	if testing.Short() || CONSENSUS_TEST_MODE != "tendermint" {
 		t.Skip("skipping test in short mode")
 	}
 
@@ -47,7 +47,7 @@ func TestTendermintStarOverParticipantSuccess(t *testing.T) {
 	// through a participant alone can't agree on anything. The test passes only
 	// when some of the connections the nodes open at startup survive the setup.
 	t.Skip("validators can't reach consensus through a participant")
-	if testing.Short()  || CONSENSUS_TEST_MODE != "tendermint" {
+	if testing.Short() || CONSENSUS_TEST_MODE != "tendermint" {
 		t.Skip("skipping test in short mode")
 	}
 
@@ -83,7 +83,7 @@ func TestTendermintStarOverParticipantSuccess(t *testing.T) {
 }
 
 func TestTendermintBusSuccess(t *testing.T) {
-	if testing.Short()  || CONSENSUS_TEST_MODE != "tendermint" {
+	if testing.Short() || CONSENSUS_TEST_MODE != "tendermint" {
 		t.Skip("skipping test in short mode")
 	}
 

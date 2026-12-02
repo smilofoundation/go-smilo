@@ -31,6 +31,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/rpc"
 
 	"go-smilo/src/blockchain/smilobft/accounts"
+	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/bloombits"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -268,4 +269,17 @@ func (b *LesApiBackend) GetSolcPath() string {
 func (b *LesApiBackend) GetSmiloCodeAnalysisPath() string {
 	codeAnalysisPath := b.eth.config.SmiloCodeAnalysisPath
 	return codeAnalysisPath
+}
+
+// LightEthereum returns the light client which the backend belongs to.
+func (b *LesApiBackend) LightEthereum() *LightEthereum {
+	return b.eth
+}
+
+func (b *LesApiBackend) CurrentHeader() *types.Header {
+	return b.eth.blockchain.CurrentHeader()
+}
+
+func (b *LesApiBackend) Engine() consensus.Engine {
+	return b.eth.engine
 }
