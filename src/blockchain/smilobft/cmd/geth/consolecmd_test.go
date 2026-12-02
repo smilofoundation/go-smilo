@@ -149,7 +149,7 @@ func TestHTTPAttachWelcome(t *testing.T) {
 
 	geth := runGeth(t,
 		"--datadir", datadir, "--port", "0", "--maxpeers", "0", "--nodiscover", "--nat", "none",
-		"--etherbase", coinbase, "--rpc", "--rpcport", port, "--rpcapi", "admin,eth,net,web3")
+		"--etherbase", coinbase, "--http", "--http.port", port, "--http.api", "admin,eth,net,web3")
 	defer func() {
 		geth.Interrupt()
 		geth.ExpectExit()
@@ -170,7 +170,7 @@ func TestWSAttachWelcome(t *testing.T) {
 
 	geth := runGeth(t,
 		"--datadir", datadir, "--port", "0", "--maxpeers", "0", "--nodiscover", "--nat", "none",
-		"--etherbase", coinbase, "--ws", "--wsport", port, "--wsapi", "admin,eth,net,web3")
+		"--etherbase", coinbase, "--ws", "--ws.port", port, "--ws.api", "admin,eth,net,web3")
 	defer func() {
 		geth.Interrupt()
 		geth.ExpectExit()
