@@ -29,6 +29,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/crypto"
 
+	ethereum "go-smilo/src/blockchain/smilobft"
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -98,6 +99,22 @@ func TestToFilterArg(t *testing.T) {
 				"address":   addresses,
 				"fromBlock": "0x0",
 				"toBlock":   "latest",
+				"topics":    [][]common.Hash{},
+			},
+			nil,
+		},
+		{
+			"with negative fromBlock and negative toBlock",
+			ethereum.FilterQuery{
+				Addresses: addresses,
+				FromBlock: big.NewInt(-1),
+				ToBlock:   big.NewInt(-1),
+				Topics:    [][]common.Hash{},
+			},
+			map[string]interface{}{
+				"address":   addresses,
+				"fromBlock": "pending",
+				"toBlock":   "pending",
 				"topics":    [][]common.Hash{},
 			},
 			nil,
