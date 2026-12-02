@@ -47,10 +47,14 @@ func TestCheckEnodeOnlyOnTendermint(t *testing.T) {
 	address := common.BytesToAddress([]byte{255})
 
 	other := &EVM{chainConfig: &params.ChainConfig{Sport: &params.SportConfig{}}}
-	require.Nil(t, other.precompile(address))
+	p, ok := other.precompile(address)
+	require.False(t, ok)
+	require.Nil(t, p)
 
 	tendermint := &EVM{chainConfig: &params.ChainConfig{Tendermint: &params.TendermintConfig{}}}
-	require.IsType(t, &checkEnode{}, tendermint.precompile(address))
+	p, ok = tendermint.precompile(address)
+	require.True(t, ok)
+	require.IsType(t, &checkEnode{}, p)
 }
 
 // The Autonity Contract is larger than the limit for user contracts.

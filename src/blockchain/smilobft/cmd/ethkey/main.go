@@ -20,9 +20,8 @@ import (
 	"fmt"
 	"os"
 
+	"go-smilo/src/blockchain/smilobft/internal/flags"
 	"gopkg.in/urfave/cli.v1"
-
-	"go-smilo/src/blockchain/smilobft/cmd/utils"
 )
 
 const (
@@ -36,7 +35,7 @@ var gitDate = ""
 var app *cli.App
 
 func init() {
-	app = utils.NewApp(gitCommit, gitDate, "an Ethereum key manager")
+	app = flags.NewApp(gitCommit, gitDate, "an Ethereum key manager")
 	app.Commands = []cli.Command{
 		commandGenerate,
 		commandInspect,
@@ -44,7 +43,7 @@ func init() {
 		commandSignMessage,
 		commandVerifyMessage,
 	}
-	cli.CommandHelpTemplate = utils.OriginCommandHelpTemplate
+	cli.CommandHelpTemplate = flags.OriginCommandHelpTemplate
 }
 
 // Commonly used command line flags.

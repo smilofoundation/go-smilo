@@ -31,7 +31,7 @@ func TestSnapshotKeepsSmiloPay(t *testing.T) {
 	state.SetSmiloPay(holder, big.NewInt(1234))
 	root, err := state.Commit(false)
 	require.NoError(t, err)
-	require.NoError(t, db.TrieDB().Commit(root, false))
+	require.NoError(t, db.TrieDB().Commit(root, false, nil))
 
 	// generated from the trie, before returning
 	snaps := snapshot.New(diskdb, db.TrieDB(), 1, root, false)

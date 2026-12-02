@@ -34,7 +34,7 @@ func TestStateRootsAreUnchanged(t *testing.T) {
 	commit := func(deleteEmptyObjects bool) {
 		root, err := state.Commit(deleteEmptyObjects)
 		require.NoError(t, err)
-		require.NoError(t, db.TrieDB().Commit(root, false))
+		require.NoError(t, db.TrieDB().Commit(root, false, nil))
 		roots = append(roots, root)
 		state, err = New(root, db, nil)
 		require.NoError(t, err)
