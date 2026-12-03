@@ -29,7 +29,6 @@ import (
 // takes the number of message codes of a version from the engine's table, and
 // panics on a version which is not in it.
 const (
-	eth64 = 64
 	eth65 = 65
 	eth66 = 66
 	//Istanbul64 = 64
@@ -39,15 +38,15 @@ const (
 var (
 	CliqueProtocol = Protocol{
 		Name:     "clique",
-		Versions: []uint{eth66, eth65, eth64},
-		Lengths:  map[uint]uint64{eth66: 17, eth65: 17, eth64: 17},
+		Versions: []uint{eth66, eth65},
+		Lengths:  map[uint]uint64{eth66: 17, eth65: 17},
 	}
 
 	// Default: Keep up-to-date with eth/protocol.go
 	EthProtocol = Protocol{
 		Name:     "eth",
-		Versions: []uint{eth66, eth65, eth64},
-		Lengths:  map[uint]uint64{eth66: 17, eth65: 17, eth64: 17},
+		Versions: []uint{eth66, eth65},
+		Lengths:  map[uint]uint64{eth66: 17, eth65: 17},
 	}
 
 	NorewardsProtocol = Protocol{
@@ -58,27 +57,27 @@ var (
 
 	IstanbulProtocol = Protocol{
 		Name:     "istanbul",
-		Versions: []uint{eth66, eth65, eth64},
-		Lengths:  map[uint]uint64{eth66: 18, eth65: 18, eth64: 18},
+		Versions: []uint{eth66, eth65},
+		Lengths:  map[uint]uint64{eth66: 18, eth65: 18},
 	}
 
 	// Tendermint adds two message codes to eth: consensus (0x11) and sync request (0x12).
 	TendermintProtocol = Protocol{
 		Name:     "tendermint",
-		Versions: []uint{eth66, eth65, eth64},
-		Lengths:  map[uint]uint64{eth66: 19, eth65: 19, eth64: 19},
+		Versions: []uint{eth66, eth65},
+		Lengths:  map[uint]uint64{eth66: 19, eth65: 19},
 	}
 
 	SportProtocol = Protocol{
 		Name:     "smilobft",
-		Versions: []uint{eth66, eth65, eth64},
-		Lengths:  map[uint]uint64{eth66: 18, eth65: 18, eth64: 18},
+		Versions: []uint{eth66, eth65},
+		Lengths:  map[uint]uint64{eth66: 18, eth65: 18},
 	}
 
 	SportDAOProtocol = Protocol{
 		Name:     "smilobftdao",
-		Versions: []uint{eth66, eth65, eth64},
-		Lengths:  map[uint]uint64{eth66: 18, eth65: 18, eth64: 18},
+		Versions: []uint{eth66, eth65},
+		Lengths:  map[uint]uint64{eth66: 18, eth65: 18},
 	}
 )
 
