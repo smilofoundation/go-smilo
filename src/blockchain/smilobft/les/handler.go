@@ -850,9 +850,13 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 			return errResp(ErrDecode, "msg %v: %v", msg, err)
 		}
 		// Gather state data until the fetch or network limits is reached
+		// header is kept between the requests like the root: a request for the same block
+		// as the one before does not look it up again, and the warnings below name it
+		// (CVE-2020-26264: it was local to each request, so they dereferenced nil).
 		var (
 			lastBHash common.Hash
 			root      common.Hash
+			header    *types.Header
 		)
 		reqCnt := len(req.Reqs)
 		if accept(req.ReqID, uint64(reqCnt), MaxProofsFetch) {
@@ -867,7 +871,6 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 					// Look up the root hash belonging to the request
 					var (
 						number *uint64
-						header *types.Header
 						trie   state.Trie
 					)
 					if request.BHash != lastBHash {

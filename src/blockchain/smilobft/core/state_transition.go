@@ -18,6 +18,7 @@
 package core
 
 import (
+	"fmt"
 	"math/big"
 
 	"go-smilo/src/blockchain/smilobft/cmn"
@@ -189,12 +190,12 @@ func (st *StateTransition) to() common.Address {
 func (st *StateTransition) buyGas() error {
 	mgval := new(big.Int).Mul(new(big.Int).SetUint64(st.msg.Gas()), st.gasPrice)
 	//check if balance > cost for smilopay
-	if st.state.GetSmiloPay(st.msg.From(), st.evm.BlockNumber).Cmp(mgval) < 0 {
+	if st.state.GetSmiloPay(st.msg.From(), st.evm.Context.BlockNumber).Cmp(mgval) < 0 {
 		return ErrInsufficientSmiloPay
 	}
 	//check if balance > cost for gas
-	if st.state.GetBalance(st.msg.From()).Cmp(mgval) < 0 {
-		return ErrInsufficientFunds
+	if have, want := st.state.GetBalance(st.msg.From()), mgval; have.Cmp(want) < 0 {
+		return fmt.Errorf("%w: address %v have %v want %v", ErrInsufficientFunds, st.msg.From().Hex(), have, want)
 	}
 	//subtract gas
 	if err := st.gp.SubGas(st.msg.Gas()); err != nil {
@@ -204,20 +205,22 @@ func (st *StateTransition) buyGas() error {
 	st.initialGas = st.msg.Gas()
 
 	//subtract smilopay
-	st.state.SubSmiloPay(st.msg.From(), mgval, st.evm.BlockNumber)
+	st.state.SubSmiloPay(st.msg.From(), mgval, st.evm.Context.BlockNumber)
 	//subtract balance to pay for gas (deposit)
-	st.state.SubBalance(st.msg.From(), mgval, st.evm.BlockNumber)
+	st.state.SubBalance(st.msg.From(), mgval, st.evm.Context.BlockNumber)
 	return nil
 }
 
 func (st *StateTransition) preCheck() error {
 	// Make sure this transaction's nonce is correct.
 	if st.msg.CheckNonce() {
-		nonce := st.state.GetNonce(st.msg.From())
-		if nonce < st.msg.Nonce() {
-			return ErrNonceTooHigh
-		} else if nonce > st.msg.Nonce() {
-			return ErrNonceTooLow
+		stNonce := st.state.GetNonce(st.msg.From())
+		if msgNonce := st.msg.Nonce(); stNonce < msgNonce {
+			return fmt.Errorf("%w: address %v, tx: %d state: %d", ErrNonceTooHigh,
+				st.msg.From().Hex(), msgNonce, stNonce)
+		} else if stNonce > msgNonce {
+			return fmt.Errorf("%w: address %v, tx: %d state: %d", ErrNonceTooLow,
+				st.msg.From().Hex(), msgNonce, stNonce)
 		}
 	}
 	return st.buyGas()
@@ -260,8 +263,8 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 	}
 	msg := st.msg
 	sender := vm.AccountRef(msg.From())
-	homestead := st.evm.ChainConfig().IsHomestead(st.evm.BlockNumber)
-	istanbul := st.evm.ChainConfig().IsIstanbul(st.evm.BlockNumber)
+	homestead := st.evm.ChainConfig().IsHomestead(st.evm.Context.BlockNumber)
+	istanbul := st.evm.ChainConfig().IsIstanbul(st.evm.Context.BlockNumber)
 
 	contractCreation := msg.To() == nil
 	isSmilo := st.evm.ChainConfig().IsSmilo
@@ -304,13 +307,13 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		return nil, err
 	}
 	if st.gas < gas {
-		return nil, ErrIntrinsicGas
+		return nil, fmt.Errorf("%w: have %d, want %d", ErrIntrinsicGas, st.gas, gas)
 	}
 	st.gas -= gas
 
 	// Check clause 6
-	if msg.Value().Sign() > 0 && !st.evm.CanTransfer(st.state, msg.From(), msg.Value()) {
-		return nil, ErrInsufficientFundsForTransfer
+	if msg.Value().Sign() > 0 && !st.evm.Context.CanTransfer(st.state, msg.From(), msg.Value()) {
+		return nil, fmt.Errorf("%w: address %v", ErrInsufficientFundsForTransfer, msg.From().Hex())
 	}
 	var (
 		leftoverGas uint64
@@ -339,7 +342,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 				st.refundGasSmiloVersion()
 			} else {
 				st.refundGas()
-				st.state.AddBalance(st.evm.Coinbase, new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.gasPrice), st.evm.BlockNumber)
+				st.state.AddBalance(st.evm.Context.Coinbase, new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.gasPrice), st.evm.Context.BlockNumber)
 			}
 			return &ExecutionResult{}, nil
 		}
@@ -375,7 +378,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 				return nil, innerErr
 			}
 		}
-		st.state.AddBalance(addr, new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.gasPrice), st.evm.BlockNumber)
+		st.state.AddBalance(addr, new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.gasPrice), st.evm.Context.BlockNumber)
 
 		return &ExecutionResult{UsedGas: st.gasUsed(), Err: vmerr, ReturnData: ret}, nil
 	} else {
@@ -393,12 +396,12 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 			log.Debug("############### state_transition, give back gas if no err on EVM after executing evm.Call, isSmilo && isGas && isGasRefunded", "contractCreation", contractCreation, "isPrivate", isPrivate, "leftoverGas", leftoverGas, "len(ret)", len(ret), "st.gasUsed()", st.gasUsed(), "st.gasPrice", st.gasPrice)
 			st.refundGasSmiloVersion()
 			// miners do not get reward in gas for transactions on smilo
-			//st.state.AddBalance(st.evm.Coinbase, new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.gasPrice), st.evm.BlockNumber)
+			//st.state.AddBalance(st.evm.Context.Coinbase, new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.gasPrice), st.evm.Context.BlockNumber)
 			//running normal node should do the default
 		} else {
 			log.Debug("############### state_transition, refund gas left if err on EVM after executing evm.Call, ", "contractCreation", contractCreation, "isPrivate", isPrivate, "leftoverGas", leftoverGas, "len(ret)", len(ret), "st.gasUsed()", st.gasUsed(), "st.gasPrice", st.gasPrice)
 			st.refundGas()
-			st.state.AddBalance(st.evm.Coinbase, new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.gasPrice), st.evm.BlockNumber)
+			st.state.AddBalance(st.evm.Context.Coinbase, new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.gasPrice), st.evm.Context.BlockNumber)
 		}
 
 		if isPrivate {
@@ -420,7 +423,7 @@ func (st *StateTransition) refundGas() {
 	remaining := new(big.Int).Mul(new(big.Int).SetUint64(st.gas), st.gasPrice)
 
 	//refund gas, only what was not used for the transaction, if any
-	st.state.AddBalance(st.msg.From(), remaining, st.evm.BlockNumber)
+	st.state.AddBalance(st.msg.From(), remaining, st.evm.Context.BlockNumber)
 	st.refundSmiloPay()
 
 	// Also return remaining gas to the block gas counter so it is
@@ -441,7 +444,7 @@ func (st *StateTransition) refundGasSmiloVersion() {
 	// Return ETH for deposited gas, exchanged at the original rate.
 	deposit := new(big.Int).Mul(new(big.Int).SetUint64(st.initialGas), st.gasPrice)
 	//refund deposit gas
-	st.state.AddBalance(st.msg.From(), deposit, st.evm.BlockNumber)
+	st.state.AddBalance(st.msg.From(), deposit, st.evm.Context.BlockNumber)
 
 	//calculate gas that was not used and return to GasPool
 	refund := st.gasUsed() / 2

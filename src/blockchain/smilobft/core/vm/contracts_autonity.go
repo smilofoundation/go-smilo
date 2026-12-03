@@ -28,7 +28,7 @@ func (evm *EVM) maxCodeSize(caller, address common.Address) int {
 	if evm.chainConfig.Tendermint != nil && caller == (common.Address{}) && address == autonityContractAddress {
 		return params.MaxAutonityCodeSize
 	}
-	return evm.chainConfig.GetMaxCodeSize(evm.BlockNumber)
+	return evm.chainConfig.GetMaxCodeSize(evm.Context.BlockNumber)
 }
 
 // maxEnodeInput bounds the work done for a caller. The Autonity Contract passes

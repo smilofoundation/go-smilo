@@ -39,18 +39,20 @@ func (c *testChain) PutKeyValue(key []byte, value []byte) error {
 }
 
 func (c *testChain) EVM(header *types.Header, origin common.Address, statedb *state.StateDB) *vm.EVM {
-	context := vm.Context{
+	context := vm.BlockContext{
 		CanTransfer: core.CanTransfer,
 		Transfer:    core.Transfer,
 		GetHash:     func(uint64) common.Hash { return common.Hash{} },
-		Origin:      origin,
 		BlockNumber: header.Number,
 		Time:        new(big.Int).SetUint64(header.Time),
 		GasLimit:    header.GasLimit,
 		Difficulty:  header.Difficulty,
-		GasPrice:    new(big.Int),
 	}
-	return vm.NewEVM(context, statedb, statedb, c.config, vm.Config{})
+	txContext := vm.TxContext{
+		Origin:   origin,
+		GasPrice: new(big.Int),
+	}
+	return vm.NewEVM(context, txContext, statedb, statedb, c.config, vm.Config{})
 }
 
 // Deploys the default contract and runs every call which the node makes on it,

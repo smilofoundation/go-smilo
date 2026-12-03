@@ -60,8 +60,8 @@ func TestCheckEnodeOnlyOnTendermint(t *testing.T) {
 // The Autonity Contract is larger than the limit for user contracts.
 func TestAutonityContractCodeSize(t *testing.T) {
 	var zero, user common.Address = common.Address{}, common.BytesToAddress([]byte{1})
-	tendermint := &EVM{chainConfig: &params.ChainConfig{Tendermint: &params.TendermintConfig{}}, Context: Context{BlockNumber: big.NewInt(0)}}
-	other := &EVM{chainConfig: &params.ChainConfig{Sport: &params.SportConfig{}}, Context: Context{BlockNumber: big.NewInt(0)}}
+	tendermint := &EVM{chainConfig: &params.ChainConfig{Tendermint: &params.TendermintConfig{}}, Context: BlockContext{BlockNumber: big.NewInt(0)}}
+	other := &EVM{chainConfig: &params.ChainConfig{Sport: &params.SportConfig{}}, Context: BlockContext{BlockNumber: big.NewInt(0)}}
 
 	require.Equal(t, params.MaxAutonityCodeSize, tendermint.maxCodeSize(zero, autonityContractAddress))
 

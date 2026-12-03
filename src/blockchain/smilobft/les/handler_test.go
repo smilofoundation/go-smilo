@@ -367,6 +367,42 @@ func testGetProofs(t *testing.T, protocol int) {
 	}
 }
 
+// Tests that a request for a proof of an account which is not there, after another
+// request for the same block, is answered and does not crash the server
+// (CVE-2020-26264: the header of the block was kept for the first request of a
+// block only, and the warning of the second one dereferenced nil).
+func TestGetProofsSameBlockMissingAccountLes2(t *testing.T) {
+	testGetProofsSameBlockMissingAccount(t, 2)
+}
+func TestGetProofsSameBlockMissingAccountLes3(t *testing.T) {
+	testGetProofsSameBlockMissingAccount(t, 3)
+}
+
+func testGetProofsSameBlockMissingAccount(t *testing.T, protocol int) {
+	server, tearDown := newServerEnv(t, 4, protocol, nil)
+	defer tearDown()
+	bc := server.pm.blockchain.(*core.BlockChain)
+
+	header := bc.CurrentHeader()
+	// The key of an account which does not exist: its storage trie can not be opened.
+	missing := crypto.Keccak256([]byte("an account which is not in the state"))
+	reqs := []ProofReq{
+		{BHash: header.Hash(), Key: crypto.Keccak256(bankAddr[:])},
+		{BHash: header.Hash(), AccKey: missing, Key: crypto.Keccak256([]byte("a slot"))},
+		{BHash: header.Hash(), AccKey: missing, Key: crypto.Keccak256([]byte("another slot"))},
+	}
+	// The one proof is of the first request: the others find no account.
+	expected := light.NewNodeSet()
+	tr, _ := trie.New(header.Root, trie.NewDatabase(server.db))
+	tr.Prove(reqs[0].Key, 0, expected)
+
+	cost := server.tPeer.GetRequestCost(GetProofsV2Msg, len(reqs))
+	sendRequest(server.tPeer.app, GetProofsV2Msg, 42, cost, reqs)
+	if err := expectResponse(server.tPeer.app, ProofsV2Msg, 42, testBufLimit, expected.NodeList()); err != nil {
+		t.Errorf("proofs mismatch: %v", err)
+	}
+}
+
 // Tests that the stale contract codes can't be retrieved based on account addresses.
 func TestGetStaleProofLes2(t *testing.T) { testGetStaleProof(t, 2) }
 func TestGetStaleProofLes3(t *testing.T) { testGetStaleProof(t, 3) }

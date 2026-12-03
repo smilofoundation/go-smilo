@@ -78,11 +78,11 @@ func TestFeeRules(t *testing.T) {
 			block := big.NewInt(1000)
 			payBefore := statedb.GetSmiloPay(from, block)
 
-			evm := vm.NewEVM(vm.Context{
+			evm := vm.NewEVM(vm.BlockContext{
 				CanTransfer: CanTransfer, Transfer: Transfer, GetHash: func(uint64) common.Hash { return common.Hash{} },
-				Origin: from, Coinbase: coinbase, BlockNumber: block, Time: big.NewInt(1), GasLimit: math.MaxUint64,
-				Difficulty: big.NewInt(1), GasPrice: big.NewInt(price),
-			}, statedb, statedb, c.config, vm.Config{})
+				Coinbase: coinbase, BlockNumber: block, Time: big.NewInt(1), GasLimit: math.MaxUint64,
+				Difficulty: big.NewInt(1),
+			}, vm.TxContext{Origin: from, GasPrice: big.NewInt(price)}, statedb, statedb, c.config, vm.Config{})
 			pool := new(GasPool).AddGas(10 * gasLimit)
 			msg := types.NewMessage(from, &to, 0, new(big.Int), gasLimit, big.NewInt(price), nil, false)
 			result, err := ApplyMessage(evm, msg, pool)
