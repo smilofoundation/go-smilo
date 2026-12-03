@@ -103,3 +103,25 @@ func TestDevModeContractSurvivesRestart(t *testing.T) {
 	second.ExpectRegexp(`"` + runtime + ` 0x[0]{62}2a"`)
 	second.ExpectExit()
 }
+
+// debug.traceCall is new in go-ethereum 1.9.21. It traces a call on top of a block with
+// the public and the private state of go-smilo, and the header of the block it recomputes.
+func TestDevModeTraceCall(t *testing.T) {
+	datadir := tmpdir(t)
+	defer os.RemoveAll(datadir)
+
+	// The runtime code returns 42.
+	script := `var tx = eth.sendTransaction({from: eth.accounts[0], gas: 200000, gasPrice: 0, ` +
+		`data: "0x600a600c600039600a6000f3602a60005260206000f3"}); admin.sleep(3); ` +
+		`var a = eth.getTransactionReceipt(tx).contractAddress; ` +
+		`var latest = debug.traceCall({to: a}, "latest", {}); ` +
+		`var byNumber = debug.traceCall({to: a}, web3.toHex(eth.blockNumber), {}); ` +
+		`latest.failed + " " + latest.returnValue + " " + byNumber.returnValue`
+	geth := runGeth(t, "--dev", "--dev.period", "1", "--lightkdf",
+		"--datadir", datadir, "--maxpeers", "0", "--port", "0",
+		"--nodiscover", "--nat", "none", "--ipcdisable",
+		"--exec", script, "console")
+	value := `0{62}2a`
+	geth.ExpectRegexp(`"false ` + value + ` ` + value + `"`)
+	geth.ExpectExit()
+}
