@@ -57,7 +57,7 @@ github.com/dlclark/regexp2/syntax
 # github.com/docker/docker v1.13.1
 ## explicit
 github.com/docker/docker/pkg/reexec
-# github.com/dop251/goja v0.0.0-20200219165308-d1232e640a87
+# github.com/dop251/goja v0.0.0-20200721192441-a695b0cdd498
 ## explicit
 github.com/dop251/goja
 github.com/dop251/goja/ast
@@ -67,7 +67,7 @@ github.com/dop251/goja/token
 # github.com/edsrzf/mmap-go v0.0.0-20170320065105-0bce6a688712
 ## explicit
 github.com/edsrzf/mmap-go
-# github.com/ethereum/go-ethereum v1.9.20
+# github.com/ethereum/go-ethereum v1.9.21
 ## explicit
 github.com/ethereum/go-ethereum
 github.com/ethereum/go-ethereum/accounts
@@ -326,7 +326,7 @@ github.com/steakknife/hamming
 ## explicit
 github.com/stretchr/testify/assert
 github.com/stretchr/testify/require
-# github.com/syndtr/goleveldb v1.0.1-0.20190923125748-758128399b1d
+# github.com/syndtr/goleveldb v1.0.1-0.20200815110645-5c35d600f0ca
 ## explicit
 github.com/syndtr/goleveldb/leveldb
 github.com/syndtr/goleveldb/leveldb/cache
@@ -380,7 +380,7 @@ golang.org/x/crypto/sha3
 golang.org/x/crypto/ssh
 golang.org/x/crypto/ssh/internal/bcrypt_pbkdf
 golang.org/x/crypto/ssh/terminal
-# golang.org/x/net v0.0.0-20200707034311-ab3426394381
+# golang.org/x/net v0.0.0-20200822124328-c89045814202
 ## explicit
 golang.org/x/net/context
 golang.org/x/net/html
@@ -398,12 +398,13 @@ golang.org/x/net/websocket
 ## explicit
 golang.org/x/sync/errgroup
 golang.org/x/sync/syncmap
-# golang.org/x/sys v0.0.0-20200323222414-85ca7c5b95cd
+# golang.org/x/sys v0.0.0-20200824131525-c12d262b63d8
 golang.org/x/sys/cpu
+golang.org/x/sys/internal/unsafeheader
 golang.org/x/sys/unix
 golang.org/x/sys/windows
 golang.org/x/sys/windows/registry
-# golang.org/x/text v0.3.2
+# golang.org/x/text v0.3.3
 ## explicit
 golang.org/x/text/cases
 golang.org/x/text/collate

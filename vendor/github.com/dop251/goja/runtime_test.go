@@ -924,6 +924,38 @@ func TestSortComparatorReturnValues(t *testing.T) {
 	testScript1(SCRIPT, _undefined, t)
 }
 
+func TestSortComparatorReturnValueFloats(t *testing.T) {
+	const SCRIPT = `
+	var a = [
+		5.97,
+		9.91,
+		4.13,
+		9.28,
+		3.29,
+	];
+	a.sort( function(a, b) { return a - b; } );
+	for (var i = 1; i < a.length; i++) {
+		if (a[i] < a[i-1]) {
+			throw new Error("Array is not sorted: " + a);
+		}
+	}
+	`
+	testScript1(SCRIPT, _undefined, t)
+}
+
+func TestSortComparatorReturnValueNegZero(t *testing.T) {
+	const SCRIPT = `
+	var a = [2, 1];
+	a.sort( function(a, b) { return a > b ? 0 : -0; } );
+	for (var i = 1; i < a.length; i++) {
+		if (a[i] < a[i-1]) {
+			throw new Error("Array is not sorted: " + a);
+		}
+	}
+	`
+	testScript1(SCRIPT, _undefined, t)
+}
+
 func TestNilApplyArg(t *testing.T) {
 	const SCRIPT = `
 	(function x(a, b) {
@@ -1290,6 +1322,61 @@ func TestRuntimeNew(t *testing.T) {
 	} else {
 		t.Fatalf("v: %T", v)
 	}
+}
+
+func TestAutoBoxing(t *testing.T) {
+	const SCRIPT = `
+	function f() {
+		'use strict';
+		var a = 1;
+		var thrown1 = false;
+		var thrown2 = false;
+		try {
+			a.test = 42;
+		} catch (e) {
+			thrown1 = e instanceof TypeError;
+		}
+		try {
+			a["test1"] = 42;
+		} catch (e) {
+			thrown2 = e instanceof TypeError;
+		}
+		return thrown1 && thrown2;
+	}
+	var a = 1;
+	a.test = 42; // should not throw
+	a["test1"] = 42; // should not throw
+	a.test === undefined && a.test1 === undefined && f();
+	`
+
+	testScript1(SCRIPT, valueTrue, t)
+}
+
+func TestProtoGetter(t *testing.T) {
+	const SCRIPT = `
+	({}).__proto__ === Object.prototype && [].__proto__ === Array.prototype;
+	`
+	testScript1(SCRIPT, valueTrue, t)
+}
+
+func TestFuncProto(t *testing.T) {
+	const SCRIPT = `
+	"use strict";
+	function A() {}
+	A.__proto__ = Object;
+	A.prototype = {};
+
+	function B() {}
+	B.__proto__ = Object.create(null);
+	var thrown = false;
+	try {
+		delete B.prototype;
+	} catch (e) {
+		thrown = e instanceof TypeError;
+	}
+	thrown;
+	`
+	testScript1(SCRIPT, valueTrue, t)
 }
 
 /*
