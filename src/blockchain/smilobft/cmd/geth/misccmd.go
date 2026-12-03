@@ -27,7 +27,6 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/cmd/utils"
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
-	"go-smilo/src/blockchain/smilobft/eth"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
@@ -120,7 +119,6 @@ func version(ctx *cli.Context) error {
 	fmt.Println("Quorum Version:", params.QuorumVersion)
 	fmt.Println("Autonity Version:", params.AutonityVersion)
 	fmt.Println("Architecture:", runtime.GOARCH)
-	fmt.Println("Protocol Versions:", eth.ProtocolVersions)
 	fmt.Println("Go Version:", runtime.Version())
 	fmt.Println("Operating System:", runtime.GOOS)
 	fmt.Printf("GOPATH=%s\n", os.Getenv("GOPATH"))

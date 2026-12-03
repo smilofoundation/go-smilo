@@ -64,7 +64,7 @@ func newTestBackend(t *testing.T) *testBackend {
 			// 1e6 coins earns what the 32 blocks of the test spend.
 			Alloc: core.GenesisAlloc{addr: {Balance: new(big.Int).Mul(big.NewInt(1e6), big.NewInt(params.Ether))}},
 		}
-		signer = types.NewEIP155Signer(gspec.Config.ChainID)
+		signer = types.LatestSigner(gspec.Config)
 	)
 	engine := ethash.NewFaker()
 	db := rawdb.NewMemoryDatabase()

@@ -47,9 +47,10 @@ import (
 
 // EthAPIBackend implements ethapi.Backend for full nodes
 type EthAPIBackend struct {
-	extRPCEnabled bool
-	eth           *Smilo
-	gpo           *gasprice.Oracle
+	extRPCEnabled       bool
+	allowUnprotectedTxs bool
+	eth                 *Smilo
+	gpo                 *gasprice.Oracle
 
 	// Quorum
 	//
@@ -67,7 +68,7 @@ func (b *EthAPIBackend) CurrentBlock() *types.Block {
 }
 
 func (b *EthAPIBackend) SetHead(number uint64) {
-	b.eth.protocolManager.downloader.Cancel()
+	b.eth.handler.downloader.Cancel()
 	b.eth.blockchain.SetHead(number)
 }
 
@@ -305,10 +306,6 @@ func (b *EthAPIBackend) Downloader() *downloader.Downloader {
 	return b.eth.Downloader()
 }
 
-func (b *EthAPIBackend) ProtocolVersion() int {
-	return b.eth.EthVersion()
-}
-
 func (b *EthAPIBackend) SuggestPrice(ctx context.Context) (*big.Int, error) {
 	//if smilo and gas is false
 	if b.ChainConfig().IsSmilo && !b.ChainConfig().IsGas {
@@ -340,6 +337,10 @@ func (b *EthAPIBackend) AutonityContractTendermint() *autonity_tendermint_070.Co
 
 func (b *EthAPIBackend) ExtRPCEnabled() bool {
 	return b.extRPCEnabled
+}
+
+func (b *EthAPIBackend) UnprotectedAllowed() bool {
+	return b.allowUnprotectedTxs
 }
 
 func (b *EthAPIBackend) RPCGasCap() uint64 {
@@ -524,7 +525,7 @@ func (s EthAPIState) GetCodeHash(addr common.Address) common.Hash {
 }
 
 func (b *EthAPIBackend) IsSelfInWhitelist() error {
-	return b.eth.protocolManager.IsSelfInWhitelist()
+	return b.eth.handler.IsSelfInWhitelist()
 }
 
 func (b *EthAPIBackend) Engine() consensus.Engine {

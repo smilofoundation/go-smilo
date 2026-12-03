@@ -20,11 +20,11 @@ package eth
 import (
 	"errors"
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/p2p/enr"
 	"math/big"
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/ethereum/go-ethereum/event"
 
@@ -54,11 +54,15 @@ import (
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/bloombits"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
+	"go-smilo/src/blockchain/smilobft/core/state/pruner"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/eth/downloader"
+	"go-smilo/src/blockchain/smilobft/eth/ethconfig"
 	"go-smilo/src/blockchain/smilobft/eth/filters"
 	"go-smilo/src/blockchain/smilobft/eth/gasprice"
+	"go-smilo/src/blockchain/smilobft/eth/protocols/eth"
+	"go-smilo/src/blockchain/smilobft/eth/protocols/snap"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/internal/ethapi"
 	"go-smilo/src/blockchain/smilobft/miner"
@@ -66,6 +70,14 @@ import (
 	"go-smilo/src/blockchain/smilobft/p2p"
 	"go-smilo/src/blockchain/smilobft/params"
 )
+
+// Config contains the configuration options of the ETH protocol.
+// Deprecated: use ethconfig.Config instead.
+type Config = ethconfig.Config
+
+// DefaultConfig contains default settings for use on the Smilo main net.
+// Deprecated: use ethconfig.Defaults instead.
+var DefaultConfig = ethconfig.Defaults
 
 type LesServer interface {
 	Start(srvr *p2p.Server)
@@ -78,17 +90,18 @@ type LesServer interface {
 
 // Smilo implements the Smilo full node service.
 type Smilo struct {
-	config      *Config
+	config      *ethconfig.Config
 	chainConfig *params.ChainConfig
 
 	p2pServer *p2p.Server
 
 	// Handlers
-	txPool          *core.TxPool
-	blockchain      *core.BlockChain
-	protocolManager *ProtocolManager
-	lesServer       LesServer
-	dialCandidates  enode.Iterator
+	txPool             *core.TxPool
+	blockchain         *core.BlockChain
+	handler            *handler
+	lesServer          LesServer
+	ethDialCandidates  enode.Iterator
+	snapDialCandidates enode.Iterator
 
 	// DB interfaces
 	chainDb ethdb.Database // Block chain database
@@ -136,7 +149,7 @@ func (s *Smilo) SetContractBackend(backend bind.ContractBackend) {
 
 // New creates a new Smilo object (including the
 // initialisation of the common Smilo object)
-func New(stack *node.Node, config *Config, cons func(basic consensus.Engine) consensus.Engine) (*Smilo, error) {
+func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.Engine) consensus.Engine) (*Smilo, error) {
 	log.Info("$$$$$$$ Going to create a new Smilo backend config object ")
 	// Ensure configuration values are compatible and sane
 	if config.SyncMode == downloader.LightSync {
@@ -146,8 +159,8 @@ func New(stack *node.Node, config *Config, cons func(basic consensus.Engine) con
 		return nil, fmt.Errorf("invalid sync mode %d", config.SyncMode)
 	}
 	if config.Miner.GasPrice == nil || config.Miner.GasPrice.Cmp(common.Big0) <= 0 {
-		log.Warn("Sanitizing invalid miner gas price", "provided", config.Miner.GasPrice, "updated", DefaultConfig.Miner.GasPrice)
-		config.Miner.GasPrice = new(big.Int).Set(DefaultConfig.Miner.GasPrice)
+		log.Warn("Sanitizing invalid miner gas price", "provided", config.Miner.GasPrice, "updated", ethconfig.Defaults.Miner.GasPrice)
+		config.Miner.GasPrice = new(big.Int).Set(ethconfig.Defaults.Miner.GasPrice)
 	}
 	if config.NoPruning && config.TrieDirtyCache > 0 {
 		if config.SnapshotCache > 0 {
@@ -165,7 +178,7 @@ func New(stack *node.Node, config *Config, cons func(basic consensus.Engine) con
 	if err != nil {
 		return nil, err
 	}
-	chainConfig, genesisHash, genesisErr := core.SetupGenesisBlock(chainDb, config.Genesis)
+	chainConfig, genesisHash, genesisErr := core.SetupGenesisBlockWithOverride(chainDb, config.Genesis, config.OverrideBerlin)
 	if _, ok := genesisErr.(*params.ConfigCompatError); genesisErr != nil && !ok {
 		return nil, genesisErr
 	}
@@ -206,6 +219,9 @@ func New(stack *node.Node, config *Config, cons func(basic consensus.Engine) con
 		consEngine = cons(consEngine)
 	}
 
+	if err := pruner.RecoverPruning(stack.ResolvePath(""), chainDb, stack.ResolvePath(config.TrieCleanCacheJournal)); err != nil {
+		log.Error("Failed to recover state", "error", err)
+	}
 	eth := &Smilo{
 		config:            config,
 		chainDb:           chainDb,
@@ -219,7 +235,7 @@ func New(stack *node.Node, config *Config, cons func(basic consensus.Engine) con
 		gasPrice:          config.Miner.GasPrice,
 		etherbase:         config.Miner.Etherbase,
 		bloomRequests:     make(chan chan *bloombits.Retrieval),
-		bloomIndexer:      NewBloomIndexer(chainDb, params.BloomBitsBlocks, params.BloomConfirms),
+		bloomIndexer:      core.NewBloomIndexer(chainDb, params.BloomBitsBlocks, params.BloomConfirms),
 		glienickeCh:       make(chan core.WhitelistEvent),
 	}
 
@@ -253,7 +269,7 @@ func New(stack *node.Node, config *Config, cons func(basic consensus.Engine) con
 	if bcVersion != nil {
 		dbVer = fmt.Sprintf("%d", *bcVersion)
 	}
-	log.Info("$$$$$$$$$$$$ Initialising protocol", "versions", ProtocolVersions, "network", config.NetworkId, "dbversion", dbVer)
+	log.Info("Initialising protocol", "network", config.NetworkId, "dbversion", dbVer)
 
 	if !config.SkipBcVersionCheck {
 		if bcVersion != nil && *bcVersion > core.BlockChainVersion {
@@ -291,7 +307,20 @@ func New(stack *node.Node, config *Config, cons func(basic consensus.Engine) con
 	if checkpoint == nil {
 		checkpoint = params.TrustedCheckpoints[genesisHash]
 	}
-	if eth.protocolManager, err = NewProtocolManager(chainConfig, checkpoint, config.SyncMode, config.NetworkId, eth.eventMux, eth.txPool, eth.engine, eth.blockchain, chainDb, cacheLimit, config.Whitelist, config.EnableNodePermissionFlag, &stack.GetNodeKey().PublicKey); err != nil {
+	if eth.handler, err = newHandler(&handlerConfig{
+		Database:   chainDb,
+		Chain:      eth.blockchain,
+		TxPool:     eth.txPool,
+		Network:    config.NetworkId,
+		Sync:       config.SyncMode,
+		BloomCache: uint64(cacheLimit),
+		EventMux:   eth.eventMux,
+		Checkpoint: checkpoint,
+		Whitelist:  config.Whitelist,
+
+		PublicKey:                &stack.GetNodeKey().PublicKey,
+		EnableNodePermissionFlag: config.EnableNodePermissionFlag,
+	}); err != nil {
 		return nil, err
 	}
 	var MinBlocksEmptyMining = big.NewInt(20000000)
@@ -312,25 +341,48 @@ func New(stack *node.Node, config *Config, cons func(basic consensus.Engine) con
 	}
 
 	hexNodeId := fmt.Sprintf("%x", crypto.FromECDSAPub(&stack.GetNodeKey().PublicKey)[1:]) // Quorum
-	eth.APIBackend = &EthAPIBackend{stack.Config().ExtRPCEnabled(), eth, nil, hexNodeId}
+	eth.APIBackend = &EthAPIBackend{extRPCEnabled: stack.Config().ExtRPCEnabled(), allowUnprotectedTxs: stack.Config().AllowUnprotectedTxs, eth: eth, hexNodeId: hexNodeId}
+	if eth.APIBackend.allowUnprotectedTxs {
+		log.Info("Unprotected transactions allowed")
+	}
 	gpoParams := config.GPO
 	if gpoParams.Default == nil {
 		gpoParams.Default = config.Miner.GasPrice
 	}
 	eth.APIBackend.gpo = gasprice.NewOracle(eth.APIBackend, gpoParams)
 
-	eth.dialCandidates, err = eth.setupDiscovery()
+	if len(eth.config.DiscoveryURLs) > 0 && eth.config.EthDiscoveryURLs == nil {
+		// the key of the config files of releases before 1.10.0
+		eth.config.EthDiscoveryURLs = eth.config.DiscoveryURLs
+	}
+	eth.ethDialCandidates, err = setupDiscovery(eth.config.EthDiscoveryURLs)
 	if err != nil {
 		return nil, err
 	}
-
+	eth.snapDialCandidates, err = setupDiscovery(eth.config.SnapDiscoveryURLs)
+	if err != nil {
+		return nil, err
+	}
 	// Start the RPC service
-	eth.netRPCService = ethapi.NewPublicNetAPI(eth.p2pServer, eth.NetVersion())
+	eth.netRPCService = ethapi.NewPublicNetAPI(eth.p2pServer, config.NetworkId)
 
 	// Register the backend on the node
 	stack.RegisterAPIs(eth.APIs())
 	stack.RegisterProtocols(eth.Protocols())
 	stack.RegisterLifecycle(eth)
+	// Check for unclean shutdown
+	if uncleanShutdowns, discards, err := rawdb.PushUncleanShutdownMarker(chainDb); err != nil {
+		log.Error("Could not update unclean-shutdown-marker list", "error", err)
+	} else {
+		if discards > 0 {
+			log.Warn("Old unclean shutdowns found", "count", discards)
+		}
+		for _, tstamp := range uncleanShutdowns {
+			t := time.Unix(int64(tstamp), 0)
+			log.Warn("Unclean shutdown detected", "booted", t,
+				"age", common.PrettyAge(t))
+		}
+	}
 	return eth, nil
 }
 
@@ -352,7 +404,7 @@ func makeExtraData(extra []byte, isSmilo bool) []byte {
 }
 
 // CreateConsensusEngine creates the required type of consensus engine instance for an Smilo service
-func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, config *Config, notify []string, noverify bool, db ethdb.Database, vmConfig *vm.Config) consensus.Engine {
+func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, config *ethconfig.Config, notify []string, noverify bool, db ethdb.Database, vmConfig *vm.Config) consensus.Engine {
 	log.Info("****************** Going to create the required type of consensus engine instance for an Smilo service !!!!!!!!!!!!!!!!!!!")
 
 	// If proof-of-authority is requested, set it up
@@ -422,13 +474,13 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 	// Otherwise assume proof-of-work
 	log.Warn("$$$ Assume proof-of-work consensus to be selected, ", "config.PowMode", config.PowMode, "chainConfig", chainConfig)
 	switch config.PowMode {
-	case ModeFake:
+	case ethconfig.ModeFake:
 		log.Warn("Ethash used in fake mode")
 		return ethash.NewFaker()
-	case ModeTest:
+	case ethconfig.ModeTest:
 		log.Warn("Ethash used in test mode")
 		return ethash.NewTester()
-	case ModeShared:
+	case ethconfig.ModeShared:
 		log.Warn("Ethash used in shared mode")
 		return ethash.NewShared()
 	default:
@@ -479,7 +531,7 @@ func (s *Smilo) APIs() []rpc.API {
 		}, {
 			Namespace: "eth",
 			Version:   "1.0",
-			Service:   downloader.NewPublicDownloaderAPI(s.protocolManager.downloader, s.eventMux),
+			Service:   downloader.NewPublicDownloaderAPI(s.handler.downloader, s.eventMux),
 			Public:    true,
 		}, {
 			Namespace: "miner",
@@ -489,7 +541,7 @@ func (s *Smilo) APIs() []rpc.API {
 		}, {
 			Namespace: "eth",
 			Version:   "1.0",
-			Service:   filters.NewPublicFilterAPI(s.APIBackend, false),
+			Service:   filters.NewPublicFilterAPI(s.APIBackend, false, 5*time.Minute),
 			Public:    true,
 		}, {
 			Namespace: "admin",
@@ -654,7 +706,7 @@ func (s *Smilo) StartMining(threads int) error {
 		}
 		// If mining is started, we can disable the transaction rejection mechanism
 		// introduced to speed sync times.
-		atomic.StoreUint32(&s.protocolManager.acceptTxs, 1)
+		atomic.StoreUint32(&s.handler.acceptTxs, 1)
 
 		go s.miner.Start(eb)
 	}
@@ -685,21 +737,19 @@ func (s *Smilo) EventMux() *cmn.TypeMux             { return s.eventMux }
 func (s *Smilo) Engine() consensus.Engine           { return s.engine }
 func (s *Smilo) ChainDb() ethdb.Database            { return s.chainDb }
 func (s *Smilo) IsListening() bool                  { return true } // Always listening
-func (s *Smilo) EthVersion() int                    { return int(ProtocolVersions[0]) }
+func (s *Smilo) EthVersion() int                    { return int(eth.ProtocolVersions[0]) }
 func (s *Smilo) NetVersion() uint64                 { return s.networkID }
 func (s *Smilo) BloomIndexer() *core.ChainIndexer   { return s.bloomIndexer }
-func (s *Smilo) Downloader() *downloader.Downloader { return s.protocolManager.downloader }
-func (s *Smilo) Synced() bool                       { return atomic.LoadUint32(&s.protocolManager.acceptTxs) == 1 }
+func (s *Smilo) Downloader() *downloader.Downloader { return s.handler.downloader }
+func (s *Smilo) Synced() bool                       { return atomic.LoadUint32(&s.handler.acceptTxs) == 1 }
 func (s *Smilo) ArchiveMode() bool                  { return s.config.NoPruning }
 
 // Protocols implements node.Service, returning all the currently configured
 // network protocols to start.
 func (s *Smilo) Protocols() []p2p.Protocol {
-	protos := make([]p2p.Protocol, len(ProtocolVersions))
-	for i, vsn := range ProtocolVersions {
-		protos[i] = s.protocolManager.makeProtocol(vsn)
-		protos[i].Attributes = []enr.Entry{s.currentEthEntry()}
-		protos[i].DialCandidates = s.dialCandidates
+	protos := eth.MakeProtocols((*ethHandler)(s.handler), s.networkID, s.ethDialCandidates)
+	if s.config.SnapshotCache > 0 {
+		protos = append(protos, snap.MakeProtocols((*snapHandler)(s.handler), s.snapDialCandidates)...)
 	}
 	if s.lesServer != nil {
 		protos = append(protos, s.lesServer.Protocols()...)
@@ -724,7 +774,7 @@ func (s *Smilo) Start() error {
 	} else {
 		log.Warn("eth/backend.go, Start(), EnableNodePermissionFlag false, will not Subscribe to Autonity updates events")
 	}
-	s.startEthEntryUpdate(srvr.LocalNode())
+	eth.StartENRUpdater(s.blockchain, srvr.LocalNode())
 
 	// Start the bloom bits servicing goroutines
 	s.startBloomHandlers(params.BloomBitsBlocks)
@@ -738,7 +788,7 @@ func (s *Smilo) Start() error {
 		maxPeers -= s.config.LightPeers
 	}
 	// Start the networking layer and the light server if requested
-	s.protocolManager.Start(maxPeers)
+	s.handler.Start(maxPeers)
 	if s.lesServer != nil {
 		s.lesServer.Start(srvr)
 	}
@@ -758,7 +808,7 @@ func (s *Smilo) glienickeEventLoop(server *p2p.Server, EnableNodePermissionFlag 
 		case event := <-s.glienickeCh:
 			whitelist := append([]*enode.Node{}, event.Whitelist...)
 			// Filter the list of need to be dropped peers depending on TD.
-			for _, connectedPeer := range s.protocolManager.peers.Peers() {
+			for _, connectedPeer := range s.handler.peers.allPeers() {
 				found := false
 				connectedEnode := connectedPeer.Node()
 				for _, whitelistedEnode := range whitelist {
@@ -769,10 +819,9 @@ func (s *Smilo) glienickeEventLoop(server *p2p.Server, EnableNodePermissionFlag 
 				}
 
 				if !found { // this node is no longer in the whitelist
-					peerID := fmt.Sprintf("%x", connectedEnode.ID().Bytes()[:8])
-					peer := s.protocolManager.peers.Peer(peerID)
+					_, peerTd := connectedPeer.Head()
 					localTd := s.blockchain.CurrentHeader().Number.Uint64() + 1
-					if peer != nil && peer.td.Uint64() > localTd {
+					if peerTd.Uint64() > localTd {
 						whitelist = append(whitelist, connectedEnode)
 					}
 				}
@@ -791,7 +840,7 @@ func (s *Smilo) Stop() error {
 	// Abort any long running block insertion, then stop everything which can write
 	// to the chain (peers, miner) before stopping the chain itself.
 	s.blockchain.StopInsert()
-	s.protocolManager.Stop()
+	s.handler.Stop()
 	if s.lesServer != nil {
 		s.lesServer.Stop()
 	}
@@ -805,6 +854,7 @@ func (s *Smilo) Stop() error {
 	}
 	s.txPool.Stop()
 	s.blockchain.Stop()
+	rawdb.PopUncleanShutdownMarker(s.chainDb)
 	s.eventMux.Stop()
 
 	s.chainDb.Close()

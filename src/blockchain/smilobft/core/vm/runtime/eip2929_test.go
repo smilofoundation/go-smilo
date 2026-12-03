@@ -13,7 +13,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
-// EIP-2929 (go-ethereum 1.9.24, switched on by YoloV2Block) makes the first access of a
+// EIP-2929 (go-ethereum 1.9.24, switched on by BerlinBlock since 1.10.0) makes the first access of a
 // storage slot cost 2100 gas and the next ones 100, where SLOAD cost 800 each since
 // Istanbul. Code which reads one slot twice costs 2100+100 against 800+800: 600 more.
 // It is off in every network of go-smilo: this tests that the switch works at all.
@@ -29,7 +29,7 @@ func TestEIP2929SloadGas(t *testing.T) {
 			ConstantinopleBlock: big.NewInt(0), PetersburgBlock: big.NewInt(0), IstanbulBlock: big.NewInt(0),
 		}
 		if yolo {
-			config.YoloV2Block = big.NewInt(0)
+			config.BerlinBlock = big.NewInt(0)
 		}
 		statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 		require.NoError(t, err)

@@ -284,3 +284,9 @@ func (b *LesApiBackend) CurrentHeader() *types.Header {
 func (b *LesApiBackend) Engine() consensus.Engine {
 	return b.eth.engine
 }
+
+// UnprotectedAllowed is false for the light client: it has no flag to allow
+// transactions without replay protection.
+func (b *LesApiBackend) UnprotectedAllowed() bool {
+	return false
+}

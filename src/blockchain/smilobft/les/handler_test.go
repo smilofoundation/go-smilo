@@ -54,7 +54,7 @@ func expectResponse(r p2p.MsgReader, msgcode, reqID, bv uint64, data interface{}
 func TestGetBlockHeadersLes2(t *testing.T) { testGetBlockHeaders(t, 2) }
 
 func testGetBlockHeaders(t *testing.T, protocol int) {
-	server, tearDown := newServerEnv(t, downloader.MaxHashFetch+15, protocol, nil)
+	server, tearDown := newServerEnv(t, 512+15, protocol, nil)
 	defer tearDown()
 	bc := server.pm.blockchain.(*core.BlockChain)
 
