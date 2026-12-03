@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"math/big"
 	"sort"
+	"sync"
 	"testing"
 	"time"
 
@@ -133,6 +134,22 @@ type testPeer struct {
 	cancelCh              chan struct{}
 }
 
+// cancelMu makes closeCancel safe: the peers of a test share one cancel channel, and a
+// request which is sent again after a timeout can fail a second time. go-ethereum's test
+// closed the channel at each failure and panicked on the second (seen once under load).
+var cancelMu sync.Mutex
+
+// closeCancel closes the channel of a test, once.
+func closeCancel(ch chan struct{}) {
+	cancelMu.Lock()
+	defer cancelMu.Unlock()
+	select {
+	case <-ch:
+	default:
+		close(ch)
+	}
+}
+
 func newTestPeer(id string, t *testing.T, cancelCh chan struct{}) *testPeer {
 	peer := &testPeer{
 		id:                    id,
@@ -217,7 +234,7 @@ func defaultAccountRequestHandler(t *testPeer, id uint64, root common.Hash, orig
 		t.logger.Error("remote error on delivery", "error", err)
 		t.test.Errorf("Remote side rejected our delivery: %v", err)
 		t.remote.Unregister(t.id)
-		close(t.cancelCh)
+		closeCancel(t.cancelCh)
 		return err
 	}
 	return nil
@@ -262,7 +279,7 @@ func defaultStorageRequestHandler(t *testPeer, requestId uint64, root common.Has
 	if err := t.remote.OnStorage(t, requestId, hashes, slots, proofs); err != nil {
 		t.logger.Error("remote error on delivery", "error", err)
 		t.test.Errorf("Remote side rejected our delivery: %v", err)
-		close(t.cancelCh)
+		closeCancel(t.cancelCh)
 	}
 	return nil
 }
@@ -275,7 +292,7 @@ func defaultCodeRequestHandler(t *testPeer, id uint64, hashes []common.Hash, max
 	if err := t.remote.OnByteCodes(t, id, bytecodes); err != nil {
 		t.logger.Error("remote error on delivery", "error", err)
 		t.test.Errorf("Remote side rejected our delivery: %v", err)
-		close(t.cancelCh)
+		closeCancel(t.cancelCh)
 	}
 	return nil
 }
@@ -513,7 +530,7 @@ func TestSyncBloatedProof(t *testing.T) {
 		if err := t.remote.OnAccounts(t, requestId, keys, vals, proofs); err != nil {
 			t.logger.Info("remote error on delivery", "error", err)
 			// This is actually correct, signal to exit the test successfully
-			close(t.cancelCh)
+			closeCancel(t.cancelCh)
 		}
 		return nil
 	}
