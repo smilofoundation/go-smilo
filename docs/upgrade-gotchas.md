@@ -108,6 +108,11 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - A new API of upstream's can read one state where we have two. `debug.traceCall` (1.9.21) took a single state, and our `EthAPIState` holds the public and the private one. Its fallback path also leaves the header nil, which the EVM context needs: set it from the block.
 - Upstream's tests can need what our chain rules forbid. The simulated backend's block gas limit of 10 million can not commit at all here (`MinGasLimit` is 180 million), so a test copied from upstream has to use a limit we accept.
 - Do not edit files while the verification chain runs: a half finished edit made its vet step fail, and the whole run had to be thrown away.
+- A package which upstream splits out can leave a helper of ours behind in a non-test file. 1.9.22 moved RLPx to `p2p/rlpx` and put the transport in `p2p/transport.go`; our `p2p/server_transport.go` (a test transport which `NewPeer` takes) wrapped the old type, and had to be written again on `rlpxTransport`. Search for the types a split removes before building.
+- Do not take a new package whose dependencies you don't take. 1.9.22's `les/lespay` and `les/utils` need `p2p/nodestate`, which goes with the light server's client pool rewrite: with `les` kept as ours they are dead code which does not build. Remove them, and say so in the pull request.
+- A refactor of a function we extended reaches the extension without a conflict. 1.9.22's dynamic pivot changed `fetchHeight` to `fetchHead` and took the pivot out of `processHeaders`, and our Raft `syncWithPeerUntil` (no caller) failed to build. Dead code still has to compile.
+- Resolving import conflicts with `ours` or `both` leaves unused or missing imports in test files, which `go build` does not show. Run `go vet ./...` after the last edit and read the `vet:` lines: the first chain of 1.9.22 stopped on two of them.
+- A new config key of upstream's breaks the way back: a config file written by 1.9.22 (it has `GPO.MaxPrice`) does not load in 1.9.21 or earlier, and files of earlier releases load in 1.9.22. Say it in the release notes.
 
 ## Consensus code
 
