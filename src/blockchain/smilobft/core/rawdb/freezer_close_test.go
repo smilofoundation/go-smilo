@@ -18,7 +18,7 @@ func TestDatabaseCloseStopsFreezer(t *testing.T) {
 	defer os.RemoveAll(dir)
 
 	open := func() {
-		db, err := NewDatabaseWithFreezer(NewMemoryDatabase(), dir, "")
+		db, err := NewDatabaseWithFreezer(NewMemoryDatabase(), dir, "", false)
 		require.NoError(t, err)
 		require.NoError(t, db.Close())
 	}

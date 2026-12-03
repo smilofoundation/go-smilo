@@ -82,17 +82,17 @@ func newPrivateWorld(t *testing.T) *privateWorld {
 }
 
 // run executes one opcode function with the given stack, deepest item first, and
-// returns the callContext to read the result from.
-func (w *privateWorld) run(t *testing.T, op executionFunc, stack ...*uint256.Int) *callCtx {
+// returns the scope to read the result from.
+func (w *privateWorld) run(t *testing.T, op executionFunc, stack ...*uint256.Int) *ScopeContext {
 	t.Helper()
 	in := NewEVMInterpreter(w.evm, w.evm.vmConfig)
-	cc := &callCtx{
-		memory:   NewMemory(),
-		stack:    newstack(),
-		contract: NewContract(AccountRef(common.Address{}), AccountRef(w.contract), new(big.Int), 100000),
+	cc := &ScopeContext{
+		Memory:   NewMemory(),
+		Stack:    newstack(),
+		Contract: NewContract(AccountRef(common.Address{}), AccountRef(w.contract), new(big.Int), 100000),
 	}
 	for _, item := range stack {
-		cc.stack.push(item)
+		cc.Stack.push(item)
 	}
 	pc := uint64(0)
 	if _, err := op(&pc, in, cc, false); err != nil {
@@ -108,7 +108,7 @@ func addressItem(addr common.Address) *uint256.Int {
 func TestPrivateContractBalance(t *testing.T) {
 	w := newPrivateWorld(t)
 	cc := w.run(t, opBalance, addressItem(w.contract))
-	if got := cc.stack.pop(); got.Uint64() != 5 {
+	if got := cc.Stack.pop(); got.Uint64() != 5 {
 		t.Fatalf("balance of a private contract: have %d, want 5", got.Uint64())
 	}
 }
@@ -116,7 +116,7 @@ func TestPrivateContractBalance(t *testing.T) {
 func TestPrivateContractCodeSize(t *testing.T) {
 	w := newPrivateWorld(t)
 	cc := w.run(t, opExtCodeSize, addressItem(w.contract))
-	if got := cc.stack.pop(); got.Uint64() != uint64(len(w.code)) {
+	if got := cc.Stack.pop(); got.Uint64() != uint64(len(w.code)) {
 		t.Fatalf("code size of a private contract: have %d, want %d", got.Uint64(), len(w.code))
 	}
 }
@@ -124,22 +124,22 @@ func TestPrivateContractCodeSize(t *testing.T) {
 func TestPrivateContractCodeCopy(t *testing.T) {
 	w := newPrivateWorld(t)
 	in := NewEVMInterpreter(w.evm, w.evm.vmConfig)
-	cc := &callCtx{
-		memory:   NewMemory(),
-		stack:    newstack(),
-		contract: NewContract(AccountRef(common.Address{}), AccountRef(common.Address{}), new(big.Int), 100000),
+	cc := &ScopeContext{
+		Memory:   NewMemory(),
+		Stack:    newstack(),
+		Contract: NewContract(AccountRef(common.Address{}), AccountRef(common.Address{}), new(big.Int), 100000),
 	}
-	cc.memory.Resize(32)
+	cc.Memory.Resize(32)
 	// length, code offset, memory offset, address
-	cc.stack.push(uint256.NewInt().SetUint64(uint64(len(w.code))))
-	cc.stack.push(uint256.NewInt())
-	cc.stack.push(uint256.NewInt())
-	cc.stack.push(addressItem(w.contract))
+	cc.Stack.push(uint256.NewInt().SetUint64(uint64(len(w.code))))
+	cc.Stack.push(uint256.NewInt())
+	cc.Stack.push(uint256.NewInt())
+	cc.Stack.push(addressItem(w.contract))
 	pc := uint64(0)
 	if _, err := opExtCodeCopy(&pc, in, cc, false); err != nil {
 		t.Fatal(err)
 	}
-	if got := cc.memory.GetCopy(0, int64(len(w.code))); !bytes.Equal(got, w.code) {
+	if got := cc.Memory.GetCopy(0, int64(len(w.code))); !bytes.Equal(got, w.code) {
 		t.Fatalf("code copied from a private contract: have %x, want %x", got, w.code)
 	}
 }
@@ -147,7 +147,7 @@ func TestPrivateContractCodeCopy(t *testing.T) {
 func TestPrivateContractStorageRead(t *testing.T) {
 	w := newPrivateWorld(t)
 	cc := w.run(t, opSload, new(uint256.Int).SetBytes(w.slot.Bytes()))
-	got := cc.stack.pop()
+	got := cc.Stack.pop()
 	if common.Hash(got.Bytes32()) != w.value {
 		t.Fatalf("storage of a private contract: have %x, want %x", got.Bytes32(), w.value)
 	}

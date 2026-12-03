@@ -88,7 +88,19 @@ def write(path, data):
         f.write(data)
 
 
+class BinaryBothChanged(Exception):
+    pass
+
+
 def three_way(ours, base, theirs):
+    # A side which did not change the file gives the other side. A binary file which both
+    # changed cannot be merged: the caller reports it and leaves it for a decision by hand.
+    if ours == theirs or theirs == base:
+        return ours
+    if ours == base:
+        return theirs
+    if b"\0" in ours or b"\0" in base or b"\0" in theirs:
+        raise BinaryBothChanged()
     with tempfile.TemporaryDirectory() as directory:
         for name, content in (("ours", ours), ("base", base), ("theirs", theirs)):
             write(os.path.join(directory, name), content)
@@ -163,7 +175,11 @@ def main():
             print(f"BOTH-ADDED {new} (merge by hand)")
             continue
 
-        merged = three_way(ours, base, theirs)
+        try:
+            merged = three_way(ours, base, theirs)
+        except BinaryBothChanged:
+            print(f"BINARY     {new} (a binary file which both sides changed: decide by hand)")
+            continue
         if not dry:
             write(new, merged)
             if current != new:
