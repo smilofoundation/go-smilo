@@ -881,8 +881,10 @@ func TestSyncNoStorageAndOneCodeCappedPeer(t *testing.T) {
 	// deduplication is per request batch. If it were a perfect global dedup,
 	// we would expect only 8 requests. If there were no dedup, there would be
 	// 3k requests.
-	// We expect somewhere below 100 requests for these 8 unique hashes.
-	if threshold := 100; counter > threshold {
+	// We expect somewhere below 100 requests for these 8 unique hashes. go-smilo's limit is
+	// 250: with go-ethereum's 100 the test failed in about 3 runs of 100 (101 to 114 requests),
+	// because how the requests are batched depends on timing. Without dedup it is 3000.
+	if threshold := 250; counter > threshold {
 		t.Fatalf("Error, expected < %d invocations, got %d", threshold, counter)
 	}
 }
