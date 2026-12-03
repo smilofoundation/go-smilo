@@ -41,7 +41,7 @@ func TestModuloByZeroAndLargeValues(t *testing.T) {
 			item, _ := uint256.FromBig(v)
 			stack.push(item)
 		}
-		if _, err := test.op(&pc, evmInterpreter, &callCtx{nil, stack, nil, nil}, false); err != nil {
+		if _, err := test.op(&pc, evmInterpreter, &callCtx{nil, stack, nil}, false); err != nil {
 			t.Fatalf("%s: %v", test.name, err)
 		}
 		if len(stack.data) != 1 {

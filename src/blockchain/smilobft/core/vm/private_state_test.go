@@ -89,7 +89,6 @@ func (w *privateWorld) run(t *testing.T, op executionFunc, stack ...*uint256.Int
 	cc := &callCtx{
 		memory:   NewMemory(),
 		stack:    newstack(),
-		rstack:   newReturnStack(),
 		contract: NewContract(AccountRef(common.Address{}), AccountRef(w.contract), new(big.Int), 100000),
 	}
 	for _, item := range stack {
@@ -128,7 +127,6 @@ func TestPrivateContractCodeCopy(t *testing.T) {
 	cc := &callCtx{
 		memory:   NewMemory(),
 		stack:    newstack(),
-		rstack:   newReturnStack(),
 		contract: NewContract(AccountRef(common.Address{}), AccountRef(common.Address{}), new(big.Int), 100000),
 	}
 	cc.memory.Resize(32)
