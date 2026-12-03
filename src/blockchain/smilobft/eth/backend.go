@@ -197,6 +197,7 @@ func New(stack *node.Node, config *Config, cons func(basic consensus.Engine) con
 			TrieDirtyLimit:     config.TrieDirtyCache,
 			TrieTimeLimit:      config.TrieTimeout,
 			SnapshotLimit:      config.SnapshotCache,
+			Preimages:          config.Preimages,
 		}
 	)
 
@@ -318,7 +319,7 @@ func New(stack *node.Node, config *Config, cons func(basic consensus.Engine) con
 	}
 	eth.APIBackend.gpo = gasprice.NewOracle(eth.APIBackend, gpoParams)
 
-	eth.dialCandidates, err = eth.setupDiscovery(&stack.Config().P2P)
+	eth.dialCandidates, err = eth.setupDiscovery()
 	if err != nil {
 		return nil, err
 	}

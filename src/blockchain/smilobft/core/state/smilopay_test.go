@@ -22,7 +22,7 @@ import (
 
 	"fmt"
 
-	"github.com/orinocopay/go-etherutils"
+	"go-smilo/src/blockchain/smilobft/cmn/etherutils"
 	"github.com/stretchr/testify/require"
 )
 

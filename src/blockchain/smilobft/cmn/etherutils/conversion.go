@@ -12,7 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package etherutils provides utilities for working with Ethereum
+// Package etherutils converts between Wei and the units of ether. It is the
+// conversion code of github.com/orinocopay/go-etherutils (Apache 2.0), without
+// its signer helpers: that module built against the bind.SignerFn of go-ethereum
+// before 1.9.25, which changed, and has had no release since 2018.
 package etherutils
 
 import (
@@ -217,7 +220,8 @@ var metricUnits = [...]string{"Wei", "KWei", "MWei", "GWei", "Microether", "Mill
 // var namedUnits = [...]string{"Wei", "Ada", "Babbage", "Shannon", "Szazbo", "Finney", "Ether", "Einstein", "Kilo", "Mega", "Giga", "Tera"}
 
 // UnitToMultiplier takes the name of an Ethereum unit and returns a multiplier
-//  from Wei
+//
+//	from Wei
 func UnitToMultiplier(unit string) (result *big.Int, err error) {
 	result = big.NewInt(0)
 	switch strings.ToLower(unit) {

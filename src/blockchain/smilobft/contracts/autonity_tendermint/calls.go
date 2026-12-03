@@ -37,20 +37,22 @@ type raw []byte
 // Instantiates a new EVM object which is required when creating or calling a deployed contract
 func (ac *Contract) getEVM(header *types.Header, origin common.Address, statedb *state.StateDB) *vm.EVM {
 	coinbase, _ := types.Ecrecover(header)
-	evmContext := vm.Context{
+	evmContext := vm.BlockContext{
 		CanTransfer: ac.canTransfer,
 		Transfer:    ac.transfer,
 		GetHash:     ac.GetHashFn(header, ac.bc),
-		Origin:      origin,
 		Coinbase:    coinbase,
 		BlockNumber: header.Number,
 		Time:        new(big.Int).SetUint64(header.Time),
 		GasLimit:    header.GasLimit,
 		Difficulty:  header.Difficulty,
-		GasPrice:    new(big.Int).SetUint64(0x0),
+	}
+	txContext := vm.TxContext{
+		Origin:   origin,
+		GasPrice: new(big.Int).SetUint64(0x0),
 	}
 	vmConfig := *ac.bc.GetVMConfig()
-	evm := vm.NewEVM(evmContext, statedb, statedb, ac.bc.Config(), vmConfig)
+	evm := vm.NewEVM(evmContext, txContext, statedb, statedb, ac.bc.Config(), vmConfig)
 	return evm
 }
 

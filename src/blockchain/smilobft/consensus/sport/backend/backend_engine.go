@@ -34,7 +34,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/rpc"
 
-	"github.com/orinocopay/go-etherutils"
+	"go-smilo/src/blockchain/smilobft/cmn/etherutils"
 
 	"golang.org/x/crypto/sha3"
 

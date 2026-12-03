@@ -35,7 +35,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/rpc"
 
-	"github.com/orinocopay/go-etherutils"
+	"go-smilo/src/blockchain/smilobft/cmn/etherutils"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/sportdao"

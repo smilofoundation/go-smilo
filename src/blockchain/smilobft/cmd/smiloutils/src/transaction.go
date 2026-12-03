@@ -23,7 +23,7 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/orinocopay/go-etherutils"
+	"go-smilo/src/blockchain/smilobft/cmn/etherutils"
 	"gopkg.in/urfave/cli.v1"
 
 	"go-smilo/src/blockchain/smilobft/core/types"

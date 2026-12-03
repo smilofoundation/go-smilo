@@ -24,7 +24,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/orinocopay/go-etherutils"
+	"go-smilo/src/blockchain/smilobft/cmn/etherutils"
 
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/rpc"

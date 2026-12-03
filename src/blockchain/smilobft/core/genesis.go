@@ -161,10 +161,10 @@ func (e *GenesisMismatchError) Error() string {
 // SetupGenesisBlock writes or updates the genesis block in db.
 // The block that will be used is:
 //
-//                          genesis == nil       genesis != nil
-//                       +------------------------------------------
-//     db has no genesis |  main-net default  |  genesis
-//     db has genesis    |  from DB           |  genesis (if compatible)
+//	                     genesis == nil       genesis != nil
+//	                  +------------------------------------------
+//	db has no genesis |  main-net default  |  genesis
+//	db has genesis    |  from DB           |  genesis (if compatible)
 //
 // The stored chain configuration will be updated if it is compatible (i.e. does not
 // specify a fork block below the local head block). In case of a conflict, the
@@ -210,7 +210,7 @@ func SetupGenesisBlock(db ethdb.Database, genesis *Genesis) (*params.ChainConfig
 	// We have the genesis block in database(perhaps in ancient database)
 	// but the corresponding state is missing.
 	header := rawdb.ReadHeader(db, stored, 0)
-	if _, err := state.New(header.Root, state.NewDatabaseWithCache(db, 0, ""), nil); err != nil {
+	if _, err := state.New(header.Root, state.NewDatabaseWithConfig(db, nil), nil); err != nil {
 		if genesis == nil {
 			genesis = DefaultGenesisBlock()
 		}
@@ -282,8 +282,8 @@ func WriteSmiloEIP155Activation(db ethdb.KeyValueWriter) error {
 	return db.Put(smiloEIP155ActivatedPrefix, []byte{1})
 }
 
-//returns whether we have a chain configuration that can't be updated
-//after the EIP155 HF has happened
+// returns whether we have a chain configuration that can't be updated
+// after the EIP155 HF has happened
 func GetIsSmiloEIP155Activated(db DatabaseReader) bool {
 	data, _ := db.Get(smiloEIP155ActivatedPrefix)
 	return len(data) == 1
@@ -410,19 +410,21 @@ func (g *Genesis) deployAutonityContract(statedb *state.StateDB) error {
 	if gasLimit == 0 {
 		gasLimit = params.GenesisGasLimit
 	}
-	evmContext := vm.Context{
+	evmContext := vm.BlockContext{
 		CanTransfer: CanTransfer,
 		Transfer:    Transfer,
 		GetHash:     func(n uint64) common.Hash { return common.Hash{} },
-		Origin:      autonity_tendermint_070.Deployer,
 		Coinbase:    g.Coinbase,
 		BlockNumber: big.NewInt(0),
 		Time:        new(big.Int).SetUint64(g.Timestamp),
 		GasLimit:    gasLimit,
 		Difficulty:  g.Difficulty,
-		GasPrice:    new(big.Int),
 	}
-	evm := vm.NewEVM(evmContext, statedb, statedb, g.Config, vm.Config{})
+	txContext := vm.TxContext{
+		Origin:   autonity_tendermint_070.Deployer,
+		GasPrice: new(big.Int),
+	}
+	evm := vm.NewEVM(evmContext, txContext, statedb, statedb, g.Config, vm.Config{})
 	if err := autonity_tendermint_070.DeployContract(&contractABI, g.Config.AutonityContractConfig, evm); err != nil {
 		return fmt.Errorf("could not deploy the autonity contract in genesis: %v", err)
 	}
@@ -487,6 +489,7 @@ func (g *Genesis) Commit(db ethdb.Database) (*types.Block, error) {
 	rawdb.WriteChainConfig(db, block.Hash(), config)
 	return block, nil
 }
+
 // extractCommittee takes a slice of autonity users and extracts the validators
 // into a new type 'types.Committee' which is returned. It returns an error if
 // the provided users contained no validators.

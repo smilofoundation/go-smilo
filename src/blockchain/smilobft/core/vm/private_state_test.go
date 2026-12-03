@@ -68,12 +68,12 @@ func newPrivateWorld(t *testing.T) *privateWorld {
 	w.private.AddBalance(w.contract, big.NewInt(5), big.NewInt(1))
 	w.private.SetState(w.contract, w.slot, w.value)
 
-	ctx := Context{
+	ctx := BlockContext{
 		CanTransfer: func(StateDB, common.Address, *big.Int) bool { return true },
 		Transfer:    func(StateDB, common.Address, common.Address, *big.Int, *big.Int) {},
 		BlockNumber: big.NewInt(1),
 	}
-	w.evm = NewEVM(ctx, w.public, w.private, params.TestChainConfig, Config{})
+	w.evm = NewEVM(ctx, TxContext{}, w.public, w.private, params.TestChainConfig, Config{})
 	// The code which runs is public, as when a private contract delegates a call to
 	// a library which is public: the state the EVM works on is the public one, and
 	// the contract the opcodes act on lives in the private one.

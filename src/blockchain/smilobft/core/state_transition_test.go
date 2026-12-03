@@ -59,10 +59,10 @@ func verifyGasPoolCalculation(t *testing.T, pm private.BlackboxVault) {
 			data:     common.Hex2Bytes(arbitraryEncryptedPayload),
 		},
 	}
-	ctx := NewEVMContext(msg, &dualStateTestHeader, nil, &common.Address{})
-	evm := vm.NewEVM(ctx, publicState, privateState, params.SmiloTestChainConfig, vm.Config{})
+	ctx := NewEVMBlockContext(&dualStateTestHeader, nil, &common.Address{})
+	evm := vm.NewEVM(ctx, NewEVMTxContext(msg), publicState, privateState, params.SmiloTestChainConfig, vm.Config{})
 	arbitraryBalance := big.NewInt(100000000)
-	publicState.SetBalance(evm.Coinbase, arbitraryBalance, big.NewInt(1))
+	publicState.SetBalance(evm.Context.Coinbase, arbitraryBalance, big.NewInt(1))
 	publicState.SetBalance(msg.From(), arbitraryBalance, big.NewInt(1))
 
 	testObject := NewStateTransition(evm, msg, gasPool)
@@ -73,7 +73,7 @@ func verifyGasPoolCalculation(t *testing.T, pm private.BlackboxVault) {
 	require.False(t, result.Failed())
 
 	require.Equal(t, new(big.Int).SetUint64(expectedGasPool.Gas()), new(big.Int).SetUint64(gasPool.Gas()), "gas pool must be calculated correctly")
-	require.Equal(t, arbitraryBalance, publicState.GetBalance(evm.Coinbase), "balance must not be changed")
+	require.Equal(t, arbitraryBalance, publicState.GetBalance(evm.Context.Coinbase), "balance must not be changed")
 	require.Equal(t, arbitraryBalance, publicState.GetBalance(msg.From()), "balance must not be changed")
 }
 

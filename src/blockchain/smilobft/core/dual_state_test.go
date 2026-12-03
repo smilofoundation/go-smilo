@@ -152,8 +152,9 @@ func TestDualState(t *testing.T) {
 			author := common.Address{}
 			msg := test.callMessage
 
-			ctx := NewEVMContext(msg, &dualStateTestHeader, nil, &author)
-			env := vm.NewEVM(ctx, publicState, privateState, &params.ChainConfig{}, vm.Config{})
+			ctx := NewEVMBlockContext(&dualStateTestHeader, nil, &author)
+			txCtx := NewEVMTxContext(msg)
+			env := vm.NewEVM(ctx, txCtx, publicState, privateState, &params.ChainConfig{}, vm.Config{})
 			env.Call(vm.AccountRef(author), callAddr, msg.data, msg.gas, new(big.Int), true)
 
 			if test.expectedState == "vault" {
@@ -198,8 +199,9 @@ func verifyStaticCall(t *testing.T, privateState *state.StateDB, publicState *st
 		data:     nil,
 	}
 
-	ctx := NewEVMContext(msg, &dualStateTestHeader, nil, &author)
-	env := vm.NewEVM(ctx, publicState, privateState, &params.ChainConfig{
+	ctx := NewEVMBlockContext(&dualStateTestHeader, nil, &author)
+	txCtx := NewEVMTxContext(msg)
+	env := vm.NewEVM(ctx, txCtx, publicState, privateState, &params.ChainConfig{
 		ByzantiumBlock: new(big.Int),
 	}, vm.Config{})
 

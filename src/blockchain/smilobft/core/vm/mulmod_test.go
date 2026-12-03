@@ -31,7 +31,7 @@ func TestModuloByZeroAndLargeValues(t *testing.T) {
 		{"addmod of the largest values", opAddmod, maxUint, maxUint, seven, new(big.Int).Mod(new(big.Int).Add(maxUint, maxUint), seven)},
 	} {
 		var (
-			env            = NewEVM(Context{}, nil, nil, params.TestChainConfig, Config{})
+			env            = NewEVM(BlockContext{}, TxContext{}, nil, nil, params.TestChainConfig, Config{})
 			stack          = newstack()
 			evmInterpreter = NewEVMInterpreter(env, env.vmConfig)
 			pc             = uint64(0)
