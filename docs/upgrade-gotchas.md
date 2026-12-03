@@ -163,6 +163,8 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - A new Docker network needs about 26 seconds for its first block, sometimes 75. A spec has to wait for it before changing the validators.
 - Until `v1.9.7.4` the Docker specs ran only Sport. Check which engines a suite really starts.
 - Consensus tests need one process each: `.github/scripts/consensus-tests.sh`.
+- The live-network groups of `consensus/test` are the ones which send transactions through the RPC API and the contract bindings, and no unit test does. Run `consensus-tests.sh test` for the groups `contract` and `base` (they take minutes; the exact lists are in the matrix of `.github/workflows/ci.yml`) before the first push of a step which touches signing, the RPC API or `accounts/abi/bind`. 1.10.0 was pushed without them and CI found the fault.
+- go-ethereum 1.10.0 refuses over RPC a transaction signed without the chain id. Our `accounts/abi/bind` still hands the transactor a signer and signed with `HomesteadSigner`: `Transact` takes the chain id from the backend now (`signerFor`). Look for `HomesteadSigner{}` in code which sends over RPC. A test which adds to the pool directly (`TxPool().AddLocal`) does not need it.
 - The `start-stop` groups take 46 to 49 minutes. Compare with earlier runs before calling a run stuck. A single test is killed after 40 minutes.
 - Running the tests can leave `_bindtest*` directories behind. Add files by name, never `git add -A`.
 - Repeating a heavy test hundreds of times can run a shared machine out of memory.

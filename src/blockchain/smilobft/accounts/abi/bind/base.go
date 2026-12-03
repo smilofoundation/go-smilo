@@ -280,7 +280,7 @@ func (c *BoundContract) transact(opts *TransactOpts, contract *common.Address, i
 	//} else {
 	//	signedTx, err = opts.Signer(types.HomesteadSigner{}, opts.From, rawTx)
 	//}
-	signedTx, err := opts.Signer(types.HomesteadSigner{}, opts.From, rawTx)
+	signedTx, err := opts.Signer(c.signerFor(ensureContext(opts.Context), opts.PrivateFor != nil), opts.From, rawTx)
 	if err != nil {
 		return nil, err
 	}
@@ -290,6 +290,27 @@ func (c *BoundContract) transact(opts *TransactOpts, contract *common.Address, i
 	}
 
 	return signedTx, nil
+}
+
+// chainIDReader is what a backend which knows its chain implements (ethclient.Client does).
+type chainIDReader interface {
+	ChainID(ctx context.Context) (*big.Int, error)
+}
+
+// signerFor chooses the signer of a transaction. A node refuses over RPC a transaction
+// which is not replay protected (EIP-155) since go-ethereum 1.10.0, so when the backend
+// can tell the chain id the transaction is signed with it. A private transaction keeps
+// the signer it always had, and so does a backend which does not know its chain (the
+// simulated one), or does not answer.
+func (c *BoundContract) signerFor(ctx context.Context, private bool) types.Signer {
+	if !private {
+		if reader, ok := c.transactor.(chainIDReader); ok {
+			if id, err := reader.ChainID(ctx); err == nil && id != nil && id.Sign() > 0 {
+				return types.NewEIP155Signer(id)
+			}
+		}
+	}
+	return types.HomesteadSigner{}
 }
 
 // FilterLogs filters contract logs for past blocks, returning the necessary
