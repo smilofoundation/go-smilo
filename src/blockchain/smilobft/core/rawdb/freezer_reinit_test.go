@@ -20,7 +20,7 @@ func TestInitDatabaseFromFreezer(t *testing.T) {
 	require.NoError(t, err)
 	defer os.RemoveAll(frdir)
 
-	db, err := NewDatabaseWithFreezer(NewMemoryDatabase(), frdir, "")
+	db, err := NewDatabaseWithFreezer(NewMemoryDatabase(), frdir, "", false)
 	require.NoError(t, err)
 	defer db.Close()
 

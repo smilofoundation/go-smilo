@@ -412,6 +412,10 @@ type Config struct {
 	DatasetsLockMmap bool
 	PowMode          Mode
 
+	// go-ethereum 1.10.2 has NotifyFull here (the remote sealer notifies with block headers).
+	// It is not taken: go-smilo has no remote sealer, and the field would be a new key of the
+	// config file which the releases before refuse.
+
 	Log log.Logger `toml:"-"`
 }
 
@@ -535,7 +539,7 @@ var sharedEthash *Ethash
 // in the same process.
 func NewShared() *Ethash {
 	sharedEthashOnce.Do(func() {
-		sharedEthash = New(Config{"", 3, 0, false, "", 1, 0, false, ModeNormal, nil})
+		sharedEthash = New(Config{CachesInMem: 3, DatasetsInMem: 1, PowMode: ModeNormal})
 	})
 	return &Ethash{shared: sharedEthash}
 }
