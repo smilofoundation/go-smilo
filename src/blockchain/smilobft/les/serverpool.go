@@ -198,18 +198,9 @@ func (pool *serverPool) start(server *p2p.Server, topic discv5.Topic) {
 
 // discoverNodes wraps SearchTopic, converting result nodes to enode.Node.
 func (pool *serverPool) discoverNodes() {
-	ch := make(chan *discv5.Node)
-	go func() {
-		pool.server.DiscV5.SearchTopic(pool.topic, pool.discSetPeriod, ch, pool.discLookups)
-		close(ch)
-	}()
-	for n := range ch {
-		pubkey, err := decodePubkey64(n.ID[:])
-		if err != nil {
-			continue
-		}
-		pool.discNodes <- enode.NewV4(pubkey, n.IP, int(n.TCP), int(n.UDP))
-	}
+	// go-ethereum 1.10.0 removed the topic discovery of the old discovery v5: the
+	// servers of a light client are its static and trusted nodes and its bootnodes.
+	log.Warn("Topic discovery of light servers is not available")
 }
 
 // connect should be called upon any incoming connection. If the connection has been

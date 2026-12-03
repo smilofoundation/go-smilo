@@ -146,7 +146,7 @@ func newClientPool(db ethdb.Database, freeClientCap uint64, queueLimit int, cloc
 		connectedMap:    make(map[enode.ID]*clientInfo),
 		posBalanceMap:   make(map[enode.ID]*posBalance),
 		negBalanceMap:   make(map[string]*negBalance),
-		connectedQueue:  prque.NewLazyQueue(connSetIndex, connPriority, connMaxPriority, clock, lazyQueueRefresh),
+		connectedQueue:  prque.NewLazyQueue(connSetIndex, func(a interface{}) int64 { return connPriority(a, clock.Now()) }, connMaxPriority, clock, lazyQueueRefresh),
 		negBalanceQueue: prque.New(negSetIndex),
 		posBalanceQueue: prque.New(posSetIndex),
 		freeClientCap:   freeClientCap,

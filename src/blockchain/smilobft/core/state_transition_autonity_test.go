@@ -58,7 +58,7 @@ func testChargesExecutionGas(t *testing.T, feeCollector common.Address, engine f
 	// PUSH1 1 PUSH1 0 SSTORE STOP
 	statedb.SetCode(contract, common.FromHex("0x600160005500"))
 
-	msg := types.NewMessage(sender, &contract, 0, new(big.Int), 100000, gasPrice, nil, false)
+	msg := types.NewMessage(sender, &contract, 0, new(big.Int), 100000, gasPrice, nil, nil, false)
 	header := &types.Header{Number: big.NewInt(100), Time: 1, Difficulty: big.NewInt(1), GasLimit: 1000000}
 	author := common.HexToAddress("0x3333")
 	evm := vm.NewEVM(NewEVMBlockContext(header, nil, &author), NewEVMTxContext(msg), statedb, statedb, &config, vm.Config{})

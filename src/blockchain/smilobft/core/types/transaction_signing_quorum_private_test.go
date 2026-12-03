@@ -53,7 +53,7 @@ func TestQuorumSignPrivateQuorum(t *testing.T) {
 		signedTx, addr, err := signTxWithSigner(qpPrivateSigner, key)
 		assert.Nil(err, err)
 		assert.True(signedTx.IsPrivate(),
-			fmt.Sprintf("The signed transaction is not private, signedTx.data.V is [%v]", signedTx.data.V))
+			fmt.Sprintf("The signed transaction is not private, txV(signedTx) is [%v]", txV(signedTx)))
 		from, err := Sender(qpPrivateSigner, signedTx)
 		assert.Nil(err, err)
 		assert.True(from == addr, fmt.Sprintf("Expected from == address, [%x] == [%x]", from, addr))

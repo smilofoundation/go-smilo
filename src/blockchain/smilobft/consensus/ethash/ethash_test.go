@@ -40,7 +40,7 @@ func TestTestMode(t *testing.T) {
 	}
 	header.Nonce = types.EncodeNonce(block.Nonce())
 	header.MixDigest = block.MixDigest()
-	if err := ethash.VerifySeal(nil, header); err != nil {
+	if err := ethash.verifySeal(nil, header, false); err != nil {
 		t.Fatalf("unexpected verification error: %v", err)
 	}
 }
@@ -80,6 +80,6 @@ func verifyTest(wg *sync.WaitGroup, e *Ethash, workerIndex, epochs int) {
 			Number:     big.NewInt(block),
 			Difficulty: big.NewInt(100),
 		}
-		e.VerifySeal(nil, header)
+		e.verifySeal(nil, header, false)
 	}
 }

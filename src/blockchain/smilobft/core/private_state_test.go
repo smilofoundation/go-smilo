@@ -21,6 +21,8 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+
+	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
 // callmsg is the message type used for call transactions in the private state test
@@ -43,6 +45,7 @@ func (m callmsg) Gas() uint64                  { return m.gas }
 func (m callmsg) Value() *big.Int              { return m.value }
 func (m callmsg) Data() []byte                 { return m.data }
 func (m callmsg) CheckNonce() bool             { return true }
+func (m callmsg) AccessList() types.AccessList { return nil }
 
 func ExampleMakeCallHelper() {
 	var (

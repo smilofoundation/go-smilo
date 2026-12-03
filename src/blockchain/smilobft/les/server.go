@@ -220,17 +220,10 @@ func (s *LesServer) Start(srvr *p2p.Server) {
 	s.protocolManager.peers.notify(s.clientPool)
 	s.startEventLoop()
 	s.protocolManager.Start(s.config.LightPeers)
+	// go-ethereum 1.10.0 removed the topic discovery of the old discovery v5, which
+	// this server used to advertise itself: light clients have to be given its enode.
 	if srvr.DiscV5 != nil {
-		for _, topic := range s.lesTopics {
-			topic := topic
-			go func() {
-				logger := log.New("topic", topic)
-				logger.Info("Starting topic registration")
-				defer logger.Info("Terminated topic registration")
-
-				srvr.DiscV5.RegisterTopic(topic, s.quitSync)
-			}()
-		}
+		log.Warn("Topic discovery is not available, light clients need the enode of this server", "topics", len(s.lesTopics))
 	}
 	s.privateKey = srvr.PrivateKey
 	s.protocolManager.blockLoop()

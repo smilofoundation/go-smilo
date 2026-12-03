@@ -48,5 +48,5 @@ func TestSealedBlockHasItsSigner(t *testing.T) {
 	author, err := engine.Author(sealed.Header())
 	require.NoError(t, err)
 	assert.Equal(t, signer, author)
-	assert.NoError(t, engine.VerifySeal(chain, sealed.Header()))
+	assert.NoError(t, engine.verifySeal(chain, sealed.Header(), nil))
 }

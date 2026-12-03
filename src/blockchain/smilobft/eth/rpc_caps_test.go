@@ -87,7 +87,7 @@ func TestRPCTxFeeCap(t *testing.T) {
 	to := common.HexToAddress("0xaa")
 	// 21000 gas at 1e12: a fee of 0.021 coins
 	sign := func(price int64) *types.Transaction {
-		tx, err := types.SignTx(types.NewTransaction(0, to, big.NewInt(1), params.TxGas, big.NewInt(price), nil), types.HomesteadSigner{}, key)
+		tx, err := types.SignTx(types.NewTransaction(0, to, big.NewInt(1), params.TxGas, big.NewInt(price), nil), types.NewEIP155Signer(backend.ChainConfig().ChainID), key)
 		require.NoError(t, err)
 		return tx
 	}
@@ -154,4 +154,44 @@ func TestEstimateWithGasPriceBeyondUint64(t *testing.T) {
 	_, err := ethapi.DoEstimateGas(context.Background(), backend, ethapi.CallArgs{From: &holder, To: &to, Value: value, GasPrice: price}, latest, 0)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "gas required exceeds allowance")
+}
+
+// go-ethereum 1.10.0 refuses a transaction without replay protection (EIP-155) over RPC,
+// unless the node is started with --rpc.allow-unprotected-txs.
+func TestUnprotectedTransactionsOverRPC(t *testing.T) {
+	backend, chain, _, _ := resultBackend(t)
+	defer chain.Stop()
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	to := common.HexToAddress("0xaa")
+	sign := func(signer types.Signer) *types.Transaction {
+		tx, err := types.SignTx(types.NewTransaction(0, to, big.NewInt(1), params.TxGas, big.NewInt(1e9), nil), signer, key)
+		require.NoError(t, err)
+		return tx
+	}
+	unprotected := sign(types.HomesteadSigner{})
+	protected := sign(types.NewEIP155Signer(backend.ChainConfig().ChainID))
+
+	for _, test := range []struct {
+		name    string
+		allowed bool
+		tx      *types.Transaction
+		sent    bool
+	}{
+		{"without protection", false, unprotected, false},
+		{"with protection", false, protected, true},
+		{"without protection, allowed", true, unprotected, true},
+	} {
+		backend.allowUnprotectedTxs = test.allowed
+		rec := &recordingBackend{EthAPIBackend: backend}
+		_, err := ethapi.SubmitTransaction(context.Background(), rec, test.tx, false)
+		if test.sent {
+			assert.NoError(t, err, test.name)
+			assert.Len(t, rec.sent, 1, test.name)
+		} else {
+			require.Error(t, err, test.name)
+			assert.Contains(t, err.Error(), "only replay-protected (EIP-155) transactions allowed over RPC", test.name)
+			assert.Empty(t, rec.sent, test.name)
+		}
+	}
 }

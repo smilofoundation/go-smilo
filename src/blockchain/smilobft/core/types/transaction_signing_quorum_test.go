@@ -52,7 +52,7 @@ func signTx(key *ecdsa.PrivateKey, signer Signer) (*Transaction, common.Address,
 	addr := crypto.PubkeyToAddress(key.PublicKey)
 	tx := NewTransaction(0, addr, new(big.Int), 0, new(big.Int), nil)
 	signedTx, err := SignTx(tx, signer, key)
-	//fmt.Printf("\ntx.data.V signTx after sign [%v] \n", signedTx.data.V)
+	//fmt.Printf("\ntx.data.V signTx after sign [%v] \n", txV(signedTx))
 	return signedTx, addr, err
 }
 
@@ -75,7 +75,7 @@ func TestSignQuorumHomesteadPublic(t *testing.T) {
 	// odd parity should be 27 for Homestead
 	signedTx, addr, _ := signTx(k1, homeSinger)
 
-	require.True(t, signedTx.data.V.Cmp(big.NewInt(27)) == 0, fmt.Sprintf("v wasn't 27 it was [%v]", signedTx.data.V))
+	require.True(t, txV(signedTx).Cmp(big.NewInt(27)) == 0, fmt.Sprintf("v wasn't 27 it was [%v]", txV(signedTx)))
 
 	// recover address from signed TX
 	from, _ := Sender(homeSinger, signedTx)
@@ -83,7 +83,7 @@ func TestSignQuorumHomesteadPublic(t *testing.T) {
 
 	// even parity should be 28 for Homestead
 	signedTx, addr, _ = signTx(k0, homeSinger)
-	require.True(t, signedTx.data.V.Cmp(big.NewInt(28)) == 0, fmt.Sprintf("v wasn't 28 it was [%v]\n", signedTx.data.V))
+	require.True(t, txV(signedTx).Cmp(big.NewInt(28)) == 0, fmt.Sprintf("v wasn't 28 it was [%v]\n", txV(signedTx)))
 
 	// recover address from signed TX
 	from, _ = Sender(homeSinger, signedTx)
@@ -126,17 +126,17 @@ func TestSignQuorumEIP155Public(t *testing.T) {
 
 	signedTx, addr, _ := signTx(k0, EIPsigner)
 
-	require.True(t, signedTx.data.V.Cmp(big.NewInt(v0)) == 0, fmt.Sprintf("v wasn't [%v] it was [%v]\n", v0, signedTx.data.V))
+	require.True(t, txV(signedTx).Cmp(big.NewInt(v0)) == 0, fmt.Sprintf("v wasn't [%v] it was [%v]\n", v0, txV(signedTx)))
 	from, _ := Sender(EIPsigner, signedTx)
 
 	require.True(t, from == addr, fmt.Sprintf("Expected from and address to be equal. Got %x want %x", from, addr))
 
 	// chainId 1 even  EIP155Signer should be 38 conflicts with private transaction
-	require.False(t, signedTx.IsPrivate(), fmt.Sprintf("Public transaction is set to a private transaction v == [%v]", signedTx.data.V))
+	require.False(t, signedTx.IsPrivate(), fmt.Sprintf("Public transaction is set to a private transaction v == [%v]", txV(signedTx)))
 
 	signedTx, addr, _ = signTx(k1, EIPsigner)
 
-	require.True(t, signedTx.data.V.Cmp(big.NewInt(v1)) == 0, fmt.Sprintf("v wasn't [%v], it was [%v]\n", v1, signedTx.data.V))
+	require.True(t, txV(signedTx).Cmp(big.NewInt(v1)) == 0, fmt.Sprintf("v wasn't [%v], it was [%v]\n", v1, txV(signedTx)))
 	from, _ = Sender(EIPsigner, signedTx)
 
 	require.True(t, from == addr, fmt.Sprintf("Expected from and address to be equal. Got %x want %x", from, addr))
@@ -174,8 +174,8 @@ func TestSignQuorumEIP155FailPublicChain1(t *testing.T) {
 	signedTx, addr, _ := signTx(k0, EIPsigner)
 
 	// the calculated v value should equal `chainId * 2 + 35 `
-	require.True(t, signedTx.data.V.Cmp(big.NewInt(v0)) == 0, fmt.Sprintf("v wasn't [%v] it was "+
-		"[%v]\n", v0, signedTx.data.V))
+	require.True(t, txV(signedTx).Cmp(big.NewInt(v0)) == 0, fmt.Sprintf("v wasn't [%v] it was "+
+		"[%v]\n", v0, txV(signedTx)))
 
 	// the sender will not be equal as HomesteadSigner{}.Sender(tx) is used because IsPrivate() will be true
 	// although it is a public tx.
@@ -190,8 +190,8 @@ func TestSignQuorumEIP155FailPublicChain1(t *testing.T) {
 	signedTx, addr, _ = signTx(k1, EIPsigner)
 
 	// the calculated v value should equal `chainId * 2 + 35`
-	require.True(t, signedTx.data.V.Cmp(big.NewInt(v1)) == 0,
-		fmt.Sprintf("v wasn't [%v] it was [%v]", v1, signedTx.data.V))
+	require.True(t, txV(signedTx).Cmp(big.NewInt(v1)) == 0,
+		fmt.Sprintf("v wasn't [%v] it was [%v]", v1, txV(signedTx)))
 
 	// the sender will not be equal as HomesteadSigner{}.Sender(tx) is used because IsPrivate() will be true
 	// although it is a public tx.
@@ -281,7 +281,7 @@ func TestSignQuorumHomesteadOnlyPrivateQuorum(t *testing.T) {
 
 		require.Nil(t, err, err)
 
-		//fmt.Printf("Private tx.data.V Home [%v] \n", signedTx.data.V)
+		//fmt.Printf("Private tx.data.V Home [%v] \n", txV(signedTx))
 		// set to privateTX after the initial signing.
 		signedTx.SetPrivate()
 		require.True(t, signedTx.IsPrivate(), fmt.Sprintf("Expected the transaction to be private [%v]", signedTx.IsPrivate()))
@@ -332,4 +332,10 @@ func TestSignQuorumEIP155OnlyPrivateQuorum(t *testing.T) {
 		require.False(t, from == addr, fmt.Sprintf("Expected recovery to fail. from [%x] should not equal addr [%x]", from, addr))
 	}
 
+}
+
+// txV is the V of the signature of a transaction.
+func txV(tx *Transaction) *big.Int {
+	v, _, _ := tx.RawSignatureValues()
+	return v
 }
