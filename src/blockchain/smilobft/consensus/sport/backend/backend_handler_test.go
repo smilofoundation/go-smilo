@@ -29,6 +29,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/consensus/sport"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/trie"
 )
 
 func TestBackendHandler(t *testing.T) {
@@ -103,7 +104,7 @@ func TestHandleNewBlockMessage_whenNotAProposedBlock(t *testing.T) {
 		Root:      cmn.StringToHash("someroot"),
 		GasLimit:  1,
 		MixDigest: types.SportDigest,
-	}, nil, nil, nil), t)
+	}, nil, nil, nil, new(trie.Trie)), t)
 
 	handled, err := backend.HandleMsg(arbitraryAddress, arbitraryP2PMessage)
 
@@ -126,7 +127,7 @@ func TestHandleNewBlockMessage_whenFailToDecode(t *testing.T) {
 		Number:    big.NewInt(1),
 		GasLimit:  1,
 		MixDigest: types.SportDigest,
-	}, nil, nil, nil), t)
+	}, nil, nil, nil, new(trie.Trie)), t)
 
 	handled, err := backend.HandleMsg(arbitraryAddress, arbitraryP2PMessage)
 

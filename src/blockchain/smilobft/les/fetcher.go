@@ -64,6 +64,7 @@ type lightFetcher struct {
 // lightChain extends the BlockChain interface by locking.
 type lightChain interface {
 	BlockChain
+	Rollback(chain []common.Hash)
 	LockChain()
 	UnlockChain()
 }

@@ -93,6 +93,14 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - A new upstream test can cover code we leave out. The priority client test of the light server (`les`) failed here, and was removed with its test data.
 - The tool `evm t8n` is not taken: its expected state roots are those of Ethereum, and ours differ with SmiloPay in every account.
 - A new default of upstream's is not ours by default: 1.9.16 caps `eth_call` and estimates at 25 million gas. The gas limit of our blocks is set at 190 to 230 million, so the cap stays off by default, and the fee cap of a transaction sent through the node (1 coin) is on.
+- A helper can start returning the scheme. 1.9.19's `Node.HTTPEndpoint()` and `WSEndpoint()` include `http://` and `ws://`, two callers of ours added their own, and `TestDynamicRpcs` posted to `http://http//127.0.0.1:port`. Only the CI group which runs that test failed: search for `"http://" +` and `"ws://" +` after a change of this kind.
+- A test which makes a node with the default config takes the default port and data directory, and fails when packages run at the same time (`address already in use`). The two whisper tests did, after 1.9.19: give such a node a port and directory of its own.
+- A signature which gains an argument reaches every caller of ours, tests included. 1.9.20's `types.NewBlock` and `types.DeriveSha` take a hasher: `new(trie.Trie)` gives the roots they gave before. `go vet ./...` shows the first error of each test package only, so script the change instead of fixing it package by package.
+- The database format can change in a patch release. 1.9.20 stores contract code under `c` and the hash. `rawdb.ReadCode` tries the old key first, so databases of earlier releases read. The database version goes from 7 to 8 at the first start, and the older binary then refuses to start (`database version is v8, ... only supports v7`): a clean stop, not silent loss, but there is no way back without a copy of the data. Search for code which reads or writes by the raw hash: none of ours did, and `core/state/code_prefix_test.go` holds both layouts.
+- Upstream can delete a method which a package of ours still needs. 1.9.20 removed `BlockChain.Rollback` (the downloader rewinds with `SetHead` now) and kept it on the light chain, so our `les` split its interface in two: the shared one has `SetHead`, the fetcher's has `Rollback`.
+- We can hold a different lock than upstream, and the merge keeps ours unnoticed. Our `SetHead` took `bc.mu` where go-ethereum's takes `chainmu`, since 1.9.8. It takes both now, `chainmu` first as the insert path does.
+- An old workaround may be what upstream replaces. The re-enabling of fast sync after a rewind in `eth/sync.go` is from the first commit of go-smilo, and 1.9.20 replaced it with the pivot it records (`rawdb.ReadLastPivotNumber`). Take upstream's, and check the lost lines.
+- Our freezer stops with `close(quit)` and a wait, where upstream's `Close` sends on the channel and blocks while the loop writes a batch. Re-apply that when upstream's file is taken whole: the threshold is set when the freezer is made (`params.GetImmutabilityThreshold()`), which is after the flags are read.
 
 ## Consensus code
 
@@ -134,6 +142,9 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - Loading something is not using it. A test which loaded every console extension passed while the commands crashed.
 - Throw every kind of argument at what users type into: `console/robustness_test.go` found a timer and a printer crash after the known ones were fixed.
 - blackbox can come up without its socket, which failed the end to end test twice on CI. Its server start defers a removal of the socket path and creates the socket in a goroutine (`src/server/server.go` of Smilo-blackbox). When the removal runs second, the socket is gone and blackbox runs on. The test restarts it. The fix is Smilo-blackbox pull request #32; go-smilo ships built binaries (`build/third-party`), so it reaches nodes only once those are rebuilt, and until then a real node may need a restart too.
+- Run every CI group which can reach what you changed, before the push, not only the test you expect to matter. After 1.9.19 the restart test passed locally and `consensus (base)` failed on `TestDynamicRpcs` in CI. The groups are in `.github/workflows/ci.yml`, and `.github/scripts/consensus-tests.sh test '<regex>'` runs one test.
+- Measure a flake on the code before the change as well as on the new code. `TestHTTPNodeRPC` failed once on CI in 1.9.19: 600 runs under load (4 processes of 150) failed once on 1.9.18's code and never on 1.9.19's, which settled that it is not new. Build both test binaries and run them side by side.
+- Diagnostics of an editor on the files can be stale after a big merge: the compiler, `go vet ./...` and the tests decide.
 
 ## Merging and releasing
 

@@ -10,6 +10,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus/sport"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/trie"
 	"go-smilo/src/blockchain/smilobft/p2p"
 )
 
@@ -35,7 +36,7 @@ func buildArbitraryP2PNewBlockMessage(t *testing.T, invalidMsg bool) (*types.Blo
 		Number:    big.NewInt(1),
 		GasLimit:  0,
 		MixDigest: types.SportDigest,
-	}, nil, nil, nil)
+	}, nil, nil, nil, new(trie.Trie))
 	request := []interface{}{&arbitraryBlock, big.NewInt(1)}
 	if invalidMsg {
 		request = []interface{}{"invalid msg"}

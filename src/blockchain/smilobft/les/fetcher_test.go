@@ -146,6 +146,7 @@ func (l *lightChainStub) GetHeader(hash common.Hash, number uint64) *types.Heade
 	return nil
 }
 
+func (l *lightChainStub) Rollback(chain []common.Hash) {}
 func (l *lightChainStub) LockChain()   {}
 func (l *lightChainStub) UnlockChain() {}
 

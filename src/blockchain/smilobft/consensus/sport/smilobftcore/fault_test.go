@@ -17,6 +17,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus/sport"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/trie"
 )
 
 // byzantineBackend checks the body of a proposal, as the real backend does, and
@@ -31,7 +32,7 @@ type byzantineBackend struct {
 
 func (b *byzantineBackend) Verify(proposal sport.BlockProposal) (time.Duration, error) {
 	block, ok := proposal.(*types.Block)
-	if !ok || types.DeriveSha(block.Transactions()) != block.TxHash() {
+	if !ok || types.DeriveSha(block.Transactions(), new(trie.Trie)) != block.TxHash() {
 		return 0, errors.New("the body does not match the header")
 	}
 	return 0, nil
@@ -87,7 +88,7 @@ func startByzantine(t *testing.T, bad int, mode uint64) ([]*byzantineBackend, fu
 }
 
 func testBlock(timestamp uint64) *types.Block {
-	return types.NewBlock(&types.Header{Number: big.NewInt(1), Difficulty: big.NewInt(1), Time: timestamp}, nil, nil, nil)
+	return types.NewBlock(&types.Header{Number: big.NewInt(1), Difficulty: big.NewInt(1), Time: timestamp}, nil, nil, nil, new(trie.Trie))
 }
 
 func assertCommits(t *testing.T, backends []*byzantineBackend, honest []int, want *types.Block) {

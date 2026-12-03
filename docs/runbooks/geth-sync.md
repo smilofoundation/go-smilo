@@ -1,13 +1,13 @@
 # Sync with go-ethereum
 
-**TLDR:** go-smilo's node code is based on go-ethereum 1.9.19, synced from 1.9.7 so far. Autonity 0.10.1 and later are based on 1.10.16, so this sync comes before porting them. Take go-ethereum one patch release at a time.
+**TLDR:** go-smilo's node code is based on go-ethereum 1.9.20, synced from 1.9.7 so far. Autonity 0.10.1 and later are based on 1.10.16, so this sync comes before porting them. Take go-ethereum one patch release at a time.
 
 Read the [upgrade gotchas](../upgrade-gotchas.md) first.
 
 ## Where things stand (checked 2026-12-02)
 
-- go-smilo node code: geth 1.9.19, Quorum 2.6.0 (`params/version.go`). Steps 1.9.8 to 1.9.19 are done.
-- Vendored go-ethereum packages (`common`, `crypto`, `rlp` and so on): 1.9.19 (`vendor/modules.txt`).
+- go-smilo node code: geth 1.9.20, Quorum 2.6.0 (`params/version.go`). Steps 1.9.8 to 1.9.20 are done.
+- Vendored go-ethereum packages (`common`, `crypto`, `rlp` and so on): 1.9.20 (`vendor/modules.txt`).
 - Autonity releases, by the newest geth release in their history:
   - 0.6.0: 1.9.15
   - 0.7.0 and 0.7.1: 1.9.23
@@ -55,7 +55,7 @@ python3 -I .github/scripts/replay-upstream.py /path/to/geth v1.9.8..v1.9.9
 
 - Read upstream's own commits before resolving: `git log v1.9.8..v1.9.9 -- <file>`. "Theirs" is wrong where go-smilo is ahead (`accounts/abi`, enode URLs) or on an older generation (`miner`, `les`).
 - `KEPT`: upstream deleted a file which we had changed. Decide for each.
-- `vendored`: not merged. Check that the vendored version has the change already (`vendor/modules.txt`). If it has not, move the module to the release you are merging: `GOFLAGS=-mod=mod go get github.com/ethereum/go-ethereum@v1.9.19`, change the version lines of `vendor/modules.txt`, and run `python3 -I .github/scripts/vendor-sync.py github.com/ethereum/go-ethereum v1.9.19`. It prints the files it changes. Do the same for what `go get` moved with it (`git diff go.mod`). Don't run `go mod tidy`, which moves the language version to 1.23, nor `go mod vendor`, which needs it.
+- `vendored`: not merged. Check that the vendored version has the change already (`vendor/modules.txt`). If it has not, move the module to the release you are merging: `GOFLAGS=-mod=mod go get github.com/ethereum/go-ethereum@v1.9.20`, change the version lines of `vendor/modules.txt`, and run `python3 -I .github/scripts/vendor-sync.py github.com/ethereum/go-ethereum v1.9.20`. It prints the files it changes. Do the same for what `go get` moved with it (`git diff go.mod`). Don't run `go mod tidy`, which moves the language version to 1.23, nor `go mod vendor`, which needs it.
 - A new dependency may be vendored already. It still needs a line in `go.mod`, `## explicit` in `vendor/modules.txt`, and the same content as the official module.
 - Then `go build` and `go vet` of all packages, which finds imports a resolution has doubled.
 - Before the unit tests: `git submodule update --init src/blockchain/smilobft/tests/testdata`, or the vector tests pass without running anything.

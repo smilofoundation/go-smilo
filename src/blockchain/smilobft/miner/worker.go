@@ -40,6 +40,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
+	"go-smilo/src/blockchain/smilobft/trie"
 )
 
 const (
@@ -637,6 +638,7 @@ func (self *worker) updateSnapshot() {
 		self.current.txs,
 		nil,
 		self.current.receipts,
+		new(trie.Trie),
 	)
 	self.snapshotState = self.current.state.Copy()
 }

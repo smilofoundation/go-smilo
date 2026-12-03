@@ -74,3 +74,32 @@ func TestGraphQLLegacyFlags(t *testing.T) {
 	geth.ExpectRegexp(`^0\n`)
 	geth.ExpectExit()
 }
+
+// Contract code is written to the database under its own key since go-ethereum
+// 1.9.20. A node which is stopped and started again on the same data has to find
+// the code of a contract it holds, and has to run it.
+func TestDevModeContractSurvivesRestart(t *testing.T) {
+	datadir := tmpdir(t)
+	defer os.RemoveAll(datadir)
+
+	args := func(script string) []string {
+		return []string{"--dev", "--dev.period", "1", "--lightkdf",
+			"--datadir", datadir, "--maxpeers", "0", "--port", "0",
+			"--nodiscover", "--nat", "none", "--ipcdisable",
+			"--exec", script, "console"}
+	}
+	// The creation code returns the runtime code 0x602a60005260206000f3, which answers 42.
+	const runtime = "0x602a60005260206000f3"
+	deploy := `var tx = eth.sendTransaction({from: eth.accounts[0], gas: 200000, gasPrice: 0, ` +
+		`data: "0x600a600c600039600a6000f3602a60005260206000f3"}); admin.sleep(3); ` +
+		`var a = eth.getTransactionReceipt(tx).contractAddress; a + " " + eth.getCode(a)`
+
+	first := runGeth(t, args(deploy)...)
+	_, groups := first.ExpectRegexp(`"(0x[0-9a-f]{40}) ` + runtime + `"`)
+	first.ExpectExit()
+	address := groups[1]
+
+	second := runGeth(t, args(`eth.getCode("`+address+`") + " " + eth.call({to: "`+address+`"})`)...)
+	second.ExpectRegexp(`"` + runtime + ` 0x[0]{62}2a"`)
+	second.ExpectExit()
+}

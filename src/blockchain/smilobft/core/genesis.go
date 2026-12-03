@@ -45,6 +45,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/ethdb"
+	"go-smilo/src/blockchain/smilobft/trie"
 )
 
 //go:generate gencodec -type Genesis -field-override genesisSpecMarshaling -out gen_genesis.go
@@ -390,7 +391,7 @@ func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
 	statedb.Commit(false)
 	statedb.Database().TrieDB().Commit(root, true, nil)
 
-	return types.NewBlock(head, nil, nil, nil), nil
+	return types.NewBlock(head, nil, nil, nil, new(trie.Trie)), nil
 }
 
 // deployAutonityContract deploys the Autonity Contract into the genesis state.

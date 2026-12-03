@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/trie"
 
 	"github.com/ethereum/go-ethereum/rlp"
 	lru "github.com/hashicorp/golang-lru"
@@ -113,7 +114,7 @@ func TestHandleNewBlockMessage_whenNotAProposedBlock(t *testing.T) {
 		Root:      cmn.StringToHash("someroot"),
 		GasLimit:  1,
 		MixDigest: types.SportDigest,
-	}, nil, nil, nil), t)
+	}, nil, nil, nil, new(trie.Trie)), t)
 
 	handled, err := backend.HandleMsg(arbitraryAddress, arbitraryP2PMessage)
 
@@ -136,7 +137,7 @@ func TestHandleNewBlockMessage_whenFailToDecode(t *testing.T) {
 		Number:    big.NewInt(1),
 		GasLimit:  1,
 		MixDigest: types.SportDigest,
-	}, nil, nil, nil), t)
+	}, nil, nil, nil, new(trie.Trie)), t)
 
 	handled, err := backend.HandleMsg(arbitraryAddress, arbitraryP2PMessage)
 
@@ -175,7 +176,7 @@ func buildArbitraryP2PNewBlockMessage(t *testing.T, invalidMsg bool) (*types.Blo
 		Number:    big.NewInt(1),
 		GasLimit:  0,
 		MixDigest: types.BFTDigest,
-	}, nil, nil, nil)
+	}, nil, nil, nil, new(trie.Trie))
 	request := []interface{}{&arbitraryBlock, big.NewInt(1)}
 	if invalidMsg {
 		request = []interface{}{"invalid msg"}
