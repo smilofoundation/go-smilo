@@ -48,14 +48,17 @@ var FullNodeGPO = gasprice.Config{
 	Percentile: 60,
 	MaxPrice:   gasprice.DefaultMaxPrice,
 	// IgnorePrice stays unset: the oracle then uses gasprice.DefaultIgnorePrice, and the config file
-	// has no new key (the release before refuses a key it does not know).
+	// has no new key (the release before refuses a key it does not know). The same for the limits of
+	// the fee history: 0 is no limit, and a zero is not written to the config file.
 }
 
 // LightClientGPO contains default gasprice oracle settings for light client.
 var LightClientGPO = gasprice.Config{
-	Blocks:     2,
-	Percentile: 60,
-	MaxPrice:   gasprice.DefaultMaxPrice,
+	Blocks:           2,
+	Percentile:       60,
+	MaxHeaderHistory: 300,
+	MaxBlockHistory:  5,
+	MaxPrice:         gasprice.DefaultMaxPrice,
 }
 
 // Defaults contains default settings for use on the Smilo main net.
@@ -203,12 +206,6 @@ type Config struct {
 	// Miscellaneous options
 	DocRoot                string `toml:"-"`
 	AllowedFutureBlockTime uint64 //Quorum
-
-	// Type of the EWASM interpreter ("" for default)
-	EWASMInterpreter string
-
-	// Type of the EVM interpreter ("" for default)
-	EVMInterpreter string
 
 	// RPCGasCap is the global gas cap for eth-call variants.
 	RPCGasCap uint64

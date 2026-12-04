@@ -42,9 +42,23 @@ var DeprecatedFlags = []cli.Flag{
 	LegacyMinerGasPriceFlag,
 	LegacyMinerEtherbaseFlag,
 	LegacyMinerExtraDataFlag,
+	EWASMInterpreterFlag,
+	EVMInterpreterFlag,
 }
 
 var (
+	// go-ethereum 1.10.5 removes these two: nothing in the EVM reads them any more. go-smilo keeps the
+	// names, so that a command line which has them still starts.
+	EWASMInterpreterFlag = cli.StringFlag{
+		Name:  "vm.ewasm",
+		Usage: "Has no effect (deprecated)",
+		Value: "",
+	}
+	EVMInterpreterFlag = cli.StringFlag{
+		Name:  "vm.evm",
+		Usage: "Has no effect (deprecated)",
+		Value: "",
+	}
 	// (Deprecated April 2018)
 	LegacyMinerThreadsFlag = cli.IntFlag{
 		Name:  "minerthreads",

@@ -207,6 +207,17 @@ func (self *Miner) PendingBlock() *types.Block {
 	return self.worker.pendingBlock()
 }
 
+// PendingBlockAndReceipts returns the currently pending block and corresponding receipts.
+func (self *Miner) PendingBlockAndReceipts() (*types.Block, types.Receipts) {
+	return self.worker.pendingBlockAndReceipts()
+}
+
+// SetGasCeil sets the gaslimit to strive for when mining blocks post 1559.
+// For pre-1559 blocks, it sets the ceiling.
+func (self *Miner) SetGasCeil(ceil uint64) {
+	self.worker.setGasCeil(ceil)
+}
+
 func (self *Miner) SetEtherbase(addr common.Address) {
 	self.coinbase = addr
 	self.worker.setEtherbase(addr)

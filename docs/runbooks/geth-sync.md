@@ -1,13 +1,13 @@
 # Sync with go-ethereum
 
-**TLDR:** go-smilo's node code is based on go-ethereum 1.10.4, synced from 1.9.7 so far. Autonity 0.10.1 and later are based on 1.10.16, so this sync comes before porting them. Take go-ethereum one patch release at a time.
+**TLDR:** go-smilo's node code is based on go-ethereum 1.10.5, synced from 1.9.7 so far. Autonity 0.10.1 and later are based on 1.10.16, so this sync comes before porting them. Take go-ethereum one patch release at a time.
 
 Read the [upgrade gotchas](../upgrade-gotchas.md) first.
 
 ## Where things stand (checked 2026-12-03)
 
-- go-smilo node code: geth 1.10.4, Quorum 2.6.0 (`params/version.go`). Steps 1.9.8 to 1.10.4 are done.
-- Vendored go-ethereum packages (`common`, `crypto`, `rlp` and so on): 1.10.4 (`vendor/modules.txt`).
+- go-smilo node code: geth 1.10.5, Quorum 2.6.0 (`params/version.go`). Steps 1.9.8 to 1.10.5 are done.
+- Vendored go-ethereum packages (`common`, `crypto`, `rlp` and so on): 1.10.5 (`vendor/modules.txt`).
 - Autonity releases, by the newest geth release in their history:
   - 0.6.0: 1.9.15
   - 0.7.0 and 0.7.1: 1.9.23
@@ -43,6 +43,21 @@ git remote add geth https://github.com/ethereum/go-ethereum
 git fetch --no-tags --filter=blob:none geth '+refs/tags/*:refs/gethtags/*'
 git for-each-ref --merged <autonity tag> --format='%(refname:lstrip=2)' refs/gethtags | sort -V | tail
 ```
+
+## Whisper: the `-shh` refs
+
+**TLDR:** go-ethereum 1.9.21 removes whisper and go-smilo keeps it, so the replay runs between our own refs `vX-shh`, which are go-ethereum's `vX` plus the whisper files, and not between the plain tags.
+
+- The ref of the step before already exists in the clone (`git tag -l '*shh*'`). Make the ref of the next release by applying the difference of the last one onto it:
+  ```
+  git diff --binary v1.10.4 v1.10.4-shh > shh.patch
+  git worktree add --detach ../wt-shh v1.10.5
+  cd ../wt-shh && git apply --3way --index ../shh.patch
+  git commit -m "go-ethereum 1.10.5 with whisper" && git tag v1.10.5-shh
+  ```
+  A conflict is a place where the release touched what whisper uses (`cmd/utils`, `cmd/geth`, `internal/web3ext`): resolve it so that whisper stays, and check `git diff --stat v1.10.5 v1.10.5-shh` against the step before.
+- Then `replay-upstream.py <clone> v1.10.4-shh..v1.10.5-shh`.
+- go-ethereum may remove things whisper needs in the console: 1.10.5 drops the `shh` module with the others of `internal/web3ext`. Keep `ShhJs` and its line in `Modules` (`typeof shh` must be `object`).
 
 ## Each step
 

@@ -199,6 +199,12 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - `BlockGen.BaseFee()` and other helpers which upstream tests call on a chain with the fork on panic on a nil base fee when it is off: make them nil safe.
 - A function whose result count changed (`chain.State()` returns three values in go-smilo, two upstream) fails to compile in upstream's new tests: adapt the call, not the function.
 - A mock backend which accepts a nil context hides the one which does not: `ethclient` answers `net/http: nil Context`. 1.10.4's `Transact` called `HeaderByNumber(opts.Context, nil)` and the unit tests passed; the consensus `contract` group failed 5 tests on it, because the bound contracts there set no context. Every call of a bound contract goes through `ensureContext`, and the mock of `transact_signer_test.go` refuses a nil one.
+- An upstream release can take back a removal a release later: 1.10.5 removed the decoding of legacy stored receipts (`LogForStorage`, the v3 and v4 formats) and 1.10.6 puts it back (`370680a7a`), because databases of older nodes still have them. Read `git log v<this>..v<next>` before releasing, and take the fixes of the step itself along.
+- Upstream changes to a state API reach every caller we have: 1.10.5 drops the block hash from `StateDB.Prepare` and `GetLogs` takes it. Our contracts (`autonity_tendermint*`), the three BFT backends, `retesteth`, the miner, the prefetcher and both `ApplyTransaction` paths call them: `go build` finds them, but decide each receipt's block hash (`header.Hash()`), do not default to the zero hash.
+- When upstream removes a no-op flag or config field (1.10.5: `--vm.evm`, `--vm.ewasm`), keep the flag as a deprecated no-op and let the config loader skip the field (`deprecated()` in `cmd/geth/config.go`): a command line or config file of an operator must still start the node.
+- When upstream removes console modules (1.10.5: `accounting`, `chequebook`, `swarmfs` and `shh`), check what go-smilo still serves: whisper's `shh` stays.
+- A new field of an upstream config struct is a new key of the config file again (`gasprice.Config.MaxHeaderHistory` and `MaxBlockHistory`): `toml:",omitempty"` and a zero default.
+- Upstream's chain indexer test (`TestChainIndexerWithChildren`) waits 3 seconds for a background section and failed once in a full parallel run (`have 501, want 502`) and passes alone 5 of 5; code and test are unchanged since go-smilo's base.
 
 ## Merging and releasing
 
