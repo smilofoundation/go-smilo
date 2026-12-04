@@ -145,3 +145,32 @@ func TestTransactWithoutLondonAsksTheGasPrice(t *testing.T) {
 		t.Errorf("transaction type %d, want a legacy one", tx.Type())
 	}
 }
+
+// NewKeyedTransactorWithChainID (go-ethereum has it since 1.9.0 and its 1.10.9 bound contract tests call
+// it) signs with the chain id it is given, whatever signer Transact passes in.
+func TestKeyedTransactorWithChainID(t *testing.T) {
+	key, _ := crypto.GenerateKey()
+	if _, err := bind.NewKeyedTransactorWithChainID(key, nil); err != bind.ErrNoChainID {
+		t.Fatalf("no chain id: %v", err)
+	}
+	opts, err := bind.NewKeyedTransactorWithChainID(key, big.NewInt(777))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := types.NewTransaction(0, common.Address{2}, big.NewInt(1), 21000, big.NewInt(0), nil)
+	// the signer which Transact passes is for another chain: it is not used
+	signed, err := opts.Signer(types.NewEIP155Signer(big.NewInt(1)), opts.From, tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signed.ChainId().Cmp(big.NewInt(777)) != 0 {
+		t.Errorf("chain id %v, want 777", signed.ChainId())
+	}
+	from, err := types.Sender(types.NewEIP155Signer(big.NewInt(777)), signed)
+	if err != nil || from != opts.From {
+		t.Errorf("sender %v, %v, want %v", from, err, opts.From)
+	}
+	if _, err := opts.Signer(types.NewEIP155Signer(big.NewInt(1)), common.Address{9}, tx); err == nil {
+		t.Error("another account was signed for")
+	}
+}

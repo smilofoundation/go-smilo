@@ -24,7 +24,7 @@ func (c configuredChain) Config() *params.ChainConfig { return c.config }
 
 func poolWithConfig(config *params.ChainConfig) (*TxPool, *state.StateDB) {
 	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
-	chain := configuredChain{&testBlockChain{statedb, statedb, 1000000, new(event.Feed)}, config}
+	chain := configuredChain{&testBlockChain{1000000, statedb, statedb, new(event.Feed)}, config}
 	return NewTxPool(testTxPoolConfig, config, chain), statedb
 }
 

@@ -764,20 +764,23 @@ func TestUnpackTuple(t *testing.T) {
 	buff.Write(common.Hex2Bytes("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")) // ret[b] = -1
 
 	// If the result is single tuple, use struct as return value container directly.
-	v := struct {
+	type v struct {
 		A *big.Int
 		B *big.Int
-	}{new(big.Int), new(big.Int)}
-
-	err = abi.Unpack(&v, "tuple", buff.Bytes())
+	}
+	type r struct {
+		Result v
+	}
+	var ret0 = new(r)
+	err = abi.Unpack(ret0, "tuple", buff.Bytes())
 	if err != nil {
 		t.Error(err)
 	} else {
-		if v.A.Cmp(big.NewInt(1)) != 0 {
-			t.Errorf("unexpected value unpacked: want %x, got %x", 1, v.A)
+		if ret0.Result.A.Cmp(big.NewInt(1)) != 0 {
+			t.Errorf("unexpected value unpacked: want %x, got %x", 1, ret0.Result.A)
 		}
-		if v.B.Cmp(big.NewInt(-1)) != 0 {
-			t.Errorf("unexpected value unpacked: want %x, got %x", -1, v.B)
+		if ret0.Result.B.Cmp(big.NewInt(-1)) != 0 {
+			t.Errorf("unexpected value unpacked: want %x, got %x", -1, ret0.Result.B)
 		}
 	}
 
@@ -917,5 +920,41 @@ func TestOOMMaliciousInput(t *testing.T) {
 		if err == nil {
 			t.Fatalf("Expected error on malicious input, test %d", i)
 		}
+	}
+}
+
+// A single tuple unpacks both into a struct of its own fields (go-smilo's Autonity contract calls
+// do this) and into a struct which wraps it (go-ethereum #23573: abigen's event structs).
+func TestUnpackSingleTupleIntoItsOwnStructOrAWrapper(t *testing.T) {
+	const def = `[{"name":"f","type":"function","outputs":[{"name":"","type":"tuple","components":[{"name":"a","type":"uint256"},{"name":"b","type":"address[]"}]}]}]`
+	abi, err := JSON(strings.NewReader(def))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type tuple struct {
+		A *big.Int         `abi:"a"`
+		B []common.Address `abi:"b"`
+	}
+	data, err := abi.Methods["f"].Outputs.Pack(tuple{big.NewInt(7), []common.Address{{1}, {2}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var own tuple
+	if err := abi.Unpack(&own, "f", data); err != nil {
+		t.Fatalf("own struct: %v", err)
+	}
+	if own.A.Int64() != 7 || len(own.B) != 2 || own.B[1] != (common.Address{2}) {
+		t.Errorf("own struct: %+v", own)
+	}
+	type wrapper struct {
+		S   tuple
+		Raw []byte
+	}
+	var w wrapper
+	if err := abi.Unpack(&w, "f", data); err != nil {
+		t.Fatalf("wrapper: %v", err)
+	}
+	if w.S.A.Int64() != 7 || len(w.S.B) != 2 {
+		t.Errorf("wrapper: %+v", w)
 	}
 }

@@ -19,6 +19,8 @@ package ethapi
 
 import (
 	"context"
+
+	smilobft "go-smilo/src/blockchain/smilobft"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
 	"math/big"
 
@@ -38,7 +40,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
-	"go-smilo/src/blockchain/smilobft/eth/downloader"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
 )
@@ -49,7 +50,7 @@ type Backend interface {
 	// General Ethereum API
 	AutonityContract() *autonity.Contract
 	AutonityContractTendermint() *autonity_tendermint_070.Contract
-	Downloader() *downloader.Downloader
+	SyncProgress() smilobft.SyncProgress
 	SuggestGasTipCap(ctx context.Context) (*big.Int, error)
 	FeeHistory(ctx context.Context, blockCount int, lastBlock rpc.BlockNumber, rewardPercentiles []float64) (*big.Int, [][]*big.Int, []*big.Int, []float64, error)
 	ChainDb() ethdb.Database

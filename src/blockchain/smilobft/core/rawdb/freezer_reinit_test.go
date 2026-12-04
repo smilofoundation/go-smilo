@@ -33,7 +33,7 @@ func TestInitDatabaseFromFreezer(t *testing.T) {
 			TxHash:      types.EmptyRootHash,
 			ReceiptHash: types.EmptyRootHash,
 		})
-		WriteAncientBlock(db, block, nil, big.NewInt(100+i))
+		WriteAncientBlocks(db, []*types.Block{block}, []types.Receipts{nil}, big.NewInt(100+i))
 		blocks = append(blocks, block)
 	}
 
