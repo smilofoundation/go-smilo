@@ -28,6 +28,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
+	"github.com/ethereum/go-ethereum/event"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/rpc"
 )
@@ -87,6 +88,10 @@ func (b *testBackend) PendingBlockAndReceipts() (*types.Block, types.Receipts) {
 
 func (b *testBackend) ChainConfig() *params.ChainConfig {
 	return b.chain.Config()
+}
+
+func (b *testBackend) SubscribeChainHeadEvent(ch chan<- core.ChainHeadEvent) event.Subscription {
+	return nil
 }
 
 func newTestBackend(t *testing.T, londonBlock *big.Int, pending bool) *testBackend {
@@ -215,5 +220,24 @@ func TestIgnorePriceDefault(t *testing.T) {
 	set := NewOracle(backend, Config{Blocks: 3, Percentile: 60, Default: big.NewInt(params.GWei), IgnorePrice: big.NewInt(7)})
 	if set.ignorePrice.Cmp(big.NewInt(7)) != 0 {
 		t.Errorf("a set ignore price is kept: have %v", set.ignorePrice)
+	}
+}
+
+// go-ethereum 1.10.8 sanitizes a limit of 0 of the fee history to 1, so a node whose config sets
+// none would answer eth_feeHistory with at most one block. go-smilo's config files have no such
+// keys (the release before refuses a key it does not know), so an unset limit is the default.
+func TestFeeHistoryLimitsDefault(t *testing.T) {
+	backend := newTestBackend(t, nil, false)
+	unset := NewOracle(backend, Config{Blocks: 3, Percentile: 60, Default: big.NewInt(params.GWei)})
+	if unset.maxHeaderHistory != DefaultMaxHeaderHistory || unset.maxBlockHistory != DefaultMaxBlockHistory {
+		t.Errorf("unset limits: header %d, block %d, want %d and %d", unset.maxHeaderHistory, unset.maxBlockHistory, DefaultMaxHeaderHistory, DefaultMaxBlockHistory)
+	}
+	set := NewOracle(backend, Config{Blocks: 3, Percentile: 60, Default: big.NewInt(params.GWei), MaxHeaderHistory: 300, MaxBlockHistory: 5})
+	if set.maxHeaderHistory != 300 || set.maxBlockHistory != 5 {
+		t.Errorf("set limits: header %d, block %d, want 300 and 5", set.maxHeaderHistory, set.maxBlockHistory)
+	}
+	negative := NewOracle(backend, Config{Blocks: 3, Percentile: 60, Default: big.NewInt(params.GWei), MaxHeaderHistory: -3, MaxBlockHistory: -3})
+	if negative.maxHeaderHistory != 1 || negative.maxBlockHistory != 1 {
+		t.Errorf("invalid limits: header %d, block %d, want 1 and 1", negative.maxHeaderHistory, negative.maxBlockHistory)
 	}
 }

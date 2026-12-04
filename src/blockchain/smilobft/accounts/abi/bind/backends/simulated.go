@@ -824,7 +824,7 @@ type callmsg struct {
 
 func (m callmsg) From() common.Address          { return m.CallMsg.From }
 func (m callmsg) Nonce() uint64                 { return 0 }
-func (m callmsg) CheckNonce() bool              { return false }
+func (m callmsg) IsFake() bool                  { return true }
 func (m callmsg) To() *common.Address           { return m.CallMsg.To }
 func (m callmsg) GasPrice() *big.Int            { return m.CallMsg.GasPrice }
 func (m callmsg) GasFeeCap() *big.Int           { return m.CallMsg.GasFeeCap }
