@@ -92,9 +92,10 @@ var Defaults = Config{
 		GasPrice: big.NewInt(params.GWei),
 		Recommit: 3 * time.Second,
 	},
-	TxPool:      core.DefaultTxPoolConfig,
-	GPO:         FullNodeGPO,
-	RPCTxFeeCap: 1, // 1 coin
+	TxPool:        core.DefaultTxPoolConfig,
+	GPO:           FullNodeGPO,
+	RPCEVMTimeout: 5 * time.Second,
+	RPCTxFeeCap:   1, // 1 coin
 
 	Sport:    *sport.DefaultConfig,
 	Istanbul: *istanbul.DefaultConfig,
@@ -209,6 +210,10 @@ type Config struct {
 
 	// RPCGasCap is the global gas cap for eth-call variants.
 	RPCGasCap uint64
+
+	// RPCEVMTimeout is the global timeout for eth-call (the flag --rpc.evmtimeout sets it; it is not
+	// a key of the config file: the release before refuses a key it does not know).
+	RPCEVMTimeout time.Duration `toml:"-"`
 
 	// RPCTxFeeCap is the global transaction fee(price * gaslimit) cap for
 	// send-transction variants. The unit is ether.

@@ -23,6 +23,7 @@ import (
 	"errors"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
 	"math/big"
+	"time"
 
 	"go-smilo/src/blockchain/smilobft/contracts/autonity"
 
@@ -261,6 +262,10 @@ func (b *LesApiBackend) ExtRPCEnabled() bool {
 
 func (b *LesApiBackend) RPCGasCap() uint64 {
 	return b.eth.config.RPCGasCap
+}
+
+func (b *LesApiBackend) RPCEVMTimeout() time.Duration {
+	return b.eth.config.RPCEVMTimeout
 }
 
 func (b *LesApiBackend) RPCTxFeeCap() float64 {

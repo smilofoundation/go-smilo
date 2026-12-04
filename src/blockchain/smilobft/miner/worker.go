@@ -571,11 +571,7 @@ func (self *worker) commitNewWork(timestamp int64) {
 		misc.ApplyDAOHardFork(work.state, header.Number)
 	}
 
-	pending, err := self.eth.TxPool().Pending(true)
-	if err != nil {
-		log.Error("Failed to fetch pending transactions", "err", err)
-		return
-	}
+	pending := self.eth.TxPool().Pending(true)
 
 	//_, queued := self.eth.TxPool().Stats()
 	//if len(pending)+queued == 0 {
