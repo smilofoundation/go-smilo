@@ -136,9 +136,30 @@ func (arguments Arguments) unpackAtomic(v interface{}, marshalledValues interfac
 	dst := reflect.ValueOf(v).Elem()
 	src := reflect.ValueOf(marshalledValues)
 
-	if dst.Kind() == reflect.Struct && src.Kind() != reflect.Struct {
+	if dst.Kind() == reflect.Struct {
+		// A tuple unpacks into a struct of its own fields (go-smilo's callers of the Autonity contract
+		// do that: dumpEconomicMetrics returns one tuple), and into a struct which wraps it (go-ethereum
+		// #23573: the event structs of abigen, with the tuple as their first field). The first is tried
+		// on a copy, the second is for what does not fit it.
+		if src.Kind() == reflect.Struct {
+			trial := reflect.New(dst.Type()).Elem()
+			if setOrFail(trial, src) == nil {
+				dst.Set(trial)
+				return nil
+			}
+		}
 		return set(dst.Field(0), src)
 	}
+	return set(dst, src)
+}
+
+// setOrFail is set, with a panic of the reflection (a field of the wrong kind) turned into an error.
+func setOrFail(dst, src reflect.Value) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("abi: cannot unmarshal %v in to %v", src.Type(), dst.Type())
+		}
+	}()
 	return set(dst, src)
 }
 

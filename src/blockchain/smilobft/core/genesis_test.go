@@ -41,6 +41,17 @@ func TestDefaultGenesisBlock(t *testing.T) {
 	if block.Hash() != params.TestnetGenesisHash {
 		t.Errorf("wrong testnet genesis hash, got %v, want %v", block.Hash().Hex(), params.TestnetGenesisHash.Hex())
 	}
+	// go-ethereum also checks the genesis blocks of Rinkeby and Goerli here. An account of go-smilo
+	// has two more fields (SmiloPay and a block number), so the state root of their allocations is
+	// another one: go-smilo does not join these networks (see the notes of the releases).
+}
+
+func TestInvalidCliqueConfig(t *testing.T) {
+	block := DefaultGoerliGenesisBlock()
+	block.ExtraData = []byte{}
+	if _, err := block.Commit(nil); err == nil {
+		t.Fatal("Expected error on invalid clique config")
+	}
 }
 
 func TestSetupGenesis(t *testing.T) {
