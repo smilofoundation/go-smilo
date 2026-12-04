@@ -17,6 +17,7 @@
 package bind
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"errors"
 	"io"
@@ -61,6 +62,7 @@ func NewKeyStoreTransactor(keystore *keystore.KeyStore, account accounts.Account
 			}
 			return tx.WithSignature(signer, signature)
 		},
+		Context: context.Background(),
 	}, nil
 }
 
@@ -80,6 +82,7 @@ func NewKeyedTransactor(key *ecdsa.PrivateKey) *TransactOpts {
 			}
 			return tx.WithSignature(signer, signature)
 		},
+		Context: context.Background(),
 	}
 }
 
@@ -112,5 +115,6 @@ func NewWalletTransactor(w accounts.Wallet, account accounts.Account) *TransactO
 			}
 			return w.SignTx(account, tx, nil) // homestead signer without chainID is backward compatible
 		},
+		Context: context.Background(),
 	}
 }

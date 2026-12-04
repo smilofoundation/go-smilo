@@ -254,8 +254,8 @@ func (sb *Backend) Verify(proposal istanbul.Proposal) (time.Duration, error) {
 
 	// check bad block
 	if sb.HasBadProposal(block.Hash()) {
-		sb.logger.Error("Invalid proposal, core.ErrBlacklistedHash %v", proposal)
-		return 0, core.ErrBlacklistedHash
+		sb.logger.Error("Invalid proposal, core.ErrBannedHash %v", proposal)
+		return 0, core.ErrBannedHash
 	}
 
 	// check block body

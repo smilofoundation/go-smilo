@@ -174,8 +174,8 @@ func (sb *Backend) Verify(proposal sportdao.BlockProposal) (time.Duration, error
 
 	// check bad block
 	if sb.HasBadBlockProposal(block.Hash()) {
-		sb.logger.Error("Invalid proposal, core.ErrBlacklistedHash %v", proposal)
-		return 0, core.ErrBlacklistedHash
+		sb.logger.Error("Invalid proposal, core.ErrBannedHash %v", proposal)
+		return 0, core.ErrBannedHash
 	}
 
 	// check block body

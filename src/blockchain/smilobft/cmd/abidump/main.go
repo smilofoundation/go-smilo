@@ -23,7 +23,7 @@ import (
 	"os"
 	"strings"
 
-	"go-smilo/src/blockchain/smilobft/signer/core"
+	"go-smilo/src/blockchain/smilobft/signer/core/apitypes"
 	"go-smilo/src/blockchain/smilobft/signer/fourbyte"
 )
 
@@ -41,7 +41,7 @@ func parse(data []byte) {
 	if err != nil {
 		die(err)
 	}
-	messages := core.ValidationMessages{}
+	messages := apitypes.ValidationMessages{}
 	db.ValidateCallData(nil, data, &messages)
 	for _, m := range messages.Messages {
 		fmt.Printf("%v: %v\n", m.Typ, m.Message)
