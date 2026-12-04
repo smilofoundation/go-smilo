@@ -178,7 +178,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	if err != nil {
 		return nil, err
 	}
-	chainConfig, genesisHash, genesisErr := core.SetupGenesisBlockWithOverride(chainDb, config.Genesis, config.OverrideBerlin)
+	chainConfig, genesisHash, genesisErr := core.SetupGenesisBlockWithOverride(chainDb, config.Genesis, config.OverrideLondon)
 	if _, ok := genesisErr.(*params.ConfigCompatError); genesisErr != nil && !ok {
 		return nil, genesisErr
 	}
@@ -872,5 +872,5 @@ func (s *Smilo) Stop() error {
 }
 
 func (s *Smilo) CalcGasLimit(block *types.Block) uint64 {
-	return core.CalcGasLimit(block, s.config.Miner.GasFloor, s.config.Miner.GasCeil)
+	return core.CalcGasLimit(block.GasUsed(), block.GasLimit(), s.config.Miner.GasFloor, s.config.Miner.GasCeil)
 }

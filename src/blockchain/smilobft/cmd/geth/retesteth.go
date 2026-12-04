@@ -468,7 +468,7 @@ func (api *RetestethAPI) mineBlock() error {
 	} else {
 		timestamp = parent.Time() + api.blockInterval
 	}
-	gasLimit := core.CalcGasLimit(parent, 9223372036854775807, 9223372036854775807)
+	gasLimit := core.CalcGasLimit(parent.GasUsed(), parent.GasLimit(), 9223372036854775807, 9223372036854775807)
 	header := &types.Header{
 		ParentHash: parent.Hash(),
 		Number:     big.NewInt(int64(number + 1)),
@@ -675,7 +675,7 @@ func (api *RetestethAPI) AccountRange(ctx context.Context,
 		signer := types.MakeSigner(api.blockchain.Config(), block.Number())
 		for idx, tx := range block.Transactions() {
 			// Assemble the transaction call message and return if the requested offset
-			msg, _ := tx.AsMessage(signer)
+			msg, _ := tx.AsMessage(signer, block.BaseFee())
 			txContext := core.NewEVMTxContext(msg)
 			context := core.NewEVMBlockContext(block.Header(), api.blockchain, nil)
 			// Not yet the searched for transaction, execute on top of the current state
@@ -786,7 +786,7 @@ func (api *RetestethAPI) StorageRangeAt(ctx context.Context,
 		signer := types.MakeSigner(api.blockchain.Config(), block.Number())
 		for idx, tx := range block.Transactions() {
 			// Assemble the transaction call message and return if the requested offset
-			msg, _ := tx.AsMessage(signer)
+			msg, _ := tx.AsMessage(signer, block.BaseFee())
 			txContext := core.NewEVMTxContext(msg)
 			context := core.NewEVMBlockContext(block.Header(), api.blockchain, nil)
 			// Not yet the searched for transaction, execute on top of the current state

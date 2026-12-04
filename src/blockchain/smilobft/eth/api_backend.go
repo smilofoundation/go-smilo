@@ -261,7 +261,7 @@ func (b *EthAPIBackend) SendTx(_ context.Context, signedTx *types.Transaction) e
 }
 
 func (b *EthAPIBackend) GetPoolTransactions() (types.Transactions, error) {
-	pending, err := b.eth.txPool.Pending()
+	pending, err := b.eth.txPool.Pending(false)
 	if err != nil {
 		return nil, err
 	}
@@ -305,13 +305,12 @@ func (b *EthAPIBackend) Downloader() *downloader.Downloader {
 	return b.eth.Downloader()
 }
 
-func (b *EthAPIBackend) SuggestPrice(ctx context.Context) (*big.Int, error) {
-	//if smilo and gas is false
+func (b *EthAPIBackend) SuggestGasTipCap(ctx context.Context) (*big.Int, error) {
+	// a chain of go-smilo without gas takes no tip
 	if b.ChainConfig().IsSmilo && !b.ChainConfig().IsGas {
 		return big.NewInt(0), nil
-	} else {
-		return b.gpo.SuggestPrice(ctx)
 	}
+	return b.gpo.SuggestTipCap(ctx)
 }
 
 func (b *EthAPIBackend) ChainDb() ethdb.Database {

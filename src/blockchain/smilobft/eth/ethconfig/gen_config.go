@@ -73,7 +73,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		SmiloCodeAnalysisPath    string
 		OverrideIstanbul         *big.Int `toml:",omitempty"`
 		OverrideMuirGlacier      *big.Int `toml:",omitempty"`
-		OverrideBerlin           *big.Int `toml:",omitempty"`
+		OverrideLondon           *big.Int `toml:",omitempty"`
 	}
 	var enc Config
 	enc.Genesis = c.Genesis
@@ -126,7 +126,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 	enc.SmiloCodeAnalysisPath = c.SmiloCodeAnalysisPath
 	enc.OverrideIstanbul = c.OverrideIstanbul
 	enc.OverrideMuirGlacier = c.OverrideMuirGlacier
-	enc.OverrideBerlin = c.OverrideBerlin
+	enc.OverrideLondon = c.OverrideLondon
 	return &enc, nil
 }
 
@@ -183,7 +183,7 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		SmiloCodeAnalysisPath    *string
 		OverrideIstanbul         *big.Int `toml:",omitempty"`
 		OverrideMuirGlacier      *big.Int `toml:",omitempty"`
-		OverrideBerlin           *big.Int `toml:",omitempty"`
+		OverrideLondon           *big.Int `toml:",omitempty"`
 	}
 	var dec Config
 	if err := unmarshal(&dec); err != nil {
@@ -339,8 +339,8 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	if dec.OverrideMuirGlacier != nil {
 		c.OverrideMuirGlacier = dec.OverrideMuirGlacier
 	}
-	if dec.OverrideBerlin != nil {
-		c.OverrideBerlin = dec.OverrideBerlin
+	if dec.OverrideLondon != nil {
+		c.OverrideLondon = dec.OverrideLondon
 	}
 	return nil
 }

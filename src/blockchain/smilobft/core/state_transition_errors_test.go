@@ -29,7 +29,7 @@ func TestInsufficientFundsErrorNamesTheAccount(t *testing.T) {
 	statedb.SetSmiloPay(sender, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
 	require.Equal(t, 0, statedb.GetBalance(sender).Sign())
 
-	msg := types.NewMessage(sender, &common.Address{}, 0, new(big.Int), gasLimit, gasPrice, nil, nil, false)
+	msg := types.NewMessage(sender, &common.Address{}, 0, new(big.Int), gasLimit, gasPrice, gasPrice, gasPrice, nil, nil, false)
 	header := &types.Header{Number: big.NewInt(100), Time: 1, Difficulty: big.NewInt(1), GasLimit: 1000000}
 	evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})
 

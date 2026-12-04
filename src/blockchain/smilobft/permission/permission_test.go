@@ -315,13 +315,14 @@ func TestQuorumControlsAPI_ListAPIs(t *testing.T) {
 
 func TestQuorumControlsAPI_OrgAPIs(t *testing.T) {
 	testObject := typicalQuorumControlsAPI(t)
-	invalidTxa := ethapi.SendTxArgs{From: getArbitraryAccount()}
+	arbitrary := getArbitraryAccount()
+	invalidTxa := ethapi.SendTxArgs{From: &arbitrary}
 
 	// test AddOrg
 	orgAdminKey, _ := crypto.GenerateKey()
 	orgAdminAddress := crypto.PubkeyToAddress(orgAdminKey.PublicKey)
 
-	txa := ethapi.SendTxArgs{From: guardianAddress}
+	txa := ethapi.SendTxArgs{From: &guardianAddress}
 	_, err := testObject.AddOrg(arbitraryOrgToAdd, arbitraryNode1, orgAdminAddress, invalidTxa)
 	assert.Equal(t, err, errors.New("Invalid account id"))
 
@@ -375,8 +376,9 @@ func TestQuorumControlsAPI_OrgAPIs(t *testing.T) {
 
 func TestQuorumControlsAPI_NodeAPIs(t *testing.T) {
 	testObject := typicalQuorumControlsAPI(t)
-	invalidTxa := ethapi.SendTxArgs{From: getArbitraryAccount()}
-	txa := ethapi.SendTxArgs{From: guardianAddress}
+	arbitrary := getArbitraryAccount()
+	invalidTxa := ethapi.SendTxArgs{From: &arbitrary}
+	txa := ethapi.SendTxArgs{From: &guardianAddress}
 
 	_, err := testObject.AddNode(arbitraryNetworkAdminOrg, arbitraryNode2, invalidTxa)
 	assert.Equal(t, err, errors.New("Invalid account id"))
@@ -420,8 +422,9 @@ func TestQuorumControlsAPI_NodeAPIs(t *testing.T) {
 
 func TestQuorumControlsAPI_RoleAndAccountsAPIs(t *testing.T) {
 	testObject := typicalQuorumControlsAPI(t)
-	invalidTxa := ethapi.SendTxArgs{From: getArbitraryAccount()}
-	txa := ethapi.SendTxArgs{From: guardianAddress}
+	arbitrary := getArbitraryAccount()
+	invalidTxa := ethapi.SendTxArgs{From: &arbitrary}
+	txa := ethapi.SendTxArgs{From: &guardianAddress}
 	acct := getArbitraryAccount()
 
 	_, err := testObject.AssignAdminRole(arbitraryNetworkAdminOrg, acct, arbitraryNetworkAdminRole, invalidTxa)
