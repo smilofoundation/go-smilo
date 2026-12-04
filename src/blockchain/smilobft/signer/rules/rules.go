@@ -24,8 +24,8 @@ import (
 
 	"github.com/dop251/goja"
 	"go-smilo/src/blockchain/smilobft/internal/ethapi"
+	"go-smilo/src/blockchain/smilobft/internal/jsre/deps"
 	"go-smilo/src/blockchain/smilobft/signer/core"
-	"go-smilo/src/blockchain/smilobft/signer/rules/deps"
 	"go-smilo/src/blockchain/smilobft/signer/storage"
 
 	"github.com/ethereum/go-ethereum/log"

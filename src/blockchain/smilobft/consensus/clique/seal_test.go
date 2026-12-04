@@ -48,5 +48,8 @@ func TestSealedBlockHasItsSigner(t *testing.T) {
 	author, err := engine.Author(sealed.Header())
 	require.NoError(t, err)
 	assert.Equal(t, signer, author)
-	assert.NoError(t, engine.verifySeal(chain, sealed.Header(), nil))
+	// go-ethereum 1.10.10 (#23100): verifySeal takes the snapshot of the parent
+	snap, err := engine.snapshot(chain, 0, sealed.Header().ParentHash, nil)
+	require.NoError(t, err)
+	assert.NoError(t, engine.verifySeal(snap, sealed.Header(), nil))
 }
