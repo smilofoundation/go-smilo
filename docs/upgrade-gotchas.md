@@ -230,6 +230,8 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - Upstream tests which depend on a newer module than ours fail on the module, not on the code: `TestCompleteKeywords` wants `__proto__` from the goja of `#23721`. We move only go-ethereum in `go.mod`; take the expectation out and say so.
 - Do the vendor bump (`go get`, the two `go.sum` lines, `vendor-sync.py`, version constants, `build/regression.mod`) right after the conflicts are resolved and before the first unit run, so the unit results are about the tree which gets tested.
 - Editor diagnostics show stale errors after a big merge (a wall of `undefined:` for files which compile). `go build` and `go vet` decide.
+- A pure move of code in upstream (1.10.11, `#23735` moves 366 lines of `BlockChain` readers into `core/blockchain_reader.go`) cannot be merged into a file where our versions of those methods differ: the conflicts are only the hunks next to ours, and the merge also deletes the moved methods in the places which do not conflict (205 lines gone, the package did not build). Check what the commit does (`git show --stat`; a move shows as equal insertions and deletions in two files), then restore our file whole and leave the new file out.
+- Every path to a function which has a go-smilo rule needs a test of that rule, not only the one you changed: the private signer rule of `newRPCTransaction` is also reached by `newRPCPendingTransaction` (1.10.11), so `TestNewRPCPendingTransactionSender` tests it there.
 
 ## Merging and releasing
 

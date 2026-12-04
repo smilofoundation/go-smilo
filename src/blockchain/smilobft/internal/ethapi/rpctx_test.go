@@ -50,3 +50,32 @@ func TestNewRPCTransactionSender(t *testing.T) {
 		t.Errorf("private transaction: from %x, want %x", rpc.From, addr)
 	}
 }
+
+// A pending transaction is shown with the signer of the next block (go-ethereum 1.10.11, #23765): the
+// sender is right for a protected and for a private one.
+func TestNewRPCPendingTransactionSender(t *testing.T) {
+	key, _ := crypto.GenerateKey()
+	addr := crypto.PubkeyToAddress(key.PublicKey)
+	config := params.TestChainConfig
+	current := &types.Header{Number: big.NewInt(9), Difficulty: big.NewInt(1)}
+
+	protected, err := types.SignTx(types.NewTransaction(0, common.Address{0x42}, big.NewInt(1), 21000, big.NewInt(1), nil), types.NewEIP155Signer(config.ChainID), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rpc := newRPCPendingTransaction(protected, current, config); rpc.From != addr {
+		t.Errorf("protected pending transaction: from %x, want %x", rpc.From, addr)
+	}
+	if rpc := newRPCPendingTransaction(protected, nil, config); rpc.From != addr {
+		t.Errorf("protected pending transaction without a header: from %x, want %x", rpc.From, addr)
+	}
+
+	private, err := types.SignTx(types.NewTransaction(1, common.Address{0x42}, big.NewInt(0), 21000, big.NewInt(0), []byte("payload hash")), types.HomesteadSigner{}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	private.SetPrivate()
+	if rpc := newRPCPendingTransaction(private, current, config); rpc.From != addr {
+		t.Errorf("private pending transaction: from %x, want %x", rpc.From, addr)
+	}
+}
