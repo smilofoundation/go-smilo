@@ -84,7 +84,7 @@ func TestFeeRules(t *testing.T) {
 				Difficulty: big.NewInt(1),
 			}, vm.TxContext{Origin: from, GasPrice: big.NewInt(price)}, statedb, statedb, c.config, vm.Config{})
 			pool := new(GasPool).AddGas(10 * gasLimit)
-			msg := types.NewMessage(from, &to, 0, new(big.Int), gasLimit, big.NewInt(price), big.NewInt(price), big.NewInt(price), nil, nil, false)
+			msg := types.NewMessage(from, &to, 0, new(big.Int), gasLimit, big.NewInt(price), big.NewInt(price), big.NewInt(price), nil, nil, true)
 			result, err := ApplyMessage(evm, msg, pool)
 			require.NoError(t, err)
 			used, failed := result.UsedGas, result.Failed()

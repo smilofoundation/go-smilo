@@ -46,7 +46,7 @@ func (m callmsg) GasTipCap() *big.Int          { return m.gasPrice }
 func (m callmsg) Gas() uint64                  { return m.gas }
 func (m callmsg) Value() *big.Int              { return m.value }
 func (m callmsg) Data() []byte                 { return m.data }
-func (m callmsg) CheckNonce() bool             { return true }
+func (m callmsg) IsFake() bool                 { return false }
 func (m callmsg) AccessList() types.AccessList { return nil }
 
 func ExampleMakeCallHelper() {

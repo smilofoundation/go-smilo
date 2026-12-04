@@ -29,7 +29,7 @@ func TestInsufficientFundsErrorNamesTheAccount(t *testing.T) {
 	statedb.SetSmiloPay(sender, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
 	require.Equal(t, 0, statedb.GetBalance(sender).Sign())
 
-	msg := types.NewMessage(sender, &common.Address{}, 0, new(big.Int), gasLimit, gasPrice, gasPrice, gasPrice, nil, nil, false)
+	msg := types.NewMessage(sender, &common.Address{}, 0, new(big.Int), gasLimit, gasPrice, gasPrice, gasPrice, nil, nil, true)
 	header := &types.Header{Number: big.NewInt(100), Time: 1, Difficulty: big.NewInt(1), GasLimit: 1000000}
 	evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})
 
@@ -57,7 +57,7 @@ func TestBalanceCoversGasAndValueTogether(t *testing.T) {
 		statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 		statedb.SetSmiloPay(sender, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
 		statedb.SetBalance(sender, balance, big.NewInt(0))
-		msg := types.NewMessage(sender, &common.Address{2}, 0, value, gasLimit, gasPrice, gasPrice, gasPrice, nil, nil, false)
+		msg := types.NewMessage(sender, &common.Address{2}, 0, value, gasLimit, gasPrice, gasPrice, gasPrice, nil, nil, true)
 		evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})
 		_, err := ApplyMessage(evm, msg, new(GasPool).AddGas(header.GasLimit))
 		return err
@@ -81,22 +81,22 @@ func TestSenderWithCodeIsRefused(t *testing.T) {
 		sender = common.HexToAddress("0x1111")
 		header = &types.Header{Number: big.NewInt(100), Time: 1, Difficulty: big.NewInt(1), GasLimit: 1000000}
 	)
-	apply := func(checkNonce bool) error {
+	apply := func(isFake bool) error {
 		statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 		statedb.SetCode(sender, []byte{0xB0, 0xB0, 0xFA, 0xCE})
-		msg := types.NewMessage(sender, &common.Address{2}, 0, new(big.Int), 21000, new(big.Int), new(big.Int), new(big.Int), nil, nil, checkNonce)
+		msg := types.NewMessage(sender, &common.Address{2}, 0, new(big.Int), 21000, new(big.Int), new(big.Int), new(big.Int), nil, nil, isFake)
 		evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})
 		_, err := ApplyMessage(evm, msg, new(GasPool).AddGas(header.GasLimit))
 		return err
 	}
 	// a transaction
-	err := apply(true)
+	err := apply(false)
 	require.Error(t, err)
 	require.True(t, errors.Is(err, ErrSenderNoEOA), "%v", err)
 	require.Contains(t, err.Error(), "codehash:")
-	// a call
-	require.NotEqual(t, ErrSenderNoEOA, apply(false))
-	if err := apply(false); err != nil {
+	// a call (fake)
+	require.NotEqual(t, ErrSenderNoEOA, apply(true))
+	if err := apply(true); err != nil {
 		require.False(t, errors.Is(err, ErrSenderNoEOA), "%v", err)
 	}
 }

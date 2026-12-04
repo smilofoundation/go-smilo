@@ -13,6 +13,10 @@ modules too, and a run changes every module at once. Check the script before a b
 `vendor-sync.py -n <module> <the version vendored now>` prints no difference.
 
 -n lists the differences and writes nothing. Run it from the root of go-smilo.
+
+.github/scripts/vendor-skip.txt lists vendored files which are not taken from the module (they are
+neither copied nor removed): the InfluxDB v2 exporter of go-ethereum 1.10.8 needs a client library
+which go-smilo does not vendor.
 """
 import filecmp
 import os
@@ -43,6 +47,14 @@ def main():
     if not packages:
         sys.exit("vendor/modules.txt lists no package of " + module)
 
+    # files of the module which go-smilo does not take (the paths under vendor/, one per line, # comments)
+    skip = set()
+    if os.path.exists(".github/scripts/vendor-skip.txt"):
+        for line in open(".github/scripts/vendor-skip.txt").read().split("\n"):
+            line = line.split("#")[0].strip()
+            if line:
+                skip.add(line)
+
     differences = []
     for pkg in packages:
         src = os.path.join(root, pkg[len(module):].lstrip("/"))
@@ -53,6 +65,8 @@ def main():
             have = {f for f in os.listdir(dst) if os.path.isfile(os.path.join(dst, f))}
         for name in sorted(want | have):
             a, b = os.path.join(src, name), os.path.join(dst, name)
+            if b in skip:
+                continue
             if name not in want:
                 differences.append("REMOVE " + b)
                 if not dry:

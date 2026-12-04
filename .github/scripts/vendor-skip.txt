@@ -1,0 +1,6 @@
+# Vendored files which go-smilo does not take from go-ethereum (see vendor-sync.py).
+# The exporter of metrics to InfluxDB v2 (go-ethereum 1.10.8) needs github.com/influxdata/influxdb-client-go/v2
+# and its dependencies, which go-smilo does not vendor. Without the file the new fields of metrics.Config are
+# not taken either, so the config file has no new key.
+vendor/github.com/ethereum/go-ethereum/metrics/influxdb/influxdbv2.go
+vendor/github.com/ethereum/go-ethereum/metrics/config.go
