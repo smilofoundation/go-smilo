@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"math"
 	"math/big"
 	"testing"
 
@@ -99,4 +100,43 @@ func TestSenderWithCodeIsRefused(t *testing.T) {
 	if err := apply(true); err != nil {
 		require.False(t, errors.Is(err, ErrSenderNoEOA), "%v", err)
 	}
+}
+
+// EIP-2681 (go-ethereum 1.10.13, #23853): the nonce of an account is at most 2^64-1, and a transaction
+// from an account which has it is refused (the nonce cannot be incremented), while the one before it
+// goes through. A CREATE from such an account fails with ErrNonceUintOverflow and not with a wrap to 0.
+func TestNonceMaxIsRefused(t *testing.T) {
+	var (
+		sender   = common.HexToAddress("0x1111")
+		gasPrice = big.NewInt(1000)
+		header   = &types.Header{Number: big.NewInt(100), Time: 1, Difficulty: big.NewInt(1), GasLimit: 1000000}
+	)
+	apply := func(nonce uint64) error {
+		statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		statedb.SetSmiloPay(sender, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
+		statedb.SetBalance(sender, big.NewInt(1e9), big.NewInt(0))
+		statedb.SetNonce(sender, nonce)
+		msg := types.NewMessage(sender, &common.Address{2}, nonce, new(big.Int), 21000, gasPrice, gasPrice, gasPrice, nil, nil, false)
+		evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})
+		_, err := ApplyMessage(evm, msg, new(GasPool).AddGas(header.GasLimit))
+		return err
+	}
+	err := apply(math.MaxUint64)
+	require.Error(t, err)
+	require.True(t, errors.Is(err, ErrNonceMax), "%v", err)
+	require.Contains(t, err.Error(), "nonce has max value")
+	require.NoError(t, apply(math.MaxUint64-1))
+}
+
+func TestCreateFromNonceMaxOverflows(t *testing.T) {
+	var (
+		sender = common.HexToAddress("0x1111")
+		header = &types.Header{Number: big.NewInt(100), Time: 1, Difficulty: big.NewInt(1), GasLimit: 1000000}
+	)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb.SetNonce(sender, math.MaxUint64)
+	evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), vm.TxContext{Origin: sender}, statedb, statedb, params.TestChainConfig, vm.Config{})
+	_, _, _, err := evm.Create(vm.AccountRef(sender), []byte{0x00}, 100000, new(big.Int), false)
+	require.Equal(t, vm.ErrNonceUintOverflow, err)
+	require.Equal(t, uint64(math.MaxUint64), statedb.GetNonce(sender), "the nonce did not wrap")
 }

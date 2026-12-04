@@ -44,7 +44,8 @@ import (
 	"go-smilo/src/blockchain/smilobft/node"
 	"go-smilo/src/blockchain/smilobft/permission"
 
-	// Force-load the native, to trigger registration
+	// Force-load the tracer engines to trigger registration
+	_ "go-smilo/src/blockchain/smilobft/eth/tracers/js"
 	_ "go-smilo/src/blockchain/smilobft/eth/tracers/native"
 )
 
@@ -150,6 +151,7 @@ var (
 		utils.DeveloperFlag,
 		utils.DeveloperPeriodFlag,
 		utils.TestnetFlag,
+		utils.DeveloperGasLimitFlag,
 		utils.RinkebyFlag,
 		utils.SportFlag,
 		utils.VMEnableDebugFlag,
