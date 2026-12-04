@@ -206,6 +206,7 @@ func (st *StateTransition) buyGas() error {
 	if st.gasFeeCap != nil {
 		balanceCheck = new(big.Int).SetUint64(st.msg.Gas())
 		balanceCheck = balanceCheck.Mul(balanceCheck, st.gasFeeCap)
+		balanceCheck.Add(balanceCheck, st.value)
 	}
 	//check if balance > cost for smilopay
 	if st.state.GetSmiloPay(st.msg.From(), st.evm.Context.BlockNumber).Cmp(mgval) < 0 {

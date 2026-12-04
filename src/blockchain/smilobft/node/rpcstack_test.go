@@ -291,3 +291,20 @@ func rpcRequest(t *testing.T, url string, extraHeaders ...string) *http.Response
 	}
 	return resp
 }
+
+// go-ethereum 1.10.6 (#23211): stopping the server read the websocket handler from the HTTP one.
+// With only websocket on, which is the case that shows it, the websocket rpc.Server was never
+// stopped and its handler was never cleared.
+func TestStopClearsTheWebsocketHandler(t *testing.T) {
+	srv := newHTTPServer(testlog.Logger(t, log.LvlDebug), rpc.DefaultHTTPTimeouts)
+	assert.NoError(t, srv.enableWS(nil, wsConfig{Origins: []string{"*"}}))
+	assert.NoError(t, srv.setListenAddr("localhost", 0))
+	assert.NoError(t, srv.start())
+	if srv.wsHandler.Load().(*rpcHandler) == nil {
+		t.Fatal("the websocket handler is not there after the start")
+	}
+	srv.stop()
+	if srv.wsHandler.Load().(*rpcHandler) != nil {
+		t.Fatal("the websocket handler is still there after the stop")
+	}
+}
