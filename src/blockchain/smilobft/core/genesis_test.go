@@ -178,3 +178,26 @@ func TestSetupGenesis(t *testing.T) {
 		db.Close()
 	}
 }
+
+// TestGenesisHashes checks the congruity of default genesis data to corresponding hardcoded genesis hash values.
+func TestGenesisHashes(t *testing.T) {
+	cases := []struct {
+		genesis *Genesis
+		hash    common.Hash
+	}{
+		{
+			genesis: DefaultGenesisBlock(),
+			hash:    params.MainnetGenesisHash,
+		},
+		// go-ethereum has the Goerli and the Rinkeby genesis blocks here, with the hashes of
+		// Ethereum's networks. An account of go-smilo has two more fields (SmiloPay and a block
+		// number), so the state root of their allocations, and with it the hash, is another one:
+		// these networks are not joined by go-smilo (`--goerli` and `--rinkeby` are known not to).
+	}
+	for i, c := range cases {
+		b := c.genesis.MustCommit(rawdb.NewMemoryDatabase())
+		if got := b.Hash(); got != c.hash {
+			t.Errorf("case: %d, want: %s, got: %s", i, c.hash.Hex(), got.Hex())
+		}
+	}
+}

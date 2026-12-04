@@ -275,7 +275,9 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		if bcVersion != nil && *bcVersion > core.BlockChainVersion {
 			return nil, fmt.Errorf("database version is v%d, Geth %s only supports v%d", *bcVersion, params.VersionWithMeta, core.BlockChainVersion)
 		} else if bcVersion == nil || *bcVersion < core.BlockChainVersion {
-			log.Warn("Upgrade blockchain database version", "from", dbVer, "to", core.BlockChainVersion)
+			if bcVersion != nil { // only print warning on upgrade, not on init
+				log.Warn("Upgrade blockchain database version", "from", dbVer, "to", core.BlockChainVersion)
+			}
 			rawdb.WriteDatabaseVersion(chainDb, core.BlockChainVersion)
 		}
 	}
@@ -363,6 +365,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	if err != nil {
 		return nil, err
 	}
+
 	// Start the RPC service
 	eth.netRPCService = ethapi.NewPublicNetAPI(eth.p2pServer, config.NetworkId)
 
@@ -840,6 +843,13 @@ func (s *Smilo) Stop() error {
 	// Abort any long running block insertion, then stop everything which can write
 	// to the chain (peers, miner) before stopping the chain itself.
 	s.blockchain.StopInsert()
+	// no DNS discovery is set up without a list of trees (setupDiscovery)
+	if s.ethDialCandidates != nil {
+		s.ethDialCandidates.Close()
+	}
+	if s.snapDialCandidates != nil {
+		s.snapDialCandidates.Close()
+	}
 	s.handler.Stop()
 	if s.lesServer != nil {
 		s.lesServer.Stop()

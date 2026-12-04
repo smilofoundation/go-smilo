@@ -91,6 +91,10 @@ func getGenesisAndKeys(n int) (*core.Genesis, []*ecdsa.PrivateKey, error) {
 
 	// generate genesis block
 	genesis := core.DefaultGenesisBlock()
+	// These tests need the validators, not the thousands of accounts of the default genesis. The snapshot
+	// generator of go-ethereum 1.10.3 clears the old storage of every account, and the iterator of the
+	// memory database walks the whole database for each: 4 seconds for each chain the tests create.
+	genesis.Alloc = core.GenesisAlloc{}
 	genesis.Config = params.TestChainConfig
 	// force enable SportDAO engine
 	genesis.Config.SportDAO = &params.SportDAOConfig{
