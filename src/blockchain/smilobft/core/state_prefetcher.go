@@ -66,7 +66,7 @@ func (p *statePrefetcher) Prefetch(block *types.Block, statedb *state.StateDB, v
 		if _, err := tx.AsMessage(signer, header.BaseFee); err != nil {
 			return // Also invalid block, bail out
 		}
-		statedb.Prepare(tx.Hash(), block.Hash(), i)
+		statedb.Prepare(tx.Hash(), i)
 		if err := precacheTransaction(p.config, p.bc, nil, gaspool, statedb, vaultstatedb, header, tx, cfg); err != nil {
 			return // Ugh, something went horribly wrong, bail out
 		}

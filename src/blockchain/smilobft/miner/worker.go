@@ -143,9 +143,10 @@ type worker struct {
 	currentMu sync.Mutex
 	current   *Work
 
-	snapshotMu    sync.RWMutex
-	snapshotBlock *types.Block
-	snapshotState *state.StateDB
+	snapshotMu       sync.RWMutex
+	snapshotBlock    *types.Block
+	snapshotReceipts types.Receipts
+	snapshotState    *state.StateDB
 
 	uncleMu        sync.Mutex
 	possibleUncles map[common.Hash]*types.Block
@@ -207,6 +208,12 @@ func (self *worker) setEtherbase(addr common.Address) {
 	self.coinbase = addr
 }
 
+func (self *worker) setGasCeil(ceil uint64) {
+	self.mu.Lock()
+	defer self.mu.Unlock()
+	self.config.GasCeil = ceil
+}
+
 // setRecommitInterval updates the interval for miner sealing work recommitting.
 func (self *worker) setRecommitInterval(interval time.Duration) {
 	self.resubmitIntervalCh <- interval
@@ -229,6 +236,14 @@ func (self *worker) pending() (*types.Block, *state.StateDB, *state.StateDB) {
 	self.currentMu.Lock()
 	defer self.currentMu.Unlock()
 	return self.current.Block, self.current.state.Copy(), self.current.privateState.Copy()
+}
+
+// pendingBlockAndReceipts returns pending block and corresponding receipts.
+func (self *worker) pendingBlockAndReceipts() (*types.Block, types.Receipts) {
+	// return a snapshot to avoid contention on currentMu mutex
+	self.snapshotMu.RLock()
+	defer self.snapshotMu.RUnlock()
+	return self.snapshotBlock, self.snapshotReceipts
 }
 
 func (self *worker) pendingBlock() *types.Block {
@@ -639,7 +654,18 @@ func (self *worker) updateSnapshot() {
 		self.current.receipts,
 		new(trie.Trie),
 	)
+	self.snapshotReceipts = copyReceipts(self.current.receipts)
 	self.snapshotState = self.current.state.Copy()
+}
+
+// copyReceipts makes a deep copy of the given receipts.
+func copyReceipts(receipts []*types.Receipt) []*types.Receipt {
+	result := make([]*types.Receipt, len(receipts))
+	for i, l := range receipts {
+		cpy := *l
+		result[i] = &cpy
+	}
+	return result
 }
 
 func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.TransactionsByPriceAndNonce, bc *core.BlockChain, coinbase common.Address) {
@@ -674,8 +700,8 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 			continue
 		}
 		// Start executing the transaction
-		env.state.Prepare(tx.Hash(), common.Hash{}, env.tcount)
-		env.privateState.Prepare(tx.Hash(), common.Hash{}, env.tcount)
+		env.state.Prepare(tx.Hash(), env.tcount)
+		env.privateState.Prepare(tx.Hash(), env.tcount)
 
 		err, logs := env.commitTransaction(tx, bc, coinbase, env.gasPool)
 		// The errors of the state transition are wrapped with the address and the

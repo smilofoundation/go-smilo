@@ -430,7 +430,7 @@ func (srv *Server) UpdateWhitelist(enodes []*enode.Node) {
 	srv.TrustedNodes = enodes
 }
 
-// SubscribePeers subscribes the given channel to peer events
+// SubscribeEvents subscribes the given channel to peer events
 func (srv *Server) SubscribeEvents(ch chan *PeerEvent) event.Subscription {
 	return srv.peerFeed.Subscribe(ch)
 }

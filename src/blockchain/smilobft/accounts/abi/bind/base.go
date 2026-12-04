@@ -259,21 +259,9 @@ func (c *BoundContract) transact(opts *TransactOpts, contract *common.Address, i
 			return nil, errors.New("maxFeePerGas or maxPriorityFeePerGas specified but london is not active yet")
 		}
 		if opts.GasPrice == nil {
-			var price *big.Int
-			if head.BaseFee == nil {
-				// No London fork, as in every network of go-smilo: ask what the releases before
-				// 1.10.4 were asked, so that a node of those still answers. Without a base fee the
-				// price is the tip, which is what upstream's SuggestGasTipCap gives here.
-				price, err = c.transactor.SuggestGasPrice(ensureContext(opts.Context))
-				if err != nil {
-					return nil, err
-				}
-			} else {
-				price, err = c.transactor.SuggestGasTipCap(ensureContext(opts.Context))
-				if err != nil {
-					return nil, err
-				}
-				price.Add(price, head.BaseFee)
+			price, err := c.transactor.SuggestGasPrice(ensureContext(opts.Context))
+			if err != nil {
+				return nil, err
 			}
 			opts.GasPrice = price
 		}
@@ -511,7 +499,7 @@ func (c *BoundContract) UnpackLogIntoMap(out map[string]interface{}, event strin
 // user specified it as such.
 func ensureContext(ctx context.Context) context.Context {
 	if ctx == nil {
-		return context.TODO()
+		return context.Background()
 	}
 	return ctx
 }

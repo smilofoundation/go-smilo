@@ -121,11 +121,6 @@ var (
 		Name:  "nostack",
 		Usage: "disable stack output",
 	}
-	EVMInterpreterFlag = cli.StringFlag{
-		Name:  "vm.evm",
-		Usage: "External EVM configuration (default = built-in interpreter)",
-		Value: "",
-	}
 	IsPrivateFlag = cli.BoolFlag{
 		Name:  "IsPrivate",
 		Usage: "enable / disable vault",
@@ -155,7 +150,6 @@ func init() {
 		ReceiverFlag,
 		DisableMemoryFlag,
 		DisableStackFlag,
-		EVMInterpreterFlag,
 		IsPrivateFlag,
 	}
 	app.Commands = []cli.Command{

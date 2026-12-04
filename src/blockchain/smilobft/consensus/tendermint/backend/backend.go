@@ -378,7 +378,7 @@ func (sb *Backend) VerifyProposal(proposal types.Block) (time.Duration, error) {
 		// sb.blockchain.Processor().Process() was not called because it calls back Finalize() and would have modified the proposal
 		// Instead only the transactions are applied to the copied state
 		for i, tx := range block.Transactions() {
-			state.Prepare(tx.Hash(), block.Hash(), i)
+			state.Prepare(tx.Hash(), i)
 			// Might be vulnerable to DoS Attack depending on gaslimit
 			// Todo : Double check
 			receipt, _, err := core.ApplyTransaction(sb.blockchain.Config(), sb.blockchain, nil, gp, state, vaultstate, header, tx, usedGas, *sb.vmConfig)
@@ -389,7 +389,7 @@ func (sb *Backend) VerifyProposal(proposal types.Block) (time.Duration, error) {
 			receipts = append(receipts, receipt)
 		}
 
-		state.Prepare(cmn.ACHash(block.Number()), block.Hash(), len(block.Transactions()))
+		state.Prepare(cmn.ACHash(block.Number()), len(block.Transactions()))
 		block, err := sb.Finalize(sb.blockchain, header, state, block.Transactions(), nil, receipts)
 		if err != nil {
 			sb.logger.Error("Error when Finalize ", "err", err)
