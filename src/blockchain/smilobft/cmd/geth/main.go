@@ -43,6 +43,9 @@ import (
 	"go-smilo/src/blockchain/smilobft/les"
 	"go-smilo/src/blockchain/smilobft/node"
 	"go-smilo/src/blockchain/smilobft/permission"
+
+	// Force-load the native, to trigger registration
+	_ "go-smilo/src/blockchain/smilobft/eth/tracers/native"
 )
 
 const (

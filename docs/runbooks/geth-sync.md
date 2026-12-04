@@ -1,13 +1,13 @@
 # Sync with go-ethereum
 
-**TLDR:** go-smilo's node code is based on go-ethereum 1.10.11, synced from 1.9.7 so far. Autonity 0.10.1 and later are based on 1.10.16, so this sync comes before porting them. Take go-ethereum one patch release at a time.
+**TLDR:** go-smilo's node code is based on go-ethereum 1.10.12, synced from 1.9.7 so far. Autonity 0.10.1 and later are based on 1.10.16, so this sync comes before porting them. Take go-ethereum one patch release at a time.
 
 Read the [upgrade gotchas](../upgrade-gotchas.md) first.
 
 ## Where things stand (checked 2026-12-03)
 
-- go-smilo node code: geth 1.10.11, Quorum 2.6.0 (`params/version.go`). Steps 1.9.8 to 1.10.11 are done.
-- Vendored go-ethereum packages (`common`, `crypto`, `rlp` and so on): 1.10.11 (`vendor/modules.txt`).
+- go-smilo node code: geth 1.10.12, Quorum 2.6.0 (`params/version.go`). Steps 1.9.8 to 1.10.12 are done.
+- Vendored go-ethereum packages (`common`, `crypto`, `rlp` and so on): 1.10.12 (`vendor/modules.txt`).
 - Autonity releases, by the newest geth release in their history:
   - 0.6.0: 1.9.15
   - 0.7.0 and 0.7.1: 1.9.23
