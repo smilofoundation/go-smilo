@@ -697,7 +697,7 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 		if tx.GasPrice().Sign() != 0 {
 			return ErrInvalidGasPrice
 		}
-	} else if !local && tx.GasTipCapIntCmp(pool.gasPrice) < 0 && !IsPrivate {
+	} else if pendingBaseFee := pool.priced.urgent.baseFee; !local && tx.EffectiveGasTipIntCmp(pool.gasPrice, pendingBaseFee) < 0 && !IsPrivate {
 		return ErrUnderpriced
 	}
 	// Ensure the transaction adheres to nonce ordering
