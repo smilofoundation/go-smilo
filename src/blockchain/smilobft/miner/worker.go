@@ -344,7 +344,7 @@ func (self *worker) update() {
 					acc, _ := types.Sender(self.current.signer, tx)
 					txs[acc] = append(txs[acc], tx)
 				}
-				txset := types.NewTransactionsByPriceAndNonce(self.current.signer, txs)
+				txset := types.NewTransactionsByPriceAndNonce(self.current.signer, txs, self.current.header.BaseFee)
 				self.current.commitTransactions(&self.pendingLogsFeed, txset, self.chain, self.coinbase)
 				self.updateSnapshot()
 				self.currentMu.Unlock()
@@ -519,7 +519,7 @@ func (self *worker) commitNewWork(timestamp int64) {
 	header := &types.Header{
 		ParentHash: parent.Hash(),
 		Number:     num.Add(num, common.Big1),
-		GasLimit:   core.CalcGasLimit(parent, self.config.GasFloor, self.config.GasCeil),
+		GasLimit:   core.CalcGasLimit(parent.GasUsed(), parent.GasLimit(), self.config.GasFloor, self.config.GasCeil),
 		Extra:      self.extra,
 		Time:       uint64(timestamp),
 	}
@@ -556,7 +556,7 @@ func (self *worker) commitNewWork(timestamp int64) {
 		misc.ApplyDAOHardFork(work.state, header.Number)
 	}
 
-	pending, err := self.eth.TxPool().Pending()
+	pending, err := self.eth.TxPool().Pending(true)
 	if err != nil {
 		log.Error("Failed to fetch pending transactions", "err", err)
 		return
@@ -570,7 +570,7 @@ func (self *worker) commitNewWork(timestamp int64) {
 	//	//return
 	//}
 
-	txs := types.NewTransactionsByPriceAndNonce(self.current.signer, pending)
+	txs := types.NewTransactionsByPriceAndNonce(self.current.signer, pending, header.BaseFee)
 
 	work.commitTransactions(&self.pendingLogsFeed, txs, self.chain, self.coinbase)
 

@@ -199,3 +199,40 @@ func testHeaderConcurrentAbortion(t *testing.T, threads int) {
 		t.Errorf("verification count too large: have %d, want below %d", verified, 2*threads)
 	}
 }
+
+func TestCalcGasLimit1559(t *testing.T) {
+
+	for i, tc := range []struct {
+		pGasLimit uint64
+		max       uint64
+		min       uint64
+	}{
+		// go-ethereum's values are for gas limits of 20 and 40 million and a divisor of 1024. go-smilo's
+		// minimum gas limit is higher and its divisor is params.GasLimitBoundDivisor, so the limits are
+		// multiples of the minimum, and the bounds follow from the divisor: a change of the limit is at
+		// most limit/divisor - 1.
+		{2 * params.MinGasLimit, 2*params.MinGasLimit + 2*params.MinGasLimit/params.GasLimitBoundDivisor - 1, 2*params.MinGasLimit - 2*params.MinGasLimit/params.GasLimitBoundDivisor + 1},
+		{4 * params.MinGasLimit, 4*params.MinGasLimit + 4*params.MinGasLimit/params.GasLimitBoundDivisor - 1, 4*params.MinGasLimit - 4*params.MinGasLimit/params.GasLimitBoundDivisor + 1},
+	} {
+		// Increase
+		if have, want := CalcGasLimit1559(tc.pGasLimit, 2*tc.pGasLimit), tc.max; have != want {
+			t.Errorf("test %d: have %d want <%d", i, have, want)
+		}
+		// Decrease
+		if have, want := CalcGasLimit1559(tc.pGasLimit, 0), tc.min; have != want {
+			t.Errorf("test %d: have %d want >%d", i, have, want)
+		}
+		// Small decrease
+		if have, want := CalcGasLimit1559(tc.pGasLimit, tc.pGasLimit-1), tc.pGasLimit-1; have != want {
+			t.Errorf("test %d: have %d want %d", i, have, want)
+		}
+		// Small increase
+		if have, want := CalcGasLimit1559(tc.pGasLimit, tc.pGasLimit+1), tc.pGasLimit+1; have != want {
+			t.Errorf("test %d: have %d want %d", i, have, want)
+		}
+		// No change
+		if have, want := CalcGasLimit1559(tc.pGasLimit, tc.pGasLimit), tc.pGasLimit; have != want {
+			t.Errorf("test %d: have %d want %d", i, have, want)
+		}
+	}
+}

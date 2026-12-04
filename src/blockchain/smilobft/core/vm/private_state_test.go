@@ -85,7 +85,7 @@ func newPrivateWorld(t *testing.T) *privateWorld {
 // returns the scope to read the result from.
 func (w *privateWorld) run(t *testing.T, op executionFunc, stack ...*uint256.Int) *ScopeContext {
 	t.Helper()
-	in := NewEVMInterpreter(w.evm, w.evm.vmConfig)
+	in := NewEVMInterpreter(w.evm, w.evm.Config)
 	cc := &ScopeContext{
 		Memory:   NewMemory(),
 		Stack:    newstack(),
@@ -123,7 +123,7 @@ func TestPrivateContractCodeSize(t *testing.T) {
 
 func TestPrivateContractCodeCopy(t *testing.T) {
 	w := newPrivateWorld(t)
-	in := NewEVMInterpreter(w.evm, w.evm.vmConfig)
+	in := NewEVMInterpreter(w.evm, w.evm.Config)
 	cc := &ScopeContext{
 		Memory:   NewMemory(),
 		Stack:    newstack(),
@@ -131,9 +131,9 @@ func TestPrivateContractCodeCopy(t *testing.T) {
 	}
 	cc.Memory.Resize(32)
 	// length, code offset, memory offset, address
-	cc.Stack.push(uint256.NewInt().SetUint64(uint64(len(w.code))))
-	cc.Stack.push(uint256.NewInt())
-	cc.Stack.push(uint256.NewInt())
+	cc.Stack.push(uint256.NewInt(uint64(len(w.code))))
+	cc.Stack.push(uint256.NewInt(0))
+	cc.Stack.push(uint256.NewInt(0))
 	cc.Stack.push(addressItem(w.contract))
 	pc := uint64(0)
 	if _, err := opExtCodeCopy(&pc, in, cc, false); err != nil {

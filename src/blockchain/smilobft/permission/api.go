@@ -200,7 +200,7 @@ func (q *QuorumControlsAPI) initOp(txa ethapi.SendTxArgs) (*pbind.PermInterfaceS
 	var err error
 	var w accounts.Wallet
 
-	w, err = q.validateAccount(txa.From)
+	w, err = q.validateAccount(txa.FromAddr())
 	if err != nil {
 		return nil, ErrInvalidAccount
 	}
@@ -759,7 +759,7 @@ func (q *QuorumControlsAPI) valAddOrg(args txArgs, pinterf *pbind.PermInterfaceS
 	}
 
 	// check if caller is network admin
-	if !q.isNetworkAdmin(args.txa.From) {
+	if !q.isNetworkAdmin(args.txa.FromAddr()) {
 		return ErrNotNetworkAdmin
 	}
 
@@ -786,7 +786,7 @@ func (q *QuorumControlsAPI) valAddOrg(args txArgs, pinterf *pbind.PermInterfaceS
 
 func (q *QuorumControlsAPI) valApproveOrg(args txArgs, pinterf *pbind.PermInterfaceSession) ExecStatus {
 	// check caller is network admin
-	if !q.isNetworkAdmin(args.txa.From) {
+	if !q.isNetworkAdmin(args.txa.FromAddr()) {
 		return ErrNotNetworkAdmin
 	}
 	// check if anything pending approval
@@ -806,7 +806,7 @@ func (q *QuorumControlsAPI) valAddSubOrg(args txArgs, pinterf *pbind.PermInterfa
 	}
 
 	// check if caller is network admin
-	if execStatus, er := q.isOrgAdmin(args.txa.From, args.porgId); er != nil {
+	if execStatus, er := q.isOrgAdmin(args.txa.FromAddr(), args.porgId); er != nil {
 		return execStatus
 	}
 
@@ -827,7 +827,7 @@ func (q *QuorumControlsAPI) valAddSubOrg(args txArgs, pinterf *pbind.PermInterfa
 
 func (q *QuorumControlsAPI) valUpdateOrgStatus(args txArgs, pinterf *pbind.PermInterfaceSession) ExecStatus {
 	// check if called is network admin
-	if !q.isNetworkAdmin(args.txa.From) {
+	if !q.isNetworkAdmin(args.txa.FromAddr()) {
 		return ErrNotNetworkAdmin
 	}
 	if OrgUpdateAction(args.action) != SuspendOrg &&
@@ -848,7 +848,7 @@ func (q *QuorumControlsAPI) valUpdateOrgStatus(args txArgs, pinterf *pbind.PermI
 
 func (q *QuorumControlsAPI) valApproveOrgStatus(args txArgs, pinterf *pbind.PermInterfaceSession) ExecStatus {
 	// check if called is network admin
-	if !q.isNetworkAdmin(args.txa.From) {
+	if !q.isNetworkAdmin(args.txa.FromAddr()) {
 		return ErrNotNetworkAdmin
 	}
 	// check if anything is pending approval
@@ -871,7 +871,7 @@ func (q *QuorumControlsAPI) valAddNode(args txArgs, pinterf *pbind.PermInterface
 		return ErrInvalidInput
 	}
 	// check if caller is network admin
-	if execStatus, er := q.isOrgAdmin(args.txa.From, args.orgId); er != nil {
+	if execStatus, er := q.isOrgAdmin(args.txa.FromAddr(), args.orgId); er != nil {
 		return execStatus
 	}
 
@@ -884,7 +884,7 @@ func (q *QuorumControlsAPI) valAddNode(args txArgs, pinterf *pbind.PermInterface
 func (q *QuorumControlsAPI) valUpdateNodeStatus(args txArgs, permAction PermAction, pinterf *pbind.PermInterfaceSession) ExecStatus {
 	// check if org admin
 	// check if caller is network admin
-	if execStatus, er := q.isOrgAdmin(args.txa.From, args.orgId); er != nil {
+	if execStatus, er := q.isOrgAdmin(args.txa.FromAddr(), args.orgId); er != nil {
 		return execStatus
 	}
 
@@ -904,7 +904,7 @@ func (q *QuorumControlsAPI) valAssignAdminRole(args txArgs, pinterf *pbind.PermI
 		return ErrOpNotAllowed
 	}
 
-	if !q.isNetworkAdmin(args.txa.From) {
+	if !q.isNetworkAdmin(args.txa.FromAddr()) {
 		return ErrNotNetworkAdmin
 	}
 
@@ -921,7 +921,7 @@ func (q *QuorumControlsAPI) valAssignAdminRole(args txArgs, pinterf *pbind.PermI
 
 func (q *QuorumControlsAPI) valApproveAdminRole(args txArgs, pinterf *pbind.PermInterfaceSession) ExecStatus {
 	// check if caller is network admin
-	if !q.isNetworkAdmin(args.txa.From) {
+	if !q.isNetworkAdmin(args.txa.FromAddr()) {
 		return ErrNotNetworkAdmin
 	}
 	// check if the org exists
@@ -943,7 +943,7 @@ func (q *QuorumControlsAPI) valAddNewRole(args txArgs, pinterf *pbind.PermInterf
 		return ErrInvalidInput
 	}
 	// check if caller is network admin
-	if execStatus, er := q.isOrgAdmin(args.txa.From, args.orgId); er != nil {
+	if execStatus, er := q.isOrgAdmin(args.txa.FromAddr(), args.orgId); er != nil {
 		return execStatus
 	}
 	// validate if role is already present
@@ -955,7 +955,7 @@ func (q *QuorumControlsAPI) valAddNewRole(args txArgs, pinterf *pbind.PermInterf
 
 func (q *QuorumControlsAPI) valRemoveRole(args txArgs, pinterf *pbind.PermInterfaceSession) ExecStatus {
 	// check if caller is network admin
-	if execStatus, er := q.isOrgAdmin(args.txa.From, args.orgId); er != nil {
+	if execStatus, er := q.isOrgAdmin(args.txa.FromAddr(), args.orgId); er != nil {
 		return execStatus
 	}
 
@@ -987,7 +987,7 @@ func (q *QuorumControlsAPI) valAssignRole(args txArgs, pinterf *pbind.PermInterf
 		return ErrInvalidRole
 	}
 	// check if caller is network admin
-	if execStatus, er := q.isOrgAdmin(args.txa.From, args.orgId); er != nil {
+	if execStatus, er := q.isOrgAdmin(args.txa.FromAddr(), args.orgId); er != nil {
 		return execStatus
 	}
 
@@ -1007,7 +1007,7 @@ func (q *QuorumControlsAPI) valAssignRole(args txArgs, pinterf *pbind.PermInterf
 
 func (q *QuorumControlsAPI) valUpdateAccountStatus(args txArgs, permAction PermAction, pinterf *pbind.PermInterfaceSession) ExecStatus {
 	// check if the caller is org admin
-	if execStatus, er := q.isOrgAdmin(args.txa.From, args.orgId); er != nil {
+	if execStatus, er := q.isOrgAdmin(args.txa.FromAddr(), args.orgId); er != nil {
 		return execStatus
 	}
 	// validation status change is with in allowed set
@@ -1019,7 +1019,7 @@ func (q *QuorumControlsAPI) valUpdateAccountStatus(args txArgs, permAction PermA
 
 func (q *QuorumControlsAPI) valRecoverNode(args txArgs, pinterf *pbind.PermInterfaceSession, action PermAction) ExecStatus {
 	// check if the caller is org admin
-	if !q.isNetworkAdmin(args.txa.From) {
+	if !q.isNetworkAdmin(args.txa.FromAddr()) {
 		return ErrNotNetworkAdmin
 	}
 	// validate inputs - org id is valid, node is valid and in blacklisted state
@@ -1054,7 +1054,7 @@ func (q *QuorumControlsAPI) valRecoverNode(args txArgs, pinterf *pbind.PermInter
 
 func (q *QuorumControlsAPI) valRecoverAccount(args txArgs, pinterf *pbind.PermInterfaceSession, action PermAction) ExecStatus {
 	// check if the caller is org admin
-	if !q.isNetworkAdmin(args.txa.From) {
+	if !q.isNetworkAdmin(args.txa.FromAddr()) {
 		return ErrNotNetworkAdmin
 	}
 
@@ -1108,7 +1108,7 @@ func (q *QuorumControlsAPI) newPermInterfaceSession(w accounts.Wallet, txa ethap
 
 // getTxParams extracts the transaction related parameters
 func (q *QuorumControlsAPI) getTxParams(txa ethapi.SendTxArgs, w accounts.Wallet) (accounts.Account, *bind.TransactOpts, uint64, *big.Int) {
-	fromAcct := accounts.Account{Address: txa.From}
+	fromAcct := accounts.Account{Address: txa.FromAddr()}
 	transactOpts := bind.NewWalletTransactor(w, fromAcct)
 	gasLimit := defaultGasLimit
 	gasPrice := defaultGasPrice

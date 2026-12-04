@@ -147,6 +147,8 @@ func (f *freezer) Close() error {
 	f.closeOnce.Do(func() {
 		// the freeze loop reads the key-value store and writes the tables
 		close(f.quit)
+		// Wait for any background freezing to stop; the freeze loop reads the key-value store
+		// and writes the tables
 		f.wg.Wait()
 
 		for _, table := range f.tables {

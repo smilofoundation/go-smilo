@@ -33,7 +33,7 @@ func TestModuloByZeroAndLargeValues(t *testing.T) {
 		var (
 			env            = NewEVM(BlockContext{}, TxContext{}, nil, nil, params.TestChainConfig, Config{})
 			stack          = newstack()
-			evmInterpreter = NewEVMInterpreter(env, env.vmConfig)
+			evmInterpreter = NewEVMInterpreter(env, env.Config)
 			pc             = uint64(0)
 		)
 		// the modulus goes first and the first operand last, as the opcode pops them

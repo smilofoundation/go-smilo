@@ -47,6 +47,8 @@ var FullNodeGPO = gasprice.Config{
 	Blocks:     20,
 	Percentile: 60,
 	MaxPrice:   gasprice.DefaultMaxPrice,
+	// IgnorePrice stays unset: the oracle then uses gasprice.DefaultIgnorePrice, and the config file
+	// has no new key (the release before refuses a key it does not know).
 }
 
 // LightClientGPO contains default gasprice oracle settings for light client.
@@ -58,6 +60,8 @@ var LightClientGPO = gasprice.Config{
 
 // Defaults contains default settings for use on the Smilo main net.
 var Defaults = Config{
+	// go-ethereum 1.10.4 flips this to snap sync. Snap sync of go-smilo's six-field accounts has only run in
+	// unit tests, so the default stays fast sync; --syncmode snap is there for who wants it.
 	SyncMode: downloader.FastSync,
 	Ethash: ethash.Config{
 		CacheDir:         "ethash",
@@ -230,7 +234,7 @@ type Config struct {
 	OverrideMuirGlacier *big.Int `toml:",omitempty"`
 
 	// Berlin block override (TODO: remove after the fork)
-	OverrideBerlin *big.Int `toml:",omitempty"`
+	OverrideLondon *big.Int `toml:",omitempty"`
 }
 
 type Mode uint

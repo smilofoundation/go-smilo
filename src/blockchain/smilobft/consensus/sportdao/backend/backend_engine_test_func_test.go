@@ -148,7 +148,7 @@ func makeHeader(parent *types.Block, config *sportdao.Config) *types.Header {
 	header := &types.Header{
 		ParentHash: parent.Hash(),
 		Number:     parent.Number().Add(parent.Number(), common.Big1),
-		GasLimit:   core.CalcGasLimit(parent, 8000000, 8000000),
+		GasLimit:   core.CalcGasLimit(parent.GasUsed(), parent.GasLimit(), 8000000, 8000000),
 		GasUsed:    0,
 		Extra:      parent.Extra(),
 		Time:       new(big.Int).Add(new(big.Int).SetUint64(parent.Time()), new(big.Int).SetUint64(config.BlockPeriod)).Uint64(),

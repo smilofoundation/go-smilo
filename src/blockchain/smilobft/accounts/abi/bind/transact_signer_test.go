@@ -25,7 +25,30 @@ func (r *sendRecorder) PendingCodeAt(context.Context, common.Address) ([]byte, e
 	return []byte{1}, nil
 }
 func (r *sendRecorder) PendingNonceAt(context.Context, common.Address) (uint64, error) { return 0, nil }
-func (r *sendRecorder) SuggestGasPrice(context.Context) (*big.Int, error)              { return big.NewInt(1), nil }
+
+// errNilContext is what ethclient answers (net/http: nil Context) when a call gets no context.
+var errNilContext = errors.New("net/http: nil Context")
+
+func (r *sendRecorder) SuggestGasPrice(ctx context.Context) (*big.Int, error) {
+	if ctx == nil {
+		return nil, errNilContext
+	}
+	return big.NewInt(1), nil
+}
+func (r *sendRecorder) SuggestGasTipCap(ctx context.Context) (*big.Int, error) {
+	if ctx == nil {
+		return nil, errNilContext
+	}
+	return big.NewInt(1), nil
+}
+
+// a header without a base fee: London is not on
+func (r *sendRecorder) HeaderByNumber(ctx context.Context, _ *big.Int) (*types.Header, error) {
+	if ctx == nil {
+		return nil, errNilContext
+	}
+	return &types.Header{}, nil
+}
 func (r *sendRecorder) EstimateGas(context.Context, ethereum.CallMsg) (uint64, error) {
 	return 21000, nil
 }
@@ -100,5 +123,25 @@ func TestPrivateTransactKeepsItsSigner(t *testing.T) {
 	if !tx.IsPrivate() {
 		v, _, _ := tx.RawSignatureValues()
 		t.Fatalf("the transaction is not private, V is %v", v)
+	}
+}
+
+// oldNode is a node of a release before 1.10.4: it has no eth_maxPriorityFeePerGas.
+type oldNode struct{ withChainID }
+
+func (oldNode) SuggestGasTipCap(context.Context) (*big.Int, error) {
+	return nil, errors.New("the method eth_maxPriorityFeePerGas does not exist/is not available")
+}
+
+// With no base fee (London is off in every network of go-smilo) the price comes from the call the
+// releases before 1.10.4 made, so a bound contract still works against a node of those.
+func TestTransactWithoutLondonAsksTheGasPrice(t *testing.T) {
+	node := &oldNode{withChainID{id: big.NewInt(1337)}}
+	tx := transactOn(t, node, false)
+	if tx.GasPrice().Cmp(big.NewInt(1)) != 0 {
+		t.Errorf("gas price %v, want the 1 which SuggestGasPrice answers", tx.GasPrice())
+	}
+	if tx.Type() != types.LegacyTxType {
+		t.Errorf("transaction type %d, want a legacy one", tx.Type())
 	}
 }

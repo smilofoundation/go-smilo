@@ -40,7 +40,8 @@ func TestRPCGasCap(t *testing.T) {
 }
 
 func askGas(args ethapi.CallArgs, gasCap uint64) uint64 {
-	return args.ToMessage(gasCap).Gas()
+	msg, _ := args.ToMessage(gasCap, nil)
+	return msg.Gas()
 }
 
 // An estimate which the cap does not allow is refused, with the cap in the error.
@@ -128,7 +129,7 @@ func TestRPCTxFeeCapOfSignAndResend(t *testing.T) {
 	nonce := hexutil.Uint64(0)
 	// 21000 gas at 1e12: a fee of 0.021 coins
 	price := (*hexutil.Big)(big.NewInt(1e12))
-	args := ethapi.SendTxArgs{From: holder, To: &to, Gas: &gas, GasPrice: price, Nonce: &nonce, Value: (*hexutil.Big)(big.NewInt(1))}
+	args := ethapi.SendTxArgs{From: &holder, To: &to, Gas: &gas, GasPrice: price, Nonce: &nonce, Value: (*hexutil.Big)(big.NewInt(1))}
 
 	_, err := ethapi.NewPublicTransactionPoolAPI(backend, new(ethapi.AddrLocker)).SignTransaction(context.Background(), args)
 	require.Error(t, err)
