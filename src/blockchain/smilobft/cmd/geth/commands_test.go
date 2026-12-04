@@ -7,11 +7,12 @@ import (
 )
 
 // The commands which go-smilo ships. A merge of go-ethereum removes commands which go-smilo
-// keeps (go-ethereum 1.10.2 dropped `copydb` from the list of the app, and the merge took
-// that without a conflict), so the list is written down here.
+// keeps, so the list is written down here. `copydb` is not in it any more: go-ethereum 1.10.2 dropped it
+// from the app and go-smilo kept it until 1.10.14, whose downloader (request ids) has no fake peer
+// to copy a database through.
 func TestAppHasTheCommandsOfGoSmilo(t *testing.T) {
 	want := []string{
-		"account", "attach", "console", "copydb", "db", "dump", "dumpconfig", "dumpgenesis",
+		"account", "attach", "console", "db", "dump", "dumpconfig", "dumpgenesis",
 		"export", "export-preimages", "import", "import-preimages", "init", "js", "license",
 		"makecache", "makedag", "removedb", "show-deprecated-flags", "snapshot", "version", "wallet",
 	}

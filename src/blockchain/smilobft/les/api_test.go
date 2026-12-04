@@ -30,7 +30,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/eth"
-	"go-smilo/src/blockchain/smilobft/eth/downloader"
+	ethdownloader "go-smilo/src/blockchain/smilobft/eth/downloader"
 	"go-smilo/src/blockchain/smilobft/les/flowcontrol"
 	"go-smilo/src/blockchain/smilobft/node"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
@@ -501,14 +501,14 @@ func testSim(t *testing.T, serverCount, clientCount int, serverDir, clientDir []
 
 func newLesClientService(ctx *adapters.ServiceContext, stack *node.Node) (node.Lifecycle, error) {
 	config := &eth.DefaultConfig
-	config.SyncMode = downloader.LightSync
+	config.SyncMode = ethdownloader.LightSync
 	config.Ethash.PowMode = ethash.ModeFake
 	return New(stack, config)
 }
 
 func newLesServerService(ctx *adapters.ServiceContext, stack *node.Node) (node.Lifecycle, error) {
 	config := &eth.DefaultConfig
-	config.SyncMode = downloader.FullSync
+	config.SyncMode = ethdownloader.FullSync
 	config.LightServ = testServerCapacity
 	config.LightPeers = testMaxClients
 	ethereum, err := eth.New(stack, config, nil)

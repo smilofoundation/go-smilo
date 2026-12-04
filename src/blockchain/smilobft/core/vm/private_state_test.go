@@ -78,6 +78,10 @@ func newPrivateWorld(t *testing.T) *privateWorld {
 	// a library which is public: the state the EVM works on is the public one, and
 	// the contract the opcodes act on lives in the private one.
 	w.evm.Push(w.public)
+	// Push makes the EVM read only, as it is when a private contract calls a public one. The
+	// opcodes refuse to write then (TestOpcodesRefuseToWriteInReadOnlyMode): these tests run
+	// them for what they do to the state, so the mode is lifted here.
+	w.evm.smiloReadOnly = false
 	return w
 }
 
@@ -95,7 +99,8 @@ func (w *privateWorld) run(t *testing.T, op executionFunc, stack ...*uint256.Int
 		cc.Stack.push(item)
 	}
 	pc := uint64(0)
-	if _, err := op(&pc, in, cc, false); err != nil {
+	// errStopToken is how an opcode (STOP, SELFDESTRUCT) says that the contract ends.
+	if _, err := op(&pc, in, cc, false); err != nil && err != errStopToken {
 		t.Fatal(err)
 	}
 	return cc
@@ -171,7 +176,7 @@ func TestPrivateContractStorageWrite(t *testing.T) {
 func TestPrivateContractSelfdestruct(t *testing.T) {
 	w := newPrivateWorld(t)
 	beneficiary := common.HexToAddress("0xbe00000000000000000000000000000000000002")
-	w.run(t, opSuicide, addressItem(beneficiary))
+	w.run(t, opSelfdestruct, addressItem(beneficiary))
 
 	if !w.private.HasSuicided(w.contract) {
 		t.Error("a private contract which self destructs is still there in the private state")
