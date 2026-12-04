@@ -762,8 +762,14 @@ func TestSuggestGasPrice(t *testing.T) {
 	if err != nil {
 		t.Errorf("could not get gas price: %v", err)
 	}
-	if gasPrice.Uint64() != uint64(1) {
-		t.Errorf("gas price was not expected value of 1. actual: %v", gasPrice.Uint64())
+	// London is off in go-smilo's simulated chain (go-ethereum #23840, #23838): its blocks have no base
+	// fee and the price is 1. A chain with London on suggests the base fee of the pending block.
+	want := big.NewInt(1)
+	if baseFee := sim.pendingBlock.Header().BaseFee; baseFee != nil {
+		want = baseFee
+	}
+	if gasPrice.Cmp(want) != 0 {
+		t.Errorf("gas price was not expected value of %v. actual: %v", want, gasPrice)
 	}
 }
 

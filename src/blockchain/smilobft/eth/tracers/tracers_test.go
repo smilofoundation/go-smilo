@@ -297,7 +297,7 @@ func testCallTracer(tracer string, dirPath string, t *testing.T) {
 }
 
 func TestCallTracer(t *testing.T) {
-	testCallTracer("callTracer", "call_tracer", t)
+	testCallTracer("callTracerJs", "call_tracer", t)
 }
 
 // jsonEqual is similar to reflect.DeepEqual, but does a 'bounce' via json prior to
@@ -415,7 +415,7 @@ func BenchmarkTracers(b *testing.B) {
 			if err := json.Unmarshal(blob, test); err != nil {
 				b.Fatalf("failed to parse testcase: %v", err)
 			}
-			benchTracer("callTracer", test, b)
+			benchTracer("callTracerJs", test, b)
 		})
 	}
 }
