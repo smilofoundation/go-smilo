@@ -72,3 +72,31 @@ func TestBalanceCoversGasAndValueTogether(t *testing.T) {
 	// exactly both
 	require.NoError(t, apply(sum))
 }
+
+// go-ethereum 1.10.7 (#23303, EIP-3607): a transaction whose sender has code is refused. The check
+// is for transactions, which are nonce checked: a call (eth_call and the like) may come from a
+// contract, which go-ethereum 1.10.7 broke and 1.10.8 fixed.
+func TestSenderWithCodeIsRefused(t *testing.T) {
+	var (
+		sender = common.HexToAddress("0x1111")
+		header = &types.Header{Number: big.NewInt(100), Time: 1, Difficulty: big.NewInt(1), GasLimit: 1000000}
+	)
+	apply := func(checkNonce bool) error {
+		statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		statedb.SetCode(sender, []byte{0xB0, 0xB0, 0xFA, 0xCE})
+		msg := types.NewMessage(sender, &common.Address{2}, 0, new(big.Int), 21000, new(big.Int), new(big.Int), new(big.Int), nil, nil, checkNonce)
+		evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})
+		_, err := ApplyMessage(evm, msg, new(GasPool).AddGas(header.GasLimit))
+		return err
+	}
+	// a transaction
+	err := apply(true)
+	require.Error(t, err)
+	require.True(t, errors.Is(err, ErrSenderNoEOA), "%v", err)
+	require.Contains(t, err.Error(), "codehash:")
+	// a call
+	require.NotEqual(t, ErrSenderNoEOA, apply(false))
+	if err := apply(false); err != nil {
+		require.False(t, errors.Is(err, ErrSenderNoEOA), "%v", err)
+	}
+}

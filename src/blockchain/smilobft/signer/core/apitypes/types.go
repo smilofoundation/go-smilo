@@ -14,17 +14,17 @@
 // You should have received a copy of the GNU Lesser General Public License
 // along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
 
-package core
+package apitypes
 
 import (
 	"encoding/json"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/core/types"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/internal/ethapi"
+	"go-smilo/src/blockchain/smilobft/internal/ethapi"
 )
 
 type ValidationInfo struct {
@@ -52,7 +52,7 @@ func (vs *ValidationMessages) Info(msg string) {
 }
 
 /// getWarnings returns an error with all messages of type WARN of above, or nil if no warnings were present
-func (v *ValidationMessages) getWarnings() error {
+func (v *ValidationMessages) GetWarnings() error {
 	var messages []string
 	for _, msg := range v.Messages {
 		if msg.Typ == WARN || msg.Typ == CRIT {
@@ -83,6 +83,9 @@ type SendTxArgs struct {
 	// Issue detail: https://github.com/ethereum/go-ethereum/issues/15628
 	Data  *hexutil.Bytes `json:"data"`
 	Input *hexutil.Bytes `json:"input,omitempty"`
+	// QUORUM
+	IsPrivate bool `json:"isPrivate,omitempty"`
+	// END QUORUM
 
 	// For non-legacy transactions
 	AccessList *types.AccessList `json:"accessList,omitempty"`
@@ -97,7 +100,7 @@ func (args SendTxArgs) String() string {
 	return err.Error()
 }
 
-func (args *SendTxArgs) toTransaction() *types.Transaction {
+func (args *SendTxArgs) ToTransaction() (tx *types.Transaction) {
 	txArgs := ethapi.TransactionArgs{
 		Gas:                  &args.Gas,
 		GasPrice:             args.GasPrice,
@@ -115,5 +118,9 @@ func (args *SendTxArgs) toTransaction() *types.Transaction {
 		to := args.To.Address()
 		txArgs.To = &to
 	}
-	return txArgs.ToTransaction()
+	tx = txArgs.ToTransaction()
+	if args.IsPrivate {
+		tx.SetPrivate()
+	}
+	return
 }
