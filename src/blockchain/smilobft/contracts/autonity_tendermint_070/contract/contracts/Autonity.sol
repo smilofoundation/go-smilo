@@ -1,52 +1,102 @@
 // SPDX-License-Identifier: MIT
 
-pragma solidity ^0.7.1;
-pragma experimental ABIEncoderV2;
+pragma solidity ^0.8.3;
+
 import "./interfaces/IERC20.sol";
-import "./SafeMath.sol";
+import "./Liquid.sol";
+import "./Upgradeable.sol";
 import "./Precompiled.sol";
+import "./Helpers.sol";
+
+uint8 constant DECIMALS = 18;
 
 /** @title Proof-of-Stake Autonity Contract */
-contract Autonity is IERC20 {
-    using SafeMath for uint256;
+contract Autonity is IERC20, Upgradeable {
 
-    enum UserType { Participant, Stakeholder, Validator}
-    struct User {
-        address payable addr;
-        UserType userType;
-        uint256 stake;
-        string enode;
+    uint256 public constant COMMISSION_RATE_PRECISION = 10_000;
+
+    enum ValidatorState {active, paused}
+    struct Validator {
+        address payable treasury;
+        address addr;
+        string enode; //addr must match provided enode
+        uint256 commissionRate;
+        uint256 bondedStake;
+        uint256 totalSlashed;
+        Liquid liquidContract;
+        uint256 liquidSupply;
+        uint256 registrationBlock;
+        ValidatorState state;
     }
 
     struct CommitteeMember {
-        address payable addr;
+        address addr;
         uint256 votingPower;
     }
 
-    struct EconomicMetrics {
-        address[] accounts;
-        UserType[] usertypes;
-        uint256[] stakes;
-        uint256 mingasprice;
-        uint256 stakesupply;
+    /* Used for epoched staking */
+    struct Staking {
+        address payable delegator;
+        address delegatee;
+        uint256 amount;
+        uint256 startBlock;
     }
 
-    /* State data that needs to be dumped in-case of a contract upgrade. */
-    address[] private usersList;
-    string[] private enodesWhitelist;
-    mapping (address => User) private users;
-    address public operatorAccount;
-    uint256 private minGasPrice;
-    uint256 public committeeSize;
-    string private contractVersion;
+    /* Used to track commission rate change - See ADR-002 */
+    struct CommissionRateChangeRequest {
+        address validator;
+        uint256 startBlock;
+        uint256 rate;
+    }
+    // Todo: Create a FIFO structure library, integrate with Staking{}
+    mapping(uint256 => CommissionRateChangeRequest) internal commissionRateChangeQueue;
+    uint256 internal commissionRateChangeQueueFirst = 0;
+    uint256 internal commissionRateChangeQueueLast = 0;
 
-    mapping (address => mapping (address => uint256)) private allowances;
+    /**************************************************/
 
-    /* State data that will be recomputed during a contract upgrade. */
-    address[] private validators;
-    address[] private stakeholders;
-    uint256 private stakeSupply;
-    CommitteeMember[] private committee;
+    struct Config {
+        address operatorAccount;
+        address payable  treasuryAccount;
+        uint256 treasuryFee;
+        uint256 minBaseFee;
+        uint256 delegationRate;
+        uint256 epochPeriod;
+        uint256 unbondingPeriod;
+        uint256 committeeSize;
+        uint256 contractVersion;
+        uint256 blockPeriod;
+    }
+
+    Config public config;
+    address[] internal validatorList;
+
+
+    // Stake token state transitions happen every epoch.
+    uint256 public epochID;
+    uint256 public lastEpochBlock;
+    uint256 public epochTotalBondedStake;
+
+    CommitteeMember[] internal committee;
+    uint256 public totalRedistributed;
+    uint256 public epochReward;
+    string[] internal committeeNodes;
+    mapping(address => mapping(address => uint256)) internal allowances;
+
+    /*
+    Keep track of bonding and unbonding requests.
+    */
+    mapping(uint256 => Staking) internal bondingMap;
+    uint256 public tailBondingID;
+    uint256 public headBondingID;
+    mapping(uint256 => Staking) internal unbondingMap;
+    uint256 public tailUnbondingID;
+    uint256 public headUnbondingID;
+
+    /* Newton ERC-20. */
+    mapping(address => uint256) internal accounts;
+    mapping(address => Validator) internal validators;
+    uint256 internal stakeSupply;
 
     /*
     We're saving the address of who is deploying the contract and we use it
@@ -57,57 +107,58 @@ contract Autonity is IERC20 {
     */
     address public deployer;
 
-    /*
-     Binary code and ABI of a new contract, the default value is "" when the contract is deployed.
-     If the bytecode is not empty then a contract upgrade will be triggered automatically.
-    */
-    string bytecode;
-    string contractAbi;
-
     /* Events */
-    event UserAdded(address _address, UserType _type, uint256 _stake);
-    event RemovedUser(address _address, UserType _type);
-    event ChangedUserType(address _address, UserType _oldType, UserType _newType);
-    event MintedStake(address _address, uint256 _amount);
-    event BurnedStake(address _address, uint256 _amount);
-    event Rewarded(address _address, uint256 _amount);
+    event MintedStake(address addr, uint256 amount);
+    event BurnedStake(address addr, uint256 amount);
+    event CommissionRateChange(address validator, uint256 rate);
+    event RegisteredValidator(address treasury, address addr, string enode, address liquidContract);
+    event PausedValidator(address treasury, address addr, uint256 effectiveBlock);
+    event Rewarded(address addr, uint256 amount);
 
     /**
      * @dev Emitted when the Minimum Gas Price was updated and set to `gasPrice`.
      * Note that `gasPrice` may be zero.
      */
-    event MinimumGasPriceUpdated(uint256 gasPrice);
+    event MinimumBaseFeeUpdated(uint256 gasPrice);
 
-    /**
-     * @dev Emitted when the Autonity Contract was upgraded to a new version (`version`).
-     */
-    event ContractUpgraded(string version);
-
-    constructor (address[] memory _participantAddress,
-        string[] memory _participantEnode,
-        uint256[] memory _participantType,
-        uint256[] memory _participantStake,
-        address _operatorAccount,
-        uint256 _minGasPrice,
-        uint256 _committeeSize,
-        string memory _contractVersion) {
-
-        require(_participantAddress.length == _participantEnode.length
-        && _participantAddress.length == _participantType.length
-        && _participantAddress.length == _participantStake.length,
-            "Incorrect constructor params");
-
-        for (uint256 i = 0; i < _participantAddress.length; i++) {
-            require(_participantAddress[i] != address(0), "Addresses must be defined");
-            UserType _userType = UserType(_participantType[i]);
-            address payable addr = address(uint160(_participantAddress[i]));
-            _createUser(addr, _participantEnode[i], _userType, _participantStake[i]);
+    constructor(Validator[] memory _validators,
+                    Config memory _config) {
+        if (config.contractVersion == 0) {
+            deployer = msg.sender;
+            _initialize(_validators, _config);
         }
-        operatorAccount = _operatorAccount;
-        minGasPrice = _minGasPrice;
-        contractVersion = _contractVersion;
-        committeeSize = _committeeSize;
-        deployer = msg.sender;
+    }
+
+    function _initialize(Validator[] memory _validators,
+    Config memory _config
+    ) internal {
+        config = _config;
+
+        /* We are sharing the same Validator data structure for both genesis
+           initialization and runtime. It's not an ideal solution but
+           it avoids us adding more complexity to the contract and running into
+           stack limit issues.
+        */
+        for (uint256 i = 0; i < _validators.length; i++) {
+            uint256 _bondedStake = _validators[i].bondedStake;
+
+            // Sanitize the validator fields for a fresh new deployment.
+            _validators[i].liquidSupply = 0;
+            _validators[i].liquidContract = Liquid(address(0));
+            _validators[i].bondedStake = 0;
+            _validators[i].registrationBlock = 0;
+            _validators[i].commissionRate = config.delegationRate;
+            _validators[i].state = ValidatorState.active;
+
+            _registerValidator(_validators[i]);
+
+            accounts[_validators[i].treasury] += _bondedStake;
+            stakeSupply += _bondedStake;
+            epochTotalBondedStake += _bondedStake;
+            _bond(_validators[i].addr, _bondedStake, payable(_validators[i].treasury));
+        }
+        _stakingTransitions();
+        computeCommittee();
     }
 
     /**
@@ -136,75 +187,183 @@ contract Autonity is IERC20 {
     * @dev ERC-20 Optional.
     */
     function symbol() external pure returns (string memory) {
-        return "NEW";
+        return "NTN";
     }
 
     /**
-    * @notice Create a user in the Autonity Contract with the specified role. Restricted to the operator account.
+    * @return the number of decimals the NTN token uses.
+    * @dev ERC-20 Optional.
     */
-    function addUser(address payable _address, uint256 _stake, string memory _enode, UserType _role) public onlyOperator(msg.sender) {
-        require(!(_role == UserType.Participant && _stake > 0), "participant can't have stake");
-        _createUser(_address, _enode, _role, _stake);
-        emit UserAdded(_address, _role, _stake);
+    function decimals() public view returns (uint8) {
+        return DECIMALS;
     }
 
     /**
-    * @notice Change the user account type. Restricted to the operator account.
+    * @notice Register a new validator in the system.  The validator might be selected to be part of consensus.
+    * This validator will have assigned to its treasury account the caller of this function.
+    * A new token "Liquid Stake" is deployed at this phase.
+    * @param _enode enode identifying the validator node.
+    * @param _proof proof containing treasury account and signed by validator's node key.
+    * @dev Emit a {RegisteredValidator} event.
     */
-    function changeUserType(address _address , UserType newUserType ) public onlyOperator(msg.sender) {
-        _changeUserType(_address, newUserType);
+    function registerValidator(string memory _enode, bytes memory _proof) public {
+        Validator memory _val = Validator(payable(msg.sender), //treasury
+            address(0), // address
+            _enode, // enode
+            config.delegationRate, // validator commission rate
+            0, // bonded stake
+            0, // total slashed
+            Liquid(address(0)), // liquid token contract
+            0, // liquid token supply
+            block.number,
+            ValidatorState.active
+        );
+
+        _registerValidator(_val, _proof);
+        emit RegisteredValidator(msg.sender, _val.addr, _enode, address(_val.liquidContract));
+    }
+
+    function bond(address _validator, uint256 _amount) public {
+        require(validators[_validator].addr == _validator, "validator not registered");
+        require(validators[_validator].state == ValidatorState.active, "validator need to be active");
+        _bond(_validator, _amount, payable(msg.sender));
+    }
+
+    function unbond(address _validator, uint256 _amount) public {
+        require(validators[_validator].addr == _validator, "validator not registered");
+        _unbond(_validator, _amount, payable(msg.sender));
     }
 
     /**
-    * @notice Remove the user account from the contract. The account stake is burnt and the
-    * associated enode(if present) is removed from the enode whitelist. Restricted to the operator account.
-    * @param account address to be removed.
-    * @dev emit a {RemoveUser} event.
+    * @notice Pause the validator and stop it accepting delegations. See ADR-004 for more details.
+    * @param _address address to be disabled.
+    * @dev emit a {DisabledValidator} event.
     */
-    function removeUser(address account) public onlyOperator(msg.sender) {
-        _removeUser(account);
+    function pauseValidator(address _address) public {
+        require(validators[_address].addr == _address, "validator must be registered");
+        require(validators[_address].treasury == msg.sender, "require caller to be validator admin account");
+        _pauseValidator(_address);
+    }
+
+    /**
+    * @notice Re-activate the specified validator. See ADR-004 for more details.
+    * @param _address address to be enabled.
+    */
+    function activateValidator(address _address) public {
+        require(validators[_address].addr == _address, "validator must be registered");
+        require(validators[_address].treasury == msg.sender, "require caller to be validator admin account");
+        require(validators[_address].state == ValidatorState.paused, "validator must be paused");
+
+        validators[_address].state = ValidatorState.active;
+    }
+
+    /**
+    * @notice Change commission rate for the specified validator. See ADR-002 for more details.
+    * @param _validator address to be enabled.
+            _rate new commission rate, ranging between 0-10000 (10000 = 100%).
+    */
+    function changeCommissionRate(address _validator, uint256 _rate) public {
+        require(validators[_validator].addr == _validator, "validator must be registered");
+        require(validators[_validator].treasury == msg.sender, "require caller to be validator admin account");
+        require(_rate <= COMMISSION_RATE_PRECISION, "require correct commission rate");
+        CommissionRateChangeRequest memory _newRequest = CommissionRateChangeRequest(_validator, block.number, _rate);
+        commissionRateChangeQueue[commissionRateChangeQueueLast] = _newRequest;
+        commissionRateChangeQueueLast += 1;
+        emit CommissionRateChange(_validator, _rate);
     }
 
     /**
     * @notice Set the minimum gas price. Restricted to the operator account.
-    * @param price Positive integer.
-    * @dev Emit a {MinimumGasPriceUpdated} event.
+    * @param _price Positive integer.
+    * @dev Emit a {MinimumBaseFeeUpdated} event.
     */
-    function setMinimumGasPrice(uint256 price) public onlyOperator(msg.sender) {
-        minGasPrice = price;
-        emit MinimumGasPriceUpdated(price);
+    function setMinimumBaseFee(uint256 _price) public onlyOperator {
+        config.minBaseFee = _price;
+        emit MinimumBaseFeeUpdated(_price);
     }
 
     /*
     * @notice Set the maximum size of the consensus committee. Restricted to the Operator account.
-    *
+    * @param _size Positive integer.
     */
-    function setCommitteeSize(uint256 size) public onlyOperator(msg.sender) {
-        committeeSize = size;
+    function setCommitteeSize(uint256 _size) public onlyOperator {
+        require(_size > 0, "committee size can't be 0");
+        config.committeeSize = _size;
     }
 
     /*
-    * @notice Mint new stake token (NEW) and add it to the recipient balance. Restricted to the Operator account.
+    * @notice Set the unbonding period. Restricted to the Operator account.
+    * @param _size Positive integer.
+    */
+    function setUnbondingPeriod(uint256 _period) public onlyOperator {
+        config.unbondingPeriod = _period;
+    }
+
+    /*
+    * @notice Set the epoch period. Restricted to the Operator account.
+    * @param _period Positive integer.
+    */
+    function setEpochPeriod(uint256 _period) public onlyOperator {
+        config.epochPeriod = _period;
+    }
+
+    /*
+    * @notice Set the Operator account. Restricted to the Operator account.
+    * @param _account the new operator account.
+    */
+    function setOperatorAccount(address _account) public onlyOperator {
+        config.operatorAccount = _account;
+    }
+
+    /*
+    Currently not supported
+    * @notice Set the block period. Restricted to the Operator account.
+    * @param _period Positive integer.
+
+    function setBlockPeriod(uint256 _period) public onlyOperator {
+        config.blockPeriod = _period;
+    }
+     */
+
+    /*
+    * @notice Set the global treasury account. Restricted to the Operator account.
+    * @param _account New treasury account.
+    */
+    function setTreasuryAccount(address payable _account) public onlyOperator {
+        config.treasuryAccount = _account;
+    }
+
+    /*
+    * @notice Set the treasury fee. Restricted to the Operator account.
+    * @param _treasuryFee Treasury fee. Precision TBD.
+    */
+    function setTreasuryFee(uint256 _treasuryFee) public onlyOperator {
+        config.treasuryFee = _treasuryFee;
+    }
+
+    /*
+    * @notice Mint new stake token (NTN) and add it to the recipient balance. Restricted to the Operator account.
     * @dev emit a MintStake event.
     */
-    function mint(address _account, uint256 _amount) public onlyOperator(msg.sender) canUseStake(_account) {
-        users[_account].stake = users[_account].stake.add(_amount);
-        stakeSupply = stakeSupply.add(_amount);
-        emit MintedStake(_account, _amount);
+    function mint(address _addr, uint256 _amount) public onlyOperator {
+        accounts[_addr] += _amount;
+        stakeSupply += _amount;
+        emit MintedStake(_addr, _amount);
     }
 
     /**
-    * @notice Burn the specified amount of NEW stake token from an account. Restricted to the Operator account.
+    * @notice Burn the specified amount of NTN stake token from an account. Restricted to the Operator account.
+    * This won't burn associated Liquid tokens.
     */
-    function burn(address _account, uint256 _amount) public onlyOperator(msg.sender) canUseStake(_account) {
-        users[_account].stake = users[_account].stake.sub(_amount, "Redeem stake amount exceeds balance");
-        stakeSupply = stakeSupply.sub(_amount);
-        _checkDowngradeValidator(_account);
-        emit BurnedStake(_account, _amount);
+    function burn(address _addr, uint256 _amount) public onlyOperator {
+        require(accounts[_addr] >= _amount, "Amount exceeds balance");
+        accounts[_addr] -= _amount;
+        stakeSupply -= _amount;
+        emit BurnedStake(_addr, _amount);
     }
 
     /**
-    * @notice Moves `amount` NEW stake tokens from the caller's account to `recipient`.
+    * @notice Moves `amount` NTN stake tokens from the caller's account to `recipient`.
     *
     * @return Returns a boolean value indicating whether the operation succeeded.
     *
@@ -241,7 +400,8 @@ contract Autonity is IERC20 {
      */
     function transferFrom(address sender, address recipient, uint256 amount) external override returns (bool){
         _transfer(sender, recipient, amount);
-        _approve(sender, msg.sender, allowances[sender][msg.sender].sub(amount, "ERC20: transfer amount exceeds allowance"));
+        uint256 newAllowance = allowances[sender][msg.sender] - amount;
+        _approve(sender, msg.sender, newAllowance);
         return true;
     }
 
@@ -252,26 +412,6 @@ contract Autonity is IERC20 {
         return allowances[owner][spender];
     }
 
-    function upgradeContract(string memory _bytecode,
-                             string memory _abi,
-                             string memory _version) public onlyOperator(msg.sender) returns(bool) {
-        bytecode = _bytecode;
-        contractAbi = _abi;
-        contractVersion = _version;
-        emit ContractUpgraded(contractVersion);
-        return true;
-    }
-
-    /**
-    * @notice Getter to retrieve a new Autonity contract bytecode and ABI when an upgrade is initiated.
-    * @return `bytecode` the new contract bytecode.
-    * @return `contractAbi` the new contract ABI.
-    */
-    function getNewContract() external view returns(string memory, string memory) {
-        return (bytecode, contractAbi);
-    }
-
-
     /** @dev finalize is the block state finalisation function. It is called
     * each block after processing every transactions within it. It must be restricted to the
     * protocol only.
@@ -280,45 +420,87 @@ contract Autonity is IERC20 {
     * @return upgrade Set to true if an autonity contract upgrade is available.
     * @return committee The next block consensus committee.
     */
-    function finalize(uint256 amount) external onlyProtocol(msg.sender)
-        returns(bool , CommitteeMember[] memory) {
-
-        _performRedistribution(amount);
-        bool _updateAvailable = bytes(bytecode).length != 0;
-        computeCommittee();
-        return (_updateAvailable, committee);
+    function finalize(uint256 amount) external virtual onlyProtocol
+    returns (bool, CommitteeMember[] memory) {
+        epochReward += amount;
+        if (lastEpochBlock + config.epochPeriod == block.number) {
+            // - slashing should come here first -
+            _performRedistribution(epochReward);
+            epochReward = 0;
+            _stakingTransitions();
+            _applyNewCommissionRates();
+            computeCommittee();
+            lastEpochBlock = block.number;
+            epochID += 1;
+        }
+        return (contractUpgradeReady, committee);
     }
 
     /**
-    * @dev Dump the current internal state key elements. Called by the protocol during a contract upgrade.
-    * The returned data will be passed directly to the constructor of the new contract at deployment.
+    * @notice update the current committee by selecting top staking validators.
+    * Restricted to the protocol.
     */
-    function getState() external view returns(
-        address[] memory _addr,
-        string[] memory _enode,
-        uint256[] memory _userType,
-        uint256[] memory _stake,
-        address _operatorAccount,
-        uint256 _minGasPrice,
-        uint256 _committeeSize,
-        string memory _contractVersion) {
-
-        // Exceptionally using named returns here, make things clearer.
-        _addr = new address[](usersList.length);
-        _userType  = new uint256[](usersList.length);
-        _stake = new uint256[](usersList.length);
-        _enode = new string[](usersList.length);
-        for(uint256 i=0; i<usersList.length; i++ ) {
-            _addr[i] = users[usersList[i]].addr;
-            _userType[i] = uint256(users[usersList[i]].userType);
-            _stake[i] = users[usersList[i]].stake;
-            _enode[i] = users[usersList[i]].enode;
+    function computeCommittee() public onlyProtocol {
+        // Left public for testing purposes.
+        require(validatorList.length > 0, "There must be validators");
+        /*
+         As opposed to storage arrays, it is not possible to resize memory arrays
+         have to calculate the required size in advance
+        */
+        uint _len = 0;
+        for (uint256 i = 0; i < validatorList.length; i++) {
+            if (validators[validatorList[i]].state == ValidatorState.active &&
+                validators[validatorList[i]].bondedStake > 0) {
+                _len++;
+            }
         }
-        _operatorAccount = operatorAccount;
-        _minGasPrice = minGasPrice;
-        _committeeSize = committeeSize;
-        _contractVersion = contractVersion;
+
+        uint256 _committeeLength = config.committeeSize;
+        if (_committeeLength >= _len) {_committeeLength = _len;}
+
+        Validator[] memory _validatorList = new Validator[](_len);
+        Validator[] memory _committeeList = new Validator[](_committeeLength);
+
+        // since Push function does not apply to fix length array, introduce a index j to prevent the overflow,
+        // not all the members in validator pool satisfy the enabled && bondedStake > 0, so the overflow happens.
+        uint j = 0;
+        for (uint256 i = 0; i < validatorList.length; i++) {
+            if (validators[validatorList[i]].state == ValidatorState.active &&
+                validators[validatorList[i]].bondedStake > 0) {
+                // Perform a copy of the validator object
+                Validator memory _user = validators[validatorList[i]];
+                _validatorList[j] = _user;
+                j++;
+            }
+        }
+
+        // If there are more validators than seats in the committee
+        if (_validatorList.length > config.committeeSize) {
+            // sort validators by stake in ascending order
+            _sortByStake(_validatorList);
+            // choose the top-N (with N=maxCommitteeSize)
+            // Todo: (optimisation) just pop()
+            for (uint256 _j = 0; _j < config.committeeSize; _j++) {
+                _committeeList[_j] = _validatorList[_j];
+            }
+        }
+        // If all the validators fit in the committee
+        else {
+            _committeeList = _validatorList;
+        }
+
+        // Update committee in persistent storage
+        delete committee;
+        delete committeeNodes;
+        epochTotalBondedStake = 0;
+        for (uint256 _k = 0; _k < _committeeLength; _k++) {
+            CommitteeMember memory _member = CommitteeMember(_committeeList[_k].addr, _committeeList[_k].bondedStake);
+            committee.push(_member);
+            committeeNodes.push(_committeeList[_k].enode);
+            epochTotalBondedStake += _committeeList[_k].bondedStake;
+        }
     }
+
 
     /*
     ============================================================
@@ -327,10 +509,17 @@ contract Autonity is IERC20 {
     */
 
     /**
+    * @notice Returns the last epoch's end block height.
+    */
+    function getLastEpochBlock() external view returns (uint256) {
+        return lastEpochBlock;
+    }
+
+    /**
     * @notice Returns the current contract version.
     */
-    function getVersion() external view returns (string memory) {
-        return contractVersion;
+    function getVersion() external view returns (uint256) {
+        return config.contractVersion;
     }
 
     /**
@@ -345,29 +534,15 @@ contract Autonity is IERC20 {
      * @notice Returns the current list of validators.
      */
     function getValidators() external view returns (address[] memory) {
-        return validators;
+        return validatorList;
     }
 
-    /**
-     * @notice Returns the current list of stakeholders.
-     */
-    function getStakeholders() external view returns (address[] memory) {
-        return stakeholders;
-    }
 
     /**
-    * @notice Autonity Protocol function, returns the list of authorized enodes
-    * able to join the network.
+    * @notice Returns the amount of unbonded Newton token held by the account (ERC-20).
     */
-    function getWhitelist() external view returns (string[] memory) {
-        return enodesWhitelist;
-    }
-
-    /**
-    * @notice Returns the amount of stake token held by the account (ERC-20).
-    */
-    function balanceOf(address _account) external view override returns (uint256) {
-        return users[_account].stake;
+    function balanceOf(address _addr) external view override returns (uint256) {
+        return accounts[_addr];
     }
 
     /**
@@ -381,25 +556,40 @@ contract Autonity is IERC20 {
     * @return Returns a user object with the `_account` parameter. The returned data
     * object might be empty if there is no user associated.
     */
-    function getUser(address _account) external view returns(User memory) {
+    function getValidator(address _addr) external view returns (Validator memory) {
         //TODO : coreturn an error if no user was found.
-        return users[_account];
+        return validators[_addr];
     }
 
     /**
     * @return Returns the maximum size of the consensus committee.
     */
-    function getMaxCommitteeSize() external view returns(uint256) {
-        return committeeSize;
+    function getMaxCommitteeSize() external view returns (uint256) {
+        return config.committeeSize;
+    }
+
+    /**
+    * @return Returns the consensus committee enodes.
+    */
+    function getCommitteeEnodes() external view returns (string[] memory) {
+        return committeeNodes;
     }
 
     /**
     * @return Returns the minimum gas price.
     * @dev Autonity transaction's gas price must be greater or equal to the minimum gas price.
     */
-    function getMinimumGasPrice() external view returns(uint256) {
-        return minGasPrice;
+    function getMinimumBaseFee() external view returns (uint256) {
+        return config.minBaseFee;
     }
+
+    /**
+     * @notice Returns the current operator account.
+    */
+    function getOperator() external view returns (address) {
+        return config.operatorAccount;
+    }
+
 
     /**
     * @notice getProposer returns the address of the proposer for the given height and
@@ -409,17 +599,17 @@ contract Autonity is IERC20 {
     * always select the same address, given the same height, round and contract
     * state.
     */
-    function getProposer(uint256 height, uint256 round) external view returns(address) {
+    function getProposer(uint256 height, uint256 round) external view returns (address) {
         // calculate total voting power from current committee, the system does not allow validator with 0 stake/power.
         uint256 total_voting_power = 0;
         for (uint256 i = 0; i < committee.length; i++) {
-            total_voting_power = total_voting_power.add(committee[i].votingPower);
+            total_voting_power += committee[i].votingPower;
         }
 
         require(total_voting_power != 0, "The committee is not staking");
 
         // distribute seed into a 256bits key-space.
-        uint256 key = height.add(round);
+        uint256 key = height + round;
         uint256 value = uint256(keccak256(abi.encodePacked(key)));
         uint256 index = value % total_voting_power;
 
@@ -427,7 +617,7 @@ contract Autonity is IERC20 {
         // we assume there is no 0 stake/power validators.
         uint256 counter = 0;
         for (uint256 i = 0; i < committee.length; i++) {
-            counter = counter.add(committee[i].votingPower);
+            counter += committee[i].votingPower;
             if (index <= counter - 1) {
                 return committee[i].addr;
             }
@@ -435,68 +625,24 @@ contract Autonity is IERC20 {
         revert("There is no validator left in the network");
     }
 
-    /**
-    * @notice Returns an object which contains all the network economics data.
-    */
-    function dumpEconomicMetrics() public view returns(EconomicMetrics memory) {
-        uint len = usersList.length;
-
-        address[] memory tempAddrlist = new address[](len);
-        UserType[] memory tempTypelist = new UserType[](len);
-        uint256[] memory tempStakelist = new uint256[](len);
-
-        for (uint i = 0; i < len; i++) {
-            tempAddrlist[i] = users[usersList[i]].addr;
-            tempTypelist[i] = users[usersList[i]].userType;
-            tempStakelist[i] = users[usersList[i]].stake;
+    // lastId not included
+    function getBondingReq(uint256 startId, uint256 lastId) external view returns (Staking[] memory) {
+        // the total length of bonding sets.
+        Staking[] memory _results = new Staking[](lastId - startId);
+        for (uint256 i = 0; i < lastId - startId; i++) {
+            _results[i] = bondingMap[startId + i];
         }
-
-        EconomicMetrics memory data = EconomicMetrics(tempAddrlist, tempTypelist, tempStakelist, minGasPrice, stakeSupply);
-        return data;
+        return _results;
     }
 
-    /**
-    * @notice update the current committee by selecting top staking validators.
-    * Restricted to the protocol.
-    */
-    function computeCommittee() public onlyProtocol(msg.sender) {
-        // Left public for testing purposes.
-        require(validators.length > 0, "There must be validators");
-        uint _len = validators.length;
-        uint256 _committeeLength = committeeSize;
-        if (_committeeLength >= _len) {_committeeLength = _len;}
-
-        User[] memory _validatorList = new User[](_len);
-        User[] memory _committeeList = new User[](_committeeLength);
-
-        for (uint256 i = 0;i < validators.length; i++) {
-            User memory _user = users[validators[i]];
-            _validatorList[i] =_user;
+    function getUnbondingReq(uint256 startId, uint256 lastId) external view returns (Staking[] memory) {
+        Staking[] memory _results = new Staking[](lastId - startId);
+        // the total length of bonding sets.
+        for (uint256 i = 0; i < lastId - startId; i++) {
+            _results[i] = unbondingMap[startId + i];
         }
-
-        // If there are more validators than seats in the committee
-        if (_validatorList.length > committeeSize) {
-            // sort validators by stake in ascending order
-            _sortByStake(_validatorList);
-            // choose the top-N (with N=maxCommitteeSize)
-            for (uint256 _j = 0; _j < committeeSize; _j++) {
-                _committeeList[_j] = _validatorList[_j];
-            }
-        }
-        // If all the validators fit in the committee
-        else {
-            _committeeList = _validatorList;
-        }
-
-        // Update committee in persistent storage
-        delete committee;
-        for (uint256 _k =0 ; _k < _committeeLength; _k++) {
-            CommitteeMember memory _member = CommitteeMember(_committeeList[_k].addr, _committeeList[_k].stake);
-            committee.push(_member);
-        }
-
+        return _results;
     }
-
     /*
     ============================================================
 
@@ -509,8 +655,8 @@ contract Autonity is IERC20 {
     * @dev Modifier that checks if the caller is the governance operator account.
     * This should be abstracted by a separate smart-contract.
     */
-    modifier onlyOperator(address _caller) {
-        require(operatorAccount == _caller, "caller is not the operator");
+    modifier onlyOperator override {
+        require(config.operatorAccount == msg.sender, "caller is not the operator");
         _;
     }
 
@@ -519,19 +665,8 @@ contract Autonity is IERC20 {
     * Only the protocol itself can invoke the contract with the 0 address to the exception
     * of testing.
     */
-    modifier onlyProtocol(address _caller) {
-        require(deployer == _caller, "function restricted to the protocol");
-        _;
-    }
-
-    /**
-    * @dev Modifier that checks if the adress is authorized to own stake.
-    */
-    modifier canUseStake(address _address) {
-        require(_address != address(0), "address must be defined");
-        require(users[_address].userType == UserType.Stakeholder ||
-        users[_address].userType ==  UserType.Validator, "address not allowed to use stake");
-        require(users[_address].addr != address(0), "address must be defined");
+    modifier onlyProtocol {
+        require(deployer == msg.sender, "function restricted to the protocol");
         _;
     }
 
@@ -550,23 +685,31 @@ contract Autonity is IERC20 {
     * pro-rata the amount of stake held.
     * @dev Emit a {BlockReward} event for every account that collected rewards.
     */
-    function _performRedistribution(uint256 _amount) internal  {
+    function _performRedistribution(uint256 _amount) internal virtual {
         require(address(this).balance >= _amount, "not enough funds to perform redistribution");
-        require(stakeholders.length > 0, "there must be stake holders");
+        // take treasury fee.
 
-        for (uint256 i = 0; i < stakeholders.length; i++) {
-            User storage _user = users[stakeholders[i]];
-            uint256 _reward = _user.stake.mul(_amount).div(stakeSupply);
-            _user.addr.transfer(_reward);
-            emit Rewarded(_user.addr, _reward);
+        uint256 _treasuryReward = (config.treasuryFee * _amount) / 10 ** 18;
+        if (_treasuryReward > 0) {
+            config.treasuryAccount.transfer(_treasuryReward);
+            _amount -= _treasuryReward;
+        }
+        totalRedistributed += _amount;
+        for (uint256 i = 0; i < committee.length; i++) {
+            Validator storage _val = validators[committee[i].addr];
+            uint256 _reward = (_val.bondedStake * _amount) / epochTotalBondedStake;
+            if (_reward > 0) {
+                _val.liquidContract.redistribute{value : _reward}();
+            }
+            emit Rewarded(_val.addr, _reward);
         }
     }
 
-    function _transfer(address sender, address recipient, uint256 amount) internal canUseStake(sender) canUseStake(recipient) {
-        users[sender].stake = users[sender].stake.sub(amount, "Transfer amount exceeds balance");
-        users[recipient].stake = users[recipient].stake.add(amount);
-        _checkDowngradeValidator(sender);
-        emit Transfer(sender, recipient, amount);
+    function _transfer(address _sender, address _recipient, uint256 _amount) internal virtual {
+        require(accounts[_sender] >= _amount, "amount exceeds balance");
+        accounts[_sender] -= _amount;
+        accounts[_recipient] += _amount;
+        emit Transfer(_sender, _recipient, _amount);
     }
 
     /**
@@ -578,7 +721,7 @@ contract Autonity is IERC20 {
      * Emits an {Approval} event.
      *
      */
-    function _approve(address owner, address spender, uint256 amount) internal canUseStake(spender) virtual {
+    function _approve(address owner, address spender, uint256 amount) internal virtual {
         require(owner != address(0), "ERC20: approve from the zero address");
         require(spender != address(0), "ERC20: approve to the zero address");
 
@@ -586,120 +729,191 @@ contract Autonity is IERC20 {
         emit Approval(owner, spender, amount);
     }
 
+    function _verifyEnode(Validator memory _validator) internal view {
+    // _enode can't be empty and needs to be well-formed.
+        uint _err;
+        (_validator.addr, _err) = Precompiled.enodeCheck(_validator.enode);
+        require(_err == 0, "enode error");
+        require(validators[_validator.addr].addr == address(0), "validator already registered");
+        require(_validator.commissionRate <= COMMISSION_RATE_PRECISION, "invalid commission rate");
+
+    }
+
+    function _deployLiquidContract(Validator memory _validator) internal {
+        if (address(_validator.liquidContract) == address(0)) {
+            string memory stringLength = Helpers.toString(validatorList.length);
+            _validator.liquidContract = new Liquid(_validator.addr,
+                _validator.treasury,
+                _validator.commissionRate,
+                stringLength);
+        }
+        validatorList.push(_validator.addr);
+        validators[_validator.addr] = _validator;
+    }
+
+
+    function _registerValidator(Validator memory _validator) internal {
+        _verifyEnode(_validator);
+        // deploy liquid stake contract
+        _deployLiquidContract(_validator);
+    }
+
+    function _registerValidator(Validator memory _validator, bytes memory proof) internal {
+        // verify Enode
+        _verifyEnode(_validator);
+
+        // verify proof
+        bytes32 r;
+        bytes32 s;
+        uint8 v;
+        (r, s, v) = Helpers.splitProof(proof);
+        bytes memory prefix = "\x19Ethereum Signed Message:\n";
+        bytes memory treasury = abi.encodePacked(_validator.treasury);
+        bytes memory data = abi.encodePacked(prefix, Helpers.toString(treasury.length), treasury);
+        bytes32 hashed = keccak256(data);
+        address signer = ecrecover(hashed, v, r, s);
+        require(signer == _validator.addr, "Invalid proof provided for registration");
+
+        // deploy liquid stake contract
+       _deployLiquidContract(_validator);
+    }
+
+
     /**
-    * @dev If the user is a validator and its stake is zero downgrade it to a
-    * stakeholder. Unless the user is the only validator in which case the
-    * transaction is reverted.
-    *
-    * This check is used to ensure that we do not end up in a situation where
-    * the system has no validators.
+    * @dev Internal function pausing the specified validator. Paused validators
+    * can no longer be delegated stake and can no longer be part of the consensus committe.
+    * Warning: no checks are done here.
+    * Emit {DisabledValidator} event.
     */
-    function _checkDowngradeValidator(address _address) internal {
-        User memory u = users[_address];
-        if (u.stake != 0 || u.userType != UserType.Validator) {
-            return;
-        }
+    function _pauseValidator(address _address) internal virtual {
+        Validator storage val = validators[_address];
+        require(val.state == ValidatorState.active, "validator must be enabled");
 
-        require(validators.length > 1, "Downgrade user failed due to keep at least 1 validator in the network");
-        _changeUserType(u.addr, UserType.Stakeholder);
+        val.state = ValidatorState.paused;
+        //effectiveBlock may not be accurate if the epoch duration gets modified.
+        emit PausedValidator(val.treasury, _address,  lastEpochBlock + config.epochPeriod);
     }
 
-    function _changeUserType(address _address , UserType newUserType ) internal {
-        require(_address != address(0), "address must be defined");
-        require(users[_address].addr != address(0), "user must exist");
 
-        require(users[_address].userType != newUserType, "The user is already of this type.");
+    /**
+     * @dev Create a bonding object of `amount` stake token with the `_recipient` address.
+     * This object will be processed at epoch finalization.
+     *
+     * This function assume that `_validator` is a valid validator address.
+     */
+    function _bond(address _validator, uint256 _amount, address payable _recipient) internal virtual{
 
-        // Removes the user and adds it again with the new userType
-        User memory u = users[_address];
-        if(newUserType == UserType.Participant){
-            require(u.stake == 0);
-        }
-        _removeUser(u.addr);
-        _createUser(u.addr, u.enode, newUserType, u.stake);
+        require(_amount > 0, "amount need to be strictly positive");
+        require(accounts[_recipient] >= _amount, "insufficient Newton balance");
 
-        emit ChangedUserType(u.addr , u.userType , newUserType);
+        accounts[_recipient] -= _amount;
+        Staking memory _bonding = Staking(_recipient, _validator, _amount, block.number);
+        bondingMap[headBondingID] = _bonding;
+        headBondingID++;
     }
 
-    function _removeUser(address _address) internal {
-        require(_address != address(0), "address must be defined");
-        require(users[_address].addr != address(0), "user must exists");
-        User storage u = users[_address];
+    function _applyBonding(uint256 id) internal {
+        Staking storage _bonding = bondingMap[id];
+        Validator storage _validator = validators[_bonding.delegatee];
 
-        if(u.userType == UserType.Validator || u.userType == UserType.Stakeholder){
-            _removeFromArray(u.addr, stakeholders);
+        /* The conversion rate is equal to the ratio of issued liquid tokens
+             over the total amount of bonded staked tokens. */
+        uint256 _liquidAmount;
+        if (_validator.bondedStake == 0) {
+            _liquidAmount = _bonding.amount;
+        } else {
+            _liquidAmount = (_validator.liquidSupply * _bonding.amount) / _validator.bondedStake;
         }
 
-        if(u.userType == UserType.Validator){
-            require(validators.length > 1, "There must be at least 1 validator in the network");
-            _removeFromArray(u.addr, validators);
-        }
+        _validator.liquidContract.mint(_bonding.delegator, _liquidAmount);
+        _validator.bondedStake += _bonding.amount;
+        _validator.liquidSupply += _liquidAmount;
+    }
 
-        if (!(bytes(u.enode).length == 0)) {
-            for (uint256 i = 0; i < enodesWhitelist.length; i++) {
-                if (_compareStringsbyBytes(enodesWhitelist[i], u.enode)) {
-                    enodesWhitelist[i] = enodesWhitelist[enodesWhitelist.length - 1];
-                    enodesWhitelist.pop();
-                    break;
-                }
+    function _unbond(address _validator, uint256 _amount, address payable _recipient) internal virtual {
+        uint256 liqBalance = validators[_validator].liquidContract.balanceOf(_recipient);
+        require(liqBalance >= _amount, "insufficient Liquid Newton balance");
+
+        uint256 _liqSupply = validators[_validator].liquidContract.totalSupply();
+        require(!(_inCommittee(_validator) && _amount == _liqSupply),
+            "can't have committee member without LNTN");
+
+        validators[_validator].liquidContract.burn(_recipient, _amount);
+
+        Staking memory _unbonding = Staking(_recipient, _validator, _amount, block.number);
+        unbondingMap[headUnbondingID] = _unbonding;
+        headUnbondingID++;
+    }
+
+    function _applyUnbonding(uint256 id) internal virtual {
+        Staking storage _unbonding = unbondingMap[id];
+        Validator storage validator = validators[_unbonding.delegatee];
+        /* validator.liquidSupply must not be equal to zero here */
+        uint256 _newtonAmount = (_unbonding.amount * validator.bondedStake) / validator.liquidSupply;
+
+        validator.bondedStake -= _newtonAmount;
+        validator.liquidSupply -= _unbonding.amount;
+        accounts[_unbonding.delegator] += _newtonAmount;
+    }
+
+    function _applyNewCommissionRates() internal virtual {
+        while(commissionRateChangeQueueFirst < commissionRateChangeQueueLast) {
+            // check unbonding period
+
+            CommissionRateChangeRequest storage _curRequest = commissionRateChangeQueue[commissionRateChangeQueueFirst];
+            if(_curRequest.startBlock + config.unbondingPeriod > block.number){
+                break;
+            }
+
+            // change commission rate for liquid staking accounts
+            validators[_curRequest.validator].commissionRate = _curRequest.rate;
+            validators[_curRequest.validator].liquidContract.setCommissionRate(_curRequest.rate);
+
+            delete commissionRateChangeQueue[commissionRateChangeQueueFirst];
+
+            commissionRateChangeQueueFirst += 1;
+        }
+    }
+
+    /* Should be called at every epoch */
+    function _stakingTransitions() internal virtual {
+        for (uint256 i = tailBondingID; i < headBondingID; i++) {
+            _applyBonding(i);
+        }
+        tailBondingID = headBondingID;
+
+        uint256 _processedId = tailUnbondingID;
+        for (uint256 i = tailUnbondingID; i < headUnbondingID; i++) {
+            if (unbondingMap[i].startBlock + config.unbondingPeriod <= block.number) {
+                _applyUnbonding(i);
+                _processedId += 1;
+            } else {
+                break;
             }
         }
-        stakeSupply = stakeSupply.sub(u.stake);
-        _removeFromArray(u.addr, usersList);
-        delete users[_address];
-        emit RemovedUser(_address, u.userType);
+        tailUnbondingID = _processedId;
     }
-
-
-    function _createUser(address payable _address, string memory _enode, UserType _userType, uint256 _stake) internal {
-        require(_address != address(0), "Addresses must be defined");
-        require(Precompiled.enodeCheck(_enode)[0] != 0, "enode error");
-
-        User memory u = User(_address, _userType, _stake, _enode);
-
-        // avoid duplicated user in usersList.
-        require(users[u.addr].addr == address(0), "already registered address");
-
-        usersList.push(u.addr);
-
-        users[u.addr] = u;
-
-        if (u.userType == UserType.Stakeholder){
-            stakeholders.push(u.addr);
-        } else if(u.userType == UserType.Validator){
-            require(u.stake != 0, "validator with 0 stake is not permitted");
-            validators.push(u.addr);
-            stakeholders.push(u.addr);
-        }
-        stakeSupply = stakeSupply.add(_stake);
-
-        if(bytes(u.enode).length != 0) {
-            enodesWhitelist.push(u.enode);
-        }
-    }
-
-
 
     /**
     * @dev Order validators by stake
     */
-    function _sortByStake(User[] memory _validators) internal pure {
+    function _sortByStake(Validator[] memory _validators) internal pure {
         _structQuickSort(_validators, int(0), int(_validators.length - 1));
     }
 
     /**
     * @dev QuickSort algorithm sorting in ascending order by stake.
     */
-    function _structQuickSort(User[] memory _users, int _low, int _high) internal pure {
+    function _structQuickSort(Validator[] memory _users, int _low, int _high) internal pure {
 
         int _i = _low;
         int _j = _high;
-        if (_i==_j) return;
-        uint _pivot = _users[uint(_low + (_high - _low) / 2)].stake;
+        if (_i == _j) return;
+        uint _pivot = _users[uint(_low + (_high - _low) / 2)].bondedStake;
         // Set the pivot element in its right sorted index in the array
         while (_i <= _j) {
-            while (_users[uint(_i)].stake > _pivot) _i++;
-            while (_pivot > _users[uint(_j)].stake) _j--;
+            while (_users[uint(_i)].bondedStake > _pivot) _i++;
+            while (_pivot > _users[uint(_j)].bondedStake) _j--;
             if (_i <= _j) {
                 (_users[uint(_i)], _users[uint(_j)]) = (_users[uint(_j)], _users[uint(_i)]);
                 _i++;
@@ -716,10 +930,6 @@ contract Autonity is IERC20 {
         }
     }
 
-    function _compareStringsbyBytes(string memory s1, string memory s2) internal pure returns(bool){
-        return keccak256(abi.encodePacked(s1)) == keccak256(abi.encodePacked(s2));
-    }
-
     function _removeFromArray(address _address, address[] storage _array) internal {
         require(_array.length > 0);
 
@@ -732,5 +942,13 @@ contract Autonity is IERC20 {
         }
     }
 
+    	function _inCommittee(address _validator) internal view returns (bool) {
+            for (uint256 i = 0; i < committee.length; i++) {
+                if (_validator == committee[i].addr){
+                    return true;
+                }
+            }
+            return false;
+    	}
 
 }

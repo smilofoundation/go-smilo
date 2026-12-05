@@ -94,7 +94,7 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 			contractMinGasPrice.SetUint64(minGasPrice)
 		}
 	} else if p.bc.Config().Tendermint != nil && p.autonityContractTendermint != nil {
-		minGasPrice, err := p.autonityContractTendermint.GetMinimumGasPrice(block, statedb)
+		minGasPrice, err := p.autonityContractTendermint.GetMinimumBaseFee(block.Header(), statedb)
 		if err == nil {
 			contractMinGasPrice.SetUint64(minGasPrice)
 		}

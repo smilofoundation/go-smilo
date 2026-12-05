@@ -1,9 +1,7 @@
 package vm
 
 import (
-	"bytes"
 	"errors"
-	"fmt"
 	"net"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -32,7 +30,7 @@ func (evm *EVM) maxCodeSize(caller, address common.Address) int {
 }
 
 // maxEnodeInput bounds the work done for a caller. The Autonity Contract passes
-// 192 bytes, and the gas cost doesn't depend on the size of the input.
+// about 200 bytes, and the gas cost doesn't depend on the size of the input.
 const maxEnodeInput = 1024
 
 var (
@@ -43,6 +41,10 @@ var (
 // checkEnode implemented as a native contract. It only validates the syntax of
 // the enode URL: the result has to be the same on every node, so host names are
 // never resolved through DNS here.
+//
+// The Autonity Contract of 0.10.1 passes the enode string as it is and reads two words: the address
+// of the node (left aligned: the contract shifts it by 96 bits), and 0 if the enode is well formed, 1
+// if it is not (the contract reverts with "enode error"). The contract of 0.7.x read a bool.
 type checkEnode struct{}
 
 func (c *checkEnode) RequiredGas(_ []byte) uint64 {
@@ -52,27 +54,24 @@ func (c *checkEnode) RequiredGas(_ []byte) uint64 {
 func (c *checkEnode) Run(input []byte) ([]byte, error) {
 	// Any account can call a precompile, so bad input must never panic.
 	if len(input) == 0 {
-		return false32Byte, errEmptyEnode
+		return nil, errEmptyEnode
 	}
 	if len(input) > maxEnodeInput {
-		return false32Byte, errOversizeEnode
+		return nil, errOversizeEnode
 	}
-	// The input is an ABI encoded string: skip the length word and the padding.
-	if start := bytes.Index(input, []byte("enode:")); start != -1 {
-		input = input[start:]
-	}
-	if end := bytes.IndexByte(input, 0); end != -1 {
-		input = input[:end]
-	}
-	nodeStr := string(input)
+	out := make([]byte, 64)
 
 	noResolve := func(string) ([]net.IP, error) {
 		return []net.IP{{127, 0, 0, 1}}, nil
 	}
-	if _, err := enode.ParseV4CustomResolve(nodeStr, noResolve); err != nil {
-		return false32Byte, fmt.Errorf("invalid enode %q: %v", nodeStr, err)
+	node, err := enode.ParseV4CustomResolve(string(input), noResolve)
+	if err != nil {
+		copy(out[32:], true32Byte)
+		return out, nil
 	}
-	return true32Byte, nil
+	copy(out, crypto.PubkeyToAddress(*node.Pubkey()).Bytes())
+	copy(out[32:], false32Byte)
+	return out, nil
 }
 
 // precompile returns the precompiled contract at addr under the active rules.

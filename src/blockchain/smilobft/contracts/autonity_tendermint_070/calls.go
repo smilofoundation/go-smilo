@@ -2,7 +2,6 @@ package autonity_tendermint_070
 
 import (
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
-	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -17,57 +16,91 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 )
 
-/*
- * ContractState is a unified structure to represent the autonity contract state.
- * By using a unified structure, the new state meta introduced in the Autonity.sol
- * should be synced with this structure.
- */
-type ContractState struct {
-	Users           []common.Address `abi:"users"`
-	Enodes          []string         `abi:"enodes"`
-	Types           []*big.Int       `abi:"types"`
-	Stakes          []*big.Int       `abi:"stakes"`
-	CommissionRates []*big.Int       `abi:"commisionrates"`
-	Operator        common.Address   `abi:"operator"`
-	Deployer        common.Address   `abi:"deployer"`
-	MinGasPrice     *big.Int         `abi:"mingasprice"`
-	BondingPeriod   *big.Int         `abi:"bondingperiod"`
-}
-
 type raw []byte
 
-func DeployContract(abi *abi.ABI, autonityConfig *params.AutonityContractGenesis, evm *vm.EVM) error {
+// constructorValidator is params.Validator with values only: go-smilo's abi package does not pack
+// the pointers of params.Validator, and takes the field of a component by its capitalised name (`addr`
+// is `Addr`: with a field called Address, all validators got the zero address).
+type constructorValidator struct {
+	Treasury          common.Address `abi:"treasury"`
+	Addr              common.Address `abi:"addr"`
+	Enode             string         `abi:"enode"`
+	CommissionRate    *big.Int       `abi:"commissionRate"`
+	BondedStake       *big.Int       `abi:"bondedStake"`
+	TotalSlashed      *big.Int       `abi:"totalSlashed"`
+	LiquidContract    common.Address `abi:"liquidContract"`
+	LiquidSupply      *big.Int       `abi:"liquidSupply"`
+	RegistrationBlock *big.Int       `abi:"registrationBlock"`
+	State             uint8          `abi:"state"`
+}
+
+func constructorValidators(genesis *params.AutonityContractGenesis) []constructorValidator {
+	vals := make([]constructorValidator, 0, len(genesis.Validators))
+	for _, v := range genesis.GetValidatorsCopy() {
+		val := constructorValidator{
+			Treasury:          v.Treasury,
+			Enode:             v.Enode,
+			CommissionRate:    orZero(v.CommissionRate),
+			BondedStake:       orZero(v.BondedStake),
+			TotalSlashed:      orZero(v.TotalSlashed),
+			LiquidSupply:      orZero(v.LiquidSupply),
+			RegistrationBlock: orZero(v.RegistrationBlock),
+		}
+		if v.Address != nil {
+			val.Addr = *v.Address
+		}
+		if v.LiquidContract != nil {
+			val.LiquidContract = *v.LiquidContract
+		}
+		if v.State != nil {
+			val.State = *v.State
+		}
+		vals = append(vals, val)
+	}
+	return vals
+}
+
+func orZero(n *big.Int) *big.Int {
+	if n == nil {
+		return new(big.Int)
+	}
+	return n
+}
+
+type Config struct {
+	OperatorAccount common.Address `abi:"operatorAccount"`
+	TreasuryAccount common.Address `abi:"treasuryAccount"`
+	TreasuryFee     *big.Int       `abi:"treasuryFee"`
+	MinBaseFee      *big.Int       `abi:"minBaseFee"`
+	DelegationRate  *big.Int       `abi:"delegationRate"`
+	EpochPeriod     *big.Int       `abi:"epochPeriod"`
+	UnbondingPeriod *big.Int       `abi:"unbondingPeriod"`
+	CommitteeSize   *big.Int       `abi:"committeeSize"`
+	ContractVersion *big.Int       `abi:"contractVersion"`
+	BlockPeriod     *big.Int       `abi:"blockPeriod"`
+}
+
+func DeployContract(abi *abi.ABI, genesisConfig *params.AutonityContractGenesis, evm *vm.EVM) error {
 	// Convert the contract bytecode from hex into bytes
-	contractBytecode := common.Hex2Bytes(autonityConfig.Bytecode)
-	if len(contractBytecode) == 0 {
-		panic("could not DeployContract, len(contractBytecode) == 0")
+	contractBytecode := common.Hex2Bytes(genesisConfig.Bytecode)
+	defaultVersion := big.NewInt(1)
+
+	contractConfig := Config{
+		OperatorAccount: genesisConfig.Operator,
+		TreasuryAccount: genesisConfig.Treasury,
+		TreasuryFee:     new(big.Int).SetUint64(genesisConfig.TreasuryFee),
+		MinBaseFee:      new(big.Int).SetUint64(genesisConfig.MinBaseFee),
+		DelegationRate:  new(big.Int).SetUint64(genesisConfig.DelegationRate),
+		EpochPeriod:     new(big.Int).SetUint64(genesisConfig.EpochPeriod),
+		UnbondingPeriod: new(big.Int).SetUint64(genesisConfig.UnbondingPeriod),
+		CommitteeSize:   new(big.Int).SetUint64(genesisConfig.MaxCommitteeSize),
+		ContractVersion: defaultVersion,
+		BlockPeriod:     new(big.Int).SetUint64(genesisConfig.BlockPeriod),
 	}
 
-	ln := len(autonityConfig.GetValidatorUsers())
-	validators := make(cmn.Addresses, 0, ln)
-	enodes := make([]string, 0, ln)
-	accTypes := make([]*big.Int, 0, ln)
-	participantStake := make([]*big.Int, 0, ln)
+	vals := constructorValidators(genesisConfig)
 
-	defaultCommitteeSize := big.NewInt(1000)
-	defaultVersion := "v0.0.0"
-
-	for _, v := range autonityConfig.Users {
-		validators = append(validators, *v.Address)
-		enodes = append(enodes, v.Enode)
-		accTypes = append(accTypes, big.NewInt(int64(v.Type.GetID())))
-		participantStake = append(participantStake, big.NewInt(int64(v.Stake)))
-	}
-
-	constructorParams, err := abi.Pack("",
-		validators,
-		enodes,
-		accTypes,
-		participantStake,
-		autonityConfig.Operator,
-		new(big.Int).SetUint64(autonityConfig.MinGasPrice),
-		defaultCommitteeSize,
-		defaultVersion)
+	constructorParams, err := abi.Pack("", vals, contractConfig)
 	if err != nil {
 		log.Error("contractABI.Pack returns err", "err", err)
 		return err
@@ -88,13 +121,9 @@ func DeployContract(abi *abi.ABI, autonityConfig *params.AutonityContractGenesis
 	return nil
 }
 
-func (ac *Contract) updateAutonityContract(header *types.Header, statedb *state.StateDB, bytecode string, state []byte) error {
+func (ac *Contract) updateAutonityContract(header *types.Header, statedb *state.StateDB, bytecode []byte) error {
 	evm := ac.evmProvider.EVM(header, Deployer, statedb)
-	contractBytecode := common.Hex2Bytes(bytecode)
-	data := append(contractBytecode, state...)
-	gas := uint64(0xFFFFFFFF)
-	value := new(big.Int).SetUint64(0x00)
-	_, _, _, vmerr := evm.CreateWithAddress(vm.AccountRef(Deployer), data, gas, value, ContractAddress, false)
+	_, _, _, vmerr := evm.Replace(vm.AccountRef(Deployer), bytecode, ContractAddress)
 	if vmerr != nil {
 		log.Error("updateAutonityContract evm.Create", "err", vmerr)
 		return vmerr
@@ -161,22 +190,22 @@ func (ac *Contract) CallContractFunc(statedb *state.StateDB, header *types.Heade
 	return packedResult, err
 }
 
-func (ac *Contract) callGetWhitelist(state *state.StateDB, header *types.Header) (*types.Nodes, error) {
+func (ac *Contract) callGetCommitteeEnodes(state *state.StateDB, header *types.Header) (*types.Nodes, error) {
 	var returnedEnodes []string
-	err := ac.AutonityContractCall(state, header, "getWhitelist", &returnedEnodes)
+	err := ac.AutonityContractCall(state, header, "getCommitteeEnodes", &returnedEnodes)
 	if err != nil {
 		return nil, err
 	}
 	return types.NewNodes(returnedEnodes, false), nil
 }
 
-func (ac *Contract) callGetMinimumGasPrice(state *state.StateDB, header *types.Header) (uint64, error) {
-	minGasPrice := new(big.Int)
-	err := ac.AutonityContractCall(state, header, "getMinimumGasPrice", &minGasPrice)
+func (ac *Contract) callGetMinimumBaseFee(state *state.StateDB, header *types.Header) (uint64, error) {
+	minBaseFee := new(big.Int)
+	err := ac.AutonityContractCall(state, header, "getMinimumBaseFee", &minBaseFee)
 	if err != nil {
 		return 0, err
 	}
-	return minGasPrice.Uint64(), nil
+	return minBaseFee.Uint64(), nil
 }
 
 func (ac *Contract) callGetProposer(state *state.StateDB, header *types.Header, height uint64, round int64) common.Address {
@@ -206,40 +235,29 @@ func (ac *Contract) callFinalize(state *state.StateDB, header *types.Header, blo
 	return updateReady, committee, nil
 }
 
-func (ac *Contract) callRetrieveState(statedb *state.StateDB, header *types.Header) ([]byte, error) {
-	var state raw
-
-	err := ac.AutonityContractCall(statedb, header, "getState", &state)
-	if err != nil {
-		return nil, err
-	}
-
-	return state, nil
-}
-
-func (ac *Contract) callRetrieveContract(state *state.StateDB, header *types.Header) (string, string, error) {
-	var bytecode string
+func (ac *Contract) callRetrieveContract(state *state.StateDB, header *types.Header) ([]byte, string, error) {
+	var bytecode []byte
 	var abi string
 	err := ac.AutonityContractCall(state, header, "getNewContract", &[]interface{}{&bytecode, &abi})
 	if err != nil {
-		return "", "", err
+		return nil, "", err
 	}
 	return bytecode, abi, nil
 }
 
-func (ac *Contract) callSetMinimumGasPrice(state *state.StateDB, header *types.Header, price *big.Int) error {
+func (ac *Contract) callSetMinimumBaseFee(state *state.StateDB, header *types.Header, price *big.Int) error {
 	// Needs to be refactored somehow
 	gas := uint64(0xFFFFFFFF)
 	evm := ac.evmProvider.EVM(header, Deployer, state)
 
-	input, err := ac.contractABI.Pack("setMinimumGasPrice")
+	input, err := ac.contractABI.Pack("setMinimumBaseFee", price)
 	if err != nil {
 		return err
 	}
 
-	_, _, vmerr := evm.Call(vm.AccountRef(Deployer), ContractAddress, input, gas, price, false)
+	_, _, vmerr := evm.Call(vm.AccountRef(Deployer), ContractAddress, input, gas, new(big.Int), false)
 	if vmerr != nil {
-		log.Error("Error Autonity Contract getMinimumGasPrice()")
+		log.Error("Error Autonity Contract setMinimumBaseFee()")
 		return vmerr
 	}
 	return nil

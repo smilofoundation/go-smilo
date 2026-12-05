@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Apply upstream changes to the go-smilo working tree.
 
-usage: python3 -I .github/scripts/replay-upstream.py [-n] <upstream clone> <commit>
-       python3 -I .github/scripts/replay-upstream.py [-n] <upstream clone> <from>..<to>
+usage: python3 -I .github/scripts/replay-upstream.py [-n] [-o REGEX] <upstream clone> <commit>
+       python3 -I .github/scripts/replay-upstream.py [-n] [-o REGEX] <upstream clone> <from>..<to>
+
+-o REGEX only takes the upstream paths which match (re.search on the path before or after the
+change). Use it to port one area of a long range, such as `-o '^consensus/tendermint/'`.
 
 One Autonity commit, or a range such as two go-ethereum releases. For every file
 the change touches, a three-way merge is done with the file before it as base,
@@ -47,7 +50,7 @@ def contract_dir():
 
 def our_path(path, contract):
     # cmn is not a copy of common: changes to common belong to the vendored package
-    if path.split("/")[0] in VENDORED:
+    if path.split("/")[0] in VENDORED and not path.startswith("common/acdefault/"):
         return "vendor/github.com/ethereum/go-ethereum/" + path
     for prefix, target in (
         ("contracts/autonity/contract/", contract + "contract/"),
@@ -69,7 +72,7 @@ def rewrite_imports(data, path, contract):
 
     def repl(match):
         rest = match.group(1)
-        if rest.split("/")[0] in VENDORED:
+        if rest.split("/")[0] in VENDORED and not rest.startswith("common/acdefault"):
             return '"github.com/ethereum/go-ethereum/' + rest + '"'
         if rest in ("autonity", "contracts/autonity"):
             rest = "contracts/" + package
@@ -114,9 +117,17 @@ def three_way(ours, base, theirs):
 
 def main():
     args = sys.argv[1:]
-    dry = args[:1] == ["-n"]
-    if dry:
-        args = args[1:]
+    dry = False
+    only = None
+    while args[:1] in (["-n"], ["-o"]):
+        if args[0] == "-n":
+            dry = True
+            args = args[1:]
+        else:
+            if len(args) < 2:
+                sys.exit(__doc__)
+            only = re.compile(args[1])
+            args = args[2:]
     if len(args) != 2:
         sys.exit(__doc__)
     upstream, commit = args
@@ -135,6 +146,8 @@ def main():
     for line in changes.splitlines():
         parts = line.split("\t")
         status, source, target = parts[0][0], parts[1], parts[-1]
+        if only and not (only.search(source) or only.search(target)):
+            continue
         if SKIP.search(target) or ranged and SKIP_RANGE.search(target):
             print(f"skipped    {target}")
             continue

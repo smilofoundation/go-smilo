@@ -746,7 +746,7 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 		}
 
 		if pool.chain.GetAutonityContractTendermint() != nil {
-			if gp, err := pool.chain.GetAutonityContractTendermint().GetMinimumGasPrice(pool.chain.CurrentBlock(), pool.currentState); err == nil {
+			if gp, err := pool.chain.GetAutonityContractTendermint().GetMinimumBaseFee(pool.chain.CurrentBlock().Header(), pool.currentState); err == nil {
 				if new(big.Int).SetUint64(gp).Cmp(tx.GasPrice()) > 0 {
 					return errors.New("too low gas price from autonity config")
 				}

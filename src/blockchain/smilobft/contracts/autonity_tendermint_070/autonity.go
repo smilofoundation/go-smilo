@@ -2,15 +2,13 @@ package autonity_tendermint_070
 
 import (
 	"errors"
-	"fmt"
-	"github.com/ethereum/go-ethereum/crypto"
-	"go-smilo/src/blockchain/smilobft/params"
 	"math/big"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
@@ -33,7 +31,8 @@ type EVMProvider interface {
 }
 
 type Blockchainer interface {
-	Config() *params.ChainConfig
+	// UpdateEnodeWhitelist and ReadEnodeWhitelist are go-smilo's network permissioning (--permissioned):
+	// Autonity 0.10.1 removed it, go-smilo takes the enodes of the committee as the whitelist.
 	UpdateEnodeWhitelist(newWhitelist *types.Nodes)
 	ReadEnodeWhitelist(EnableNodePermissionFlag bool) *types.Nodes
 
@@ -41,14 +40,12 @@ type Blockchainer interface {
 }
 
 type Contract struct {
-	//address     common.Address
-	evmProvider        EVMProvider
-	operator           common.Address
-	initialMinGasPrice uint64
-	contractABI        *abi.ABI
-	stringABI          string
-	bc                 Blockchainer
-	metrics            EconomicMetrics
+	evmProvider       EVMProvider
+	operator          common.Address
+	initialMinBaseFee uint64
+	contractABI       *abi.ABI
+	stringABI         string
+	bc                Blockchainer
 
 	sync.RWMutex
 }
@@ -56,65 +53,19 @@ type Contract struct {
 func NewAutonityContract(
 	bc Blockchainer,
 	operator common.Address,
-	minGasPrice uint64,
+	minBaseFee uint64,
 	ABI string,
 	evmProvider EVMProvider,
 ) (*Contract, error) {
 	contract := Contract{
-		stringABI:          ABI,
-		operator:           operator,
-		initialMinGasPrice: minGasPrice,
-		bc:                 bc,
-		evmProvider:        evmProvider,
+		stringABI:         ABI,
+		operator:          operator,
+		initialMinBaseFee: minBaseFee,
+		bc:                bc,
+		evmProvider:       evmProvider,
 	}
 	err := contract.upgradeAbiCache(ABI)
 	return &contract, err
-}
-
-// measure metrics of user's meta data by regarding of network economic.
-func (ac *Contract) MeasureMetricsOfNetworkEconomic(header *types.Header, stateDB *state.StateDB) error {
-	// prepare abi and evm context
-	gas := uint64(0xFFFFFFFF)
-	evm := ac.evmProvider.EVM(header, Deployer, stateDB)
-	ABI := ac.contractABI
-
-	// pack the function which dump the data from contract.
-	input, err := ABI.Pack("dumpEconomicMetrics")
-	if err != nil {
-		return fmt.Errorf("failed to pack contract function: %v", err)
-	}
-
-	// call evm.
-	value := new(big.Int).SetUint64(0x00)
-	ret, _, vmerr := evm.Call(vm.AccountRef(Deployer), ContractAddress, input, gas, value, false)
-	if vmerr != nil {
-		return fmt.Errorf("EVM call to dumpNetworkEconomics failed: %v", vmerr)
-	}
-
-	// marshal the data from bytes arrays into specified structure.
-	v := EconomicMetaData{make([]common.Address, 32), make([]uint8, 32), make([]*big.Int, 32), new(big.Int), new(big.Int)}
-
-	if err := ABI.Unpack(&v, "dumpEconomicMetrics", ret); err != nil {
-		return fmt.Errorf("cannot unpack data from return value from contract: %v", err)
-	}
-
-	if len(v.Accounts) != len(v.Usertypes) {
-		return fmt.Errorf("accounts len: %d does not match user types len: %d", len(v.Accounts), len(v.Usertypes))
-	}
-
-	if len(v.Accounts) != len(v.Stakes) {
-		return fmt.Errorf("accounts len: %d does not match stakes len: %d", len(v.Accounts), len(v.Stakes))
-	}
-
-	for i := 0; i < len(v.Accounts); i++ {
-		userType := v.Usertypes[i]
-		if userType != Participant && userType != Stakeholder && userType != Validator {
-			return fmt.Errorf("undefined user type: %d", userType)
-		}
-	}
-
-	ac.metrics.SubmitEconomicMetrics(&v, stateDB, header.Number.Uint64(), ac.operator)
-	return nil
 }
 
 func (ac *Contract) GetCommittee(header *types.Header, statedb *state.StateDB) (types.Committee, error) {
@@ -134,6 +85,12 @@ func (ac *Contract) GetCommittee(header *types.Header, statedb *state.StateDB) (
 	return committeeSet, err
 }
 
+func (ac *Contract) GetCommitteeEnodes(block *types.Block, db *state.StateDB) (*types.Nodes, error) {
+	return ac.callGetCommitteeEnodes(db, block.Header())
+}
+
+// UpdateEnodesWhitelist gives the enodes of the committee to the network permissioning (--permissioned)
+// of the node. Block 1 uses the whitelist of the genesis: the contract is deployed in it.
 func (ac *Contract) UpdateEnodesWhitelist(state *state.StateDB, block *types.Block) error {
 	newWhitelist, err := ac.GetWhitelist(block, state)
 	if err != nil {
@@ -145,53 +102,52 @@ func (ac *Contract) UpdateEnodesWhitelist(state *state.StateDB, block *types.Blo
 	return nil
 }
 
+// GetWhitelist returns the enodes which a node with network permissioning accepts after the block.
 func (ac *Contract) GetWhitelist(block *types.Block, db *state.StateDB) (*types.Nodes, error) {
-	var (
-		newWhitelist *types.Nodes
-		err          error
-	)
-
 	if block.Number().Uint64() == 1 {
 		// use genesis block whitelist
-		newWhitelist = ac.bc.ReadEnodeWhitelist(false)
-	} else {
-		// call retrieveWhitelist contract function
-		newWhitelist, err = ac.callGetWhitelist(db, block.Header())
+		return ac.bc.ReadEnodeWhitelist(false), nil
 	}
-
-	return newWhitelist, err
+	return ac.GetCommitteeEnodes(block, db)
 }
 
-func (ac *Contract) GetMinimumGasPrice(block *types.Block, db *state.StateDB) (uint64, error) {
-	if block.Number().Uint64() <= 1 {
-		return ac.initialMinGasPrice, nil
+func (ac *Contract) GetMinimumBaseFee(block *types.Header, db *state.StateDB) (uint64, error) {
+	if block.Number.Uint64() <= 1 {
+		return ac.initialMinBaseFee, nil
 	}
 
-	return ac.callGetMinimumGasPrice(db, block.Header())
+	return ac.callGetMinimumBaseFee(db, block)
 }
 
 func (ac *Contract) GetProposerFromAC(header *types.Header, db *state.StateDB, height uint64, round int64) common.Address {
 	return ac.callGetProposer(db, header, height, round)
 }
 
-func (ac *Contract) SetMinimumGasPrice(block *types.Block, db *state.StateDB, price *big.Int) error {
+func (ac *Contract) SetMinimumBaseFee(block *types.Block, db *state.StateDB, price *big.Int) error {
 	if block.Number().Uint64() <= 1 {
 		return nil
 	}
 
-	return ac.callSetMinimumGasPrice(db, block.Header(), price)
+	return ac.callSetMinimumBaseFee(db, block.Header(), price)
 }
 
 func (ac *Contract) FinalizeAndGetCommittee(transactions types.Transactions, receipts types.Receipts, header *types.Header, statedb *state.StateDB) (types.Committee, *types.Receipt, error) {
 	if header.Number.Uint64() == 0 {
 		return nil, nil, nil
 	}
+	// What the transactions paid for their gas, which state transition credited to the contract:
+	// the base fee of the block where there is one (London), and the gas price on a go-smilo chain,
+	// which has no base fee.
 	blockGas := new(big.Int)
-	for i, tx := range transactions {
-		blockGas.Add(blockGas, new(big.Int).Mul(tx.GasPrice(), new(big.Int).SetUint64(receipts[i].GasUsed)))
+	for i := range transactions {
+		price := transactions[i].GasPrice()
+		if header.BaseFee != nil {
+			price = header.BaseFee
+		}
+		blockGas.Add(blockGas, new(big.Int).Mul(price, new(big.Int).SetUint64(receipts[i].GasUsed)))
 	}
 
-	log.Debug("ApplyFinalize",
+	log.Debug("Finalizing block",
 		"balance", statedb.GetBalance(ContractAddress),
 		"block", header.Number.Uint64(),
 		"gas", blockGas.Uint64())
@@ -211,7 +167,7 @@ func (ac *Contract) FinalizeAndGetCommittee(transactions types.Transactions, rec
 	receipt.BlockNumber = header.Number
 	receipt.TransactionIndex = uint(statedb.TxIndex())
 
-	log.Debug("ApplyFinalize", "upgradeContract", upgradeContract)
+	log.Debug("Finalizing block", "contract upgrade", upgradeContract)
 
 	if upgradeContract {
 		// warning prints for failure rather than returning error to stuck engine.
@@ -227,12 +183,6 @@ func (ac *Contract) FinalizeAndGetCommittee(transactions types.Transactions, rec
 func (ac *Contract) performContractUpgrade(statedb *state.StateDB, header *types.Header) error {
 	log.Warn("Initiating Autonity Contract upgrade", "header", header.Number.Uint64())
 
-	// dump contract stateBefore first.
-	stateBefore, errState := ac.callRetrieveState(statedb, header)
-	if errState != nil {
-		return errState
-	}
-
 	// get contract binary and abi set by system operator before.
 	bytecode, newAbi, errContract := ac.callRetrieveContract(statedb, header)
 	if errContract != nil {
@@ -242,10 +192,7 @@ func (ac *Contract) performContractUpgrade(statedb *state.StateDB, header *types
 	// take snapshot in case of roll back to former view.
 	snapshot := statedb.Snapshot()
 
-	// Create account will delete previous the AC stateobject and carry over the balance
-	statedb.CreateAccount(ContractAddress)
-
-	if err := ac.updateAutonityContract(header, statedb, bytecode, stateBefore); err != nil {
+	if err := ac.updateAutonityContract(header, statedb, bytecode); err != nil {
 		statedb.RevertToSnapshot(snapshot)
 		return err
 	}
