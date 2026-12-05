@@ -29,10 +29,12 @@ Gas used, times gas price. SmiloPay always pays it. Coin depends on the chain:
 - Before `v1.9.7.4` a Sport chain with refunds destroyed the coin deposit of unused gas, no chain gave back SmiloPay for unused gas, and a block could carry a private transaction with a gas price, which splits the chain.
 - Blocks made before these changes don't replay to the same state.
 
-## Staking with the contract of 0.10.1
+## Staking with the contracts of 0.10.1 and 0.12.0
 
 - Stake is not coin. `bond` takes an amount of the contract's own token (NTN) and no `msg.value`. Coin never leaves the accounts as stake.
 - Coin enters the contract as fees (the transaction fees of each block, see above) and goes out at the end of each epoch: a treasury fee to the treasury account, the rest to each validator's liquid contract, which pays the validator's commission to its treasury and keeps the rest for the holders of its liquid token. `TestACGasFeesReachTheContract` follows 6 transfers: what they paid is, to the wei, in the contract and the liquid contracts.
+- 0.12.0 pays the validator's own share (its self bonded stake) to its treasury at once, and the delegated part to its liquid contract (rewards are pulled from there). The contract counts each share in a `Rewarded` event: `TestACGasFeesReachTheContract` adds what the contract still holds to the sum of those events.
+- **The vote of a validator to the oracle contract is free.** A successful `vote` is refunded in full, the coin and the SmiloPay of the gas it used, and the contract gets nothing from it (`TestOracleVoteIsFree`). A failed vote, any other call, and every contract creation pay as usual.
 - SmiloPay of an account depends on its coin balance only. A validator's treasury and a holder of liquid tokens earn SmiloPay on the coin they received, like any account. Bonded NTN earns none.
 
 ## Decided, not built yet

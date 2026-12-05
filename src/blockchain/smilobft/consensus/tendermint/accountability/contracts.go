@@ -33,23 +33,18 @@ var (
 
 const KB = 1024
 
-// LoadPrecompiles init the instances of Fault Detector contracts, and register them into EVM's context
+// LoadPrecompiles init the instances of Fault Detector contracts, and register them into the EVM's context of the
+// Tendermint chains (go-smilo registers them for these chains only: upstream put them in the sets of every chain,
+// by writing to the global maps of the precompiled contracts while EVMs read them).
 func LoadPrecompiles(chain ChainContext) {
-	vm.PrecompiledContractRWMutex.Lock()
-	defer vm.PrecompiledContractRWMutex.Unlock()
 	pv := InnocenceVerifier{chain: chain}
 	cv := MisbehaviourVerifier{chain: chain}
 	av := AccusationVerifier{chain: chain}
-	setPrecompiles := func(set map[common.Address]vm.PrecompiledContract) {
-		set[checkInnocenceAddress] = &pv
-		set[checkMisbehaviourAddress] = &cv
-		set[checkAccusationAddress] = &av
-	}
-	setPrecompiles(vm.PrecompiledContractsByzantium)
-	setPrecompiles(vm.PrecompiledContractsHomestead)
-	setPrecompiles(vm.PrecompiledContractsIstanbul)
-	setPrecompiles(vm.PrecompiledContractsBerlin)
-	setPrecompiles(vm.PrecompiledContractsBLS)
+	vm.RegisterTendermintPrecompiles(map[common.Address]vm.PrecompiledContract{
+		checkInnocenceAddress:    &pv,
+		checkMisbehaviourAddress: &cv,
+		checkAccusationAddress:   &av,
+	})
 }
 
 // AccusationVerifier implemented as a native contract to validate if an accusation is valid

@@ -14,6 +14,7 @@
   - `v1.9.7.3`: Autonity 0.7.0
   - `v1.9.7.4`: Autonity 0.7.1
   - `v1.10.16.1`: Autonity 0.10.1 (geth 1.10.16 itself is `v1.10.16.0`)
+  - `v1.10.16.2`: Autonity 0.12.0
 - Tags are annotated, with a message naming the Autonity version and the geth base.
 - Every tag gets a GitHub release, titled `Smilodon PoS - Autonity <version> (GETH <base>)`.
 - `params/version.go` holds the numbers:
@@ -26,8 +27,8 @@
 
 All node code is in `src/blockchain/smilobft/`. The module is `go-smilo` and dependencies are vendored.
 
-- Consensus engines in `consensus/`: `tendermint` (Autonity), `sport`, `sportdao`, `istanbul`.
-- `contracts/autonity_tendermint_<version>`: the Autonity contract of Tendermint chains.
+- Consensus engines in `consensus/`: `tendermint` (Autonity, with the fault detector in `tendermint/accountability`), `sport`, `sportdao`, `istanbul`.
+- `contracts/autonity_tendermint_<version>`: the system contracts of Tendermint chains (Autonity, Accountability, Oracle, ASM), their Go code and bindings; the bytecode and ABI are in `params/generated`.
 - `contracts/autonity`: the older contract, used by the other BFT engines.
 - `cmn/acdefault`: bytecode and ABI of the default Tendermint contract.
 - Private transactions go through blackbox (`PRIVATE_CONFIG`).

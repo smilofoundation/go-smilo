@@ -377,6 +377,19 @@ func (c *caller) getValidator(address common.Address) (autonity.AutonityValidato
 	return val, err
 }
 
+// totalRedistributed is what the contract has handed to the validators (their treasury and their liquid contract) at
+// the end of the epochs so far. (The events of the contract are no help: what the contract emits while it finalizes
+// a block is in no receipt.)
+func (c *caller) totalRedistributed() (*big.Int, error) {
+	var total *big.Int
+	err := c.execute(func(instance *autonity.Autonity, opts *bind.CallOpts) error {
+		v, err := instance.TotalRedistributed(opts)
+		total = v
+		return err
+	})
+	return total, err
+}
+
 func (c *caller) getMaxCommitteeSize() (*big.Int, error) {
 	var size *big.Int
 	err := c.execute(func(instance *autonity.Autonity, opts *bind.CallOpts) error {

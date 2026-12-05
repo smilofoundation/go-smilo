@@ -615,13 +615,38 @@ func (sb *Backend) faultyValidatorsWatcher(ctx context.Context) {
 			sb.jailed[ev.Validator] = ev.ReleaseBlock.Uint64()
 			sb.jailedLock.Unlock()
 		case ev := <-chainHeadCh:
-			sb.jailedLock.Lock()
-			for k, v := range sb.jailed {
-				if v < ev.Block.NumberU64() && v != 0 {
-					delete(sb.jailed, k)
-				}
-			}
-			sb.jailedLock.Unlock()
+			sb.updateJailed(ev.Block)
+		}
+	}
+}
+
+// updateJailed follows the jailed validators with the state of the chain. The slashing of a validator happens when the
+// accountability contract finalizes the block at the end of an epoch, and a go-smilo block has no receipt for the
+// finalization: its SlashingEvent is in no log. So the release block is read from the contract at each head.
+func (sb *Backend) updateJailed(head *types.Block) {
+	sb.jailedLock.Lock()
+	defer sb.jailedLock.Unlock()
+	if len(sb.jailed) == 0 {
+		return
+	}
+	statedb, _, err := sb.blockchain.StateAt(head.Root())
+	if err != nil {
+		sb.logger.Error("Could not read the state to update the jailed validators", "err", err)
+		return
+	}
+	const jailedState = 2 // active, paused, jailed
+	for address, release := range sb.jailed {
+		validator, err := sb.blockchain.ProtocolContracts().Validator(statedb, head.Header(), address)
+		if err != nil {
+			sb.logger.Error("Could not read a jailed validator", "address", address, "err", err)
+			continue
+		}
+		switch {
+		case validator.State == jailedState && validator.JailReleaseBlock != nil && validator.JailReleaseBlock.Sign() > 0:
+			// slashed: it is jailed until that block
+			sb.jailed[address] = validator.JailReleaseBlock.Uint64()
+		case release != 0 && release < head.NumberU64():
+			delete(sb.jailed, address)
 		}
 	}
 }

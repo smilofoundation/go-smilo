@@ -27,6 +27,8 @@ git diff --stat v0.7.0 v0.7.1
 
 ## 2. Port
 
+A release whose commits rewrite each other (0.12.0 does) is ported **by area from the net diff**, not commit by commit: `replay-upstream.py <clone> <from>..<to> -o '<regexp of the paths>'`, one go-smilo commit per area, naming the upstream commits it covers. Read from a gofmt-normalized copy of both tags (a scratch repository with two commits, `gofmt -w` on every Go file), or the formatting changes double the conflicts. Where our file is close to upstream's old one, take upstream's new file and re-apply our differences; where it is far, take ours and apply the semantic changes by hand. Read `git diff HEAD` of every file afterwards: the hunks which did not conflict are merged in anyway (see the gotchas).
+
 Branch from `master`, then apply the commits in order, from the root of go-smilo:
 
 ```
@@ -75,6 +77,7 @@ In `params/version.go`: `AutonityVersion*` and `SmiloMinorPatch`. See `CLAUDE.md
 ## 6. Verify
 
 - All commands under "Tests" in `CLAUDE.md`. CI runs them all.
+- Check `go.mod`'s language version (1.15): `any`, generics and later library functions in replayed code do not compile.
 - A change of the genesis format of the contract changes three places which write one by hand: `consensus/test` (`makeGenesis`), `consensus/e2e` (`writeGenesis`) and, in the regression repository, `src/container/tendermint.go`. A test which stops a node for good needs `hookStopNodeForever`.
 - Ask what an old node and a new one share: a change of the header encoding or of the contract means an old network cannot be upgraded in place, and a mixed network of old and new binaries is not a test (say so in the pull request).
 - Add tests for what the release changes, including a Docker spec in the regression repository for new behaviour a user can see.

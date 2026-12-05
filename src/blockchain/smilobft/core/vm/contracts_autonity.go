@@ -90,6 +90,14 @@ func RegisterTendermintPrecompiles(contracts map[common.Address]PrecompiledContr
 	}
 }
 
+// TendermintPrecompile gives the precompiled contract which the Tendermint chains have at the address.
+func TendermintPrecompile(address common.Address) (PrecompiledContract, bool) {
+	PrecompiledContractRWMutex.RLock()
+	defer PrecompiledContractRWMutex.RUnlock()
+	p, ok := tendermintPrecompiles[address]
+	return p, ok
+}
+
 // precompile returns the precompiled contract at addr under the active rules.
 func (evm *EVM) precompile(addr common.Address) (PrecompiledContract, bool) {
 	var precompiles map[common.Address]PrecompiledContract

@@ -99,23 +99,19 @@ func TestACGasFeesReachTheContract(t *testing.T) {
 			require.Equal(t, total, mined, "every transfer was mined")
 			require.True(t, paid.Sign() > 0)
 
-			// The contract keeps what was paid since the last epoch and hands the rest to the liquid
-			// contract of each validator (rewards are pulled from there): count both.
+			// The contract keeps what was paid since the last epoch and hands the rest out at the end of an epoch: the
+			// self bonded part to the treasury of each validator, the rest to its liquid contract (0.12.0). The
+			// contract counts what it handed out (the stakes of this test are equal and the fees divide by them, so nothing is left over by the rounding).
 			st, _, err := chain.State()
 			require.NoError(t, err)
 			held := new(big.Int).Set(st.GetBalance(autonity.AutonityContractAddress))
 			reader := interact(validators["V2"].rpcPort)
 			defer reader.close()
-			addresses, err := reader.call(head).getValidators()
+			redistributed, err := reader.call(head).totalRedistributed()
 			require.NoError(t, err)
-			require.Len(t, addresses, 4)
-			for _, address := range addresses {
-				validator, err := reader.call(head).getValidator(address)
-				require.NoError(t, err)
-				held.Add(held, st.GetBalance(validator.LiquidContract))
-			}
-			t.Logf("paid by the transactions %v, held by the contract and the liquid contracts %v", paid, held)
-			require.Equal(t, paid.String(), held.String(), "the gas paid reaches the contract, which hands it to the stake")
+			held.Add(held, redistributed)
+			t.Logf("paid by the transactions %v, held by the contract %v, redistributed %v", paid, st.GetBalance(autonity.AutonityContractAddress), redistributed)
+			require.Equal(t, paid.String(), held.String(), "the gas paid reaches the contract, which hands it to the stake (what it holds and what it handed out)")
 		},
 	}
 	runTest(t, testCase)

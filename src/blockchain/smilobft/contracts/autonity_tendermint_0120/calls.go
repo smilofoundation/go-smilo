@@ -484,3 +484,10 @@ func (c *AutonityContract) callComputeCommittee(statedb *state.StateDB, header *
 	}
 	return nil
 }
+
+// Validator reads a validator of the contract at the state of a header.
+func (c *AutonityContract) Validator(state *state.StateDB, header *types.Header, address common.Address) (AutonityValidator, error) {
+	var validator AutonityValidator
+	err := c.AutonityContractCall(state, header, "getValidator", &validator, address)
+	return validator, err
+}

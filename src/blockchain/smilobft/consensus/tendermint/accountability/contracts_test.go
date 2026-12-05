@@ -1,42 +1,36 @@
 package accountability
 
 import (
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"github.com/ethereum/go-ethereum/common"
-	proto "go-smilo/src/blockchain/smilobft/consensus"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
-	"go-smilo/src/blockchain/smilobft/core/vm"
-	"go-smilo/src/blockchain/smilobft/params"
 	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/golang/mock/gomock"
+	proto "go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
+	"go-smilo/src/blockchain/smilobft/core/vm"
+	"go-smilo/src/blockchain/smilobft/params"
 	"testing"
 )
 
 func TestContractsManagement(t *testing.T) {
-	// register contracts into evm package.
+	// register contracts into the evm package.
 	LoadPrecompiles(nil)
-	assert.NotNil(t, vm.PrecompiledContractsByzantium[checkInnocenceAddress])
-	assert.NotNil(t, vm.PrecompiledContractsByzantium[checkMisbehaviourAddress])
-	assert.NotNil(t, vm.PrecompiledContractsByzantium[checkAccusationAddress])
+	for _, address := range []common.Address{checkInnocenceAddress, checkMisbehaviourAddress, checkAccusationAddress} {
+		p, ok := vm.TendermintPrecompile(address)
+		assert.True(t, ok, "the Tendermint chains have the precompiled contract at %x", address)
+		assert.NotNil(t, p)
 
-	assert.NotNil(t, vm.PrecompiledContractsHomestead[checkInnocenceAddress])
-	assert.NotNil(t, vm.PrecompiledContractsHomestead[checkMisbehaviourAddress])
-	assert.NotNil(t, vm.PrecompiledContractsHomestead[checkAccusationAddress])
-
-	assert.NotNil(t, vm.PrecompiledContractsIstanbul[checkInnocenceAddress])
-	assert.NotNil(t, vm.PrecompiledContractsIstanbul[checkMisbehaviourAddress])
-	assert.NotNil(t, vm.PrecompiledContractsIstanbul[checkAccusationAddress])
-
-	assert.NotNil(t, vm.PrecompiledContractsBerlin[checkInnocenceAddress])
-	assert.NotNil(t, vm.PrecompiledContractsBerlin[checkAccusationAddress])
-	assert.NotNil(t, vm.PrecompiledContractsBerlin[checkMisbehaviourAddress])
-
-	assert.NotNil(t, vm.PrecompiledContractsBLS[checkInnocenceAddress])
-	assert.NotNil(t, vm.PrecompiledContractsBLS[checkAccusationAddress])
-	assert.NotNil(t, vm.PrecompiledContractsBLS[checkMisbehaviourAddress])
-
+		// the other chains have not: the address is an account like any other, and the global sets are not
+		// written to while EVMs read them (that was a crash of the nodes)
+		for name, set := range map[string]map[common.Address]vm.PrecompiledContract{
+			"homestead": vm.PrecompiledContractsHomestead, "byzantium": vm.PrecompiledContractsByzantium,
+			"istanbul": vm.PrecompiledContractsIstanbul, "berlin": vm.PrecompiledContractsBerlin, "bls": vm.PrecompiledContractsBLS,
+		} {
+			assert.NotContains(t, set, address, "the set of %s", name)
+		}
+	}
 }
 
 func TestDecodeProof(t *testing.T) {

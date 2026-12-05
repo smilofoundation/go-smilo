@@ -114,3 +114,17 @@ func TestPrepareAutonityContract_AddsUserAddress(t *testing.T) {
 	require.NoError(t, contractConfig.Prepare(""))
 	require.NotNil(t, contractConfig.Users[0].Address, "Failed to add user address")
 }
+
+func TestAccountabilityGenesis(t *testing.T) {
+	require.NoError(t, DefaultAccountabilityGenesis.Validate(), "the default accountability genesis")
+
+	for name, mutate := range map[string]func(*AccountabilityGenesis){
+		"no slashing rate precision (the contract divides by it)": func(a *AccountabilityGenesis) { a.SlashingRatePrecision = 0 },
+		"no innocence proof window":                               func(a *AccountabilityGenesis) { a.InnocenceProofSubmissionWindow = 0 },
+		"no range of the latest events":                           func(a *AccountabilityGenesis) { a.LatestAccountabilityEventsRange = 0 },
+	} {
+		genesis := *DefaultAccountabilityGenesis
+		mutate(&genesis)
+		require.Error(t, genesis.Validate(), name)
+	}
+}

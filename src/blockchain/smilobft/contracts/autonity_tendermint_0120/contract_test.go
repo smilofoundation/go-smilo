@@ -62,16 +62,20 @@ func TestDefaultContractBindings(t *testing.T) {
 		MaxCommitteeSize: 10,
 		DelegationRate:   1000,
 	}
-	var validators []common.Address
+	var validators, oracleAddresses []common.Address
 	var enodes []string
 	for i := 0; i < 4; i++ {
 		key, err := crypto.GenerateKey()
 		require.NoError(t, err)
 		address := crypto.PubkeyToAddress(key.PublicKey)
+		oracleKey, err := crypto.GenerateKey()
+		require.NoError(t, err)
+		oracleAddress := crypto.PubkeyToAddress(oracleKey.PublicKey)
+		oracleAddresses = append(oracleAddresses, oracleAddress)
 		url := enode.NewV4(&key.PublicKey, []byte{127, 0, 0, 1}, 30303+i, 30303+i).String()
 		validators = append(validators, address)
 		enodes = append(enodes, url)
-		genesis.Validators = append(genesis.Validators, &params.Validator{Enode: url, BondedStake: big.NewInt(100), Treasury: address})
+		genesis.Validators = append(genesis.Validators, &params.Validator{Enode: url, BondedStake: big.NewInt(100), Treasury: address, OracleAddress: oracleAddress})
 	}
 	require.NoError(t, genesis.Prepare(params.AutonityVersionTendermint))
 
@@ -116,6 +120,16 @@ func TestDefaultContractBindings(t *testing.T) {
 	} {
 		assert.NotEmpty(t, statedb.GetCode(address), "the %s contract is deployed at genesis", name)
 	}
+
+	// the voters of the oracle are the oracle addresses of the validators and nothing else: upstream's list started
+	// with as many zero addresses as there are validators
+	votersInput, err := generated.OracleAbi.Pack("getVoters")
+	require.NoError(t, err)
+	votersOutput, _, err := provider(header(1), operator, statedb).Call(vm.AccountRef(operator), autonity.OracleContractAddress, votersInput, math.MaxUint64/2, new(big.Int), false)
+	require.NoError(t, err)
+	var voters []common.Address
+	require.NoError(t, generated.OracleAbi.Unpack(&voters, "getVoters", votersOutput))
+	assert.ElementsMatch(t, oracleAddresses, voters, "the voters of the oracle")
 
 	whitelist, err := contracts.ValidatorEnodes(statedb, header(2))
 	require.NoError(t, err)
