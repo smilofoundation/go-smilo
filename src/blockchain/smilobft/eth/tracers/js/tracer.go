@@ -56,6 +56,11 @@ func init() {
 		name := camel(strings.TrimSuffix(file, ".js"))
 		assetTracers[name] = string(tracers.MustAsset(file))
 	}
+	// go-ethereum 1.10.16 renames this tracer `prestateTracerLegacy` and registers a native Go one as
+	// `prestateTracer`, which gives other results than the JavaScript one on 3 of the 12 transactions
+	// of the call tracer's test data (see TestPrestateTracerIsStillTheJavaScriptOne): go-smilo keeps
+	// `prestateTracer` as it was.
+	assetTracers["prestateTracer"] = assetTracers["prestateTracerLegacy"]
 	tracers2.RegisterLookup(true, newJsTracer)
 }
 
