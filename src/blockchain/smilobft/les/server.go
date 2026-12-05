@@ -273,7 +273,11 @@ func (pm *ProtocolManager) blockLoop() {
 					if td != nil && td.Cmp(lastBroadcastTd) > 0 {
 						var reorg uint64
 						if lastHead != nil {
-							reorg = lastHead.Number.Uint64() - rawdb.FindCommonAncestor(pm.chainDb, header, lastHead).Number.Uint64()
+							// If a setHead has been performed, the common ancestor can be nil
+							// (go-ethereum 1.10.15, #24200: its serverHandler is our server.go).
+							if ancestor := rawdb.FindCommonAncestor(pm.chainDb, header, lastHead); ancestor != nil {
+								reorg = lastHead.Number.Uint64() - ancestor.Number.Uint64()
+							}
 						}
 						lastHead = header
 						lastBroadcastTd = td
