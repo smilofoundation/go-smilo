@@ -22,14 +22,15 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
-// NewUnminedBlockEvent is posted to propose a proposal
-type NewUnminedBlockEvent struct {
-	NewUnminedBlock types.Block
+// NewCandidateBlockEvent is posted to propose a proposal
+type NewCandidateBlockEvent struct {
+	NewCandidateBlock types.Block
 }
 
 // MessageEvent is posted for Istanbul engine communication
 type MessageEvent struct {
 	Payload []byte
+	ErrCh   chan<- error //error channel
 }
 
 type Poster interface {

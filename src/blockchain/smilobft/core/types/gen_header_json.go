@@ -56,11 +56,10 @@ func (h Header) MarshalJSON() ([]byte, error) {
 
 	if h.MixDigest == TendermintDigest {
 		type ExtraHeader struct {
-			Committee          Committee       `json:"committee"           gencodec:"required"`
-			ProposerSeal       hexutil.Bytes   `json:"proposerSeal"        gencodec:"required"`
-			Round              hexutil.Uint64  `json:"round"               gencodec:"required"`
-			CommittedSeals     []hexutil.Bytes `json:"committedSeals"      gencodec:"required"`
-			PastCommittedSeals []hexutil.Bytes `json:"pastCommittedSeals"  gencodec:"required"`
+			Committee      Committee       `json:"committee"           gencodec:"required"`
+			ProposerSeal   hexutil.Bytes   `json:"proposerSeal"        gencodec:"required"`
+			Round          hexutil.Uint64  `json:"round"               gencodec:"required"`
+			CommittedSeals []hexutil.Bytes `json:"committedSeals"      gencodec:"required"`
 		}
 		var encExtra ExtraHeader
 
@@ -75,12 +74,6 @@ func (h Header) MarshalJSON() ([]byte, error) {
 			encExtra.CommittedSeals = make([]hexutil.Bytes, len(h.CommittedSeals))
 			for k, v := range h.CommittedSeals {
 				encExtra.CommittedSeals[k] = v
-			}
-		}
-		if h.PastCommittedSeals != nil {
-			encExtra.PastCommittedSeals = make([]hexutil.Bytes, len(h.PastCommittedSeals))
-			for k, v := range h.PastCommittedSeals {
-				encExtra.PastCommittedSeals[k] = v
 			}
 		}
 		extraBytes, err := json.Marshal(&encExtra)
@@ -175,11 +168,10 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 
 	if h.MixDigest == TendermintDigest {
 		type ExtraHeader struct {
-			Committee          *Committee       `json:"committee"           gencodec:"required"`
-			ProposerSeal       *hexutil.Bytes   `json:"proposerSeal"        gencodec:"required"`
-			Round              *hexutil.Uint64  `json:"round"               gencodec:"required"`
-			CommittedSeals     *[]hexutil.Bytes `json:"committedSeals"      gencodec:"required"`
-			PastCommittedSeals *[]hexutil.Bytes `json:"pastCommittedSeals"  gencodec:"required"`
+			Committee      *Committee       `json:"committee"           gencodec:"required"`
+			ProposerSeal   *hexutil.Bytes   `json:"proposerSeal"        gencodec:"required"`
+			Round          *hexutil.Uint64  `json:"round"               gencodec:"required"`
+			CommittedSeals *[]hexutil.Bytes `json:"committedSeals"      gencodec:"required"`
 		}
 
 		if dec.MixDigest != nil {
@@ -216,12 +208,6 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 			}
 		}
 
-		if decExtra.PastCommittedSeals != nil {
-			h.PastCommittedSeals = make([][]byte, len(*decExtra.PastCommittedSeals))
-			for k, v := range *decExtra.PastCommittedSeals {
-				h.PastCommittedSeals[k] = v
-			}
-		}
 	} else {
 		if dec.MixDigest == nil {
 			return errors.New("missing required field 'mixHash' for Header")

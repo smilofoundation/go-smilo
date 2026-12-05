@@ -1,23 +1,17 @@
-package core
+package interfaces
 
 import (
 	"context"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-
 	"go-smilo/src/blockchain/smilobft/cmn"
-	"go-smilo/src/blockchain/smilobft/consensus"
 	ethcore "go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
-// Backend provides application specific functions for Istanbul core
+// Backend provides application specific functions for Istanbul Core
 type Backend interface {
-	consensus.Engine
-	consensus.Handler
-	Start(ctx context.Context, chain consensus.ChainReader, currentBlock func() *types.Block, hasBadBlock func(hash common.Hash) bool) error
-
 	Address() common.Address
 
 	AddSeal(block *types.Block) (*types.Block, error)
@@ -55,16 +49,9 @@ type Backend interface {
 
 	SyncPeer(address common.Address)
 
-	// ResetPeerCache forgets which messages were sent to the peer.
-	ResetPeerCache(address common.Address)
-
 	// VerifyProposal verifies the proposal. If a consensus.ErrFutureBlock error is returned,
 	// the time difference of the proposal and current time is also returned.
 	VerifyProposal(types.Block) (time.Duration, error)
-
-	//GetContractAddress() common.Address
-
-	WhiteList() []string
 
 	BlockChain() *ethcore.BlockChain
 
@@ -72,8 +59,6 @@ type Backend interface {
 	SetBlockchain(bc *ethcore.BlockChain)
 
 	// RemoveMessageFromLocalCache removes a local message from the known messages cache.
-	// It is called by core when some unprocessed messages are removed from the untrusted backlog buffer.
+	// It is called by Core when some unprocessed messages are removed from the untrusted backlog buffer.
 	RemoveMessageFromLocalCache(payload []byte)
-	GetCurrentHeightMessages() []*Message
-	CoreState() TendermintState
 }

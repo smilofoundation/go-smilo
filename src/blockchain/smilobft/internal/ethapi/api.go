@@ -1303,7 +1303,6 @@ func RPCMarshalHeader(head *types.Header) map[string]interface{} {
 		"transactionsRoot":   head.TxHash,
 		"receiptsRoot":       head.ReceiptHash,
 		"committee":          head.Committee,
-		"pastCommittedSeals": head.PastCommittedSeals,
 		"committedSeals":     head.CommittedSeals,
 		"round":              head.Round,
 		"proposerSeal":       head.ProposerSeal,

@@ -464,7 +464,7 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 	if chainConfig.Tendermint != nil {
 		log.Warn("$$$ Tendermint Consensus activated, will set it up", "chainConfig.Tendermint", chainConfig.Tendermint, "chainConfig", chainConfig)
 		// The backend is the engine: it owns and drives the one tendermint core.
-		return tendermintBackend.New(&config.Tendermint, stack.GetNodeKey(), db, chainConfig, vmConfig)
+		return tendermintBackend.New(&config.Tendermint, stack.GetNodeKey(), db, chainConfig, vmConfig, stack.GetCustomHandler())
 	}
 
 	// Otherwise assume proof-of-work

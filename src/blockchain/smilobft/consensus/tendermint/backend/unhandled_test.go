@@ -16,7 +16,7 @@ func TestStoppedDrainKeepsUnhandledMessages(t *testing.T) {
 	require.NoError(t, backend.Close())
 
 	for i := byte(0); i < 3; i++ {
-		handled, err := backend.HandleMsg(common.Address{i}, makeMsg(tendermintMsg, []byte{i}))
+		handled, err := backend.HandleMsg(common.Address{i}, makeMsg(tendermintMsg, []byte{i}), nil)
 		require.True(t, handled)
 		require.NoError(t, err)
 	}

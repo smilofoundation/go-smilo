@@ -81,7 +81,12 @@ def rewrite_imports(data, path, contract):
         return '"go-smilo/' + SM + rest + '"'
 
     text = data.decode("utf-8", "surrogateescape")
+    # the package of the Autonity contract is called `autonity` upstream, ours `<package>`: keep the name
+    text = re.sub(r'^(\s*)"github\.com/(?:clearmatics/autonity|autonity/autonity)/(?:contracts/)?autonity"$',
+                  lambda mt: mt.group(1) + 'autonity "go-smilo/' + SM + 'contracts/' + package + '"', text, flags=re.M)
     text = re.sub(r'"github\.com/(?:clearmatics/autonity|autonity/autonity|ethereum/go-ethereum)/([^"]+)"', repl, text)
+    # the root package (interfaces.go): `ethereum "github.com/autonity/autonity"`
+    text = re.sub(r'"github\.com/(?:clearmatics/autonity|autonity/autonity|ethereum/go-ethereum)"', '"go-smilo/' + SM.rstrip("/") + '"', text)
     return text.encode("utf-8", "surrogateescape")
 
 

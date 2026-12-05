@@ -18,7 +18,7 @@ import (
 
 // tendermintGenesis is configured like a genesis.json of a real network: nothing
 // raises the contract code size limit as the test chain configs do.
-func tendermintGenesis(t *testing.T, users ...params.User) *Genesis {
+func tendermintGenesis(t *testing.T, validators ...*params.Validator) *Genesis {
 	zero := big.NewInt(0)
 	return &Genesis{
 		Difficulty: big.NewInt(1),
@@ -28,17 +28,20 @@ func tendermintGenesis(t *testing.T, users ...params.User) *Genesis {
 			HomesteadBlock: zero, EIP150Block: zero, EIP155Block: zero, EIP158Block: zero,
 			ByzantiumBlock: zero, ConstantinopleBlock: zero, PetersburgBlock: zero, IstanbulBlock: zero,
 			IsSmilo: true, IsGas: true,
-			Tendermint:             &params.TendermintConfig{},
-			AutonityContractConfig: &params.AutonityContractGenesis{Users: users},
+			Tendermint: &params.TendermintConfig{},
+			AutonityContractConfig: &params.AutonityContractGenesis{
+				MaxCommitteeSize: 21, EpochPeriod: 30, UnbondingPeriod: 60, BlockPeriod: 1,
+				Validators: validators,
+			},
 		},
 	}
 }
 
-func validator(t *testing.T) params.User {
+func validator(t *testing.T) *params.Validator {
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
 	url := enode.NewV4(&key.PublicKey, net.ParseIP("127.0.0.1"), 30303, 30303).URLv4()
-	return params.User{Enode: url, Type: params.UserValidator, Stake: 100}
+	return &params.Validator{Enode: url, Treasury: crypto.PubkeyToAddress(key.PublicKey), BondedStake: big.NewInt(100)}
 }
 
 func TestGenesisDeploysAutonityContractWithDefaultCodeSize(t *testing.T) {
@@ -56,14 +59,11 @@ func TestGenesisDeploysAutonityContractWithDefaultCodeSize(t *testing.T) {
 	require.True(t, size > params.MaxCodeSize, "the contract fits in the default limit now: %d bytes", size)
 }
 
-func TestGenesisRejectsAutonityUserWithoutEnode(t *testing.T) {
-	address := common.HexToAddress("0x1234")
-	genesis := tendermintGenesis(t, validator(t), params.User{Address: &address, Type: params.UserStakeHolder, Stake: 100})
-	require.NoError(t, genesis.Config.AutonityContractConfig.Prepare(params.AutonityVersionTendermint))
-
-	_, err := genesis.Commit(rawdb.NewMemoryDatabase())
+func TestGenesisRejectsAutonityValidatorWithoutEnode(t *testing.T) {
+	genesis := tendermintGenesis(t, validator(t), &params.Validator{Treasury: common.HexToAddress("0x1234"), BondedStake: big.NewInt(100)})
+	err := genesis.Config.AutonityContractConfig.Prepare(params.AutonityVersionTendermint)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "has no enode")
+	require.Contains(t, err.Error(), "enode must be specified")
 }
 
 func TestGenesisRequiresIstanbulForAutonity(t *testing.T) {

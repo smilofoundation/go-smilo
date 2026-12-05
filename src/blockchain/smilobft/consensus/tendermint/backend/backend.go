@@ -1,19 +1,3 @@
-// Copyright 2017 The go-ethereum Authors
-// This file is part of the go-ethereum library.
-//
-// The go-ethereum library is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Lesser General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// The go-ethereum library is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-// GNU Lesser General Public License for more details.
-//
-// You should have received a copy of the GNU Lesser General Public License
-// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
-
 package backend
 
 import (
@@ -21,6 +5,10 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/messageutils"
+	tctypes "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
+	"math/big"
 	"sync"
 	"time"
 
@@ -35,10 +23,11 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
-	"go-smilo/src/blockchain/smilobft/trie"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/ethdb"
+	"go-smilo/src/blockchain/smilobft/node"
 	"go-smilo/src/blockchain/smilobft/params"
+	"go-smilo/src/blockchain/smilobft/trie"
 
 	lru "github.com/hashicorp/golang-lru"
 	ring "github.com/zfjagann/golang-ring"
@@ -60,7 +49,7 @@ var (
 )
 
 // New creates an Ethereum Backend for BFT core engine.
-func New(config *tendermintConfig.Config, privateKey *ecdsa.PrivateKey, db ethdb.Database, chainConfig *params.ChainConfig, vmConfig *vm.Config) *Backend {
+func New(config *tendermintConfig.Config, privateKey *ecdsa.PrivateKey, db ethdb.Database, chainConfig *params.ChainConfig, vmConfig *vm.Config, customHandler *node.CustomHandler) *Backend {
 	if chainConfig.Tendermint.BlockPeriod != 0 {
 		config.BlockPeriod = chainConfig.Tendermint.BlockPeriod
 	}
@@ -74,8 +63,6 @@ func New(config *tendermintConfig.Config, privateKey *ecdsa.PrivateKey, db ethdb
 
 	pub := crypto.PubkeyToAddress(privateKey.PublicKey).String()
 	logger := log.New("addr", pub)
-
-	logger.Warn("new backend with public key")
 
 	backend := &Backend{
 		config:         config,
@@ -93,7 +80,16 @@ func New(config *tendermintConfig.Config, privateKey *ecdsa.PrivateKey, db ethdb
 	}
 
 	backend.pendingMessages.SetCapacity(ringCapacity)
-	backend.core = tendermintCore.New(backend, backend.config)
+
+	core := tendermintCore.New(backend)
+	core.SetBlockPeriod(config.BlockPeriod)
+	if customHandler != nil {
+		core.SetBroadcastHandler(customHandler.Broadcaster)
+		core.SetPrevoter(customHandler.Prevoter)
+		core.SetPrecommitter(customHandler.Precommitter)
+		core.SetProposer(customHandler.Proposer)
+	}
+	backend.core = core
 	return backend
 }
 
@@ -104,7 +100,6 @@ type Backend struct {
 	eventMux     *cmn.TypeMux
 	privateKey   *ecdsa.PrivateKey
 	address      common.Address
-	core         tendermintCore.Engine
 	logger       log.Logger
 	db           ethdb.Database
 	blockchain   *core.BlockChain
@@ -116,6 +111,7 @@ type Backend struct {
 	proposedBlockHash common.Hash
 	sealMu            sync.Mutex
 	coreStarted       bool
+	core              interfaces.Tendermint
 	stopped           chan struct{}
 	coreMu            sync.RWMutex
 
@@ -137,7 +133,7 @@ type Backend struct {
 }
 
 // GetCurrentHeightMessages returns the consensus messages of the current height.
-func (sb *Backend) GetCurrentHeightMessages() []*tendermintCore.Message {
+func (sb *Backend) GetCurrentHeightMessages() []*messageutils.Message {
 	return sb.core.GetCurrentHeightMessages()
 }
 
@@ -167,7 +163,7 @@ func (sb *Backend) postEvent(event interface{}) {
 }
 
 func (sb *Backend) AskSync(header *types.Header) {
-	sb.logger.Info("Broadcasting consensus synchronization request")
+	sb.logger.Info("Consensus liveness lost, broadcasting sync request..")
 
 	targets := make(map[common.Address]struct{})
 	for _, val := range header.Committee {
@@ -177,22 +173,36 @@ func (sb *Backend) AskSync(header *types.Header) {
 	}
 
 	if sb.broadcaster != nil && len(targets) > 0 {
-		ps := sb.broadcaster.FindPeers(targets)
-		var count uint64
-		for addr, p := range ps {
-			//ask to a quorum nodes to sync, 1 must then be honest and updated
-			if count >= bft.Quorum(header.TotalVotingPower()) {
-				break
+		for {
+			ps := sb.broadcaster.FindPeers(targets)
+			// If we didn't find any peers try again in 10ms or exit if we have
+			// been stopped.
+			if len(ps) == 0 {
+				t := time.NewTimer(10 * time.Millisecond)
+				select {
+				case <-t.C:
+					continue
+				case <-sb.stopped:
+					return
+				}
 			}
-			sb.logger.Info("Asking sync to", "addr", addr)
-			go p.Send(tendermintSyncMsg, []byte{}) //nolint
+			count := new(big.Int)
+			for addr, p := range ps {
+				//ask to a quorum nodes to sync, 1 must then be honest and updated
+				if count.Cmp(bft.Quorum(header.TotalVotingPower())) >= 0 {
+					break
+				}
+				sb.logger.Debug("Asking sync to", "addr", addr)
+				go p.Send(tendermintSyncMsg, []byte{}) //nolint
 
-			member := header.CommitteeMember(addr)
-			if member == nil {
-				sb.logger.Error("could not retrieve member from address")
-				continue
+				member := header.CommitteeMember(addr)
+				if member == nil {
+					sb.logger.Error("could not retrieve member from address")
+					continue
+				}
+				count.Add(count, member.VotingPower)
 			}
-			count += member.VotingPower.Uint64()
+			break
 		}
 	}
 }
@@ -310,7 +320,7 @@ var (
 	// errProposalNotOnHead is returned for a proposal which does not extend the
 	// head of the chain.
 	errProposalNotOnHead = errors.New("the proposed block does not extend the head of the chain")
-	errInvalidProposal  = errors.New("invalid proposal")
+	errInvalidProposal   = errors.New("invalid proposal")
 )
 
 // VerifyProposal implements tendermint.Backend.VerifyProposal
@@ -496,21 +506,21 @@ func (sb *Backend) GetContractABI() string {
 	return sb.blockchain.GetAutonityContractTendermint().StringABI()
 }
 
-func (sb *Backend) CoreState() tendermintCore.TendermintState {
+func (sb *Backend) CoreState() tctypes.TendermintState {
 	return sb.core.CoreState()
 }
 
 // Whitelist for the current block
-func (sb *Backend) WhiteList() []string {
+func (sb *Backend) CommitteeEnodes() []string {
 	state, _, err := sb.blockchain.State()
 	if err != nil {
-		sb.logger.Error("Failed to get block white list", "err", err)
+		sb.logger.Error("Failed to get state", "err", err)
 		return nil
 	}
 
-	enodes, err := sb.blockchain.GetAutonityContractTendermint().GetWhitelist(sb.blockchain.CurrentBlock(), state)
+	enodes, err := sb.blockchain.GetAutonityContractTendermint().GetCommitteeEnodes(sb.blockchain.CurrentBlock(), state)
 	if err != nil {
-		sb.logger.Error("Failed to get block white list", "err", err)
+		sb.logger.Error("Failed to get block committee", "err", err)
 		return nil
 	}
 
@@ -519,6 +529,7 @@ func (sb *Backend) WhiteList() []string {
 
 // Synchronize new connected peer with current height state
 func (sb *Backend) SyncPeer(address common.Address) {
+
 	if sb.broadcaster == nil {
 		return
 	}
@@ -533,7 +544,7 @@ func (sb *Backend) SyncPeer(address common.Address) {
 	messages := sb.core.GetCurrentHeightMessages()
 	for _, msg := range messages {
 		//We do not save sync messages in the arc cache as recipient could not have been able to process some previous sent.
-		go p.Send(tendermintMsg, msg.Payload()) //nolint
+		go p.Send(tendermintMsg, msg.GetPayload()) //nolint
 	}
 }
 
@@ -551,7 +562,6 @@ func (sb *Backend) RemoveMessageFromLocalCache(payload []byte) {
 	hash := types.RLPHash(payload)
 	sb.knownMessages.Remove(hash)
 }
-
 
 // Close implements consensus.Engine.Close. It stops the engine if it is running.
 func (sb *Backend) Close() error {

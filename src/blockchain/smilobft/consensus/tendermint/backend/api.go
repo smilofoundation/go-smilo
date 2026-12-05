@@ -19,7 +19,7 @@ package backend
 import (
 	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/consensus"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core"
+	tctypes "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/rpc"
@@ -69,11 +69,11 @@ func (api *API) GetContractABI() string {
 }
 
 // Get current white list
-func (api *API) GetWhitelist() []string {
-	return api.tendermint.WhiteList()
+func (api *API) GetCommitteeEnodes() []string {
+	return api.tendermint.CommitteeEnodes()
 }
 
 // Get current tendermint's core state
-func (api *API) GetCoreState() core.TendermintState {
+func (api *API) GetCoreState() tctypes.TendermintState {
 	return api.tendermint.CoreState()
 }

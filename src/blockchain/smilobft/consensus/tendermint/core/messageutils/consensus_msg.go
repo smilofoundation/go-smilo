@@ -1,30 +1,15 @@
-// Copyright 2017 The go-ethereum Authors
-// This file is part of the go-ethereum library.
-//
-// The go-ethereum library is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Lesser General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// The go-ethereum library is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-// GNU Lesser General Public License for more details.
-//
-// You should have received a copy of the GNU Lesser General Public License
-// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
-
-package core
+package messageutils
 
 import (
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
+	"github.com/pkg/errors"
 	"io"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"go-smilo/src/blockchain/smilobft/core/types"
 	"github.com/ethereum/go-ethereum/rlp"
-	"github.com/pkg/errors"
 )
 
 type ConsensusMsg interface {
@@ -110,7 +95,7 @@ func (p *Proposal) DecodeRLP(s *rlp.Stream) error {
 		validRound = int64(proposal.ValidRound)
 	}
 
-	if !(validRound <= MaxRound && proposal.Round <= MaxRound) {
+	if !(validRound <= constants.MaxRound && proposal.Round <= constants.MaxRound) {
 		return errors.New("bad proposal with invalid rounds")
 	}
 
@@ -157,8 +142,8 @@ func (sub *Vote) DecodeRLP(s *rlp.Stream) error {
 		return err
 	}
 	sub.Round = int64(vote.Round)
-	if sub.Round > MaxRound {
-		return errInvalidMessage
+	if sub.Round > constants.MaxRound {
+		return constants.ErrInvalidMessage
 	}
 	sub.Height = vote.Height
 	sub.ProposedBlockHash = vote.ProposedBlockHash

@@ -14,37 +14,16 @@
 // You should have received a copy of the GNU Lesser General Public License
 // along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
 
-package core
+package types
 
-type Step uint64
-
-const (
-	propose Step = iota
-	prevote
-	precommit
-	precommitDone
+import (
+	"github.com/ethereum/go-ethereum/metrics"
 )
 
-func (s Step) String() string {
-	if s == propose {
-		return "propose"
-	} else if s == prevote {
-		return "prevote"
-	} else if s == precommit {
-		return "precommit"
-	} else if s == precommitDone {
-		return "precommitDone"
-	} else {
-		return "Unknown"
-	}
-}
-
-func (s Step) Cmp(y Step) int {
-	if uint64(s) < uint64(y) {
-		return -1
-	}
-	if uint64(s) > uint64(y) {
-		return 1
-	}
-	return 0
-}
+var (
+	TendermintHeightChangeMeter = metrics.NewRegisteredMeter("tendermint/height/change", nil)
+	TendermintRoundChangeMeter  = metrics.NewRegisteredMeter("tendermint/round/change", nil)
+	TendermintProposeTimer      = metrics.NewRegisteredTimer("tendermint/timer/propose", nil)
+	TendermintPrevoteTimer      = metrics.NewRegisteredTimer("tendermint/timer/prevote", nil)
+	TendermintPrecommitTimer    = metrics.NewRegisteredTimer("tendermint/timer/precommit", nil)
+)

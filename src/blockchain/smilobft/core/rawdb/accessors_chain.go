@@ -373,8 +373,14 @@ func ReadHeaderRange(db ethdb.Reader, number uint64, count uint64) []rlp.RawValu
 	if count == 0 {
 		return rlpHeaders
 	}
-	// read remaining from ancients
-	max := count * 700
+	// read remaining from ancients. A header of a consensus engine with a committee carries the
+	// seals and the committee (Autonity 0.8.5, "Adjust maxBytes for freezer headers range retrieval").
+	maxHeaderSize := 700 + // original ethereum london fork max header size
+		8 + 32 + // Proposer seal and Round
+		200* // max consensus committee size
+			(60+ // voting power and address
+				70) // precommit seals
+	max := count * uint64(maxHeaderSize)
 	data, err := db.AncientRange(freezerHeaderTable, i+1-count, count, max)
 	if err == nil && uint64(len(data)) == count {
 		// the data is on the order [h, h+1, .., n] -- reordering needed
@@ -393,7 +399,7 @@ func ReadHeaderRLP(db ethdb.Reader, hash common.Hash, number uint64) rlp.RawValu
 		// comparison is necessary since ancient database only maintains
 		// the canonical data.
 		data, _ = reader.Ancient(freezerHeaderTable, number)
-		if len(data) > 0 && crypto.Keccak256Hash(data) == hash {
+		if len(data) > 0 && headerHashEquals(data, hash) {
 			return nil
 		}
 		// If not, try reading from leveldb
@@ -401,6 +407,21 @@ func ReadHeaderRLP(db ethdb.Reader, hash common.Hash, number uint64) rlp.RawValu
 		return nil
 	})
 	return data
+}
+
+// headerHashEquals says whether the header in its database encoding has the hash. The hash of a
+// header is not the hash of its encoding for the BFT engines, which leave their seals out of it
+// (Autonity 0.8.x, "Fix freezer sync issue": the header of a block which was moved to the freezer
+// was not found, and the node could not sync).
+func headerHashEquals(data []byte, hash common.Hash) bool {
+	if crypto.Keccak256Hash(data) == hash {
+		return true
+	}
+	header := new(types.Header)
+	if err := rlp.DecodeBytes(data, header); err != nil {
+		return false
+	}
+	return header.Hash() == hash
 }
 
 // HasHeader verifies the existence of a block header corresponding to the hash.

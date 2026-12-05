@@ -99,10 +99,9 @@ type Header struct {
 	// Used to ensure the committeeMap is created only once.
 	once sync.Once
 
-	ProposerSeal       []byte    `json:"proposerSeal"        gencodec:"required"`
-	Round              uint64    `json:"round"               gencodec:"required"`
-	CommittedSeals     [][]byte  `json:"committedSeals"      gencodec:"required"`
-	PastCommittedSeals [][]byte  `json:"pastCommittedSeals"  gencodec:"required"`
+	ProposerSeal   []byte   `json:"proposerSeal"        gencodec:"required"`
+	Round          uint64   `json:"round"               gencodec:"required"`
+	CommittedSeals [][]byte `json:"committedSeals"      gencodec:"required"`
 }
 
 type CommitteeMember struct {
@@ -141,14 +140,17 @@ type originalHeader struct {
 }
 
 type headerExtra struct {
-	Committee          Committee `json:"committee"           gencodec:"required"`
-	ProposerSeal       []byte    `json:"proposerSeal"        gencodec:"required"`
-	Round              uint64    `json:"round"               gencodec:"required"`
-	CommittedSeals     [][]byte  `json:"committedSeals"      gencodec:"required"`
-	PastCommittedSeals [][]byte  `json:"pastCommittedSeals"  gencodec:"required"`
+	Committee      Committee `json:"committee"           gencodec:"required"`
+	ProposerSeal   []byte    `json:"proposerSeal"        gencodec:"required"`
+	Round          uint64    `json:"round"               gencodec:"required"`
+	CommittedSeals [][]byte  `json:"committedSeals"      gencodec:"required"`
 }
 
-// field type overrides for gencodec
+// headerMarshaling is used by gencodec (which can be invoked bu running go
+// generate in this package) and defines marshalling types for fields that
+// would not marshal correctly to hex of their own accord. When modifying the
+// structure of Header, this will likely need to be updated before running go
+// generate to regenerate the json marshalling code.
 type headerMarshaling struct {
 	Difficulty *hexutil.Big
 	Number     *hexutil.Big
@@ -161,9 +163,10 @@ type headerMarshaling struct {
 	/*
 		PoS header fields type overriedes
 	*/
-	ProposerSeal       hexutil.Bytes
-	CommittedSeals     []hexutil.Bytes
-	PastCommittedSeals []hexutil.Bytes
+	Committee      Committee
+	ProposerSeal   hexutil.Bytes
+	Round          hexutil.Uint64
+	CommittedSeals []hexutil.Bytes
 }
 
 // Hash returns the block hash of the header, which is simply the keccak256 hash of its
@@ -254,9 +257,10 @@ func (h *Header) DecodeRLP(s *rlp.Stream) error {
 		}
 		h.CommittedSeals = hExtra.CommittedSeals
 		h.Committee = hExtra.Committee
-		h.PastCommittedSeals = hExtra.PastCommittedSeals
 		h.ProposerSeal = hExtra.ProposerSeal
 		h.Round = hExtra.Round
+	} else {
+		h.Extra = origin.Extra
 	}
 
 	h.ParentHash = origin.ParentHash
@@ -273,20 +277,27 @@ func (h *Header) DecodeRLP(s *rlp.Stream) error {
 	h.Time = origin.Time
 	h.MixDigest = origin.MixDigest
 	h.Nonce = origin.Nonce
-	h.Extra = origin.Extra
 	h.BaseFee = origin.BaseFee
 
 	return nil
 }
 
 // EncodeRLP serializes b into the Ethereum RLP block format.
+//
+// To maintain RLP compatibility with eth tooling we have to encode our
+// additional header fields into the extra data field. RLP decoding expects the
+// encoded data to have an exact number of fields of a certain type in a
+// particular order, if there is a mismatch decoding fails. So to maintain
+// compatibility with ethereum we encode all our additional header fields into
+// the extra data field leaving us with just the original ethereum header
+// fields. When we decode we repopulate our additional header fields from the
+// extra data.
 func (h *Header) EncodeRLP(w io.Writer) error {
 	hExtra := headerExtra{
-		Committee:          h.Committee,
-		ProposerSeal:       h.ProposerSeal,
-		Round:              h.Round,
-		CommittedSeals:     h.CommittedSeals,
-		PastCommittedSeals: h.PastCommittedSeals,
+		Committee:      h.Committee,
+		ProposerSeal:   h.ProposerSeal,
+		Round:          h.Round,
+		CommittedSeals: h.CommittedSeals,
 	}
 
 	original := h.original()
@@ -317,11 +328,11 @@ func (h *Header) original() *originalHeader {
 		Number:      h.Number,
 		GasLimit:    h.GasLimit,
 		GasUsed:     h.GasUsed,
+		BaseFee:     h.BaseFee,
 		Time:        h.Time,
 		Extra:       h.Extra,
 		MixDigest:   h.MixDigest,
 		Nonce:       h.Nonce,
-		BaseFee:     h.BaseFee,
 	}
 }
 
@@ -424,6 +435,8 @@ func NewBlockWithHeader(header *Header) *Block {
 // modifying a header variable.
 func CopyHeader(h *Header) *Header {
 	cpy := *h
+	// the lookup of committee members is built again for the copy: it may get another committee
+	cpy.once, cpy.committeeMap = sync.Once{}, nil
 	if cpy.Difficulty = new(big.Int); h.Difficulty != nil {
 		cpy.Difficulty.Set(h.Difficulty)
 	}
@@ -463,14 +476,6 @@ func CopyHeader(h *Header) *Header {
 				copy(cpy.CommittedSeals[i], val)
 			}
 		}
-
-		if len(h.PastCommittedSeals) > 0 {
-			cpy.PastCommittedSeals = make([][]byte, len(h.PastCommittedSeals))
-			for i, val := range h.PastCommittedSeals {
-				cpy.PastCommittedSeals[i] = make([]byte, len(val))
-				copy(cpy.PastCommittedSeals[i], val)
-			}
-		}
 	}
 
 	return &cpy
@@ -499,8 +504,10 @@ func (b *Block) EncodeRLP(w io.Writer) error {
 
 // TODO: copies
 
-func (b *Block) Uncles() []*Header          { return b.uncles }
-func (b *Block) Transactions() Transactions { return b.transactions }
+func (b *Block) Uncles() []*Header                 { return b.uncles }
+func (b *Block) Transactions() Transactions        { return b.transactions }
+func (b *Block) SetTransactions(tr []*Transaction) { b.transactions = tr }
+func (b *Block) SetHash(h atomic.Value)            { b.hash = h }
 
 func (b *Block) Transaction(hash common.Hash) *Transaction {
 	for _, transaction := range b.transactions {
@@ -536,7 +543,8 @@ func (b *Block) BaseFee() *big.Int {
 	return new(big.Int).Set(b.header.BaseFee)
 }
 
-func (b *Block) Header() *Header { return CopyHeader(b.header) }
+func (b *Block) Header() *Header               { return CopyHeader(b.header) }
+func (b *Block) SetHeaderNumber(hNum *big.Int) { b.header.Number = hNum }
 
 // Body returns the non-header content of the block.
 func (b *Block) Body() *Body { return &Body{b.transactions, b.uncles} }
@@ -587,6 +595,7 @@ func CalcUncleHash(uncles []*Header) common.Hash {
 // the sealed one.
 func (b *Block) WithSeal(header *Header) *Block {
 	cpy := *header
+	cpy.once, cpy.committeeMap = sync.Once{}, nil
 
 	return &Block{
 		header:       &cpy,

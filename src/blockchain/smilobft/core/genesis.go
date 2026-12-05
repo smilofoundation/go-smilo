@@ -555,6 +555,14 @@ func (g *Genesis) SetBFT() error {
 
 	} else if g.Config.Tendermint != nil && g.Config.AutonityContractConfig != nil {
 		var committee types.Committee
+		// The delegated proof of stake contract (Autonity 0.10.1) has validators with a bonded stake, the
+		// first Tendermint contract (0.7.0) users of the type validator with a stake.
+		for _, v := range g.Config.AutonityContractConfig.GetValidators() {
+			committee = append(committee, types.CommitteeMember{
+				Address:     *v.Address,
+				VotingPower: new(big.Int).Set(v.BondedStake),
+			})
+		}
 		for _, v := range g.Config.AutonityContractConfig.Users {
 			if v.Type == params.UserValidator {
 				member := types.CommitteeMember{

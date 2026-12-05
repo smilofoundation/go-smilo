@@ -217,6 +217,9 @@ type Server struct {
 
 	// raft peers info
 	checkPeerInRaft func(*enode.Node) bool
+
+	consensusNodes []*enode.Node
+	trusted        sync.Map
 }
 
 type peerOpFunc func(map[enode.ID]*Peer)
@@ -398,7 +401,7 @@ func (srv *Server) UpdateWhitelist(enodes []*enode.Node) {
 	for _, connectedPeer := range srv.Peers() {
 		found := false
 		for _, whitelistedEnode := range enodes {
-			if connectedPeer.Node().ID() == whitelistedEnode.ID() {
+			if connectedPeer.ID() == whitelistedEnode.ID() {
 				found = true
 				break
 			}
@@ -428,6 +431,46 @@ func (srv *Server) UpdateWhitelist(enodes []*enode.Node) {
 
 	srv.StaticNodes = enodes
 	srv.TrustedNodes = enodes
+}
+
+// UpdateConsensusEnodes is responsible to make sure that
+// a node belonging to the consensus committee is fully connected
+// to the other consensus committee nodes (Autonity 0.10.1). It does not touch the peers which
+// go-smilo's network permissioning (UpdateWhitelist) accepts.
+func (srv *Server) UpdateConsensusEnodes(enodes []*enode.Node) {
+	// Check for peers that needs to be disconnected
+	for _, connectedPeer := range srv.consensusNodes {
+		found := false
+		for _, committeeEnode := range enodes {
+			if connectedPeer.ID() == committeeEnode.ID() {
+				found = true
+				break
+			}
+		}
+		if !found {
+			log.Debug("dropping node from static peers", "enode", connectedPeer.String())
+			srv.RemoveTrustedPeer(connectedPeer)
+			srv.dialsched.removeStatic(connectedPeer)
+		}
+	}
+
+	// Check for peers that needs to be connected
+	for _, committeeEnode := range enodes {
+		found := false
+		for _, oldEnode := range srv.consensusNodes {
+			if oldEnode.ID() == committeeEnode.ID() {
+				found = true
+				break
+			}
+		}
+		if !found {
+			log.Debug("connecting to validator", "enode", committeeEnode.String())
+			srv.AddTrustedPeer(committeeEnode)
+			srv.AddPeer(committeeEnode)
+		}
+	}
+
+	srv.consensusNodes = enodes
 }
 
 // SubscribeEvents subscribes the given channel to peer events
@@ -698,6 +741,7 @@ func (srv *Server) setupDialScheduler() {
 		clock:          srv.clock,
 
 		historyExpiration: srv.DialHistoryExpiration,
+		trusted:           &srv.trusted,
 	}
 	if srv.EnableNodePermissionFlag {
 		config.maxDialPeers = 0 // only the whitelist, which is dialed as static nodes
@@ -779,12 +823,11 @@ func (srv *Server) run() {
 	var (
 		peers        = make(map[enode.ID]*Peer)
 		inboundCount = 0
-		trusted      = make(map[enode.ID]bool, len(srv.TrustedNodes))
 	)
 	// Put trusted nodes into a map to speed up checks.
 	// Trusted peers are loaded on startup or added via AddTrustedPeer RPC.
 	for _, n := range srv.TrustedNodes {
-		trusted[n.ID()] = true
+		srv.trusted.Store(n.ID(), n)
 	}
 
 running:
@@ -798,7 +841,7 @@ running:
 			// This channel is used by AddTrustedPeer to add a node
 			// to the trusted node set.
 			srv.log.Trace("Adding trusted node", "node", n)
-			trusted[n.ID()] = true
+			srv.trusted.Store(n.ID(), n)
 			if p, ok := peers[n.ID()]; ok {
 				p.rw.set(trustedConn, true)
 			}
@@ -807,7 +850,7 @@ running:
 			// This channel is used by RemoveTrustedPeer to remove a node
 			// from the trusted node set.
 			srv.log.Trace("Removing trusted node", "node", n)
-			delete(trusted, n.ID())
+			srv.trusted.Delete(n.ID())
 			if p, ok := peers[n.ID()]; ok {
 				p.rw.set(trustedConn, false)
 			}
@@ -820,7 +863,7 @@ running:
 		case c := <-srv.checkpointPostHandshake:
 			// A connection has passed the encryption handshake so
 			// the remote identity is known (but hasn't been verified yet).
-			if trusted[c.node.ID()] {
+			if _, found := srv.trusted.Load(c.node.ID()); found {
 				// Ensure that the trusted flag is set before checking against MaxPeers.
 				c.flags |= trustedConn
 			}
@@ -974,13 +1017,25 @@ func (srv *Server) listenLoop() {
 		}()
 	}
 }
+func isTrustedIP(trusted *sync.Map, remoteIP net.IP) bool {
+	res := false
+	trusted.Range(func(key, value interface{}) bool {
+		node := value.(*enode.Node)
+		if node.IP().Equal(remoteIP) {
+			res = true
+			return false
+		}
+		return true
+	})
+	return res
+}
 
 func (srv *Server) checkInboundConn(remoteIP net.IP) error {
 	if remoteIP == nil {
 		return nil
 	}
 	// Reject connections that do not match NetRestrict.
-	if srv.NetRestrict != nil && !srv.NetRestrict.Contains(remoteIP) {
+	if srv.NetRestrict != nil && !srv.NetRestrict.Contains(remoteIP) && !isTrustedIP(&srv.trusted, remoteIP) {
 		return fmt.Errorf("not in netrestrict list")
 	}
 	// Reject Internet peers that try too often.
@@ -1091,6 +1146,7 @@ func (srv *Server) setupConn(c *conn, flags connFlag, dialDest *enode.Node) erro
 		return DiscUnexpectedIdentity
 	}
 	c.caps, c.name = phs.Caps, phs.Name
+	// This actually runs the conn and returns when the conn shuts down
 	err = srv.checkpoint(c, srv.checkpointAddPeer)
 	if err != nil {
 		clog.Trace("Rejected peer", "err", err)
