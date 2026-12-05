@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"math/big"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -197,5 +198,30 @@ func TestCopyHeaderKeepsEveryField(t *testing.T) {
 		if !reflect.DeepEqual(original.Field(i).Interface(), cpy.Field(i).Interface()) {
 			t.Errorf("field %s is not copied: have %v, want %v", name, cpy.Field(i).Interface(), original.Field(i).Interface())
 		}
+	}
+}
+
+// A node of an earlier release sends the fields of Tendermint for every header, round as a
+// number. A client of this release reads the header of such a node: the fields count only for
+// a Tendermint header (a spec client of the regression suite could not start a node otherwise).
+func TestHeaderJSONOfAnEarlierReleaseWithOtherEngine(t *testing.T) {
+	data := []byte(`{"parentHash":"0x0000000000000000000000000000000000000000000000000000000000000001",
+		"sha3Uncles":"0x1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347",
+		"miner":"0x0000000000000000000000000000000000000000",
+		"stateRoot":"0x0000000000000000000000000000000000000000000000000000000000000000",
+		"transactionsRoot":"0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421",
+		"receiptsRoot":"0x0000000000000000000000000000000000000000000000000000000000000000",
+		"logsBloom":"0x` + strings.Repeat("00", 256) + `",
+		"difficulty":"0x1","number":"0x7","gasLimit":"0x0","gasUsed":"0x0","timestamp":"0x0",
+		"extraData":"0x0102",
+		"mixHash":"0x63746963616c2062797a616e74696e65206661756c7420746f6c6572616e6365",
+		"nonce":"0x0000000000000000",
+		"committee":null,"committedSeals":null,"round":0,"proposerSeal":null,"size":"0x1ff"}`)
+	var header Header
+	if err := json.Unmarshal(data, &header); err != nil {
+		t.Fatalf("the header of an earlier release is not read: %v", err)
+	}
+	if header.Number.Uint64() != 7 || string(header.Extra) != "\x01\x02" || header.Round != 0 {
+		t.Errorf("header: number %v, extra %x, round %d", header.Number, header.Extra, header.Round)
 	}
 }

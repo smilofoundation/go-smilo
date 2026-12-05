@@ -91,12 +91,6 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 		MixDigest   *common.Hash    `json:"mixHash"          gencodec:"required"`
 		Nonce       *BlockNonce     `json:"nonce"            gencodec:"required"`
 		BaseFee     *hexutil.Big    `json:"baseFeePerGas" rlp:"optional"`
-
-		// only in the header of a Tendermint chain
-		Committee      []MarshalledMember `json:"committee"`
-		ProposerSeal   *hexutil.Bytes     `json:"proposerSeal"`
-		Round          *hexutil.Uint64    `json:"round"`
-		CommittedSeals []hexutil.Bytes    `json:"committedSeals"`
 	}
 	var dec Header
 	if err := json.Unmarshal(input, &dec); err != nil {
@@ -167,25 +161,36 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 	h.Nonce = *dec.Nonce
 
 	if h.MixDigest == TendermintDigest {
+		// Only a Tendermint header has these fields. They are not read from the others: a node
+		// of an earlier release sends them for every header, with other types (round as a number).
+		var bft struct {
+			Committee      []MarshalledMember `json:"committee"`
+			ProposerSeal   *hexutil.Bytes     `json:"proposerSeal"`
+			Round          *hexutil.Uint64    `json:"round"`
+			CommittedSeals []hexutil.Bytes    `json:"committedSeals"`
+		}
+		if err := json.Unmarshal(input, &bft); err != nil {
+			return err
+		}
 		h.Committee = nil
-		for _, member := range dec.Committee {
+		for _, member := range bft.Committee {
 			power := member.VotingPower
 			if power == nil {
 				return errors.New("missing required field 'votingPower' for a member of the committee of Header")
 			}
 			h.Committee = append(h.Committee, CommitteeMember{Address: member.Address, VotingPower: (*big.Int)(power)})
 		}
-		if dec.ProposerSeal != nil {
-			h.ProposerSeal = *dec.ProposerSeal
+		if bft.ProposerSeal != nil {
+			h.ProposerSeal = *bft.ProposerSeal
 		}
-		if dec.Round != nil {
-			h.Round = uint64(*dec.Round)
+		if bft.Round != nil {
+			h.Round = uint64(*bft.Round)
 		}
-		if dec.CommittedSeals == nil {
+		if bft.CommittedSeals == nil {
 			return errors.New("missing required field 'committedSeals' for Header")
 		}
-		h.CommittedSeals = make([][]byte, len(dec.CommittedSeals))
-		for k, v := range dec.CommittedSeals {
+		h.CommittedSeals = make([][]byte, len(bft.CommittedSeals))
+		for k, v := range bft.CommittedSeals {
 			h.CommittedSeals[k] = v
 		}
 	}
