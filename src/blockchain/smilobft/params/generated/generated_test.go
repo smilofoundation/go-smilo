@@ -1,6 +1,7 @@
 package generated
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -33,4 +34,14 @@ func TestAbiJSONGivesTheAbi(t *testing.T) {
 		require.Equal(t, len(contract.abi.Events), len(parsed.Events), name)
 		require.NotEmpty(t, contract.code, name+" has no bytecode")
 	}
+}
+
+// The RPC gives the ABI of the Autonity contract as JSON (tendermint_getContractABI): it has to read back.
+func TestAbiMarshalsAndReadsBack(t *testing.T) {
+	data, err := json.Marshal(&AutonityAbi)
+	require.NoError(t, err)
+	var back abi.ABI
+	require.NoError(t, json.Unmarshal(data, &back))
+	require.Equal(t, len(AutonityAbi.Methods), len(back.Methods))
+	require.Equal(t, len(AutonityAbi.Events), len(back.Events))
 }
