@@ -265,6 +265,28 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - `go get` of the new version into `build/regression.mod` raises other modules too (1.10.16: `golang-set`, `graphql-go`, `go-nat-pmp`, `karalabe/usb`); `go.mod` of go-smilo does not follow, the regression build does.
 - A verification chain started with `nohup ... &` inside a tool call was gone minutes later with no status file and no error. Start it as a background task of the session and look for the first line of `status` before doing other work.
 
+## Porting Autonity releases
+
+**TLDR:** the replay takes Autonity's choices for everything it touches. Read the whole diff of each shared file for a go-smilo rule it dropped, and run the tests of the old code paths, not only the new ones.
+
+- A replay of `params/protocol_params.go` changed `GenesisDifficulty` from 131072 to 0 (Autonity's genesis has no proof of work). That changes the genesis hash of every chain which is not a BFT one, and the total difficulty in `TestReorg*`. Found by `TestSetupGenesis`, which has the hash of a custom genesis.
+- Autonity runs London from genesis and checks the EIP-1559 header attributes always (`misc.VerifyEip1559Header`); go-smilo has London off. Gate each such check on `IsLondon`, or a block is refused for a base fee it never had.
+- Upstream tests which make a Tendermint genesis use `Validators`; go-smilo's older tests used `Users` with `Prepare`. Keep both generations: restore the old test file from the commit before the port when the replay overwrote it (the old contract path is still used by Sport, SportDAO and Istanbul).
+- `enode.ParseV4` of go-smilo does not resolve host names (Autonity's does, through a global resolver). Code which only needs the key of an enode (validator address, the enode check) parses with `ParseV4CustomResolve` and a resolver which returns any address.
+- A merge can change a random test into one which panics one time in fifty: `rand.Intn(round+1-1)` is `Intn(0)` in round 0. Run a randomised package five times before you believe it.
+- A test which waits for an event in code which was rewritten can pass without testing anything (our stop test passed with the old bug in, because a commit at the same height starts no new round). Break the code on purpose, with the whole old behaviour and not half of it, and see the test fail.
+- A header copy has to forget the cached committee lookup of the original (`CopyHeader`, `WithSeal`): a copy which gets another committee finds the members of the old one.
+- A helper which signs with a fixed chain id (1337 in Autonity's tests) gives `invalid sender` on a network with another one: ask the client for the chain id.
+- Autonity's `common/` has packages which go-smilo keeps in `cmn/` (`graph`, `keygenerator`, `ratelimit`, `etherutils`, `acdefault`): the replay script maps them, check it when a new one appears.
+- go-smilo's `accounts/abi` is its own copy and is behind the vendored one in places (`ConvertType` was missing); generated bindings of a newer abigen can need what it lacks.
+- go-smilo's enode whitelist (`UpdateWhitelist`, fed by `UpdateEnodesWhitelist` after every block) drops every connected peer which is not in it, permissioned or not. It comes from the genesis for block 1 and from the contract after: with a contract which has no `getWhitelist` (0.10.1) an empty one dropped all peers of a new two validator chain after block 1, and one made of the committee alone dropped a validator outside of the committee, which then could not follow the chain. Both lists are the validators of the contract now (`getValidators`, `getValidator`). A live network with two validators or a validator outside of the committee is what shows it: the five validator tests did not.
+- The transaction of a contract upgrade (bytecode and abi) is larger than the default limit of the pool (32KB, `CustomTransactionSizeLimit`; the config accepts up to 128). It fails with `oversized data`.
+- go-smilo's `abi` sets a struct from a tuple by position: the Go struct needs the fields of the Solidity struct in its order and with plain types (`common.Address`, not `*common.Address`), or the unpack panics deep in `reflect`.
+- `enode.ParseV4WithResolve` is the parse which uses the resolver set with `enode.SetResolveFunc`; `ParseV4` never resolves a name.
+- A live test which passes is not proof that it tests anything. The byzantine test (`TestTendermintOneMalicious`) had passed since 0.6.0 with its engine override commented out: no block was ever changed. It now counts the blocks the byzantine validator made and fails when there are none; with the committee check of `VerifyProposal` turned off it fails (checked).
+- Upstream skips `TestRewardDistribution` ("to be done in epoch approach"): its `ok` in a run is a skip. `TestACGasFeesReachTheContract` (ours) holds the fee rule: what the transactions paid is, to the wei, in the contract and the liquid contracts of the validators after the epoch.
+- `go vet` after a replay: read the lines about locks copied by value for new fields (`sync.Once` in the header); a copy of a used `Once` keeps its state.
+
 ## Merging and releasing
 
 **TLDR:** one pull request at a time, and claim only what the tagged commit does.

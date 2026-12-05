@@ -13,24 +13,21 @@ import (
 
 var (
 	dynamicRpcs = []string{
-		"aut_operatorAccount",
-		"aut_committeeSize",
+		"aut_getOperator",
+		"aut_getMaxCommitteeSize",
 		"aut_deployer",
 		"aut_allowance",
+		"aut_name",
+		"aut_symbol",
 		"aut_getNewContract",
-		"aut_getState",
 		"aut_getVersion",
 		"aut_getCommittee",
 		"aut_getValidators",
-		"aut_getStakeholders",
-		"aut_getWhitelist",
 		"aut_balanceOf",
 		"aut_totalSupply",
-		"aut_getUser",
 		"aut_getMaxCommitteeSize",
-		"aut_getMinimumGasPrice",
+		"aut_getMinimumBaseFee",
 		"aut_getProposer",
-		"aut_dumpEconomicMetrics",
 	}
 )
 
@@ -42,7 +39,7 @@ func TestDynamicRpcs(t *testing.T) {
 		numValidators: 1,
 		numBlocks:     1,
 		finalAssert: func(t *testing.T, validators map[string]*testNode) {
-			n := validators["VA"]
+			n := validators["V0"]
 			validatorAddress := n.EthAddress().String()
 			ep := n.node.HTTPEndpoint()
 			for _, method := range dynamicRpcs {
@@ -71,8 +68,8 @@ func TestDynamicRpcs(t *testing.T) {
 				require.NoError(t, err)
 
 				// Check that there was no error and that a result was returned.
-				assert.NotNil(t, responseMap["result"], method)
-				assert.Nil(t, responseMap["error"], method)
+				assert.NotNil(t, responseMap["result"])
+				assert.Nil(t, responseMap["error"])
 			}
 		},
 	}
@@ -88,7 +85,7 @@ type rpcCall struct {
 
 func callRPC(t *testing.T, ep string, payload []byte) []byte {
 	resp, err := http.Post(ep, "application/json", bytes.NewBuffer(payload)) // nolint gosec complains about variable url
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	defer resp.Body.Close()
 	respBytes, err := ioutil.ReadAll(resp.Body)
 	assert.NoError(t, err)

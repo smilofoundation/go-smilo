@@ -89,7 +89,8 @@ func (ac *Contract) GetCommitteeEnodes(block *types.Block, db *state.StateDB) (*
 	return ac.callGetCommitteeEnodes(db, block.Header())
 }
 
-// UpdateEnodesWhitelist gives the enodes of the committee to the network permissioning (--permissioned)
+// UpdateEnodesWhitelist gives the enodes of the validators (the whole set, not only the committee: a
+// validator outside of the committee has to stay connected to follow the chain) to the network permissioning (--permissioned)
 // of the node. Block 1 uses the whitelist of the genesis: the contract is deployed in it.
 func (ac *Contract) UpdateEnodesWhitelist(state *state.StateDB, block *types.Block) error {
 	newWhitelist, err := ac.GetWhitelist(block, state)
@@ -108,7 +109,7 @@ func (ac *Contract) GetWhitelist(block *types.Block, db *state.StateDB) (*types.
 		// use genesis block whitelist
 		return ac.bc.ReadEnodeWhitelist(false), nil
 	}
-	return ac.GetCommitteeEnodes(block, db)
+	return ac.callGetValidatorEnodes(db, block.Header())
 }
 
 func (ac *Contract) GetMinimumBaseFee(block *types.Header, db *state.StateDB) (uint64, error) {

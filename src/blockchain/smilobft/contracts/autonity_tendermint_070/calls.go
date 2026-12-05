@@ -199,6 +199,40 @@ func (ac *Contract) callGetCommitteeEnodes(state *state.StateDB, header *types.H
 	return types.NewNodes(returnedEnodes, false), nil
 }
 
+// callGetValidatorEnodes returns the enodes of all the validators of the contract, in the
+// committee or not. Autonity 0.10.1 has no getWhitelist: the validators are the members known
+// to the contract.
+func (ac *Contract) callGetValidatorEnodes(state *state.StateDB, header *types.Header) (*types.Nodes, error) {
+	var addresses []common.Address
+	if err := ac.AutonityContractCall(state, header, "getValidators", &addresses); err != nil {
+		return nil, err
+	}
+	enodes := make([]string, 0, len(addresses))
+	for _, address := range addresses {
+		// the fields of the Validator struct of the contract, in its order (the abi package sets a
+		// struct by position)
+		var validator struct {
+			Treasury          common.Address
+			Addr              common.Address
+			Enode             string
+			CommissionRate    *big.Int
+			BondedStake       *big.Int
+			TotalSlashed      *big.Int
+			LiquidContract    common.Address
+			LiquidSupply      *big.Int
+			RegistrationBlock *big.Int
+			State             uint8
+		}
+		if err := ac.AutonityContractCall(state, header, "getValidator", &validator, address); err != nil {
+			return nil, err
+		}
+		if validator.Enode != "" {
+			enodes = append(enodes, validator.Enode)
+		}
+	}
+	return types.NewNodes(enodes, false), nil
+}
+
 func (ac *Contract) callGetMinimumBaseFee(state *state.StateDB, header *types.Header) (uint64, error) {
 	minBaseFee := new(big.Int)
 	err := ac.AutonityContractCall(state, header, "getMinimumBaseFee", &minBaseFee)

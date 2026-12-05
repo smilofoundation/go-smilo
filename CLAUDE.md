@@ -34,10 +34,9 @@ All node code is in `src/blockchain/smilobft/`. The module is `go-smilo` and dep
 ## Tests
 
 ```
-go test $(go list ./src/blockchain/smilobft/... | grep -v '/consensus/test$\|/consensus/test_legacy$')
+go test $(go list ./src/blockchain/smilobft/... | grep -v '/consensus/test$')
 go test -tags faulty ./src/blockchain/smilobft/consensus/sport/smilobftcore/   # byzantine validators
 .github/scripts/consensus-tests.sh test '.'          # live Tendermint networks, hours
-.github/scripts/consensus-tests.sh test_legacy '.'
 make test-e2e                                        # real geth and blackbox processes
 make test-regression                                 # Docker specs
 ```

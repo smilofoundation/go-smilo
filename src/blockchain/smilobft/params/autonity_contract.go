@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/cmn/acdefault"
 	"math/big"
+	"net"
 	"reflect"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -231,7 +232,9 @@ type Validator struct {
 
 // getAddressFromEnode gets the account address from the validator's enode.
 func (u *Validator) getAddressFromEnode() (common.Address, error) {
-	n, err := enode.ParseV4(u.Enode)
+	// Only the key of the enode is needed: a host name is accepted without being resolved, as the
+	// enode check of the contract does.
+	n, err := enode.ParseV4CustomResolve(u.Enode, func(string) ([]net.IP, error) { return []net.IP{{127, 0, 0, 1}}, nil })
 	if err != nil {
 		return common.Address{}, fmt.Errorf("failed to parse enode %q, error:%v", u.Enode, err)
 	}

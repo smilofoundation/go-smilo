@@ -59,6 +59,33 @@ func TestGenesisDeploysAutonityContractWithDefaultCodeSize(t *testing.T) {
 	require.True(t, size > params.MaxCodeSize, "the contract fits in the default limit now: %d bytes", size)
 }
 
+// The whitelist of block 1 is the one written by the genesis. With a Tendermint chain of the
+// delegated proof of stake contract the validators are the only members: an empty whitelist
+// dropped every peer of a new chain right after its first block (the live two validator tests
+// stalled).
+func TestGenesisWhitelistHasTheValidators(t *testing.T) {
+	first, second := validator(t), validator(t)
+	genesis := tendermintGenesis(t, first, second)
+	require.NoError(t, genesis.Config.AutonityContractConfig.Prepare(params.AutonityVersionTendermint))
+	require.NoError(t, genesis.SetBFT())
+
+	db := rawdb.NewMemoryDatabase()
+	_, err := genesis.Commit(db)
+	require.NoError(t, err)
+
+	list := rawdb.ReadEnodeWhitelist(db, false).List
+	require.Len(t, list, 2)
+	want := map[enode.ID]bool{}
+	for _, v := range []*params.Validator{first, second} {
+		n, err := enode.ParseV4(v.Enode)
+		require.NoError(t, err)
+		want[n.ID()] = true
+	}
+	for _, n := range list {
+		require.True(t, want[n.ID()], "unexpected enode %v", n)
+	}
+}
+
 func TestGenesisRejectsAutonityValidatorWithoutEnode(t *testing.T) {
 	genesis := tendermintGenesis(t, validator(t), &params.Validator{Treasury: common.HexToAddress("0x1234"), BondedStake: big.NewInt(100)})
 	err := genesis.Config.AutonityContractConfig.Prepare(params.AutonityVersionTendermint)

@@ -494,8 +494,16 @@ func (g *Genesis) Commit(db ethdb.Database) (*types.Block, error) {
 
 	if config.AutonityContractConfig != nil {
 		log.Warn("Genesis, AutonityContractConfig is defined, will get AutonityContractConfig.Users and WriteEnodeWhitelist")
-		enodes := make([]string, 0, len(g.Config.AutonityContractConfig.Users))
+		enodes := make([]string, 0, len(config.AutonityContractConfig.Users)+len(config.AutonityContractConfig.GetValidators()))
 		for _, v := range config.AutonityContractConfig.Users {
+			if v.Enode != "" {
+				enodes = append(enodes, v.Enode)
+			}
+		}
+
+		// The validators of the delegated proof of stake contract (Autonity 0.10.1) are permitted too:
+		// without them the whitelist of block 1 is empty, which drops every peer of a new chain.
+		for _, v := range config.AutonityContractConfig.GetValidators() {
 			if v.Enode != "" {
 				enodes = append(enodes, v.Enode)
 			}

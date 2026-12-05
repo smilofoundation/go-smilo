@@ -40,6 +40,15 @@ SKIP_RANGE = re.compile(
 )
 
 
+# packages upstream keeps under common/ which go-smilo keeps in its own cmn/
+CMN = ("acdefault", "graph", "keygenerator", "ratelimit", "etherutils")
+
+
+def is_cmn(path):
+    parts = path.split("/")
+    return len(parts) >= 2 and parts[0] == "common" and parts[1] in CMN
+
+
 def contract_dir():
     """The Autonity contract package of the newest contract version."""
     found = sorted(glob.glob(SM + "contracts/autonity_tendermint_[0-9]*"))
@@ -50,7 +59,7 @@ def contract_dir():
 
 def our_path(path, contract):
     # cmn is not a copy of common: changes to common belong to the vendored package
-    if path.split("/")[0] in VENDORED and not path.startswith("common/acdefault/"):
+    if path.split("/")[0] in VENDORED and not is_cmn(path):
         return "vendor/github.com/ethereum/go-ethereum/" + path
     for prefix, target in (
         ("contracts/autonity/contract/", contract + "contract/"),
@@ -59,6 +68,10 @@ def our_path(path, contract):
         ("autonity/", contract),
         ("cmd/autonity/", SM + "cmd/geth/"),
         ("common/acdefault/", SM + "cmn/acdefault/"),
+        ("common/graph/", SM + "cmn/graph/"),
+        ("common/keygenerator/", SM + "cmn/keygenerator/"),
+        ("common/ratelimit/", SM + "cmn/ratelimit/"),
+        ("common/etherutils/", SM + "cmn/etherutils/"),
     ):
         if path.startswith(prefix):
             return target + path[len(prefix):]
@@ -72,12 +85,12 @@ def rewrite_imports(data, path, contract):
 
     def repl(match):
         rest = match.group(1)
-        if rest.split("/")[0] in VENDORED and not rest.startswith("common/acdefault"):
+        if rest.split("/")[0] in VENDORED and not is_cmn(rest):
             return '"github.com/ethereum/go-ethereum/' + rest + '"'
         if rest in ("autonity", "contracts/autonity"):
             rest = "contracts/" + package
-        elif rest == "common/acdefault":
-            rest = "cmn/acdefault"
+        elif is_cmn(rest):
+            rest = "cmn/" + rest[len("common/"):]
         return '"go-smilo/' + SM + rest + '"'
 
     text = data.decode("utf-8", "surrogateescape")
