@@ -245,6 +245,23 @@ func TestGraphQLBlockSerialization(t *testing.T) {
 			want: `{"data":{"block":{"number":10,"call":{"data":"0x","status":1}}}}`,
 			code: 200,
 		},
+		// go-ethereum 1.10.15 (#24191): the parent of a block is found, and genesis has none
+		{
+			body: `{"query": "{block(number:5){parent{number}}}"}`,
+			want: `{"data":{"block":{"parent":{"number":4}}}}`,
+			code: 200,
+		},
+		{
+			body: `{"query": "{block(number:0){parent{number}}}"}`,
+			want: `{"data":{"block":{"parent":null}}}`,
+			code: 200,
+		},
+		// go-ethereum 1.10.15 (#24190): the blocks query stops at the first block which does not exist
+		{
+			body: `{"query": "{blocks(from:9,to:13){number}}"}`,
+			want: `{"data":{"blocks":[{"number":9},{"number":10}]}}`,
+			code: 200,
+		},
 	} {
 		resp, err := http.Post(fmt.Sprintf("%s/graphql", stack.HTTPEndpoint()), "application/json", strings.NewReader(tt.body))
 		if err != nil {
