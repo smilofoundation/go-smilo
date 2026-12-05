@@ -20,11 +20,9 @@ import (
 	"context"
 	"sync"
 
-	"go-smilo/src/blockchain/smilobft/cmn"
-
-	"go-smilo/src/blockchain/smilobft/rpc"
-
 	"go-smilo/src/blockchain/smilobft"
+	"go-smilo/src/blockchain/smilobft/cmn"
+	"go-smilo/src/blockchain/smilobft/rpc"
 )
 
 // PublicDownloaderAPI provides an API which gives information about the current synchronisation status.

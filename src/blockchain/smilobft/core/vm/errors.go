@@ -39,6 +39,14 @@ var (
 	ErrGasUintOverflow          = errors.New("gas uint64 overflow")
 	ErrInvalidCode              = errors.New("invalid code: must not begin with 0xef")
 	ErrNonceUintOverflow        = errors.New("nonce uint64 overflow")
+
+	// errStopToken is an internal token indicating interpreter loop termination,
+	// never returned to outside callers.
+	errStopToken = errors.New("stop token")
+
+	// errSmiloReadOnly is returned by an opcode which writes (SSTORE, LOG, CREATE, CREATE2, SELFDESTRUCT)
+	// when the call is read-only for go-smilo's private state: a public call made from a private one.
+	errSmiloReadOnly = errors.New("VM in read-only mode. Mutating opcode prohibited")
 )
 
 // ErrStackUnderflow wraps an evm error when the items on the stack less

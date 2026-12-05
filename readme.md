@@ -80,7 +80,7 @@ This command will:
 The second most common scenario is people wanting to simply interact with the Smilo Proof of Resource and Time (SPoRT) network quickly:
 
 To do so:
-`geth --sport --syncmode fast --verbosity 3`
+`geth --sport --syncmode snap --verbosity 3`
 
 ### A Full node on the Smilo test network
 

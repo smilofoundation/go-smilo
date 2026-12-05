@@ -155,7 +155,6 @@ func (t *VMTest) newEVM(statedb *state.StateDB, vmconfig vm.Config) *vm.EVM {
 		GasLimit:    t.json.Env.GasLimit,
 		Difficulty:  t.json.Env.Difficulty,
 	}
-	vmconfig.NoRecursion = true
 	return vm.NewEVM(context, txContext, statedb, statedb, params.MainnetChainConfig, vmconfig)
 }
 

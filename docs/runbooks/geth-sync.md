@@ -1,13 +1,13 @@
 # Sync with go-ethereum
 
-**TLDR:** go-smilo's node code is based on go-ethereum 1.10.13, synced from 1.9.7 so far. Autonity 0.10.1 and later are based on 1.10.16, so this sync comes before porting them. Take go-ethereum one patch release at a time.
+**TLDR:** go-smilo's node code is based on go-ethereum 1.10.14, synced from 1.9.7 so far. Autonity 0.10.1 and later are based on 1.10.16, so this sync comes before porting them. Take go-ethereum one patch release at a time.
 
 Read the [upgrade gotchas](../upgrade-gotchas.md) first.
 
-## Where things stand (checked 2026-12-03)
+## Where things stand (checked 2026-12-04)
 
-- go-smilo node code: geth 1.10.13, Quorum 2.6.0 (`params/version.go`). Steps 1.9.8 to 1.10.13 are done.
-- Vendored go-ethereum packages (`common`, `crypto`, `rlp` and so on): 1.10.13 (`vendor/modules.txt`).
+- go-smilo node code: geth 1.10.14, Quorum 2.6.0 (`params/version.go`). Steps 1.9.8 to 1.10.14 are done.
+- Vendored go-ethereum packages (`common`, `crypto`, `rlp` and so on): 1.10.14 (`vendor/modules.txt`).
 - Autonity releases, by the newest geth release in their history:
   - 0.6.0: 1.9.15
   - 0.7.0 and 0.7.1: 1.9.23
@@ -76,11 +76,13 @@ python3 -I .github/scripts/replay-upstream.py /path/to/geth v1.9.8..v1.9.9
 - Then `go build` and `go vet` of all packages, which finds imports a resolution has doubled.
 - Before the unit tests: `git submodule update --init src/blockchain/smilobft/tests/testdata`, or the vector tests pass without running anything.
 - In `params/version.go`, set both `VersionPatch` and `SmiloVersionPatch`, and set `SmiloMinorPatch` to 0. Check with `go run ./src/blockchain/smilobft/cmd/geth version`.
+- Start the chain as a background task of the session (not `nohup ... &` in a tool call, which was gone minutes later without a status file) and check that `status` has its first line before anything else.
 - Fix the unit tests before the chain: run `go test` of the packages which failed (a first unit run lists them all) and start the verification chain only on a tree you will not touch again. A change of Go code during the chain makes its results about another tree.
 - Compare both binaries by what they do, not only by their tests: `--help` (commands and flags), a config file both ways, a `--dev` data directory old, new, old, new, and the legacy flags by starting the node with them (`--rpc --rpcport N` must serve HTTP).
 - Load a config file written by `dumpconfig` of the previous release in the new `geth`: `geth --config old.toml dumpconfig`. It must start.
 - Read the commits of the next release for fixes of this one, and take those along: `git log v<this>..v<next> --format=%s`. 1.9.8 needed one from 1.9.9.
 - Write down in the pull request what was left out.
+- Where a release rewrites core files for upstream's own plans (1.10.14: the Merge in `core/headerchain.go`, `core/blockchain.go`, `eth/handler.go`), keep our file and port the independent commits one by one: `git log --oneline v<this>..v<next> -- <file>` names them. Compile errors lead you through a take-it-all merge one name at a time.
 - Where a release rewrites a component, read upstream's later commits to those files, not only the next release: `git log v<this>..v1.10.16 -- <files>`. Take the fixes of what it brought in before releasing.
 - Compare each package upstream rewrote with upstream's, file by file. The merge can miss what raises no conflict.
 - A new `eth` protocol version goes into every table of `consensus/protocol.go`.

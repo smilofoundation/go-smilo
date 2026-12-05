@@ -65,7 +65,7 @@ var LightClientGPO = gasprice.Config{
 var Defaults = Config{
 	// go-ethereum 1.10.4 flips this to snap sync. Snap sync of go-smilo's six-field accounts has only run in
 	// unit tests, so the default stays fast sync; --syncmode snap is there for who wants it.
-	SyncMode: downloader.FastSync,
+	SyncMode: downloader.SnapSync,
 	Ethash: ethash.Config{
 		CacheDir:         "ethash",
 		CachesInMem:      2,

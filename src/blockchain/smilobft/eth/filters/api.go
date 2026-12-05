@@ -34,7 +34,6 @@ import (
 
 	"go-smilo/src/blockchain/smilobft"
 	"go-smilo/src/blockchain/smilobft/core/types"
-	"go-smilo/src/blockchain/smilobft/ethdb"
 )
 
 // filter is a helper struct that holds meta information over the filter type
@@ -54,7 +53,6 @@ type PublicFilterAPI struct {
 	backend   Backend
 	mux       *cmn.TypeMux
 	quit      chan struct{}
-	chainDb   ethdb.Database
 	events    *EventSystem
 	filtersMu sync.Mutex
 	filters   map[rpc.ID]*filter
@@ -65,7 +63,6 @@ type PublicFilterAPI struct {
 func NewPublicFilterAPI(backend Backend, lightMode bool, timeout time.Duration) *PublicFilterAPI {
 	api := &PublicFilterAPI{
 		backend: backend,
-		chainDb: backend.ChainDb(),
 		events:  NewEventSystem(backend, lightMode),
 		filters: make(map[rpc.ID]*filter),
 		quit:    make(chan struct{}, 1),
