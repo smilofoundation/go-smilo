@@ -149,6 +149,8 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - Take a message out of a queue only once you are sure to handle it.
 - Every engine has to check that a proposed block extends the head of the chain. None of ours did.
 - A fix in one engine is probably needed in the other three. Look at all four: Sport, SportDAO, Istanbul, Tendermint.
+- A live test which stops a node for good has to say so (`hookStopNodeForever`): the harness waits until every node has seen the last block, and a stopped one never does. The old tests listed such nodes as byzantine, which the engine does not follow; `TestTendermintStopUpToFNodes` hung for 40 minutes without it, while the chain went on to block 1200.
+- A goroutine which follows a subscription has to end with it (`sub.Err()`): the gas price oracle ran for ever after its chain stopped, one more for every in-process restart of a node.
 
 ## Tests
 
@@ -285,7 +287,13 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - `enode.ParseV4WithResolve` is the parse which uses the resolver set with `enode.SetResolveFunc`; `ParseV4` never resolves a name.
 - A live test which passes is not proof that it tests anything. The byzantine test (`TestTendermintOneMalicious`) had passed since 0.6.0 with its engine override commented out: no block was ever changed. It now counts the blocks the byzantine validator made and fails when there are none; with the committee check of `VerifyProposal` turned off it fails (checked).
 - Upstream skips `TestRewardDistribution` ("to be done in epoch approach"): its `ok` in a run is a skip. `TestACGasFeesReachTheContract` (ours) holds the fee rule: what the transactions paid is, to the wei, in the contract and the liquid contracts of the validators after the epoch.
-- `go vet` after a replay: read the lines about locks copied by value for new fields (`sync.Once` in the header); a copy of a used `Once` keeps its state.
+- `go vet` after a replay: read the lines about locks copied by value for new fields (`sync.Once` in the header); a copy of a used `Once` keeps its state. `CopyHeader` copied the whole struct (`cpy := *h`) and with it read the `Once` while another goroutine ran `CommitteeMember`: a data race under `-race` (`TestCopyHeaderWhileLookingUpMembers`). It copies field by field now, and `TestCopyHeaderKeepsEveryField` fails when a field is added to `Header` and not copied.
+- The JSON of a Tendermint header: its fields (`committee`, `proposerSeal`, `round`, `committedSeals`) are fields of the object, as in the RPC (`RPCMarshalHeader`), with the voting power and the round as hex quantities. The code before packed them as JSON into `extraData` and `UnmarshalJSON` tested the mix digest before it had read it, so a client could not read what the node sent. Headers of the other engines have none of these fields. Test a type's JSON by reading back what its own RPC produced, not by a golden string.
+- A Tendermint block has one receipt more than it has transactions (the finalize call of the contract). Every place which pairs receipts with transactions has to know: `Receipts.DeriveFields` did, `rawdb.deriveLogFields` did not, so `ReadLogs` (and `eth_getLogs`) found no log in any block. Look for `len(txs) != len(receipts)`.
+- `eth.defaultMinSyncPeers` is 1 (it was go-ethereum's 5): a BFT network has a handful of validators and a node behind the others waited for the forced sync, every 10 seconds. The sync test which syncs by hand sets it to 2 for its duration.
+- The consensus engine takes the sender of a message from the address of its node: `eth.Peer.Address()` is computed once, not by decoding the public key of the record on every message.
+- Not taken from Autonity 0.8 to 0.10.1, with the reason: the data race on `conn.flags` (go-smilo's flags are changed in the run loop before the peer starts and read after a channel, `go test -race ./p2p` is clean); the static dial throttle (our `startDial` already puts the node in the dial history for 35 seconds); `FindPeers` without the lock (`allPeers` takes it); the empty block before the first transactions (go-smilo's miner has no such step); Autonity's `--dev` (a single validator Tendermint chain: it would replace the meaning of go-smilo's `--dev`); setting the etherbase of a BFT chain (go-smilo already refuses it and uses the node key).
+- Operators register a validator with a proof that they own the node key: `geth genEnodeProof --nodekey <file> <treasury>` prints it, `geth genNodeKey <file>` makes a key. Both commands are Autonity's (the proof for the key in their test is the same on ours).
 
 ## Merging and releasing
 

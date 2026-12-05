@@ -33,15 +33,15 @@ const (
 	QuorumVersionPatch = 0
 
 	//Autonity
-	AutonityVersionMajor = 0 // Major version component of the current release
-	AutonityVersionMinor = 7 // Minor version component of the current release
-	AutonityVersionPatch = 1 // Patch version component of the current release
+	AutonityVersionMajor = 0  // Major version component of the current release
+	AutonityVersionMinor = 10 // Minor version component of the current release
+	AutonityVersionPatch = 1  // Patch version component of the current release
 
 	//Smilo
 	SmiloVersionMajor = 1
 	SmiloVersionMinor = 10
 	SmiloVersionPatch = 16
-	SmiloMinorPatch   = 0 // the last number of the go-smilo release tag
+	SmiloMinorPatch   = 1 // the last number of the go-smilo release tag
 )
 
 // Version holds the textual GETH version string.
@@ -60,7 +60,8 @@ var VersionWithMeta = func() string {
 
 // ArchiveVersion holds the textual version string used for Geth archives.
 // e.g. "1.8.11-dea1ce05" for stable releases, or
-//      "1.8.13-unstable-21c059b6" for unstable releases
+//
+//	"1.8.13-unstable-21c059b6" for unstable releases
 func ArchiveVersion(gitCommit string) string {
 	vsn := Version
 	if VersionMeta != "stable" {
