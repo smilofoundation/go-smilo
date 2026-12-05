@@ -316,6 +316,14 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - The genesis of a Tendermint chain has the sections `autonityContract` (it is `autonity` upstream), `accountability` (defaults when it is missing), `oracle` (defaults) and `asm`. The places which write one by hand: `consensus/test` (`makeGenesis`), `consensus/e2e` (`writeGenesis`) and the regression repository (`src/container/tendermint.go`).
 - Not taken, with the reason: the instant metrics (`BufferedGauge` is a type of Autonity's `metrics` package, go-smilo takes `metrics` from go-ethereum), the rename of the snap protocol (`06880410b`: nodes of an earlier go-smilo could not snap sync with it), the jail of p2p peers (`AddJail` has no caller upstream), `setDefaultHardforks` (turns London on), the dnsdisc and `LocalNode` logger cherry-picks of go-ethereum 1.10.17 and later.
 
+### Autonity 0.12.1
+
+- A release of contract fixes changes the struct of a validator (`selfUnbondingStakeLocked`) and the config of the accountability contract: the ABI changes, so **the bindings are generated again** from the ABIs in `params/generated` (`abigen --combined-json`, the recipe is in the 0.12.0 notes), and `params.Validator` and the constructor validator follow the order of the Solidity struct.
+- The generated Go files of upstream (`params/generated`) merge on top of our edit (the ABI as a constant) without a conflict: build and read the diff once.
+- Upstream fixed in 0.12.1 what 0.12.0 had wrong in the contract; a Go test of the contract which fails on the earlier release is the proof that the port took the fix (`TestSelfUnbondingGivesTheStakeBack` fails on 0.12.0's bytecode: the self bonded stake stays 100 after 40 are unbonded).
+- `TestEthClient/TxInBlockInterrupted` failed once in a full unit run and passed 6 of 6 alone: a cancelled context against the in-process RPC is a race.
+- `rtk` rewrites `find` with compound predicates: use `/usr/bin/find`.
+
 ## Merging and releasing
 
 **TLDR:** one pull request at a time, and claim only what the tagged commit does.

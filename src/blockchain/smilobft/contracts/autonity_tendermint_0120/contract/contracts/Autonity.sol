@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-3.0-only
 
 pragma solidity ^0.8.19;
 
@@ -36,6 +36,7 @@ contract Autonity is IAutonity, IERC20, Upgradeable {
         // bonded stake = selfBounded stake + delegated stake
         uint256 selfUnbondingStake;
         uint256 selfUnbondingShares; // not effective - used for accounting purposes
+        uint256 selfUnbondingStakeLocked;
         Liquid liquidContract;
         uint256 liquidSupply;
         uint256 registrationBlock;
@@ -77,7 +78,7 @@ contract Autonity is IAutonity, IERC20, Upgradeable {
     uint256 internal headUnbondingID;
     uint256 internal lastUnlockedUnbonding;
 
-    /* Used to track commission rate change - See ADR-002 */
+    /* Used to track commission rate change*/
     struct CommissionRateChangeRequest {
         address validator;
         uint256 startBlock;
@@ -217,6 +218,7 @@ contract Autonity is IAutonity, IERC20, Upgradeable {
             _validators[i].registrationBlock = 0;
             _validators[i].commissionRate = config.policy.delegationRate;
             _validators[i].state = ValidatorState.active;
+            _validators[i].selfUnbondingStakeLocked = 0;
 
             _registerValidator(_validators[i]);
 
@@ -290,6 +292,7 @@ contract Autonity is IAutonity, IERC20, Upgradeable {
             0,                       // self bonded stake
             0,                       // self unbonding stake
             0,                       // self unbonding shares
+            0,                       // self unbonding stake locked
             Liquid(address(0)),      // liquid token contract
             0,                       // liquid token supply
             block.number,            // registration block
@@ -321,11 +324,12 @@ contract Autonity is IAutonity, IERC20, Upgradeable {
     */
     function unbond(address _validator, uint256 _amount) public {
         require(validators[_validator].nodeAddress == _validator, "validator not registered");
+        require(_amount > 0, "unbonding amount is 0");
         _unbond(_validator, _amount, payable(msg.sender));
     }
 
     /**
-    * @notice Pause the validator and stop it accepting delegations. See ADR-004 for more details.
+    * @notice Pause the validator and stop it accepting delegations.
     * @param _address address to be disabled.
     * @dev emit a {DisabledValidator} event.
     */
@@ -336,7 +340,7 @@ contract Autonity is IAutonity, IERC20, Upgradeable {
     }
 
     /**
-    * @notice Re-activate the specified validator. See ADR-004 for more details.
+    * @notice Re-activate the specified validator.
     * @param _address address to be enabled.
     */
     function activateValidator(address _address) public {
@@ -363,7 +367,7 @@ contract Autonity is IAutonity, IERC20, Upgradeable {
     }
 
     /**
-    * @notice Change commission rate for the specified validator. See ADR-002 for more details.
+    * @notice Change commission rate for the specified validator.
     * @param _validator address to be enabled.
             _rate new commission rate, ranging between 0-10000 (10000 = 100%).
     */
@@ -476,6 +480,30 @@ contract Autonity is IAutonity, IERC20, Upgradeable {
         config.contracts.oracleContract = IOracle(_address);
         config.contracts.acuContract.setOracle(_address);
         config.contracts.stabilizationContract.setOracle(_address);
+    }
+    
+    /*
+    * @notice Set the ACU contract address. Restricted to the Operator account.
+    * @param _address the contract address
+    */
+    function setAcuContract(IACU _address) public onlyOperator {
+        config.contracts.acuContract = _address;
+    }
+    
+    /*
+    * @notice Set the SupplyControl contract address. Restricted to the Operator account.
+    * @param _address the contract address
+    */
+    function setSupplyControlContract(ISupplyControl _address) public onlyOperator {
+        config.contracts.supplyControlContract = _address;
+    }
+    
+    /*
+    * @notice Set the Stabilization contract address. Restricted to the Operator account.
+    * @param _address the contract address
+    */
+    function setStabilizationContract(IStabilization _address) public onlyOperator {
+        config.contracts.stabilizationContract = _address;
     }
 
     /*
@@ -1057,7 +1085,11 @@ contract Autonity is IAutonity, IERC20, Upgradeable {
             require(liqBalance >= _amount, "insufficient unlocked Liquid Newton balance");
             _validator.liquidContract.lock(_recipient, _amount);
         } else {
-            require(_validator.selfBondedStake >= _amount, "insufficient self bonded newton balance");
+            require(
+                _validator.selfBondedStake - _validator.selfUnbondingStakeLocked >= _amount,
+                "insufficient self bonded newton balance"
+            );
+            _validator.selfUnbondingStakeLocked += _amount;
         }
         unbondingMap[headUnbondingID] = UnbondingRequest(_recipient, _validatorAddress, _amount,
                                                          0, block.number, false, selfDelegation);
@@ -1111,6 +1143,9 @@ contract Autonity is IAutonity, IERC20, Upgradeable {
         } else {
             // self-delegated stake path, no LNTN<>NTN conversion
             _newtonAmount = _unbonding.amount;
+            if (_newtonAmount > _validator.selfBondedStake) {
+                _newtonAmount = _validator.selfBondedStake;
+            }
             if (_validator.selfUnbondingStake == 0) {
                  _unbonding.unbondingShare = _newtonAmount;
             } else {
@@ -1118,6 +1153,9 @@ contract Autonity is IAutonity, IERC20, Upgradeable {
             }
             _validator.selfUnbondingStake += _newtonAmount;
             _validator.selfUnbondingShares += _unbonding.unbondingShare;
+            // decrease _validator.selfBondedStake for self-delegation
+            _validator.selfBondedStake -= _newtonAmount;
+            _validator.selfUnbondingStakeLocked -= _unbonding.amount;
         }
 
         _unbonding.unlocked = true;

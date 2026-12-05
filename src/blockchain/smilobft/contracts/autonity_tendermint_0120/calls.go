@@ -41,6 +41,7 @@ func constructorValidator(v *params.Validator) AutonityValidator {
 		SelfBondedStake:     orZero(v.SelfBondedStake),
 		SelfUnbondingStake:  orZero(v.SelfUnbondingStake),
 		SelfUnbondingShares: orZero(v.SelfUnbondingShares),
+		SelfUnbondingStakeLocked: orZero(v.SelfUnbondingStakeLocked),
 		LiquidSupply:        orZero(v.LiquidSupply),
 		RegistrationBlock:   orZero(v.RegistrationBlock),
 		TotalSlashed:        orZero(v.TotalSlashed),
@@ -182,26 +183,23 @@ func DeployACUContract(config *params.ChainConfig, evmContracts *GenesisEVMContr
 	return nil
 }
 
-func DeployAccountabilityContract(accountabilityGenesis *params.AccountabilityGenesis, evmContracts *GenesisEVMContracts) error {
-	if accountabilityGenesis == nil {
+func DeployAccountabilityContract(config *params.AccountabilityGenesis, evmContracts *GenesisEVMContracts) error {
+	if config == nil {
 		log.Info("Config missing, using default parameters for the Accountability contract")
-		accountabilityGenesis = params.DefaultAccountabilityGenesis
+		config = params.DefaultAccountabilityConfig
 	}
-	if err := accountabilityGenesis.Validate(); err != nil {
+	if err := config.Validate(); err != nil {
 		return err
 	}
-
 	accountabilityConfig := AccountabilityConfig{
-		InnocenceProofSubmissionWindow:  new(big.Int).SetUint64(accountabilityGenesis.InnocenceProofSubmissionWindow),
-		LatestAccountabilityEventsRange: new(big.Int).SetUint64(accountabilityGenesis.LatestAccountabilityEventsRange),
-		BaseSlashingRateLow:             new(big.Int).SetUint64(accountabilityGenesis.BaseSlashingRateLow),
-		BaseSlashingRateMid:             new(big.Int).SetUint64(accountabilityGenesis.BaseSlashingRateMid),
-		CollusionFactor:                 new(big.Int).SetUint64(accountabilityGenesis.CollusionFactor),
-		HistoryFactor:                   new(big.Int).SetUint64(accountabilityGenesis.HistoryFactor),
-		JailFactor:                      new(big.Int).SetUint64(accountabilityGenesis.JailFactor),
-		SlashingRatePrecision:           new(big.Int).SetUint64(accountabilityGenesis.SlashingRatePrecision),
+		InnocenceProofSubmissionWindow: new(big.Int).SetUint64(config.InnocenceProofSubmissionWindow),
+		BaseSlashingRateLow:            new(big.Int).SetUint64(config.BaseSlashingRateLow),
+		BaseSlashingRateMid:            new(big.Int).SetUint64(config.BaseSlashingRateMid),
+		CollusionFactor:                new(big.Int).SetUint64(config.CollusionFactor),
+		HistoryFactor:                  new(big.Int).SetUint64(config.HistoryFactor),
+		JailFactor:                     new(big.Int).SetUint64(config.JailFactor),
+		SlashingRatePrecision:          new(big.Int).SetUint64(config.SlashingRatePrecision),
 	}
-
 	err := evmContracts.DeployAccountabilityContract(AutonityContractAddress, accountabilityConfig, generated.AccountabilityBytecode)
 	if err != nil {
 		return fmt.Errorf("failed to deploy accountability contract: %w", err)
@@ -260,7 +258,7 @@ func DeployAutonityContract(genesisConfig *params.AutonityContractGenesis, genes
 			balanceToMint.Add(balanceToMint, amount)
 		}
 
-		if balanceToMint.Int64() > 0 {
+		if balanceToMint.Cmp(common.Big0) > 0 {
 			err := evmContracts.Mint(addr, balanceToMint)
 			if err != nil {
 				return fmt.Errorf("error while minting Newton: %w", err)

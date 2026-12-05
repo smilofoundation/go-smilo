@@ -220,24 +220,25 @@ func (ac *AutonityContractGenesis) GetStakeHolderUsers() []User {
 // The fields are in the order of the Validator struct of the contract (the abi package of go-smilo
 // sets and reads a struct by position).
 type Validator struct {
-	Treasury            common.Address  `abi:"treasury"`
-	NodeAddress         *common.Address `abi:"nodeAddress"`
-	OracleAddress       common.Address  `abi:"oracleAddress"`
-	Enode               string          `abi:"enode"`
-	CommissionRate      *big.Int        `abi:"commissionRate"`
-	BondedStake         *big.Int        `abi:"bondedStake"`
-	UnbondingStake      *big.Int        `abi:"unbondingStake"`
-	UnbondingShares     *big.Int        `abi:"unbondingShares"`
-	SelfBondedStake     *big.Int        `abi:"selfBondedStake"`
-	SelfUnbondingStake  *big.Int        `abi:"selfUnbondingStake"`
-	SelfUnbondingShares *big.Int        `abi:"selfUnbondingShares"`
-	LiquidContract      *common.Address `abi:"liquidContract"`
-	LiquidSupply        *big.Int        `abi:"liquidSupply"`
-	RegistrationBlock   *big.Int        `abi:"registrationBlock"`
-	TotalSlashed        *big.Int        `abi:"totalSlashed"`
-	JailReleaseBlock    *big.Int        `abi:"jailReleaseBlock"`
-	ProvableFaultCount  *big.Int        `abi:"provableFaultCount"`
-	State               *uint8          `abi:"state"`
+	Treasury                 common.Address  `abi:"treasury"`
+	NodeAddress              *common.Address `abi:"nodeAddress"`
+	OracleAddress            common.Address  `abi:"oracleAddress"`
+	Enode                    string          `abi:"enode"`
+	CommissionRate           *big.Int        `abi:"commissionRate"`
+	BondedStake              *big.Int        `abi:"bondedStake"`
+	UnbondingStake           *big.Int        `abi:"unbondingStake"`
+	UnbondingShares          *big.Int        `abi:"unbondingShares"`
+	SelfBondedStake          *big.Int        `abi:"selfBondedStake"`
+	SelfUnbondingStake       *big.Int        `abi:"selfUnbondingStake"`
+	SelfUnbondingShares      *big.Int        `abi:"selfUnbondingShares"`
+	SelfUnbondingStakeLocked *big.Int        `abi:"selfUnbondingStakeLocked"`
+	LiquidContract           *common.Address `abi:"liquidContract"`
+	LiquidSupply             *big.Int        `abi:"liquidSupply"`
+	RegistrationBlock        *big.Int        `abi:"registrationBlock"`
+	TotalSlashed             *big.Int        `abi:"totalSlashed"`
+	JailReleaseBlock         *big.Int        `abi:"jailReleaseBlock"`
+	ProvableFaultCount       *big.Int        `abi:"provableFaultCount"`
+	State                    *uint8          `abi:"state"`
 }
 
 // getAddressFromEnode gets the account address from the validator's enode.
@@ -285,7 +286,7 @@ func (u *Validator) Validate() error {
 	if u.State == nil {
 		u.State = new(uint8)
 	}
-	for _, field := range []**big.Int{&u.SelfBondedStake, &u.SelfUnbondingStake, &u.SelfUnbondingShares,
+	for _, field := range []**big.Int{&u.SelfBondedStake, &u.SelfUnbondingStake, &u.SelfUnbondingShares, &u.SelfUnbondingStakeLocked,
 		&u.UnbondingShares, &u.UnbondingStake, &u.JailReleaseBlock, &u.ProvableFaultCount} {
 		if *field == nil {
 			*field = new(big.Int)

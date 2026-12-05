@@ -1,13 +1,14 @@
 package params
 
 import (
+	"math/big"
+
 	"errors"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/common/math"
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
 	"go-smilo/src/blockchain/smilobft/params/generated"
-	"math/big"
 )
 
 var (
@@ -16,7 +17,7 @@ var (
 
 	//Oracle Contract defaults
 	OracleVotePeriod           = uint64(30)
-	OracleInitialSymbols       = []string{"NTN/USD", "NTN/AUD", "NTN/CAD", "NTN/EUR", "NTN/GBP", "NTN/JPY", "NTN/SEK"}
+	OracleInitialSymbols       = []string{"AUD-USD", "CAD-USD", "EUR-USD", "GBP-USD", "JPY-USD", "SEK-USD", "ATN-USD", "NTN-USD"}
 	DefaultGenesisOracleConfig = &OracleContractGenesis{
 		Bytecode:   generated.OracleBytecode,
 		ABI:        &generated.OracleAbi,
@@ -26,7 +27,7 @@ var (
 
 	// DefaultAcuContractGenesis contains the default values for the ASM ACU contract
 	DefaultAcuContractGenesis = &AcuContractGenesis{
-		Symbols:    []string{"AUD/USD", "CAD/USD", "EUR/USD", "GBP/USD", "JPY/USD", "USD/USD", "SEK/USD"},
+		Symbols:    []string{"AUD-USD", "CAD-USD", "EUR-USD", "GBP-USD", "JPY-USD", "USD-USD", "SEK-USD"},
 		Quantities: []uint64{21_300, 18_700, 14_300, 10_400, 1_760_000, 18_000, 141_000},
 		Scale:      uint64(5),
 	}
@@ -41,25 +42,30 @@ var (
 	}
 
 	DefaultSupplyControlGenesis = &SupplyControlGenesis{
-		InitialAllocation: (*math.HexOrDecimal256)(new(big.Int).Exp(big.NewInt(2), big.NewInt(255), nil)),
+		InitialAllocation: (*math.HexOrDecimal256)(new(big.Int).Sub(new(big.Int).Exp(big.NewInt(2), big.NewInt(256), nil), common.Big1)),
+	}
+
+	DefaultAccountabilityConfig = &AccountabilityGenesis{
+		InnocenceProofSubmissionWindow: 100,
+		BaseSlashingRateLow:            1000, // 10%
+		BaseSlashingRateMid:            2000, // 20%
+		CollusionFactor:                500,  // 5%
+		HistoryFactor:                  750,  // 7.5%
+		JailFactor:                     48,   // 1 day with 30 mins epoch
+		SlashingRatePrecision:          10_000,
 	}
 )
 
-// DefaultAccountabilityGenesis is the genesis of the accountability contract of a chain which does not have one:
-// the values of the tests of Autonity 0.12.0 (a fault is slashed by 5% to 10% of the stake, 60 blocks of jail).
-var DefaultAccountabilityGenesis = &AccountabilityGenesis{
-	InnocenceProofSubmissionWindow:  30,
-	LatestAccountabilityEventsRange: 256,
-	BaseSlashingRateLow:             500,  // 5%
-	BaseSlashingRateMid:             1000, // 10%
-	CollusionFactor:                 550,  // 5.5%
-	HistoryFactor:                   750,  // 7.5%
-	JailFactor:                      60,   // two epochs
-	SlashingRatePrecision:           10000,
+// TestAccountabilityConfig is the accountability genesis of the tests (the values of Autonity's tests).
+var TestAccountabilityConfig = AccountabilityGenesis{
+	InnocenceProofSubmissionWindow: 30,
+	BaseSlashingRateLow:            500,  // 5%
+	BaseSlashingRateMid:            1000, // 10%
+	CollusionFactor:                550,  // 5.5%
+	HistoryFactor:                  750,  // 7.5%
+	JailFactor:                     60,   // two epochs
+	SlashingRatePrecision:          10000,
 }
-
-// TestAccountabilityConfig is the accountability genesis of the tests.
-var TestAccountabilityConfig = *DefaultAccountabilityGenesis
 
 // Validate refuses the accountability genesis which would make the contract divide by zero or never
 // accept a proof of innocence.
@@ -70,16 +76,11 @@ func (a *AccountabilityGenesis) Validate() error {
 	if a.InnocenceProofSubmissionWindow == 0 {
 		return errors.New("accountability: the innocence proof submission window must not be 0")
 	}
-	if a.LatestAccountabilityEventsRange == 0 {
-		return errors.New("accountability: the range of the latest events must not be 0")
-	}
 	return nil
 }
 
 type AccountabilityGenesis struct {
-	InnocenceProofSubmissionWindow  uint64 `json:"innocenceProofSubmissionWindow"`
-	LatestAccountabilityEventsRange uint64 `json:"latestAccountabilityEventsRange"`
-
+	InnocenceProofSubmissionWindow uint64 `json:"innocenceProofSubmissionWindow"`
 	// Slashing parameters
 	BaseSlashingRateLow   uint64 `json:"baseSlashingRateLow"`
 	BaseSlashingRateMid   uint64 `json:"baseSlashingRateMid"`

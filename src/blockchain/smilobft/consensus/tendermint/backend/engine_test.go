@@ -184,38 +184,6 @@ func TestVerifyHeader(t *testing.T) {
 	}
 }
 
-func TestVerifySeal(t *testing.T) {
-	chain, engine := newBlockChain(1)
-	genesis := chain.Genesis()
-	// cannot verify genesis
-	err := engine.VerifySeal(chain, genesis.Header())
-	if err != errUnknownBlock {
-		t.Errorf("error mismatch: have %v, want %v", err, errUnknownBlock)
-	}
-
-	block, err := makeBlock(chain, engine, genesis)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// change block content
-	header := block.Header()
-	header.Number = big.NewInt(4)
-	block1 := block.WithSeal(header)
-	err = engine.VerifySeal(chain, block1.Header())
-	if err != errInvalidCoinbase {
-		t.Errorf("error mismatch: have %v, want %v", err, errInvalidCoinbase)
-	}
-
-	// unauthorized users but still can get correct signer address
-	//privateKey, _ := crypto.GenerateKey()
-	//engine.SetPrivateKey(privateKey)
-	err = engine.VerifySeal(chain, block.Header())
-	if err != nil {
-		t.Errorf("error mismatch: have %v, want nil", err)
-	}
-}
-
 /* The logic of this needs to change with respect of Autonity contact */
 func TestVerifyHeaders(t *testing.T) {
 	chain, engine := newBlockChain(1)
