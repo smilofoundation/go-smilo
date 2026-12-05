@@ -599,6 +599,11 @@ web3._extend({
 			inputFormatter: [null]
 		}),
 		// END-QUORUM
+		new web3._extend.Method({
+			name: 'getLogs',
+			call: 'eth_getLogs',
+			params: 1,
+		}),
 	],
 	properties: [
 		new web3._extend.Property({

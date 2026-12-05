@@ -6,7 +6,7 @@
 
 **TLDR:** the version follows the go-ethereum base, not the Autonity version.
 
-- Tag format: `v<geth major>.<minor>.<patch>.<n>`, for example `v1.10.15.0`. `n` goes up with each release.
+- Tag format: `v<geth major>.<minor>.<patch>.<n>`, for example `v1.10.16.0`. `n` goes up with each release.
 - A new go-ethereum base starts again at `.0`.
 - Releases so far:
   - `v1.9.7.1`: Autonity 0.4.0
