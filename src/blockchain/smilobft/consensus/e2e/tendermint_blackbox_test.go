@@ -430,14 +430,14 @@ func writeBlackboxConfig(t *testing.T, nodes []*node, i int) {
 }
 
 func writeGenesis(t *testing.T, dir string, nodes []*node) string {
-	// The validators of the delegated proof of stake contract (Autonity 0.10.1): the node key
+	// The validators of the delegated proof of stake contract (Autonity 0.12.0): the node key
 	// is the validator, the account of the node is its treasury.
 	var validators []map[string]interface{}
 	alloc := map[string]interface{}{}
 	for _, n := range nodes {
 		url := enode.NewV4(&n.key.PublicKey, net.ParseIP("127.0.0.1"), n.p2pPort, n.p2pPort).URLv4()
 		validators = append(validators, map[string]interface{}{
-			"enode": url, "treasury": n.address.Hex(), "bondedStake": 100,
+			"enode": url, "treasury": n.address.Hex(), "bondedStake": 100, "oracleAddress": n.address.Hex(),
 		})
 		alloc[n.address.Hex()] = map[string]string{"balance": "0x100000000000000000000000000000000"}
 	}

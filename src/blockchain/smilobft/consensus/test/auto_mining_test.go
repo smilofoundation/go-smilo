@@ -3,14 +3,15 @@ package test
 import (
 	"context"
 	"crypto/ecdsa"
+	"math/big"
+	"testing"
+	"time"
+
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/ethclient"
 	"github.com/stretchr/testify/require"
-	"math/big"
-	"testing"
-	"time"
 )
 
 // test committee members should all start the mining workers.

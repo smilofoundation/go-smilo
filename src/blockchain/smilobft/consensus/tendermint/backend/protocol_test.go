@@ -18,7 +18,7 @@ func TestProtocolCoversConsensusMessages(t *testing.T) {
 	for _, version := range protocol.Versions {
 		length := protocol.Lengths[version]
 		require.Equal(t, consensus.EthProtocol.Lengths[version]+extraCodes, length)
-		require.True(t, length > tendermintMsg, "consensus message code is not registered")
-		require.True(t, length > tendermintSyncMsg, "sync message code is not registered")
+		require.True(t, length > TendermintMsg, "consensus message code is not registered")
+		require.True(t, length > SyncMsg, "sync message code is not registered")
 	}
 }

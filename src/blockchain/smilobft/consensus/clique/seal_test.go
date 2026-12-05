@@ -31,7 +31,7 @@ func TestSealedBlockHasItsSigner(t *testing.T) {
 	config := *params.AllCliqueProtocolChanges
 	config.Clique = &params.CliqueConfig{Period: 1, Epoch: 30000}
 	engine := New(config.Clique, db)
-	chain, err := core.NewBlockChain(db, nil, &config, engine, vm.Config{}, nil, nil)
+	chain, err := core.NewBlockChain(db, nil, &config, engine, vm.Config{}, nil, nil, nil, nil)
 	require.NoError(t, err)
 	defer chain.Stop()
 

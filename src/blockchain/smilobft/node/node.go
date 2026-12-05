@@ -40,6 +40,14 @@ import (
 	"github.com/prometheus/tsdb/fileutil"
 )
 
+// TendermintServices holds the behaviours of the Tendermint core which a test can replace.
+type TendermintServices struct {
+	Broadcaster  interfaces.Broadcaster
+	Prevoter     interfaces.Prevoter
+	Proposer     interfaces.Proposer
+	Precommitter interfaces.Precommiter
+}
+
 // Node is a container on which services can be registered.
 type Node struct {
 	eventmux      *cmn.TypeMux
@@ -63,7 +71,7 @@ type Node struct {
 
 	databases map[*closeTrackingDB]struct{} // All open databases
 
-	custhandler *CustomHandler // behaviours of the Tendermint core which tests replace
+	tendermintServices *TendermintServices // behaviours of the Tendermint core which tests replace
 
 	pluginManager *plugin.PluginManager // Manage all plugins for this node. If plugin is not enabled, an EmptyPluginManager is set.
 }
@@ -551,6 +559,10 @@ func (n *Node) IPCEndpoint() string {
 	return n.ipc.endpoint
 }
 
+func (n *Node) Logger() log.Logger {
+	return n.config.Logger
+}
+
 // HTTPEndpoint returns the URL of the HTTP server. Note that this URL does not
 // contain the JSON-RPC path prefix set by HTTPPathPrefix.
 func (n *Node) HTTPEndpoint() string {
@@ -633,21 +645,6 @@ func (n *Node) ResolvePath(x string) string {
 	return n.config.ResolvePath(x)
 }
 
-// closeTrackingDB wraps the Close method of a database. When the database is closed by the
-// service, the wrapper removes it from the node's database map. This ensures that Node
-// won't auto-close the database if it is closed by the service that opened it.
-type closeTrackingDB struct {
-	ethdb.Database
-	n *Node
-}
-
-func (db *closeTrackingDB) Close() error {
-	db.n.lock.Lock()
-	delete(db.n.databases, db)
-	db.n.lock.Unlock()
-	return db.Database.Close()
-}
-
 // wrapDatabase ensures the database will be auto-closed when Node is closed.
 func (n *Node) wrapDatabase(db ethdb.Database) ethdb.Database {
 	wrapper := &closeTrackingDB{db, n}
@@ -712,21 +709,28 @@ func (n *Node) Lifecycle(lifecycle interface{}) error {
 	return ErrServiceUnknown
 }
 
-// SetCustomHandler sets the behaviours of the Tendermint core which a test replaces, to run a
+// SetTendermintServices sets the behaviours of the Tendermint core which a test replaces, to run a
 // byzantine validator (Autonity 0.8.4).
-func (n *Node) SetCustomHandler(handler *CustomHandler) {
-	n.custhandler = handler
+func (n *Node) SetTendermintServices(handler *TendermintServices) {
+	n.tendermintServices = handler
 }
 
-// GetCustomHandler returns the behaviours set with SetCustomHandler, or nil.
-func (n *Node) GetCustomHandler() *CustomHandler {
-	return n.custhandler
+// TendermintServices returns the behaviours set with SetTendermintServices, or nil.
+func (n *Node) TendermintServices() *TendermintServices {
+	return n.tendermintServices
 }
 
-// CustomHandler holds the behaviours of the Tendermint core which a test can replace.
-type CustomHandler struct {
-	Broadcaster  interfaces.Broadcaster
-	Prevoter     interfaces.Prevoter
-	Proposer     interfaces.Proposer
-	Precommitter interfaces.Precommiter
+// closeTrackingDB wraps the Close method of a database. When the database is closed by the
+// service, the wrapper removes it from the node's database map. This ensures that Node
+// won't auto-close the database if it is closed by the service that opened it.
+type closeTrackingDB struct {
+	ethdb.Database
+	n *Node
+}
+
+func (db *closeTrackingDB) Close() error {
+	db.n.lock.Lock()
+	delete(db.n.databases, db)
+	db.n.lock.Unlock()
+	return db.Database.Close()
 }

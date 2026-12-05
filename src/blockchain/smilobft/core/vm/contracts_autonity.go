@@ -12,11 +12,11 @@ import (
 )
 
 // checkEnodeAddress is where the Autonity Contract expects the enode check, see
-// contracts/autonity_tendermint_0101/contract/contracts/Precompiled.sol.
+// contracts/autonity_tendermint_0120/contract/contracts/Precompiled.sol.
 var checkEnodeAddress = common.BytesToAddress([]byte{255})
 
 // autonityContractAddress is where the protocol deploys the Autonity Contract
-// from the zero address, see contracts/autonity_tendermint_0101.
+// from the zero address, see contracts/autonity_tendermint_0120.
 var autonityContractAddress = crypto.CreateAddress(common.Address{}, 0)
 
 // maxCodeSize returns the size limit for a contract created by caller at address.
@@ -48,10 +48,10 @@ var (
 type checkEnode struct{}
 
 func (c *checkEnode) RequiredGas(_ []byte) uint64 {
-	return params.EnodeCheckGas
+	return params.AutonityEnodeCheckGas
 }
 
-func (c *checkEnode) Run(input []byte) ([]byte, error) {
+func (c *checkEnode) Run(input []byte, _ uint64) ([]byte, error) {
 	// Any account can call a precompile, so bad input must never panic.
 	if len(input) == 0 {
 		return nil, errEmptyEnode
@@ -74,6 +74,30 @@ func (c *checkEnode) Run(input []byte) ([]byte, error) {
 	return out, nil
 }
 
+// tendermintPrecompiles are the precompiled contracts of the Tendermint chains which are not part of
+// Ethereum: the verifiers of the proofs of the fault detector (Autonity 0.12.0), called by the
+// Accountability contract. They are registered when the node starts and read by every EVM of a Tendermint
+// chain. Other chains do not have them: the same address is an empty account there.
+var tendermintPrecompiles = map[common.Address]PrecompiledContract{}
+
+// RegisterTendermintPrecompiles adds precompiled contracts to the Tendermint chains. It replaces the contract
+// of an address which is registered already (a node which starts its chain again in the same process).
+func RegisterTendermintPrecompiles(contracts map[common.Address]PrecompiledContract) {
+	PrecompiledContractRWMutex.Lock()
+	defer PrecompiledContractRWMutex.Unlock()
+	for address, contract := range contracts {
+		tendermintPrecompiles[address] = contract
+	}
+}
+
+// TendermintPrecompile gives the precompiled contract which the Tendermint chains have at the address.
+func TendermintPrecompile(address common.Address) (PrecompiledContract, bool) {
+	PrecompiledContractRWMutex.RLock()
+	defer PrecompiledContractRWMutex.RUnlock()
+	p, ok := tendermintPrecompiles[address]
+	return p, ok
+}
+
 // precompile returns the precompiled contract at addr under the active rules.
 func (evm *EVM) precompile(addr common.Address) (PrecompiledContract, bool) {
 	var precompiles map[common.Address]PrecompiledContract
@@ -92,8 +116,15 @@ func (evm *EVM) precompile(addr common.Address) (PrecompiledContract, bool) {
 	}
 	// Only Tendermint chains run the Autonity Contract version that needs this.
 	// Enabling it elsewhere would change the state transition of existing chains.
-	if addr == checkEnodeAddress && evm.chainConfig.Tendermint != nil {
-		return &checkEnode{}, true
+	if evm.chainConfig.Tendermint != nil {
+		if addr == checkEnodeAddress {
+			return &checkEnode{}, true
+		}
+		PrecompiledContractRWMutex.RLock()
+		defer PrecompiledContractRWMutex.RUnlock()
+		if p, ok := tendermintPrecompiles[addr]; ok {
+			return p, true
+		}
 	}
 	return nil, false
 }

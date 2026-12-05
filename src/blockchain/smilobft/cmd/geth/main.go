@@ -147,6 +147,8 @@ var (
 		utils.NetrestrictFlag,
 		utils.NodeKeyFileFlag,
 		utils.NodeKeyHexFlag,
+		utils.OracleKeyFileFlag,
+		utils.OracleKeyHexFlag,
 		utils.DNSDiscoveryFlag,
 		utils.DeveloperFlag,
 		utils.DeveloperPeriodFlag,
@@ -280,7 +282,7 @@ func init() {
 		versionCommand,
 		licenseCommand,
 		// See enodecmd.go:
-		enodeProofCommand,
+		ownershipProofCommand,
 		genNodeKeyCommand,
 		// See config.go
 		dumpConfigCommand,

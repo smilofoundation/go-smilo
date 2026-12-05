@@ -20,7 +20,7 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"io/ioutil"
 	"math/big"
 	"math/rand"
@@ -99,7 +99,7 @@ func (bc *testBlockChain) GetAutonityContract() *autonity.Contract {
 	return nil
 }
 
-func (bc *testBlockChain) GetAutonityContractTendermint() *autonity_tendermint_0101.Contract {
+func (bc *testBlockChain) ProtocolContracts() *autonity_tendermint_0120.ProtocolContracts {
 	return nil
 }
 
@@ -114,7 +114,7 @@ func pricedTransaction(nonce uint64, gaslimit uint64, gasprice *big.Int, key *ec
 
 func pricedDataTransaction(nonce uint64, gaslimit uint64, gasprice *big.Int, key *ecdsa.PrivateKey, bytes uint64) *types.Transaction {
 	data := make([]byte, bytes)
-	rand.Read(data)
+	rand.Read(data) // nolint
 
 	tx, _ := types.SignTx(types.NewTransaction(nonce, common.Address{}, big.NewInt(0), gaslimit, gasprice, data), types.HomesteadSigner{}, key)
 	return tx
@@ -430,7 +430,7 @@ func TestTransactionQueue(t *testing.T) {
 	pool.currentState.AddBalance(from, big.NewInt(1000), big.NewInt(1))
 	<-pool.requestReset(nil, nil)
 
-	pool.enqueueTx(tx.Hash(), tx, false, true)
+	pool.enqueueTx(tx.Hash(), tx, false, true) // nolint
 	<-pool.requestPromoteExecutables(newAccountSet(pool.signer, from))
 	if len(pool.pending) != 1 {
 		t.Error("expected valid txs to be 1 is", len(pool.pending))
@@ -439,7 +439,7 @@ func TestTransactionQueue(t *testing.T) {
 	tx = transaction(1, 100, key)
 	from, _ = deriveSender(tx)
 	testSetNonce(pool, from, 2)
-	pool.enqueueTx(tx.Hash(), tx, false, true)
+	pool.enqueueTx(tx.Hash(), tx, false, true) // nolint
 
 	<-pool.requestPromoteExecutables(newAccountSet(pool.signer, from))
 	if _, ok := pool.pending[from].txs.items[tx.Nonce()]; ok {
@@ -463,9 +463,9 @@ func TestTransactionQueue2(t *testing.T) {
 	pool.currentState.AddBalance(from, big.NewInt(1000), big.NewInt(1))
 	pool.reset(nil, nil)
 
-	pool.enqueueTx(tx1.Hash(), tx1, false, true)
-	pool.enqueueTx(tx2.Hash(), tx2, false, true)
-	pool.enqueueTx(tx3.Hash(), tx3, false, true)
+	pool.enqueueTx(tx1.Hash(), tx1, false, true) // nolint
+	pool.enqueueTx(tx2.Hash(), tx2, false, true) // nolint
+	pool.enqueueTx(tx3.Hash(), tx3, false, true) // nolint
 
 	pool.promoteExecutables([]common.Address{from})
 	if len(pool.pending) != 1 {
@@ -589,7 +589,7 @@ func TestTransactionDoubleNonce(t *testing.T) {
 	}
 
 	// Add the third transaction and ensure it's not saved (smaller price)
-	pool.add(tx3, false)
+	pool.add(tx3, false) // nolint
 	<-pool.requestPromoteExecutables(newAccountSet(signer, addr))
 	if pool.pending[addr].Len() != 1 {
 		t.Error("expected 1 pending transactions, got", pool.pending[addr].Len())
@@ -684,9 +684,9 @@ func TestTransactionDropping(t *testing.T) {
 	pool.priced.Put(tx2, false)
 	pool.promoteTx(account, tx2.Hash(), tx2)
 
-	pool.enqueueTx(tx10.Hash(), tx10, false, true)
-	pool.enqueueTx(tx11.Hash(), tx11, false, true)
-	pool.enqueueTx(tx12.Hash(), tx12, false, true)
+	pool.enqueueTx(tx10.Hash(), tx10, false, true) // nolint
+	pool.enqueueTx(tx11.Hash(), tx11, false, true) // nolint
+	pool.enqueueTx(tx12.Hash(), tx12, false, true) // nolint
 
 	// Check that pre and post validations leave the pool as is
 	if pool.pending[account].Len() != 3 {
@@ -998,7 +998,7 @@ func testTransactionQueueGlobalLimiting(t *testing.T, nolocals bool) {
 
 	txs := make(types.Transactions, 0, 3*config.GlobalQueue)
 	for len(txs) < cap(txs) {
-		key := keys[rand.Intn(len(keys)-1)] // skip adding transactions with the local account
+		key := keys[rand.Intn(len(keys)-1)] // nolint // skip adding transactions with the local account
 		addr := crypto.PubkeyToAddress(key.PublicKey)
 
 		txs = append(txs, transaction(nonces[addr]+1, 100000, key))
@@ -1390,7 +1390,7 @@ func TestTransactionAllowedTxSize(t *testing.T) {
 		t.Fatalf("failed to add transaction of size %d, close to maximal: %v", int(tx.Size()), err)
 	}
 	// Try adding a transaction with random allowed size
-	if err := pool.addRemoteSync(pricedDataTransaction(1, pool.currentMaxGas, big.NewInt(1), key, uint64(rand.Intn(int(dataSize))))); err != nil {
+	if err := pool.addRemoteSync(pricedDataTransaction(1, pool.currentMaxGas, big.NewInt(1), key, uint64(rand.Intn(int(dataSize))))); err != nil { // nolint
 		t.Fatalf("failed to add transaction of random allowed size: %v", err)
 	}
 	// Try adding a transaction of minimal not allowed size
@@ -1537,7 +1537,7 @@ func TestTransactionPoolRepricing(t *testing.T) {
 
 	// Import the batch and that both pending and queued transactions match up
 	pool.AddRemotesSync(txs)
-	pool.AddLocal(ltx)
+	pool.AddLocal(ltx) // nolint
 
 	pending, queued := pool.Stats()
 	if pending != 7 {
@@ -1658,7 +1658,7 @@ func TestTransactionPoolRepricingDynamicFee(t *testing.T) {
 
 	// Import the batch and that both pending and queued transactions match up
 	pool.AddRemotesSync(txs)
-	pool.AddLocal(ltx)
+	pool.AddLocal(ltx) // nolint
 
 	pending, queued := pool.Stats()
 	if pending != 7 {
@@ -1855,7 +1855,7 @@ func TestTransactionPoolUnderpricing(t *testing.T) {
 
 	// Import the batch and that both pending and queued transactions match up
 	pool.AddRemotes(txs)
-	pool.AddLocal(ltx)
+	pool.AddLocal(ltx) // nolint
 
 	pending, queued := pool.Stats()
 	if pending != 3 {
@@ -2025,7 +2025,7 @@ func TestTransactionPoolUnderpricingDynamicFee(t *testing.T) {
 
 	// Import the batch and that both pending and queued transactions match up
 	pool.AddRemotes(txs) // Pend K0:0, K0:1; Que K1:1
-	pool.AddLocal(ltx)   // +K2:0 => Pend K0:0, K0:1, K2:0; Que K1:1
+	pool.AddLocal(ltx)   // nolint // +K2:0 => Pend K0:0, K0:1, K2:0; Que K1:1
 
 	pending, queued := pool.Stats()
 	if pending != 3 {
@@ -2338,7 +2338,7 @@ func TestTransactionReplacementDynamicFee(t *testing.T) {
 		// Since state is empty, 0 nonce txs are "executable" and can go
 		// into pending immediately. 2 nonce txs are "happed
 		nonce := uint64(0)
-		if stage == "queued" {
+		if stage == "queued" { // nolint
 			nonce = 2
 		}
 
@@ -2638,7 +2638,7 @@ func benchmarkFuturePromotion(b *testing.B, size int) {
 
 	for i := 0; i < size; i++ {
 		tx := transaction(uint64(1+i), 100000, key)
-		pool.enqueueTx(tx.Hash(), tx, false, true)
+		pool.enqueueTx(tx.Hash(), tx, false, true) // nolint
 	}
 	// Benchmark the speed of pool validation
 	b.ResetTimer()

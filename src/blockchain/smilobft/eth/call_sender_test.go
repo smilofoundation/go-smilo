@@ -40,7 +40,7 @@ func TestCallWithoutSender(t *testing.T) {
 		},
 	}
 	gspec.MustCommit(db)
-	chain, err := core.NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil, nil)
+	chain, err := core.NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	require.NoError(t, err)
 	defer chain.Stop()
 

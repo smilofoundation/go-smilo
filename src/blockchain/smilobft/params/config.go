@@ -279,19 +279,19 @@ var (
 	//
 	// This configuration is intentionally not using keyed fields to force anyone
 	// adding flags to the config to also have to set these fields.
-	AllEthashProtocolChanges = &ChainConfig{big.NewInt(20080914), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, nil, nil, new(EthashConfig), nil, nil, false, true, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil}
+	AllEthashProtocolChanges = &ChainConfig{big.NewInt(20080914), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, nil, nil, new(EthashConfig), nil, nil, false, true, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}}
 
 	// AllCliqueProtocolChanges contains every protocol change (EIPs) introduced
 	// and accepted by the Ethereum core developers into the Clique consensus.
 	//
 	// This configuration is intentionally not using keyed fields to force anyone
 	// adding flags to the config to also have to set these fields.
-	AllCliqueProtocolChanges = &ChainConfig{big.NewInt(1337), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, nil, &CliqueConfig{Period: 0, Epoch: 30000}, nil, false, false, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil}
+	AllCliqueProtocolChanges = &ChainConfig{big.NewInt(1337), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, nil, &CliqueConfig{Period: 0, Epoch: 30000}, nil, false, false, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}}
 
-	TestChainConfig = &ChainConfig{big.NewInt(10), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, new(EthashConfig), nil, nil, false, true, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil}
+	TestChainConfig = &ChainConfig{big.NewInt(10), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, new(EthashConfig), nil, nil, false, true, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}}
 	TestRules       = TestChainConfig.Rules(new(big.Int))
 
-	SmiloTestChainConfig = &ChainConfig{big.NewInt(10), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(300000), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, new(EthashConfig), nil, nil, true, true, false, 0, 64, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil}
+	SmiloTestChainConfig = &ChainConfig{big.NewInt(10), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(300000), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, new(EthashConfig), nil, nil, true, true, false, 0, 64, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}}
 )
 
 // TrustedCheckpoint represents a set of post-processed trie roots (CHT and
@@ -401,6 +401,19 @@ type ChainConfig struct {
 	// to track multiple changes to maxCodeSize
 	MaxCodeSizeConfig []MaxCodeConfigStruct `json:"maxCodeSizeConfig,omitempty"`
 	// Quorum
+
+	// The other system contracts of the Tendermint chains (Autonity 0.12.0), deployed with the
+	// Autonity contract at genesis. The Autonity contract itself is AutonityContractConfig.
+	AccountabilityConfig *AccountabilityGenesis `json:"accountability,omitempty"`
+	OracleContractConfig *OracleContractGenesis `json:"oracle,omitempty"`
+	ASM                  AsmConfig              `json:"asm,omitempty"`
+}
+
+// AsmConfig is the genesis of the Autonity Stabilization Mechanism contracts.
+type AsmConfig struct {
+	ACUContractConfig           *AcuContractGenesis           `json:"acu,omitempty"`
+	StabilizationContractConfig *StabilizationContractGenesis `json:"stabilization,omitempty"`
+	SupplyControlConfig         *SupplyControlGenesis         `json:"supplyControl,omitempty"`
 }
 
 // EthashConfig is the consensus engine configs for proof-of-work based sealing.
@@ -926,6 +939,9 @@ func (c *ChainConfig) Copy() *ChainConfig {
 	}
 	if c.Tendermint != nil {
 		cfg.Tendermint = &(*c.Tendermint)
+	}
+	if c.OracleContractConfig != nil {
+		cfg.OracleContractConfig = c.OracleContractConfig
 	}
 	if c.ChainID != nil {
 		cfg.ChainID = big.NewInt(0).Set(c.ChainID)

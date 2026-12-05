@@ -31,19 +31,19 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/rlp"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 
 	"go-smilo/src/blockchain/smilobft/rpc"
 
 	"errors"
 
+	"github.com/ethereum/go-ethereum/log"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/internal/ethapi"
 	"go-smilo/src/blockchain/smilobft/params"
-	"github.com/ethereum/go-ethereum/log"
 	"go-smilo/src/blockchain/smilobft/trie"
 )
 
@@ -613,7 +613,7 @@ type AutonityContractAPI struct {
 // themselves make no use of the method receiver. This design is required to be
 // able to fit into the current approach taken for registering rpc services.
 // See rpc.Server.RegisterName().
-func NewAutonityContractAPI(bc *core.BlockChain, ac *autonity_tendermint_0101.Contract) *AutonityContractAPI {
+func NewAutonityContractAPI(bc *core.BlockChain, ac *autonity_tendermint_0120.ProtocolContracts) *AutonityContractAPI {
 	var contractABI = ac.ABI()
 	var contractViewMethods = make(map[string]reflect.Value)
 
@@ -658,7 +658,7 @@ func NewAutonityContractAPI(bc *core.BlockChain, ac *autonity_tendermint_0101.Co
 					if err != nil {
 						return makereturn(nil, err)
 					}
-					packedResult, err := ac.CallContractFunc(stateDB, header, functionName, packedArgs)
+					packedResult, err := ac.CallContractFunc(stateDB, header, packedArgs)
 					if err != nil {
 						return makereturn(nil, err)
 					}

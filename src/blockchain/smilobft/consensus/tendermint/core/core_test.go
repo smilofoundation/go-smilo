@@ -1,13 +1,18 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/consensus"
 	"math/big"
+	"math/rand"
 	"testing"
 
+	"crypto/ecdsa"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/metrics"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/messageutils"
+	"github.com/stretchr/testify/require"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
 )
 
@@ -56,7 +61,7 @@ func TestCore_measureMetricsOnTimeOut(t *testing.T) {
 			round:            0,
 			height:           big.NewInt(1),
 		}
-		c.measureMetricsOnTimeOut(messageutils.MsgProposal, 2)
+		c.measureMetricsOnTimeOut(consensus.MsgProposal, 2)
 		if m := metrics.Get("tendermint/timer/propose"); m == nil {
 			t.Fatalf("test case failed.")
 		}
@@ -72,7 +77,7 @@ func TestCore_measureMetricsOnTimeOut(t *testing.T) {
 			round:            0,
 			height:           big.NewInt(1),
 		}
-		c.measureMetricsOnTimeOut(messageutils.MsgPrevote, 2)
+		c.measureMetricsOnTimeOut(consensus.MsgPrevote, 2)
 		if m := metrics.Get("tendermint/timer/prevote"); m == nil {
 			t.Fatalf("test case failed.")
 		}
@@ -88,9 +93,94 @@ func TestCore_measureMetricsOnTimeOut(t *testing.T) {
 			round:            0,
 			height:           big.NewInt(1),
 		}
-		c.measureMetricsOnTimeOut(messageutils.MsgPrecommit, 2)
+		c.measureMetricsOnTimeOut(consensus.MsgPrecommit, 2)
 		if m := metrics.Get("tendermint/timer/precommit"); m == nil {
 			t.Fatalf("test case failed.")
 		}
 	})
+}
+
+func TestCore_Setters(t *testing.T) {
+	t.Run("SetStep", func(t *testing.T) {
+		c := &Core{
+			logger: log.New("addr", "tendermint core"),
+		}
+
+		c.SetStep(types.Propose)
+		require.Equal(t, types.Propose, c.step)
+	})
+
+	t.Run("setRound", func(t *testing.T) {
+		c := &Core{}
+		c.setRound(0)
+		require.Equal(t, int64(0), c.Round())
+	})
+
+	t.Run("setHeight", func(t *testing.T) {
+		c := &Core{}
+		c.setHeight(new(big.Int).SetUint64(10))
+		require.Equal(t, uint64(10), c.height.Uint64())
+	})
+
+	t.Run("setCommitteeSet", func(t *testing.T) {
+		c := &Core{}
+		committeeSizeAndMaxRound := maxSize
+		committeeSet, _ := prepareCommittee(t, committeeSizeAndMaxRound)
+		c.setCommitteeSet(committeeSet)
+		require.Equal(t, committeeSet, c.CommitteeSet())
+	})
+
+	t.Run("setLastHeader", func(t *testing.T) {
+		c := &Core{}
+		prevHeight := big.NewInt(int64(rand.Intn(100) + 1)) //nolint
+		prevBlock := generateBlock(prevHeight)
+		c.setLastHeader(prevBlock.Header())
+		require.Equal(t, prevBlock.Header(), c.LastHeader())
+	})
+}
+
+func TestCore_AcceptVote(t *testing.T) {
+
+	t.Run("AcceptPreVote", func(t *testing.T) {
+		messagesMap := message.NewMessagesMap()
+		roundMessage := messagesMap.GetOrCreate(0)
+		c := &Core{
+			messages:         messagesMap,
+			curRoundMessages: roundMessage,
+		}
+		currentHeight := big.NewInt(int64(rand.Intn(maxSize) + 1)) //nolint
+		currentRound := int64(0)
+		key, err := crypto.GenerateKey()
+		require.NoError(t, err)
+		clientAddr := crypto.PubkeyToAddress(key.PublicKey)
+
+		prevoteMsg, _, _ := prepareVote(t, consensus.MsgPrevote, currentRound, currentHeight, common.Hash{}, clientAddr, key)
+		c.AcceptVote(c.CurRoundMessages(), types.Prevote, common.Hash{}, *prevoteMsg)
+		require.Equal(t, 1, len(c.CurRoundMessages().GetMessages()))
+	})
+
+	t.Run("AcceptPreCommit", func(t *testing.T) {
+		messagesMap := message.NewMessagesMap()
+		roundMessage := messagesMap.GetOrCreate(0)
+		c := &Core{
+			messages:         messagesMap,
+			curRoundMessages: roundMessage,
+		}
+		currentHeight := big.NewInt(int64(rand.Intn(maxSize) + 1)) //nolint
+		currentRound := int64(0)
+		key, err := crypto.GenerateKey()
+		require.NoError(t, err)
+		clientAddr := crypto.PubkeyToAddress(key.PublicKey)
+
+		prevoteMsg, _, _ := prepareVote(t, consensus.MsgPrecommit, currentRound, currentHeight, common.Hash{}, clientAddr, key)
+		c.AcceptVote(c.CurRoundMessages(), types.Precommit, common.Hash{}, *prevoteMsg)
+		require.Equal(t, 1, len(c.CurRoundMessages().GetMessages()))
+	})
+}
+
+func signer(prv *ecdsa.PrivateKey) func(data []byte) ([]byte, error) {
+	return func(data []byte) ([]byte, error) {
+		hashData := crypto.Keccak256(data)
+		return crypto.Sign(hashData, prv)
+	}
 }

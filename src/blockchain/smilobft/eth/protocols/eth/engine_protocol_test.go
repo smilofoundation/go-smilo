@@ -35,7 +35,7 @@ func TestProtocolsOfTheEngine(t *testing.T) {
 	// a chain with the engine of Tendermint: "tendermint", the consensus and the sync request
 	db := rawdb.NewMemoryDatabase()
 	(&core.Genesis{Config: params.TestChainConfig}).MustCommit(db)
-	chain, err := core.NewBlockChain(db, nil, params.TestChainConfig, tendermintNamed{ethash.NewFaker()}, vm.Config{}, nil, nil)
+	chain, err := core.NewBlockChain(db, nil, params.TestChainConfig, tendermintNamed{ethash.NewFaker()}, vm.Config{}, nil, nil, nil, nil)
 	require.NoError(t, err)
 	defer chain.Stop()
 	backend.chain = chain
@@ -44,7 +44,8 @@ func TestProtocolsOfTheEngine(t *testing.T) {
 	require.Len(t, protocols, len(ProtocolVersions))
 	for _, protocol := range protocols {
 		assert.Equal(t, "tendermint", protocol.Name)
-		assert.Equal(t, uint64(19), protocol.Length, "version %d", protocol.Version)
+		// the codes of eth (0 to 0x10), consensus (0x11), sync (0x12) and the off chain accountability (0x13)
+		assert.Equal(t, uint64(20), protocol.Length, "version %d", protocol.Version)
 	}
 	assert.Equal(t, "tendermint", nodeInfo(chain, 1).Consensus)
 }

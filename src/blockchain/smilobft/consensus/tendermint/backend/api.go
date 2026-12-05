@@ -18,9 +18,10 @@ package backend
 
 import (
 	"github.com/ethereum/go-ethereum/common"
+	"go-smilo/src/blockchain/smilobft/accounts/abi"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	tctypes "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/rpc"
 )
@@ -60,11 +61,11 @@ func (api *API) GetCommitteeAtHash(hash common.Hash) (types.Committee, error) {
 
 // Get Autonity contract address
 func (api *API) GetContractAddress() common.Address {
-	return autonity_tendermint_0101.ContractAddress
+	return autonity.AutonityContractAddress
 }
 
 // Get Autonity contract ABI
-func (api *API) GetContractABI() string {
+func (api *API) GetContractABI() *abi.ABI {
 	return api.tendermint.GetContractABI()
 }
 

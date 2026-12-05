@@ -20,16 +20,15 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io/ioutil"
 	"math/big"
 	"math/rand"
 	"os"
 	"sync"
 	"testing"
 
-	"go-smilo/src/blockchain/smilobft/ethdb"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/stretchr/testify/require"
+	"go-smilo/src/blockchain/smilobft/ethdb"
 )
 
 var freezerTestTableDef = map[string]bool{"test": true}
@@ -255,7 +254,7 @@ func TestFreezerConcurrentModifyTruncate(t *testing.T) {
 
 func TestFreezerReadonlyValidate(t *testing.T) {
 	tables := map[string]bool{"a": true, "b": true}
-	dir, err := ioutil.TempDir("", "freezer")
+	dir, err := os.MkdirTemp("", "freezer")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +293,7 @@ func TestFreezerReadonlyValidate(t *testing.T) {
 func newFreezerForTesting(t *testing.T, tables map[string]bool) (*freezer, string) {
 	t.Helper()
 
-	dir, err := ioutil.TempDir("", "freezer")
+	dir, err := os.MkdirTemp("", "freezer")
 	if err != nil {
 		t.Fatal(err)
 	}

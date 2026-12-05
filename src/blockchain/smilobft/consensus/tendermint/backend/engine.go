@@ -4,24 +4,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/consensus/misc"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/helpers"
-	"go-smilo/src/blockchain/smilobft/params"
 	"math/big"
 	"time"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/misc"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/helpers"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
-	"go-smilo/src/blockchain/smilobft/trie"
+	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/rpc"
+	"go-smilo/src/blockchain/smilobft/trie"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/event"
 	"github.com/ethereum/go-ethereum/log"
 )
 
@@ -63,9 +64,6 @@ var (
 	nilUncleHash                  = types.CalcUncleHash(nil) // Always Keccak256(RLP([])) as uncles are meaningless outside of PoW.
 	emptyNonce                    = types.BlockNonce{}
 	now                           = time.Now
-
-	nonceAuthVote = hexutil.MustDecode("0xffffffffffffffff") // Magic nonce number to vote on adding a new validator
-	nonceDropVote = hexutil.MustDecode("0x0000000000000000") // Magic nonce number to vote on removing a validator.
 )
 
 // Author retrieves the Ethereum address of the account that minted the given
@@ -102,6 +100,7 @@ func (sb *Backend) verifyHeader(chain consensus.ChainHeaderReader, header, paren
 		return errInvalidRound
 	}
 	// Don't waste time checking blocks from the future
+
 	if header.Time > uint64(now().Unix()+allowedFutureBlockTimeSeconds) {
 		return consensus.ErrFutureBlock
 	}
@@ -366,9 +365,9 @@ func (sb *Backend) AutonityContractFinalize(header *types.Header, chain consensu
 	sb.contractsMu.Lock()
 	defer sb.contractsMu.Unlock()
 
-	committeeSet, receipt, err := sb.blockchain.GetAutonityContractTendermint().FinalizeAndGetCommittee(txs, receipts, header, state)
+	committeeSet, receipt, err := sb.blockchain.ProtocolContracts().FinalizeAndGetCommittee(header, state)
 	if err != nil {
-		sb.logger.Error("Autonity Contract finalize returns err", "err", err)
+		sb.logger.Error("Autonity Contract finalize", "err", err)
 		return nil, nil, err
 	}
 	return committeeSet, receipt, nil
@@ -537,9 +536,7 @@ func (sb *Backend) Start(_ context.Context, chain consensus.ChainReader, current
 	if sb.coreStarted {
 		return ErrStartedEngine
 	}
-
 	sb.stopped = make(chan struct{})
-
 	// clear previous data
 	sb.proposedBlockHash = common.Hash{}
 	if sb.commitCh != nil {
@@ -551,11 +548,115 @@ func (sb *Backend) Start(_ context.Context, chain consensus.ChainReader, current
 	sb.currentBlock = currentBlock
 	sb.hasBadBlock = hasBadBlock
 
-	sb.core.Start(context.Background(), sb.blockchain.GetAutonityContractTendermint())
+	// the validators which the accountability contract jailed or slashed are tracked from now on
+	sb.wg.Add(1)
+	go sb.faultyValidatorsWatcher(context.Background())
+
+	sb.core.Start(context.Background(), sb.blockchain.ProtocolContracts())
 
 	sb.coreStarted = true
-
 	return nil
+}
+
+// faultyValidatorsWatcher keeps the list of the jailed validators of the engine: a validator is jailed when
+// the accountability contract has a fault proof against it, until the block it is released at after its
+// slashing (Autonity 0.12.0). The engine drops the consensus messages of a jailed validator.
+func (sb *Backend) faultyValidatorsWatcher(ctx context.Context) {
+	var subscriptions event.SubscriptionScope
+	newFaultProofCh := make(chan *autonity.AccountabilityNewFaultProof)
+	slashingEventCh := make(chan *autonity.AccountabilitySlashingEvent)
+	chainHeadCh := make(chan core.ChainHeadEvent)
+
+	if sb.blockchain.ProtocolContracts().Accountability == nil {
+		// no backend to read the events of the accountability contract from
+		sb.wg.Done()
+		return
+	}
+	subNewFaultProofs, err := sb.blockchain.ProtocolContracts().WatchNewFaultProof(nil, newFaultProofCh, nil)
+	if err != nil {
+		sb.logger.Error("Could not watch the fault proofs of the accountability contract", "err", err)
+		sb.wg.Done()
+		return
+	}
+	subSlashingEvent, err := sb.blockchain.ProtocolContracts().WatchSlashingEvent(nil, slashingEventCh)
+	if err != nil {
+		sb.logger.Error("Could not watch the slashing events of the accountability contract", "err", err)
+		subNewFaultProofs.Unsubscribe()
+		sb.wg.Done()
+		return
+	}
+	subChainHead := sb.blockchain.SubscribeChainHeadEvent(chainHeadCh)
+	subscriptions.Track(subNewFaultProofs)
+	subscriptions.Track(subSlashingEvent)
+	subscriptions.Track(subChainHead)
+
+	defer func() {
+		subscriptions.Close()
+		sb.wg.Done()
+	}()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-subNewFaultProofs.Err():
+			return
+		case <-sb.stopped:
+			return
+		case ev := <-newFaultProofCh:
+			sb.jailedLock.Lock()
+			// a 0 value means that the validator is in a perpetual jailed state
+			// which should only be temporary until it gets updated at the next
+			// slashing event.
+			sb.jailed[ev.Offender] = 0
+			sb.jailedLock.Unlock()
+		case ev := <-slashingEventCh:
+			sb.jailedLock.Lock()
+			sb.jailed[ev.Validator] = ev.ReleaseBlock.Uint64()
+			sb.jailedLock.Unlock()
+		case ev := <-chainHeadCh:
+			sb.updateJailed(ev.Block)
+		}
+	}
+}
+
+// updateJailed follows the jailed validators with the state of the chain. The slashing of a validator happens when the
+// accountability contract finalizes the block at the end of an epoch, and a go-smilo block has no receipt for the
+// finalization: its SlashingEvent is in no log. So the release block is read from the contract at each head.
+func (sb *Backend) updateJailed(head *types.Block) {
+	sb.jailedLock.Lock()
+	defer sb.jailedLock.Unlock()
+	if len(sb.jailed) == 0 {
+		return
+	}
+	statedb, _, err := sb.blockchain.StateAt(head.Root())
+	if err != nil {
+		sb.logger.Error("Could not read the state to update the jailed validators", "err", err)
+		return
+	}
+	const jailedState = 2 // active, paused, jailed
+	for address, release := range sb.jailed {
+		validator, err := sb.blockchain.ProtocolContracts().Validator(statedb, head.Header(), address)
+		if err != nil {
+			sb.logger.Error("Could not read a jailed validator", "address", address, "err", err)
+			continue
+		}
+		switch {
+		case validator.State == jailedState && validator.JailReleaseBlock != nil && validator.JailReleaseBlock.Sign() > 0:
+			// slashed: it is jailed until that block
+			sb.jailed[address] = validator.JailReleaseBlock.Uint64()
+		case release != 0 && release < head.NumberU64():
+			delete(sb.jailed, address)
+		}
+	}
+}
+
+// IsJailed tells if the validator is jailed.
+func (sb *Backend) IsJailed(address common.Address) bool {
+	sb.jailedLock.RLock()
+	defer sb.jailedLock.RUnlock()
+	_, ok := sb.jailed[address]
+	return ok
 }
 
 // Stop implements consensus.tendermint.Stop
@@ -577,6 +678,7 @@ func (sb *Backend) Stop() error {
 	// Stop Tendermint. Not under coreMu: this waits for the core goroutines, which
 	// may be calling back into the backend.
 	sb.core.Stop()
+	sb.wg.Wait()
 	return nil
 }
 
@@ -586,14 +688,11 @@ func (sb *Backend) SealHash(header *types.Header) common.Hash {
 
 func (sb *Backend) SetBlockchain(bc *core.BlockChain) {
 	sb.blockchain = bc
-
 	sb.currentBlock = bc.CurrentBlock
 	sb.hasBadBlock = bc.HasBadBlock
 }
-
 
 // Protocol implements consensus.Engine.Protocol
 func (sb *Backend) ProtocolOld() consensus.Protocol {
 	return consensus.TendermintProtocol
 }
-

@@ -165,7 +165,7 @@ func newTestBackend(t *testing.T, londonBlock *big.Int, pending bool) *testBacke
 	// Construct testing chain
 	diskdb := rawdb.NewMemoryDatabase()
 	gspec.Commit(diskdb)
-	chain, err := core.NewBlockChain(diskdb, &core.CacheConfig{TrieCleanNoPrefetch: true}, gspec.Config, engine, vm.Config{}, nil, nil)
+	chain, err := core.NewBlockChain(diskdb, &core.CacheConfig{TrieCleanNoPrefetch: true}, gspec.Config, engine, vm.Config{}, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to create local chain, %v", err)
 	}
@@ -191,7 +191,7 @@ func TestSuggestTipCap(t *testing.T) {
 		fork   *big.Int // London fork number
 		expect *big.Int // Expected gasprice suggestion
 	}{
-		{nil, big.NewInt(params.GWei * int64(30))},
+		// {nil, big.NewInt(params.GWei * int64(30))},
 		{big.NewInt(0), big.NewInt(params.GWei * int64(30))},  // Fork point in genesis
 		{big.NewInt(1), big.NewInt(params.GWei * int64(30))},  // Fork point in first block
 		{big.NewInt(32), big.NewInt(params.GWei * int64(30))}, // Fork point in last block

@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/log"
+	"go-smilo/src/blockchain/smilobft/accounts/abi"
 	"go-smilo/src/blockchain/smilobft/cmn"
 	ethcore "go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -25,7 +27,8 @@ type Backend interface {
 	// The delivered proposal will be put into blockchain.
 	Commit(proposalBlock *types.Block, round int64, seals [][]byte) error
 
-	GetContractABI() string
+	// GetContractABI returns the Autonity Contract ABI
+	GetContractABI() *abi.ABI
 
 	// Gossip sends a message to all validators (exclude self)
 	Gossip(ctx context.Context, committee types.Committee, payload []byte)
@@ -34,8 +37,8 @@ type Backend interface {
 
 	HandleUnhandledMsgs(ctx context.Context)
 
-	// LastCommittedProposal retrieves latest committed proposal and the address of proposer
-	LastCommittedProposal() (*types.Block, common.Address)
+	// HeadBlock retrieves latest committed proposal and the address of proposer
+	HeadBlock() (*types.Block, common.Address)
 
 	Post(ev interface{})
 
@@ -51,8 +54,9 @@ type Backend interface {
 
 	// VerifyProposal verifies the proposal. If a consensus.ErrFutureBlock error is returned,
 	// the time difference of the proposal and current time is also returned.
-	VerifyProposal(types.Block) (time.Duration, error)
+	VerifyProposal(*types.Block) (time.Duration, error)
 
+	// Returns the main blockchain object.
 	BlockChain() *ethcore.BlockChain
 
 	//Used to set the blockchain on this
@@ -61,4 +65,10 @@ type Backend interface {
 	// RemoveMessageFromLocalCache removes a local message from the known messages cache.
 	// It is called by Core when some unprocessed messages are removed from the untrusted backlog buffer.
 	RemoveMessageFromLocalCache(payload []byte)
+
+	// Logger returns the object used for logging purposes.
+	Logger() log.Logger
+
+	// IsJailed returns true if the address belongs to the jailed validator list.
+	IsJailed(address common.Address) bool
 }

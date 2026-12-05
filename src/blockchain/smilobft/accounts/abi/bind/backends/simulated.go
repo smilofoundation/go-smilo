@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/ethereum/go-ethereum/log"
-	"go-smilo/src/blockchain/smilobft/eth"
 	"math/big"
 	"sync"
 	"time"
@@ -83,7 +82,7 @@ type SimulatedBackend struct {
 func NewSimulatedBackendWithDatabase(database ethdb.Database, alloc core.GenesisAlloc, gasLimit uint64) *SimulatedBackend {
 	genesis := core.Genesis{Config: params.AllEthashProtocolChanges, GasLimit: gasLimit, Alloc: alloc}
 	genesis.MustCommit(database)
-	blockchain, _ := core.NewBlockChain(database, nil, genesis.Config, ethash.NewFaker(), vm.Config{}, nil, nil)
+	blockchain, _ := core.NewBlockChain(database, nil, genesis.Config, ethash.NewFaker(), vm.Config{}, nil, nil, NewInternalBackend(nil), log.Root())
 
 	backend := &SimulatedBackend{
 		database:   database,
@@ -97,13 +96,14 @@ func NewSimulatedBackendWithDatabase(database ethdb.Database, alloc core.Genesis
 
 // Quorum
 //
-// Create a simulated backend based on existing Ethereum service
-func NewSimulatedBackendFrom(ethereum *eth.Smilo) *SimulatedBackend {
+// Create a simulated backend based on the database and the chain of an existing node (the eth package
+// imports this one since Autonity 0.12.0, so it can not be passed the node).
+func NewSimulatedBackendFrom(database ethdb.Database, blockchain *core.BlockChain) *SimulatedBackend {
 	backend := &SimulatedBackend{
-		database:   ethereum.ChainDb(),
-		blockchain: ethereum.BlockChain(),
-		config:     ethereum.BlockChain().Config(),
-		events:     filters.NewEventSystem(&filterBackend{ethereum.ChainDb(), ethereum.BlockChain()}, false),
+		database:   database,
+		blockchain: blockchain,
+		config:     blockchain.Config(),
+		events:     filters.NewEventSystem(&filterBackend{database, blockchain}, false),
 	}
 	backend.rollback(backend.blockchain.CurrentBlock())
 	return backend
@@ -179,7 +179,7 @@ func (b *SimulatedBackend) Fork(ctx context.Context, parent common.Hash) error {
 }
 
 // stateByBlockNumber retrieves a state by a given blocknumber.
-func (b *SimulatedBackend) stateByBlockNumber(ctx context.Context, blockNumber *big.Int) (*state.StateDB,*state.StateDB, error) {
+func (b *SimulatedBackend) stateByBlockNumber(ctx context.Context, blockNumber *big.Int) (*state.StateDB, *state.StateDB, error) {
 	if blockNumber == nil || blockNumber.Cmp(b.blockchain.CurrentBlock().Number()) == 0 {
 		return b.blockchain.State()
 	}
@@ -830,17 +830,17 @@ type callmsg struct {
 	smilobft.CallMsg
 }
 
-func (m callmsg) From() common.Address          { return m.CallMsg.From }
-func (m callmsg) Nonce() uint64                 { return 0 }
-func (m callmsg) IsFake() bool                  { return true }
-func (m callmsg) To() *common.Address           { return m.CallMsg.To }
-func (m callmsg) GasPrice() *big.Int            { return m.CallMsg.GasPrice }
-func (m callmsg) GasFeeCap() *big.Int           { return m.CallMsg.GasFeeCap }
-func (m callmsg) GasTipCap() *big.Int           { return m.CallMsg.GasTipCap }
-func (m callmsg) Gas() uint64                   { return m.CallMsg.Gas }
-func (m callmsg) Value() *big.Int               { return m.CallMsg.Value }
-func (m callmsg) Data() []byte                  { return m.CallMsg.Data }
-func (m callmsg) AccessList() types.AccessList  { return m.CallMsg.AccessList }
+func (m callmsg) From() common.Address         { return m.CallMsg.From }
+func (m callmsg) Nonce() uint64                { return 0 }
+func (m callmsg) IsFake() bool                 { return true }
+func (m callmsg) To() *common.Address          { return m.CallMsg.To }
+func (m callmsg) GasPrice() *big.Int           { return m.CallMsg.GasPrice }
+func (m callmsg) GasFeeCap() *big.Int          { return m.CallMsg.GasFeeCap }
+func (m callmsg) GasTipCap() *big.Int          { return m.CallMsg.GasTipCap }
+func (m callmsg) Gas() uint64                  { return m.CallMsg.Gas }
+func (m callmsg) Value() *big.Int              { return m.CallMsg.Value }
+func (m callmsg) Data() []byte                 { return m.CallMsg.Data }
+func (m callmsg) AccessList() types.AccessList { return m.CallMsg.AccessList }
 
 // filterBackend implements filters.Backend to support filtering for logs without
 // taking bloom-bits acceleration structures into account.

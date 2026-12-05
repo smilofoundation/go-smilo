@@ -24,7 +24,6 @@ import (
 
 	"gopkg.in/urfave/cli.v1"
 
-
 	"go-smilo/src/blockchain/smilobft/cmd/utils"
 	"go-smilo/src/blockchain/smilobft/internal/debug"
 	"go-smilo/src/blockchain/smilobft/internal/flags"
@@ -186,6 +185,8 @@ var AppHelpFlagGroups = []flags.FlagGroup{
 			utils.NetrestrictFlag,
 			utils.NodeKeyFileFlag,
 			utils.NodeKeyHexFlag,
+			utils.OracleKeyFileFlag,
+			utils.OracleKeyHexFlag,
 		},
 	},
 	{

@@ -24,6 +24,7 @@ import (
 
 	"github.com/davecgh/go-spew/spew"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -134,7 +135,7 @@ func TestSetupGenesis(t *testing.T) {
 				// Advance to block #4, past the homestead transition block of customg.
 				genesis := oldcustomg.MustCommit(db)
 
-				bc, _ := NewBlockChain(db, nil, oldcustomg.Config, ethash.NewFullFaker(), vm.Config{}, nil, nil)
+				bc, _ := NewBlockChain(db, nil, oldcustomg.Config, ethash.NewFullFaker(), vm.Config{}, nil, nil, nil, nil)
 				defer bc.Stop()
 
 				blocks, _ := GenerateChain(oldcustomg.Config, genesis, ethash.NewFaker(), db, 4, nil)
@@ -242,4 +243,32 @@ func TestGenesis_Commit(t *testing.T) {
 	if stored.Cmp(genesisBlock.Difficulty()) != 0 {
 		t.Errorf("inequal difficulty; stored: %v, genesisBlock: %v", stored, genesisBlock.Difficulty())
 	}
+}
+
+func TestGenesis_InitialNewton_Bindings(t *testing.T) {
+
+	key, _ := crypto.GenerateKey()
+
+	address := crypto.PubkeyToAddress(key.PublicKey)
+
+	config := params.TestChainConfig
+	//config.AutonityContractConfig.Operator = autonity.DeployerAddress
+
+	genesis := &Genesis{
+		BaseFee: big.NewInt(params.InitialBaseFee),
+		Config:  config,
+		Alloc: GenesisAlloc{
+			address: GenesisAccount{
+				NewtonBalance: big.NewInt(1_000),
+				Balance:       big.NewInt(1_000),
+			},
+		},
+	}
+
+	db := rawdb.NewMemoryDatabase()
+	_, err := genesis.Commit(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 }

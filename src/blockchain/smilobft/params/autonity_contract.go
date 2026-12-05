@@ -217,17 +217,27 @@ func (ac *AutonityContractGenesis) GetStakeHolderUsers() []User {
 }
 
 // Validator is an initial validator of the delegated proof of stake contract.
+// The fields are in the order of the Validator struct of the contract (the abi package of go-smilo
+// sets and reads a struct by position).
 type Validator struct {
-	Treasury          common.Address  `abi:"treasury"`
-	Address           *common.Address `abi:"addr"`
-	Enode             string          `abi:"enode"`
-	CommissionRate    *big.Int        `abi:"commissionRate"`
-	BondedStake       *big.Int        `abi:"bondedStake"`
-	TotalSlashed      *big.Int        `abi:"totalSlashed"`
-	LiquidContract    *common.Address `abi:"liquidContract"`
-	LiquidSupply      *big.Int        `abi:"liquidSupply"`
-	RegistrationBlock *big.Int        `abi:"registrationBlock"`
-	State             *uint8          `abi:"state"`
+	Treasury            common.Address  `abi:"treasury"`
+	NodeAddress         *common.Address `abi:"nodeAddress"`
+	OracleAddress       common.Address  `abi:"oracleAddress"`
+	Enode               string          `abi:"enode"`
+	CommissionRate      *big.Int        `abi:"commissionRate"`
+	BondedStake         *big.Int        `abi:"bondedStake"`
+	UnbondingStake      *big.Int        `abi:"unbondingStake"`
+	UnbondingShares     *big.Int        `abi:"unbondingShares"`
+	SelfBondedStake     *big.Int        `abi:"selfBondedStake"`
+	SelfUnbondingStake  *big.Int        `abi:"selfUnbondingStake"`
+	SelfUnbondingShares *big.Int        `abi:"selfUnbondingShares"`
+	LiquidContract      *common.Address `abi:"liquidContract"`
+	LiquidSupply        *big.Int        `abi:"liquidSupply"`
+	RegistrationBlock   *big.Int        `abi:"registrationBlock"`
+	TotalSlashed        *big.Int        `abi:"totalSlashed"`
+	JailReleaseBlock    *big.Int        `abi:"jailReleaseBlock"`
+	ProvableFaultCount  *big.Int        `abi:"provableFaultCount"`
+	State               *uint8          `abi:"state"`
 }
 
 // getAddressFromEnode gets the account address from the validator's enode.
@@ -253,10 +263,10 @@ func (u *Validator) Validate() error {
 		return err
 	}
 	// If address is set check it matches the address from the enode
-	if u.Address != nil && *u.Address != a {
-		return fmt.Errorf("mismatching address %q and address from enode %q", u.Address.String(), a.String())
+	if u.NodeAddress != nil && *u.NodeAddress != a {
+		return fmt.Errorf("mismatching address %q and address from enode %q", u.NodeAddress.String(), a.String())
 	}
-	u.Address = &a
+	u.NodeAddress = &a
 	if u.TotalSlashed == nil {
 		u.TotalSlashed = new(big.Int)
 	}
@@ -274,6 +284,12 @@ func (u *Validator) Validate() error {
 	}
 	if u.State == nil {
 		u.State = new(uint8)
+	}
+	for _, field := range []**big.Int{&u.SelfBondedStake, &u.SelfUnbondingStake, &u.SelfUnbondingShares,
+		&u.UnbondingShares, &u.UnbondingStake, &u.JailReleaseBlock, &u.ProvableFaultCount} {
+		if *field == nil {
+			*field = new(big.Int)
+		}
 	}
 	if u.CommissionRate != nil && u.CommissionRate.Cmp(big.NewInt(0)) != 0 {
 		return fmt.Errorf("commission rate for enode %q not allowed", a.String())

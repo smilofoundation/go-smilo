@@ -45,12 +45,16 @@ import (
 	"go-smilo/src/blockchain/smilobft/rpc"
 
 	"go-smilo/src/blockchain/smilobft/accounts"
+	"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/clique"
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/consensus/sport"
 	smiloBackend "go-smilo/src/blockchain/smilobft/consensus/sport/backend"
 	smiloDAOBackend "go-smilo/src/blockchain/smilobft/consensus/sportdao/backend"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/accountability"
+	tendermintcore "go-smilo/src/blockchain/smilobft/consensus/tendermint/core"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/bloombits"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -93,6 +97,10 @@ type LesServer interface {
 type Smilo struct {
 	config      *ethconfig.Config
 	chainConfig *params.ChainConfig
+	log         log.Logger
+
+	// the fault detector of the Tendermint chains (Autonity 0.12.0)
+	accountability *accountability.FaultDetector
 
 	p2pServer *p2p.Server
 
@@ -120,6 +128,9 @@ type Smilo struct {
 	miner     *miner.Miner
 	gasPrice  *big.Int
 	etherbase common.Address
+
+	// the address of the node key: the validator of a BFT chain (the fault detector signs with it)
+	address common.Address
 
 	networkID     uint64
 	netRPCService *ethapi.PublicNetAPI
@@ -162,11 +173,12 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	if config.SyncMode == downloader.LightSync {
 		return nil, errors.New("can't run eth.Smilo in light sync mode, use les.LightEthereum")
 	}
+
 	if !config.SyncMode.IsValid() {
 		return nil, fmt.Errorf("invalid sync mode %d", config.SyncMode)
 	}
 	if config.Miner.GasPrice == nil || config.Miner.GasPrice.Cmp(common.Big0) <= 0 {
-		log.Warn("Sanitizing invalid miner gas price", "provided", config.Miner.GasPrice, "updated", ethconfig.Defaults.Miner.GasPrice)
+		stack.Logger().Warn("Sanitizing invalid miner gas price", "provided", config.Miner.GasPrice, "updated", ethconfig.Defaults.Miner.GasPrice)
 		config.Miner.GasPrice = new(big.Int).Set(ethconfig.Defaults.Miner.GasPrice)
 	}
 	if config.NoPruning && config.TrieDirtyCache > 0 {
@@ -178,7 +190,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		}
 		config.TrieDirtyCache = 0
 	}
-	log.Info("Allocated trie memory caches", "clean", common.StorageSize(config.TrieCleanCache)*1024*1024, "dirty", common.StorageSize(config.TrieDirtyCache)*1024*1024)
+	stack.Logger().Info("Allocated trie memory caches", "clean", common.StorageSize(config.TrieCleanCache)*1024*1024, "dirty", common.StorageSize(config.TrieDirtyCache)*1024*1024)
 
 	// Assemble the Smilo object
 	chainDb, err := stack.OpenDatabaseWithFreezer("chaindata", config.DatabaseCache, config.DatabaseHandles, config.DatabaseFreezer, "eth/db/chaindata/", false)
@@ -219,7 +231,11 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		}
 	)
 
-	consEngine := CreateConsensusEngine(stack, chainConfig, config, config.Miner.Notify, config.Miner.Noverify, chainDb, &vmConfig)
+	// The event mux is shared between the consensus engine and the fault detector such that both of them
+	// receive the messages from the p2p protocol manager layer, and so is the store of the consensus messages.
+	evMux := new(cmn.TypeMux)
+	msgStore := tendermintcore.NewMsgStore()
+	consEngine := CreateConsensusEngine(stack, chainConfig, config, config.Miner.Notify, config.Miner.Noverify, chainDb, &vmConfig, evMux, msgStore)
 	if cons != nil {
 		consEngine = cons(consEngine)
 	}
@@ -231,6 +247,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		config:            config,
 		chainDb:           chainDb,
 		chainConfig:       chainConfig,
+		log:               stack.Logger(),
 		eventMux:          stack.EventMux(),
 		accountManager:    stack.AccountManager(),
 		p2pServer:         stack.Server(),
@@ -239,6 +256,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		networkID:         config.NetworkId,
 		gasPrice:          config.Miner.GasPrice,
 		etherbase:         config.Miner.Etherbase,
+		address:           crypto.PubkeyToAddress(stack.Config().NodeKey().PublicKey),
 		bloomRequests:     make(chan chan *bloombits.Retrieval),
 		bloomIndexer:      core.NewBloomIndexer(chainDb, params.BloomBitsBlocks, params.BloomConfirms),
 		glienickeCh:       make(chan core.WhitelistEvent),
@@ -283,19 +301,20 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 			return nil, fmt.Errorf("database version is v%d, Geth %s only supports v%d", *bcVersion, params.VersionWithMeta, core.BlockChainVersion)
 		} else if bcVersion == nil || *bcVersion < core.BlockChainVersion {
 			if bcVersion != nil { // only print warning on upgrade, not on init
-				log.Warn("Upgrade blockchain database version", "from", dbVer, "to", core.BlockChainVersion)
+				eth.log.Warn("Upgrade blockchain database version", "from", dbVer, "to", core.BlockChainVersion)
 			}
 			rawdb.WriteDatabaseVersion(chainDb, core.BlockChainVersion)
 		}
 	}
 
-	eth.blockchain, err = core.NewBlockChain(chainDb, cacheConfig, eth.chainConfig, eth.engine, vmConfig, eth.shouldPreserve, &config.TxLookupLimit)
+	txSender := new(func(signedTx *types.Transaction) error)
+	eth.blockchain, err = core.NewBlockChain(chainDb, cacheConfig, eth.chainConfig, eth.engine, vmConfig, eth.shouldPreserve, &config.TxLookupLimit, backends.NewInternalBackend(txSender), eth.log)
 	if err != nil {
 		return nil, err
 	}
 	// Rewind the chain in case of an incompatible config upgrade.
 	if compat, ok := genesisErr.(*params.ConfigCompatError); ok {
-		log.Warn("Rewinding chain to upgrade configuration", "err", compat)
+		eth.log.Warn("Rewinding chain to upgrade configuration", "err", compat)
 		eth.blockchain.SetHead(compat.RewindTo)
 		rawdb.WriteChainConfig(chainDb, genesisHash, chainConfig)
 	}
@@ -309,6 +328,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	}
 
 	eth.txPool = core.NewTxPool(config.TxPool, chainConfig, eth.blockchain)
+	*txSender = eth.txPool.AddLocal
 
 	// Permit the downloader to use the trie cache allowance during fast sync
 	cacheLimit := cacheConfig.TrieCleanLimit + cacheConfig.TrieDirtyLimit + cacheConfig.SnapshotLimit
@@ -360,6 +380,21 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	}
 	eth.APIBackend.gpo = gasprice.NewOracle(eth.APIBackend, gpoParams)
 
+	if chainConfig.Tendermint != nil {
+		// Once the chain is initialised, load the precompiled contracts of the accountability in the EVM before
+		// the chain sync starts to apply the accountability transactions, otherwise it would cause a sync failure.
+		accountability.LoadPrecompiles(eth.blockchain)
+		eth.accountability = accountability.NewFaultDetector(
+			eth.blockchain,
+			eth.address,
+			evMux.Subscribe(events.MessageEvent{}),
+			msgStore, eth.txPool, eth.APIBackend, stack.GetNodeKey(),
+			eth.blockchain.ProtocolContracts(),
+			eth.log)
+		// once the p2p protocol handler is initialised, the fault detector uses it for the off chain accountability protocol.
+		eth.accountability.SetBroadcaster(eth.handler)
+	}
+
 	if len(eth.config.DiscoveryURLs) > 0 && eth.config.EthDiscoveryURLs == nil {
 		// the key of the config files of releases before 1.10.0
 		eth.config.EthDiscoveryURLs = eth.config.DiscoveryURLs
@@ -405,7 +440,7 @@ func makeExtraData(extra []byte, isSmilo bool) []byte {
 }
 
 // CreateConsensusEngine creates the required type of consensus engine instance for an Smilo service
-func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, config *ethconfig.Config, notify []string, noverify bool, db ethdb.Database, vmConfig *vm.Config) consensus.Engine {
+func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, config *ethconfig.Config, notify []string, noverify bool, db ethdb.Database, vmConfig *vm.Config, evMux *cmn.TypeMux, ms *tendermintcore.MsgStore) consensus.Engine {
 	log.Info("****************** Going to create the required type of consensus engine instance for an Smilo service !!!!!!!!!!!!!!!!!!!")
 
 	// If proof-of-authority is requested, set it up
@@ -469,7 +504,7 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 	if chainConfig.Tendermint != nil {
 		log.Warn("$$$ Tendermint Consensus activated, will set it up", "chainConfig.Tendermint", chainConfig.Tendermint, "chainConfig", chainConfig)
 		// The backend is the engine: it owns and drives the one tendermint core.
-		return tendermintBackend.New(&config.Tendermint, stack.GetNodeKey(), db, chainConfig, vmConfig, stack.GetCustomHandler())
+		return tendermintBackend.New(&config.Tendermint, stack.GetNodeKey(), db, chainConfig, vmConfig, stack.TendermintServices(), evMux, ms, stack.Logger())
 	}
 
 	// Otherwise assume proof-of-work
@@ -503,11 +538,11 @@ func (s *Smilo) APIs() []rpc.API {
 	apis = append(apis, s.engine.APIs(s.BlockChain())...)
 
 	// expose the view functions of the Autonity contract
-	if s.blockchain.Config().Tendermint != nil && s.blockchain.GetAutonityContractTendermint() != nil {
+	if s.blockchain.Config().Tendermint != nil && s.blockchain.ProtocolContracts() != nil {
 		apis = append(apis, rpc.API{
 			Namespace: "aut",
 			Version:   params.Version,
-			Service:   NewAutonityContractAPI(s.BlockChain(), s.blockchain.GetAutonityContractTendermint()),
+			Service:   NewAutonityContractAPI(s.BlockChain(), s.blockchain.ProtocolContracts()),
 			Public:    true,
 		})
 	}
@@ -596,7 +631,7 @@ func (s *Smilo) Etherbase() (eb common.Address, err error) {
 // isLocalBlock checks whether the specified block is mined
 // by local miner accounts.
 //
-// We regard two types of accounts as local miner account: etherbase
+// We regard two types of accounts as local miner account: address
 // and accounts specified via `txpool.locals` flag.
 func (s *Smilo) isLocalBlock(block *types.Block) bool {
 	author, err := s.engine.Author(block.Header())
@@ -675,7 +710,7 @@ func (s *Smilo) StartMining(threads int) error {
 		SetThreads(threads int)
 	}
 	if th, ok := s.engine.(threaded); ok {
-		log.Info("Updated mining threads", "threads", threads)
+		s.log.Info("Updated mining threads", "threads", threads)
 		if threads == 0 {
 			threads = -1 // Disable the miner from within
 		}
@@ -778,6 +813,7 @@ func (s *Smilo) Start() error {
 	if s.blockchain.Config().Tendermint != nil && s.blockchain.Config().AutonityContractConfig != nil {
 		s.chainHeadSub = s.blockchain.SubscribeChainHeadEvent(s.chainHeadCh)
 		go s.chainHeadEventLoop(srvr)
+		go s.accountability.Start()
 	}
 	eth.StartENRUpdater(s.blockchain, srvr.LocalNode())
 
@@ -852,15 +888,15 @@ func (s *Smilo) chainHeadEventLoop(server *p2p.Server) {
 	updateConsensusEnodes := func(block *types.Block) {
 		state, _, err := s.blockchain.StateAt(block.Header().Root)
 		if err != nil {
-			log.Error("could not retrieve state at head block", "err", err)
+			s.log.Error("Could not retrieve state at head block", "err", err)
 			return
 		}
-		enodesList, err := s.blockchain.GetAutonityContractTendermint().GetCommitteeEnodes(block, state)
+		enodesList, err := s.blockchain.ProtocolContracts().CommitteeEnodes(block, state)
 		if err != nil {
 			log.Error("could not retrieve the committee enodes at head block", "err", err)
 			return
 		}
-		server.UpdateConsensusEnodes(enodesList.List)
+		s.p2pServer.UpdateConsensusEnodes(enodesList.List)
 	}
 	startMining := func() {
 		// the same as StartMining, for a node which has no etherbase: the engine sets the coinbase
@@ -909,6 +945,10 @@ func (s *Smilo) chainHeadEventLoop(server *p2p.Server) {
 // Stop implements node.Lifecycle, terminating all internal goroutines used by the
 // Smilo protocol.
 func (s *Smilo) Stop() error {
+	// Stop the fault detector first: it sends transactions and reads the chain.
+	if s.accountability != nil {
+		s.accountability.Stop()
+	}
 	// Abort any long running block insertion, then stop everything which can write
 	// to the chain (peers, miner) before stopping the chain itself.
 	s.blockchain.StopInsert()

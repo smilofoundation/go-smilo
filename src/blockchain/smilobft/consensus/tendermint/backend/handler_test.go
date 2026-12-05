@@ -21,7 +21,7 @@ func TestTendermintMessage(t *testing.T) {
 	// generate one msg
 	data := []byte("data1")
 	hash := types.RLPHash(data)
-	msg := makeMsg(tendermintMsg, data)
+	msg := makeMsg(TendermintMsg, data)
 	addr := common.BytesToAddress([]byte("address"))
 
 	// 1. this message should not be in cache
@@ -65,7 +65,7 @@ func TestSynchronisationMessage(t *testing.T) {
 			logger:      log.New("backend", "test", "id", 0),
 			eventMux:    eventMux,
 		}
-		msg := makeMsg(tendermintSyncMsg, []byte{})
+		msg := makeMsg(SyncMsg, []byte{})
 		addr := common.BytesToAddress([]byte("address"))
 		errCh := make(chan error, 1)
 		if res, err := b.HandleMsg(addr, msg, errCh); !res || err != nil {
@@ -87,7 +87,7 @@ func TestSynchronisationMessage(t *testing.T) {
 			logger:      log.New("backend", "test", "id", 0),
 			eventMux:    eventMux,
 		}
-		msg := makeMsg(tendermintSyncMsg, []byte{})
+		msg := makeMsg(SyncMsg, []byte{})
 		addr := common.BytesToAddress([]byte("address"))
 		errCh := make(chan error, 1)
 		if res, err := b.HandleMsg(addr, msg, errCh); !res || err != nil {
@@ -102,6 +102,64 @@ func TestSynchronisationMessage(t *testing.T) {
 	})
 }
 
+// The message of the off chain accountability protocol (0x13) goes to the fault detector as an event, with the
+// sender and the error channel; the engine which is not running ignores it without closing the connection.
+func TestAccountabilityMessage(t *testing.T) {
+	payload := []byte{1, 2, 3}
+	sender := common.BytesToAddress([]byte("address"))
+
+	t.Run("engine not running, ignored", func(t *testing.T) {
+		eventMux := new(cmn.TypeMux)
+		sub := eventMux.Subscribe(events.AccountabilityEvent{})
+		b := &Backend{coreStarted: false, logger: log.New("backend", "test"), eventMux: eventMux}
+		if res, err := b.HandleMsg(sender, makeMsg(AccountabilityMsg, payload), make(chan error, 1)); !res || err != nil {
+			t.Fatalf("HandleMsg: handled %v, error %v", res, err)
+		}
+		select {
+		case <-sub.Chan():
+			t.Fatalf("an event was posted by an engine which is not running")
+		case <-time.After(time.Second):
+		}
+	})
+
+	t.Run("engine running, event posted", func(t *testing.T) {
+		eventMux := new(cmn.TypeMux)
+		sub := eventMux.Subscribe(events.AccountabilityEvent{})
+		b := &Backend{coreStarted: true, logger: log.New("backend", "test"), eventMux: eventMux}
+		errCh := make(chan error, 1)
+		if res, err := b.HandleMsg(sender, makeMsg(AccountabilityMsg, payload), errCh); !res || err != nil {
+			t.Fatalf("HandleMsg: handled %v, error %v", res, err)
+		}
+		select {
+		case ev := <-sub.Chan():
+			event, ok := ev.Data.(events.AccountabilityEvent)
+			if !ok {
+				t.Fatalf("unexpected event %T", ev.Data)
+			}
+			if event.Sender != sender || string(event.Payload) != string(payload) {
+				t.Fatalf("event: sender %v payload %x", event.Sender, event.Payload)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("accountability message not posted")
+		}
+	})
+
+	t.Run("a payload which does not decode closes nothing and posts nothing", func(t *testing.T) {
+		eventMux := new(cmn.TypeMux)
+		sub := eventMux.Subscribe(events.AccountabilityEvent{})
+		b := &Backend{coreStarted: true, logger: log.New("backend", "test"), eventMux: eventMux}
+		// a list, not bytes
+		if res, err := b.HandleMsg(sender, makeMsg(AccountabilityMsg, []uint{1, 2}), make(chan error, 1)); !res || err != errDecodeFailed {
+			t.Fatalf("HandleMsg: handled %v, error %v, want the decode error", res, err)
+		}
+		select {
+		case <-sub.Chan():
+			t.Fatalf("an event was posted for a payload which does not decode")
+		case <-time.After(time.Second):
+		}
+	})
+}
+
 func TestProtocol(t *testing.T) {
 	b := &Backend{}
 
@@ -109,8 +167,8 @@ func TestProtocol(t *testing.T) {
 	if name != "tendermint" {
 		t.Fatalf("expected 'tendermint', got %v", name)
 	}
-	if code != 2 {
-		t.Fatalf("expected 2, got %v", code)
+	if code != 3 {
+		t.Fatalf("expected 3 (consensus, sync and accountability messages), got %v", code)
 	}
 }
 

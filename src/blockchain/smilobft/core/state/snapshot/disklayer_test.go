@@ -18,17 +18,16 @@ package snapshot
 
 import (
 	"bytes"
-	"io/ioutil"
 	"os"
 	"testing"
 
 	"github.com/VictoriaMetrics/fastcache"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/rlp"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/ethdb/leveldb"
 	"go-smilo/src/blockchain/smilobft/ethdb/memorydb"
-	"github.com/ethereum/go-ethereum/rlp"
 )
 
 // reverse reverses the contents of a byte slice. It's used to update random accs
@@ -520,7 +519,7 @@ func TestDiskSeek(t *testing.T) {
 	// Create some accounts in the disk layer
 	var db ethdb.Database
 
-	if dir, err := ioutil.TempDir("", "disklayer-test"); err != nil {
+	if dir, err := os.MkdirTemp("", "disklayer-test"); err != nil {
 		t.Fatal(err)
 	} else {
 		defer os.RemoveAll(dir)

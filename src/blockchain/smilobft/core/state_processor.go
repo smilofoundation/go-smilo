@@ -28,7 +28,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -40,11 +40,11 @@ import (
 //
 // StateProcessor implements Processor.
 type StateProcessor struct {
-	config                     *params.ChainConfig // Chain configuration options
-	bc                         *BlockChain         // Canonical block chain
-	engine                     consensus.Engine    // Consensus engine used for block rewards
-	autonityContract           *autonity.Contract
-	autonityContractTendermint *autonity_tendermint_0101.Contract
+	config            *params.ChainConfig // Chain configuration options
+	bc                *BlockChain         // Canonical block chain
+	engine            consensus.Engine    // Consensus engine used for block rewards
+	autonityContract  *autonity.Contract
+	protocolContracts *autonity_tendermint_0120.ProtocolContracts
 }
 
 // NewStateProcessor initialises a new StateProcessor.
@@ -60,8 +60,8 @@ func (p *StateProcessor) SetAutonityContract(contract *autonity.Contract) {
 	p.autonityContract = contract
 }
 
-func (p *StateProcessor) SetAutonityContractTendermint(contract *autonity_tendermint_0101.Contract) {
-	p.autonityContractTendermint = contract
+func (p *StateProcessor) SetProtocolContracts(contract *autonity_tendermint_0120.ProtocolContracts) {
+	p.protocolContracts = contract
 }
 
 // Process processes the state changes according to the Ethereum rules by running
@@ -93,8 +93,8 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 		if err == nil {
 			contractMinGasPrice.SetUint64(minGasPrice)
 		}
-	} else if p.bc.Config().Tendermint != nil && p.autonityContractTendermint != nil {
-		minGasPrice, err := p.autonityContractTendermint.GetMinimumBaseFee(block.Header(), statedb)
+	} else if p.bc.Config().Tendermint != nil && p.protocolContracts != nil {
+		minGasPrice, err := p.protocolContracts.MinimumBaseFee(block.Header(), statedb)
 		if err == nil {
 			contractMinGasPrice.SetUint64(minGasPrice)
 		}
@@ -113,10 +113,10 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 					return nil, nil, nil, 0, errors.New("autonityContract, gas price must be greater minGasPrice")
 				}
 			}
-		} else if p.bc.Config().Tendermint != nil && p.autonityContractTendermint != nil {
+		} else if p.bc.Config().Tendermint != nil && p.protocolContracts != nil {
 			if contractMinGasPrice.Uint64() != 0 {
 				if tx.GasPrice().Cmp(contractMinGasPrice) == -1 {
-					return nil, nil, nil, 0, errors.New("autonityContractTendermint, gas price must be greater minGasPrice")
+					return nil, nil, nil, 0, errors.New("protocolContracts, gas price must be greater minGasPrice")
 				}
 			}
 		} else {
@@ -147,7 +147,7 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 			log.Error("Could not ApplyPerformRedistribution on smart contract, ", "err", err)
 			return nil, nil, nil, 0, err
 		}
-	} else if p.bc.chainConfig.Tendermint != nil && p.autonityContractTendermint != nil {
+	} else if p.bc.chainConfig.Tendermint != nil && p.protocolContracts != nil {
 		// what to do here ?
 	} else {
 		msg := "Wont set Istanbul Tendermint SportDAO ApplyPerformRedistribution, is this correct ? "

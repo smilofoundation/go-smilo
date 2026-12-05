@@ -1,11 +1,12 @@
 package types
 
 import (
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
-	"github.com/ethereum/go-ethereum/log"
 	"math/big"
 	"sync"
 	"time"
+
+	"github.com/ethereum/go-ethereum/log"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
 )
 
 const (
@@ -21,7 +22,7 @@ type TimeoutEvent struct {
 	RoundWhenCalled  int64
 	HeightWhenCalled *big.Int
 	// message type: MsgProposal MsgPrevote	MsgPrecommit
-	Step uint64
+	Step uint8
 }
 
 type Timeout struct {
@@ -80,20 +81,21 @@ func (t *Timeout) StopTimer() error {
 }
 
 func (t *Timeout) MeasureMetricsOnStopTimer() {
+	now := time.Now()
 	switch t.Step {
 	case Propose:
-		TendermintProposeTimer.UpdateSince(t.Start)
+		ProposeTimer.Update(now.Sub(t.Start))
 	case Prevote:
-		TendermintPrevoteTimer.UpdateSince(t.Start)
+		PrevoteTimer.UpdateSince(t.Start)
 	case Precommit:
-		TendermintPrecommitTimer.UpdateSince(t.Start)
+		PrecommitTimer.UpdateSince(t.Start)
 	}
 }
 
 func (t *Timeout) Reset(s Step) {
 	err := t.StopTimer()
 	if err != nil {
-		t.Logger.Info("cant stop timer", "err", err)
+		t.Logger.Debug("Can't stop consensus timer", "err", err)
 	}
 
 	t.Lock()

@@ -30,7 +30,7 @@ func newLotteryChain(t *testing.T, n int) (*core.BlockChain, *backend, []*ecdsa.
 	config.BlockPeriod = 0 // a block from the future is only queued
 	engine := New(&config, keys[0], db).(*backend)
 	genesis.MustCommit(db)
-	chain, err := core.NewBlockChain(db, nil, genesis.Config, engine, vm.Config{}, nil, nil)
+	chain, err := core.NewBlockChain(db, nil, genesis.Config, engine, vm.Config{}, nil, nil, nil, nil)
 	require.NoError(t, err)
 	require.NoError(t, engine.Start(context.Background(), chain, chain.CurrentBlock, chain.HasBadBlock))
 	return chain, engine, keys

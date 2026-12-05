@@ -21,6 +21,7 @@ import (
 	"crypto/ecdsa"
 	"encoding/json"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
 	"go-smilo/src/blockchain/smilobft/permission"
 	"go-smilo/src/blockchain/smilobft/plugin"
 	"html/template"
@@ -52,6 +53,7 @@ import (
 	"github.com/ethereum/go-ethereum/metrics/exp"
 	"github.com/ethereum/go-ethereum/metrics/influxdb"
 
+	gopsutil "github.com/shirou/gopsutil/mem"
 	"go-smilo/src/blockchain/smilobft/accounts"
 	"go-smilo/src/blockchain/smilobft/accounts/keystore"
 	"go-smilo/src/blockchain/smilobft/consensus"
@@ -77,7 +79,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/p2p/netutil"
 	"go-smilo/src/blockchain/smilobft/params"
 	whisper "go-smilo/src/blockchain/smilobft/whisper/whisperv6"
-	gopsutil "github.com/shirou/gopsutil/mem"
 )
 
 func init() {
@@ -655,6 +656,14 @@ var (
 	NodeKeyFileFlag = cli.StringFlag{
 		Name:  "nodekey",
 		Usage: "P2P node key file",
+	}
+	OracleKeyFileFlag = cli.StringFlag{
+		Name:  "oraclekey",
+		Usage: "oracle account key file",
+	}
+	OracleKeyHexFlag = cli.StringFlag{
+		Name:  "oraclekeyhex",
+		Usage: "oracle account key as hex (for testing)",
 	}
 	NodeKeyHexFlag = cli.StringFlag{
 		Name:  "nodekeyhex",
@@ -2184,7 +2193,7 @@ func MakeChain(ctx *cli.Context, stack *node.Node, useExist, readOnly bool) (cha
 
 	// TODO(rjl493456442) disable snapshot generation/wiping if the chain is read only.
 	// Disable transaction indexing/unindexing by default.
-	chain, err = core.NewBlockChain(chainDb, cache, config, engine, vmcfg, nil, nil)
+	chain, err = core.NewBlockChain(chainDb, cache, config, engine, vmcfg, nil, nil, backends.NewInternalBackend(nil), log.Root())
 	if err != nil {
 		Fatalf("Can't create BlockChain: %v", err)
 	}

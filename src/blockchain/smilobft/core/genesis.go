@@ -29,8 +29,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/crypto"
 
-	"go-smilo/src/blockchain/smilobft/accounts/abi"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 
@@ -84,6 +83,19 @@ type Genesis struct {
 // GenesisAlloc specifies the initial state that is part of the genesis block.
 type GenesisAlloc map[common.Address]GenesisAccount
 
+// ToGenesisBonds gives what the Autonity contract mints and bonds at genesis: the stake token (Newton) balance
+// of the accounts and what they bond to which validator.
+func (ga *GenesisAlloc) ToGenesisBonds() autonity_tendermint_0120.GenesisBonds {
+	ret := make(autonity_tendermint_0120.GenesisBonds, len(*ga))
+	for addr, alloc := range *ga {
+		ret[addr] = autonity_tendermint_0120.GenesisBond{
+			NewtonBalance: alloc.NewtonBalance,
+			Bonds:         alloc.Bonds,
+		}
+	}
+	return ret
+}
+
 func (ga *GenesisAlloc) UnmarshalJSON(data []byte) error {
 	m := make(map[common.UnprefixedAddress]GenesisAccount)
 	if err := json.Unmarshal(data, &m); err != nil {
@@ -98,9 +110,12 @@ func (ga *GenesisAlloc) UnmarshalJSON(data []byte) error {
 
 // GenesisAccount is an account in the state of the genesis block.
 type GenesisAccount struct {
-	Code       []byte                      `json:"code,omitempty"`
-	Storage    map[common.Hash]common.Hash `json:"storage,omitempty"`
-	Balance    *big.Int                    `json:"balance" gencodec:"required"`
+	Code          []byte                      `json:"code,omitempty"`
+	Storage       map[common.Hash]common.Hash `json:"storage,omitempty"`
+	Balance       *big.Int                    `json:"balance" gencodec:"required"`
+	NewtonBalance *big.Int                    `json:"newtonBalance"`
+	// validator address to amount bond to this validator
+	Bonds      map[common.Address]*big.Int `json:"bonds"`
 	Nonce      uint64                      `json:"nonce,omitempty"`
 	PrivateKey []byte                      `json:"secretKey,omitempty"` // for tests
 }
@@ -122,11 +137,13 @@ type genesisSpecMarshaling struct {
 }
 
 type genesisAccountMarshaling struct {
-	Code       hexutil.Bytes
-	Balance    *math.HexOrDecimal256
-	Nonce      math.HexOrDecimal64
-	Storage    map[storageJSON]storageJSON
-	PrivateKey hexutil.Bytes
+	Code          hexutil.Bytes
+	Balance       *math.HexOrDecimal256
+	NewtonBalance *math.HexOrDecimal256
+	Bonds         map[common.Address]*math.HexOrDecimal256
+	Nonce         math.HexOrDecimal64
+	Storage       map[storageJSON]storageJSON
+	PrivateKey    hexutil.Bytes
 }
 
 // storageJSON represents a 256 bit byte array, but allows less than 256 bits when
@@ -362,7 +379,7 @@ func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
 	}
 
 	if g.usesTendermintAutonity() {
-		if err := g.deployAutonityContract(statedb); err != nil {
+		if err := g.deployAutonityContract(statedb, db); err != nil {
 			return nil, err
 		}
 	}
@@ -383,7 +400,7 @@ func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
 		Nonce:      types.EncodeNonce(g.Nonce),
 		Time:       g.Timestamp,
 		ParentHash: g.ParentHash,
-		Extra:      g.GetExtraData(),
+		Extra:      g.ExtraData,
 		GasLimit:   g.GasLimit,
 		GasUsed:    g.GasUsed,
 		Difficulty: diff,
@@ -411,39 +428,43 @@ func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
 	return types.NewBlock(head, nil, nil, nil, trie.NewStackTrie(nil)), nil
 }
 
-// deployAutonityContract deploys the Autonity Contract into the genesis state.
-func (g *Genesis) deployAutonityContract(statedb *state.StateDB) error {
+// deployAutonityContract deploys the system contracts of Tendermint chains (the Autonity contract and the
+// Accountability, Oracle and ASM contracts) into the genesis state, and mints and bonds the stake of the
+// genesis accounts.
+func (g *Genesis) deployAutonityContract(statedb *state.StateDB, db ethdb.Database) error {
 	// The contract rejects users without an enode, but only with a bare revert.
 	for _, user := range g.Config.AutonityContractConfig.Users {
 		if user.Enode == "" {
 			return fmt.Errorf("autonity contract user %s has no enode, one is required for every user", user.Address.Hex())
 		}
 	}
-	contractABI, err := abi.JSON(strings.NewReader(g.Config.AutonityContractConfig.ABI))
-	if err != nil {
-		return fmt.Errorf("invalid autonity contract abi: %v", err)
-	}
 	gasLimit := g.GasLimit
 	if gasLimit == 0 {
 		gasLimit = params.GenesisGasLimit
 	}
-	evmContext := vm.BlockContext{
-		CanTransfer: CanTransfer,
-		Transfer:    Transfer,
-		GetHash:     func(n uint64) common.Hash { return common.Hash{} },
-		Coinbase:    g.Coinbase,
-		BlockNumber: big.NewInt(0),
-		Time:        new(big.Int).SetUint64(g.Timestamp),
-		GasLimit:    gasLimit,
-		Difficulty:  g.Difficulty,
+	evmProvider := func(statedb *state.StateDB) *vm.EVM {
+		evmContext := vm.BlockContext{
+			CanTransfer: CanTransfer,
+			Transfer:    Transfer,
+			GetHash:     func(n uint64) common.Hash { return common.Hash{} },
+			Coinbase:    g.Coinbase,
+			BlockNumber: big.NewInt(0),
+			Time:        new(big.Int).SetUint64(g.Timestamp),
+			GasLimit:    gasLimit,
+			Difficulty:  g.Difficulty,
+		}
+		txContext := vm.TxContext{
+			Origin:   autonity_tendermint_0120.DeployerAddress,
+			GasPrice: new(big.Int),
+		}
+		return vm.NewEVM(evmContext, txContext, statedb, statedb, g.Config, vm.Config{})
 	}
-	txContext := vm.TxContext{
-		Origin:   autonity_tendermint_0101.Deployer,
-		GasPrice: new(big.Int),
-	}
-	evm := vm.NewEVM(evmContext, txContext, statedb, statedb, g.Config, vm.Config{})
-	if err := autonity_tendermint_0101.DeployContract(&contractABI, g.Config.AutonityContractConfig, evm); err != nil {
+	evmContracts, err := autonity_tendermint_0120.NewGenesisEVMContract(evmProvider, statedb, db, g.Config)
+	if err != nil {
 		return fmt.Errorf("could not deploy the autonity contract in genesis: %v", err)
+	}
+	if err := autonity_tendermint_0120.DeployContracts(g.Config, g.Alloc.ToGenesisBonds(), evmContracts); err != nil {
+		return fmt.Errorf("could not deploy the autonity contracts in genesis: %v", err)
 	}
 	return nil
 }
@@ -567,7 +588,7 @@ func (g *Genesis) SetBFT() error {
 		// first Tendermint contract (0.7.0) users of the type validator with a stake.
 		for _, v := range g.Config.AutonityContractConfig.GetValidators() {
 			committee = append(committee, types.CommitteeMember{
-				Address:     *v.Address,
+				Address:     *v.NodeAddress,
 				VotingPower: new(big.Int).Set(v.BondedStake),
 			})
 		}

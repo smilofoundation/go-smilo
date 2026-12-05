@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/log"
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/require"
 
@@ -17,6 +18,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
 	tctypes "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	ethcore "go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -39,9 +41,9 @@ func TestStopLeavesNoTimeout(t *testing.T) {
 
 	// Core.Start reads the head of the chain.
 	db := rawdb.NewMemoryDatabase()
-	genesis := &ethcore.Genesis{Config: params.AllEthashProtocolChanges}
+	genesis := &ethcore.Genesis{Config: params.AllEthashProtocolChanges, Committee: committee}
 	genesis.MustCommit(db)
-	chain, err := ethcore.NewBlockChain(db, nil, genesis.Config, ethash.NewFaker(), vm.Config{}, nil, nil)
+	chain, err := ethcore.NewBlockChain(db, nil, genesis.Config, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	require.NoError(t, err)
 	defer chain.Stop()
 
@@ -51,10 +53,11 @@ func TestStopLeavesNoTimeout(t *testing.T) {
 	mux := cmn.NewTypeMuxSilent(nil)
 	backendMock := interfaces.NewMockBackend(ctrl)
 	backendMock.EXPECT().Address().AnyTimes().Return(self)
+	backendMock.EXPECT().Logger().AnyTimes().Return(log.New())
 	backendMock.EXPECT().BlockChain().AnyTimes().Return(chain)
 	backendMock.EXPECT().Subscribe(gomock.Any()).AnyTimes().DoAndReturn(mux.Subscribe)
 	backendMock.EXPECT().Post(gomock.Any()).AnyTimes().Do(mux.Post)
-	backendMock.EXPECT().LastCommittedProposal().AnyTimes().DoAndReturn(func() (*types.Block, common.Address) {
+	backendMock.EXPECT().HeadBlock().AnyTimes().DoAndReturn(func() (*types.Block, common.Address) {
 		if atomic.CompareAndSwapInt32(&hold, 1, 0) {
 			close(held)
 			<-release
@@ -67,7 +70,10 @@ func TestStopLeavesNoTimeout(t *testing.T) {
 	backendMock.EXPECT().AskSync(gomock.Any()).AnyTimes()
 
 	c := New(backendMock)
-	c.Start(context.Background(), nil)
+	// the proposer of the first round is elected from the committee of the genesis header, with the contract
+	contracts, err := autonity.NewProtocolContracts(&params.ChainConfig{AutonityContractConfig: &params.AutonityContractGenesis{}}, db, nil, nil)
+	require.NoError(t, err)
+	c.Start(context.Background(), contracts)
 	require.Eventually(t, c.proposeTimeout.TimerStarted, 5*time.Second, time.Millisecond)
 	roundRobin, err := tdmcommittee.NewRoundRobinSet(committee, common.Address{})
 	require.NoError(t, err)

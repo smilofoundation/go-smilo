@@ -61,7 +61,7 @@ func TestStateProcessorLondonErrors(t *testing.T) {
 			},
 		}
 		genesis       = gspec.MustCommit(db)
-		blockchain, _ = NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil, nil)
+		blockchain, _ = NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	)
 	defer blockchain.Stop()
 	tooBigNumber := new(big.Int).Lsh(common.Big1, 256) // 2^256: one more than the largest value
