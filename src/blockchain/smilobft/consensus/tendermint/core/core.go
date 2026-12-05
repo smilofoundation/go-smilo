@@ -14,7 +14,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/messageutils"
 	tctypes "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 

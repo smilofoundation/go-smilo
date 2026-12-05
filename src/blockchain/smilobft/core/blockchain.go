@@ -20,7 +20,7 @@ package core
 import (
 	"errors"
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
 	"io"
 	"math/big"
 	mrand "math/rand"
@@ -223,7 +223,7 @@ type BlockChain struct {
 
 	privateStateCache          state.Database // Private state database to reuse between imports (contains state cache)
 	autonityContract           *autonity.Contract
-	autonityContractTendermint *autonity_tendermint_070.Contract
+	autonityContractTendermint *autonity_tendermint_0101.Contract
 }
 
 // NewBlockChain returns a fully initialised block chain using information
@@ -311,11 +311,11 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 		acConfig := bc.Config().AutonityContractConfig
 
 		var JSONString = acConfig.ABI
-		bytes, err := bc.GetKeyValue([]byte(autonity_tendermint_070.ABISPEC))
+		bytes, err := bc.GetKeyValue([]byte(autonity_tendermint_0101.ABISPEC))
 		if err == nil || bytes != nil {
 			JSONString = string(bytes)
 		}
-		contract, err := autonity_tendermint_070.NewAutonityContract(
+		contract, err := autonity_tendermint_0101.NewAutonityContract(
 			bc,
 			acConfig.Operator,
 			acConfig.MinGasPrice,
@@ -1568,7 +1568,7 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 		}
 	} else if bc.chainConfig.Tendermint != nil && bc.GetAutonityContractTendermint() != nil {
 		err = bc.GetAutonityContractTendermint().UpdateEnodesWhitelist(state, block)
-		if err != nil && err != autonity_tendermint_070.ErrAutonityContract {
+		if err != nil && err != autonity_tendermint_0101.ErrAutonityContract {
 			log.Error("Could not UpdateEnodesWhitelist with SmartContract, ", "err", err)
 			return NonStatTy, err
 		}
@@ -2766,7 +2766,7 @@ func (bc *BlockChain) GetTransactionLookup(hash common.Hash) *rawdb.LegacyTxLook
 // Config retrieves the chain's fork configuration.
 func (bc *BlockChain) Config() *params.ChainConfig             { return bc.chainConfig }
 func (bc *BlockChain) GetAutonityContract() *autonity.Contract { return bc.autonityContract }
-func (bc *BlockChain) GetAutonityContractTendermint() *autonity_tendermint_070.Contract {
+func (bc *BlockChain) GetAutonityContractTendermint() *autonity_tendermint_0101.Contract {
 	return bc.autonityContractTendermint
 }
 

@@ -30,7 +30,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 
@@ -438,11 +438,11 @@ func (g *Genesis) deployAutonityContract(statedb *state.StateDB) error {
 		Difficulty:  g.Difficulty,
 	}
 	txContext := vm.TxContext{
-		Origin:   autonity_tendermint_070.Deployer,
+		Origin:   autonity_tendermint_0101.Deployer,
 		GasPrice: new(big.Int),
 	}
 	evm := vm.NewEVM(evmContext, txContext, statedb, statedb, g.Config, vm.Config{})
-	if err := autonity_tendermint_070.DeployContract(&contractABI, g.Config.AutonityContractConfig, evm); err != nil {
+	if err := autonity_tendermint_0101.DeployContract(&contractABI, g.Config.AutonityContractConfig, evm); err != nil {
 		return fmt.Errorf("could not deploy the autonity contract in genesis: %v", err)
 	}
 	return nil
