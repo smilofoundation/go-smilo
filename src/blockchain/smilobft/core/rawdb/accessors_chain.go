@@ -24,7 +24,8 @@ import (
 	"math/big"
 	"sort"
 
-	"go-smilo/src/blockchain/smilobft/p2p/enode"
+	"go-smilo/src/blockchain/smilobft/cmn"
+"go-smilo/src/blockchain/smilobft/p2p/enode"
 
 	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/ethdb"
@@ -758,13 +759,22 @@ func (r *receiptLogs) DecodeRLP(s *rlp.Stream) error {
 }
 
 // DeriveLogFields fills the logs in receiptLogs with information such as block number, txhash, etc.
-func deriveLogFields(receipts []*receiptLogs, hash common.Hash, number uint64, txs types.Transactions) error {
+func deriveLogFields(receipts []*receiptLogs, hash common.Hash, number uint64, txs types.Transactions, config *params.ChainConfig) error {
 	logIndex := uint(0)
-	if len(txs) != len(receipts) {
+	// A Tendermint block has one receipt more than it has transactions: the last is the receipt
+	// of the finalize call of the Autonity Contract, which has no transaction (see
+	// types.Receipts.DeriveFields).
+	withContractReceipt := config != nil && config.Tendermint != nil && config.AutonityContractConfig != nil
+	if len(txs) != len(receipts) && !(withContractReceipt && len(txs)+1 == len(receipts)) {
 		return errors.New("transaction and receipt count mismatch")
 	}
 	for i := 0; i < len(receipts); i++ {
-		txHash := txs[i].Hash()
+		var txHash common.Hash
+		if i == len(txs) {
+			txHash = cmn.ACHash(new(big.Int).SetUint64(number))
+		} else {
+			txHash = txs[i].Hash()
+		}
 		// The derived log fields can simply be set from the block and transaction
 		for j := 0; j < len(receipts[i].Logs); j++ {
 			receipts[i].Logs[j].BlockNumber = number
@@ -803,7 +813,7 @@ func ReadLogs(db ethdb.Reader, hash common.Hash, number uint64, config *params.C
 		log.Error("Missing body but have receipt", "hash", hash, "number", number)
 		return nil
 	}
-	if err := deriveLogFields(receipts, hash, number, body.Transactions); err != nil {
+	if err := deriveLogFields(receipts, hash, number, body.Transactions, config); err != nil {
 		log.Error("Failed to derive block receipts fields", "hash", hash, "number", number, "err", err)
 		return nil
 	}
