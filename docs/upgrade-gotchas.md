@@ -324,6 +324,10 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - `TestEthClient/TxInBlockInterrupted` failed once in a full unit run and passed 6 of 6 alone: a cancelled context against the in-process RPC is a race.
 - `rtk` rewrites `find` with compound predicates: use `/usr/bin/find`.
 
+### Autonity 0.12.2
+
+- 0.12.2 (one commit, "Update Piccadilly and Bakerloo testnet config") changes the genesis of Autonity's own testnets and nothing else: go-smilo has no such networks (`params/config.go` has none, `core/genesis.go` neither), so this release only moves the version numbers (`AutonityVersion*`, `SmiloMinorPatch`). A release with no change of the node is still tagged, so that the tag says which Autonity release the code has caught up with.
+
 ## Merging and releasing
 
 **TLDR:** one pull request at a time, and claim only what the tagged commit does.
