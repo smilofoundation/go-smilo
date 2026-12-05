@@ -2,8 +2,10 @@ package backend
 
 import (
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"math/big"
+	"sync"
 	"testing"
 	"time"
 
@@ -44,49 +46,25 @@ func (m *ModifyCommitteeEngine) VerifyHeader(headerChain consensus.ChainHeaderRe
 	}
 	return nil
 }
-//
-//func (m *ModifyCommitteeEngine) FinalizeAndAssemble(chain consensus.ChainReader, header *types.Header, state *state.StateDB, txs []*types.Transaction, uncles []*types.Header, receipts *[]*types.Receipt) (*types.Block, error) {
-//	// create a normal block and check for errors
-//	block, err := m.Backend.FinalizeAndAssemble(chain, header, state, txs, uncles, receipts)
-//	if err != nil {
-//		m.T.Error("m.core.FinalizeAndAssemble returned error:", err, "Expected nil")
-//	}
-//
-//	if header.Number.Cmp(big.NewInt(0)) == 0 {
-//		// skip genesis
-//		return block, nil
-//	}
-//
-//	if m.address != header.Coinbase {
-//		// if the malicious validator is a proposer
-//		return block, nil
-//	}
-//
-//	lastMinedBlock, _ := m.Backend.LastCommittedProposal()
-//	if lastMinedBlock.Number().Cmp(header.Number) != 0 {
-//		return block, nil
-//	}
-//
-//	header = m.Modifier.ModifyHeader(block.Header())
-//
-//	// create a new block with the modified header
-//	newBlock := types.NewBlock(header, block.Transactions(), block.Uncles(), *receipts)
-//
-//	newBlock, err = m.Backend.AddSeal(newBlock)
-//	if err != nil {
-//		m.Errorf("cant seal the block: %v - %v", err, newBlock)
-//	}
-//
-//	// we want be sure that the block is modified but not broken
-//	switch _, err = m.Backend.VerifyProposal(*newBlock); err {
-//	case consensus.ErrInconsistentCommitteeSet:
-//	// nothing to do
-//	default:
-//		m.Error("Mock FinalizeAndAssemble created incorrect block:", err, newBlock)
-//	}
-//
-//	return newBlock, nil
-//}
+
+// Finalize makes the block a proposer assembles, then changes its committee (ModifyHeader) when the
+// byzantine validator is the proposer: the honest validators must refuse the proposal, because the
+// committee of a header is what the contract computes (consensus.ErrInconsistentCommitteeSet).
+func (m *ModifyCommitteeEngine) Finalize(chain consensus.ChainReader, header *types.Header, st *state.StateDB, txs []*types.Transaction, uncles []*types.Header, receipts []*types.Receipt) (*types.Block, error) {
+	// the header is changed in place by the honest Finalize: read what is needed before
+	number, coinbase := header.Number.Uint64(), header.Coinbase
+	block, err := m.Backend.Finalize(chain, header, st, txs, uncles, receipts)
+	if err != nil {
+		return nil, err
+	}
+	if number < 2 || coinbase != m.Backend.Address() || len(block.Header().Committee) == 0 {
+		return block, nil
+	}
+	modified := m.Modifier.ModifyHeader(types.CopyHeader(block.Header()))
+	newBlock := types.NewBlock(modified, block.Transactions(), block.Uncles(), receipts, nil)
+	m.marker.markMalicious(*newBlock)
+	return newBlock, nil
+}
 
 type Changes struct {
 	added   map[common.Address]struct{}
@@ -114,13 +92,27 @@ func newChangeValidator(blocksFromRemoved map[common.Hash]uint64, blocksFromAdde
 	}
 }
 
-func (o changeValidator) markMalicious(block types.Block) {
-	if _, ok := o.brokenValidators.added[block.Coinbase()]; ok {
-		o.blocksFromAdded[block.Hash()] = block.Number().Uint64()
-	}
+// markedMu guards the maps of the marked blocks: the miner and the engine both write them.
+var markedMu sync.Mutex
 
-	if _, ok := o.brokenValidators.removed[block.Coinbase()]; ok {
-		o.blocksFromRemoved[block.Hash()] = block.Number().Uint64()
+// markMalicious records a block whose committee has an added validator, or has not a removed one.
+func (o changeValidator) markMalicious(block types.Block) {
+	markedMu.Lock()
+	defer markedMu.Unlock()
+
+	committee := make(map[common.Address]struct{}, len(block.Header().Committee))
+	for _, member := range block.Header().Committee {
+		committee[member.Address] = struct{}{}
+	}
+	for address := range o.brokenValidators.added {
+		if _, ok := committee[address]; ok {
+			o.blocksFromAdded[block.Hash()] = block.Number().Uint64()
+		}
+	}
+	for address := range o.brokenValidators.removed {
+		if _, ok := committee[address]; !ok {
+			o.blocksFromRemoved[block.Hash()] = block.Number().Uint64()
+		}
 	}
 }
 

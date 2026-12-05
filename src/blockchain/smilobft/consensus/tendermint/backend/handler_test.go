@@ -1,19 +1,3 @@
-// Copyright 2015 The go-ethereum Authors
-// This file is part of the go-ethereum library.
-//
-// The go-ethereum library is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Lesser General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// The go-ethereum library is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-// GNU Lesser General Public License for more details.
-//
-// You should have received a copy of the GNU Lesser General Public License
-// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
-
 package backend
 
 import (
@@ -52,7 +36,8 @@ func TestTendermintMessage(t *testing.T) {
 	}
 
 	// 2. this message should be in cache after we handle it
-	_, err := backend.HandleMsg(addr, msg)
+	errCh := make(chan error, 1)
+	_, err := backend.HandleMsg(addr, msg, errCh)
 	if err != nil {
 		t.Fatalf("handle message failed: %v", err)
 	}
@@ -82,7 +67,8 @@ func TestSynchronisationMessage(t *testing.T) {
 		}
 		msg := makeMsg(tendermintSyncMsg, []byte{})
 		addr := common.BytesToAddress([]byte("address"))
-		if res, err := b.HandleMsg(addr, msg); !res || err != nil {
+		errCh := make(chan error, 1)
+		if res, err := b.HandleMsg(addr, msg, errCh); !res || err != nil {
 			t.Fatalf("HandleMsg unexpected return")
 		}
 		timer := time.NewTimer(2 * time.Second)
@@ -103,7 +89,8 @@ func TestSynchronisationMessage(t *testing.T) {
 		}
 		msg := makeMsg(tendermintSyncMsg, []byte{})
 		addr := common.BytesToAddress([]byte("address"))
-		if res, err := b.HandleMsg(addr, msg); !res || err != nil {
+		errCh := make(chan error, 1)
+		if res, err := b.HandleMsg(addr, msg, errCh); !res || err != nil {
 			t.Fatalf("HandleMsg unexpected return")
 		}
 		timer := time.NewTimer(2 * time.Second)

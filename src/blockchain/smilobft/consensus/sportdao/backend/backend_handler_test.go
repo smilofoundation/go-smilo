@@ -55,7 +55,7 @@ func TestBackendHandler(t *testing.T) {
 	}
 
 	// 2. this message should be in cache after we handle it
-	_, err = backend.HandleMsg(addr, msg)
+	_, err = backend.HandleMsg(addr, msg, nil)
 	if err != nil {
 		t.Fatalf("handle message failed: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestHandleNewBlockMessage_whenTypical(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	handled, err := backend.HandleMsg(arbitraryAddress, arbitraryP2PMessage)
+	handled, err := backend.HandleMsg(arbitraryAddress, arbitraryP2PMessage, nil)
 
 	if err != nil {
 		t.Errorf("expected message being handled successfully but got %s", err)
@@ -112,7 +112,7 @@ func TestHandleNewBlockMessage_whenNotAProposedBlock(t *testing.T) {
 		MixDigest: types.SportDigest,
 	}, nil, nil, nil, new(trie.Trie)), t)
 
-	handled, err := backend.HandleMsg(arbitraryAddress, arbitraryP2PMessage)
+	handled, err := backend.HandleMsg(arbitraryAddress, arbitraryP2PMessage, nil)
 
 	if err != nil {
 		t.Errorf("expected message being handled successfully but got %s", err)
@@ -137,7 +137,7 @@ func TestHandleNewBlockMessage_whenFailToDecode(t *testing.T) {
 		MixDigest: types.SportDigest,
 	}, nil, nil, nil, new(trie.Trie)), t)
 
-	handled, err := backend.HandleMsg(arbitraryAddress, arbitraryP2PMessage)
+	handled, err := backend.HandleMsg(arbitraryAddress, arbitraryP2PMessage, nil)
 
 	if err != nil {
 		t.Errorf("expected message being handled successfully but got %s", err)

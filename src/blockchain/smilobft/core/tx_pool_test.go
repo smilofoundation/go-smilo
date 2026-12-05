@@ -20,7 +20,7 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
 	"io/ioutil"
 	"math/big"
 	"math/rand"
@@ -99,7 +99,7 @@ func (bc *testBlockChain) GetAutonityContract() *autonity.Contract {
 	return nil
 }
 
-func (bc *testBlockChain) GetAutonityContractTendermint() *autonity_tendermint_070.Contract {
+func (bc *testBlockChain) GetAutonityContractTendermint() *autonity_tendermint_0101.Contract {
 	return nil
 }
 

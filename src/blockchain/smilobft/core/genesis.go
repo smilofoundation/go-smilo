@@ -30,7 +30,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 
@@ -438,11 +438,11 @@ func (g *Genesis) deployAutonityContract(statedb *state.StateDB) error {
 		Difficulty:  g.Difficulty,
 	}
 	txContext := vm.TxContext{
-		Origin:   autonity_tendermint_070.Deployer,
+		Origin:   autonity_tendermint_0101.Deployer,
 		GasPrice: new(big.Int),
 	}
 	evm := vm.NewEVM(evmContext, txContext, statedb, statedb, g.Config, vm.Config{})
-	if err := autonity_tendermint_070.DeployContract(&contractABI, g.Config.AutonityContractConfig, evm); err != nil {
+	if err := autonity_tendermint_0101.DeployContract(&contractABI, g.Config.AutonityContractConfig, evm); err != nil {
 		return fmt.Errorf("could not deploy the autonity contract in genesis: %v", err)
 	}
 	return nil
@@ -494,8 +494,16 @@ func (g *Genesis) Commit(db ethdb.Database) (*types.Block, error) {
 
 	if config.AutonityContractConfig != nil {
 		log.Warn("Genesis, AutonityContractConfig is defined, will get AutonityContractConfig.Users and WriteEnodeWhitelist")
-		enodes := make([]string, 0, len(g.Config.AutonityContractConfig.Users))
+		enodes := make([]string, 0, len(config.AutonityContractConfig.Users)+len(config.AutonityContractConfig.GetValidators()))
 		for _, v := range config.AutonityContractConfig.Users {
+			if v.Enode != "" {
+				enodes = append(enodes, v.Enode)
+			}
+		}
+
+		// The validators of the delegated proof of stake contract (Autonity 0.10.1) are permitted too:
+		// without them the whitelist of block 1 is empty, which drops every peer of a new chain.
+		for _, v := range config.AutonityContractConfig.GetValidators() {
 			if v.Enode != "" {
 				enodes = append(enodes, v.Enode)
 			}
@@ -555,6 +563,14 @@ func (g *Genesis) SetBFT() error {
 
 	} else if g.Config.Tendermint != nil && g.Config.AutonityContractConfig != nil {
 		var committee types.Committee
+		// The delegated proof of stake contract (Autonity 0.10.1) has validators with a bonded stake, the
+		// first Tendermint contract (0.7.0) users of the type validator with a stake.
+		for _, v := range g.Config.AutonityContractConfig.GetValidators() {
+			committee = append(committee, types.CommitteeMember{
+				Address:     *v.Address,
+				VotingPower: new(big.Int).Set(v.BondedStake),
+			})
+		}
 		for _, v := range g.Config.AutonityContractConfig.Users {
 			if v.Type == params.UserValidator {
 				member := types.CommitteeMember{

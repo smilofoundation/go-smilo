@@ -20,6 +20,7 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -61,6 +62,8 @@ type Node struct {
 	inprocHandler *rpc.Server // In-process RPC request handler to process the API requests
 
 	databases map[*closeTrackingDB]struct{} // All open databases
+
+	custhandler *CustomHandler // behaviours of the Tendermint core which tests replace
 
 	pluginManager *plugin.PluginManager // Manage all plugins for this node. If plugin is not enabled, an EmptyPluginManager is set.
 }
@@ -707,4 +710,23 @@ func (n *Node) Lifecycle(lifecycle interface{}) error {
 		}
 	}
 	return ErrServiceUnknown
+}
+
+// SetCustomHandler sets the behaviours of the Tendermint core which a test replaces, to run a
+// byzantine validator (Autonity 0.8.4).
+func (n *Node) SetCustomHandler(handler *CustomHandler) {
+	n.custhandler = handler
+}
+
+// GetCustomHandler returns the behaviours set with SetCustomHandler, or nil.
+func (n *Node) GetCustomHandler() *CustomHandler {
+	return n.custhandler
+}
+
+// CustomHandler holds the behaviours of the Tendermint core which a test can replace.
+type CustomHandler struct {
+	Broadcaster  interfaces.Broadcaster
+	Prevoter     interfaces.Prevoter
+	Proposer     interfaces.Proposer
+	Precommitter interfaces.Precommiter
 }

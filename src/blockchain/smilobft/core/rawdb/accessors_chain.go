@@ -24,7 +24,8 @@ import (
 	"math/big"
 	"sort"
 
-	"go-smilo/src/blockchain/smilobft/p2p/enode"
+	"go-smilo/src/blockchain/smilobft/cmn"
+"go-smilo/src/blockchain/smilobft/p2p/enode"
 
 	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/ethdb"
@@ -373,8 +374,14 @@ func ReadHeaderRange(db ethdb.Reader, number uint64, count uint64) []rlp.RawValu
 	if count == 0 {
 		return rlpHeaders
 	}
-	// read remaining from ancients
-	max := count * 700
+	// read remaining from ancients. A header of a consensus engine with a committee carries the
+	// seals and the committee (Autonity 0.8.5, "Adjust maxBytes for freezer headers range retrieval").
+	maxHeaderSize := 700 + // original ethereum london fork max header size
+		8 + 32 + // Proposer seal and Round
+		200* // max consensus committee size
+			(60+ // voting power and address
+				70) // precommit seals
+	max := count * uint64(maxHeaderSize)
 	data, err := db.AncientRange(freezerHeaderTable, i+1-count, count, max)
 	if err == nil && uint64(len(data)) == count {
 		// the data is on the order [h, h+1, .., n] -- reordering needed
@@ -393,7 +400,7 @@ func ReadHeaderRLP(db ethdb.Reader, hash common.Hash, number uint64) rlp.RawValu
 		// comparison is necessary since ancient database only maintains
 		// the canonical data.
 		data, _ = reader.Ancient(freezerHeaderTable, number)
-		if len(data) > 0 && crypto.Keccak256Hash(data) == hash {
+		if len(data) > 0 && headerHashEquals(data, hash) {
 			return nil
 		}
 		// If not, try reading from leveldb
@@ -401,6 +408,21 @@ func ReadHeaderRLP(db ethdb.Reader, hash common.Hash, number uint64) rlp.RawValu
 		return nil
 	})
 	return data
+}
+
+// headerHashEquals says whether the header in its database encoding has the hash. The hash of a
+// header is not the hash of its encoding for the BFT engines, which leave their seals out of it
+// (Autonity 0.8.x, "Fix freezer sync issue": the header of a block which was moved to the freezer
+// was not found, and the node could not sync).
+func headerHashEquals(data []byte, hash common.Hash) bool {
+	if crypto.Keccak256Hash(data) == hash {
+		return true
+	}
+	header := new(types.Header)
+	if err := rlp.DecodeBytes(data, header); err != nil {
+		return false
+	}
+	return header.Hash() == hash
 }
 
 // HasHeader verifies the existence of a block header corresponding to the hash.
@@ -737,13 +759,22 @@ func (r *receiptLogs) DecodeRLP(s *rlp.Stream) error {
 }
 
 // DeriveLogFields fills the logs in receiptLogs with information such as block number, txhash, etc.
-func deriveLogFields(receipts []*receiptLogs, hash common.Hash, number uint64, txs types.Transactions) error {
+func deriveLogFields(receipts []*receiptLogs, hash common.Hash, number uint64, txs types.Transactions, config *params.ChainConfig) error {
 	logIndex := uint(0)
-	if len(txs) != len(receipts) {
+	// A Tendermint block has one receipt more than it has transactions: the last is the receipt
+	// of the finalize call of the Autonity Contract, which has no transaction (see
+	// types.Receipts.DeriveFields).
+	withContractReceipt := config != nil && config.Tendermint != nil && config.AutonityContractConfig != nil
+	if len(txs) != len(receipts) && !(withContractReceipt && len(txs)+1 == len(receipts)) {
 		return errors.New("transaction and receipt count mismatch")
 	}
 	for i := 0; i < len(receipts); i++ {
-		txHash := txs[i].Hash()
+		var txHash common.Hash
+		if i == len(txs) {
+			txHash = cmn.ACHash(new(big.Int).SetUint64(number))
+		} else {
+			txHash = txs[i].Hash()
+		}
 		// The derived log fields can simply be set from the block and transaction
 		for j := 0; j < len(receipts[i].Logs); j++ {
 			receipts[i].Logs[j].BlockNumber = number
@@ -782,7 +813,7 @@ func ReadLogs(db ethdb.Reader, hash common.Hash, number uint64, config *params.C
 		log.Error("Missing body but have receipt", "hash", hash, "number", number)
 		return nil
 	}
-	if err := deriveLogFields(receipts, hash, number, body.Transactions); err != nil {
+	if err := deriveLogFields(receipts, hash, number, body.Transactions, config); err != nil {
 		log.Error("Failed to derive block receipts fields", "hash", hash, "number", number, "err", err)
 		return nil
 	}

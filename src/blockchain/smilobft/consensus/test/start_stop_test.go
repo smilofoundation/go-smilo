@@ -7,7 +7,7 @@ import (
 )
 
 func TestTendermintStopUpToFNodes(t *testing.T) {
-	if testing.Short() || CONSENSUS_TEST_MODE != "tendermint" {
+	if testing.Short() {
 		t.Skip("skipping test in short mode")
 	}
 
@@ -16,72 +16,49 @@ func TestTendermintStopUpToFNodes(t *testing.T) {
 			name:          "one node stops at block 1",
 			numValidators: 5,
 			numBlocks:     10,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VE": hookStopNode("VE", 1),
+				"V4": hookStopNodeForever("V4", 1),
 			},
 			stopTime: make(map[string]time.Time),
-			maliciousPeers: map[string]injectors{
-				"VE": {},
-			},
 		},
 		{
 			name:          "one node stops at block 5",
 			numValidators: 5,
 			numBlocks:     10,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VE": hookStopNode("VE", 5),
+				"V4": hookStopNodeForever("V4", 5),
 			},
 			stopTime: make(map[string]time.Time),
-			maliciousPeers: map[string]injectors{
-				"VE": {},
-			},
 		},
 		{
 			name:          "F nodes stop at block 1",
 			numValidators: 7,
 			numBlocks:     10,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VD": hookStopNode("VD", 1),
-				"VE": hookStopNode("VE", 1),
+				"V3": hookStopNodeForever("V3", 1),
+				"V4": hookStopNodeForever("V4", 1),
 			},
 			stopTime: make(map[string]time.Time),
-			maliciousPeers: map[string]injectors{
-				"VD": {},
-				"VE": {},
-			},
 		},
 		{
 			name:          "F nodes stop at block 5",
 			numValidators: 7,
 			numBlocks:     10,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 5),
+				"V3": hookStopNodeForever("V3", 5),
+				"V4": hookStopNodeForever("V4", 5),
 			},
 			stopTime: make(map[string]time.Time),
-			maliciousPeers: map[string]injectors{
-				"VD": {},
-				"VE": {},
-			},
 		},
 		{
 			name:          "F nodes stop at blocks 4,5",
 			numValidators: 7,
 			numBlocks:     10,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VD": hookStopNode("VD", 4),
-				"VE": hookStopNode("VE", 5),
+				"V3": hookStopNodeForever("V3", 4),
+				"V4": hookStopNodeForever("V4", 5),
 			},
 			stopTime: make(map[string]time.Time),
-			maliciousPeers: map[string]injectors{
-				"VD": {},
-				"VE": {},
-			},
 		},
 	}
 
@@ -94,7 +71,7 @@ func TestTendermintStopUpToFNodes(t *testing.T) {
 }
 
 func TestTendermintStartStopSingleNode(t *testing.T) {
-	if testing.Short() || CONSENSUS_TEST_MODE != "tendermint" {
+	if testing.Short() {
 		t.Skip("skipping test in short mode")
 	}
 
@@ -103,12 +80,11 @@ func TestTendermintStartStopSingleNode(t *testing.T) {
 			name:          "one node stops for 5 seconds",
 			numValidators: 5,
 			numBlocks:     20,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VE": hookStopNode("VE", 5),
+				"V4": hookStopNode("V4", 5),
 			},
 			afterHooks: map[string]hook{
-				"VE": hookStartNode("VE", 5),
+				"V4": hookStartNode("V4", 5),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -116,12 +92,11 @@ func TestTendermintStartStopSingleNode(t *testing.T) {
 			name:          "one node stops for 10 seconds",
 			numValidators: 5,
 			numBlocks:     20,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VE": hookStopNode("VE", 5),
+				"V4": hookStopNode("V4", 5),
 			},
 			afterHooks: map[string]hook{
-				"VE": hookStartNode("VE", 10),
+				"V4": hookStartNode("V4", 10),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -129,12 +104,11 @@ func TestTendermintStartStopSingleNode(t *testing.T) {
 			name:          "one node stops for 20 seconds",
 			numValidators: 5,
 			numBlocks:     30,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VE": hookStopNode("VE", 5),
+				"V4": hookStopNode("V4", 5),
 			},
 			afterHooks: map[string]hook{
-				"VE": hookStartNode("VE", 20),
+				"V4": hookStartNode("V4", 20),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -149,7 +123,7 @@ func TestTendermintStartStopSingleNode(t *testing.T) {
 }
 
 func TestTendermintStartStopFNodes(t *testing.T) {
-	if testing.Short() || CONSENSUS_TEST_MODE != "tendermint" {
+	if testing.Short() {
 		t.Skip("skipping test in short mode")
 	}
 
@@ -158,14 +132,13 @@ func TestTendermintStartStopFNodes(t *testing.T) {
 			name:          "f nodes stop for 5 seconds at the same block",
 			numValidators: 7,
 			numBlocks:     15,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 5),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 5),
 			},
 			afterHooks: map[string]hook{
-				"VD": hookStartNode("VD", 5),
-				"VE": hookStartNode("VE", 5),
+				"V3": hookStartNode("V3", 5),
+				"V4": hookStartNode("V4", 5),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -173,14 +146,13 @@ func TestTendermintStartStopFNodes(t *testing.T) {
 			name:          "f nodes stop for 5 seconds at different blocks",
 			numValidators: 7,
 			numBlocks:     15,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 6),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 6),
 			},
 			afterHooks: map[string]hook{
-				"VD": hookStartNode("VD", 5),
-				"VE": hookStartNode("VE", 5),
+				"V3": hookStartNode("V3", 5),
+				"V4": hookStartNode("V4", 5),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -188,14 +160,13 @@ func TestTendermintStartStopFNodes(t *testing.T) {
 			name:          "f nodes stop for 10 seconds at the same block",
 			numValidators: 7,
 			numBlocks:     20,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 5),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 5),
 			},
 			afterHooks: map[string]hook{
-				"VD": hookStartNode("VD", 10),
-				"VE": hookStartNode("VE", 10),
+				"V3": hookStartNode("V3", 10),
+				"V4": hookStartNode("V4", 10),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -203,14 +174,13 @@ func TestTendermintStartStopFNodes(t *testing.T) {
 			name:          "f nodes stop for 10 seconds at different blocks",
 			numValidators: 7,
 			numBlocks:     20,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 6),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 6),
 			},
 			afterHooks: map[string]hook{
-				"VD": hookStartNode("VD", 10),
-				"VE": hookStartNode("VE", 10),
+				"V3": hookStartNode("V3", 10),
+				"V4": hookStartNode("V4", 10),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -218,14 +188,13 @@ func TestTendermintStartStopFNodes(t *testing.T) {
 			name:          "f nodes stop for 10 seconds at the same block",
 			numValidators: 7,
 			numBlocks:     20,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 5),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 5),
 			},
 			afterHooks: map[string]hook{
-				"VD": hookStartNode("VD", 10),
-				"VE": hookStartNode("VE", 10),
+				"V3": hookStartNode("V3", 10),
+				"V4": hookStartNode("V4", 10),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -233,14 +202,13 @@ func TestTendermintStartStopFNodes(t *testing.T) {
 			name:          "f nodes stop for 10 seconds at different blocks",
 			numValidators: 7,
 			numBlocks:     20,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 6),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 6),
 			},
 			afterHooks: map[string]hook{
-				"VD": hookStartNode("VD", 10),
-				"VE": hookStartNode("VE", 10),
+				"V3": hookStartNode("V3", 10),
+				"V4": hookStartNode("V4", 10),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -255,7 +223,7 @@ func TestTendermintStartStopFNodes(t *testing.T) {
 }
 
 func TestTendermintStartStopFPlusOneNodes(t *testing.T) {
-	if testing.Short() || CONSENSUS_TEST_MODE != "tendermint" {
+	if testing.Short() {
 		t.Skip("skipping test in short mode")
 	}
 
@@ -264,14 +232,13 @@ func TestTendermintStartStopFPlusOneNodes(t *testing.T) {
 			name:          "f+1 nodes stop for 5 seconds at the same block",
 			numValidators: 5,
 			numBlocks:     15,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 5),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 5),
 			},
 			afterHooks: map[string]hook{
-				"VD": hookStartNode("VD", 5),
-				"VE": hookStartNode("VE", 5),
+				"V3": hookStartNode("V3", 5),
+				"V4": hookStartNode("V4", 5),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -279,14 +246,13 @@ func TestTendermintStartStopFPlusOneNodes(t *testing.T) {
 			name:          "f+1 nodes stop for 5 seconds at different blocks",
 			numValidators: 5,
 			numBlocks:     15,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 6),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 6),
 			},
 			afterHooks: map[string]hook{
-				"VD": hookStartNode("VD", 5),
-				"VE": hookStartNode("VE", 5),
+				"V3": hookStartNode("V3", 5),
+				"V4": hookStartNode("V4", 5),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -294,14 +260,13 @@ func TestTendermintStartStopFPlusOneNodes(t *testing.T) {
 			name:          "f+1 nodes stop for 10 seconds at the same block",
 			numValidators: 5,
 			numBlocks:     20,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 5),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 5),
 			},
 			afterHooks: map[string]hook{
-				"VD": hookStartNode("VD", 10),
-				"VE": hookStartNode("VE", 10),
+				"V3": hookStartNode("V3", 10),
+				"V4": hookStartNode("V4", 10),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -309,14 +274,13 @@ func TestTendermintStartStopFPlusOneNodes(t *testing.T) {
 			name:          "f+1 nodes stop for 10 seconds at different blocks",
 			numValidators: 5,
 			numBlocks:     20,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 6),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 6),
 			},
 			afterHooks: map[string]hook{
-				"VD": hookStartNode("VD", 10),
-				"VE": hookStartNode("VE", 10),
+				"V3": hookStartNode("V3", 10),
+				"V4": hookStartNode("V4", 10),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -324,14 +288,13 @@ func TestTendermintStartStopFPlusOneNodes(t *testing.T) {
 			name:          "f+1 nodes stop for 20 seconds at the same block",
 			numValidators: 5,
 			numBlocks:     20,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 5),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 5),
 			},
 			afterHooks: map[string]hook{
-				"VD": hookStartNode("VD", 20),
-				"VE": hookStartNode("VE", 20),
+				"V3": hookStartNode("V3", 20),
+				"V4": hookStartNode("V4", 20),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -339,14 +302,13 @@ func TestTendermintStartStopFPlusOneNodes(t *testing.T) {
 			name:          "f+1 nodes stop for 20 seconds at different blocks",
 			numValidators: 5,
 			numBlocks:     20,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 6),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 6),
 			},
 			afterHooks: map[string]hook{
-				"VD": hookStartNode("VD", 20),
-				"VE": hookStartNode("VE", 20),
+				"V3": hookStartNode("V3", 20),
+				"V4": hookStartNode("V4", 20),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -361,7 +323,7 @@ func TestTendermintStartStopFPlusOneNodes(t *testing.T) {
 }
 
 func TestTendermintStartStopFPlusTwoNodes(t *testing.T) {
-	if testing.Short() || CONSENSUS_TEST_MODE != "tendermint" {
+	if testing.Short() {
 		t.Skip("skipping test in short mode")
 	}
 
@@ -370,16 +332,15 @@ func TestTendermintStartStopFPlusTwoNodes(t *testing.T) {
 			name:          "f+2 nodes stop for 5 seconds at the same block",
 			numValidators: 5,
 			numBlocks:     20,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VC": hookStopNode("VC", 5),
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 5),
+				"V2": hookStopNode("V2", 5),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 5),
 			},
 			afterHooks: map[string]hook{
-				"VC": hookStartNode("VC", 5),
-				"VD": hookStartNode("VD", 5),
-				"VE": hookStartNode("VE", 5),
+				"V2": hookStartNode("V2", 5),
+				"V3": hookStartNode("V3", 5),
+				"V4": hookStartNode("V4", 5),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -387,16 +348,15 @@ func TestTendermintStartStopFPlusTwoNodes(t *testing.T) {
 			name:          "f+2 nodes stop for 5 seconds at different blocks",
 			numValidators: 5,
 			numBlocks:     20,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VC": hookStopNode("VC", 4),
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 7),
+				"V2": hookStopNode("V2", 4),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 7),
 			},
 			afterHooks: map[string]hook{
-				"VC": hookStartNode("VC", 5),
-				"VD": hookStartNode("VD", 5),
-				"VE": hookStartNode("VE", 5),
+				"V2": hookStartNode("V2", 5),
+				"V3": hookStartNode("V3", 5),
+				"V4": hookStartNode("V4", 5),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -404,16 +364,15 @@ func TestTendermintStartStopFPlusTwoNodes(t *testing.T) {
 			name:          "f+2 nodes stop for 10 seconds at the same block",
 			numValidators: 5,
 			numBlocks:     30,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VC": hookStopNode("VC", 5),
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 5),
+				"V2": hookStopNode("V2", 5),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 5),
 			},
 			afterHooks: map[string]hook{
-				"VC": hookStartNode("VC", 10),
-				"VD": hookStartNode("VD", 10),
-				"VE": hookStartNode("VE", 10),
+				"V2": hookStartNode("V2", 10),
+				"V3": hookStartNode("V3", 10),
+				"V4": hookStartNode("V4", 10),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -421,16 +380,15 @@ func TestTendermintStartStopFPlusTwoNodes(t *testing.T) {
 			name:          "f+2 nodes stop for 10 seconds at different blocks",
 			numValidators: 5,
 			numBlocks:     30,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VC": hookStopNode("VC", 4),
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 7),
+				"V2": hookStopNode("V2", 4),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 7),
 			},
 			afterHooks: map[string]hook{
-				"VC": hookStartNode("VC", 10),
-				"VD": hookStartNode("VD", 10),
-				"VE": hookStartNode("VE", 10),
+				"V2": hookStartNode("V2", 10),
+				"V3": hookStartNode("V3", 10),
+				"V4": hookStartNode("V4", 10),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -438,16 +396,15 @@ func TestTendermintStartStopFPlusTwoNodes(t *testing.T) {
 			name:          "f+2 nodes stop for 20 seconds at the same block",
 			numValidators: 5,
 			numBlocks:     30,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VC": hookStopNode("VC", 5),
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 5),
+				"V2": hookStopNode("V2", 5),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 5),
 			},
 			afterHooks: map[string]hook{
-				"VC": hookStartNode("VC", 20),
-				"VD": hookStartNode("VD", 20),
-				"VE": hookStartNode("VE", 20),
+				"V2": hookStartNode("V2", 20),
+				"V3": hookStartNode("V3", 20),
+				"V4": hookStartNode("V4", 20),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -455,16 +412,15 @@ func TestTendermintStartStopFPlusTwoNodes(t *testing.T) {
 			name:          "f+2 nodes stop for 20 seconds at different blocks",
 			numValidators: 5,
 			numBlocks:     30,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VC": hookStopNode("VC", 4),
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 7),
+				"V2": hookStopNode("V2", 4),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 7),
 			},
 			afterHooks: map[string]hook{
-				"VC": hookStartNode("VC", 20),
-				"VD": hookStartNode("VD", 20),
-				"VE": hookStartNode("VE", 20),
+				"V2": hookStartNode("V2", 20),
+				"V3": hookStartNode("V3", 20),
+				"V4": hookStartNode("V4", 20),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -479,7 +435,7 @@ func TestTendermintStartStopFPlusTwoNodes(t *testing.T) {
 }
 
 func TestTendermintStartStopAllNodes(t *testing.T) {
-	if testing.Short() || CONSENSUS_TEST_MODE != "tendermint" {
+	if testing.Short() {
 		t.Skip("skipping test in short mode")
 	}
 
@@ -488,20 +444,19 @@ func TestTendermintStartStopAllNodes(t *testing.T) {
 			name:          "all nodes stop for 60 seconds at different blocks(2+2+1)",
 			numValidators: 5,
 			numBlocks:     50,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VA": hookStopNode("VA", 3),
-				"VB": hookStopNode("VB", 3),
-				"VC": hookStopNode("VC", 5),
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 7),
+				"V0": hookStopNode("V0", 3),
+				"V1": hookStopNode("V1", 3),
+				"V2": hookStopNode("V2", 5),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 7),
 			},
 			afterHooks: map[string]hook{
-				"VA": hookStartNode("VA", 60),
-				"VB": hookStartNode("VB", 60),
-				"VC": hookStartNode("VC", 60),
-				"VD": hookStartNode("VD", 60),
-				"VE": hookStartNode("VE", 60),
+				"V0": hookStartNode("V0", 60),
+				"V1": hookStartNode("V1", 60),
+				"V2": hookStartNode("V2", 60),
+				"V3": hookStartNode("V3", 60),
+				"V4": hookStartNode("V4", 60),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -509,20 +464,19 @@ func TestTendermintStartStopAllNodes(t *testing.T) {
 			name:          "all nodes stop for 60 seconds at different blocks (2+3)",
 			numValidators: 5,
 			numBlocks:     50,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VA": hookStopNode("VA", 3),
-				"VB": hookStopNode("VB", 3),
-				"VC": hookStopNode("VC", 5),
-				"VD": hookStopNode("VD", 5),
-				"VE": hookStopNode("VE", 5),
+				"V0": hookStopNode("V0", 3),
+				"V1": hookStopNode("V1", 3),
+				"V2": hookStopNode("V2", 5),
+				"V3": hookStopNode("V3", 5),
+				"V4": hookStopNode("V4", 5),
 			},
 			afterHooks: map[string]hook{
-				"VA": hookStartNode("VA", 60),
-				"VB": hookStartNode("VB", 60),
-				"VC": hookStartNode("VC", 60),
-				"VD": hookStartNode("VD", 60),
-				"VE": hookStartNode("VE", 60),
+				"V0": hookStartNode("V0", 60),
+				"V1": hookStartNode("V1", 60),
+				"V2": hookStartNode("V2", 60),
+				"V3": hookStartNode("V3", 60),
+				"V4": hookStartNode("V4", 60),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -530,20 +484,19 @@ func TestTendermintStartStopAllNodes(t *testing.T) {
 			name:          "all nodes stop for 30 seconds at the same block",
 			numValidators: 5,
 			numBlocks:     50,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VA": hookStopNode("VA", 3),
-				"VB": hookStopNode("VB", 3),
-				"VC": hookStopNode("VC", 3),
-				"VD": hookStopNode("VD", 3),
-				"VE": hookStopNode("VE", 3),
+				"V0": hookStopNode("V0", 3),
+				"V1": hookStopNode("V1", 3),
+				"V2": hookStopNode("V2", 3),
+				"V3": hookStopNode("V3", 3),
+				"V4": hookStopNode("V4", 3),
 			},
 			afterHooks: map[string]hook{
-				"VA": hookStartNode("VA", 30),
-				"VB": hookStartNode("VB", 30),
-				"VC": hookStartNode("VC", 30),
-				"VD": hookStartNode("VD", 30),
-				"VE": hookStartNode("VE", 30),
+				"V0": hookStartNode("V0", 30),
+				"V1": hookStartNode("V1", 30),
+				"V2": hookStartNode("V2", 30),
+				"V3": hookStartNode("V3", 30),
+				"V4": hookStartNode("V4", 30),
 			},
 			stopTime: make(map[string]time.Time),
 		},
@@ -551,20 +504,19 @@ func TestTendermintStartStopAllNodes(t *testing.T) {
 			name:          "all nodes stop for 60 seconds at the same block",
 			numValidators: 5,
 			numBlocks:     50,
-			txPerPeer:     1,
 			beforeHooks: map[string]hook{
-				"VA": hookStopNode("VA", 3),
-				"VB": hookStopNode("VB", 3),
-				"VC": hookStopNode("VC", 3),
-				"VD": hookStopNode("VD", 3),
-				"VE": hookStopNode("VE", 3),
+				"V0": hookStopNode("V0", 3),
+				"V1": hookStopNode("V1", 3),
+				"V2": hookStopNode("V2", 3),
+				"V3": hookStopNode("V3", 3),
+				"V4": hookStopNode("V4", 3),
 			},
 			afterHooks: map[string]hook{
-				"VA": hookStartNode("VA", 60),
-				"VB": hookStartNode("VB", 60),
-				"VC": hookStartNode("VC", 60),
-				"VD": hookStartNode("VD", 60),
-				"VE": hookStartNode("VE", 60),
+				"V0": hookStartNode("V0", 60),
+				"V1": hookStartNode("V1", 60),
+				"V2": hookStartNode("V2", 60),
+				"V3": hookStartNode("V3", 60),
+				"V4": hookStartNode("V4", 60),
 			},
 			stopTime: make(map[string]time.Time),
 		},

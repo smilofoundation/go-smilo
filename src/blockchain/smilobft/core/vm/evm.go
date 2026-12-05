@@ -18,6 +18,7 @@
 package vm
 
 import (
+	"math"
 	"math/big"
 	"sync/atomic"
 
@@ -654,6 +655,83 @@ func (evm *EVM) Create(caller ContractRef, code []byte, gas uint64, value *big.I
 // Create creates a new contract using code as deployment code at the specified address.
 func (evm *EVM) CreateWithAddress(caller ContractRef, code []byte, gas uint64, value *big.Int, addr common.Address, IsPrivate bool) (ret []byte, contractAddr common.Address, leftOverGas uint64, err error) {
 	return evm.create(caller, &codeAndHash{code: code}, gas, value, addr, CREATE, IsPrivate)
+}
+
+// Replace changes the code of the contract at address to what the init code `code` returns, keeping
+// its storage and its balance. It is only meant for the upgrade of the Autonity contract (Autonity
+// 0.10.1): the account is not created again and its nonce is not touched. Most of it is CREATE.
+// The Autonity contract is public: the public state is used, and the caller is a system account.
+func (evm *EVM) Replace(caller ContractRef, code []byte, address common.Address) ([]byte, common.Address, uint64, error) {
+	gas := uint64(math.MaxUint64)
+	// Depth check execution. Fail if we're trying to execute above the limit.
+	if evm.depth > int(params.CallCreateDepth) {
+		return nil, common.Address{}, gas, ErrDepth
+	}
+
+	nonce := evm.publicState.GetNonce(caller.Address())
+	if nonce+1 < nonce {
+		return nil, common.Address{}, gas, ErrNonceUintOverflow
+	}
+	evm.publicState.SetNonce(caller.Address(), nonce+1)
+	// We add this to the access list _before_ taking a snapshot. Even if the creation fails,
+	// the access-list change should not be rolled back
+	if evm.chainRules.IsBerlin {
+		evm.StateDB.AddAddressToAccessList(address)
+	}
+	snapshot := evm.StateDB.Snapshot()
+
+	// Initialise a new contract and set the code that is to be used by the EVM.
+	// The contract is a scoped environment for this execution context only.
+	contract := NewContract(caller, AccountRef(address), new(big.Int), gas)
+	contract.SetCodeOptionalHash(&address, &codeAndHash{code: code})
+
+	if evm.Config.Debug {
+		if evm.depth == 0 {
+			evm.Config.Tracer.CaptureStart(evm, caller.Address(), address, true, code, gas, new(big.Int))
+		} else {
+			evm.Config.Tracer.CaptureEnter(CREATE, caller.Address(), address, code, gas, new(big.Int))
+		}
+	}
+	start := time.Now()
+
+	ret, err := evm.interpreter.Run(contract, nil, false, false)
+
+	// Check whether the max code size has been exceeded, assign err if the case.
+	maxCodeSize := evm.maxCodeSize(caller.Address(), address)
+	if err == nil && evm.chainRules.IsEIP158 && len(ret) > maxCodeSize {
+		err = ErrMaxCodeSizeExceeded
+	}
+	// Reject code starting with 0xEF if EIP-3541 is enabled.
+	if err == nil && len(ret) >= 1 && ret[0] == 0xEF && evm.chainRules.IsLondon {
+		err = ErrInvalidCode
+	}
+	// if the init code ran successfully and no errors were returned calculate the gas required to
+	// store the code. If the code could not be stored due to not enough gas set an error and let
+	// it be handled by the error checking condition below.
+	if err == nil {
+		createDataGas := uint64(len(ret)) * params.CreateDataGas
+		if contract.UseGas(createDataGas) {
+			evm.StateDB.SetCode(address, ret)
+		} else {
+			err = ErrCodeStoreOutOfGas
+		}
+	}
+	// When an error was returned by the EVM or when setting the code above we revert to the
+	// snapshot and consume any gas remaining.
+	if err != nil && (evm.chainRules.IsHomestead || err != ErrCodeStoreOutOfGas) {
+		evm.StateDB.RevertToSnapshot(snapshot)
+		if err != ErrExecutionReverted {
+			contract.UseGas(contract.Gas)
+		}
+	}
+	if evm.Config.Debug {
+		if evm.depth == 0 {
+			evm.Config.Tracer.CaptureEnd(ret, gas-contract.Gas, time.Since(start), err)
+		} else {
+			evm.Config.Tracer.CaptureExit(ret, gas-contract.Gas, err)
+		}
+	}
+	return ret, address, contract.Gas, err
 }
 
 // Create2 creates a new contract using code as deployment code.

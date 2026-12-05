@@ -2,13 +2,12 @@
 # Runs consensus tests one at a time, each in its own process: every test starts a
 # whole network, and they are not reliable together in one.
 #
-# usage: consensus-tests.sh <test|test_legacy> <include regexp> [exclude regexp]
+# usage: consensus-tests.sh <test> <include regexp> [exclude regexp]
 set -euo pipefail
 
 dir=./src/blockchain/smilobft/consensus/$1
 include=$2
 exclude=${3:-^$}
-export CONSENSUS_TEST_MODE=tendermint CONSENSUS_TEST_MODE_LEGACY=tendermint
 
 work=$(mktemp -d)
 go test -c -o "$work/consensus.test" "$dir"

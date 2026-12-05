@@ -1,0 +1,227 @@
+// Copyright 2021 The go-smilo Authors
+// This file is part of the go-smilo library.
+//
+// The go-smilo library is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Lesser General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// The go-smilo library is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU Lesser General Public License for more details.
+//
+// You should have received a copy of the GNU Lesser General Public License
+// along with the go-smilo library. If not, see <http://www.gnu.org/licenses/>.
+
+package types
+
+import (
+	"encoding/json"
+	"math/big"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/ethereum/go-ethereum/common"
+)
+
+func tendermintTestHeader() *Header {
+	// a voting power which does not fit in 64 bits: JSON numbers lose it in most clients
+	power, _ := new(big.Int).SetString("123456789012345678901234567890", 10)
+	return &Header{
+		ParentHash: common.HexToHash("0x01"),
+		UncleHash:  EmptyUncleHash,
+		Root:       common.HexToHash("0x02"),
+		TxHash:     EmptyRootHash,
+		Difficulty: big.NewInt(1),
+		Number:     big.NewInt(7),
+		GasLimit:   30000000,
+		Time:       1000,
+		Extra:      []byte{},
+		MixDigest:  TendermintDigest,
+		Committee: Committee{
+			{Address: common.HexToAddress("0xaa"), VotingPower: power},
+			{Address: common.HexToAddress("0xbb"), VotingPower: big.NewInt(5)},
+		},
+		ProposerSeal:   []byte{1, 2, 3},
+		Round:          3,
+		CommittedSeals: [][]byte{{4, 5}, {6, 7, 8}},
+	}
+}
+
+// A Tendermint header has to survive its own JSON: clients (ethclient, the console) get
+// it from the RPC and read it with Header.UnmarshalJSON.
+func TestTendermintHeaderJSONRoundTrip(t *testing.T) {
+	header := tendermintTestHeader()
+	data, err := json.Marshal(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// the fields are fields of the header, not JSON hidden in extraData
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"committee", "proposerSeal", "round", "committedSeals"} {
+		if _, ok := fields[name]; !ok {
+			t.Errorf("the JSON of the header has no field %q: %s", name, data)
+		}
+	}
+	if string(fields["extraData"]) != `"0x"` {
+		t.Errorf("extraData of a Tendermint header: have %s, want \"0x\"", fields["extraData"])
+	}
+	if string(fields["round"]) != `"0x3"` {
+		t.Errorf("round: have %s, want \"0x3\"", fields["round"])
+	}
+
+	var decoded Header
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Hash() != header.Hash() {
+		t.Errorf("hash after the round trip: have %x, want %x", decoded.Hash(), header.Hash())
+	}
+	if decoded.Round != header.Round || !reflect.DeepEqual(decoded.ProposerSeal, header.ProposerSeal) {
+		t.Errorf("round and proposer seal: have %d %x, want %d %x", decoded.Round, decoded.ProposerSeal, header.Round, header.ProposerSeal)
+	}
+	if !reflect.DeepEqual(decoded.CommittedSeals, header.CommittedSeals) {
+		t.Errorf("committed seals: have %x, want %x", decoded.CommittedSeals, header.CommittedSeals)
+	}
+	if len(decoded.Committee) != len(header.Committee) {
+		t.Fatalf("committee: have %d members, want %d", len(decoded.Committee), len(header.Committee))
+	}
+	for i, member := range header.Committee {
+		got := decoded.Committee[i]
+		if got.Address != member.Address || got.VotingPower.Cmp(member.VotingPower) != 0 {
+			t.Errorf("committee member %d: have %v %v, want %v %v", i, got.Address, got.VotingPower, member.Address, member.VotingPower)
+		}
+	}
+}
+
+// The voting power is a hex quantity in JSON: a number does not keep more than 53 bits in
+// most clients.
+func TestCommitteeVotingPowerIsAHexQuantity(t *testing.T) {
+	data, err := json.Marshal(tendermintTestHeader())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields struct {
+		Committee []struct {
+			Address     common.Address `json:"address"`
+			VotingPower string         `json:"votingPower"`
+		} `json:"committee"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatalf("the voting power is not a string: %v\n%s", err, data)
+	}
+	if len(fields.Committee) != 2 || fields.Committee[1].VotingPower != "0x5" {
+		t.Errorf("committee in JSON: %+v", fields.Committee)
+	}
+}
+
+// A header with no committed seals yet (a block which is not sealed) keeps the empty list.
+func TestTendermintHeaderJSONWithoutSeals(t *testing.T) {
+	header := tendermintTestHeader()
+	header.CommittedSeals = nil
+	header.ProposerSeal = nil
+	header.Committee = nil
+	data, err := json.Marshal(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded Header
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("%v\n%s", err, data)
+	}
+	if decoded.Hash() != header.Hash() {
+		t.Errorf("hash after the round trip: have %x, want %x", decoded.Hash(), header.Hash())
+	}
+}
+
+// Headers of the other engines are the headers of Ethereum, with no field of ours.
+func TestOtherHeadersHaveNoBFTFieldsInJSON(t *testing.T) {
+	header := &Header{
+		ParentHash: common.HexToHash("0x01"),
+		UncleHash:  EmptyUncleHash,
+		TxHash:     EmptyRootHash,
+		Difficulty: big.NewInt(1),
+		Number:     big.NewInt(7),
+		Extra:      []byte{1, 2},
+	}
+	data, err := json.Marshal(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"committee", "proposerSeal", "round", "committedSeals"} {
+		if _, ok := fields[name]; ok {
+			t.Errorf("a header of another engine has the field %q: %s", name, data)
+		}
+	}
+	var decoded Header
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Hash() != header.Hash() || string(decoded.Extra) != string(header.Extra) {
+		t.Errorf("round trip: have %x %x, want %x %x", decoded.Hash(), decoded.Extra, header.Hash(), header.Extra)
+	}
+}
+
+// CopyHeader copies the fields one by one: a field added to Header and forgotten there is lost
+// in every copy. Every exported field of the header below is set, so a new one fails here.
+func TestCopyHeaderKeepsEveryField(t *testing.T) {
+	header := tendermintTestHeader()
+	header.Coinbase = common.HexToAddress("0xcc")
+	header.ReceiptHash = common.HexToHash("0x03")
+	header.Bloom = BytesToBloom([]byte{1})
+	header.GasUsed = 21000
+	header.Nonce = EncodeNonce(9)
+	header.BaseFee = big.NewInt(7)
+	header.Extra = []byte{9}
+
+	original := reflect.ValueOf(*header)
+	cpy := reflect.ValueOf(*CopyHeader(header))
+	for i := 0; i < original.NumField(); i++ {
+		name := original.Type().Field(i).Name
+		if !original.Type().Field(i).IsExported() {
+			continue
+		}
+		if original.Field(i).IsZero() {
+			t.Errorf("field %s is not set in this test: set it", name)
+			continue
+		}
+		if !reflect.DeepEqual(original.Field(i).Interface(), cpy.Field(i).Interface()) {
+			t.Errorf("field %s is not copied: have %v, want %v", name, cpy.Field(i).Interface(), original.Field(i).Interface())
+		}
+	}
+}
+
+// A node of an earlier release sends the fields of Tendermint for every header, round as a
+// number. A client of this release reads the header of such a node: the fields count only for
+// a Tendermint header (a spec client of the regression suite could not start a node otherwise).
+func TestHeaderJSONOfAnEarlierReleaseWithOtherEngine(t *testing.T) {
+	data := []byte(`{"parentHash":"0x0000000000000000000000000000000000000000000000000000000000000001",
+		"sha3Uncles":"0x1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347",
+		"miner":"0x0000000000000000000000000000000000000000",
+		"stateRoot":"0x0000000000000000000000000000000000000000000000000000000000000000",
+		"transactionsRoot":"0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421",
+		"receiptsRoot":"0x0000000000000000000000000000000000000000000000000000000000000000",
+		"logsBloom":"0x` + strings.Repeat("00", 256) + `",
+		"difficulty":"0x1","number":"0x7","gasLimit":"0x0","gasUsed":"0x0","timestamp":"0x0",
+		"extraData":"0x0102",
+		"mixHash":"0x63746963616c2062797a616e74696e65206661756c7420746f6c6572616e6365",
+		"nonce":"0x0000000000000000",
+		"committee":null,"committedSeals":null,"round":0,"proposerSeal":null,"size":"0x1ff"}`)
+	var header Header
+	if err := json.Unmarshal(data, &header); err != nil {
+		t.Fatalf("the header of an earlier release is not read: %v", err)
+	}
+	if header.Number.Uint64() != 7 || string(header.Extra) != "\x01\x02" || header.Round != 0 {
+		t.Errorf("header: number %v, extra %x, round %d", header.Number, header.Extra, header.Round)
+	}
+}

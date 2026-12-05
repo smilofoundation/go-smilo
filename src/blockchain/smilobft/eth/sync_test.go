@@ -31,10 +31,59 @@ import (
 // Tests that snap sync is disabled after a successful sync cycle.
 func TestSnapSyncDisabling66(t *testing.T) { testSnapSyncDisabling(t, eth.ETH66, snap.SNAP1) }
 
+// A node which has one peer ahead of it syncs at once, it does not wait for the forced sync
+// (10 seconds, forceSyncCycle).
+func TestSyncStartsWithOnePeer(t *testing.T) {
+	empty := newTestHandler()
+	defer empty.close()
+	full := newTestHandlerWithBlocks(64)
+	defer full.close()
+
+	caps := []p2p.Cap{{Name: "eth", Version: eth.ETH66}, {Name: "snap", Version: snap.SNAP1}}
+	emptyPipeEth, fullPipeEth := p2p.MsgPipe()
+	defer emptyPipeEth.Close()
+	defer fullPipeEth.Close()
+	emptyPeerEth := eth.NewPeer(eth.ETH66, p2p.NewPeer(enode.ID{1}, "", caps), emptyPipeEth, empty.txpool)
+	fullPeerEth := eth.NewPeer(eth.ETH66, p2p.NewPeer(enode.ID{2}, "", caps), fullPipeEth, full.txpool)
+	defer emptyPeerEth.Close()
+	defer fullPeerEth.Close()
+	go empty.handler.runEthPeer(emptyPeerEth, func(peer *eth.Peer) error {
+		return eth.Handle((*ethHandler)(empty.handler), peer)
+	})
+	go full.handler.runEthPeer(fullPeerEth, func(peer *eth.Peer) error {
+		return eth.Handle((*ethHandler)(full.handler), peer)
+	})
+	emptyPipeSnap, fullPipeSnap := p2p.MsgPipe()
+	defer emptyPipeSnap.Close()
+	defer fullPipeSnap.Close()
+	emptyPeerSnap := snap.NewPeer(snap.SNAP1, p2p.NewPeer(enode.ID{1}, "", caps), emptyPipeSnap)
+	fullPeerSnap := snap.NewPeer(snap.SNAP1, p2p.NewPeer(enode.ID{2}, "", caps), fullPipeSnap)
+	go empty.handler.runSnapExtension(emptyPeerSnap, func(peer *snap.Peer) error {
+		return snap.Handle((*snapHandler)(empty.handler), peer)
+	})
+	go full.handler.runSnapExtension(fullPeerSnap, func(peer *snap.Peer) error {
+		return snap.Handle((*snapHandler)(full.handler), peer)
+	})
+
+	// well before forceSyncCycle: only the peer's arrival can have started it
+	deadline := time.Now().Add(forceSyncCycle / 2)
+	for time.Now().Before(deadline) {
+		if empty.chain.CurrentBlock().NumberU64() == 64 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("one peer ahead, the node is at block %d after %v: it waits for the forced sync", empty.chain.CurrentBlock().NumberU64(), forceSyncCycle/2)
+}
+
 // Tests that snap sync gets disabled as soon as a real block is successfully
 // imported into the blockchain.
 func testSnapSyncDisabling(t *testing.T, ethVer uint, snapVer uint) {
-	t.Parallel()
+	// The test syncs by hand: it relies on two peers not syncing with each other by
+	// themselves, so the minimum is two for its duration (it cannot run in parallel).
+	original := defaultMinSyncPeers
+	defaultMinSyncPeers = 2
+	defer func() { defaultMinSyncPeers = original }()
 
 	// Create an empty handler and ensure it's in snap sync mode
 	empty := newTestHandler()

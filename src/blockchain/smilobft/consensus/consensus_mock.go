@@ -384,18 +384,18 @@ func (mr *MockHandlerMockRecorder) NewChainHead() *gomock.Call {
 }
 
 // HandleMsg mocks base method
-func (m *MockHandler) HandleMsg(address common.Address, data p2p.Msg) (bool, error) {
+func (m *MockHandler) HandleMsg(address common.Address, data p2p.Msg, errCh chan<- error) (bool, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "HandleMsg", address, data)
+	ret := m.ctrl.Call(m, "HandleMsg", address, data, errCh)
 	ret0, _ := ret[0].(bool)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // HandleMsg indicates an expected call of HandleMsg
-func (mr *MockHandlerMockRecorder) HandleMsg(address, data interface{}) *gomock.Call {
+func (mr *MockHandlerMockRecorder) HandleMsg(address, data, errCh interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HandleMsg", reflect.TypeOf((*MockHandler)(nil).HandleMsg), address, data)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HandleMsg", reflect.TypeOf((*MockHandler)(nil).HandleMsg), address, data, errCh)
 }
 
 // SetBroadcaster mocks base method

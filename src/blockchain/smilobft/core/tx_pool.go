@@ -19,7 +19,7 @@ package core
 import (
 	"errors"
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
 	"math"
 	"math/big"
 	"sort"
@@ -168,7 +168,7 @@ type blockChain interface {
 
 	SubscribeChainHeadEvent(ch chan<- ChainHeadEvent) event.Subscription
 	GetAutonityContract() *autonity.Contract
-	GetAutonityContractTendermint() *autonity_tendermint_070.Contract
+	GetAutonityContractTendermint() *autonity_tendermint_0101.Contract
 	Config() *params.ChainConfig
 }
 
@@ -746,7 +746,7 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 		}
 
 		if pool.chain.GetAutonityContractTendermint() != nil {
-			if gp, err := pool.chain.GetAutonityContractTendermint().GetMinimumGasPrice(pool.chain.CurrentBlock(), pool.currentState); err == nil {
+			if gp, err := pool.chain.GetAutonityContractTendermint().GetMinimumBaseFee(pool.chain.CurrentBlock().Header(), pool.currentState); err == nil {
 				if new(big.Int).SetUint64(gp).Cmp(tx.GasPrice()) > 0 {
 					return errors.New("too low gas price from autonity config")
 				}

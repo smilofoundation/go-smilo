@@ -30,9 +30,12 @@ import (
 )
 
 const (
-	forceSyncCycle      = 10 * time.Second // Time interval to force syncs, even if few peers are available
-	defaultMinSyncPeers = 5                // Amount of peers desired to start syncing
+	forceSyncCycle = 10 * time.Second // Time interval to force syncs, even if few peers are available
 )
+
+// Amount of peers desired to start syncing. A BFT network has a handful of validators: with
+// go-ethereum's 5 a node behind the others waited for the forced sync, every 10 seconds.
+var defaultMinSyncPeers = 1
 
 // syncTransactions starts sending all currently pending transactions to the given peer.
 func (h *handler) syncTransactions(p *eth.Peer) {

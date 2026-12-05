@@ -9,36 +9,40 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 
+	"go-smilo/src/blockchain/smilobft/p2p/enode"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
 const testEnode = "enode://d73b857969c86415c0c000371bcebd9ed3cca6c376032b3f65e58e9e2b79276fbc6f59eb1e22fcd6356ab95f42a666f70afd4985933bd8f3e05beb1a2bf8fdde@172.25.0.11:30303"
 
-// abiString lays out the input as the contract passes it: a length word, then data.
-func abiString(s string) []byte {
-	input := make([]byte, 192)
-	input[31] = byte(len(s))
-	copy(input[32:], s)
-	return input
-}
-
+// The Autonity Contract (0.10.1) passes the enode string as it is and reads an address and an
+// error flag (two words) back.
 func TestCheckEnode(t *testing.T) {
 	c := &checkEnode{}
-
-	out, err := c.Run(abiString(testEnode))
+	out, err := c.Run([]byte(testEnode))
 	require.NoError(t, err)
-	require.Equal(t, true32Byte, out)
+	require.Len(t, out, 64)
+	node, perr := enode.ParseV4(testEnode)
+	require.NoError(t, perr)
+	require.Equal(t, crypto.PubkeyToAddress(*node.Pubkey()).Bytes(), out[:20], "the address of the node comes first")
+	require.Equal(t, false32Byte, out[32:], "no error")
 
 	// host names are accepted without being resolved
-	out, err = c.Run(abiString(strings.Replace(testEnode, "172.25.0.11", "node.invalid", 1)))
+	out, err = c.Run([]byte(strings.Replace(testEnode, "172.25.0.11", "node.invalid", 1)))
 	require.NoError(t, err)
-	require.Equal(t, true32Byte, out)
+	require.Equal(t, false32Byte, out[32:])
+
+	// an enode which does not parse is an answer with the error flag, not a failure of the call
+	out, err = c.Run([]byte("enode://nokey@1.2.3.4:1"))
+	require.NoError(t, err)
+	require.Len(t, out, 64)
+	require.Equal(t, make([]byte, 32), out[:32])
+	require.Equal(t, true32Byte, out[32:])
 
 	// bad input from any caller is an error, never a panic
-	for _, input := range [][]byte{nil, {}, abiString("enode://nokey@1.2.3.4:1"), make([]byte, maxEnodeInput+1)} {
-		out, err = c.Run(input)
+	for _, input := range [][]byte{nil, {}, make([]byte, maxEnodeInput+1)} {
+		_, err = c.Run(input)
 		require.Error(t, err)
-		require.Equal(t, false32Byte, out)
 	}
 }
 
