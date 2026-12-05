@@ -34,8 +34,9 @@ import (
 	"go-smilo/src/blockchain/smilobft/p2p"
 )
 
-// HandleMsg implements consensus.Handler.HandleMsg
-func (sb *Backend) HandleMsg(addr common.Address, msg p2p.Msg) (bool, error) {
+// HandleMsg implements consensus.Handler. The error channel is for engines which have the peer
+// disconnected on a malformed message (Tendermint): this one does not use it.
+func (sb *Backend) HandleMsg(addr common.Address, msg p2p.Msg, _ chan<- error) (bool, error) {
 	sb.coreMu.Lock()
 	defer sb.coreMu.Unlock()
 

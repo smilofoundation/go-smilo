@@ -75,6 +75,8 @@ In `params/version.go`: `AutonityVersion*` and `SmiloMinorPatch`. See `CLAUDE.md
 ## 6. Verify
 
 - All commands under "Tests" in `CLAUDE.md`. CI runs them all.
+- A change of the genesis format of the contract changes three places which write one by hand: `consensus/test` (`makeGenesis`), `consensus/e2e` (`writeGenesis`) and, in the regression repository, `src/container/tendermint.go`. A test which stops a node for good needs `hookStopNodeForever`.
+- Ask what an old node and a new one share: a change of the header encoding or of the contract means an old network cannot be upgraded in place, and a mixed network of old and new binaries is not a test (say so in the pull request).
 - Add tests for what the release changes, including a Docker spec in the regression repository for new behaviour a user can see.
 - Make sure a new test fails without the change it covers.
 - Check what a replayed test really runs: upstream skips some (`ok` after 0s is a skip) and a test with a hook which never fires passes. Make it count the events it is meant to see.
