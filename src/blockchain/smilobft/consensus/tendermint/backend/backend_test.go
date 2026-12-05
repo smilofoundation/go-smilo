@@ -1,19 +1,3 @@
-// Copyright 2017 The go-ethereum Authors
-// This file is part of the go-ethereum library.
-//
-// The go-ethereum library is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Lesser General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// The go-ethereum library is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-// GNU Lesser General Public License for more details.
-//
-// You should have received a copy of the GNU Lesser General Public License
-// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
-
 package backend
 
 import (
@@ -21,6 +5,11 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/config"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/helpers"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/messageutils"
+	"go-smilo/src/blockchain/smilobft/p2p/enode"
 	"math"
 	"math/big"
 	"reflect"
@@ -39,8 +28,6 @@ import (
 	lru "github.com/hashicorp/golang-lru"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/config"
-	tendermintCore "go-smilo/src/blockchain/smilobft/consensus/tendermint/core"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -172,7 +159,6 @@ func TestVerifyProposal(t *testing.T) {
 			t.Fatalf("could not create block %d, err=%s", i, errBlock)
 		}
 		header := block.Header()
-
 		seal, errS := backend.Sign(types.SigHash(header).Bytes())
 		if errS != nil {
 			t.Fatalf("could not sign %d, err=%s", i, errS)
@@ -183,12 +169,12 @@ func TestVerifyProposal(t *testing.T) {
 		block = block.WithSeal(header)
 
 		// We need to sleep to avoid verifying a block in the future
-		time.Sleep(time.Duration(backend.config.BlockPeriod) * time.Second)
+		time.Sleep(time.Duration(1) * time.Second)
 		if _, err := backend.VerifyProposal(*block); err != nil {
 			t.Fatalf("could not verify block %d, err=%s", i, err)
 		}
 		// VerifyProposal dont need committed seals
-		committedSeal, errSC := backend.Sign(PrepareCommittedSeal(block.Hash()))
+		committedSeal, errSC := backend.Sign(helpers.PrepareCommittedSeal(block.Hash(), 0, block.Number()))
 		if errSC != nil {
 			t.Fatalf("could not sign commit %d, err=%s", i, errS)
 		}
@@ -399,7 +385,7 @@ func TestSyncPeer(t *testing.T) {
 		defer ctrl.Finish()
 
 		peerAddr1 := common.HexToAddress("0x0123456789")
-		messages := []*tendermintCore.Message{
+		messages := []*messageutils.Message{
 			{
 				Address: peerAddr1,
 			},
@@ -408,7 +394,7 @@ func TestSyncPeer(t *testing.T) {
 		peersAddrMap := make(map[common.Address]struct{})
 		peersAddrMap[peerAddr1] = struct{}{}
 
-		payload := messages[0].Payload()
+		payload := messages[0].GetPayload()
 
 		peer1Mock := consensus.NewMockPeer(ctrl)
 		peer1Mock.EXPECT().Send(uint64(tendermintMsg), payload)
@@ -424,7 +410,7 @@ func TestSyncPeer(t *testing.T) {
 			t.Fatalf("Expected <nil>, got %v", err)
 		}
 
-		tendermintC := tendermintCore.NewMockBackend(ctrl)
+		tendermintC := interfaces.NewMockTendermint(ctrl)
 		tendermintC.EXPECT().GetCurrentHeightMessages().Return(messages)
 
 		b := &Backend{
@@ -495,27 +481,6 @@ func TestBackendGetContractABI(t *testing.T) {
 	}
 }
 
-func TestBackendWhiteList(t *testing.T) {
-	//Very shallow test for the time being, running only with 1 validator
-	chain, engine := newBlockChain(1)
-	block, err := makeBlock(chain, engine, chain.Genesis())
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = chain.InsertChain(types.Blocks{block})
-	if err != nil {
-		t.Fatal(err)
-	}
-	whitelist := engine.WhiteList()
-	if len(whitelist) != 1 {
-		t.Fatalf("unexpected returned whitelist")
-	}
-	expectedWhitelist := chain.Config().AutonityContractConfig.Users[0].Enode
-	if strings.Compare(whitelist[0], expectedWhitelist) != 0 {
-		t.Fatalf("unexpected returned whitelist")
-	}
-}
-
 /**
  * SimpleBackend
  * Private key: bb047e5940b6d83354d9432db7c449ac8fca2248008aaa7271369880f9f11cc1
@@ -570,10 +535,11 @@ func (slice Keys) Swap(i, j int) {
 // other fake events to process Istanbul.
 func newBlockChain(n int) (*core.BlockChain, *Backend) {
 	genesis, nodeKeys := getGenesisAndKeys(n)
+
 	memDB := rawdb.NewMemoryDatabase()
 	cfg := config.DefaultConfig()
 	// Use the first key as private key
-	b := New(cfg, nodeKeys[0], memDB, genesis.Config, &vm.Config{})
+	b := New(cfg, nodeKeys[0], memDB, genesis.Config, &vm.Config{}, nil)
 	//c := tendermintCore.New(b, cfg)
 
 	genesis.MustCommit(memDB)
@@ -609,16 +575,24 @@ func getGenesisAndKeys(n int) (*core.Genesis, []*ecdsa.PrivateKey) {
 	// generate genesis block
 
 	genesis.Config = params.TestChainConfig
+	genesis.Config.Ethash = nil
 	genesis.GasLimit = 10000000
-	genesis.Config.AutonityContractConfig = &params.AutonityContractGenesis{}
-	// force enable Istanbul engine
+	genesis.Config.AutonityContractConfig = &params.AutonityContractGenesis{
+		MinBaseFee:       0,
+		EpochPeriod:      5,
+		UnbondingPeriod:  5,
+		BlockPeriod:      1,
+		MaxCommitteeSize: 100,
+	}
+	// force enable Tendermint engine
 	genesis.Config.Tendermint = &params.TendermintConfig{}
 	genesis.Config.Ethash = nil
 	genesis.Difficulty = defaultDifficulty
 	genesis.Nonce = emptyNonce.Uint64()
 	genesis.Mixhash = types.TendermintDigest
+	genesis.Timestamp = 1
 
-	AppendValidators(genesis, addrs)
+	AppendValidators(genesis, nodeKeys)
 	err := genesis.Config.AutonityContractConfig.Prepare(params.AutonityVersionTendermint)
 	if err != nil {
 		panic(err)
@@ -627,9 +601,7 @@ func getGenesisAndKeys(n int) (*core.Genesis, []*ecdsa.PrivateKey) {
 	return genesis, nodeKeys
 }
 
-const EnodeStub = "enode://d73b857969c86415c0c000371bcebd9ed3cca6c376032b3f65e58e9e2b79276fbc6f59eb1e22fcd6356ab95f42a666f70afd4985933bd8f3e05beb1a2bf8fdde@172.25.0.11:30303"
-
-func AppendValidators(genesis *core.Genesis, addrs []common.Address) {
+func AppendValidators(genesis *core.Genesis, keys []*ecdsa.PrivateKey) {
 	if genesis.Config == nil {
 		genesis.Config = &params.ChainConfig{}
 	}
@@ -637,30 +609,33 @@ func AppendValidators(genesis *core.Genesis, addrs []common.Address) {
 		genesis.Config.AutonityContractConfig = &params.AutonityContractGenesis{}
 	}
 
-	for i := range addrs {
-		genesis.Config.AutonityContractConfig.Users = append(
-			genesis.Config.AutonityContractConfig.Users,
-			params.User{
-				Address: &addrs[i],
-				Type:    params.UserValidator,
-				Enode:   EnodeStub,
-				Stake:   100,
+	for i := range keys {
+		addr := crypto.PubkeyToAddress(keys[i].PublicKey)
+		node := enode.NewV4(&keys[i].PublicKey, nil, 0, 0)
+		genesis.Config.AutonityContractConfig.Validators = append(
+
+			genesis.Config.AutonityContractConfig.Validators,
+			&params.Validator{
+				Address:     &addr,
+				Treasury:    addr,
+				Enode:       node.URLv4(),
+				BondedStake: new(big.Int).SetUint64(100),
 			})
 		genesis.Committee = append(genesis.Committee, types.CommitteeMember{
-			Address:     addrs[i],
+			Address:     addr,
 			VotingPower: new(big.Int).SetUint64(1),
 		})
 	}
 }
 
-func makeHeader(parent *types.Block, config *config.Config) *types.Header {
+func makeHeader(parent *types.Block) *types.Header {
 	header := &types.Header{
 		ParentHash: parent.Hash(),
 		Number:     parent.Number().Add(parent.Number(), common.Big1),
 		GasLimit:   core.CalcGasLimit(parent.GasUsed(), parent.GasLimit(), 8000000, 8000000),
 		GasUsed:    0,
 		Extra:      parent.Extra(),
-		Time:       new(big.Int).Add(big.NewInt(int64(parent.Time())), new(big.Int).SetUint64(config.BlockPeriod)).Uint64(),
+		Time:       new(big.Int).Add(big.NewInt(int64(parent.Time())), new(big.Int).SetUint64(1)).Uint64(),
 		Difficulty: defaultDifficulty,
 		MixDigest:  types.TendermintDigest,
 		Round:      0,
@@ -683,7 +658,7 @@ func makeBlock(chain *core.BlockChain, engine *Backend, parent *types.Block) (*t
 }
 
 func makeBlockWithoutSeal(chain *core.BlockChain, engine *Backend, parent *types.Block) (*types.Block, error) {
-	header := makeHeader(parent, engine.config)
+	header := makeHeader(parent)
 	_ = engine.Prepare(chain, header)
 
 	state, _, _ := chain.StateAt(parent.Root())
@@ -702,12 +677,4 @@ func makeBlockWithoutSeal(chain *core.BlockChain, engine *Backend, parent *types
 	}
 
 	return block, nil
-}
-
-// PrepareCommittedSeal returns a committed seal for the given hash
-func PrepareCommittedSeal(hash common.Hash) []byte {
-	var buf bytes.Buffer
-	buf.Write(hash.Bytes())
-	buf.Write([]byte{byte(2)})
-	return buf.Bytes()
 }

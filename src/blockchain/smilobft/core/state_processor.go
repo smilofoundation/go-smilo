@@ -28,7 +28,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -44,7 +44,7 @@ type StateProcessor struct {
 	bc                         *BlockChain         // Canonical block chain
 	engine                     consensus.Engine    // Consensus engine used for block rewards
 	autonityContract           *autonity.Contract
-	autonityContractTendermint *autonity_tendermint_070.Contract
+	autonityContractTendermint *autonity_tendermint_0101.Contract
 }
 
 // NewStateProcessor initialises a new StateProcessor.
@@ -60,7 +60,7 @@ func (p *StateProcessor) SetAutonityContract(contract *autonity.Contract) {
 	p.autonityContract = contract
 }
 
-func (p *StateProcessor) SetAutonityContractTendermint(contract *autonity_tendermint_070.Contract) {
+func (p *StateProcessor) SetAutonityContractTendermint(contract *autonity_tendermint_0101.Contract) {
 	p.autonityContractTendermint = contract
 }
 
@@ -94,7 +94,7 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 			contractMinGasPrice.SetUint64(minGasPrice)
 		}
 	} else if p.bc.Config().Tendermint != nil && p.autonityContractTendermint != nil {
-		minGasPrice, err := p.autonityContractTendermint.GetMinimumGasPrice(block, statedb)
+		minGasPrice, err := p.autonityContractTendermint.GetMinimumBaseFee(block.Header(), statedb)
 		if err == nil {
 			contractMinGasPrice.SetUint64(minGasPrice)
 		}

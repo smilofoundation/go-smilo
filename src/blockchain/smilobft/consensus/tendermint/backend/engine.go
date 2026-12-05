@@ -1,32 +1,18 @@
-// Copyright 2017 The go-ethereum Authors
-// This file is part of the go-ethereum library.
-//
-// The go-ethereum library is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Lesser General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// The go-ethereum library is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-// GNU Lesser General Public License for more details.
-//
-// You should have received a copy of the GNU Lesser General Public License
-// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
-
 package backend
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/helpers"
+	"go-smilo/src/blockchain/smilobft/params"
 	"math/big"
 	"time"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
-	tendermintCore "go-smilo/src/blockchain/smilobft/consensus/tendermint/core"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/state"
@@ -72,10 +58,11 @@ var (
 	errInvalidRound = errors.New("invalid round")
 )
 var (
-	defaultDifficulty = big.NewInt(1)
-	nilUncleHash      = types.CalcUncleHash(nil) // Always Keccak256(RLP([])) as uncles are meaningless outside of PoW.
-	emptyNonce        = types.BlockNonce{}
-	now               = time.Now
+	defaultDifficulty             = big.NewInt(1)
+	allowedFutureBlockTimeSeconds = int64(1)
+	nilUncleHash                  = types.CalcUncleHash(nil) // Always Keccak256(RLP([])) as uncles are meaningless outside of PoW.
+	emptyNonce                    = types.BlockNonce{}
+	now                           = time.Now
 
 	nonceAuthVote = hexutil.MustDecode("0xffffffffffffffff") // Magic nonce number to vote on adding a new validator
 	nonceDropVote = hexutil.MustDecode("0x0000000000000000") // Magic nonce number to vote on removing a validator.
@@ -91,28 +78,36 @@ func (sb *Backend) Author(header *types.Header) (common.Address, error) {
 // VerifyHeader checks whether a header conforms to the consensus rules of a
 // given engine. Verifying the seal may be done optionally here, or explicitly
 // via the VerifySeal method.
-func (sb *Backend) VerifyHeader(headerChain consensus.ChainHeaderReader, header *types.Header, _ bool) error {
-	chain := consensus.ToChainReader(headerChain)
-	return sb.verifyHeader(header, chain.GetHeaderByHash(header.ParentHash))
+func (sb *Backend) VerifyHeader(chain consensus.ChainHeaderReader, header *types.Header, _ bool) error {
+	// Short circuit if the header is known, or its parent not
+	number := header.Number.Uint64()
+	if chain.GetHeader(header.Hash(), number) != nil {
+		return nil
+	}
+	parent := chain.GetHeader(header.ParentHash, number-1)
+	if parent == nil {
+		return consensus.ErrUnknownAncestor
+	}
+	return sb.verifyHeader(chain, header, parent)
 }
 
 // verifyHeader checks whether a header conforms to the consensus rules. It
 // expects the parent header to be provided unless header is the genesis
 // header.
-func (sb *Backend) verifyHeader(header, parent *types.Header) error {
+func (sb *Backend) verifyHeader(chain consensus.ChainHeaderReader, header, parent *types.Header) error {
 	if header.Number == nil {
 		return errUnknownBlock
 	}
-	if header.Round > tendermintCore.MaxRound {
+	if header.Round > constants.MaxRound {
 		return errInvalidRound
 	}
 	// Don't waste time checking blocks from the future
-	if big.NewInt(int64(header.Time)).Cmp(big.NewInt(now().Unix())) > 0 {
+	if header.Time > uint64(now().Unix()+allowedFutureBlockTimeSeconds) {
 		return consensus.ErrFutureBlock
 	}
 
 	// Ensure that the coinbase is valid
-	if header.Nonce != (emptyNonce) && !bytes.Equal(header.Nonce[:], nonceAuthVote) && !bytes.Equal(header.Nonce[:], nonceDropVote) {
+	if header.Nonce != emptyNonce {
 		return errInvalidNonce
 	}
 	// Ensure that the mix digest is zero as we don't have fork protection currently
@@ -126,6 +121,22 @@ func (sb *Backend) verifyHeader(header, parent *types.Header) error {
 	// Ensure that the block's difficulty is meaningful (may not be correct at this point)
 	if header.Difficulty == nil || header.Difficulty.Cmp(defaultDifficulty) != 0 {
 		return errInvalidDifficulty
+	}
+	// Verify that the gas limit is <= 2^63-1
+	if header.GasLimit > params.MaxGasLimit {
+		return fmt.Errorf("invalid gasLimit: have %v, max %v", header.GasLimit, params.MaxGasLimit)
+	}
+	// Verify that the gasUsed is <= gasLimit
+	if header.GasUsed > header.GasLimit {
+		return fmt.Errorf("invalid gasUsed: have %d, gasLimit %d", header.GasUsed, header.GasLimit)
+	}
+	// Autonity runs with London from genesis. go-smilo has London off in every network (SmiloPay pays the
+	// gas), so the EIP-1559 attributes are checked only where a chain config turns the fork on.
+	// minbasefee is only checked when processing a proposal.
+	if chain.Config().IsLondon(header.Number) {
+		if err := misc.VerifyEip1559Header(chain.Config(), parent, header); err != nil {
+			return err
+		}
 	}
 
 	// If this is the genesis block there is no further verification to be
@@ -146,7 +157,7 @@ func (sb *Backend) verifyHeaderAgainstParent(header, parent *types.Header) error
 		return consensus.ErrUnknownAncestor
 	}
 	// Ensure that the block's timestamp isn't too close to it's parent
-	if parent.Time+sb.config.BlockPeriod > header.Time {
+	if parent.Time+1 > header.Time { // Todo : fetch block period from contract
 		return errInvalidTimestamp
 	}
 	if err := sb.verifySigner(header, parent); err != nil {
@@ -173,7 +184,7 @@ func (sb *Backend) VerifyHeaders(headerChain consensus.ChainHeaderReader, header
 			case i == 0:
 				parent = chain.GetHeaderByHash(header.ParentHash)
 			}
-			err := sb.verifyHeader(header, parent)
+			err := sb.verifyHeader(chain, header, parent)
 			select {
 			case <-abort:
 				return
@@ -226,15 +237,15 @@ func (sb *Backend) verifyCommittedSeals(header, parent *types.Header) error {
 	votes := make(map[common.Address]int, len(parent.Committee))
 
 	// Calculate total voting power
-	var committeeVotingPower uint64
+	committeeVotingPower := new(big.Int)
 	for _, member := range parent.Committee {
-		committeeVotingPower += member.VotingPower.Uint64()
+		committeeVotingPower.Add(committeeVotingPower, member.VotingPower)
 	}
 
 	// Total Voting power for this block
-	var power uint64
+	power := new(big.Int)
 	// The data that was sined over for this block
-	headerSeal := tendermintCore.PrepareCommittedSeal(header.Hash(), int64(header.Round), header.Number)
+	headerSeal := helpers.PrepareCommittedSeal(header.Hash(), int64(header.Round), header.Number)
 
 	// 1. Get committed seals from current header
 	for _, signedSeal := range header.CommittedSeals {
@@ -256,11 +267,11 @@ func (sb *Backend) verifyCommittedSeals(header, parent *types.Header) error {
 			sb.logger.Error(fmt.Sprintf("committee member %q had multiple seals on block", addr))
 			return types.ErrInvalidCommittedSeals
 		}
-		power += member.VotingPower.Uint64()
+		power.Add(power, member.VotingPower)
 	}
 
 	// We need at least a quorum for the block to be considered valid
-	if power < bft.Quorum(committeeVotingPower) {
+	if power.Cmp(bft.Quorum(committeeVotingPower)) < 0 {
 		return types.ErrInvalidCommittedSeals
 	}
 
@@ -310,7 +321,8 @@ func (sb *Backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 	header.Difficulty = defaultDifficulty
 
 	// set header's timestamp
-	header.Time = new(big.Int).Add(big.NewInt(int64(parent.Time)), new(big.Int).SetUint64(sb.config.BlockPeriod)).Uint64()
+	// todo: block period from contract
+	header.Time = new(big.Int).Add(big.NewInt(int64(parent.Time)), new(big.Int).SetUint64(1)).Uint64()
 	if int64(header.Time) < time.Now().Unix() {
 		header.Time = uint64(time.Now().Unix())
 	}
@@ -420,8 +432,8 @@ func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 	defer clear()
 
 	// post block into BFT engine
-	go sb.eventMux.Post(events.NewUnminedBlockEvent{ //RequestEvent
-		NewUnminedBlock: *block,
+	sb.postEvent(events.NewCandidateBlockEvent{
+		NewCandidateBlock: *block,
 	})
 
 	for {
@@ -539,9 +551,7 @@ func (sb *Backend) Start(_ context.Context, chain consensus.ChainReader, current
 	sb.currentBlock = currentBlock
 	sb.hasBadBlock = hasBadBlock
 
-	if err := sb.core.Start(context.Background(), chain, currentBlock, hasBadBlock); err != nil {
-		return err
-	}
+	sb.core.Start(context.Background(), sb.blockchain.GetAutonityContractTendermint())
 
 	sb.coreStarted = true
 
@@ -557,13 +567,17 @@ func (sb *Backend) Stop() error {
 		return ErrStoppedEngine
 	}
 	sb.coreStarted = false
-	// unblocks a commit waiting to be picked up by Seal
-	close(sb.stopped)
 	sb.coreMu.Unlock()
+	// We need to make sure we close sb.stopped before calling sb.core.Stop
+	// otherwise we can end up with a deadlock where sb.core.Stop is waiting
+	// for a routine to return from calling sb.AskSync but sb.AskSync will
+	// never return because we did not close sb.stopped.
+	close(sb.stopped)
 
 	// Stop Tendermint. Not under coreMu: this waits for the core goroutines, which
 	// may be calling back into the backend.
-	return sb.core.Stop()
+	sb.core.Stop()
+	return nil
 }
 
 func (sb *Backend) SealHash(header *types.Header) common.Hash {

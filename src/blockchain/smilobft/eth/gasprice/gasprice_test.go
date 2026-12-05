@@ -23,12 +23,12 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/event"
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
-	"github.com/ethereum/go-ethereum/event"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/rpc"
 )
@@ -36,8 +36,10 @@ import (
 const testHead = 32
 
 type testBackend struct {
-	chain   *core.BlockChain
-	pending bool // pending block available
+	chainHeadFeed event.Feed
+	subs          []event.Subscription
+	chain         *core.BlockChain
+	pending       bool // pending block available
 }
 
 func (b *testBackend) HeaderByNumber(ctx context.Context, number rpc.BlockNumber) (*types.Header, error) {
@@ -91,7 +93,16 @@ func (b *testBackend) ChainConfig() *params.ChainConfig {
 }
 
 func (b *testBackend) SubscribeChainHeadEvent(ch chan<- core.ChainHeadEvent) event.Subscription {
-	return nil
+	sub := b.chainHeadFeed.Subscribe(ch)
+	b.subs = append(b.subs, sub)
+	return sub
+}
+
+// closeSubscriptions ends the subscriptions to the chain head, as stopping the chain does.
+func (b *testBackend) closeSubscriptions() {
+	for _, sub := range b.subs {
+		sub.Unsubscribe()
+	}
 }
 
 func newTestBackend(t *testing.T, londonBlock *big.Int, pending bool) *testBackend {

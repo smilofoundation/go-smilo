@@ -1,150 +1,162 @@
-// Copyright 2017 The go-ethereum Authors
-// This file is part of the go-ethereum library.
-//
-// The go-ethereum library is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Lesser General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// The go-ethereum library is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-// GNU Lesser General Public License for more details.
-//
-// You should have received a copy of the GNU Lesser General Public License
-// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
-
 package core
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
-	"errors"
-	"fmt"
-	"go-smilo/src/blockchain/smilobft/cmn"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
 	"math/big"
+	"reflect"
 	"sync"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
 
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/config"
+	"go-smilo/src/blockchain/smilobft/cmn"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/messageutils"
+	tctypes "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
-var (
-	// errNotFromProposer is returned when received message is supposed to be from
-	// proposer.
-	errNotFromProposer = errors.New("message does not come from proposer")
-	// errFutureHeightMessage is returned when curRoundMessages view is earlier than the
-	// view of the received message.
-	errFutureHeightMessage = errors.New("future height message")
-	// errOldHeightMessage is returned when the received message's view is earlier
-	// than curRoundMessages view.
-	errOldHeightMessage = errors.New("old height message")
-	// errOldRoundMessage message is returned when message is of the same Height but form a smaller round
-	errOldRoundMessage = errors.New("same height but old round message")
-	// errFutureRoundMessage message is returned when message is of the same Height but form a newer round
-	errFutureRoundMessage = errors.New("same height but future round message")
-	// errFutureStepMessage message is returned when it's a prevote or precommit message of the same Height same round
-	// while the current step is propose.
-	errFutureStepMessage = errors.New("same round but future step message")
-	// errInvalidMessage is returned when the message is malformed.
-	errInvalidMessage = errors.New("invalid message")
-	// errInvalidSenderOfCommittedSeal is returned when the committed seal is not from the sender of the message.
-	errInvalidSenderOfCommittedSeal = errors.New("invalid sender of committed seal")
-	// errFailedDecodeProposal is returned when the PROPOSAL message is malformed.
-	errFailedDecodeProposal = errors.New("failed to decode PROPOSAL")
-	// errFailedDecodePrevote is returned when the PREVOTE message is malformed.
-	errFailedDecodePrevote = errors.New("failed to decode PREVOTE")
-	// errFailedDecodePrecommit is returned when the PRECOMMIT message is malformed.
-	errFailedDecodePrecommit = errors.New("failed to decode PRECOMMIT")
-	// errFailedDecodeVote is returned for when PREVOTE or PRECOMMIT is malformed.
-	errFailedDecodeVote = errors.New("failed to decode vote")
-	// errNilPrevoteSent is returned when timer could be stopped in time
-	errNilPrevoteSent = errors.New("timer expired and nil prevote sent")
-	// errNilPrecommitSent is returned when timer could be stopped in time
-	errNilPrecommitSent = errors.New("timer expired and nil precommit sent")
-	// errMovedToNewRound is returned when timer could be stopped in time
-	errMovedToNewRound = errors.New("timer expired and new round started")
-)
-
-const (
-	MaxRound = 99 // consequence of backlog priority
-)
-
-// New creates an Tendermint consensus core
-func New(backend Backend, config *config.Config) *core {
+// New creates an Tendermint consensus Core
+func New(backend interfaces.Backend) *Core {
 	addr := backend.Address()
 	logger := log.New("addr", addr.String())
-	messagesMap := newMessagesMap()
-	roundMessage := messagesMap.getOrCreate(0)
-	return &core{
-		proposerPolicy:        config.ProposerPolicy,
-		blockPeriod:           config.BlockPeriod,
-		address:               addr,
-		logger:                logger,
-		backend:               backend,
-		backlogs:              make(map[common.Address][]*Message),
-		backlogUnchecked:      make(map[uint64][]*Message),
-		pendingUnminedBlocks:  make(map[uint64]*types.Block),
-		pendingUnminedBlockCh: make(chan *types.Block, 1),
-		stopped:               make(chan struct{}, 4),
-		committee:             nil,
-		futureRoundChange:     make(map[int64]map[common.Address]uint64),
-		messages:              messagesMap,
-		lockedRound:           -1,
-		validRound:            -1,
-		curRoundMessages:      roundMessage,
-		proposeTimeout:        newTimeout(propose, logger),
-		prevoteTimeout:        newTimeout(prevote, logger),
-		precommitTimeout:      newTimeout(precommit, logger),
+	messagesMap := messageutils.NewMessagesMap()
+	roundMessage := messagesMap.GetOrCreate(0)
+	c := &Core{
+		blockPeriod:            1, // todo: retrieve it from contract
+		address:                addr,
+		logger:                 logger,
+		backend:                backend,
+		backlogs:               make(map[common.Address][]*messageutils.Message),
+		backlogUnchecked:       make(map[uint64][]*messageutils.Message),
+		pendingCandidateBlocks: make(map[uint64]*types.Block),
+		stopped:                make(chan struct{}, 4),
+		committee:              nil,
+		futureRoundChange:      make(map[int64]map[common.Address]*big.Int),
+		messages:               messagesMap,
+		lockedRound:            -1,
+		validRound:             -1,
+		curRoundMessages:       roundMessage,
+		proposeTimeout:         tctypes.NewTimeout(tctypes.Propose, logger),
+		prevoteTimeout:         tctypes.NewTimeout(tctypes.Prevote, logger),
+		precommitTimeout:       tctypes.NewTimeout(tctypes.Precommit, logger),
+	}
+	c.SetDefaultHandlers()
+	return c
+}
+
+// SetBlockPeriod sets the block period of the chain (go-smilo takes it from its chain
+// configuration, where Autonity's core has it fixed to 1 until it reads it from the contract).
+func (c *Core) SetBlockPeriod(period uint64) {
+	if period != 0 {
+		c.blockPeriod = period
 	}
 }
 
-type core struct {
-	proposerPolicy config.ProposerPolicy
-	blockPeriod    uint64
-	address        common.Address
-	logger         log.Logger
+func (c *Core) SetDefaultHandlers() {
+	c.br = &BroadCastService{c}
+	c.prevoter = &PrevoteService{c}
+	c.precommiter = &PrecommitService{c}
+	c.proposer = &ProposeService{c}
+}
 
-	backend Backend
+func (c *Core) SetBroadcastHandler(svc interfaces.Broadcaster) {
+	if svc == nil {
+		return
+	}
+	// this would set the current Core object state in the
+	// broadcast service object
+	field0 := reflect.ValueOf(svc).Elem().Field(0)
+	field0.Set(reflect.ValueOf(c))
+	c.br = svc
+}
+func (c *Core) SetPrevoter(svc interfaces.Prevoter) {
+	if svc == nil {
+		return
+	}
+	fields := reflect.ValueOf(svc).Elem()
+	// Set up default Core
+	field0 := fields.Field(0)
+	field0.Set(reflect.ValueOf(c))
+	// Set up default prevote service
+	if fields.NumField() > 1 {
+		field1 := fields.Field(1)
+		field1.Set(reflect.ValueOf(c.prevoter))
+	}
+	c.prevoter = svc
+}
+
+func (c *Core) SetPrecommitter(svc interfaces.Precommiter) {
+	if svc == nil {
+		return
+	}
+	fields := reflect.ValueOf(svc).Elem()
+	// Set up default Core
+	field0 := fields.Field(0)
+	field0.Set(reflect.ValueOf(c))
+	// Set up default precommit service
+	if fields.NumField() > 1 {
+		field1 := fields.Field(1)
+		field1.Set(reflect.ValueOf(c.precommiter))
+	}
+
+	c.precommiter = svc
+}
+
+func (c *Core) SetProposer(svc interfaces.Proposer) {
+	if svc == nil {
+		return
+	}
+	fields := reflect.ValueOf(svc).Elem()
+	// Set up default Core
+	field0 := fields.Field(0)
+	field0.Set(reflect.ValueOf(c))
+	// Set up default propose service
+	if fields.NumField() > 1 {
+		field1 := fields.Field(1)
+		field1.Set(reflect.ValueOf(c.proposer))
+	}
+	c.proposer = svc
+}
+
+type Core struct {
+	blockPeriod uint64
+	address     common.Address
+	logger      log.Logger
+
+	backend interfaces.Backend
 	cancel  context.CancelFunc
 
-	messageEventSub         *cmn.TypeMuxSubscription
-	newUnminedBlockEventSub *cmn.TypeMuxSubscription
-	committedSub            *cmn.TypeMuxSubscription
-	timeoutEventSub         *cmn.TypeMuxSubscription
-	syncEventSub            *cmn.TypeMuxSubscription
-	futureProposalTimer     *time.Timer
-	stopped                 chan struct{}
+	messageEventSub        *cmn.TypeMuxSubscription
+	candidateBlockEventSub *cmn.TypeMuxSubscription
+	committedSub           *cmn.TypeMuxSubscription
+	timeoutEventSub        *cmn.TypeMuxSubscription
+	syncEventSub           *cmn.TypeMuxSubscription
+	futureProposalTimer    *time.Timer
+	stopped                chan struct{}
 
-	backlogs            map[common.Address][]*Message
-	backlogUnchecked    map[uint64][]*Message
+	backlogs            map[common.Address][]*messageutils.Message
+	backlogUnchecked    map[uint64][]*messageutils.Message
 	backlogUncheckedLen int
 	// map[Height]UnminedBlock
-	pendingUnminedBlocks     map[uint64]*types.Block
-	pendingUnminedBlocksMu   sync.Mutex
-	pendingUnminedBlockCh    chan *types.Block
-	isWaitingForUnminedBlock bool
+	pendingCandidateBlocks map[uint64]*types.Block
 
 	//
 	// Tendermint FSM state fields
 	//
 
-	stateMu   sync.RWMutex
-	height    *big.Int
-	round     int64
-	committee committee
-	// height, round and committeeSet are the ONLY guarded fields.
+	stateMu    sync.RWMutex
+	height     *big.Int
+	round      int64
+	committee  interfaces.Committee
+	lastHeader *types.Header
+	// height, round, committeeSet and lastHeader are the ONLY guarded fields.
 	// everything else MUST be accessed only by the main thread.
-	lastHeader            *types.Header
-	step                  Step
-	curRoundMessages      *roundMessages
-	messages              messagesMap
+	step                  tctypes.Step
+	curRoundMessages      *messageutils.RoundMessages
+	messages              *messageutils.MessagesMap
 	sentProposal          bool
 	sentPrevote           bool
 	sentPrecommit         bool
@@ -155,25 +167,181 @@ type core struct {
 	lockedValue *types.Block
 	validValue  *types.Block
 
-	proposeTimeout   *timeout
-	prevoteTimeout   *timeout
-	precommitTimeout *timeout
+	proposeTimeout   *tctypes.Timeout
+	prevoteTimeout   *tctypes.Timeout
+	precommitTimeout *tctypes.Timeout
 
-	futureRoundChange map[int64]map[common.Address]uint64
+	futureRoundChange map[int64]map[common.Address]*big.Int
 
-	autonityContract *autonity_tendermint_070.Contract
+	autonityContract *autonity.Contract
+
+	// tendermint behaviour interfaces, can be used in customizing the behaviours
+	// during malicious testing
+	br          interfaces.Broadcaster
+	prevoter    interfaces.Prevoter
+	precommiter interfaces.Precommiter
+	proposer    interfaces.Proposer
 }
 
-func (c *core) GetCurrentHeightMessages() []*Message {
+func (c *Core) GetPrevoter() interfaces.Prevoter {
+	return c.prevoter
+}
+
+func (c *Core) GetPrecommiter() interfaces.Precommiter {
+	return c.precommiter
+}
+
+func (c *Core) GetProposer() interfaces.Proposer {
+	return c.proposer
+}
+
+func (c *Core) Address() common.Address {
+	return c.address
+}
+
+func (c *Core) Committee() interfaces.Committee {
+	return c.committee
+}
+
+func (c *Core) SetCommittee(committee interfaces.Committee) {
+	c.committee = committee
+}
+
+func (c *Core) Step() tctypes.Step {
+	return c.step
+}
+
+func (c *Core) CurRoundMessages() *messageutils.RoundMessages {
+	return c.curRoundMessages
+}
+
+func (c *Core) Messages() *messageutils.MessagesMap {
+	return c.messages
+}
+
+func (c *Core) SentProposal() bool {
+	return c.sentProposal
+}
+
+func (c *Core) SetSentProposal(sentProposal bool) {
+	c.sentProposal = sentProposal
+}
+
+func (c *Core) SentPrevote() bool {
+	return c.sentPrevote
+}
+
+func (c *Core) SetSentPrevote(sentPrevote bool) {
+	c.sentPrevote = sentPrevote
+}
+
+func (c *Core) SentPrecommit() bool {
+	return c.sentPrecommit
+}
+
+func (c *Core) SetSentPrecommit(sentPrecommit bool) {
+	c.sentPrecommit = sentPrecommit
+}
+
+func (c *Core) SetValidRoundAndValue() bool {
+	return c.setValidRoundAndValue
+}
+
+func (c *Core) SetSetValidRoundAndValue(setValidRoundAndValue bool) {
+	c.setValidRoundAndValue = setValidRoundAndValue
+}
+
+func (c *Core) LockedRound() int64 {
+	return c.lockedRound
+}
+
+func (c *Core) SetLockedRound(lockedRound int64) {
+	c.lockedRound = lockedRound
+}
+
+func (c *Core) ValidRound() int64 {
+	return c.validRound
+}
+
+func (c *Core) SetValidRound(validRound int64) {
+	c.validRound = validRound
+}
+
+func (c *Core) LockedValue() *types.Block {
+	return c.lockedValue
+}
+
+func (c *Core) SetLockedValue(lockedValue *types.Block) {
+	c.lockedValue = lockedValue
+}
+
+func (c *Core) ValidValue() *types.Block {
+	return c.validValue
+}
+
+func (c *Core) SetValidValue(validValue *types.Block) {
+	c.validValue = validValue
+}
+
+func (c *Core) ProposeTimeout() *tctypes.Timeout {
+	return c.proposeTimeout
+}
+
+func (c *Core) PrevoteTimeout() *tctypes.Timeout {
+	return c.prevoteTimeout
+}
+
+func (c *Core) PrecommitTimeout() *tctypes.Timeout {
+	return c.precommitTimeout
+}
+
+func (c *Core) FutureRoundChange() map[int64]map[common.Address]*big.Int {
+	return c.futureRoundChange
+}
+
+func (c *Core) SetFutureRoundChange(futureRoundChange map[int64]map[common.Address]*big.Int) {
+	c.futureRoundChange = futureRoundChange
+}
+
+func (c *Core) Br() interfaces.Broadcaster {
+	return c.br
+}
+
+func (c *Core) SetBr(br interfaces.Broadcaster) {
+	c.br = br
+}
+
+type BroadCastService struct {
+	*Core
+}
+
+func (s *BroadCastService) Broadcast(ctx context.Context, msg *messageutils.Message) {
+	logger := s.Logger().New("step", s.Step())
+
+	payload, err := s.FinalizeMessage(msg)
+	if err != nil {
+		logger.Error("Failed to finalize message", "msg", msg, "err", err)
+		return
+	}
+
+	// Broadcast payload
+	logger.Debug("broadcasting", "msg", msg.String())
+	if err = s.Backend().Broadcast(ctx, s.CommitteeSet().Committee(), payload); err != nil {
+		logger.Error("Failed to broadcast message", "msg", msg, "err", err)
+		return
+	}
+}
+
+func (c *Core) GetCurrentHeightMessages() []*messageutils.Message {
 	return c.messages.GetMessages()
 }
 
-func (c *core) IsMember(address common.Address) bool {
-	_, _, err := c.committeeSet().GetByAddress(address)
+func (c *Core) IsMember(address common.Address) bool {
+	_, _, err := c.CommitteeSet().GetByAddress(address)
 	return err == nil
 }
 
-func (c *core) finalizeMessage(msg *Message) ([]byte, error) {
+func (c *Core) FinalizeMessage(msg *messageutils.Message) ([]byte, error) {
 	var err error
 
 	// Sign message
@@ -186,41 +354,24 @@ func (c *core) finalizeMessage(msg *Message) ([]byte, error) {
 		return nil, err
 	}
 
-	return msg.Payload(), nil
-}
-
-func (c *core) broadcast(ctx context.Context, msg *Message) {
-	logger := c.logger.New("step", c.step)
-
-	payload, err := c.finalizeMessage(msg)
-	if err != nil {
-		logger.Error("Failed to finalize message", "msg", msg, "err", err)
-		return
-	}
-
-	// Broadcast payload
-	logger.Debug("broadcasting", "msg", msg.String())
-	if err = c.backend.Broadcast(ctx, c.committeeSet().Committee(), payload); err != nil {
-		logger.Error("Failed to broadcast message", "msg", msg, "err", err)
-		return
-	}
+	return msg.GetPayload(), nil
 }
 
 // check if msg sender is proposer for proposal handling.
-func (c *core) isProposerMsg(round int64, msgAddress common.Address) bool {
-	return c.committeeSet().GetProposer(round).Address == msgAddress
+func (c *Core) IsProposerMsg(round int64, msgAddress common.Address) bool {
+	return c.CommitteeSet().GetProposer(round).Address == msgAddress
 }
-func (c *core) isProposer() bool {
-	return c.committeeSet().GetProposer(c.Round()).Address == c.address
+func (c *Core) IsProposer() bool {
+	return c.CommitteeSet().GetProposer(c.Round()).Address == c.address
 }
 
-func (c *core) commit(round int64, messages *roundMessages) {
-	c.setStep(precommitDone)
+func (c *Core) Commit(round int64, messages *messageutils.RoundMessages) {
+	c.SetStep(tctypes.PrecommitDone)
 
 	proposal := messages.Proposal()
 	if proposal == nil {
 		// Should never happen really.
-		c.logger.Error("core commit called with empty proposal ")
+		c.logger.Error("Core commit called with empty proposal ")
 		return
 	}
 
@@ -233,7 +384,7 @@ func (c *core) commit(round int64, messages *roundMessages) {
 		return
 	}
 
-	c.logger.Info("commit a block", "hash", proposal.ProposalBlock.Header().Hash())
+	c.logger.Debug("commit a block", "hash", proposal.ProposalBlock.Header().Hash())
 
 	committedSeals := make([][]byte, 0)
 	for _, v := range messages.CommitedSeals(proposal.ProposalBlock.Hash()) {
@@ -249,115 +400,71 @@ func (c *core) commit(round int64, messages *roundMessages) {
 }
 
 // Metric collecton of round change and height change.
-func (c *core) measureHeightRoundMetrics(round int64) {
+func (c *Core) MeasureHeightRoundMetrics(round int64) {
 	if round == 0 {
 		// in case of height change, round changed too, so count it also.
-		tendermintRoundChangeMeter.Mark(1)
-		tendermintHeightChangeMeter.Mark(1)
+		tctypes.TendermintRoundChangeMeter.Mark(1)
+		tctypes.TendermintHeightChangeMeter.Mark(1)
 	} else {
-		tendermintRoundChangeMeter.Mark(1)
+		tctypes.TendermintRoundChangeMeter.Mark(1)
 	}
 }
 
-// startRound starts a new round. if round equals to 0, it means to starts a new height
-func (c *core) startRound(ctx context.Context, round int64) {
+// StartRound starts a new round. if round equals to 0, it means to starts a new height
+func (c *Core) StartRound(ctx context.Context, round int64) {
 
-	c.measureHeightRoundMetrics(round)
-	//lastCommittedProposalBlock, _ := c.backend.LastCommittedProposal()
-	//if lastCommittedProposalBlock != nil {
-	//	height = new(big.Int).Add(lastCommittedProposalBlock.Number(), common.Big1)
-	//} else {
-	//	log.Warn("startRound block 0", "round", round)
-	//}
+	c.MeasureHeightRoundMetrics(round)
 	// Set initial FSM state
-	c.setInitialState(round)
+	c.SetInitialState(round)
 	// c.setStep(propose) will process the pending unmined blocks sent by the backed.Seal() and set c.lastestPendingRequest
-	c.setStep(propose)
-	c.logger.Debug("Starting new Round", "Round", round)
+	c.SetStep(tctypes.Propose)
+	c.logger.Debug("Starting new Round", "Height", c.Height(), "Round", round)
 
 	// If the node is the proposer for this round then it would propose validValue or a new block, otherwise,
 	// proposeTimeout is started, where the node waits for a proposal from the proposer of the current round.
-	if c.isProposer() {
-		log.Debug("I AM THE PROPOSER!!!!!!!!!!!!!!!! ",  "Round", round)
-
+	if c.IsProposer() {
 		// validValue and validRound represent a block they received a quorum of prevote and the round quorum was
 		// received, respectively. If the block is not committed in that round then the round is changed.
 		// The new proposer will chose the validValue, if present, which was set in one of the previous rounds otherwise
 		// they propose a new block.
-		var p *types.Block
 		if c.validValue != nil {
-			p = c.validValue
-		} else {
-			p = c.getUnminedBlock()
-			log.Debug("I AM THE PROPOSER AND getUnminedBlock!!!!!!!!!!!!!!!! ", "getUnminedBlock", p,
-				"Round", round)
-
-			if p == nil {
-				select {
-				case <-ctx.Done():
-					log.Warn("I AM THE PROPOSER AND TIMEOUT!!!!!!!!!!!!!!!! ", "getUnminedBlock", p,
-						"Round", round)
-					return
-				case p = <-c.pendingUnminedBlockCh:
-					log.Warn("I AM THE PROPOSER GOT A BLOCK from pendingUnminedBlockCh!!!!!!!!!!!!!!!!!!! ", "getUnminedBlock", p,
-						"Round", round)
-				}
-			}
+			c.proposer.SendProposal(ctx, c.validValue)
+			return
 		}
-
-		log.Debug("I AM THE PROPOSER AND sendProposal!!!!!!!!!!!!!!!! ", "getUnminedBlock", p,
-			 "Round", round)
-		c.sendProposal(ctx, p)
+		// send proposal when there is available candidate rather than blocking the Core event loop, the
+		// handleNewCandidateBlockMsg in the Core event loop will send proposal when the available one comes if we
+		// don't have it sent here.
+		newValue, ok := c.pendingCandidateBlocks[c.Height().Uint64()]
+		if ok {
+			c.proposer.SendProposal(ctx, newValue)
+		}
 	} else {
 		timeoutDuration := c.timeoutPropose(round)
-		c.proposeTimeout.scheduleTimeout(timeoutDuration, round, c.Height(), c.onTimeoutPropose)
+		c.proposeTimeout.ScheduleTimeout(timeoutDuration, round, c.Height(), c.onTimeoutPropose)
 		c.logger.Debug("Scheduled Propose Timeout", "Timeout Duration", timeoutDuration)
 	}
 }
 
-func (c *core) setInitialState(r int64) {
+func (c *Core) SetInitialState(r int64) {
 	// Start of new height where round is 0
 	if r == 0 {
 		lastBlockMined, _ := c.backend.LastCommittedProposal()
 		c.setHeight(new(big.Int).Add(lastBlockMined.Number(), common.Big1))
-
 		lastHeader := lastBlockMined.Header()
-		var committeeSet committee
-		var err error
-		var lastProposer common.Address
-		switch c.proposerPolicy {
-		case config.RoundRobin:
-			if !lastHeader.IsGenesis() {
-				var err error
-				lastProposer, err = types.Ecrecover(lastHeader)
-				if err != nil {
-					panic(fmt.Sprintf("unable to recover proposer address from header %q: %v", lastHeader, err))
-				}
-			}
-			committeeSet, err = newRoundRobinSet(lastHeader.Committee, lastProposer)
-			if err != nil {
-				panic(fmt.Sprintf("failed to construct committee %v", err))
-			}
-		case config.WeightedRandomSampling:
-			committeeSet = newWeightedRandomSamplingCommittee(lastBlockMined, c.autonityContract, c.backend.BlockChain())
-		default:
-			panic(fmt.Sprintf("unrecognised proposer policy %q", c.proposerPolicy))
-		}
-
-		c.lastHeader = lastHeader
-		c.setCommitteeSet(committeeSet)
+		c.committee.SetLastBlock(lastBlockMined)
+		c.setLastHeader(lastHeader)
 		c.lockedRound = -1
 		c.lockedValue = nil
 		c.validRound = -1
 		c.validValue = nil
-		c.messages.reset()
-		c.futureRoundChange = make(map[int64]map[common.Address]uint64)
+		c.messages.Reset()
+		c.futureRoundChange = make(map[int64]map[common.Address]*big.Int)
 	}
 
-	c.proposeTimeout.reset(propose)
-	c.prevoteTimeout.reset(prevote)
-	c.precommitTimeout.reset(precommit)
-	c.curRoundMessages = c.messages.getOrCreate(r)
+	c.proposeTimeout.Reset(tctypes.Propose)
+	c.prevoteTimeout.Reset(tctypes.Prevote)
+	c.precommitTimeout.Reset(tctypes.Precommit)
+	c.curRoundMessages = c.messages.GetOrCreate(r)
 	c.sentProposal = false
 	c.sentPrevote = false
 	c.sentPrecommit = false
@@ -365,66 +472,71 @@ func (c *core) setInitialState(r int64) {
 	c.setRound(r)
 }
 
-func (c *core) acceptVote(roundMsgs *roundMessages, step Step, hash common.Hash, msg Message) {
-	log.Debug("Going to acceptVote!!!!!!!! ", "step", step, "hash", hash, "msg", msg.String())
+func (c *Core) AcceptVote(roundMsgs *messageutils.RoundMessages, step tctypes.Step, hash common.Hash, msg messageutils.Message) {
 	switch step {
-	case prevote:
-		log.Debug("Going to acceptVote!!!!!!!! prevote, AddVote,", "step", step, "hash", hash, "msg", msg.String())
+	case tctypes.Prevote:
 		roundMsgs.AddPrevote(hash, msg)
-	case precommit:
-		log.Debug("Going to acceptVote!!!!!!!! precommit, ddVote", "step", step, "hash", hash, "msg", msg.String())
+	case tctypes.Precommit:
 		roundMsgs.AddPrecommit(hash, msg)
 	}
 }
 
-func (c *core) setStep(step Step) {
+func (c *Core) SetStep(step tctypes.Step) {
 	c.logger.Debug("moving to step", "step", step.String(), "round", c.Round())
 	c.step = step
 	c.processBacklog()
 }
 
-// PrepareCommittedSeal returns a committed seal for the given hash
-func PrepareCommittedSeal(hash common.Hash, round int64, height *big.Int) []byte {
-	var buf bytes.Buffer
-	roundBytes := make([]byte, 8)
-	binary.LittleEndian.PutUint64(roundBytes, uint64(round))
-	buf.Write(roundBytes)
-	buf.Write(height.Bytes())
-	buf.Write(hash.Bytes())
-	return buf.Bytes()
-}
-
-func (c *core) setRound(round int64) {
+func (c *Core) setRound(round int64) {
 	c.stateMu.Lock()
 	defer c.stateMu.Unlock()
 	c.round = round
 }
 
-func (c *core) setHeight(height *big.Int) {
+func (c *Core) setHeight(height *big.Int) {
 	c.stateMu.Lock()
 	defer c.stateMu.Unlock()
 	c.height = height
 }
-func (c *core) setCommitteeSet(set committee) {
+func (c *Core) setCommitteeSet(set interfaces.Committee) {
 	c.stateMu.Lock()
 	defer c.stateMu.Unlock()
 	c.committee = set
 }
 
-func (c *core) Round() int64 {
+func (c *Core) setLastHeader(lastHeader *types.Header) {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	c.lastHeader = lastHeader
+}
+
+func (c *Core) Round() int64 {
 	c.stateMu.RLock()
 	defer c.stateMu.RUnlock()
 	return c.round
 }
 
-func (c *core) Height() *big.Int {
+func (c *Core) Height() *big.Int {
 	c.stateMu.RLock()
 	defer c.stateMu.RUnlock()
 	return c.height
 }
 
-func (c *core) committeeSet() committee {
+func (c *Core) CommitteeSet() interfaces.Committee {
 	c.stateMu.RLock()
 	defer c.stateMu.RUnlock()
 	return c.committee
+}
+
+func (c *Core) LastHeader() *types.Header {
+	c.stateMu.RLock()
+	defer c.stateMu.RUnlock()
+	return c.lastHeader
+}
+
+func (c *Core) Backend() interfaces.Backend {
+	return c.backend
+}
+func (c *Core) Logger() log.Logger {
+	return c.logger
 }

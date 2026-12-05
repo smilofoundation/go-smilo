@@ -28,6 +28,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/crypto"
+	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/params"
 
 	"golang.org/x/crypto/sha3"
@@ -782,6 +783,56 @@ func TestReadLogs(t *testing.T) {
 	}
 }
 
+// A Tendermint block has one receipt more than it has transactions: the last is the receipt of
+// the finalize call of the Autonity Contract, which has no transaction. Its logs are logs of the
+// block as well (eth_getLogs).
+func TestReadLogsOfATendermintBlock(t *testing.T) {
+	config := *params.TestChainConfig
+	config.Tendermint = &params.TendermintConfig{}
+	config.AutonityContractConfig = &params.AutonityContractGenesis{}
+
+	db := NewMemoryDatabase()
+	number := uint64(5)
+	hash := common.BytesToHash([]byte{0x03, 0x15})
+
+	tx := types.NewTransaction(1, common.HexToAddress("0x1"), big.NewInt(1), 1, big.NewInt(1), nil)
+	WriteBody(db, hash, number, &types.Body{Transactions: types.Transactions{tx}})
+
+	userReceipt := &types.Receipt{
+		CumulativeGasUsed: 1,
+		Logs:              []*types.Log{{Address: common.BytesToAddress([]byte{0x11})}},
+	}
+	contractReceipt := &types.Receipt{
+		CumulativeGasUsed: 1,
+		Logs:              []*types.Log{{Address: common.BytesToAddress([]byte{0x22})}, {Address: common.BytesToAddress([]byte{0x23})}},
+	}
+	WriteReceipts(db, hash, number, []*types.Receipt{userReceipt, contractReceipt})
+
+	logs := ReadLogs(db, hash, number, &config)
+	if len(logs) != 2 {
+		t.Fatalf("receipts with logs: have %d, want 2 (the transaction and the finalize call)", len(logs))
+	}
+	if len(logs[0]) != 1 || len(logs[1]) != 2 {
+		t.Fatalf("logs per receipt: have %d and %d, want 1 and 2", len(logs[0]), len(logs[1]))
+	}
+	if logs[0][0].TxHash != tx.Hash() || logs[0][0].TxIndex != 0 || logs[0][0].Index != 0 {
+		t.Errorf("log of the transaction: have %+v", logs[0][0])
+	}
+	for i, l := range logs[1] {
+		if l.TxHash != cmn.ACHash(new(big.Int).SetUint64(number)) {
+			t.Errorf("log %d of the finalize call: tx hash %x, want the hash of the contract's call", i, l.TxHash)
+		}
+		if l.TxIndex != 1 || l.Index != uint(i+1) || l.BlockNumber != number || l.BlockHash != hash {
+			t.Errorf("log %d of the finalize call: have %+v", i, l)
+		}
+	}
+
+	// on a chain which has no such receipt, the count still has to match
+	if logs := ReadLogs(db, hash, number, params.TestChainConfig); logs != nil {
+		t.Errorf("a chain without the Autonity Contract read %d receipts for one transaction and two receipts", len(logs))
+	}
+}
+
 func TestDeriveLogFields(t *testing.T) {
 	// Create a few transactions to have receipts for
 	to2 := common.HexToAddress("0x2")
@@ -833,7 +884,7 @@ func TestDeriveLogFields(t *testing.T) {
 	// Derive log metadata fields
 	number := big.NewInt(1)
 	hash := common.BytesToHash([]byte{0x03, 0x14})
-	if err := deriveLogFields(receipts, hash, number.Uint64(), txs); err != nil {
+	if err := deriveLogFields(receipts, hash, number.Uint64(), txs, params.TestChainConfig); err != nil {
 		t.Fatal(err)
 	}
 

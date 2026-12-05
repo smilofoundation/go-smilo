@@ -302,6 +302,23 @@ func (ec *Client) TransactionReceipt(ctx context.Context, txHash common.Hash) (*
 	return r, err
 }
 
+// IsMining retrieves the current mining state of the client.
+func (ec *Client) IsMining(ctx context.Context) (bool, error) {
+	var raw json.RawMessage
+	if err := ec.c.CallContext(ctx, &raw, "eth_mining"); err != nil {
+		return false, err
+	}
+
+	// Handle the response.
+	var mining bool
+	err := json.Unmarshal(raw, &mining)
+	if err != nil {
+		return false, err
+	}
+
+	return mining, nil
+}
+
 // SyncProgress retrieves the current progress of the sync algorithm. If there's
 // no sync currently running, it returns nil.
 func (ec *Client) SyncProgress(ctx context.Context) (*smilobft.SyncProgress, error) {

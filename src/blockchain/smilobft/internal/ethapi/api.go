@@ -23,7 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/consensus/clique"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_070"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
 	"go-smilo/src/blockchain/smilobft/private"
 	"math/big"
 	"strings"
@@ -677,7 +677,7 @@ func (s *PublicBlockChainAPI) AutonityContract() *autonity.Contract {
 	return s.b.AutonityContract()
 }
 
-func (s *PublicBlockChainAPI) AutonityContractTendermint() *autonity_tendermint_070.Contract {
+func (s *PublicBlockChainAPI) AutonityContractTendermint() *autonity_tendermint_0101.Contract {
 	return s.b.AutonityContractTendermint()
 }
 
@@ -787,10 +787,10 @@ func (s *PublicBlockChainAPI) GetHeaderByHash(ctx context.Context, hash common.H
 }
 
 // GetBlockByNumber returns the requested canonical block.
-// * When blockNr is -1 the chain head is returned.
-// * When blockNr is -2 the pending chain head is returned.
-// * When fullTx is true all transactions in the block are returned, otherwise
-//   only the transaction hash is returned.
+//   - When blockNr is -1 the chain head is returned.
+//   - When blockNr is -2 the pending chain head is returned.
+//   - When fullTx is true all transactions in the block are returned, otherwise
+//     only the transaction hash is returned.
 func (s *PublicBlockChainAPI) GetBlockByNumber(ctx context.Context, number rpc.BlockNumber, fullTx bool) (map[string]interface{}, error) {
 	block, err := s.b.BlockByNumber(ctx, number)
 	if block != nil && err == nil {
@@ -1285,28 +1285,35 @@ func FormatLogs(logs []logger.StructLog) []StructLogRes {
 // RPCMarshalHeader converts the given header to the RPC output .
 func RPCMarshalHeader(head *types.Header) map[string]interface{} {
 	result := map[string]interface{}{
-		"number":             (*hexutil.Big)(head.Number),
-		"hash":               head.Hash(),
-		"parentHash":         head.ParentHash,
-		"nonce":              head.Nonce,
-		"mixHash":            head.MixDigest,
-		"sha3Uncles":         head.UncleHash,
-		"logsBloom":          head.Bloom,
-		"stateRoot":          head.Root,
-		"miner":              head.Coinbase,
-		"difficulty":         (*hexutil.Big)(head.Difficulty),
-		"extraData":          hexutil.Bytes(head.Extra),
-		"size":               hexutil.Uint64(head.Size()),
-		"gasLimit":           hexutil.Uint64(head.GasLimit),
-		"gasUsed":            hexutil.Uint64(head.GasUsed),
-		"timestamp":          hexutil.Uint64(head.Time),
-		"transactionsRoot":   head.TxHash,
-		"receiptsRoot":       head.ReceiptHash,
-		"committee":          head.Committee,
-		"pastCommittedSeals": head.PastCommittedSeals,
-		"committedSeals":     head.CommittedSeals,
-		"round":              head.Round,
-		"proposerSeal":       head.ProposerSeal,
+		"number":           (*hexutil.Big)(head.Number),
+		"hash":             head.Hash(),
+		"parentHash":       head.ParentHash,
+		"nonce":            head.Nonce,
+		"mixHash":          head.MixDigest,
+		"sha3Uncles":       head.UncleHash,
+		"logsBloom":        head.Bloom,
+		"stateRoot":        head.Root,
+		"miner":            head.Coinbase,
+		"difficulty":       (*hexutil.Big)(head.Difficulty),
+		"extraData":        hexutil.Bytes(head.Extra),
+		"size":             hexutil.Uint64(head.Size()),
+		"gasLimit":         hexutil.Uint64(head.GasLimit),
+		"gasUsed":          hexutil.Uint64(head.GasUsed),
+		"timestamp":        hexutil.Uint64(head.Time),
+		"transactionsRoot": head.TxHash,
+		"receiptsRoot":     head.ReceiptHash,
+	}
+
+	if head.MixDigest == types.TendermintDigest {
+		// the same fields and the same form as types.Header.MarshalJSON, which a client reads them with
+		seals := make([]hexutil.Bytes, len(head.CommittedSeals))
+		for i, seal := range head.CommittedSeals {
+			seals[i] = seal
+		}
+		result["committee"] = head.Committee.Marshalled()
+		result["committedSeals"] = seals
+		result["round"] = hexutil.Uint64(head.Round)
+		result["proposerSeal"] = hexutil.Bytes(head.ProposerSeal)
 	}
 
 	if head.BaseFee != nil {

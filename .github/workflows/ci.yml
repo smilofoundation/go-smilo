@@ -26,7 +26,7 @@ jobs:
           go-version: "1.26.x"
           cache: false # dependencies are vendored
       - name: Unit tests
-        run: go test -timeout 20m $(go list ./src/blockchain/smilobft/... | grep -v '/consensus/test$\|/consensus/test_legacy$')
+        run: go test -timeout 20m $(go list ./src/blockchain/smilobft/... | grep -v '/consensus/test$')
       - name: Byzantine validators (the faulty test build)
         run: go test -tags faulty -timeout 5m ./src/blockchain/smilobft/consensus/sport/smilobftcore/
       - name: Private transactions with blackbox
@@ -44,29 +44,24 @@ jobs:
         include:
           - name: contract
             dir: test
-            run: "^Test(CheckFee|CheckBlock|RemoveFrom|AddIncorrect|AddStakeholderWith|ContractUpgrade)"
+            run: "^Test(DynamicRpcs|AC|UpgradeMechanism|RewardDistribution)"
           - name: topology
             dir: test
-            run: "Topology|Star(Success|Over)|Bus|ExternalUser"
-            skip: "^TestContractUpgrade"
+            run: "Topology"
+          - name: auto-mining
+            dir: test
+            run: "^TestAutoMining"
           - name: start-stop
             dir: test
             run: "^TestTendermintStartStop"
-          - name: memory-and-recovery
+          - name: byzantine-and-slow
             dir: test
-            run: "^TestTendermint(MemoryLeak|TC7)$"
+            run: "^TestTendermint(OneMalicious|SlowConnections|StopUpToFNodes)"
           # everything the groups above don't take, so that new tests can't be missed
           - name: base
             dir: test
             run: "."
-            skip: "^Test(CheckFee|CheckBlock|RemoveFrom|AddIncorrect|AddStakeholderWith|ContractUpgrade|TendermintStartStop|TendermintMemoryLeak$|TendermintTC7$)|Topology|Star(Success|Over)|Bus|ExternalUser"
-          - name: legacy
-            dir: test_legacy
-            run: "."
-            skip: "^TestTendermintStartStop"
-          - name: legacy-start-stop
-            dir: test_legacy
-            run: "^TestTendermintStartStop"
+            skip: "^Test(DynamicRpcs|AC|UpgradeMechanism|RewardDistribution|AutoMining|TendermintStartStop|TendermintOneMalicious|TendermintSlowConnections|TendermintStopUpToFNodes)|Topology"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

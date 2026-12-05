@@ -9,14 +9,19 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/golang/mock/gomock"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/cmn"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/config"
+	"go-smilo/src/blockchain/smilobft/consensus/ethash"
+	tdmcommittee "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/committee"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
+	tctypes "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	ethcore "go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/core/vm"
+	"go-smilo/src/blockchain/smilobft/params"
 )
 
 // The event loop schedules a new timeout while it works. Stop used to stop the
@@ -27,19 +32,26 @@ func TestStopLeavesNoTimeout(t *testing.T) {
 
 	self := common.HexToAddress("0x1")
 	// another node proposes, so every round starts a propose timeout
-	head := types.NewBlockWithHeader(&types.Header{
-		Number:     big.NewInt(0),
-		Difficulty: big.NewInt(1),
-		Committee:  types.Committee{{Address: common.HexToAddress("0x2"), VotingPower: big.NewInt(1)}},
-	})
+	// The committee is a round robin one (no contract or state is needed to pick a proposer), set after Start.
+	committee := types.Committee{{Address: common.HexToAddress("0x2"), VotingPower: big.NewInt(1)}}
+	head := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(0), Difficulty: big.NewInt(1), Committee: committee})
+	next := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(1), Difficulty: big.NewInt(1), Committee: committee})
+
+	// Core.Start reads the head of the chain.
+	db := rawdb.NewMemoryDatabase()
+	genesis := &ethcore.Genesis{Config: params.AllEthashProtocolChanges}
+	genesis.MustCommit(db)
+	chain, err := ethcore.NewBlockChain(db, nil, genesis.Config, ethash.NewFaker(), vm.Config{}, nil, nil)
+	require.NoError(t, err)
+	defer chain.Stop()
 
 	var hold int32
 	held, release := make(chan struct{}), make(chan struct{})
 
 	mux := cmn.NewTypeMuxSilent(nil)
-	backendMock := NewMockBackend(ctrl)
+	backendMock := interfaces.NewMockBackend(ctrl)
 	backendMock.EXPECT().Address().AnyTimes().Return(self)
-	backendMock.EXPECT().BlockChain().AnyTimes().Return(&ethcore.BlockChain{})
+	backendMock.EXPECT().BlockChain().AnyTimes().Return(chain)
 	backendMock.EXPECT().Subscribe(gomock.Any()).AnyTimes().DoAndReturn(mux.Subscribe)
 	backendMock.EXPECT().Post(gomock.Any()).AnyTimes().Do(mux.Post)
 	backendMock.EXPECT().LastCommittedProposal().AnyTimes().DoAndReturn(func() (*types.Block, common.Address) {
@@ -47,16 +59,19 @@ func TestStopLeavesNoTimeout(t *testing.T) {
 			close(held)
 			<-release
 			// a block was committed, so the engine starts a new round
-			return types.NewBlockWithHeader(&types.Header{Number: big.NewInt(1), Difficulty: big.NewInt(1)}), common.Address{}
+			return next, common.Address{}
 		}
 		return head, common.Address{}
 	})
 	backendMock.EXPECT().HandleUnhandledMsgs(gomock.Any()).AnyTimes()
 	backendMock.EXPECT().AskSync(gomock.Any()).AnyTimes()
 
-	c := New(backendMock, config.DefaultConfig())
-	require.NoError(t, c.Start(context.Background(), nil, nil, nil))
-	require.Eventually(t, c.proposeTimeout.timerStarted, 5*time.Second, time.Millisecond)
+	c := New(backendMock)
+	c.Start(context.Background(), nil)
+	require.Eventually(t, c.proposeTimeout.TimerStarted, 5*time.Second, time.Millisecond)
+	roundRobin, err := tdmcommittee.NewRoundRobinSet(committee, common.Address{})
+	require.NoError(t, err)
+	c.setCommitteeSet(roundRobin)
 
 	// the event loop is busy starting the next round
 	atomic.StoreInt32(&hold, 1)
@@ -70,7 +85,7 @@ func TestStopLeavesNoTimeout(t *testing.T) {
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		assert.NoError(t, c.Stop())
+		c.Stop()
 	}()
 	select {
 	case <-stopped:
@@ -84,7 +99,7 @@ func TestStopLeavesNoTimeout(t *testing.T) {
 		t.Fatal("the engine did not stop")
 	}
 
-	timeouts := mux.Subscribe(TimeoutEvent{})
+	timeouts := mux.Subscribe(tctypes.TimeoutEvent{})
 	defer timeouts.Unsubscribe()
 	select {
 	case <-timeouts.Chan():

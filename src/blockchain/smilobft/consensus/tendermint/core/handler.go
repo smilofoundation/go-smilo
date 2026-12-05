@@ -1,91 +1,69 @@
-// Copyright 2017 The go-ethereum Authors
-// This file is part of the go-ethereum library.
-//
-// The go-ethereum library is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Lesser General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// The go-ethereum library is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-// GNU Lesser General Public License for more details.
-//
-// You should have received a copy of the GNU Lesser General Public License
-// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
-
 package core
 
 import (
 	"context"
-	"go-smilo/src/blockchain/smilobft/consensus"
-	"go-smilo/src/blockchain/smilobft/core/types"
-	"math/big"
-	"time"
-
+	"github.com/ethereum/go-ethereum/common"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/committee"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/messageutils"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/crypto"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
-
-	"github.com/ethereum/go-ethereum/common"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	"math/big"
+	"time"
 )
 
-// Start implements core.Tendermint.Start. It is called by the backend, once the
-// blockchain has been bound to it.
-func (c *core) Start(ctx context.Context, chain consensus.ChainReader, currentBlock func() *types.Block, hasBadBlock func(hash common.Hash) bool) error {
-	// Set the autonity contract
-	c.autonityContract = c.backend.BlockChain().GetAutonityContractTendermint()
+// todo: resolve proper tendermint state synchronization timeout from block period.
+const syncTimeOut = 30 * time.Second
+
+// Start implements core.Tendermint.Start
+func (c *Core) Start(ctx context.Context, contract *autonity.Contract) {
+	c.autonityContract = contract
+	committeeSet := committee.NewWeightedRandomSamplingCommittee(c.backend.BlockChain().CurrentBlock(),
+		c.autonityContract,
+		c.backend.BlockChain())
+	c.setCommitteeSet(committeeSet)
+
 	ctx, c.cancel = context.WithCancel(ctx)
-
 	c.subscribeEvents()
-
-	// core.height needs to be set beforehand for unmined block's logic.
-	lastBlockMined, _ := c.backend.LastCommittedProposal()
-	c.setHeight(new(big.Int).Add(lastBlockMined.Number(), common.Big1))
-	// We need a separate go routine to keep c.latestPendingUnminedBlock up to date
-	go c.handleNewUnminedBlockEvent(ctx)
-
 	// Tendermint Finite State Machine discrete event loop
 	go c.mainEventLoop(ctx)
-
 	go c.backend.HandleUnhandledMsgs(ctx)
-
-	return nil
 }
 
-// Stop implements core.Engine.Stop
-func (c *core) Stop() error {
+// Stop implements Core.Engine.Stop
+func (c *Core) Stop() {
 	// Nothing is running, waiting on c.stopped below would block forever.
 	if c.cancel == nil {
-		return nil
+		return
 	}
-	c.logger.Info("stopping tendermint.core", "addr", c.address.String())
+	c.logger.Info("stopping tendermint.Core", "addr", c.address.String())
 
 	c.cancel()
 	c.unsubscribeEvents()
 
 	// Ensure all event handling go routines exit
-	<-c.stopped
+	// the main event loop and the sync loop (the candidate block events are handled by the main loop)
 	<-c.stopped
 	<-c.stopped
 	c.cancel = nil
 
 	// only now: the event loop starts timers while it runs
-	_ = c.proposeTimeout.stopTimer()
-	_ = c.prevoteTimeout.stopTimer()
-	_ = c.precommitTimeout.stopTimer()
-	c.stopFutureProposalTimer()
-
-	return nil
+	_ = c.proposeTimeout.StopTimer()
+	_ = c.prevoteTimeout.StopTimer()
+	_ = c.precommitTimeout.StopTimer()
+	c.proposer.StopFutureProposalTimer()
 }
 
-func (c *core) subscribeEvents() {
-	s := c.backend.Subscribe(events.MessageEvent{}, backlogEvent{}, backlogUncheckedEvent{}, coreStateRequestEvent{})
+func (c *Core) subscribeEvents() {
+	s := c.backend.Subscribe(events.MessageEvent{}, backlogEvent{}, backlogUncheckedEvent{}, types.CoreStateRequestEvent{})
 	c.messageEventSub = s
 
-	s1 := c.backend.Subscribe(events.NewUnminedBlockEvent{})
-	c.newUnminedBlockEventSub = s1
+	s1 := c.backend.Subscribe(events.NewCandidateBlockEvent{})
+	c.candidateBlockEventSub = s1
 
-	s2 := c.backend.Subscribe(TimeoutEvent{})
+	s2 := c.backend.Subscribe(types.TimeoutEvent{})
 	c.timeoutEventSub = s2
 
 	s3 := c.backend.Subscribe(events.CommitEvent{})
@@ -96,39 +74,40 @@ func (c *core) subscribeEvents() {
 }
 
 // Unsubscribe all messageEventSub
-func (c *core) unsubscribeEvents() {
+func (c *Core) unsubscribeEvents() {
 	c.messageEventSub.Unsubscribe()
-	c.newUnminedBlockEventSub.Unsubscribe()
+	c.candidateBlockEventSub.Unsubscribe()
 	c.timeoutEventSub.Unsubscribe()
 	c.committedSub.Unsubscribe()
 	c.syncEventSub.Unsubscribe()
 }
 
-// TODO: update all of the TypeMuxSilent to event.Feed and should not use backend.EventMux for core internal messageEventSub: backlogEvent, TimeoutEvent
-
-func (c *core) handleNewUnminedBlockEvent(ctx context.Context) {
-eventLoop:
-	for {
-		select {
-		case e, ok := <-c.newUnminedBlockEventSub.Chan():
-			if !ok {
-				break eventLoop
-			}
-			newUnminedBlockEvent := e.Data.(events.NewUnminedBlockEvent)
-			pb := &newUnminedBlockEvent.NewUnminedBlock
-			c.storeUnminedBlockMsg(pb)
-		case <-ctx.Done():
-			c.logger.Info("handleNewUnminedBlockEvent is stopped", "event", ctx.Err())
-			break eventLoop
-		}
+func needsPeerDisconnect(err error) bool {
+	switch err {
+	case constants.ErrFutureHeightMessage:
+		fallthrough
+	case constants.ErrOldHeightMessage:
+		fallthrough
+	case constants.ErrOldRoundMessage:
+		fallthrough
+	case constants.ErrFutureRoundMessage:
+		fallthrough
+	case constants.ErrFutureStepMessage:
+		fallthrough
+	case constants.ErrNilPrevoteSent:
+		fallthrough
+	case constants.ErrNilPrecommitSent:
+		fallthrough
+	case constants.ErrMovedToNewRound:
+		return false
+	default:
+		return true
 	}
-
-	c.stopped <- struct{}{}
 }
 
-func (c *core) mainEventLoop(ctx context.Context) {
+func (c *Core) mainEventLoop(ctx context.Context) {
 	// Start a new round from last height + 1
-	c.startRound(ctx, 0)
+	c.StartRound(ctx, 0)
 
 	go c.syncLoop(ctx)
 
@@ -142,16 +121,27 @@ eventLoop:
 			// A real ev arrived, process interesting content
 			switch e := ev.Data.(type) {
 			case events.MessageEvent:
-				msg := new(Message)
+				msg := new(messageutils.Message)
 				if err := msg.FromPayload(e.Payload); err != nil {
 					c.logger.Error("consensus message invalid payload", "err", err)
+					select {
+					case e.ErrCh <- err:
+					default: // do nothing
+					}
 					continue
 				}
 				if err := c.handleMsg(ctx, msg); err != nil {
 					c.logger.Debug("MessageEvent payload failed", "err", err)
+					// filter errors which needs remote peer disconnection
+					if needsPeerDisconnect(err) {
+						select {
+						case e.ErrCh <- err:
+						default: // do nothing
+						}
+					}
 					continue
 				}
-				c.backend.Gossip(ctx, c.committeeSet().Committee(), e.Payload)
+				c.backend.Gossip(ctx, c.CommitteeSet().Committee(), e.Payload)
 			case backlogEvent:
 				// No need to check signature for internal messages
 				c.logger.Debug("started handling backlogEvent")
@@ -159,7 +149,7 @@ eventLoop:
 					c.logger.Debug("backlogEvent message handling failed", "err", err)
 					continue
 				}
-				c.backend.Gossip(ctx, c.committeeSet().Committee(), e.msg.Payload())
+				c.backend.Gossip(ctx, c.CommitteeSet().Committee(), e.msg.GetPayload())
 
 			case backlogUncheckedEvent:
 				c.logger.Debug("started handling backlogUncheckedEvent")
@@ -167,8 +157,8 @@ eventLoop:
 					c.logger.Debug("backlogUncheckedEvent message failed", "err", err)
 					continue
 				}
-				c.backend.Gossip(ctx, c.committeeSet().Committee(), e.msg.Payload())
-			case coreStateRequestEvent:
+				c.backend.Gossip(ctx, c.CommitteeSet().Committee(), e.msg.GetPayload())
+			case types.CoreStateRequestEvent:
 				// Process Tendermint state dump request.
 				c.handleStateDump(e)
 			}
@@ -176,13 +166,13 @@ eventLoop:
 			if !ok {
 				break eventLoop
 			}
-			if timeoutE, ok := ev.Data.(TimeoutEvent); ok {
-				switch timeoutE.step {
-				case msgProposal:
+			if timeoutE, ok := ev.Data.(types.TimeoutEvent); ok {
+				switch timeoutE.Step {
+				case messageutils.MsgProposal:
 					c.handleTimeoutPropose(ctx, timeoutE)
-				case msgPrevote:
+				case messageutils.MsgPrevote:
 					c.handleTimeoutPrevote(ctx, timeoutE)
-				case msgPrecommit:
+				case messageutils.MsgPrecommit:
 					c.handleTimeoutPrecommit(ctx, timeoutE)
 				}
 			}
@@ -192,10 +182,17 @@ eventLoop:
 			}
 			switch ev.Data.(type) {
 			case events.CommitEvent:
-				c.handleCommit(ctx)
+				c.precommiter.HandleCommit(ctx)
 			}
+		case ev, ok := <-c.candidateBlockEventSub.Chan():
+			if !ok {
+				break eventLoop
+			}
+			newCandidateBlockEvent := ev.Data.(events.NewCandidateBlockEvent)
+			pb := &newCandidateBlockEvent.NewCandidateBlock
+			c.proposer.HandleNewCandidateBlockMsg(ctx, pb)
 		case <-ctx.Done():
-			c.logger.Info("mainEventLoop is stopped", "event", ctx.Err())
+			c.logger.Debug("mainEventLoop is stopped", "event", ctx.Err())
 			break eventLoop
 		}
 	}
@@ -203,18 +200,18 @@ eventLoop:
 	c.stopped <- struct{}{}
 }
 
-func (c *core) syncLoop(ctx context.Context) {
+func (c *Core) syncLoop(ctx context.Context) {
 	/*
 		this method is responsible for asking the network to send us the current consensus state
 		and to process sync queries events.
 	*/
-	timer := time.NewTimer(10 * time.Second)
+	timer := time.NewTimer(syncTimeOut)
 
 	round := c.Round()
 	height := c.Height()
 
 	// Ask for sync when the engine starts
-	c.backend.AskSync(c.lastHeader)
+	c.backend.AskSync(c.LastHeader())
 
 eventLoop:
 	for {
@@ -225,21 +222,21 @@ eventLoop:
 
 			// we only ask for sync if the current view stayed the same for the past 10 seconds
 			if currentHeight.Cmp(height) == 0 && currentRound == round {
-				c.backend.AskSync(c.lastHeader)
+				c.backend.AskSync(c.LastHeader())
 			}
 			round = currentRound
 			height = currentHeight
-			timer = time.NewTimer(10 * time.Second)
+			timer = time.NewTimer(syncTimeOut)
 
 		case ev, ok := <-c.syncEventSub.Chan():
 			if !ok {
 				break eventLoop
 			}
 			event := ev.Data.(events.SyncEvent)
-			c.logger.Info("Processing sync message", "from", event.Addr)
+			c.logger.Debug("Processing sync message", "from", event.Addr)
 			c.backend.SyncPeer(event.Addr)
 		case <-ctx.Done():
-			c.logger.Info("syncLoop is stopped", "event", ctx.Err())
+			c.logger.Debug("syncLoop is stopped", "event", ctx.Err())
 			break eventLoop
 		}
 	}
@@ -247,12 +244,12 @@ eventLoop:
 	c.stopped <- struct{}{}
 }
 
-// sendEvent sends event to mux
-func (c *core) sendEvent(ev interface{}) {
+// SendEvent sends event to mux
+func (c *Core) SendEvent(ev interface{}) {
 	c.backend.Post(ev)
 }
 
-func (c *core) handleMsg(ctx context.Context, msg *Message) error {
+func (c *Core) handleMsg(ctx context.Context, msg *messageutils.Message) error {
 
 	msgHeight, err := msg.Height()
 	if err != nil {
@@ -261,14 +258,14 @@ func (c *core) handleMsg(ctx context.Context, msg *Message) error {
 	if msgHeight.Cmp(c.Height()) > 0 {
 		// Future height message. Skip processing and put it in the untrusted backlog buffer.
 		c.storeUncheckedBacklog(msg)
-		return errFutureHeightMessage // No gossip
+		return constants.ErrFutureHeightMessage // No gossip
 	}
 	if msgHeight.Cmp(c.Height()) < 0 {
 		// Old height messages. Do nothing.
-		return errOldHeightMessage // No gossip
+		return constants.ErrOldHeightMessage // No gossip
 	}
 
-	if _, err = msg.Validate(crypto.CheckValidatorSignature, c.lastHeader); err != nil {
+	if _, err = msg.Validate(crypto.CheckValidatorSignature, c.LastHeader()); err != nil {
 		c.logger.Error("Failed to validate message", "err", err)
 		return err
 	}
@@ -276,7 +273,7 @@ func (c *core) handleMsg(ctx context.Context, msg *Message) error {
 	return c.handleCheckedMsg(ctx, msg)
 }
 
-func (c *core) handleFutureRoundMsg(ctx context.Context, msg *Message, sender common.Address) {
+func (c *Core) handleFutureRoundMsg(ctx context.Context, msg *messageutils.Message, sender common.Address) {
 	// Decoding functions can't fail here
 	msgRound, err := msg.Round()
 	if err != nil {
@@ -284,36 +281,36 @@ func (c *core) handleFutureRoundMsg(ctx context.Context, msg *Message, sender co
 		return
 	}
 	if _, ok := c.futureRoundChange[msgRound]; !ok {
-		c.futureRoundChange[msgRound] = make(map[common.Address]uint64)
+		c.futureRoundChange[msgRound] = make(map[common.Address]*big.Int)
 	}
-	c.futureRoundChange[msgRound][sender] = msg.power
+	c.futureRoundChange[msgRound][sender] = msg.Power
 
-	var totalFutureRoundMessagesPower uint64
+	totalFutureRoundMessagesPower := new(big.Int)
 	for _, power := range c.futureRoundChange[msgRound] {
-		totalFutureRoundMessagesPower += power
+		totalFutureRoundMessagesPower.Add(totalFutureRoundMessagesPower, power)
 	}
 
-	if totalFutureRoundMessagesPower > c.committeeSet().F() {
+	if totalFutureRoundMessagesPower.Cmp(c.CommitteeSet().F()) > 0 {
 		c.logger.Info("Received ceil(N/3) - 1 messages power for higher round", "New round", msgRound)
-		c.startRound(ctx, msgRound)
+		c.StartRound(ctx, msgRound)
 	}
 }
 
-func (c *core) handleCheckedMsg(ctx context.Context, msg *Message) error {
+func (c *Core) handleCheckedMsg(ctx context.Context, msg *messageutils.Message) error {
 	logger := c.logger.New("address", c.address, "from", msg.Address)
 
 	// Store the message if it's a future message
 	testBacklog := func(err error) error {
 		// We want to store only future messages in backlog
-		if err == errFutureHeightMessage {
+		if err == constants.ErrFutureHeightMessage {
 			//Future messages should never be processed and reach this point. Panic.
 			panic("Processed future message")
-		} else if err == errFutureRoundMessage {
+		} else if err == constants.ErrFutureRoundMessage {
 			logger.Debug("Storing future round message in backlog")
 			c.storeBacklog(msg, msg.Address)
 			// decoding must have been successful to return
 			c.handleFutureRoundMsg(ctx, msg, msg.Address)
-		} else if err == errFutureStepMessage {
+		} else if err == constants.ErrFutureStepMessage {
 			logger.Debug("Storing future step message in backlog")
 			c.storeBacklog(msg, msg.Address)
 		}
@@ -322,18 +319,18 @@ func (c *core) handleCheckedMsg(ctx context.Context, msg *Message) error {
 	}
 
 	switch msg.Code {
-	case msgProposal:
-		logger.Debug("tendermint.MessageEvent: PROPOSAL", "msg", msg)
-		return testBacklog(c.handleProposal(ctx, msg))
-	case msgPrevote:
-		logger.Debug("tendermint.MessageEvent: PREVOTE", "msg", msg)
-		return testBacklog(c.handlePrevote(ctx, msg))
-	case msgPrecommit:
-		logger.Debug("tendermint.MessageEvent: PRECOMMIT", "msg", msg)
-		return testBacklog(c.handlePrecommit(ctx, msg))
+	case messageutils.MsgProposal:
+		logger.Debug("tendermint.MessageEvent: PROPOSAL")
+		return testBacklog(c.proposer.HandleProposal(ctx, msg))
+	case messageutils.MsgPrevote:
+		logger.Debug("tendermint.MessageEvent: PREVOTE")
+		return testBacklog(c.prevoter.HandlePrevote(ctx, msg))
+	case messageutils.MsgPrecommit:
+		logger.Debug("tendermint.MessageEvent: PRECOMMIT")
+		return testBacklog(c.precommiter.HandlePrecommit(ctx, msg))
 	default:
 		logger.Error("Invalid message", "msg", msg)
 	}
 
-	return errInvalidMessage
+	return constants.ErrInvalidMessage
 }

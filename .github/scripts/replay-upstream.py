@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Apply upstream changes to the go-smilo working tree.
 
-usage: python3 -I .github/scripts/replay-upstream.py [-n] <upstream clone> <commit>
-       python3 -I .github/scripts/replay-upstream.py [-n] <upstream clone> <from>..<to>
+usage: python3 -I .github/scripts/replay-upstream.py [-n] [-o REGEX] <upstream clone> <commit>
+       python3 -I .github/scripts/replay-upstream.py [-n] [-o REGEX] <upstream clone> <from>..<to>
+
+-o REGEX only takes the upstream paths which match (re.search on the path before or after the
+change). Use it to port one area of a long range, such as `-o '^consensus/tendermint/'`.
 
 One Autonity commit, or a range such as two go-ethereum releases. For every file
 the change touches, a three-way merge is done with the file before it as base,
@@ -37,6 +40,15 @@ SKIP_RANGE = re.compile(
 )
 
 
+# packages upstream keeps under common/ which go-smilo keeps in its own cmn/
+CMN = ("acdefault", "graph", "keygenerator", "ratelimit", "etherutils")
+
+
+def is_cmn(path):
+    parts = path.split("/")
+    return len(parts) >= 2 and parts[0] == "common" and parts[1] in CMN
+
+
 def contract_dir():
     """The Autonity contract package of the newest contract version."""
     found = sorted(glob.glob(SM + "contracts/autonity_tendermint_[0-9]*"))
@@ -47,7 +59,7 @@ def contract_dir():
 
 def our_path(path, contract):
     # cmn is not a copy of common: changes to common belong to the vendored package
-    if path.split("/")[0] in VENDORED:
+    if path.split("/")[0] in VENDORED and not is_cmn(path):
         return "vendor/github.com/ethereum/go-ethereum/" + path
     for prefix, target in (
         ("contracts/autonity/contract/", contract + "contract/"),
@@ -56,6 +68,10 @@ def our_path(path, contract):
         ("autonity/", contract),
         ("cmd/autonity/", SM + "cmd/geth/"),
         ("common/acdefault/", SM + "cmn/acdefault/"),
+        ("common/graph/", SM + "cmn/graph/"),
+        ("common/keygenerator/", SM + "cmn/keygenerator/"),
+        ("common/ratelimit/", SM + "cmn/ratelimit/"),
+        ("common/etherutils/", SM + "cmn/etherutils/"),
     ):
         if path.startswith(prefix):
             return target + path[len(prefix):]
@@ -69,16 +85,21 @@ def rewrite_imports(data, path, contract):
 
     def repl(match):
         rest = match.group(1)
-        if rest.split("/")[0] in VENDORED:
+        if rest.split("/")[0] in VENDORED and not is_cmn(rest):
             return '"github.com/ethereum/go-ethereum/' + rest + '"'
         if rest in ("autonity", "contracts/autonity"):
             rest = "contracts/" + package
-        elif rest == "common/acdefault":
-            rest = "cmn/acdefault"
+        elif is_cmn(rest):
+            rest = "cmn/" + rest[len("common/"):]
         return '"go-smilo/' + SM + rest + '"'
 
     text = data.decode("utf-8", "surrogateescape")
+    # the package of the Autonity contract is called `autonity` upstream, ours `<package>`: keep the name
+    text = re.sub(r'^(\s*)"github\.com/(?:clearmatics/autonity|autonity/autonity)/(?:contracts/)?autonity"$',
+                  lambda mt: mt.group(1) + 'autonity "go-smilo/' + SM + 'contracts/' + package + '"', text, flags=re.M)
     text = re.sub(r'"github\.com/(?:clearmatics/autonity|autonity/autonity|ethereum/go-ethereum)/([^"]+)"', repl, text)
+    # the root package (interfaces.go): `ethereum "github.com/autonity/autonity"`
+    text = re.sub(r'"github\.com/(?:clearmatics/autonity|autonity/autonity|ethereum/go-ethereum)"', '"go-smilo/' + SM.rstrip("/") + '"', text)
     return text.encode("utf-8", "surrogateescape")
 
 
@@ -114,9 +135,17 @@ def three_way(ours, base, theirs):
 
 def main():
     args = sys.argv[1:]
-    dry = args[:1] == ["-n"]
-    if dry:
-        args = args[1:]
+    dry = False
+    only = None
+    while args[:1] in (["-n"], ["-o"]):
+        if args[0] == "-n":
+            dry = True
+            args = args[1:]
+        else:
+            if len(args) < 2:
+                sys.exit(__doc__)
+            only = re.compile(args[1])
+            args = args[2:]
     if len(args) != 2:
         sys.exit(__doc__)
     upstream, commit = args
@@ -135,6 +164,8 @@ def main():
     for line in changes.splitlines():
         parts = line.split("\t")
         status, source, target = parts[0][0], parts[1], parts[-1]
+        if only and not (only.search(source) or only.search(target)):
+            continue
         if SKIP.search(target) or ranged and SKIP_RANGE.search(target):
             print(f"skipped    {target}")
             continue

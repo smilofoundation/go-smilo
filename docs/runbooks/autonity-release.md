@@ -52,7 +52,8 @@ docker run --rm --network none -v <contracts>:/src:ro -v <out>:/out -w /src \
 ```
 
 - Copy the new sources into the contract package and embed bytecode and ABI in `cmn/acdefault/default.go`.
-- Regenerate the test client: `go run ./src/blockchain/smilobft/cmd/abigen --abi <abi> --pkg test --type Autonity --out src/blockchain/smilobft/consensus/test/autonity_http_client_gen_test.go`
+- Regenerate the test client: `go run ./src/blockchain/smilobft/cmd/abigen --abi <abi> --pkg test --type Autonity --out src/blockchain/smilobft/consensus/test/ac_go_binding_gen_test.go`
+  Use go-smilo's own abigen: the binding of Autonity's abigen does not unpack into go-smilo's `abi` (`cannot unmarshal *big.Int in to []interface {}`).
 - Rename the package to `autonity_tendermint_<version>` and set `AutonityVersionTendermint`.
 - `contract_test.go` in that package must pass: it deploys the contract and runs the contract functions the node uses, including an upgrade. Add any new one to it.
 - State whether a chain with the previous contract can be upgraded.
@@ -74,8 +75,12 @@ In `params/version.go`: `AutonityVersion*` and `SmiloMinorPatch`. See `CLAUDE.md
 ## 6. Verify
 
 - All commands under "Tests" in `CLAUDE.md`. CI runs them all.
+- A change of the genesis format of the contract changes three places which write one by hand: `consensus/test` (`makeGenesis`), `consensus/e2e` (`writeGenesis`) and, in the regression repository, `src/container/tendermint.go`. A test which stops a node for good needs `hookStopNodeForever`.
+- Ask what an old node and a new one share: a change of the header encoding or of the contract means an old network cannot be upgraded in place, and a mixed network of old and new binaries is not a test (say so in the pull request).
 - Add tests for what the release changes, including a Docker spec in the regression repository for new behaviour a user can see.
 - Make sure a new test fails without the change it covers.
+- Check what a replayed test really runs: upstream skips some (`ok` after 0s is a skip) and a test with a hook which never fires passes. Make it count the events it is meant to see.
+- Run a network of two validators and one with a validator outside of the committee, not only five validators: peer permissioning and committee changes show there.
 - A new bug in one consensus engine: reproduce it in each of the others too.
 - A test which fails once and passes the next time is a bug until you have found why.
 - Never skip or weaken a test to get a release through. If one stays broken, say so in the pull request.

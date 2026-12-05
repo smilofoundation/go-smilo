@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/core"
@@ -339,8 +338,8 @@ func (h *handler) runEthPeer(peer *eth.Peer, handler eth.Handler) error {
 	h.chainSync.handlePeerEvent(peer)
 
 	if syncer, ok := h.chain.Engine().(consensus.Syncer); ok && h.chain.Config().Tendermint != nil {
-		if pubKey := peer.Node().Pubkey(); pubKey != nil {
-			syncer.ResetPeerCache(crypto.PubkeyToAddress(*pubKey))
+		if addr, ok := peer.Address(); ok {
+			syncer.ResetPeerCache(addr)
 		}
 	}
 
@@ -490,8 +489,8 @@ func (h *handler) unregisterPeer(id string) {
 	h.txFetcher.Drop(id)
 
 	if syncer, ok := h.chain.Engine().(consensus.Syncer); ok && h.chain.Config().Tendermint != nil {
-		if pubKey := peer.Node().Pubkey(); pubKey != nil {
-			syncer.ResetPeerCache(crypto.PubkeyToAddress(*pubKey))
+		if addr, ok := peer.Address(); ok {
+			syncer.ResetPeerCache(addr)
 		}
 	}
 
@@ -616,12 +615,11 @@ func (h *handler) FindPeers(targets map[common.Address]struct{}) map[common.Addr
 	m := make(map[common.Address]consensus.Peer)
 
 	for _, p := range h.peers.allPeers() {
-		pubKey := p.Node().Pubkey()
-		if pubKey == nil {
+		addr, ok := p.Address()
+		if !ok {
 			log.Error("p.Node().Pubkey() is nil")
 			continue
 		}
-		addr := crypto.PubkeyToAddress(*pubKey)
 		if _, ok := targets[addr]; ok {
 			m[addr] = p.Peer
 		}

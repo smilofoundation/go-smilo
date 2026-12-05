@@ -12,61 +12,57 @@ import (
 	"testing"
 	"time"
 
-	"github.com/davecgh/go-spew/spew"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/fdlimit"
+	"go-smilo/src/blockchain/smilobft/consensus"
+	tendermintBackend "go-smilo/src/blockchain/smilobft/consensus/tendermint/backend"
+	"go-smilo/src/blockchain/smilobft/cmn/graph"
+	"go-smilo/src/blockchain/smilobft/cmn/keygenerator"
+	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/metrics"
-	"go-smilo/src/blockchain/smilobft/cmn/graph"
-	"go-smilo/src/blockchain/smilobft/cmn/keygenerator"
-	"go-smilo/src/blockchain/smilobft/consensus"
-	tendermintBackend "go-smilo/src/blockchain/smilobft/consensus/tendermint/backend"
-	"go-smilo/src/blockchain/smilobft/core"
-	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/p2p"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
+	"github.com/davecgh/go-spew/spew"
 	"golang.org/x/sync/errgroup"
 )
 
 const (
-	ValidatorPrefix   = "V"
-	StakeholderPrefix = "S"
-	ParticipantPrefix = "P"
-	ExternalPrefix    = "E"
+	ValidatorPrefix = "V"
+	ExternalPrefix  = "E"
 )
 
 type testCase struct {
 	name                   string
-	isSkipped              bool
 	numValidators          int
 	numBlocks              int
-	txPerPeer              int
 	validatorsCanBeStopped *int64
 
-	maliciousPeers          map[string]injectors
-	removedPeers            map[common.Address]uint64
-	addedValidatorsBlocks   map[common.Hash]uint64
-	removedValidatorsBlocks map[common.Hash]uint64    //nolint: unused, structcheck
-	changedValidators       tendermintBackend.Changes //nolint: unused,structcheck
+	networkRates    map[string]networkRate //map[validatorIndex]networkRate
+	beforeHooks     map[string]hook        //map[validatorIndex]beforeHook
+	afterHooks      map[string]hook        //map[validatorIndex]afterHook
+	finalAssert     func(t *testing.T, validators map[string]*testNode)
+	genesisHook     func(g *core.Genesis) *core.Genesis
+	mu              sync.RWMutex
+	topology        *Topology
+	skipNoLeakCheck bool
+	stopTime        map[string]time.Time // when each stopped validator was stopped (hookStopNode)
 
-	networkRates         map[string]networkRate //map[validatorIndex]networkRate
-	beforeHooks          map[string]hook        //map[validatorIndex]beforeHook
-	afterHooks           map[string]hook        //map[validatorIndex]afterHook
-	sendTransactionHooks map[string]sendTransactionHook
-	finalAssert          func(t *testing.T, validators map[string]*testNode)
-	stopTime             map[string]time.Time
-	genesisHook          func(g *core.Genesis) *core.Genesis
-	mu                   sync.RWMutex
-	noQuorumAfterBlock   uint64
-	noQuorumTimeout      time.Duration
-	topology             *Topology
-	skipNoLeakCheck      bool
+	// byzantine validators: the engine of a validator is replaced (injectors), and no honest
+	// validator may keep a block which the byzantine one made with a changed committee
+	maliciousPeers          map[string]injectors
+	addedValidatorsBlocks   map[common.Hash]uint64
+	removedValidatorsBlocks map[common.Hash]uint64
+	changedValidators       tendermintBackend.Changes
 }
 
 type injectors struct {
 	cons func(basic consensus.Engine) consensus.Engine
 }
+
+type hook func(block *types.Block, validator *testNode, tCase *testCase, currentTime time.Time) error
 
 func (test *testCase) getBeforeHook(index string) hook {
 	test.mu.Lock()
@@ -102,54 +98,36 @@ func (test *testCase) getAfterHook(index string) hook {
 
 func (test *testCase) setStopTime(index string, stopTime time.Time) {
 	test.mu.Lock()
+	defer test.mu.Unlock()
+	if test.stopTime == nil {
+		test.stopTime = make(map[string]time.Time)
+	}
 	test.stopTime[index] = stopTime
-	test.mu.Unlock()
 }
 
 func (test *testCase) getStopTime(index string) time.Time {
 	test.mu.RLock()
-	currentTime := test.stopTime[index]
-	test.mu.RUnlock()
-
-	return currentTime
+	defer test.mu.RUnlock()
+	return test.stopTime[index]
 }
 
-type hook func(block *types.Block, validator *testNode, tCase *testCase, currentTime time.Time) error
-type sendTransactionHook func(validator *testNode, fromAddr common.Address, toAddr common.Address) (bool, *types.Transaction, error)
-
 func runTest(t *testing.T, test *testCase) {
-	if test.isSkipped {
-		t.SkipNow()
-	}
+	// go-smilo does not vendor goleak: the goroutine leak check of upstream is not run.
 
-	//// fixme the noQuorum tests does not close nodes properly
-	//if !test.skipNoLeakCheck {
-	//	// TODO: (screwyprof) Fix the following gorotine leaks
-	//	defer goleak.VerifyNone(t,
-	//		goleak.IgnoreTopFunction("github.com/JekaMas/notify._Cfunc_CFRunLoopRun"),
-	//		goleak.IgnoreTopFunction("github.com/JekaMas/notify.(*nonrecursiveTree).internal"),
-	//		goleak.IgnoreTopFunction("internal/poll.runtime_pollWait"),
-	//		goleak.IgnoreTopFunction("net/http.(*persistConn).writeLoop"),
-	//		goleak.IgnoreTopFunction("go-smilo/src/blockchain/smilobft/miner.(*worker).loop"),
-	//		goleak.IgnoreTopFunction("go-smilo/src/blockchain/smilobft/miner.(*worker).updater"),
-	//		goleak.IgnoreTopFunction("go-smilo/src/blockchain/smilobft/miner.(*worker).newWorkLoop.func1"),
-	//	)
-	//}
-
-	// needed to prevent go-routine leak at go-smilo/src/blockchain/smilobft/metrics.(*meterArbiter).tick
+	// needed to prevent go-routine leak at github.com/autonity/autonity/metrics.(*meterArbiter).tick
 	// see: metrics/meter.go:55
 	defer metrics.DefaultRegistry.UnregisterAll()
 
-	log.Root().SetHandler(log.LvlFilterHandler(log.LvlError, log.StreamHandler(os.Stderr, log.TerminalFormat(true))))
+	log.Root().SetHandler(log.LvlFilterHandler(log.LvlInfo, log.StreamHandler(os.Stderr, log.TerminalFormat(true))))
 	_, err := fdlimit.Raise(512 * uint64(test.numValidators))
 	if err != nil {
 		t.Log("can't rise file description limit. errors are possible")
 	}
 
-	// default topology if not set anything
-	nodeNames := getNodeNames()[:test.numValidators]
-	stakeholderName := nodeNames[len(nodeNames)-1]
+	// prepare node names for validators
+	nodeNames := getNodeNames(test.numValidators)
 
+	// if topology test is enabled, then prepare node names from topologies.
 	if test.topology != nil {
 		err := test.topology.Validate()
 		if err != nil {
@@ -157,31 +135,18 @@ func runTest(t *testing.T, test *testCase) {
 		}
 		nodeNames = getNodeNamesByPrefix(test.topology.graph.GetNames(), ValidatorPrefix)
 		test.numValidators = len(nodeNames)
-
-		stakeholderNames := getNodeNamesByPrefix(test.topology.graph.GetNames(), StakeholderPrefix)
-		if len(stakeholderNames) > 0 {
-			stakeholderName = stakeholderNames[0]
-		}
-
-		participantNames := getNodeNamesByPrefix(test.topology.graph.GetNames(), ParticipantPrefix)
 		externalNames := getNodeNamesByPrefix(test.topology.graph.GetNames(), ExternalPrefix)
-
-		nodeNames = append(nodeNames, stakeholderNames...)
-		nodeNames = append(nodeNames, participantNames...)
 		nodeNames = append(nodeNames, externalNames...)
 	}
-
-	// External users must not get any block, which is only guaranteed by nodes
-	// running in permissioned mode.
-	permissioned := len(getNodeNamesByPrefix(nodeNames, ExternalPrefix)) > 0
 
 	nodesNum := len(nodeNames)
 	// Generate a batch of accounts to seal and fund with
 	nodes := make(map[string]*testNode, nodesNum)
+	generateNodesPrivateKey(t, nodes, nodeNames, nodesNum)
+
+	// Replace normal DNS resolver with the resolver for this test framework.
 	enode.SetResolveFunc(func(host string) (ips []net.IP, e error) {
 		if len(host) > 4 || !(strings.HasPrefix(host, ValidatorPrefix) ||
-			strings.HasPrefix(host, StakeholderPrefix) ||
-			strings.HasPrefix(host, ParticipantPrefix) ||
 			strings.HasPrefix(host, ExternalPrefix)) {
 			return nil, &net.DNSError{Err: "not found", Name: host, IsNotFound: true}
 		}
@@ -191,51 +156,47 @@ func runTest(t *testing.T, test *testCase) {
 		}, nil
 	})
 
-	generateNodesPrivateKey(t, nodes, nodeNames, nodesNum)
 	setNodesPortAndEnode(t, nodes)
 
-	genesis := makeGenesis(nodes, stakeholderName)
-
+	// Make genesis and apply customized genesis configurations.
+	genesis := makeGenesis(t, nodes, nodeNames)
 	if test.genesisHook != nil {
 		genesis = test.genesisHook(genesis)
 	}
 
+	// Start the node as an application container for ethereum service.
+	wg := &errgroup.Group{}
 	for i, peer := range nodes {
-		var engineConstructor func(basic consensus.Engine) consensus.Engine
+		peer := peer
 		if test.maliciousPeers != nil {
-			engineConstructor = test.maliciousPeers[i].cons
+			peer.engineConstructor = test.maliciousPeers[i].cons
 		}
-
 		peer.listener[0].Close()
 		peer.listener[1].Close()
 
 		rates := test.networkRates[i]
-		peer.node, peer.service, peer.rebuild, err = makePeer(genesis, peer.privateKey, fmt.Sprintf("127.0.0.1:%d", peer.port), peer.rpcPort, rates.in, rates.out, permissioned, engineConstructor)
+		peer.nodeConfig, peer.ethConfig = makeNodeConfig(t, genesis, peer.privateKey,
+			fmt.Sprintf("127.0.0.1:%d", peer.port),
+			peer.rpcPort, rates.in, rates.out)
+
 		if err != nil {
 			t.Fatal("cant make a node", i, err)
 		}
-	}
-
-	wg := &errgroup.Group{}
-	for _, peer := range nodes {
-		peer := peer
-
 		wg.Go(func() error {
 			return peer.startNode()
 		})
 	}
+
 	err = wg.Wait()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	s := " "
-	for i, p := range nodes {
-		s += fmt.Sprintf("%s %s === %s  -- %s\n", s, i, p.enode.URLv4(), crypto.PubkeyToAddress(p.privateKey.PublicKey).String())
-
+	for nodeName, node := range nodes {
+		fmt.Printf("%s === %s  -- %s\n", nodeName, node.enode.URLv4(), crypto.PubkeyToAddress(node.privateKey.PublicKey).String())
 	}
-	fmt.Println(s)
 
+	// apply topology changes over test network.
 	if test.topology != nil && !test.topology.WithChanges() {
 		err := test.topology.ConnectNodes(nodes)
 		if err != nil {
@@ -243,6 +204,7 @@ func runTest(t *testing.T, test *testCase) {
 		}
 	}
 
+	// cleaners for node on shutdown.
 	defer func() {
 		wgClose := &errgroup.Group{}
 		for _, peer := range nodes {
@@ -273,6 +235,7 @@ func runTest(t *testing.T, test *testCase) {
 		time.Sleep(time.Second)
 	}()
 
+	// init test controller and start mining.
 	wg = &errgroup.Group{}
 	for _, peer := range nodes {
 		peer := peer
@@ -292,37 +255,36 @@ func runTest(t *testing.T, test *testCase) {
 		}
 	}()
 
-	// each peer sends one tx per block
-	sendTransactions(t, test, nodes, test.txPerPeer, true, nodeNames)
+	// start test controllers.
+	startTestControllers(t, test, nodes, true)
 	if test.finalAssert != nil {
 		test.finalAssert(t, nodes)
+	}
+	if len(test.maliciousPeers) != 0 {
+		maliciousTest(t, test, nodes)
 	}
 
 	// check topology
 	if test.topology != nil {
-		// a lost connection may still be waiting to be redialed
 		err := test.topology.CheckTopology(nodes)
-		for deadline := time.Now().Add(10 * time.Second); err != nil && time.Now().Before(deadline); err = test.topology.CheckTopology(nodes) {
-			time.Sleep(time.Second)
-		}
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-
-	if len(test.maliciousPeers) != 0 {
-		maliciousTest(t, test, nodes)
-	}
 }
 
 func TestResolve(t *testing.T) {
-	// don't depend on the DNS of the machine running the test
-	enode.SetResolveFunc(func(host string) ([]net.IP, error) {
-		return []net.IP{net.ParseIP("127.0.0.1")}, nil
-	})
+	customResolve := func(host string) (ips []net.IP, e error) {
+		return []net.IP{
+			net.ParseIP("127.0.0.1"),
+		}, nil
+	}
+
+	// Set the resolver function for the enode package
+	enode.SetResolveFunc(customResolve)
 
 	en := "enode://57fa76dc95ef02461ce1a38d70181c27384f628a23a98fa801933ac2a45709b847d4ab42ed0fe0ebd03df5d464c064585a85a154e4443fb9143bfb6c369d5544@VD:45736"
-	_, err := enode.ParseV4WithResolve(en)
+	_, err := enode.ParseV4WithResolve(en) // ParseV4 never resolves names
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,6 +313,7 @@ func (t *Topology) Validate() error {
 func (t *Topology) WithChanges() bool {
 	return len(t.graph.SubGraphs) > 0
 }
+
 func (t *Topology) ConnectNodes(nodes map[string]*testNode) error {
 	edges := t.getEdges(maxNumOfBlockMum(nodes))
 	connections := t.getPeerConnections(edges)
@@ -451,14 +414,15 @@ func (t *Topology) CheckTopology(nodes map[string]*testNode) error {
 	connections := t.getPeerConnections(edges)
 
 	for i, v := range connections {
-		if isExternalUser(i) {
-			continue
-		}
 		peers := nodes[i].node.Server().Peers()
 		m := t.transformPeerListToMap(peers, nodes)
 		for j := range v {
-			if _, ok := m[j]; !ok && !isExternalUser(j) {
-				return fmt.Errorf("CheckTopology incorrect topology for block %v: node %v is not connected to %v", blockNum, i, j)
+			if _, ok := v[j]; !ok {
+				spew.Dump(m)
+				spew.Dump(v)
+				spew.Dump(connections)
+
+				return fmt.Errorf("CheckTopology incorrect topology for block %v for node %v", blockNum, i)
 			}
 		}
 
@@ -517,8 +481,7 @@ func (t *Topology) CheckTopologyForIndex(index string, nodes map[string]*testNod
 	peers := node.node.Server().Peers()
 	m := t.transformPeerListToMap(peers, nodes)
 	for i := range indexConnections {
-		// the whitelist never lets a node keep a connection to an external user
-		if _, ok := m[i]; !ok && !isExternalUser(i) {
+		if _, ok := m[i]; !ok {
 			fmt.Println("current", dumpConnections(index, m))
 			fmt.Println()
 			fmt.Println("must", dumpConnections(index, indexConnections))
@@ -569,11 +532,12 @@ func (t *Topology) ConnectNodesForIndex(index string, nodes map[string]*testNode
 
 	return nil
 }
-
-func getNodeNames() []string {
-	return []string{
-		"VA", "VB", "VC", "VD", "VE", "VF", "VG", "VH", "VI", "VJ", "VK",
+func getNodeNames(max int) []string {
+	res := make([]string, max)
+	for i := range res {
+		res[i] = "V" + strconv.Itoa(i)
 	}
+	return res
 }
 
 func generateNodesPrivateKey(t *testing.T, nodes map[string]*testNode, nodeNames []string, nodesNum int) {
@@ -600,6 +564,7 @@ func setNodesPortAndEnode(t *testing.T, nodes map[string]*testNode) {
 func newNode(privateKey *ecdsa.PrivateKey, addr string) (netNode, error) {
 	n := netNode{
 		privateKey: privateKey,
+		address:    crypto.PubkeyToAddress(privateKey.PublicKey),
 	}
 
 	//port
@@ -617,7 +582,7 @@ func newNode(privateKey *ecdsa.PrivateKey, addr string) (netNode, error) {
 	n.listener = append(n.listener, listener)
 
 	port := strings.Split(n.listener[0].Addr().String(), ":")[1]
-	n.address = fmt.Sprintf("%s:%s", addr, port)
+	n.host = fmt.Sprintf("%s:%s", addr, port)
 	n.port, _ = strconv.Atoi(port)
 
 	rpcListener := n.listener[1]
@@ -634,7 +599,7 @@ func newNode(privateKey *ecdsa.PrivateKey, addr string) (netNode, error) {
 
 	n.url = enode.V4DNSUrl(
 		n.privateKey.PublicKey,
-		n.address,
+		n.host,
 		n.port,
 		n.port,
 	)

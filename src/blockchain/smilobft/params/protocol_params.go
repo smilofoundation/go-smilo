@@ -134,7 +134,7 @@ const (
 
 	// Precompiled contract gas prices
 
-	EnodeCheckGas       uint64 = 1    // Gas needed to validate an enode URL
+	EnodeCheckGas       uint64 = 5000 // Gas needed to validate an enode URL (Autonity 0.8.4 raised it from 1)
 	EcrecoverGas        uint64 = 3000 // Elliptic curve sender recovery gas price
 	Sha256BaseGas       uint64 = 60   // Base price for a SHA256 operation
 	Sha256PerWordGas    uint64 = 12   // Per-word price for a SHA256 operation

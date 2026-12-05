@@ -130,6 +130,10 @@ type Smilo struct {
 	glienickeCh  chan core.WhitelistEvent
 	glienickeSub event.Subscription
 
+	// Tendermint (Autonity 0.10.1): the node mines while it is in the committee
+	chainHeadCh  chan core.ChainHeadEvent
+	chainHeadSub event.Subscription
+
 	shutdownTracker *shutdowncheck.ShutdownTracker // Tracks if and when the node has shutdown ungracefully
 }
 
@@ -238,6 +242,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		bloomRequests:     make(chan chan *bloombits.Retrieval),
 		bloomIndexer:      core.NewBloomIndexer(chainDb, params.BloomBitsBlocks, params.BloomConfirms),
 		glienickeCh:       make(chan core.WhitelistEvent),
+		chainHeadCh:       make(chan core.ChainHeadEvent, 10),
 		shutdownTracker:   shutdowncheck.NewShutdownTracker(chainDb),
 	}
 
@@ -464,7 +469,7 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 	if chainConfig.Tendermint != nil {
 		log.Warn("$$$ Tendermint Consensus activated, will set it up", "chainConfig.Tendermint", chainConfig.Tendermint, "chainConfig", chainConfig)
 		// The backend is the engine: it owns and drives the one tendermint core.
-		return tendermintBackend.New(&config.Tendermint, stack.GetNodeKey(), db, chainConfig, vmConfig)
+		return tendermintBackend.New(&config.Tendermint, stack.GetNodeKey(), db, chainConfig, vmConfig, stack.GetCustomHandler())
 	}
 
 	// Otherwise assume proof-of-work
@@ -770,6 +775,10 @@ func (s *Smilo) Start() error {
 	} else {
 		log.Warn("eth/backend.go, Start(), EnableNodePermissionFlag false, will not Subscribe to Autonity updates events")
 	}
+	if s.blockchain.Config().Tendermint != nil && s.blockchain.Config().AutonityContractConfig != nil {
+		s.chainHeadSub = s.blockchain.SubscribeChainHeadEvent(s.chainHeadCh)
+		go s.chainHeadEventLoop(srvr)
+	}
 	eth.StartENRUpdater(s.blockchain, srvr.LocalNode())
 
 	// Start the bloom bits servicing goroutines
@@ -833,6 +842,70 @@ func (s *Smilo) glienickeEventLoop(server *p2p.Server, EnableNodePermissionFlag 
 	}
 }
 
+// chainHeadEventLoop keeps a Tendermint node in step with the committee (Autonity 0.10.1): while
+// the local node is in the committee of the head block it mines and stays connected to the other
+// members, when it leaves the committee it stops. A node which was told to mine (--mine) keeps
+// mining.
+func (s *Smilo) chainHeadEventLoop(server *p2p.Server) {
+	localAddress := crypto.PubkeyToAddress(*server.LocalNode().Node().Pubkey())
+
+	updateConsensusEnodes := func(block *types.Block) {
+		state, _, err := s.blockchain.StateAt(block.Header().Root)
+		if err != nil {
+			log.Error("could not retrieve state at head block", "err", err)
+			return
+		}
+		enodesList, err := s.blockchain.GetAutonityContractTendermint().GetCommitteeEnodes(block, state)
+		if err != nil {
+			log.Error("could not retrieve the committee enodes at head block", "err", err)
+			return
+		}
+		server.UpdateConsensusEnodes(enodesList.List)
+	}
+	startMining := func() {
+		// the same as StartMining, for a node which has no etherbase: the engine sets the coinbase
+		atomic.StoreUint32(&s.handler.acceptTxs, 1)
+		go s.miner.Start(localAddress)
+	}
+
+	wasValidating := false
+	if head := s.blockchain.CurrentBlock(); head.Header().CommitteeMember(localAddress) != nil {
+		updateConsensusEnodes(head)
+		if !s.IsMining() {
+			startMining()
+		}
+		log.Info("Starting node as validator")
+		wasValidating = true
+	}
+
+	for {
+		select {
+		case event := <-s.chainHeadCh:
+			if event.Block.Header().CommitteeMember(localAddress) == nil {
+				// no longer in the committee: no need for the full connections and the mining
+				if wasValidating {
+					server.UpdateConsensusEnodes(nil)
+					log.Info("Local node no longer part of the consensus committee, mining stopped")
+					s.miner.Stop()
+					wasValidating = false
+				}
+				continue
+			}
+			updateConsensusEnodes(event.Block)
+			if !wasValidating {
+				log.Info("Local node part of the consensus committee, mining started")
+				if !s.IsMining() {
+					startMining()
+				}
+			}
+			wasValidating = true
+		// Err() channel will be closed when unsubscribing.
+		case <-s.chainHeadSub.Err():
+			return
+		}
+	}
+}
+
 // Stop implements node.Lifecycle, terminating all internal goroutines used by the
 // Smilo protocol.
 func (s *Smilo) Stop() error {
@@ -857,6 +930,9 @@ func (s *Smilo) Stop() error {
 	close(s.closeBloomHandler)
 	if s.glienickeSub != nil {
 		s.glienickeSub.Unsubscribe()
+	}
+	if s.chainHeadSub != nil {
+		s.chainHeadSub.Unsubscribe()
 	}
 	s.txPool.Stop()
 	s.blockchain.Stop()

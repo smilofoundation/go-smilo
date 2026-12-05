@@ -279,6 +279,9 @@ func init() {
 		makedagCommand,
 		versionCommand,
 		licenseCommand,
+		// See enodecmd.go:
+		enodeProofCommand,
+		genNodeKeyCommand,
 		// See config.go
 		dumpConfigCommand,
 		// See cmd/utils/flags_legacy.go
