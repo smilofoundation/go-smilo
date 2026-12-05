@@ -30,3 +30,23 @@ func TestCopiedHeaderLooksUpItsOwnCommittee(t *testing.T) {
 		}
 	}
 }
+
+// Copying a header while another goroutine looks up a member of its committee is what the
+// miner does (seal a block, hash a header which a chain indexer copies): the copy must not
+// read the lookup state of the header (run with -race).
+func TestCopyHeaderWhileLookingUpMembers(t *testing.T) {
+	a := common.HexToAddress("0xa")
+	for round := 0; round < 200; round++ {
+		header := &Header{Number: big.NewInt(1), Committee: Committee{{Address: a, VotingPower: big.NewInt(1)}}}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			header.CommitteeMember(a)
+		}()
+		cpy := CopyHeader(header)
+		<-done
+		if cpy.CommitteeMember(a) == nil {
+			t.Fatal("member of the committee not found in the copy")
+		}
+	}
+}

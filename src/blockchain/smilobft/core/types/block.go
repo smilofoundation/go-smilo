@@ -111,6 +111,25 @@ type CommitteeMember struct {
 
 type Committee []CommitteeMember
 
+// MarshalledMember is a committee member in JSON: the voting power is a hex quantity, as a
+// number it does not keep more than 53 bits in most clients.
+type MarshalledMember struct {
+	Address     common.Address `json:"address"`
+	VotingPower *hexutil.Big   `json:"votingPower"`
+}
+
+// Marshalled returns the committee as it is written in JSON. A nil committee is nil.
+func (c Committee) Marshalled() []MarshalledMember {
+	if c == nil {
+		return nil
+	}
+	members := make([]MarshalledMember, len(c))
+	for i, member := range c {
+		members[i] = MarshalledMember{Address: member.Address, VotingPower: (*hexutil.Big)(member.VotingPower)}
+	}
+	return members
+}
+
 // originalHeader represents the ethereum blockchain header.
 type originalHeader struct {
 	ParentHash  common.Hash    `json:"parentHash"       gencodec:"required"`
@@ -434,9 +453,29 @@ func NewBlockWithHeader(header *Header) *Block {
 // CopyHeader creates a deep copy of a block header to prevent side effects from
 // modifying a header variable.
 func CopyHeader(h *Header) *Header {
-	cpy := *h
-	// the lookup of committee members is built again for the copy: it may get another committee
-	cpy.once, cpy.committeeMap = sync.Once{}, nil
+	// The fields are copied one by one, not the struct with `*h`: that would read the lookup
+	// of committee members (a sync.Once) while another goroutine builds it. The copy builds
+	// its own lookup, it may get another committee.
+	cpy := &Header{
+		ParentHash:  h.ParentHash,
+		UncleHash:   h.UncleHash,
+		Coinbase:    h.Coinbase,
+		Root:        h.Root,
+		TxHash:      h.TxHash,
+		ReceiptHash: h.ReceiptHash,
+		Bloom:       h.Bloom,
+		GasLimit:    h.GasLimit,
+		GasUsed:     h.GasUsed,
+		Time:        h.Time,
+		Extra:       h.Extra,
+		MixDigest:   h.MixDigest,
+		Nonce:       h.Nonce,
+		Round:       h.Round,
+		// copied below when the header is a Tendermint one, as before
+		Committee:      h.Committee,
+		ProposerSeal:   h.ProposerSeal,
+		CommittedSeals: h.CommittedSeals,
+	}
 	if cpy.Difficulty = new(big.Int); h.Difficulty != nil {
 		cpy.Difficulty.Set(h.Difficulty)
 	}
@@ -478,7 +517,7 @@ func CopyHeader(h *Header) *Header {
 		}
 	}
 
-	return &cpy
+	return cpy
 }
 
 // DecodeRLP decodes the Ethereum
