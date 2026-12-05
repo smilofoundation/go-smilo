@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/ethclient"
 )

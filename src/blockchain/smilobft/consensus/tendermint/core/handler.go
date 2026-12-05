@@ -9,7 +9,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/crypto"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"math/big"
 	"time"
 )

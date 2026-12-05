@@ -20,7 +20,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	tctypes "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/rpc"
 )
@@ -60,7 +60,7 @@ func (api *API) GetCommitteeAtHash(hash common.Hash) (types.Committee, error) {
 
 // Get Autonity contract address
 func (api *API) GetContractAddress() common.Address {
-	return autonity_tendermint_0101.ContractAddress
+	return autonity_tendermint_0120.ContractAddress
 }
 
 // Get Autonity contract ABI

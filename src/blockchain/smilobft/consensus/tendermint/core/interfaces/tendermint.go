@@ -4,7 +4,7 @@ import (
 	"context"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/messageutils"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 )
 
 type Tendermint interface {

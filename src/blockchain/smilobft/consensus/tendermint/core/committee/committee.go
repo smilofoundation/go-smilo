@@ -6,7 +6,7 @@ import (
 	"sort"
 	"sync"
 
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"

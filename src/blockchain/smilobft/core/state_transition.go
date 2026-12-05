@@ -22,7 +22,7 @@ import (
 	"math/big"
 
 	"go-smilo/src/blockchain/smilobft/cmn"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/math"
@@ -429,7 +429,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		st.refundGas(st.refundQuotient())
 		// Autonity 0.6.0 (Tendermint) has a fixed contract address, the older
 		// versions derive it from the configured deployer.
-		addr := autonity_tendermint_0101.ContractAddress
+		addr := autonity_tendermint_0120.ContractAddress
 		if st.evm.ChainConfig().Tendermint == nil {
 			var innerErr error
 			addr, innerErr = st.evm.ChainConfig().AutonityContractConfig.GetContractAddress()

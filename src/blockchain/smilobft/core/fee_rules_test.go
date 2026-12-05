@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -62,8 +62,8 @@ func TestFeeRules(t *testing.T) {
 		{"Sport, gas not refunded, failing", sportNoRefund, true, "block producer", common.Address{}},
 		{"SportDAO with the contract", sportDAO, false, "contract", derived},
 		{"Istanbul with the contract", istanbul, false, "contract", derived},
-		{"Tendermint with the contract", tendermint, false, "contract", autonity_tendermint_0101.ContractAddress},
-		{"Tendermint with the contract, failing", tendermint, true, "contract", autonity_tendermint_0101.ContractAddress},
+		{"Tendermint with the contract", tendermint, false, "contract", autonity_tendermint_0120.ContractAddress},
+		{"Tendermint with the contract, failing", tendermint, true, "contract", autonity_tendermint_0120.ContractAddress},
 	}
 	for _, c := range cases {
 		c := c

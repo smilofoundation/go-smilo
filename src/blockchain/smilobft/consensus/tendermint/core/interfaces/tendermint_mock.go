@@ -11,7 +11,7 @@ import (
 	gomock "github.com/golang/mock/gomock"
 	message "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/messageutils"
 	types "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 )
 
 // MockTendermint is a mock of Tendermint interface.

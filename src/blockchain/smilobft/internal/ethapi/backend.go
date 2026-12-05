@@ -21,7 +21,7 @@ import (
 	"context"
 
 	smilobft "go-smilo/src/blockchain/smilobft"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"math/big"
 	"time"
 
@@ -50,7 +50,7 @@ import (
 type Backend interface {
 	// General Ethereum API
 	AutonityContract() *autonity.Contract
-	AutonityContractTendermint() *autonity_tendermint_0101.Contract
+	AutonityContractTendermint() *autonity_tendermint_0120.Contract
 	SyncProgress() smilobft.SyncProgress
 	SuggestGasTipCap(ctx context.Context) (*big.Int, error)
 	FeeHistory(ctx context.Context, blockCount int, lastBlock rpc.BlockNumber, rewardPercentiles []float64) (*big.Int, [][]*big.Int, []*big.Int, []float64, error)

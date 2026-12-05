@@ -9,7 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
@@ -55,7 +55,7 @@ func TestGenesisDeploysAutonityContractWithDefaultCodeSize(t *testing.T) {
 
 	statedb, err := state.New(block.Root(), state.NewDatabase(db), nil)
 	require.NoError(t, err)
-	size := len(statedb.GetCode(autonity_tendermint_0101.ContractAddress))
+	size := len(statedb.GetCode(autonity_tendermint_0120.ContractAddress))
 	require.True(t, size > params.MaxCodeSize, "the contract fits in the default limit now: %d bytes", size)
 }
 

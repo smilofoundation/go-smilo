@@ -23,7 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/consensus/clique"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"go-smilo/src/blockchain/smilobft/private"
 	"math/big"
 	"strings"
@@ -677,7 +677,7 @@ func (s *PublicBlockChainAPI) AutonityContract() *autonity.Contract {
 	return s.b.AutonityContract()
 }
 
-func (s *PublicBlockChainAPI) AutonityContractTendermint() *autonity_tendermint_0101.Contract {
+func (s *PublicBlockChainAPI) AutonityContractTendermint() *autonity_tendermint_0120.Contract {
 	return s.b.AutonityContractTendermint()
 }
 

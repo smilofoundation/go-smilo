@@ -21,7 +21,7 @@ import (
 
 	smilobft "go-smilo/src/blockchain/smilobft"
 	"errors"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0101"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"math/big"
 	"time"
 
@@ -343,7 +343,7 @@ func (b *EthAPIBackend) AutonityContract() *autonity.Contract {
 	return b.eth.blockchain.GetAutonityContract()
 }
 
-func (b *EthAPIBackend) AutonityContractTendermint() *autonity_tendermint_0101.Contract {
+func (b *EthAPIBackend) AutonityContractTendermint() *autonity_tendermint_0120.Contract {
 	return b.eth.blockchain.GetAutonityContractTendermint()
 }
 
