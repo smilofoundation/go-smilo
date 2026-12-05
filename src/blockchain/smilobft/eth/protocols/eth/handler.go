@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/core"
@@ -226,12 +225,11 @@ func handleMessage(backend Backend, peer *Peer, errCh chan<- error) error {
 
 	// Quorum: the consensus engine handles its own messages first
 	if handler, ok := peer.engine.(consensus.Handler); ok {
-		pubKey := peer.Node().Pubkey()
-		if pubKey == nil {
+		addr, ok := peer.Address()
+		if !ok {
 			log.Warn("eth/protocols/eth/handler.go, handleMessage, pubKey == nil")
 			return fmt.Errorf("no public key found for the peer %s", peer.Node().ID().GoString())
 		}
-		addr := crypto.PubkeyToAddress(*pubKey)
 		if handled, err := handler.HandleMsg(addr, msg, errCh); handled {
 			return err
 		}

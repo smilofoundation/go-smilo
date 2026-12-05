@@ -23,6 +23,7 @@ import (
 
 	mapset "github.com/deckarep/golang-set"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/p2p"
@@ -71,6 +72,11 @@ type Peer struct {
 
 	id string // Unique ID for the peer, cached
 
+	// The address of the node (of its public key), cached: the consensus engine asks for it
+	// on every message and decoding the public key of the record is costly.
+	address    common.Address
+	hasAddress bool
+
 	*p2p.Peer                   // The embedded P2P package peer
 	rw        p2p.MsgReadWriter // Input/output streams for snap
 	version   uint              // Protocol version negotiated
@@ -97,6 +103,11 @@ type Peer struct {
 
 // NewPeer create a wrapper for a network connection and negotiated  protocol
 // version.
+// Address returns the address of the node of the peer, false when its record has no public key.
+func (p *Peer) Address() (common.Address, bool) {
+	return p.address, p.hasAddress
+}
+
 func NewPeer(version uint, p *p2p.Peer, rw p2p.MsgReadWriter, txpool TxPool) *Peer {
 	peer := &Peer{
 		id:              p.ID().String(),
@@ -114,6 +125,9 @@ func NewPeer(version uint, p *p2p.Peer, rw p2p.MsgReadWriter, txpool TxPool) *Pe
 		resDispatch:     make(chan *response),
 		txpool:          txpool,
 		term:            make(chan struct{}),
+	}
+	if pubKey := p.Node().Pubkey(); pubKey != nil {
+		peer.address, peer.hasAddress = crypto.PubkeyToAddress(*pubKey), true
 	}
 	// Start up all the broadcasters
 	go peer.broadcastBlocks()

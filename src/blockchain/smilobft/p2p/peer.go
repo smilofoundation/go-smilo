@@ -124,6 +124,12 @@ type Peer struct {
 
 // NewPeer returns a peer for testing purposes.
 func NewPeer(id enode.ID, name string, caps []Cap) *Peer {
+	return NewPeerWithNode(enode.SignNull(new(enr.Record), id), name, caps)
+}
+
+// NewPeerWithNode returns a peer for testing purposes, with the given node: its record can
+// have a public key, which the node of NewPeer does not.
+func NewPeerWithNode(node *enode.Node, name string, caps []Cap) *Peer {
 	// Generate a fake set of local protocols to match as running caps. Almost
 	// no fields needs to be meaningful here as we're only using it to cross-
 	// check with the "remote" caps array.
@@ -133,7 +139,6 @@ func NewPeer(id enode.ID, name string, caps []Cap) *Peer {
 		protos[i].Version = cap.Version
 	}
 	pipe, _ := net.Pipe()
-	node := enode.SignNull(new(enr.Record), id)
 	conn := &conn{fd: pipe, transport: nil, node: node, caps: caps, name: name}
 	peer := newPeer(log.Root(), conn, protos)
 	close(peer.closed) // ensures Disconnect doesn't block
