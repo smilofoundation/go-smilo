@@ -677,8 +677,8 @@ func (s *PublicBlockChainAPI) AutonityContract() *autonity.Contract {
 	return s.b.AutonityContract()
 }
 
-func (s *PublicBlockChainAPI) AutonityContractTendermint() *autonity_tendermint_0120.Contract {
-	return s.b.AutonityContractTendermint()
+func (s *PublicBlockChainAPI) ProtocolContracts() *autonity_tendermint_0120.ProtocolContracts {
+	return s.b.ProtocolContracts()
 }
 
 // GetBalance returns the amount of wei for the given address in the state of the

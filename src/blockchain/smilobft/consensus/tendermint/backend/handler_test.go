@@ -21,7 +21,7 @@ func TestTendermintMessage(t *testing.T) {
 	// generate one msg
 	data := []byte("data1")
 	hash := types.RLPHash(data)
-	msg := makeMsg(tendermintMsg, data)
+	msg := makeMsg(TendermintMsg, data)
 	addr := common.BytesToAddress([]byte("address"))
 
 	// 1. this message should not be in cache
@@ -65,7 +65,7 @@ func TestSynchronisationMessage(t *testing.T) {
 			logger:      log.New("backend", "test", "id", 0),
 			eventMux:    eventMux,
 		}
-		msg := makeMsg(tendermintSyncMsg, []byte{})
+		msg := makeMsg(SyncMsg, []byte{})
 		addr := common.BytesToAddress([]byte("address"))
 		errCh := make(chan error, 1)
 		if res, err := b.HandleMsg(addr, msg, errCh); !res || err != nil {
@@ -87,7 +87,7 @@ func TestSynchronisationMessage(t *testing.T) {
 			logger:      log.New("backend", "test", "id", 0),
 			eventMux:    eventMux,
 		}
-		msg := makeMsg(tendermintSyncMsg, []byte{})
+		msg := makeMsg(SyncMsg, []byte{})
 		addr := common.BytesToAddress([]byte("address"))
 		errCh := make(chan error, 1)
 		if res, err := b.HandleMsg(addr, msg, errCh); !res || err != nil {
@@ -109,8 +109,8 @@ func TestProtocol(t *testing.T) {
 	if name != "tendermint" {
 		t.Fatalf("expected 'tendermint', got %v", name)
 	}
-	if code != 2 {
-		t.Fatalf("expected 2, got %v", code)
+	if code != 3 {
+		t.Fatalf("expected 3 (consensus, sync and accountability messages), got %v", code)
 	}
 }
 

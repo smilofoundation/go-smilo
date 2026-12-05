@@ -52,5 +52,5 @@ type Processor interface {
 	// the processor (coinbase) and any included uncles.
 	Process(block *types.Block, statedb, privateState *state.StateDB, cfg vm.Config) (types.Receipts, types.Receipts, []*types.Log, uint64, error)
 	SetAutonityContract(contract *autonity.Contract)
-	SetAutonityContractTendermint(contract *autonity_tendermint_0120.Contract)
+	SetProtocolContracts(contract *autonity_tendermint_0120.ProtocolContracts)
 }

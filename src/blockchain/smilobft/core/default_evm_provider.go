@@ -9,7 +9,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/vm"
 )
 
-// defaultEVMProvider implements autonity.EVMProvider
+// defaultEVMProvider gives the protocol contracts a new EVM (see GetDefaultEVM)
 type defaultEVMProvider struct {
 	bc *BlockChain
 }

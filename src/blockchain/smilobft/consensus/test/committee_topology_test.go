@@ -1,9 +1,10 @@
 package test
 
 import (
-	"go-smilo/src/blockchain/smilobft/cmn/graph"
 	"strings"
 	"testing"
+
+	"go-smilo/src/blockchain/smilobft/cmn/graph"
 )
 
 // Committee core network should keep liveness on different topology to make sure the gossiping works.

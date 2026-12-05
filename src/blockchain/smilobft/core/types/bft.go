@@ -304,6 +304,7 @@ func RLPHash(v interface{}) (h common.Hash) {
 }
 
 // GetSignatureAddress gets the signer address from the signature
+// Youssef: This is too generic and merely a wrapper against ecrecover, that belongs to the crypto package.
 func GetSignatureAddress(data []byte, sig []byte) (common.Address, error) {
 	// 1. Keccak data
 	hashData := crypto.Keccak256(data)

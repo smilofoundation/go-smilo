@@ -24,10 +24,10 @@ type Modifier interface {
 }
 
 type marker interface {
-	markMalicious(types.Block)
+	markMalicious(*types.Block)
 }
 
-func (m *ModifyCommitteeEngine) VerifyProposal(block types.Block) (time.Duration, error) {
+func (m *ModifyCommitteeEngine) VerifyProposal(block *types.Block) (time.Duration, error) {
 	if block.Number().Uint64() < 2 {
 		// skip genesis and the first block
 		return m.Backend.VerifyProposal(block)
@@ -62,7 +62,7 @@ func (m *ModifyCommitteeEngine) Finalize(chain consensus.ChainReader, header *ty
 	}
 	modified := m.Modifier.ModifyHeader(types.CopyHeader(block.Header()))
 	newBlock := types.NewBlock(modified, block.Transactions(), block.Uncles(), receipts, nil)
-	m.marker.markMalicious(*newBlock)
+	m.marker.markMalicious(newBlock)
 	return newBlock, nil
 }
 
@@ -96,7 +96,7 @@ func newChangeValidator(blocksFromRemoved map[common.Hash]uint64, blocksFromAdde
 var markedMu sync.Mutex
 
 // markMalicious records a block whose committee has an added validator, or has not a removed one.
-func (o changeValidator) markMalicious(block types.Block) {
+func (o changeValidator) markMalicious(block *types.Block) {
 	markedMu.Lock()
 	defer markedMu.Unlock()
 

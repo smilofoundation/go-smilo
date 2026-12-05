@@ -73,7 +73,7 @@ func (cg *callHelper) MakeCall(private bool, key *ecdsa.PrivateKey, to common.Ad
 		tx.SetPrivate()
 	}
 	// TODO(joel): can we just pass nil instead of bc?
-	bc, _ := NewBlockChain(cg.db, nil, params.SmiloTestChainConfig, ethash.NewFaker(), vm.Config{}, nil, nil)
+	bc, _ := NewBlockChain(cg.db, nil, params.SmiloTestChainConfig, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	context := NewEVMBlockContext(&cg.header, bc, &from)
 	txContext := NewEVMTxContext(msg)
 	vmenv := vm.NewEVM(context, txContext, publicState, privateState, params.SmiloTestChainConfig, vm.Config{})

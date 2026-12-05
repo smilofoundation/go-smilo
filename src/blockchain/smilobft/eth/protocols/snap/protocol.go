@@ -21,8 +21,8 @@ import (
 	"fmt"
 
 	"github.com/ethereum/go-ethereum/common"
-	"go-smilo/src/blockchain/smilobft/core/state/snapshot"
 	"github.com/ethereum/go-ethereum/rlp"
+	"go-smilo/src/blockchain/smilobft/core/state/snapshot"
 )
 
 // Constants to match up protocol versions and messages

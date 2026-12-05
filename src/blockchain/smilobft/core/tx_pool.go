@@ -36,10 +36,10 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/prque"
-	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"github.com/ethereum/go-ethereum/event"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/metrics"
+	"go-smilo/src/blockchain/smilobft/consensus/misc"
 )
 
 const (
@@ -52,7 +52,7 @@ const (
 	// O(maxslots), where max slots are 4 currently).
 	txSlotSize = 32 * 1024
 
-	// txMaxSize is the maximum size a single transaction can have. This field has
+	// TxMaxSize is the maximum size a single transaction can have. This field has
 	// non-trivial consequences: larger transactions are significantly harder and
 	// more expensive to propagate; larger transactions also take more resources
 	// to validate whether they fit into the pool or not.
@@ -168,7 +168,7 @@ type blockChain interface {
 
 	SubscribeChainHeadEvent(ch chan<- ChainHeadEvent) event.Subscription
 	GetAutonityContract() *autonity.Contract
-	GetAutonityContractTendermint() *autonity_tendermint_0120.Contract
+	ProtocolContracts() *autonity_tendermint_0120.ProtocolContracts
 	Config() *params.ChainConfig
 }
 
@@ -738,15 +738,15 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 		if tx.Gas() < intrGas {
 			return ErrIntrinsicGas
 		}
-	} else if pool.chain.Config().Tendermint != nil || pool.chain.GetAutonityContractTendermint() != nil {
+	} else if pool.chain.Config().Tendermint != nil || pool.chain.ProtocolContracts() != nil {
 		// Ensure the transaction has more gas than the basic tx fee.
 		intrGas, err := IntrinsicGas(tx.Data(), tx.AccessList(), tx.To() == nil, true, pool.istanbul)
 		if err != nil {
 			return err
 		}
 
-		if pool.chain.GetAutonityContractTendermint() != nil {
-			if gp, err := pool.chain.GetAutonityContractTendermint().GetMinimumBaseFee(pool.chain.CurrentBlock().Header(), pool.currentState); err == nil {
+		if pool.chain.ProtocolContracts() != nil {
+			if gp, err := pool.chain.ProtocolContracts().MinimumBaseFee(pool.chain.CurrentBlock().Header(), pool.currentState); err == nil {
 				if new(big.Int).SetUint64(gp).Cmp(tx.GasPrice()) > 0 {
 					return errors.New("too low gas price from autonity config")
 				}
@@ -1178,7 +1178,7 @@ func (pool *TxPool) removeTx(hash common.Hash, outofbound bool) {
 			// Postpone any invalidated transactions
 			for _, tx := range invalids {
 				// Internal shuffle shouldn't touch the lookup set.
-				pool.enqueueTx(tx.Hash(), tx, false, false)
+				pool.enqueueTx(tx.Hash(), tx, false, false) // nolint
 			}
 			// Update the account nonce if needed
 			pool.pendingNonces.setIfLower(addr, tx.Nonce())
@@ -1718,7 +1718,7 @@ func (pool *TxPool) demoteUnexecutables() {
 			hash := tx.Hash()
 			log.Warn("$$$$$$$$$$$$$$$$$ demoteUnexecutables, Demoting pending transaction", "hash", hash, "costLimit", costLimit, "gasLimit", gasLimit, "blockNum", blockNum, "smiloPayLimit", smiloPayLimit)
 			// Internal shuffle shouldn't touch the lookup set.
-			pool.enqueueTx(hash, tx, false, false)
+			pool.enqueueTx(hash, tx, false, false) // nolint
 		}
 		pendingGauge.Dec(int64(len(olds) + len(drops) + len(invalids)))
 		if pool.locals.contains(addr) {
@@ -1731,7 +1731,7 @@ func (pool *TxPool) demoteUnexecutables() {
 				hash := tx.Hash()
 				log.Error("$$$$$$$$$$$$$$$$$ demoteUnexecutables, Demoting invalidated transaction", "hash", hash)
 				// Internal shuffle shouldn't touch the lookup set.
-				pool.enqueueTx(hash, tx, false, false)
+				pool.enqueueTx(hash, tx, false, false) // nolint
 			}
 			pendingGauge.Dec(int64(len(gapped)))
 			// This might happen in a reorg, so log it to the metering
@@ -1985,7 +1985,7 @@ func (t *txLookup) RemoteToLocals(locals *accountSet) int {
 		if locals.containsTx(tx) {
 			t.locals[hash] = tx
 			delete(t.remotes, hash)
-			migrated += 1
+			migrated++
 		}
 	}
 	return migrated

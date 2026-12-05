@@ -1,10 +1,11 @@
 package types
 
 import (
-	"github.com/ethereum/go-ethereum/common"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/messageutils"
-	"go-smilo/src/blockchain/smilobft/core/types"
 	"math/big"
+
+	"github.com/ethereum/go-ethereum/common"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
 type CoreStateRequestEvent struct {
@@ -28,7 +29,7 @@ type RoundState struct {
 
 // MsgWithHash save the msg and extra field to be marshal to JSON.
 type MsgForDump struct {
-	messageutils.Message
+	message.Message
 	Hash   common.Hash
 	Power  *big.Int
 	Height *big.Int

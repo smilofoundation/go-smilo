@@ -61,11 +61,12 @@ var (
 		Lengths:  map[uint]uint64{eth66: 18, eth65: 18},
 	}
 
-	// Tendermint adds two message codes to eth: consensus (0x11) and sync request (0x12).
+	// Tendermint adds three message codes to eth: consensus (0x11), sync request (0x12) and the off chain
+	// accountability protocol of the fault detector (0x13, Autonity 0.12.0).
 	TendermintProtocol = Protocol{
 		Name:     "tendermint",
 		Versions: []uint{eth66, eth65},
-		Lengths:  map[uint]uint64{eth66: 19, eth65: 19},
+		Lengths:  map[uint]uint64{eth66: 20, eth65: 20},
 	}
 
 	SportProtocol = Protocol{
@@ -105,3 +106,20 @@ type Peer interface {
 	Send(msgcode uint64, data interface{}) error
 	String() string
 }
+
+// Place consensus message codes in protocol to break dependency circle in between tendermint and fault detectors.
+const (
+	MsgProposal uint8 = iota
+	MsgPrevote
+	MsgPrecommit
+	// MsgLightProposal is only used by accountability that it converts full proposal to a lite one
+	// which contains just meta-data of a proposal for a sustainable on-chain proof mechanism.
+	MsgLightProposal
+)
+
+// setting for Autonity accountability protocol, they are a part of consensus.
+const (
+	ReportingSlotPeriod       = 20  // Each AFD reporting slot holds 20 blocks, each validator response for a slot.
+	DeltaBlocks               = 10  // Wait until the GST + delta blocks to start accounting.
+	AccountabilityHeightRange = 256 // Default msg buffer range for AFD.
+)

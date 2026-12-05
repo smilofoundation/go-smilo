@@ -103,7 +103,7 @@ func TestACGasFeesReachTheContract(t *testing.T) {
 			// contract of each validator (rewards are pulled from there): count both.
 			st, _, err := chain.State()
 			require.NoError(t, err)
-			held := new(big.Int).Set(st.GetBalance(autonity.ContractAddress))
+			held := new(big.Int).Set(st.GetBalance(autonity.AutonityContractAddress))
 			reader := interact(validators["V2"].rpcPort)
 			defer reader.close()
 			addresses, err := reader.call(head).getValidators()

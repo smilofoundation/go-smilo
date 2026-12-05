@@ -17,9 +17,8 @@
 package events
 
 import (
-	"go-smilo/src/blockchain/smilobft/core/types"
-
 	"github.com/ethereum/go-ethereum/common"
+	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
 // NewCandidateBlockEvent is posted to propose a proposal
@@ -42,4 +41,10 @@ type CommitEvent struct{}
 
 type SyncEvent struct {
 	Addr common.Address
+}
+
+type AccountabilityEvent struct {
+	Sender  common.Address
+	Payload []byte
+	ErrCh   chan<- error
 }

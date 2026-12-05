@@ -55,7 +55,7 @@ func TestGenesisDeploysAutonityContractWithDefaultCodeSize(t *testing.T) {
 
 	statedb, err := state.New(block.Root(), state.NewDatabase(db), nil)
 	require.NoError(t, err)
-	size := len(statedb.GetCode(autonity_tendermint_0120.ContractAddress))
+	size := len(statedb.GetCode(autonity_tendermint_0120.AutonityContractAddress))
 	require.True(t, size > params.MaxCodeSize, "the contract fits in the default limit now: %d bytes", size)
 }
 

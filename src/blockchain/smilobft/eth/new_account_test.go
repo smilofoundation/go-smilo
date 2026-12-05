@@ -45,7 +45,7 @@ func TestValueToNewAccount(t *testing.T) {
 			txs = append(txs, tx)
 		}
 	})
-	chain, err := core.NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil, nil)
+	chain, err := core.NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	require.NoError(t, err)
 	defer chain.Stop()
 	_, err = chain.InsertChain(blocks)

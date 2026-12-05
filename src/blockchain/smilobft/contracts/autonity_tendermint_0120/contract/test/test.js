@@ -11,7 +11,7 @@ contract('Autonity', function (accounts) {
     console.log("account: ", i, accounts[i]);
   }
 
-  const operator = accounts[5];
+  const operator = accounts[6];
   const deployer = accounts[6];
   const anyAccount = accounts[7];
   const name = "Newton";
@@ -25,68 +25,90 @@ contract('Autonity', function (accounts) {
   const treasuryFee = 1;
   const minimumEpochPeriod = 30;
   const version = 1;
+  const zeroAddress = "0x0000000000000000000000000000000000000000";
 
-  const config = {
-    "operatorAccount": operator,
-    "treasuryAccount": treasuryAccount,
-    "treasuryFee": treasuryFee,
-    "minBaseFee": minBaseFee,
-    "delegationRate": delegationRate,
-    "epochPeriod": epochPeriod,
-    "unbondingPeriod": unBondingPeriod,
-    "committeeSize": committeeSize,
-    "contractVersion": version,
-    "blockPeriod": minimumEpochPeriod,
+  const autonityConfig = {
+    "policy": {
+      "treasuryFee": treasuryFee,
+      "minBaseFee": minBaseFee,
+      "delegationRate": delegationRate,
+      "unbondingPeriod" : unBondingPeriod,
+      "treasuryAccount": treasuryAccount,
+    },
+    "contracts": {
+      "oracleContract" : zeroAddress, //temporary
+      "accountabilityContract": zeroAddress,
+      "acuContract" :zeroAddress,
+      "supplyControlContract" :zeroAddress,
+      "stabilizationContract" :zeroAddress,
+    },
+    "protocol": {
+      "operatorAccount": operator,
+      "epochPeriod": epochPeriod,
+      "blockPeriod": minimumEpochPeriod,
+      "committeeSize": committeeSize,
+    },
+    "contractVersion":version,
   };
-
+    const accountabilityConfig = {
+        "innocenceProofSubmissionWindow": 30,
+        "latestAccountabilityEventsRange": 256,
+        "baseSlashingRateLow": 500,
+        "baseSlashingRateMid": 1000,
+        "collusionFactor": 550,
+        "historyFactor": 750,
+        "jailFactor": 60,
+        "slashingRatePrecision": 10000
+    }
+  const baseValidator = {
+    "selfBondedStake": 0,
+    "totalSlashed": 0,
+    "jailReleaseBlock": 0,
+    "provableFaultCount" :0,
+    "liquidSupply": 0,
+    "registrationBlock": 0,
+    "state": 0,
+    "liquidContract" : zeroAddress,
+    "selfUnbondingStake" : 0,
+    "selfUnbondingShares" : 0,
+    "unbondingStake" : 0,
+    "unbondingShares" : 0,
+  }
   const validators = [
-    {
+    { ...baseValidator,
       "treasury": accounts[0],
-      "addr": accounts[0],
+      "nodeAddress": accounts[0],
+      "oracleAddress": accounts[0],
       "enode": "enode://d73b857969c86415c0c000371bcebd9ed3cca6c376032b3f65e58e9e2b79276fbc6f59eb1e22fcd6356ab95f42a666f70afd4985933bd8f3e05beb1a2bf8fdde@172.25.0.11:30303",
       "commissionRate": 100,
       "bondedStake": 100,
-      "totalSlashed": 0,
-      "liquidContract": accounts[0],
-      "liquidSupply": 0,
-      "registrationBlock": 0,
-      "state": 0,
     },
     {
+      ...baseValidator,
       "treasury": accounts[1],
-      "addr": accounts[1],
+      "nodeAddress": accounts[1],
+      "oracleAddress": accounts[1],
       "enode": "enode://1f207dfb3bcbbd338fbc991ec13e40d204b58fe7275cea48cfeb53c2c24e1071e1b4ef2959325fe48a5893de8ff37c73a24a412f367e505e5dec832813da546a@172.25.0.12:30303",
       "commissionRate": 100,
       "bondedStake": 90,
-      "totalSlashed": 0,
-      "liquidContract": accounts[1],
-      "liquidSupply": 0,
-      "registrationBlock": 0,
-      "state": 0,
     },
     {
+      ...baseValidator,
       "treasury": accounts[3],
-      "addr": accounts[3],
+      "nodeAddress": accounts[3],
+      "oracleAddress": accounts[3],
       "enode": "enode://438a5c2cd8fdc2ecbc508bf7362e41c0f0c3754ba1d3267127a3756324caf45e6546b02140e2144b205aeb372c96c5df9641485f721dc7c5b27eb9e35f5d887b@172.25.0.14:30303",
       "commissionRate": 100,
       "bondedStake": 110,
-      "totalSlashed": 0,
-      "liquidContract": accounts[3],
-      "liquidSupply": 0,
-      "registrationBlock": 0,
-      "state": 0,
     },
     {
+      ...baseValidator,
       "treasury": accounts[4],
-      "addr": accounts[4],
+      "nodeAddress": accounts[4],
+      "oracleAddress": accounts[4],
       "enode": "enode://3ce6c053cb563bfd94f4e0e248510a07ccee1bc836c9784da1816dba4b10564e7be1ba42e0bd8d73c8f6274f8e9878dc13814adb381c823264265c06048b4b59@172.25.0.15:30303",
       "commissionRate": 100,
       "bondedStake": 120,
-      "totalSlashed": 0,
-      "liquidContract": accounts[4],
-      "liquidSupply": 0,
-      "registrationBlock": 0,
-      "state": 0,
     },
   ];
 
@@ -110,7 +132,7 @@ contract('Autonity', function (accounts) {
 
   describe('Contract initial state', function () {
     beforeEach(async function () {
-      autonity = await utils.deployContract(validators, config, {from: deployer});
+      autonity = await utils.deployContract(validators, autonityConfig, accountabilityConfig, {from: deployer});
     });
 
     it('test get token name', async function () {
@@ -175,13 +197,13 @@ contract('Autonity', function (accounts) {
       let total = 0;
       for (let i = 0; i < validators.length; i++) {
         total += validators[i].bondedStake;
-        let b = await autonity.balanceOf(validators[i].addr, {from: anyAccount});
+        let b = await autonity.balanceOf(validators[i].nodeAddress, {from: anyAccount});
         // since all stake token are bonded by default, those validators have no Newton token in the account.
         assert.equal(b.toNumber(), 0, "initial balance of validator is not expected");
 
-        let v = await autonity.getValidator(validators[i].addr, {from: anyAccount});
+        let v = await autonity.getValidator(validators[i].nodeAddress, {from: anyAccount});
         assert.equal(v.treasury.toString(), validators[i].treasury.toString(), "treasury addr is not expected at contract construction");
-        assert.equal(v.addr.toString(), validators[i].addr.toString(), "validator addr is not expected at contract construction");
+        assert.equal(v.nodeAddress.toString(), validators[i].nodeAddress.toString(), "validator addr is not expected at contract construction");
         assert.equal(v.enode.toString(), validators[i].enode.toString(), "validator enode is not expected at contract construction");
         assert(v.commissionRate == validators[i].commissionRate, "validator commission rate is not expected at contract construction");
         assert(v.bondedStake == validators[i].bondedStake, "validator bonded stake is not expected at contract construction");
@@ -196,7 +218,7 @@ contract('Autonity', function (accounts) {
 
   describe("Validator commission rate", () => {
     beforeEach(async function () {
-      autonity = await utils.deployTestContract(validators, config, {from: deployer});
+      autonity = await utils.deployTestContract(validators, autonityConfig, {from: deployer});
     });
 
     it("should revert with bad input", async () => {
@@ -258,7 +280,7 @@ contract('Autonity', function (accounts) {
 
   describe('Set protocol parameters only by operator account', function () {
     beforeEach(async function () {
-      autonity = await utils.deployContract(validators, config, {from: deployer});
+      autonity = await utils.deployContract(validators, autonityConfig, accountabilityConfig, {from: deployer});
     });
 
     it('test set min base fee by operator', async function () {
@@ -313,6 +335,9 @@ contract('Autonity', function (accounts) {
       await autonity.setEpochPeriod(90, {from: operator});
     });
 
+    /*
+     //TODO: can't test setoperator because it internally calls genesis oracle contract's setoperator
+     // which is restricted to genesis autonity contract account
     it('test set operator account by operator', async function () {
       let newOperator = accounts[9];
       await autonity.setOperatorAccount(newOperator, {from: operator});
@@ -331,6 +356,7 @@ contract('Autonity', function (accounts) {
         assert.deepEqual(initOperator, op);
       }
     });
+     */
 
     it('test set treasury account by operator', async function () {
       let newTreasury = accounts[1];
@@ -372,7 +398,7 @@ contract('Autonity', function (accounts) {
 
   describe('Test cases for ERC-20 token management', function () {
     beforeEach(async function () {
-      autonity = await utils.deployContract(validators, config, {from: deployer});
+      autonity = await utils.deployContract(validators, autonityConfig, accountabilityConfig, {from: deployer});
     });
 
     it('test mint Newton by operator', async function () {
@@ -489,7 +515,7 @@ contract('Autonity', function (accounts) {
 
   describe('Validator management', function () {
     beforeEach(async function () {
-      autonity = await utils.deployContract(validators, config, {from: deployer});
+      autonity = await utils.deployContract(validators, autonityConfig, accountabilityConfig, {from: deployer});
     });
 
     it('Add validator with already registered address', async function () {
@@ -497,9 +523,11 @@ contract('Autonity', function (accounts) {
       let enode = "enode://d73b857969c86415c0c000371bcebd9ed3cca6c376032b3f65e58e9e2b79276fbc6f59eb1e22fcd6356ab95f42a666f70afd4985933bd8f3e05beb1a2bf8fdde@172.25.0.11:30303";
       let privateKey = 'a4b489752489e0f47e410b8e8cbb1ac1b56770d202ffd45b346ca8355c602c91';
       let proof = web3.eth.accounts.sign(newValidator, privateKey);
+      let multisig = proof.signature + proof.signature.substring(2)
+      let oracleAddr = newValidator
 
       try {
-        let r = await autonity.registerValidator(enode, proof.signature, {from: newValidator});
+        let r = await autonity.registerValidator(enode, oracleAddr, multisig, {from: newValidator});
         assert.fail('Expected throw not received', r);
       } catch (e) {
         let vals = await autonity.getValidators();
@@ -512,9 +540,28 @@ contract('Autonity', function (accounts) {
       let enode = "enode://invalidEnodeAddress@172.25.0.11:30303";
       let privateKey = 'e59be7e486afab41ec6ef6f23746d78e5dbf9e3f9b0ac699b5566e4f675e976b';
       let proof = web3.eth.accounts.sign(newValidator, privateKey);
+      let multisig = proof.signature + proof.signature.substring(2)
+      let oracleAddr = newValidator
 
       try {
-        let r = await autonity.registerValidator(enode, proof.signature, {from: newValidator});
+        let r = await autonity.registerValidator(enode, oracleAddr, multisig, {from: newValidator});
+        assert.fail('Expected throw not received', r);
+      } catch (e) {
+        let vals = await autonity.getValidators();
+        assert.equal(vals.length, validators.length, "validator pool is not expected");
+      }
+    });
+
+    it('Add a validator with invalid oralce proof', async function () {
+      let newValidator = accounts[8];
+      let enode = "enode://a7ecd2c1b8c0c7d7ab9cc12e620605a762865d381eb1bc5417dcf07599571f84ce5725f404f66d3e254d590ae04e4e8f18fe9e23cd29087d095a0c37d0443252@3.209.45.79:30303";
+      let privateKey = 'e59be7e486afab41ec6ef6f23746d78e5dbf9e3f9b0ac699b5566e4f675e976b';
+      let proof = web3.eth.accounts.sign(newValidator, privateKey);
+      let multisig = proof.signature + "invalid-sig";
+      let oracleAddr = newValidator
+
+      try {
+        let r = await autonity.registerValidator(enode, oracleAddr, multisig, {from: newValidator});
         assert.fail('Expected throw not received', r);
       } catch (e) {
         let vals = await autonity.getValidators();
@@ -528,8 +575,10 @@ contract('Autonity', function (accounts) {
       let enode = "enode://a7ecd2c1b8c0c7d7ab9cc12e620605a762865d381eb1bc5417dcf07599571f84ce5725f404f66d3e254d590ae04e4e8f18fe9e23cd29087d095a0c37d0443252@3.209.45.79:30303";
       let privateKey = 'e59be7e486afab41ec6ef6f23746d78e5dbf9e3f9b0ac699b5566e4f675e976b';
       let proof = web3.eth.accounts.sign(issuerAccount, privateKey);
+      let multisig = proof.signature + proof.signature.substring(2)
+      let oracleAddr = newValAddr
 
-      await autonity.registerValidator(enode, proof.signature, {from: issuerAccount});
+      await autonity.registerValidator(enode, oracleAddr, multisig, {from: issuerAccount});
       let vals = await autonity.getValidators();
       assert.equal(vals.length, validators.length + 1, "validator pool is not expected");
 
@@ -540,7 +589,7 @@ contract('Autonity', function (accounts) {
       assert.equal(await liquid.methods.name().call(),"LNTN-"+(vals.length-1))
       assert.equal(await liquid.methods.symbol().call(),"LNTN-"+(vals.length-1))
       assert.equal(v.treasury.toString(), issuerAccount.toString(), "treasury addr is not expected");
-      assert.equal(v.addr.toString(), newValAddr.toString(), "validator addr is not expected");
+      assert.equal(v.nodeAddress.toString(), newValAddr.toString(), "validator addr is not expected");
       assert.equal(v.enode.toString(), enode.toString(), "validator enode is not expected");
       assert(v.bondedStake == 0, "validator bonded stake is not expected");
       assert(v.totalSlashed == 0, "validator total slash counter is not expected");
@@ -554,6 +603,9 @@ contract('Autonity', function (accounts) {
       let privateKey = 'e59be7e486afab41ec6ef6f23746d78e5dbf9e3f9b0ac699b5566e4f675e976b';
 
       let proof = web3.eth.accounts.sign(issuerAccount, privateKey);
+      let multisig = proof.signature + proof.signature.substring(2)
+      let oracleAddr = validator
+
       /* try disabling it with msg.sender not the treasury account, it should fails */
       try {
         let r = await autonity.pauseValidator(validator, {from: issuerAccount});
@@ -566,7 +618,7 @@ contract('Autonity', function (accounts) {
         assert.fail('Expected throw not received', r);
       } catch (e) {}
 
-      await autonity.registerValidator(enode, proof.signature, {from: issuerAccount});
+      await autonity.registerValidator(enode, oracleAddr, multisig, {from: issuerAccount});
       await autonity.pauseValidator(validator, {from: issuerAccount});
       let v = await autonity.getValidator(validator, {from: issuerAccount});
       assert(v.state == 1, "validator state is not expected");
@@ -591,8 +643,10 @@ contract('Autonity', function (accounts) {
       } catch (e) {}
 
       let proof = web3.eth.accounts.sign(issuerAccount, privateKey);
+      let multisig = proof.signature + proof.signature.substring(2)
+      let oracleAddr = validator
       /* activating an already active validator should fail */
-      await autonity.registerValidator(enode, proof.signature, {from: issuerAccount});
+      await autonity.registerValidator(enode, oracleAddr, multisig, {from: issuerAccount});
       try {
         let r = await autonity.activateValidator(validator, {from: issuerAccount});
         assert.fail('Expected throw not received', r);
@@ -606,124 +660,9 @@ contract('Autonity', function (accounts) {
     })
   });
 
-  describe('Proposer election base on stake weighted sampling', function () {
-    beforeEach(async function () {
-      autonity = await utils.deployContract(validators, config, {from: deployer});
-    });
-
-    it('the election should be deterministic on same height and round.', async function () {
-      let height;
-      for (height = 0; height < 10; height++) {
-        let round;
-        for (round = 0; round < 3; round++) {
-          let proposer1 = await autonity.getProposer(height, round);
-          let proposer2 = await autonity.getProposer(height, round);
-          assert(proposer1 === proposer2, "proposer election should be deterministic on same height and round");
-        }
-      }
-    });
-  });
-
-  describe('Proposer selection, print and compare the scheduling rate with same stake.', function () {
-    let stakes = [100, 100, 100, 100];
-    beforeEach(async function () {
-      let copyValidators = validators;
-      for (let i = 0; i < copyValidators.length; i++) {
-        copyValidators[i].bondedStake = stakes[i];
-      }
-      autonity = await utils.deployContract(copyValidators, config, {from: deployer});
-    });
-
-    it('get proposer, print and compare the scheduling rate with same stake.', async function () {
-      let height;
-      let maxHeight = 10000;
-      let maxRound = 4;
-      let expectedRatioDelta = 0.01;
-      let counterMap = new Map();
-      for (height = 0; height < maxHeight; height++) {
-        let round;
-        for (round = 0; round < maxRound; round++) {
-          let proposer = await autonity.getProposer(height, round);
-          if (counterMap.has(proposer) === true) {
-            counterMap.set(proposer, counterMap.get(proposer) + 1)
-          } else {
-            counterMap.set(proposer, 1)
-          }
-        }
-      }
-
-      let totalStake = 0;
-      stakes.forEach(function (v, index) {
-        totalStake += v
-      });
-
-      validators.forEach(function (val, index) {
-        let stake = stakes[index];
-        let expectedRatio = stake / totalStake;
-        let scheduled = counterMap.get(val.addr);
-        let actualRatio = scheduled / (maxHeight * maxRound);
-        let delta = Math.abs(expectedRatio - actualRatio);
-        console.log("\t proposer: " + val.addr + " stake: " + stake + " was scheduled: " + scheduled + " times from " + maxHeight * maxRound + " times scheduling"
-          + " expectedRatio: " + expectedRatio + " actualRatio: " + actualRatio + " delta: " + delta);
-
-        if (delta > expectedRatioDelta) {
-          assert.fail("Unexpected proposer scheduling rate delta.")
-        }
-      });
-    });
-  });
-
-  describe('Proposer selection, print and compare the scheduling rate with liner increasing stake.', function () {
-    let stakes = [100, 200, 400, 800];
-    beforeEach(async function () {
-      let copyValidators = validators;
-      for (let i = 0; i < copyValidators.length; i++) {
-        copyValidators[i].bondedStake = stakes[i];
-      }
-      autonity = await utils.deployContract(copyValidators, config, {from: deployer});
-    });
-
-    it('get proposer, print and compare the scheduling rate with same stake.', async function () {
-      let maxHeight = 10000;
-      let maxRound = 4;
-      let expectedRatioDelta = 0.01;
-      let counterMap = new Map();
-      for (let height = 0; height < maxHeight; height++) {
-        for (let round = 0; round < maxRound; round++) {
-          let proposer = await autonity.getProposer(height, round);
-          if (counterMap.has(proposer) === true) {
-            counterMap.set(proposer, counterMap.get(proposer) + 1)
-          } else {
-            counterMap.set(proposer, 1)
-          }
-        }
-      }
-
-      let totalStake = 0;
-      stakes.forEach(function (v, index) {
-        totalStake += v
-      });
-
-      validators.forEach(function (val, index) {
-        let stake = stakes[index];
-        let expectedRatio = stake / totalStake;
-        let scheduled = counterMap.get(val.addr);
-        let actualRatio = scheduled / (maxHeight * maxRound);
-        let delta = Math.abs(expectedRatio - actualRatio);
-        console.log("\t proposer: " + val.addr + " stake: " + stake + " was scheduled: " + scheduled + " times from " + maxHeight * maxRound + " times scheduling"
-          + " expectedRatio: " + expectedRatio + " actualRatio: " + actualRatio + " delta: " + delta);
-
-        if (delta > expectedRatioDelta) {
-          assert.fail("Unexpected proposer scheduling rate delta.")
-        }
-
-      });
-    });
-  });
-
   describe('Bonding and unbonding requests', function () {
     beforeEach(async function () {
-      autonity = await utils.deployContract(validators, config, {from: deployer});
+      autonity = await utils.deployContract(validators, autonityConfig, accountabilityConfig, {from: deployer});
     });
 
     it('Bond to a valid validator', async function () {
@@ -731,13 +670,13 @@ contract('Autonity', function (accounts) {
       let tokenMint = 200;
       await autonity.mint(newAccount, tokenMint, {from: operator});
       // bond new minted Newton to a registered validator.
-      await autonity.bond(validators[0].addr, tokenMint, {from: newAccount});
-      // num of stakings from contract construction equals: length of validators and the latest bond.
-      let numOfStakings = validators.length + 1;
-      let stakings = await autonity.getBondingReq(0, numOfStakings);
-      assert.equal(stakings[numOfStakings - 1].amount, tokenMint, "stake bonding amount is not expected");
-      assert.equal(stakings[numOfStakings - 1].delegator, newAccount, "delegator addr is not expected");
-      assert.equal(stakings[numOfStakings - 1].delegatee, validators[0].addr, "delegatee addr is not expected");
+      const bond  = await autonity.bond(validators[0].nodeAddress, tokenMint, {from: newAccount});
+      truffleAssert.eventEmitted(bond, 'NewBondingRequest', (args) => {
+        return args.validator == validators[0].nodeAddress &&
+               args.delegator == newAccount &&
+               args.selfBonded == false &&
+               args.amount == tokenMint;
+      });
     });
 
     it('does not bond on a non-registered validator', async function () {
@@ -750,63 +689,46 @@ contract('Autonity', function (accounts) {
         let r = await autonity.bond(anyAccount, tokenMint, {from: newAccount});
         assert.fail('Expected throw not received', r);
       } catch (e) {
-        // bonding should be failed, then the staking slot should not equal to the bonding meta data.
-        let numOfStakings = validators.length + 1;
-        let stakings = await autonity.getBondingReq(0, numOfStakings);
-        assert.notEqual(stakings[numOfStakings - 1].amount, tokenMint, "stake bonding amount is not expected");
-        assert.notEqual(stakings[numOfStakings - 1].delegator, newAccount, "delegator addr is not expected");
-        assert.notEqual(stakings[numOfStakings - 1].delegatee, validators[0].addr, "delegatee addr is not expected");
       }
     });
 
     it('un-bond from a valid validator', async function () {
       let tokenUnBond = 10;
-      let from = validators[0].addr;
+      let from = validators[0].nodeAddress;
       // unBond from self, a registered validator.
-      await autonity.unbond(from, tokenUnBond, {from: from});
-      let numOfUnBonding = 1;
-      let unStakings = await autonity.getUnbondingReq(0, numOfUnBonding);
-      assert.equal(unStakings[numOfUnBonding - 1].amount, tokenUnBond, "stake bonding amount is not expected");
-      assert.equal(unStakings[numOfUnBonding - 1].delegator, from, "delegator addr is not expected");
-      assert.equal(unStakings[numOfUnBonding - 1].delegatee, from, "delegatee addr is not expected");
+      const unbond = await autonity.unbond(from, tokenUnBond, {from: from});
+      truffleAssert.eventEmitted(unbond, 'NewUnbondingRequest', (args) => {
+        return args.validator == validators[0].nodeAddress &&
+            args.delegator == from &&
+            args.selfBonded == true &&
+            args.amount == tokenUnBond;
+      });
     });
 
     it('does not unbond from not registered validator', async function () {
       let unRegisteredVal = anyAccount;
       let tokenUnBond = 10;
       try {
-        let r = await autonity.unbond(unRegisteredVal, tokenUnBond, {from: validators[0].addr});
+        let r = await autonity.unbond(unRegisteredVal, tokenUnBond, {from: validators[0].nodeAddress});
         assert.fail('Expected throw not received', r);
       } catch (e) {
-        // un-bonding should be failed, then the un-staking slot should not equal to the bonding meta data.
-        let numOfUnStaking = 1;
-        let unStakings = await autonity.getUnbondingReq(0, numOfUnStaking);
-        assert.notEqual(unStakings[numOfUnStaking - 1].amount, tokenUnBond, "stake bonding amount is not expected");
-        assert.notEqual(unStakings[numOfUnStaking - 1].delegator, validators[0].addr, "delegator addr is not expected");
-        assert.notEqual(unStakings[numOfUnStaking - 1].delegatee, unRegisteredVal, "delegatee addr is not expected");
       }
     });
 
     it("can't unbond from  avalidator with the amount exceeding the available balance", async function () {
       let tokenUnBond = 99999;
-      let from = validators[0].addr;
+      let from = validators[0].nodeAddress;
       try {
         let r = await autonity.unbond(from, tokenUnBond, {from: from});
         assert.fail('Expected throw not received', r);
       } catch (e) {
-        // un-bonding should be failed, then the un-staking slot should not equal to the bonding meta data.
-        let numOfUnStaking = 1;
-        let unStakings = await autonity.getUnbondingReq(0, numOfUnStaking);
-        assert.notEqual(unStakings[numOfUnStaking - 1].amount, tokenUnBond, "stake bonding amount is not expected");
-        assert.notEqual(unStakings[numOfUnStaking - 1].delegator, from, "delegator addr is not expected");
-        assert.notEqual(unStakings[numOfUnStaking - 1].delegatee, from, "delegatee addr is not expected");
       }
     });
 
     it("can't bond to a paused validator", async function () {
-      await autonity.pauseValidator(validators[0].addr, {from: validators[0].addr});
+      await autonity.pauseValidator(validators[0].nodeAddress, {from: validators[0].nodeAddress});
       try {
-        let r = await autonity.bond(validators[0].addr, 100, {from: validators[0].addr});
+        let r = await autonity.bond(validators[0].nodeAddress, 100, {from: validators[0].nodeAddress});
         assert.fail('Expected throw not received', r);
       } catch (e) {}
     });

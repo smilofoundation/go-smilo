@@ -50,7 +50,7 @@ import (
 type Backend interface {
 	// General Ethereum API
 	AutonityContract() *autonity.Contract
-	AutonityContractTendermint() *autonity_tendermint_0120.Contract
+	ProtocolContracts() *autonity_tendermint_0120.ProtocolContracts
 	SyncProgress() smilobft.SyncProgress
 	SuggestGasTipCap(ctx context.Context) (*big.Int, error)
 	FeeHistory(ctx context.Context, blockCount int, lastBlock rpc.BlockNumber, rewardPercentiles []float64) (*big.Int, [][]*big.Int, []*big.Int, []float64, error)

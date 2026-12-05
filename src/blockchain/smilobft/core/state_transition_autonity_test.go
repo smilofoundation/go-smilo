@@ -23,7 +23,7 @@ func TestStateTransitionChargesExecutionGas(t *testing.T) {
 	deployed := crypto.CreateAddress(deployer, 0)
 
 	t.Run("tendermint", func(t *testing.T) {
-		testChargesExecutionGas(t, autonity_tendermint_0120.ContractAddress, func(config *params.ChainConfig) {
+		testChargesExecutionGas(t, autonity_tendermint_0120.AutonityContractAddress, func(config *params.ChainConfig) {
 			config.Tendermint = &params.TendermintConfig{}
 		})
 	})

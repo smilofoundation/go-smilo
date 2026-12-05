@@ -34,14 +34,14 @@ const (
 
 	//Autonity
 	AutonityVersionMajor = 0  // Major version component of the current release
-	AutonityVersionMinor = 10 // Minor version component of the current release
-	AutonityVersionPatch = 1  // Patch version component of the current release
+	AutonityVersionMinor = 12 // Minor version component of the current release
+	AutonityVersionPatch = 0  // Patch version component of the current release
 
 	//Smilo
 	SmiloVersionMajor = 1
 	SmiloVersionMinor = 10
 	SmiloVersionPatch = 16
-	SmiloMinorPatch   = 1 // the last number of the go-smilo release tag
+	SmiloMinorPatch   = 2 // the last number of the go-smilo release tag
 )
 
 // Version holds the textual GETH version string.

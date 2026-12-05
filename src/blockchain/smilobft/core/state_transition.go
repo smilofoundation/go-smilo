@@ -23,14 +23,15 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
+	"go-smilo/src/blockchain/smilobft/params/generated"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/log"
 
+	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
-	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/private"
 )
@@ -48,8 +49,10 @@ The state transitioning model does all the necessary work to work out a valid ne
 3) Create a new state object if the recipient is \0*32
 4) Value transfer
 == If contract creation ==
-  4a) Attempt to run transaction data
-  4b) If valid, use result as code for the new state object
+
+	4a) Attempt to run transaction data
+	4b) If valid, use result as code for the new state object
+
 == end ==
 5) Run Script section
 6) Derive new state root
@@ -280,25 +283,39 @@ func (st *StateTransition) preCheck() error {
 	return st.buyGas()
 }
 
+// isOracleVote tells if the message is a call of the vote function of the oracle contract. Upstream
+// (Autonity 0.12.0) lets a contract creation whose code starts with the selector of the vote function
+// pass this test (the check of the recipient is skipped when there is none): here a creation is never a vote.
+func isOracleVote(msg Message) bool {
+	if msg.To() == nil || *msg.To() != autonity_tendermint_0120.OracleContractAddress {
+		return false
+	}
+	method, err := generated.OracleAbi.MethodById(msg.Data())
+	if err != nil {
+		return false
+	}
+	return method.Name == "vote"
+}
+
 // TransitionDb will transition the state by applying the current message and
 // returning the evm execution result with following fields.
 //
-// - used gas:
-//      total gas used (including gas being refunded)
-// - returndata:
-//      the returned data from evm
-// - concrete execution error:
-//      various **EVM** error which aborts the execution,
-//      e.g. ErrOutOfGas, ErrExecutionReverted
+//   - used gas:
+//     total gas used (including gas being refunded)
+//   - returndata:
+//     the returned data from evm
+//   - concrete execution error:
+//     various **EVM** error which aborts the execution,
+//     e.g. ErrOutOfGas, ErrExecutionReverted
 //
 // However if any consensus issue encountered, return the error directly with
 // nil evm execution result.
 //
 // Quorum:
-// 1. Intrinsic gas is calculated based on the encrypted payload hash
-//    and NOT the actual private payload
-// 2. For private transactions, we only deduct intrinsic gas from the gas pool
-//    regardless the current node is party to the transaction or not
+//  1. Intrinsic gas is calculated based on the encrypted payload hash
+//     and NOT the actual private payload
+//  2. For private transactions, we only deduct intrinsic gas from the gas pool
+//     regardless the current node is party to the transaction or not
 func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 	// First check this message satisfies all consensus rules before
 	// applying the message. The rules include these clauses
@@ -429,7 +446,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		st.refundGas(st.refundQuotient())
 		// Autonity 0.6.0 (Tendermint) has a fixed contract address, the older
 		// versions derive it from the configured deployer.
-		addr := autonity_tendermint_0120.ContractAddress
+		addr := autonity_tendermint_0120.AutonityContractAddress
 		if st.evm.ChainConfig().Tendermint == nil {
 			var innerErr error
 			addr, innerErr = st.evm.ChainConfig().AutonityContractConfig.GetContractAddress()
@@ -437,7 +454,17 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 				return nil, innerErr
 			}
 		}
-		st.state.AddBalance(addr, new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.gasPrice), st.evm.Context.BlockNumber)
+		fee := new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.gasPrice)
+		if st.evm.ChainConfig().Tendermint != nil && vmerr == nil && isOracleVote(st.msg) {
+			// A successful vote of a validator to the oracle contract is free: what it paid for the gas
+			// it used, in coin and in SmiloPay, goes back to the sender and not to the Autonity contract.
+			st.state.AddBalance(st.msg.From(), fee, st.evm.Context.BlockNumber)
+			if fee.Sign() > 0 {
+				st.state.AddSmiloPay(st.msg.From(), fee)
+			}
+		} else {
+			st.state.AddBalance(addr, fee, st.evm.Context.BlockNumber)
+		}
 
 		return &ExecutionResult{UsedGas: st.gasUsed(), Err: vmerr, ReturnData: ret}, nil
 	} else {
@@ -510,7 +537,7 @@ func (st *StateTransition) refundGas(refundQuotient uint64) {
 	st.gp.AddGas(st.gas)
 }
 
-//TODO: smilopay
+// TODO: smilopay
 func (st *StateTransition) refundGasSmiloVersion() {
 	//refund := st.gasUsed()
 	// if GetRefund > gasUsed, then refund what is on GetRefund (GetRefund is used for contract suicide params.SuicideRefundGas)

@@ -38,7 +38,7 @@ func resultBackend(t *testing.T) (*EthAPIBackend, *core.BlockChain, common.Addre
 		genesis = gspec.MustCommit(db)
 	)
 	blocks, _ := core.GenerateChain(gspec.Config, genesis, ethash.NewFaker(), db, 5, nil)
-	chain, err := core.NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil, nil)
+	chain, err := core.NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	require.NoError(t, err)
 	_, err = chain.InsertChain(blocks)
 	require.NoError(t, err)

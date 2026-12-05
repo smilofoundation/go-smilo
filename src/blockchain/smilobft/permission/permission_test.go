@@ -161,7 +161,7 @@ func setup() {
 	if err = stack.Start(); err != nil {
 		t.Fatalf("failed to start test stack: %v", err)
 	}
-	backend = backends.NewSimulatedBackendFrom(ethereum)
+	backend = backends.NewSimulatedBackendFrom(ethereum.ChainDb(), ethereum.BlockChain())
 
 	if err := ethereum.StartMining(1); err != nil {
 		t.Fatal(err)

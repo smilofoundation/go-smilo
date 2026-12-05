@@ -2,28 +2,29 @@ package core
 
 import (
 	"context"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/messageutils"
-	tctypes "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-
+	"github.com/ethereum/go-ethereum/metrics"
+	"github.com/ethereum/go-ethereum/rlp"
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+	tctypes "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
-type ProposeService struct {
+type Proposer struct {
 	*Core
 }
 
-func (c *ProposeService) SendProposal(ctx context.Context, p *types.Block) {
+func (c *Proposer) SendProposal(ctx context.Context, p *types.Block) {
 	logger := c.logger.New("step", c.step)
 
 	// If I'm the proposer and I have the same height with the proposal
 	if c.Height().Cmp(p.Number()) == 0 && c.IsProposer() && !c.sentProposal {
-		proposalBlock := messageutils.NewProposal(c.Round(), c.Height(), c.validRound, p)
-		proposal, err := messageutils.Encode(proposalBlock)
+		proposalBlock := message.NewProposal(c.Round(), c.Height(), c.validRound, p, c.backend.Sign)
+		proposal, err := rlp.EncodeToBytes(proposalBlock)
 		if err != nil {
 			logger.Error("Failed to encode", "Round", proposalBlock.Round, "Height", proposalBlock.Height, "ValidRound", c.validRound)
 			return
@@ -32,26 +33,25 @@ func (c *ProposeService) SendProposal(ctx context.Context, p *types.Block) {
 		c.sentProposal = true
 		c.backend.SetProposedBlockHash(p.Hash())
 
-		c.LogProposalMessageEvent("MessageEvent(Proposal): Sent", *proposalBlock, c.address.String(), "broadcast")
+		if metrics.Enabled {
+			now := time.Now()
+			tctypes.ProposalSentTimer.Update(now.Sub(c.newRound))
+		}
+		c.LogProposalMessageEvent("MessageEvent(Proposal): Sent", proposalBlock, c.address.String(), "broadcast")
 
-		c.Br().Broadcast(ctx, &messageutils.Message{
-			Code:          messageutils.MsgProposal,
-			Msg:           proposal,
+		c.Br().SignAndBroadcast(ctx, &message.Message{
+			Code:          consensus.MsgProposal,
+			Payload:       proposal,
 			Address:       c.address,
 			CommittedSeal: []byte{},
 		})
 	}
 }
 
-func (c *ProposeService) HandleProposal(ctx context.Context, msg *messageutils.Message) error {
-	var proposal messageutils.Proposal
-	err := msg.Decode(&proposal)
-	if err != nil {
-		return constants.ErrFailedDecodeProposal
-	}
-
+func (c *Proposer) HandleProposal(ctx context.Context, msg *message.Message) error {
+	proposal := msg.ConsensusMsg.(*message.Proposal)
 	// Ensure we have the same view with the Proposal message
-	if err := c.CheckMessage(proposal.Round, proposal.Height, tctypes.Propose); err != nil {
+	if err := c.CheckMessage(proposal.Round, proposal.Height.Uint64(), tctypes.Propose); err != nil {
 		// If it's a future round proposal, the only upon condition
 		// that can be triggered is L49, but this requires more than F future round messages
 		// meaning that a future roundchange will happen before, as such, pushing the
@@ -66,16 +66,16 @@ func (c *ProposeService) HandleProposal(ctx context.Context, msg *messageutils.M
 				return err // do not gossip, TODO: accountability
 			}
 
-			if !c.IsProposerMsg(proposal.Round, msg.Address) {
-				c.logger.Warn("Ignore proposal messages from non-proposer")
+			if !c.IsFromProposer(proposal.Round, msg.Address) {
+				c.logger.Warn("Ignoring proposal from non-proposer")
 				return constants.ErrNotFromProposer
 			}
 			// We do not verify the proposal in this case.
-			roundMsgs.SetProposal(&proposal, msg, false)
+			roundMsgs.SetProposal(proposal, msg, false)
 
 			if roundMsgs.PrecommitsPower(roundMsgs.GetProposalHash()).Cmp(c.CommitteeSet().Quorum()) >= 0 {
-				if _, error := c.backend.VerifyProposal(*proposal.ProposalBlock); error != nil {
-					return error
+				if _, err2 := c.backend.VerifyProposal(proposal.ProposalBlock); err2 != nil {
+					return err2
 				}
 				c.logger.Debug("Committing old round proposal")
 				c.Commit(proposal.Round, roundMsgs)
@@ -86,28 +86,36 @@ func (c *ProposeService) HandleProposal(ctx context.Context, msg *messageutils.M
 	}
 
 	// Check if the message comes from curRoundMessages proposer
-	if !c.IsProposerMsg(c.Round(), msg.Address) {
+	if !c.IsFromProposer(c.Round(), msg.Address) {
 		c.logger.Warn("Ignore proposal messages from non-proposer")
 		return constants.ErrNotFromProposer
 	}
 
-	// Verify the proposal we received
-	if duration, err := c.backend.VerifyProposal(*proposal.ProposalBlock); err != nil {
-		c.logger.Warn("Verify the proposal we received", "msg", msg, "duration", duration, "proposal.ProposalBlock", proposal.ProposalBlock)
+	// received a current round proposal
+	if metrics.Enabled {
+		now := time.Now()
+		tctypes.ProposalReceivedTimer.Update(now.Sub(c.newRound))
+	}
 
+	// Verify the proposal we received
+	start := time.Now()
+	duration, err := c.backend.VerifyProposal(proposal.ProposalBlock)
+
+	if metrics.Enabled {
+		now := time.Now()
+		tctypes.ProposalVerifiedTimer.Update(now.Sub(start))
+	}
+
+	if err != nil {
 		if timeoutErr := c.proposeTimeout.StopTimer(); timeoutErr != nil {
-			c.logger.Warn("Verify the proposal timeoutErr", "msg", msg, "duration", duration,
-				"proposal.ProposalBlock", proposal.ProposalBlock, "timeoutErr", timeoutErr)
 			return timeoutErr
 		}
 		// if it's a future block, we will handle it again after the duration
 		// TODO: implement wiggle time / median time
 		if err == consensus.ErrFutureBlock {
-			c.logger.Warn("if it's a future block, we will handle it again after the duration", "err", err, "duration", duration)
-
 			c.StopFutureProposalTimer()
 			c.futureProposalTimer = time.AfterFunc(duration, func() {
-				c.SendEvent(backlogEvent{
+				c.SendEvent(backlogMessageEvent{
 					msg: msg,
 				})
 			})
@@ -123,7 +131,7 @@ func (c *ProposeService) HandleProposal(ctx context.Context, msg *messageutils.M
 	}
 
 	// Set the proposal for the current round
-	c.curRoundMessages.SetProposal(&proposal, msg, true)
+	c.curRoundMessages.SetProposal(proposal, msg, true)
 
 	c.LogProposalMessageEvent("MessageEvent(Proposal): Received", proposal, msg.Address.String(), c.address.String())
 
@@ -165,7 +173,7 @@ func (c *ProposeService) HandleProposal(ctx context.Context, msg *messageutils.M
 	return nil
 }
 
-func (c *ProposeService) HandleNewCandidateBlockMsg(ctx context.Context, candidateBlock *types.Block) {
+func (c *Proposer) HandleNewCandidateBlockMsg(ctx context.Context, candidateBlock *types.Block) {
 	if candidateBlock == nil {
 		return
 	}
@@ -193,13 +201,13 @@ func (c *ProposeService) HandleNewCandidateBlockMsg(ctx context.Context, candida
 	}
 }
 
-func (c *ProposeService) StopFutureProposalTimer() {
+func (c *Proposer) StopFutureProposalTimer() {
 	if c.futureProposalTimer != nil {
 		c.futureProposalTimer.Stop()
 	}
 }
 
-func (c *ProposeService) LogProposalMessageEvent(message string, proposal messageutils.Proposal, from, to string) {
+func (c *Proposer) LogProposalMessageEvent(message string, proposal *message.Proposal, from, to string) {
 	c.logger.Debug(message,
 		"type", "Proposal",
 		"from", from,

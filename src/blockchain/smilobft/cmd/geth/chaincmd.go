@@ -39,16 +39,16 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 	"gopkg.in/urfave/cli.v1"
 
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/metrics"
 	"go-smilo/src/blockchain/smilobft/cmd/utils"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/node"
 	"go-smilo/src/blockchain/smilobft/params"
-	"github.com/ethereum/go-ethereum/crypto"
-	"go-smilo/src/blockchain/smilobft/ethdb"
 )
 
 var (
@@ -530,7 +530,6 @@ func exportPreimages(ctx *cli.Context) error {
 	fmt.Printf("Export done in %v\n", time.Since(start))
 	return nil
 }
-
 
 // parseDumpConfig reads the arguments of the dump commands: the block, the key to start at and
 // the limits. It returns the config of the dump, the database and the state root of the block.

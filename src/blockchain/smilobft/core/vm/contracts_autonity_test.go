@@ -19,7 +19,7 @@ const testEnode = "enode://d73b857969c86415c0c000371bcebd9ed3cca6c376032b3f65e58
 // error flag (two words) back.
 func TestCheckEnode(t *testing.T) {
 	c := &checkEnode{}
-	out, err := c.Run([]byte(testEnode))
+	out, err := c.Run([]byte(testEnode), 0)
 	require.NoError(t, err)
 	require.Len(t, out, 64)
 	node, perr := enode.ParseV4(testEnode)
@@ -28,12 +28,12 @@ func TestCheckEnode(t *testing.T) {
 	require.Equal(t, false32Byte, out[32:], "no error")
 
 	// host names are accepted without being resolved
-	out, err = c.Run([]byte(strings.Replace(testEnode, "172.25.0.11", "node.invalid", 1)))
+	out, err = c.Run([]byte(strings.Replace(testEnode, "172.25.0.11", "node.invalid", 1)), 0)
 	require.NoError(t, err)
 	require.Equal(t, false32Byte, out[32:])
 
 	// an enode which does not parse is an answer with the error flag, not a failure of the call
-	out, err = c.Run([]byte("enode://nokey@1.2.3.4:1"))
+	out, err = c.Run([]byte("enode://nokey@1.2.3.4:1"), 0)
 	require.NoError(t, err)
 	require.Len(t, out, 64)
 	require.Equal(t, make([]byte, 32), out[:32])
@@ -41,7 +41,7 @@ func TestCheckEnode(t *testing.T) {
 
 	// bad input from any caller is an error, never a panic
 	for _, input := range [][]byte{nil, {}, make([]byte, maxEnodeInput+1)} {
-		_, err = c.Run(input)
+		_, err = c.Run(input, 0)
 		require.Error(t, err)
 	}
 }

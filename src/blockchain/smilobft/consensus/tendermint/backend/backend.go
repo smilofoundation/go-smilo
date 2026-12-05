@@ -6,7 +6,7 @@ import (
 	"errors"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/messageutils"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	tctypes "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
 	"math/big"
 	"sync"
@@ -15,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
+	"go-smilo/src/blockchain/smilobft/accounts/abi"
 
 	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/consensus"
@@ -49,7 +50,24 @@ var (
 )
 
 // New creates an Ethereum Backend for BFT core engine.
-func New(config *tendermintConfig.Config, privateKey *ecdsa.PrivateKey, db ethdb.Database, chainConfig *params.ChainConfig, vmConfig *vm.Config, customHandler *node.CustomHandler) *Backend {
+func New(config *tendermintConfig.Config,
+	privateKey *ecdsa.PrivateKey,
+	db ethdb.Database,
+	chainConfig *params.ChainConfig,
+	vmConfig *vm.Config,
+	services *node.TendermintServices,
+	evMux *cmn.TypeMux,
+	ms *tendermintCore.MsgStore,
+	logger log.Logger) *Backend {
+	if evMux == nil {
+		evMux = new(cmn.TypeMux)
+	}
+	if ms == nil {
+		ms = tendermintCore.NewMsgStore()
+	}
+	if logger == nil {
+		logger = log.New("addr", crypto.PubkeyToAddress(privateKey.PublicKey).String())
+	}
 	if chainConfig.Tendermint.BlockPeriod != 0 {
 		config.BlockPeriod = chainConfig.Tendermint.BlockPeriod
 	}
@@ -61,12 +79,9 @@ func New(config *tendermintConfig.Config, privateKey *ecdsa.PrivateKey, db ethdb
 	recentMessages, _ := lru.NewARC(inmemoryPeers)
 	knownMessages, _ := lru.NewARC(inmemoryMessages)
 
-	pub := crypto.PubkeyToAddress(privateKey.PublicKey).String()
-	logger := log.New("addr", pub)
-
 	backend := &Backend{
 		config:         config,
-		eventMux:       new(cmn.TypeMux),
+		eventMux:       evMux,
 		privateKey:     privateKey,
 		address:        crypto.PubkeyToAddress(privateKey.PublicKey),
 		logger:         logger,
@@ -77,17 +92,18 @@ func New(config *tendermintConfig.Config, privateKey *ecdsa.PrivateKey, db ethdb
 		recentMessages: recentMessages,
 		knownMessages:  knownMessages,
 		vmConfig:       vmConfig,
+		MsgStore:       ms,
+		jailed:         make(map[common.Address]uint64),
 	}
 
 	backend.pendingMessages.SetCapacity(ringCapacity)
-
 	core := tendermintCore.New(backend)
 	core.SetBlockPeriod(config.BlockPeriod)
-	if customHandler != nil {
-		core.SetBroadcastHandler(customHandler.Broadcaster)
-		core.SetPrevoter(customHandler.Prevoter)
-		core.SetPrecommitter(customHandler.Precommitter)
-		core.SetProposer(customHandler.Proposer)
+	if services != nil {
+		core.SetBroadcaster(services.Broadcaster)
+		core.SetPrevoter(services.Prevoter)
+		core.SetPrecommitter(services.Precommitter)
+		core.SetProposer(services.Proposer)
 	}
 	backend.core = core
 	return backend
@@ -113,6 +129,7 @@ type Backend struct {
 	coreStarted       bool
 	core              interfaces.Tendermint
 	stopped           chan struct{}
+	wg                sync.WaitGroup
 	coreMu            sync.RWMutex
 
 	// Snapshots for recent block to speed up reorgs
@@ -122,19 +139,24 @@ type Backend struct {
 	pendingMessages ring.Ring
 
 	// event subscription for ChainHeadEvent event
-	broadcaster consensus.Broadcaster
+	Broadcaster consensus.Broadcaster
 
 	//TODO: ARCChace is patented by IBM, so probably need to stop using it
+	//Update: patent has expired https://patents.google.com/patent/US7167953B2/en
 	recentMessages *lru.ARCCache // the cache of peer's messages
 	knownMessages  *lru.ARCCache // the cache of self messages
 
-	contractsMu sync.RWMutex
+	contractsMu sync.RWMutex //todo(youssef): is that necessary?
 	vmConfig    *vm.Config
+
+	MsgStore   *tendermintCore.MsgStore
+	jailed     map[common.Address]uint64
+	jailedLock sync.RWMutex
 }
 
 // GetCurrentHeightMessages returns the consensus messages of the current height.
-func (sb *Backend) GetCurrentHeightMessages() []*messageutils.Message {
-	return sb.core.GetCurrentHeightMessages()
+func (sb *Backend) GetCurrentHeightMessages() []*message.Message {
+	return sb.core.CurrentHeightMessages()
 }
 
 func (sb *Backend) BlockChain() *core.BlockChain {
@@ -146,7 +168,7 @@ func (sb *Backend) Address() common.Address {
 	return sb.address
 }
 
-// Broadcast implements tendermint.Backend.Broadcast
+// Broadcast implements tendermint.Backend.SignAndBroadcast
 func (sb *Backend) Broadcast(ctx context.Context, committee types.Committee, payload []byte) error {
 	// send to others
 	sb.Gossip(ctx, committee, payload)
@@ -172,9 +194,9 @@ func (sb *Backend) AskSync(header *types.Header) {
 		}
 	}
 
-	if sb.broadcaster != nil && len(targets) > 0 {
+	if sb.Broadcaster != nil && len(targets) > 0 {
 		for {
-			ps := sb.broadcaster.FindPeers(targets)
+			ps := sb.Broadcaster.FindPeers(targets)
 			// If we didn't find any peers try again in 10ms or exit if we have
 			// been stopped.
 			if len(ps) == 0 {
@@ -193,7 +215,7 @@ func (sb *Backend) AskSync(header *types.Header) {
 					break
 				}
 				sb.logger.Debug("Asking sync to", "addr", addr)
-				go p.Send(tendermintSyncMsg, []byte{}) //nolint
+				go p.Send(SyncMsg, []byte{}) //nolint
 
 				member := header.CommitteeMember(addr)
 				if member == nil {
@@ -219,8 +241,8 @@ func (sb *Backend) Gossip(ctx context.Context, committee types.Committee, payloa
 		}
 	}
 
-	if sb.broadcaster != nil && len(targets) > 0 {
-		ps := sb.broadcaster.FindPeers(targets)
+	if sb.Broadcaster != nil && len(targets) > 0 {
+		ps := sb.Broadcaster.FindPeers(targets)
 		if len(ps) == 0 {
 			log.Warn("Gossip FindPeers returned zero peers ....")
 		}
@@ -240,11 +262,11 @@ func (sb *Backend) Gossip(ctx context.Context, committee types.Committee, payloa
 			m.Add(hash, true)
 			sb.recentMessages.Add(addr, m)
 
-			err := p.Send(tendermintMsg, payload) //nolint
+			err := p.Send(TendermintMsg, payload) //nolint
 			if err != nil {
-				log.Error("Gossip, tendermintMsg message, FAIL!!!", "payload hash", hash.Hex(), "peer", p.String(), "err", err)
+				log.Error("Gossip, TendermintMsg message, FAIL!!!", "payload hash", hash.Hex(), "peer", p.String(), "err", err)
 			} else {
-				log.Debug("Gossip, tendermintMsg message, OK!!!", "payload hash", hash.Hex(), "peer", p.String())
+				log.Debug("Gossip, TendermintMsg message, OK!!!", "payload hash", hash.Hex(), "peer", p.String())
 			}
 		}
 	}
@@ -257,6 +279,10 @@ func (sb *Backend) KnownMsgHash() []common.Hash {
 		m = append(m, v.(common.Hash))
 	}
 	return m
+}
+
+func (sb *Backend) Logger() log.Logger {
+	return sb.logger
 }
 
 // Commit implements tendermint.Backend.Commit
@@ -281,9 +307,9 @@ func (sb *Backend) Commit(proposal *types.Block, round int64, seals [][]byte) er
 	// update block's header
 	updatedBlock := (*block).WithSeal(h)
 
-	sb.logger.Info("Committed", "address", sb.Address(), "hash", proposal.Hash(), "number", proposal.Number().Uint64())
+	sb.logger.Info("Committed block", "hash", proposal.Hash(), "height", proposal.Number().Uint64())
 	// - if the proposed and committed blocks are the same, send the proposed hash
-	//   to commit channel, which is being watched inside the engine.Seal() function.
+	//   to resultCh channel, which is being watched inside the worker.ResultLoop() function.
 	// - otherwise, we try to insert the block.
 	// -- if success, the ChainHeadEvent event will be broadcasted, try to build
 	//    the next block and the previous Seal() will be stopped.
@@ -298,9 +324,9 @@ func (sb *Backend) Commit(proposal *types.Block, round int64, seals [][]byte) er
 		return nil
 	}
 
-	if sb.broadcaster != nil {
+	if sb.Broadcaster != nil {
 		sb.logger.Debug("broadcaster Enqueue fetcherID updatedBlock")
-		sb.broadcaster.Enqueue(fetcherID, updatedBlock)
+		sb.Broadcaster.Enqueue(fetcherID, updatedBlock)
 	} else {
 		sb.logger.Debug("Failed broadcast Enqueue fetcherID updatedBlock, wtf ? ", "proposedBlockHash", sb.proposedBlockHash, "updatedBlock.Hash", updatedBlock.Hash())
 	}
@@ -324,11 +350,9 @@ var (
 )
 
 // VerifyProposal implements tendermint.Backend.VerifyProposal
-func (sb *Backend) VerifyProposal(proposal types.Block) (time.Duration, error) {
+func (sb *Backend) VerifyProposal(proposal *types.Block) (time.Duration, error) {
 	// Check if the proposal is a valid block
-	// TODO: fix always false statement and check for non nil
-	// TODO: use interface instead of type
-	block := &proposal
+	block := proposal
 	if block == nil {
 		sb.logger.Error("Invalid proposal, %v", proposal)
 		return 0, errInvalidProposal
@@ -367,10 +391,10 @@ func (sb *Backend) VerifyProposal(proposal types.Block) (time.Duration, error) {
 			receipts types.Receipts
 
 			usedGas        = new(uint64)
-			gp             = new(core.GasPool).AddGas(block.GasLimit())
-			header         = block.Header()
+			gp             = new(core.GasPool).AddGas(proposal.GasLimit())
+			header         = proposal.Header()
 			proposalNumber = header.Number.Uint64()
-			parent         = sb.blockchain.GetBlock(block.ParentHash(), block.NumberU64()-1)
+			parent         = sb.blockchain.GetBlock(proposal.ParentHash(), proposal.NumberU64()-1)
 		)
 
 		// We need to process all of the transaction to get the latest state to get the latest validators
@@ -381,13 +405,13 @@ func (sb *Backend) VerifyProposal(proposal types.Block) (time.Duration, error) {
 		}
 
 		// Validate the body of the proposal
-		if err = sb.blockchain.Validator().ValidateBody(block); err != nil {
+		if err = sb.blockchain.Validator().ValidateBody(proposal); err != nil {
 			return 0, err
 		}
 
 		// sb.blockchain.Processor().Process() was not called because it calls back Finalize() and would have modified the proposal
 		// Instead only the transactions are applied to the copied state
-		for i, tx := range block.Transactions() {
+		for i, tx := range proposal.Transactions() {
 			state.Prepare(tx.Hash(), i)
 			// Might be vulnerable to DoS Attack depending on gaslimit
 			// Todo : Double check
@@ -459,7 +483,7 @@ func (sb *Backend) Sign(data []byte) ([]byte, error) {
 	return crypto.Sign(hashData, sb.privateKey)
 }
 
-// CheckSignature implements tendermint.Backend.CheckSignature
+// CheckSignature implements tendermint.Backend.VerifySignature
 func (sb *Backend) CheckSignature(data []byte, address common.Address, sig []byte) error {
 	signer, err := types.GetSignatureAddress(data, sig)
 	if err != nil {
@@ -473,9 +497,8 @@ func (sb *Backend) CheckSignature(data []byte, address common.Address, sig []byt
 	return nil
 }
 
-func (sb *Backend) LastCommittedProposal() (*types.Block, common.Address) {
+func (sb *Backend) HeadBlock() (*types.Block, common.Address) {
 	block := sb.currentBlock()
-
 	var proposer common.Address
 	if block.Number().Cmp(common.Big0) > 0 {
 		var err error
@@ -498,12 +521,12 @@ func (sb *Backend) HasBadProposal(hash common.Hash) bool {
 }
 
 //func (sb *Backend) GetContractAddress() common.Address {
-//	return sb.blockchain.GetAutonityContractTendermint().Address()
+//	return sb.blockchain.ProtocolContracts().Address()
 //}
 
-func (sb *Backend) GetContractABI() string {
+func (sb *Backend) GetContractABI() *abi.ABI {
 	// after the contract is upgradable, call it from contract object rather than from conf.
-	return sb.blockchain.GetAutonityContractTendermint().StringABI()
+	return sb.blockchain.ProtocolContracts().ABI()
 }
 
 func (sb *Backend) CoreState() tctypes.TendermintState {
@@ -518,7 +541,7 @@ func (sb *Backend) CommitteeEnodes() []string {
 		return nil
 	}
 
-	enodes, err := sb.blockchain.GetAutonityContractTendermint().GetCommitteeEnodes(sb.blockchain.CurrentBlock(), state)
+	enodes, err := sb.blockchain.ProtocolContracts().CommitteeEnodes(sb.blockchain.CurrentBlock(), state)
 	if err != nil {
 		sb.logger.Error("Failed to get block committee", "err", err)
 		return nil
@@ -527,24 +550,23 @@ func (sb *Backend) CommitteeEnodes() []string {
 	return enodes.StrList
 }
 
-// Synchronize new connected peer with current height state
+// SyncPeer Synchronize new connected peer with current height messages
 func (sb *Backend) SyncPeer(address common.Address) {
-
-	if sb.broadcaster == nil {
+	if sb.Broadcaster == nil {
 		return
 	}
 
 	sb.logger.Info("Syncing", "peer", address)
 	targets := map[common.Address]struct{}{address: {}}
-	ps := sb.broadcaster.FindPeers(targets)
+	ps := sb.Broadcaster.FindPeers(targets)
 	p, connected := ps[address]
 	if !connected {
 		return
 	}
-	messages := sb.core.GetCurrentHeightMessages()
+	messages := sb.core.CurrentHeightMessages()
 	for _, msg := range messages {
 		//We do not save sync messages in the arc cache as recipient could not have been able to process some previous sent.
-		go p.Send(tendermintMsg, msg.GetPayload()) //nolint
+		go p.Send(TendermintMsg, msg.GetBytes()) //nolint
 	}
 }
 

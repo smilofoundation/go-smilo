@@ -3,7 +3,7 @@ package backend
 import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go-smilo/src/blockchain/smilobft/cmn/acdefault"
+	"go-smilo/src/blockchain/smilobft/params/generated"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"math/big"
 	"testing"
@@ -14,6 +14,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/rpc"
+
 )
 
 func TestGetCommittee(t *testing.T) {
@@ -23,7 +24,7 @@ func TestGetCommittee(t *testing.T) {
 	c := consensus.NewMockChainReader(ctrl)
 	h := &types.Header{Number: big.NewInt(1)}
 	c.EXPECT().GetHeaderByNumber(uint64(1)).Return(h)
-	API := &API{
+	api := &API{
 		chain: c,
 		getCommittee: func(header *types.Header, chain consensus.ChainReader) (types.Committee, error) {
 			if header == h && chain == c {
@@ -35,7 +36,7 @@ func TestGetCommittee(t *testing.T) {
 
 	bn := rpc.BlockNumber(1)
 
-	got, err := API.GetCommittee(&bn)
+	got, err := api.GetCommittee(&bn)
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 }
@@ -50,11 +51,11 @@ func TestGetCommitteeAtHash(t *testing.T) {
 		chain := consensus.NewMockChainReader(ctrl)
 		chain.EXPECT().GetHeaderByHash(hash).Return(nil)
 
-		API := &API{
+		api := &API{
 			chain: chain,
 		}
 
-		_, err := API.GetCommitteeAtHash(hash)
+		_, err := api.GetCommitteeAtHash(hash)
 		if err != errUnknownBlock {
 			t.Fatalf("expected %v, got %v", errUnknownBlock, err)
 		}
@@ -72,7 +73,7 @@ func TestGetCommitteeAtHash(t *testing.T) {
 
 		want := types.Committee{}
 
-		API := &API{
+		api := &API{
 			chain: c,
 			getCommittee: func(header *types.Header, chain consensus.ChainReader) (types.Committee, error) {
 				if header == h && chain == c {
@@ -82,7 +83,7 @@ func TestGetCommitteeAtHash(t *testing.T) {
 			},
 		}
 
-		got, err := API.GetCommitteeAtHash(hash)
+		got, err := api.GetCommitteeAtHash(hash)
 		require.NoError(t, err)
 		require.Equal(t, want, got)
 	})
@@ -95,13 +96,13 @@ func TestAPIGetContractABI(t *testing.T) {
 	_, err = chain.InsertChain(types.Blocks{block})
 	require.Nil(t, err)
 
-	want := acdefault.ABI()
+	want := generated.AutonityAbi
 
-	API := &API{
+	api := &API{
 		tendermint: engine,
 	}
 
-	got := API.GetContractABI()
+	got := *api.GetContractABI()
 	assert.Equal(t, want, got)
 }
 
@@ -112,7 +113,7 @@ func TestAPIGetContractAddress(t *testing.T) {
 	_, err = chain.InsertChain(types.Blocks{block})
 	assert.Nil(t, err)
 
-	want := autonity_tendermint_0120.ContractAddress
+	want := autonity_tendermint_0120.AutonityContractAddress
 
 	API := &API{
 		tendermint: engine,

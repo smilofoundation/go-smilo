@@ -2,7 +2,7 @@ package core
 
 import (
 	"github.com/ethereum/go-ethereum/common"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/messageutils"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	tctypes "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"math/big"
@@ -35,7 +35,7 @@ func (c *Core) handleStateDump(e tctypes.CoreStateRequestEvent) {
 	state := tctypes.TendermintState{
 		Client:            c.address,
 		BlockPeriod:       c.blockPeriod,
-		CurHeightMessages: msgForDump(c.GetCurrentHeightMessages()),
+		CurHeightMessages: msgForDump(c.CurrentHeightMessages()),
 		BacklogMessages:   getBacklogMsgs(c),
 		UncheckedMsgs:     getBacklogUncheckedMsgs(c),
 		// tendermint Core state:
@@ -75,7 +75,7 @@ func (c *Core) handleStateDump(e tctypes.CoreStateRequestEvent) {
 
 func getBacklogUncheckedMsgs(c *Core) []*tctypes.MsgForDump {
 	result := make([]*tctypes.MsgForDump, 0)
-	for _, ms := range c.backlogUnchecked {
+	for _, ms := range c.backlogUntrusted {
 		result = append(result, msgForDump(ms)...)
 	}
 
@@ -94,19 +94,19 @@ func getBacklogMsgs(c *Core) []*tctypes.MsgForDump {
 	return result
 }
 
-func msgForDump(msgs []*messageutils.Message) []*tctypes.MsgForDump {
+func msgForDump(msgs []*message.Message) []*tctypes.MsgForDump {
 	result := make([]*tctypes.MsgForDump, 0, len(msgs))
 	for _, m := range msgs {
 		msg := new(tctypes.MsgForDump)
 		msg.Message = *m
 		msg.Power = m.GetPower()
-		msg.Hash = types.RLPHash(m.Payload)
+		msg.Hash = types.RLPHash(m.Bytes)
 
 		// in case of haven't decode msg yet, set round and height as -1.
 		msg.Round = -1
 		msg.Height = big.NewInt(-1)
-		msg.Round, _ = m.Round()
-		msg.Height, _ = m.Height()
+		msg.Round = m.R()
+		msg.Height = big.NewInt(int64(m.H()))
 		result = append(result, msg)
 	}
 	return result
@@ -145,7 +145,7 @@ func getRoundState(c *Core) []tctypes.RoundState {
 	return states
 }
 
-func blockHashes(messages map[common.Hash]map[common.Address]messageutils.Message) []common.Hash {
+func blockHashes(messages map[common.Hash]map[common.Address]message.Message) []common.Hash {
 	blockHashes := make([]common.Hash, 0, len(messages))
 	for key := range messages {
 		blockHashes = append(blockHashes, key)
@@ -153,7 +153,7 @@ func blockHashes(messages map[common.Hash]map[common.Address]messageutils.Messag
 	return blockHashes
 }
 
-func getVoteState(s *messageutils.MessagesMap, round int64) (common.Hash, []tctypes.VoteState, []tctypes.VoteState) {
+func getVoteState(s *message.MessagesMap, round int64) (common.Hash, []tctypes.VoteState, []tctypes.VoteState) {
 	p := common.Hash{}
 
 	if s.GetOrCreate(round).Proposal() != nil && s.GetOrCreate(round).Proposal().ProposalBlock != nil {

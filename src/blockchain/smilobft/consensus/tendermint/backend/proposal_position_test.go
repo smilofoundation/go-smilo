@@ -25,7 +25,7 @@ func TestProposalMustExtendTheHead(t *testing.T) {
 	// not a block from the future
 	time.Sleep(time.Duration(engine.config.BlockPeriod) * time.Second)
 	verify := func() error {
-		_, err := engine.VerifyProposal(*block)
+		_, err := engine.VerifyProposal(block)
 		return err
 	}
 	assert.NoError(t, verify(), "the next block")

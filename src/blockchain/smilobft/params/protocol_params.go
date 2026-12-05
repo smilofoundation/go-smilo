@@ -134,7 +134,6 @@ const (
 
 	// Precompiled contract gas prices
 
-	EnodeCheckGas       uint64 = 5000 // Gas needed to validate an enode URL (Autonity 0.8.4 raised it from 1)
 	EcrecoverGas        uint64 = 3000 // Elliptic curve sender recovery gas price
 	Sha256BaseGas       uint64 = 60   // Base price for a SHA256 operation
 	Sha256PerWordGas    uint64 = 12   // Per-word price for a SHA256 operation
@@ -155,6 +154,9 @@ const (
 	SmiloMaximumExtraDataSize uint64 = 65 // Maximum size extra data may be after Genesis.
 	// Quorum - payload for a transaction, the size of the buffer to 128kb to match the maximum allowed in chain config
 	QuorumMaxPayloadBufferSize uint64 = 128
+
+	AutonityEnodeCheckGas       uint64 = 5000 // Price for enode checker precompiled contracts
+	AutonityAFDContractGasPerKB uint64 = 5000 // Price Unit for per KB data input for autonity AFD contracts
 
 	Bls12381G1AddGas          uint64 = 600    // Price for BLS12-381 elliptic curve G1 point addition
 	Bls12381G1MulGas          uint64 = 12000  // Price for BLS12-381 elliptic curve G1 point scalar multiplication

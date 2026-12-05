@@ -22,96 +22,140 @@ import (
 	"path/filepath"
 	"testing"
 
+	"crypto/ecdsa"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
 const (
-	proofTestKey      = "a4b489752489e0f47e410b8e8cbb1ac1b56770d202ffd45b346ca8355c602c91"
-	proofTestTreasury = "0x850c1eb8d190e05845ad7f84ac95a318c8aab07f"
+	proofTestNodeKey   = "f1ab65d8d07ab6a7a2ab8419fa5bbaf8938f45556387d43f3f15967bc599a579"
+	proofTestOracleKey = "198227888008a50b57bfb4d70ef5c4a3ef085538b148842fe3628b9005d66301"
+	proofTestTreasury  = "0x850c1eb8d190e05845ad7f84ac95a318c8aab07f"
+	// the proof Autonity's own command (0.12.0) gives for these keys and this treasury
+	proofGolden = "0xbb20d3fc5401cdf47ef59db8b581552a02023f10abd9bed4386ccdceb8522e7646bb72efcd669b98301fb040f2772c5553da50e0ee541aa84a5e67ff35e5c22c0123dce5d268ac692308a5f046c5a605da3ac66aff78810615eff008318b2e16001fe8d4e8735180cc46fe80e84a4580d80b82d51161676342cd54c6854faa823200"
 )
 
-// The contract recovers the address of the node key from the proof, with the prefix of an
-// Ethereum signed message over the 20 bytes of the treasury address.
-func TestEnodeProofRecoversToTheNodeKey(t *testing.T) {
-	key, err := crypto.HexToECDSA(proofTestKey)
+// The contract recovers the address of the node key and the one of the oracle key from the proof, with
+// the prefix of an Ethereum signed message over the 20 bytes of the treasury address: the node key signs
+// first, the oracle key second.
+func TestOwnershipProofRecoversToBothKeys(t *testing.T) {
+	nodeKey, err := crypto.HexToECDSA(proofTestNodeKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oracleKey, err := crypto.HexToECDSA(proofTestOracleKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	treasury := common.HexToAddress(proofTestTreasury)
-	proof, err := enodeProof(key, treasury.Bytes())
+	proof, err := ownershipProof(nodeKey, oracleKey, treasury.Bytes())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(proof) != 130 {
+		t.Fatalf("the proof has %d bytes, the contract wants 130", len(proof))
 	}
 	prefix := fmt.Sprintf("\x19Ethereum Signed Message:\n%d", len(treasury))
 	hash := crypto.Keccak256([]byte(prefix), treasury.Bytes())
-	pub, err := crypto.SigToPub(hash, proof)
-	if err != nil {
-		t.Fatal(err)
+	for i, want := range []*ecdsa.PrivateKey{nodeKey, oracleKey} {
+		pub, err := crypto.SigToPub(hash, proof[i*65:(i+1)*65])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if crypto.PubkeyToAddress(*pub) != crypto.PubkeyToAddress(want.PublicKey) {
+			t.Errorf("signature %d recovers to %x, want %x", i, crypto.PubkeyToAddress(*pub), crypto.PubkeyToAddress(want.PublicKey))
+		}
 	}
-	if crypto.PubkeyToAddress(*pub) != crypto.PubkeyToAddress(key.PublicKey) {
-		t.Errorf("the proof recovers to %x, want the node key %x", crypto.PubkeyToAddress(*pub), crypto.PubkeyToAddress(key.PublicKey))
+	if got := hexutil.Encode(proof); got != proofGolden {
+		t.Errorf("proof: have %s, want the one of Autonity's command %s", got, proofGolden)
 	}
 }
 
-func TestGenEnodeProof(t *testing.T) {
+func TestGenOwnershipProof(t *testing.T) {
 	tests := []struct {
-		name, key, treasury, output string
-		useFile                     bool
+		name, nodeKey, oracleKey, treasury, output string
+		useNodeKeyFile, useOracleKeyFile           bool
 	}{
 		{
-			name:     "incorrect key in file",
-			key:      proofTestKey + "@",
-			treasury: proofTestTreasury,
-			output:   "Fatal: Failed to load the private key: invalid character '@' at end of key file\n",
-			useFile:  true,
+			name: "incorrect node key file", nodeKey: proofTestNodeKey + "@", oracleKey: proofTestOracleKey, treasury: proofTestTreasury,
+			output:         "Fatal: Failed to load the node private key: invalid character '@' at end of key file\n",
+			useNodeKeyFile: true, useOracleKeyFile: true,
 		},
 		{
-			name:     "incorrect key hex",
-			key:      proofTestKey + "@",
-			treasury: proofTestTreasury,
-			output:   "Fatal: Failed to parse the private key: invalid hex character '@' in private key\n",
+			name: "incorrect node key hex", nodeKey: proofTestNodeKey + "@", oracleKey: proofTestOracleKey, treasury: proofTestTreasury,
+			output: "Fatal: Failed to parse the node private key: invalid hex character '@' in private key\n",
 		},
 		{
-			name:     "incorrect treasury format",
-			key:      proofTestKey,
-			treasury: proofTestTreasury[2:],
-			output:   "Fatal: Failed to decode: hex string without 0x prefix\n",
-			useFile:  true,
+			name: "incorrect oracle key file", nodeKey: proofTestNodeKey, oracleKey: proofTestOracleKey + "@", treasury: proofTestTreasury,
+			output:           "Fatal: Failed to load the oracle private key: invalid character '@' at end of key file\n",
+			useOracleKeyFile: true,
 		},
 		{
-			// the proof Autonity's own command gives for this key and treasury
-			name:     "success with a key file",
-			key:      proofTestKey,
-			treasury: proofTestTreasury,
-			output:   "Signature hex: 0x2de76b1226530c7b1fc84e3cedfce6ade854ba8e3a65c0e214695fe814f4411c3c2c884053648d9ad8dfa57855d67f5911fd18687440314cd7916bc6619eaf5c01\n",
-			useFile:  true,
+			name: "incorrect oracle key hex", nodeKey: proofTestNodeKey, oracleKey: proofTestOracleKey + "@", treasury: proofTestTreasury,
+			output: "Fatal: Failed to parse the oracle private key: invalid hex character '@' in private key\n",
 		},
 		{
-			name:     "success with a key in hex",
-			key:      proofTestKey,
-			treasury: proofTestTreasury,
-			output:   "Signature hex: 0x2de76b1226530c7b1fc84e3cedfce6ade854ba8e3a65c0e214695fe814f4411c3c2c884053648d9ad8dfa57855d67f5911fd18687440314cd7916bc6619eaf5c01\n",
+			name: "incorrect treasury format", nodeKey: proofTestNodeKey, oracleKey: proofTestOracleKey, treasury: proofTestTreasury[2:],
+			output:         "Fatal: Failed to decode: hex string without 0x prefix\n",
+			useNodeKeyFile: true, useOracleKeyFile: true,
+		},
+		{
+			name: "success with key files", nodeKey: proofTestNodeKey, oracleKey: proofTestOracleKey, treasury: proofTestTreasury,
+			output:         "Signature hex: " + proofGolden + "\n",
+			useNodeKeyFile: true, useOracleKeyFile: true,
+		},
+		{
+			name: "success with keys in hex", nodeKey: proofTestNodeKey, oracleKey: proofTestOracleKey, treasury: proofTestTreasury,
+			output: "Signature hex: " + proofGolden + "\n",
+		},
+		{
+			name: "success with a node key file and an oracle key in hex", nodeKey: proofTestNodeKey, oracleKey: proofTestOracleKey, treasury: proofTestTreasury,
+			output:         "Signature hex: " + proofGolden + "\n",
+			useNodeKeyFile: true,
+		},
+		{
+			name: "success with a node key in hex and an oracle key file", nodeKey: proofTestNodeKey, oracleKey: proofTestOracleKey, treasury: proofTestTreasury,
+			output:           "Signature hex: " + proofGolden + "\n",
+			useOracleKeyFile: true,
 		},
 	}
 	for _, test := range tests {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			var geth *testgeth
-			if test.useFile {
-				keyfile := filepath.Join(tmpdir(t), "key.prv")
-				if err := ioutil.WriteFile(keyfile, []byte(test.key), 0600); err != nil {
+			dir := tmpdir(t)
+			args := []string{"genOwnershipProof"}
+			if test.useNodeKeyFile {
+				file := filepath.Join(dir, "nodekey.prv")
+				if err := ioutil.WriteFile(file, []byte(test.nodeKey), 0600); err != nil {
 					t.Fatal(err)
 				}
-				geth = runGeth(t, "genEnodeProof", "--nodekey", keyfile, test.treasury)
+				args = append(args, "--nodekey", file)
 			} else {
-				geth = runGeth(t, "genEnodeProof", "--nodekeyhex", test.key, test.treasury)
+				args = append(args, "--nodekeyhex", test.nodeKey)
 			}
+			if test.useOracleKeyFile {
+				file := filepath.Join(dir, "oraclekey.prv")
+				if err := ioutil.WriteFile(file, []byte(test.oracleKey), 0600); err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, "--oraclekey", file)
+			} else {
+				args = append(args, "--oraclekeyhex", test.oracleKey)
+			}
+			geth := runGeth(t, append(args, test.treasury)...)
 			defer geth.ExpectExit()
 			geth.Expect(test.output)
 		})
 	}
+}
+
+// A proof without the oracle key is refused: the contract of 0.12.0 wants two signatures.
+func TestGenOwnershipProofNeedsTheOracleKey(t *testing.T) {
+	geth := runGeth(t, "genOwnershipProof", "--nodekeyhex", proofTestNodeKey, proofTestTreasury)
+	defer geth.ExpectExit()
+	geth.ExpectRegexp("Fatal: The oracle key is not provided.*\\n")
 }
 
 func TestGenNodeKey(t *testing.T) {
