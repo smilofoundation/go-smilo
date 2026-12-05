@@ -36,6 +36,11 @@ for t in $tests; do
 			awk 'BEGIN { RS = ""; ORS = "\n\n" } /(^|\n)goroutine [0-9]+ / && /smilobft\/(consensus\/[a-z]+\/|miner\/)/' "$work/$t.log" | head -n 1500 || true
 			echo "--- end of the log:"
 		fi
+		# The tail shows the end of a long run only. What a node did about its peers,
+		# syncing and the committee before it is what explains a node which fell behind.
+		echo "--- peers, syncing and the committee (first 60 lines):"
+		grep -aE 'newly authorized peer|Adding p2p peer|Removing p2p peer|Disconnecting|dropping peer|part of the consensus committee|Network syncing|Synchronisation|Imported new chain segment.*blocks[^=]{0,12}=[0-9]{2,}' "$work/$t.log" | head -n 60 || true
+		echo "--- end of the log:"
 		tail -n 100 "$work/$t.log"
 		echo "::endgroup::"
 	fi
