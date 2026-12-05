@@ -2,6 +2,7 @@ package params
 
 import (
 	"github.com/stretchr/testify/require"
+	"math/big"
 	"net"
 	"testing"
 
@@ -116,15 +117,29 @@ func TestPrepareAutonityContract_AddsUserAddress(t *testing.T) {
 }
 
 func TestAccountabilityGenesis(t *testing.T) {
-	require.NoError(t, DefaultAccountabilityGenesis.Validate(), "the default accountability genesis")
+	require.NoError(t, DefaultAccountabilityConfig.Validate(), "the default accountability genesis")
 
 	for name, mutate := range map[string]func(*AccountabilityGenesis){
 		"no slashing rate precision (the contract divides by it)": func(a *AccountabilityGenesis) { a.SlashingRatePrecision = 0 },
 		"no innocence proof window":                               func(a *AccountabilityGenesis) { a.InnocenceProofSubmissionWindow = 0 },
-		"no range of the latest events":                           func(a *AccountabilityGenesis) { a.LatestAccountabilityEventsRange = 0 },
 	} {
-		genesis := *DefaultAccountabilityGenesis
+		genesis := *DefaultAccountabilityConfig
 		mutate(&genesis)
 		require.Error(t, genesis.Validate(), name)
 	}
+}
+
+// Autonity 0.12.1 writes the symbols of the oracle with a dash (NTN-USD), as the oracle servers do, and gives the supply
+// control contract every coin which can exist.
+func TestDefaultGenesisOfTheSystemContracts(t *testing.T) {
+	for _, symbol := range append(append([]string{}, OracleInitialSymbols...), DefaultAcuContractGenesis.Symbols...) {
+		require.Contains(t, symbol, "-", "symbol %q", symbol)
+		require.NotContains(t, symbol, "/", "symbol %q", symbol)
+	}
+	require.Contains(t, OracleInitialSymbols, "NTN-USD")
+	require.Contains(t, OracleInitialSymbols, "ATN-USD")
+	max := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
+	require.Equal(t, 0, max.Cmp((*big.Int)(DefaultSupplyControlGenesis.InitialAllocation)))
+	require.NoError(t, DefaultAccountabilityConfig.Validate())
+	require.NoError(t, TestAccountabilityConfig.Validate())
 }

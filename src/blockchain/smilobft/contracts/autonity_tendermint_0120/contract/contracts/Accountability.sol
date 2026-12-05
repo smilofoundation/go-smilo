@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: LGPL-3.0-only
 pragma solidity ^0.8.19;
 
 import "./interfaces/IAccountability.sol";
@@ -8,7 +8,6 @@ contract Accountability is IAccountability {
 
     struct Config {
         uint256 innocenceProofSubmissionWindow;
-        uint256 latestAccountabilityEventsRange;
 
         // Slashing parameters
         uint256 baseSlashingRateLow;
