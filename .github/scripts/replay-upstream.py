@@ -41,12 +41,20 @@ SKIP_RANGE = re.compile(
 
 
 # packages upstream keeps under common/ which go-smilo keeps in its own cmn/
-CMN = ("acdefault", "graph", "keygenerator", "ratelimit", "etherutils")
+CMN = ("acdefault", "graph", "keygenerator", "ratelimit", "etherutils", "fixsizecache")
 
 
 def is_cmn(path):
     parts = path.split("/")
     return len(parts) >= 2 and parts[0] == "common" and parts[1] in CMN
+
+
+# packages under the vendored ones which go-smilo has of its own (BLS, Autonity's crypto helpers)
+OURS_UNDER_VENDORED = ("crypto/blst", "crypto/autcrypto")
+
+
+def is_ours_under_vendored(path):
+    return any(path == p or path.startswith(p + "/") for p in OURS_UNDER_VENDORED)
 
 
 def contract_dir():
@@ -59,6 +67,8 @@ def contract_dir():
 
 def our_path(path, contract):
     # cmn is not a copy of common: changes to common belong to the vendored package
+    if is_ours_under_vendored(path):
+        return SM + path
     if path.split("/")[0] in VENDORED and not is_cmn(path):
         return "vendor/github.com/ethereum/go-ethereum/" + path
     for prefix, target in (
@@ -72,6 +82,7 @@ def our_path(path, contract):
         ("common/keygenerator/", SM + "cmn/keygenerator/"),
         ("common/ratelimit/", SM + "cmn/ratelimit/"),
         ("common/etherutils/", SM + "cmn/etherutils/"),
+        ("common/fixsizecache/", SM + "cmn/fixsizecache/"),
     ):
         if path.startswith(prefix):
             return target + path[len(prefix):]
@@ -85,10 +96,13 @@ def rewrite_imports(data, path, contract):
 
     def repl(match):
         rest = match.group(1)
-        if rest.split("/")[0] in VENDORED and not is_cmn(rest):
+        if rest.split("/")[0] in VENDORED and not is_cmn(rest) and not is_ours_under_vendored(rest):
             return '"github.com/ethereum/go-ethereum/' + rest + '"'
         if rest in ("autonity", "contracts/autonity"):
             rest = "contracts/" + package
+        elif rest.startswith("autonity/"):
+            # a package of the Autonity contract package (autonity/bindings since 1.1.1)
+            rest = "contracts/" + package + "/" + rest[len("autonity/"):]
         elif is_cmn(rest):
             rest = "cmn/" + rest[len("common/"):]
         return '"go-smilo/' + SM + rest + '"'
@@ -100,6 +114,11 @@ def rewrite_imports(data, path, contract):
     text = re.sub(r'"github\.com/(?:clearmatics/autonity|autonity/autonity|ethereum/go-ethereum)/([^"]+)"', repl, text)
     # the root package (interfaces.go): `ethereum "github.com/autonity/autonity"`
     text = re.sub(r'"github\.com/(?:clearmatics/autonity|autonity/autonity|ethereum/go-ethereum)"', '"go-smilo/' + SM.rstrip("/") + '"', text)
+    # helpers which upstream added to its copy of common: go-smilo has them in cmn
+    text, n = re.subn(r"\bcommon\.(VoteCap|QuorumCap|Contribution|Max|Pow2|Big4|Big5|NilValue)\b", r"cmn.\1", text)
+    cmn_import = '"go-smilo/' + SM + 'cmn"'
+    if n and cmn_import not in text:
+        text = text.replace("import (", "import (\n\t" + cmn_import, 1)
     return text.encode("utf-8", "surrogateescape")
 
 
