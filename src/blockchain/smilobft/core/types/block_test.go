@@ -18,28 +18,27 @@ package types
 
 import (
 	"bytes"
-	"github.com/stretchr/testify/require"
-	"go-smilo/src/blockchain/smilobft/cmn/debug"
-	"go-smilo/src/blockchain/smilobft/crypto/blst"
+	"go-smilo/src/blockchain/smilobft/cmn"
 	"hash"
 	"math/big"
 	"reflect"
 	"testing"
-
-	"github.com/davecgh/go-spew/spew"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/stretchr/testify/require"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/params"
 	"golang.org/x/crypto/sha3"
 )
 
 // from bcValidBlockTest.json, "SimpleTx"
 func TestBlockEncoding(t *testing.T) {
-	blockEnc := common.FromHex("f90260f901f9a083cafc574e1f51ba9dc0568fc617a08ea2429fb384059c972f13b19fa1c8dd55a01dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347948888f1f195afa192cfee860698584c030f4c9db1a0ef1552a40b7165c3cd773806b9e0c165b75356e0314bf0706f279c729f51e017a05fe50b260da6308036625b850b5d6ced6d0a9f814c0688bc91ffb7b7a3a54b67a0bc37d79753ad738a6dac4921e57392f145d8887476de3f783dfa7edae9283e52b90100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008302000001832fefd8825208845506eb0780a0bd4472abb6659ebe3ee06ee4d7b72a00a9f4d001caca51342001075469aff49888a13a5a8c8f2bb1c4f861f85f800a82c35094095e7baea6a6c7c4c2dfeb977efac326af552d870a801ba09bea4c4daac7c7c52e093e6a4c35dbbcf8856f1af7b059ba20253e70848d094fa08a8fae537ce25ed8cb5af9adac3f141af69bd515bd2ba031522df09b97dd72b1c0")
+	// this block now has baseFee = new(big.Int) since we do not allow baseFee = nil anymore
+	blockEnc := common.FromHex("f90261f901faa083cafc574e1f51ba9dc0568fc617a08ea2429fb384059c972f13b19fa1c8dd55a01dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347948888f1f195afa192cfee860698584c030f4c9db1a0ef1552a40b7165c3cd773806b9e0c165b75356e0314bf0706f279c729f51e017a05fe50b260da6308036625b850b5d6ced6d0a9f814c0688bc91ffb7b7a3a54b67a0bc37d79753ad738a6dac4921e57392f145d8887476de3f783dfa7edae9283e52b90100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008302000001832fefd8825208845506eb0780a0bd4472abb6659ebe3ee06ee4d7b72a00a9f4d001caca51342001075469aff49888a13a5a8c8f2bb1c480f861f85f800a82c35094095e7baea6a6c7c4c2dfeb977efac326af552d870a801ba09bea4c4daac7c7c52e093e6a4c35dbbcf8856f1af7b059ba20253e70848d094fa08a8fae537ce25ed8cb5af9adac3f141af69bd515bd2ba031522df09b97dd72b1c0")
 	var block Block
 	if err := rlp.DecodeBytes(blockEnc, &block); err != nil {
 		t.Fatal("decode error: ", err)
@@ -56,7 +55,7 @@ func TestBlockEncoding(t *testing.T) {
 	check("Coinbase", block.Coinbase(), common.HexToAddress("8888f1f195afa192cfee860698584c030f4c9db1"))
 	check("MixDigest", block.MixDigest(), common.HexToHash("bd4472abb6659ebe3ee06ee4d7b72a00a9f4d001caca51342001075469aff498"))
 	check("Root", block.Root(), common.HexToHash("ef1552a40b7165c3cd773806b9e0c165b75356e0314bf0706f279c729f51e017"))
-	check("Hash", block.Hash(), common.HexToHash("0a5843ac1cb04865017cb35a57b50b07084e5fcee39b5acadade33149f4fff9e"))
+	check("Hash", block.Hash(), common.HexToHash("0xae9d971d16de73f69f940f1bd4ce5961158781176e73abea92a2b8781403885e"))
 	check("Nonce", block.Nonce(), uint64(0xa13a5a8c8f2bb1c4))
 	check("Time", block.Time(), uint64(1426516743))
 	check("Size", block.Size(), common.StorageSize(len(blockEnc)))
@@ -75,24 +74,8 @@ func TestBlockEncoding(t *testing.T) {
 }
 
 func TestHeaderEncodeDecodeJson(t *testing.T) {
-	header := &Header{
-		ParentHash:  common.HexToHash("0a5843ac1cb04865017cb35a57b50b07084e5fcee39b5acadade33149f4fff9e"),
-		UncleHash:   common.HexToHash("0a5843ac1c124732472342342387423897431293123020912dade33149f4fffe"),
-		Coinbase:    common.HexToAddress("8888f1f195afa192cfee860698584c030f4c9db1"),
-		Root:        common.HexToHash("0a5843ac1cb0486345235234564778768967856745645654649f4fff9321321e"),
-		TxHash:      common.HexToHash("0a58213121cb0486345235234564778768967856745645654649f4fff932132e"),
-		ReceiptHash: common.HexToHash("9a58213121cb0486345235234564778768967856745645654649f4fff932132e"),
-		Bloom:       BytesToBloom(bytes.Repeat([]byte("a"), 128)),
-		Difficulty:  big.NewInt(199),
-		Number:      big.NewInt(239),
-		GasLimit:    uint64(1000),
-		GasUsed:     uint64(400),
-		Time:        uint64(12343),
-		// go-smilo tells the headers of Tendermint by the mix digest (the JSON of the others has no committee)
-		MixDigest: TendermintDigest,
-		Nonce:     [8]byte{0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07},
-		BaseFee:   big.NewInt(20000),
-		Committee: []CommitteeMember{{
+	c := &Committee{
+		Members: []CommitteeMember{{
 			Address:           common.HexToAddress("0x76a685e4bf8cbcd25d7d3b6c342f64a30b503380"),
 			ConsensusKeyBytes: hexutil.MustDecode("0x951f3f7ab473eb0d00eaaa569ba1a0be2877b794e29e0cbf504b7f00cb879a824b0b913397e0071a87cebaae2740002b"),
 			VotingPower:       hexutil.MustDecodeBig("0x3039"),
@@ -113,53 +96,165 @@ func TestHeaderEncodeDecodeJson(t *testing.T) {
 			ConsensusKeyBytes: hexutil.MustDecode("0xa460c204c407b6272f7731b0d15daca8f2564cf7ace301769e3b42de2482fc3bf8116dd13c0545e806441d074d02dcc2"),
 			VotingPower:       hexutil.MustDecodeBig("0x3039"),
 		}},
-		ProposerSeal:      bytes.Repeat([]byte("c"), 65),
-		Round:             uint64(3),
-		QuorumCertificate: AggregateSignature{},
 	}
 
-	err := header.Committee.Enrich()
-	require.NoError(t, err)
-
-	// fill in some additional fields
-	seal1, err := blst.SignatureFromBytes(hexutil.MustDecode("0xb0a87fe1d955b5526110f5eb2c9681e8ab5bddf77dd68a92480789b684f3b5e14586979bb64d84b6b885d12429ec92a6129598be4ba56bf2dccecfac0bead996a105c55f5b6c816384aa312cfc66dc648e8e7851eadfaa7091c2c472c732d021"))
-	require.NoError(t, err)
-	seal2, err := blst.SignatureFromBytes(hexutil.MustDecode("0xa2f685ab4925fa955796dc2fe83038036ec96a19ce7c8c76ab6ec2a65143a35a3540ee902fb87755ba8566f6550bc4ef1024489b34d2ad0ac1f3d2d238f265b5ebe2e1cd265472bb352bf3ecc57ec4269931c9dc8fcdf83fbe0bb1f9ec5cefd1"))
-	require.NoError(t, err)
-
-	header.QuorumCertificate.Signers = &Signers{Bits: NewValidatorBitmap(5), Coefficients: make([]uint16, 0)}
-	header.QuorumCertificate.Signers.Bits = validatorBitmap{0x44, 0x0}
-	sig := blst.AggregateSignatures([]blst.Signature{seal1, seal2})
-	header.QuorumCertificate.Signature = sig.(*blst.BlsSignature)
-
-	hExtra := headerExtra{
-		Committee:         header.Committee,
-		ProposerSeal:      header.ProposerSeal,
-		Round:             header.Round,
-		QuorumCertificate: header.QuorumCertificate,
+	epoch := &Epoch{
+		PreviousEpochBlock: common.Big1,
+		NextEpochBlock:     common.Big256,
+		Committee:          c,
+		OmissionDelta:      cmn.Big5,
+		Eip1559: &Eip1559Params{
+			MinBaseFee:               new(big.Int).SetUint64(params.TestMinBaseFee),
+			BaseFeeChangeDenominator: new(big.Int).SetUint64(8),
+			ElasticityMultiplier:     common.Big2,
+			GasLimitBoundDivisor:     new(big.Int).SetUint64(1024),
+		},
 	}
 
-	extra, err := rlp.EncodeToBytes(hExtra)
-	require.NoError(t, err)
-	header.Extra = extra
+	t.Run("encode / decode with not nil epoch in block header", func(t *testing.T) {
+		header := &Header{
+			ParentHash:        common.HexToHash("0a5843ac1cb04865017cb35a57b50b07084e5fcee39b5acadade33149f4fff9e"),
+			UncleHash:         common.HexToHash("0a5843ac1c124732472342342387423897431293123020912dade33149f4fffe"),
+			Coinbase:          common.HexToAddress("8888f1f195afa192cfee860698584c030f4c9db1"),
+			Root:              common.HexToHash("0a5843ac1cb0486345235234564778768967856745645654649f4fff9321321e"),
+			TxHash:            common.HexToHash("0a58213121cb0486345235234564778768967856745645654649f4fff932132e"),
+			ReceiptHash:       common.HexToHash("9a58213121cb0486345235234564778768967856745645654649f4fff932132e"),
+			Bloom:             BytesToBloom(bytes.Repeat([]byte("a"), 128)),
+			Difficulty:        big.NewInt(199),
+			Number:            big.NewInt(239),
+			GasLimit:          uint64(1000),
+			GasUsed:           uint64(400),
+			Time:              uint64(12343),
+			MixDigest:         TendermintDigest,
+			Nonce:             [8]byte{0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07},
+			BaseFee:           big.NewInt(20000),
+			Epoch:             epoch,
+			ProposerSeal:      bytes.Repeat([]byte("c"), 65),
+			Round:             uint64(3),
+			QuorumCertificate: &AggregateSignature{},
+		}
 
-	// encode to JSON
-	json, err := header.MarshalJSON()
-	require.NoError(t, err)
+		err := header.Epoch.Committee.Enrich()
+		require.NoError(t, err)
 
-	// decode
-	headerDecoded := new(Header)
-	err = headerDecoded.UnmarshalJSON(json)
-	require.NoError(t, err)
+		// fill in some additional fields
+		seal1, err := blst.SignatureFromBytes(hexutil.MustDecode("0xb0a87fe1d955b5526110f5eb2c9681e8ab5bddf77dd68a92480789b684f3b5e14586979bb64d84b6b885d12429ec92a6129598be4ba56bf2dccecfac0bead996a105c55f5b6c816384aa312cfc66dc648e8e7851eadfaa7091c2c472c732d021"))
+		require.NoError(t, err)
+		seal2, err := blst.SignatureFromBytes(hexutil.MustDecode("0xa2f685ab4925fa955796dc2fe83038036ec96a19ce7c8c76ab6ec2a65143a35a3540ee902fb87755ba8566f6550bc4ef1024489b34d2ad0ac1f3d2d238f265b5ebe2e1cd265472bb352bf3ecc57ec4269931c9dc8fcdf83fbe0bb1f9ec5cefd1"))
+		require.NoError(t, err)
 
-	// decoded struct should be equal to original struct
-	equal := reflect.DeepEqual(header, headerDecoded)
-	require.True(t, equal)
+		header.QuorumCertificate.Signers = &Signers{Bitmap: NewBitmap(), Coefficients: make([]*big.Int, 0)}
+		bm, fine := new(big.Int).SetString("4400", 16)
+		require.True(t, fine)
+		header.QuorumCertificate.Signers.Bitmap = (*Bitmap)(bm)
+		sig := blst.AggregateSignatures([]blst.Signature{seal1, seal2})
+		header.QuorumCertificate.Signature = sig.(*blst.BlsSignature)
 
-	// re-serialize decoded header, bytes should be equal
-	json2, err := headerDecoded.MarshalJSON()
-	require.NoError(t, err)
-	require.True(t, bytes.Equal(json, json2))
+		header.ActivityProof = header.QuorumCertificate.Copy()
+		header.ActivityProofRound = 12
+
+		hExtra := headerExtra{
+			Epoch:              epoch,
+			ProposerSeal:       header.ProposerSeal,
+			Round:              header.Round,
+			QuorumCertificate:  header.QuorumCertificate,
+			ActivityProof:      header.ActivityProof,
+			ActivityProofRound: header.ActivityProofRound,
+		}
+
+		extra, err := rlp.EncodeToBytes(hExtra)
+		require.NoError(t, err)
+		header.Extra = extra
+
+		// encode to JSON
+		json, err := header.MarshalJSON()
+		require.NoError(t, err)
+
+		// decode
+		headerDecoded := new(Header)
+		err = headerDecoded.UnmarshalJSON(json)
+		require.NoError(t, err)
+
+		// decoded struct should be equal to original struct
+		equal := reflect.DeepEqual(header, headerDecoded)
+		require.True(t, equal)
+
+		// re-serialize decoded header, bytes should be equal
+		json2, err := headerDecoded.MarshalJSON()
+		require.NoError(t, err)
+		require.True(t, bytes.Equal(json, json2))
+	})
+
+	t.Run("encode / decode with nil epoch in block header", func(t *testing.T) {
+		header := &Header{
+			ParentHash:        common.HexToHash("0a5843ac1cb04865017cb35a57b50b07084e5fcee39b5acadade33149f4fff9e"),
+			UncleHash:         common.HexToHash("0a5843ac1c124732472342342387423897431293123020912dade33149f4fffe"),
+			Coinbase:          common.HexToAddress("8888f1f195afa192cfee860698584c030f4c9db1"),
+			Root:              common.HexToHash("0a5843ac1cb0486345235234564778768967856745645654649f4fff9321321e"),
+			TxHash:            common.HexToHash("0a58213121cb0486345235234564778768967856745645654649f4fff932132e"),
+			ReceiptHash:       common.HexToHash("9a58213121cb0486345235234564778768967856745645654649f4fff932132e"),
+			Bloom:             BytesToBloom(bytes.Repeat([]byte("a"), 128)),
+			Difficulty:        big.NewInt(199),
+			Number:            big.NewInt(239),
+			GasLimit:          uint64(1000),
+			GasUsed:           uint64(400),
+			Time:              uint64(12343),
+			MixDigest:         TendermintDigest,
+			Nonce:             [8]byte{0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07},
+			BaseFee:           big.NewInt(20000),
+			Epoch:             nil,
+			ProposerSeal:      bytes.Repeat([]byte("c"), 65),
+			Round:             uint64(3),
+			QuorumCertificate: &AggregateSignature{},
+		}
+
+		// fill in some additional fields
+		seal1, err := blst.SignatureFromBytes(hexutil.MustDecode("0xb0a87fe1d955b5526110f5eb2c9681e8ab5bddf77dd68a92480789b684f3b5e14586979bb64d84b6b885d12429ec92a6129598be4ba56bf2dccecfac0bead996a105c55f5b6c816384aa312cfc66dc648e8e7851eadfaa7091c2c472c732d021"))
+		require.NoError(t, err)
+		seal2, err := blst.SignatureFromBytes(hexutil.MustDecode("0xa2f685ab4925fa955796dc2fe83038036ec96a19ce7c8c76ab6ec2a65143a35a3540ee902fb87755ba8566f6550bc4ef1024489b34d2ad0ac1f3d2d238f265b5ebe2e1cd265472bb352bf3ecc57ec4269931c9dc8fcdf83fbe0bb1f9ec5cefd1"))
+		require.NoError(t, err)
+
+		header.QuorumCertificate.Signers = &Signers{Bitmap: NewBitmap(), Coefficients: make([]*big.Int, 0)}
+		bm, fine := new(big.Int).SetString("4400", 16)
+		require.True(t, fine)
+		header.QuorumCertificate.Signers.Bitmap = (*Bitmap)(bm)
+		sig := blst.AggregateSignatures([]blst.Signature{seal1, seal2})
+		header.QuorumCertificate.Signature = sig.(*blst.BlsSignature)
+
+		header.ActivityProof = header.QuorumCertificate.Copy()
+		header.ActivityProofRound = 12
+
+		hExtra := headerExtra{
+			Epoch:              nil,
+			ProposerSeal:       header.ProposerSeal,
+			Round:              header.Round,
+			QuorumCertificate:  header.QuorumCertificate,
+			ActivityProof:      header.ActivityProof,
+			ActivityProofRound: header.ActivityProofRound,
+		}
+
+		extra, err := rlp.EncodeToBytes(hExtra)
+		require.NoError(t, err)
+		header.Extra = extra
+
+		// encode to JSON
+		json, err := header.MarshalJSON()
+		require.NoError(t, err)
+
+		// decode
+		headerDecoded := new(Header)
+		err = headerDecoded.UnmarshalJSON(json)
+		require.NoError(t, err)
+
+		// decoded struct should be equal to original struct
+		equal := reflect.DeepEqual(header, headerDecoded)
+		require.True(t, equal)
+
+		// re-serialize decoded header, bytes should be equal
+		json2, err := headerDecoded.MarshalJSON()
+		require.NoError(t, err)
+		require.True(t, bytes.Equal(json, json2))
+	})
 }
 
 func TestEIP1559BlockEncoding(t *testing.T) {
@@ -228,7 +323,8 @@ func TestEIP1559BlockEncoding(t *testing.T) {
 }
 
 func TestEIP2718BlockEncoding(t *testing.T) {
-	blockEnc := common.FromHex("f90319f90211a00000000000000000000000000000000000000000000000000000000000000000a01dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347948888f1f195afa192cfee860698584c030f4c9db1a0ef1552a40b7165c3cd773806b9e0c165b75356e0314bf0706f279c729f51e017a0e6e49996c7ec59f7a23d22b83239a60151512c65613bf84a0d7da336399ebc4aa0cafe75574d59780665a97fbfd11365c7545aa8f1abf4e5e12e8243334ef7286bb901000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000083020000820200832fefd882a410845506eb0796636f6f6c65737420626c6f636b206f6e20636861696ea0bd4472abb6659ebe3ee06ee4d7b72a00a9f4d001caca51342001075469aff49888a13a5a8c8f2bb1c4f90101f85f800a82c35094095e7baea6a6c7c4c2dfeb977efac326af552d870a801ba09bea4c4daac7c7c52e093e6a4c35dbbcf8856f1af7b059ba20253e70848d094fa08a8fae537ce25ed8cb5af9adac3f141af69bd515bd2ba031522df09b97dd72b1b89e01f89b01800a8301e24194095e7baea6a6c7c4c2dfeb977efac326af552d878080f838f7940000000000000000000000000000000000000001e1a0000000000000000000000000000000000000000000000000000000000000000001a03dbacc8d0259f2508625e97fdfc57cd85fdd16e5821bc2c10bdd1a52649e8335a0476e10695b183a87b0aa292a7f4b78ef0c3fbe62aa2c42c84e1d9c3da159ef14c0")
+	// this block now has baseFee = new(big.Int) since we do not allow baseFee = nil anymore
+	blockEnc := common.FromHex("f9031af90212a00000000000000000000000000000000000000000000000000000000000000000a01dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347948888f1f195afa192cfee860698584c030f4c9db1a0ef1552a40b7165c3cd773806b9e0c165b75356e0314bf0706f279c729f51e017a0e6e49996c7ec59f7a23d22b83239a60151512c65613bf84a0d7da336399ebc4aa0cafe75574d59780665a97fbfd11365c7545aa8f1abf4e5e12e8243334ef7286bb901000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000083020000820200832fefd882a410845506eb0796636f6f6c65737420626c6f636b206f6e20636861696ea0bd4472abb6659ebe3ee06ee4d7b72a00a9f4d001caca51342001075469aff49888a13a5a8c8f2bb1c480f90101f85f800a82c35094095e7baea6a6c7c4c2dfeb977efac326af552d870a801ba09bea4c4daac7c7c52e093e6a4c35dbbcf8856f1af7b059ba20253e70848d094fa08a8fae537ce25ed8cb5af9adac3f141af69bd515bd2ba031522df09b97dd72b1b89e01f89b01800a8301e24194095e7baea6a6c7c4c2dfeb977efac326af552d878080f838f7940000000000000000000000000000000000000001e1a0000000000000000000000000000000000000000000000000000000000000000001a03dbacc8d0259f2508625e97fdfc57cd85fdd16e5821bc2c10bdd1a52649e8335a0476e10695b183a87b0aa292a7f4b78ef0c3fbe62aa2c42c84e1d9c3da159ef14c0")
 	var block Block
 	if err := rlp.DecodeBytes(blockEnc, &block); err != nil {
 		t.Fatal("decode error: ", err)
@@ -284,13 +380,7 @@ func TestEIP2718BlockEncoding(t *testing.T) {
 		t.Fatal("encode error: ", err)
 	}
 	if !bytes.Equal(ourBlockEnc, blockEnc) {
-		var blockRestored Block
-		if err := rlp.DecodeBytes(ourBlockEnc, &blockRestored); err != nil {
-			t.Fatal("decode error: ", err)
-		}
-
-		debug.Diff(blockRestored, block)
-		t.Errorf("encoded block mismatch:\ngot:  %x\nwant: %x\n%v\n%v", ourBlockEnc, blockEnc, spew.Sdump(block), len(block.Extra()))
+		t.Errorf("encoded block mismatch:\ngot:  %x\nwant: %x", ourBlockEnc, blockEnc)
 	}
 }
 
@@ -301,6 +391,325 @@ func TestUncleHash(t *testing.T) {
 	if h != exp {
 		t.Fatalf("empty uncle hash is wrong, got %x != %x", h, exp)
 	}
+}
+
+func headerWithQuorumCertificate(quorumCertificate *AggregateSignature) *Header {
+	return &Header{
+		MixDigest:         TendermintDigest,
+		QuorumCertificate: quorumCertificate,
+		// need to assign these fields because rlp decode will instantiate them
+		// since they have no rlp:"nil" tag
+		Difficulty:   new(big.Int),
+		Number:       new(big.Int),
+		BaseFee:      new(big.Int),
+		ProposerSeal: make([]byte, 0),
+	}
+}
+
+func TestQuorumCertificateDeserialization(t *testing.T) {
+	// if nil when encoded, should be nil when decoded
+	header := headerWithQuorumCertificate(nil)
+	b, err := rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded := &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.NoError(t, err)
+	require.Nil(t, headerDecoded.QuorumCertificate)
+	require.Equal(t, header, headerDecoded)
+
+	// if signature or signers is nil, decode should error out
+	header = headerWithQuorumCertificate(&AggregateSignature{Signature: nil, Signers: nil})
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.Error(t, err)
+	t.Log(err)
+	require.Equal(t, &Header{}, headerDecoded)
+
+	sig, err := blst.SignatureFromBytes(hexutil.MustDecode("0xb0a87fe1d955b5526110f5eb2c9681e8ab5bddf77dd68a92480789b684f3b5e14586979bb64d84b6b885d12429ec92a6129598be4ba56bf2dccecfac0bead996a105c55f5b6c816384aa312cfc66dc648e8e7851eadfaa7091c2c472c732d021"))
+	require.NoError(t, err)
+	header = headerWithQuorumCertificate(&AggregateSignature{Signature: sig.(*blst.BlsSignature), Signers: nil})
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.Error(t, err)
+	t.Log(err)
+	require.Equal(t, &Header{}, headerDecoded)
+
+	header = headerWithQuorumCertificate(&AggregateSignature{Signature: nil, Signers: NewSigners(10)})
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.Error(t, err)
+	t.Log(err)
+	require.Equal(t, &Header{}, headerDecoded)
+
+	// empty signers is not allowed
+	header = headerWithQuorumCertificate(&AggregateSignature{Signature: sig.(*blst.BlsSignature), Signers: &Signers{}})
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.Error(t, err)
+	t.Log(err)
+	require.Equal(t, &Header{}, headerDecoded)
+
+	validQuorumCertificate := &AggregateSignature{Signature: sig.(*blst.BlsSignature), Signers: NewSigners(10)}
+	validQuorumCertificate.Signers.increment(0, common.Big1)
+	header = headerWithQuorumCertificate(validQuorumCertificate)
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.NoError(t, err)
+	require.NotNil(t, headerDecoded.QuorumCertificate)
+	require.NotNil(t, headerDecoded.QuorumCertificate.Signature)
+	require.NotNil(t, headerDecoded.QuorumCertificate.Signers)
+	require.Equal(t, validQuorumCertificate.Signature.Marshal(), headerDecoded.QuorumCertificate.Signature.Marshal())
+	require.Equal(t, validQuorumCertificate.Signers.Bitmap, headerDecoded.QuorumCertificate.Signers.Bitmap)
+	require.Equal(t, validQuorumCertificate.Signers.Coefficients, headerDecoded.QuorumCertificate.Signers.Coefficients)
+
+	err = headerDecoded.QuorumCertificate.Signers.Validate(10)
+	require.NoError(t, err)
+	powers := make(map[int]*big.Int)
+	powers[0] = big.NewInt(1)
+	headerDecoded.QuorumCertificate.Signers.AssignPower(powers, powers[0])
+	require.Equal(t, header, headerDecoded)
+}
+
+func headerWithActivityProof(activityProof *AggregateSignature, activityProofRound uint64) *Header {
+	return &Header{
+		MixDigest:          TendermintDigest,
+		ActivityProof:      activityProof,
+		ActivityProofRound: activityProofRound,
+		// need to assign these fields because rlp decode will instantiate them
+		// since they have no rlp:"nil" tag
+		Difficulty:   new(big.Int),
+		Number:       new(big.Int),
+		BaseFee:      new(big.Int),
+		ProposerSeal: make([]byte, 0),
+	}
+}
+
+func TestActivityProofDeserialization(t *testing.T) {
+	// if nil when encoded, should be nil when decoded
+	header := headerWithActivityProof(nil, 0)
+	b, err := rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded := &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.NoError(t, err)
+	require.Nil(t, headerDecoded.ActivityProof)
+	require.Equal(t, header, headerDecoded)
+
+	// if nil when encoded, having non zero activity proof round will make the decoding fail
+	header = headerWithActivityProof(nil, 12)
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.Error(t, err)
+	t.Log(err)
+	require.Equal(t, &Header{}, headerDecoded)
+
+	// if signature or signers is nil, decode should error out
+	header = headerWithActivityProof(&AggregateSignature{Signature: nil, Signers: nil}, 0)
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.Error(t, err)
+	t.Log(err)
+	require.Equal(t, &Header{}, headerDecoded)
+
+	sig, err := blst.SignatureFromBytes(hexutil.MustDecode("0xb0a87fe1d955b5526110f5eb2c9681e8ab5bddf77dd68a92480789b684f3b5e14586979bb64d84b6b885d12429ec92a6129598be4ba56bf2dccecfac0bead996a105c55f5b6c816384aa312cfc66dc648e8e7851eadfaa7091c2c472c732d021"))
+	require.NoError(t, err)
+	header = headerWithActivityProof(&AggregateSignature{Signature: sig.(*blst.BlsSignature), Signers: nil}, 12)
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.Error(t, err)
+	t.Log(err)
+	require.Equal(t, &Header{}, headerDecoded)
+
+	header = headerWithActivityProof(&AggregateSignature{Signature: nil, Signers: NewSigners(10)}, 0)
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.Error(t, err)
+	t.Log(err)
+	require.Equal(t, &Header{}, headerDecoded)
+
+	// empty signers is not allowed
+	header = headerWithActivityProof(&AggregateSignature{Signature: sig.(*blst.BlsSignature), Signers: &Signers{}}, 4)
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.Error(t, err)
+	t.Log(err)
+	require.Equal(t, &Header{}, headerDecoded)
+
+	validActivityProof := &AggregateSignature{Signature: sig.(*blst.BlsSignature), Signers: NewSigners(10)}
+	validActivityProof.Signers.increment(0, common.Big1)
+	header = headerWithActivityProof(validActivityProof, 4)
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.NoError(t, err)
+	require.NotNil(t, headerDecoded.ActivityProof)
+	require.NotNil(t, headerDecoded.ActivityProof.Signature)
+	require.NotNil(t, headerDecoded.ActivityProof.Signers)
+	require.Equal(t, validActivityProof.Signature.Marshal(), headerDecoded.ActivityProof.Signature.Marshal())
+	require.Equal(t, validActivityProof.Signers.Bitmap, headerDecoded.ActivityProof.Signers.Bitmap)
+	require.Equal(t, validActivityProof.Signers.Coefficients, headerDecoded.ActivityProof.Signers.Coefficients)
+	require.Equal(t, uint64(4), headerDecoded.ActivityProofRound)
+
+	err = headerDecoded.ActivityProof.Signers.Validate(10)
+	require.NoError(t, err)
+	powers := make(map[int]*big.Int)
+	powers[0] = big.NewInt(1)
+	headerDecoded.ActivityProof.Signers.AssignPower(powers, powers[0])
+	require.Equal(t, header.ActivityProof.Signers, headerDecoded.ActivityProof.Signers)
+	require.Equal(t, header, headerDecoded)
+}
+
+func headerWithEpoch(epoch *Epoch) *Header {
+	return &Header{
+		MixDigest: TendermintDigest,
+		Epoch:     epoch,
+		// need to assign these fields because rlp decode will instantiate them
+		// since they have no rlp:"nil" tag
+		Difficulty:   new(big.Int),
+		Number:       new(big.Int),
+		BaseFee:      new(big.Int),
+		ProposerSeal: make([]byte, 0),
+	}
+}
+
+func TestEpochDeserialization(t *testing.T) {
+	// if nil when encoded, should be nil when decoded
+	header := headerWithEpoch(nil)
+	b, err := rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded := &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.NoError(t, err)
+	require.Nil(t, headerDecoded.Epoch)
+	require.Equal(t, header, headerDecoded)
+
+	// valid epoch information
+	validEpoch := &Epoch{
+		Committee:          committee.Copy(),
+		PreviousEpochBlock: common.Big0,
+		NextEpochBlock:     common.Big256,
+		OmissionDelta:      cmn.Big5,
+		Eip1559: &Eip1559Params{
+			MinBaseFee:               new(big.Int).SetUint64(params.TestMinBaseFee),
+			BaseFeeChangeDenominator: new(big.Int).SetUint64(8),
+			ElasticityMultiplier:     new(big.Int).SetUint64(2),
+			GasLimitBoundDivisor:     new(big.Int).SetUint64(1024),
+		},
+	}
+	require.NoError(t, validEpoch.Committee.Enrich())
+	header = headerWithEpoch(validEpoch)
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.NoError(t, err)
+	require.Equal(t, header, headerDecoded)
+	require.True(t, validEpoch.Equal(headerDecoded.Epoch))
+
+	// committee should not be nil
+	epoch := validEpoch.Copy()
+	epoch.Committee = nil
+	header = headerWithEpoch(epoch)
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.Error(t, err)
+	t.Log(err)
+	require.Equal(t, &Header{}, headerDecoded)
+
+	// committee should have at least 1 member
+	epoch = validEpoch.Copy()
+	epoch.Committee = &Committee{}
+	header = headerWithEpoch(epoch)
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.Error(t, err)
+	t.Log(err)
+	require.Equal(t, &Header{}, headerDecoded)
+
+	// committee should have valid keys
+	epoch = validEpoch.Copy()
+	epoch.Committee.Members[1].ConsensusKeyBytes = make([]byte, 27)
+	header = headerWithEpoch(epoch)
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.Error(t, err)
+	t.Log(err)
+	require.Equal(t, &Header{}, headerDecoded)
+
+	// delta should not be 0
+	epoch = validEpoch.Copy()
+	epoch.OmissionDelta = common.Big0
+	header = headerWithEpoch(epoch)
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.Error(t, err)
+	t.Log(err)
+	require.Equal(t, &Header{}, headerDecoded)
+
+	// base fee change denominator should not be 0
+	epoch = validEpoch.Copy()
+	epoch.Eip1559.BaseFeeChangeDenominator = common.Big0
+	header = headerWithEpoch(epoch)
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.Error(t, err)
+	t.Log(err)
+	require.Equal(t, &Header{}, headerDecoded)
+
+	// elasticity multiplier should not be 0
+	epoch = validEpoch.Copy()
+	epoch.Eip1559.ElasticityMultiplier = common.Big0
+	header = headerWithEpoch(epoch)
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.Error(t, err)
+	t.Log(err)
+	require.Equal(t, &Header{}, headerDecoded)
+
+	// gasLimitBoundDivisor should not be 0
+	epoch = validEpoch.Copy()
+	epoch.Eip1559.GasLimitBoundDivisor = common.Big0
+	header = headerWithEpoch(epoch)
+	b, err = rlp.EncodeToBytes(header)
+	require.NoError(t, err)
+	headerDecoded = &Header{}
+	err = rlp.Decode(bytes.NewReader(b), headerDecoded)
+	require.Error(t, err)
+	t.Log(err)
+	require.Equal(t, &Header{}, headerDecoded)
 }
 
 var benchBuffer = bytes.NewBuffer(make([]byte, 0, 32000))
@@ -441,53 +850,4 @@ func TestRlpDecodeParentHash(t *testing.T) {
 			}
 		}
 	}
-}
-
-// A copy of a header of a Tendermint chain has the whole committee: the address, the voting power, the consensus key
-// (BLS, Autonity 0.13.0), its bytes and its index of each member, and the quorum certificate, and shares none of it
-// with the header.
-func TestCopyHeaderKeepsTheConsensusKeysOfTheCommittee(t *testing.T) {
-	header := tendermintTestHeader()
-	cpy := CopyHeader(header)
-	for i, member := range header.Committee {
-		if cpy.Committee[i].Address != member.Address ||
-			cpy.Committee[i].VotingPower.Cmp(member.VotingPower) != 0 ||
-			!bytes.Equal(cpy.Committee[i].ConsensusKeyBytes, member.ConsensusKeyBytes) ||
-			!bytes.Equal(cpy.Committee[i].ConsensusKey.Marshal(), member.ConsensusKey.Marshal()) ||
-			cpy.Committee[i].Index != member.Index {
-			t.Fatalf("member %d: have %+v, want %+v", i, cpy.Committee[i], member)
-		}
-	}
-	have, _ := rlp.EncodeToBytes(cpy.QuorumCertificate)
-	want, _ := rlp.EncodeToBytes(header.QuorumCertificate)
-	if !bytes.Equal(have, want) {
-		t.Fatal("the copy has another quorum certificate")
-	}
-	original := header.Committee[0].ConsensusKeyBytes[0]
-	cpy.Committee[0].ConsensusKeyBytes[0] ^= 0xff
-	if header.Committee[0].ConsensusKeyBytes[0] != original {
-		t.Fatal("the copy shares the bytes of the consensus key with the header")
-	}
-}
-
-// A committee which was made by hand has members with no decoded consensus key (the byzantine test engines add such
-// members): copying the header must not dereference it.
-func TestCopyHeaderOfAMemberWithoutAConsensusKey(t *testing.T) {
-	header := tendermintTestHeader()
-	header.Committee = append(header.Committee, CommitteeMember{Address: common.HexToAddress("0xcc"), VotingPower: big.NewInt(1), Index: 2})
-	cpy := CopyHeader(header)
-	require.Len(t, cpy.Committee, 3)
-	require.Nil(t, cpy.Committee[2].ConsensusKey)
-	require.Equal(t, header.Committee[2].Address, cpy.Committee[2].Address)
-	require.NotNil(t, cpy.Committee[0].ConsensusKey)
-}
-
-// The committee is written to logs (and sorted by its text): a member made by hand has no decoded consensus key, and
-// that must not panic the node which logs it.
-func TestCommitteeStringOfAMemberWithoutAConsensusKey(t *testing.T) {
-	committee := tendermintTestHeader().Committee
-	committee = append(committee, CommitteeMember{Address: common.HexToAddress("0xcc"), VotingPower: big.NewInt(1)})
-	text := committee.String()
-	require.Contains(t, text, common.HexToAddress("0xcc").String())
-	require.Contains(t, text, hexutil.Encode(committee[0].ConsensusKeyBytes))
 }

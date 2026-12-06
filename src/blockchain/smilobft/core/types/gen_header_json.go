@@ -14,7 +14,9 @@ import (
 
 var _ = (*headerMarshaling)(nil)
 
-// MarshalJSON marshals as JSON.
+// MarshalJSON marshals as JSON. The fields of a Tendermint header (proposer seal, round, activity proof round,
+// quorum certificate, epoch, activity proof) are fields of the JSON object only for a Tendermint header: the headers
+// of the other engines are the headers of Ethereum.
 func (h Header) MarshalJSON() ([]byte, error) {
 	type Header struct {
 		ParentHash  common.Hash    `json:"parentHash"       gencodec:"required"`
@@ -32,7 +34,7 @@ func (h Header) MarshalJSON() ([]byte, error) {
 		Extra       hexutil.Bytes  `json:"extraData"        gencodec:"required"`
 		MixDigest   common.Hash    `json:"mixHash"          gencodec:"required"`
 		Nonce       BlockNonce     `json:"nonce"            gencodec:"required"`
-		BaseFee     *hexutil.Big   `json:"baseFeePerGas" rlp:"optional"`
+		BaseFee     *hexutil.Big   `json:"baseFeePerGas"`
 		Hash        common.Hash    `json:"hash"`
 	}
 	var enc Header
@@ -52,18 +54,17 @@ func (h Header) MarshalJSON() ([]byte, error) {
 	enc.MixDigest = h.MixDigest
 	enc.Nonce = h.Nonce
 	enc.BaseFee = (*hexutil.Big)(h.BaseFee)
-
+	enc.Hash = h.Hash()
 	if h.MixDigest == TendermintDigest {
-		// the fields of a Tendermint header are fields of the JSON object: the RPC says the
-		// same, and a client reads them with UnmarshalJSON. They are not hidden in extraData.
-		enc.Hash = h.Hash()
 		return json.Marshal(&struct {
 			*Header
-			Committee         []MarshalledMember `json:"committee"`
-			ProposerSeal      hexutil.Bytes      `json:"proposerSeal"`
-			Round             hexutil.Uint64     `json:"round"`
-			QuorumCertificate AggregateSignature `json:"quorumCertificate"`
-		}{&enc, h.Committee.Marshalled(), h.ProposerSeal, hexutil.Uint64(h.Round), h.QuorumCertificate})
+			ProposerSeal       hexutil.Bytes       `json:"proposerSeal"`
+			Round              hexutil.Uint64      `json:"round"`
+			ActivityProofRound hexutil.Uint64      `json:"activityProofRound"`
+			QuorumCertificate  *AggregateSignature `json:"quorumCertificate"`
+			Epoch              *Epoch              `json:"epoch"`
+			ActivityProof      *AggregateSignature `json:"activityProof"`
+		}{&enc, h.ProposerSeal, hexutil.Uint64(h.Round), hexutil.Uint64(h.ActivityProofRound), h.QuorumCertificate, h.Epoch, h.ActivityProof})
 	}
 	return json.Marshal(&enc)
 }
@@ -86,7 +87,7 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 		Extra       *hexutil.Bytes  `json:"extraData"        gencodec:"required"`
 		MixDigest   *common.Hash    `json:"mixHash"          gencodec:"required"`
 		Nonce       *BlockNonce     `json:"nonce"            gencodec:"required"`
-		BaseFee     *hexutil.Big    `json:"baseFeePerGas" rlp:"optional"`
+		BaseFee     *hexutil.Big    `json:"baseFeePerGas"`
 	}
 	var dec Header
 	if err := json.Unmarshal(input, &dec); err != nil {
@@ -140,13 +141,10 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 		return errors.New("missing required field 'timestamp' for Header")
 	}
 	h.Time = uint64(*dec.Time)
-
 	if dec.Extra == nil {
 		return errors.New("missing required field 'extraData' for Header")
 	}
-
 	h.Extra = *dec.Extra
-
 	if dec.MixDigest == nil {
 		return errors.New("missing required field 'mixHash' for Header")
 	}
@@ -155,44 +153,42 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 		return errors.New("missing required field 'nonce' for Header")
 	}
 	h.Nonce = *dec.Nonce
-
+	if dec.BaseFee != nil {
+		h.BaseFee = (*big.Int)(dec.BaseFee)
+	}
 	if h.MixDigest == TendermintDigest {
 		// Only a Tendermint header has these fields. They are not read from the others: a node
 		// of an earlier release sends them for every header, with other types (round as a number).
 		var bft struct {
-			Committee         []MarshalledMember  `json:"committee"`
-			ProposerSeal      *hexutil.Bytes      `json:"proposerSeal"`
-			Round             *hexutil.Uint64     `json:"round"`
-			QuorumCertificate *AggregateSignature `json:"quorumCertificate"`
+			ProposerSeal       *hexutil.Bytes      `json:"proposerSeal"`
+			Round              *hexutil.Uint64     `json:"round"`
+			ActivityProofRound *hexutil.Uint64     `json:"activityProofRound"`
+			QuorumCertificate  *AggregateSignature `json:"quorumCertificate"`
+			Epoch              *Epoch              `json:"epoch"`
+			ActivityProof      *AggregateSignature `json:"activityProof"`
 		}
 		if err := json.Unmarshal(input, &bft); err != nil {
 			return err
 		}
-		h.Committee = nil
-		for _, member := range bft.Committee {
-			power := member.VotingPower
-			if power == nil {
-				return errors.New("missing required field 'votingPower' for a member of the committee of Header")
-			}
-			h.Committee = append(h.Committee, CommitteeMember{Address: member.Address, VotingPower: (*big.Int)(power), ConsensusKeyBytes: member.ConsensusKey})
+		// the base fee is in the header only with the London fork, which no network of go-smilo has
+		if bft.ProposerSeal == nil {
+			return errors.New("missing required field 'proposerSeal' for Header")
 		}
-		if bft.ProposerSeal != nil {
-			h.ProposerSeal = *bft.ProposerSeal
+		h.ProposerSeal = *bft.ProposerSeal
+		if bft.Round == nil {
+			return errors.New("missing required field 'round' for Header")
 		}
-		if bft.Round != nil {
-			h.Round = uint64(*bft.Round)
+		h.Round = uint64(*bft.Round)
+		if bft.ActivityProofRound == nil {
+			return errors.New("missing required field 'activityProofRound' for Header")
 		}
-		if bft.QuorumCertificate == nil {
-			return errors.New("missing required field 'quorumCertificate' for Header")
-		}
-		h.QuorumCertificate = *bft.QuorumCertificate
-		// the keys of the committee members are decoded from their bytes
-		if err := h.Committee.Enrich(); err != nil {
-			return err
-		}
-	}
-	if dec.BaseFee != nil {
-		h.BaseFee = (*big.Int)(dec.BaseFee)
+		h.ActivityProofRound = uint64(*bft.ActivityProofRound)
+		h.QuorumCertificate = bft.QuorumCertificate
+		h.Epoch = bft.Epoch
+		h.ActivityProof = bft.ActivityProof
+	} else if h.ProposerSeal == nil {
+		// as CopyHeader makes it: the header of a block read from the database and the one of the RPC are the same
+		h.ProposerSeal = []byte{}
 	}
 	return nil
 }

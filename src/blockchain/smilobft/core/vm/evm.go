@@ -18,6 +18,7 @@
 package vm
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/types"
 	"math"
 	"math/big"
 	"sync/atomic"
@@ -93,6 +94,10 @@ type BlockContext struct {
 	Time        *big.Int       // Provides information for TIME
 	Difficulty  *big.Int       // Provides information for DIFFICULTY
 	BaseFee     *big.Int       // Provides information for BASEFEE
+	Random      *common.Hash   // Provides information for RANDOM
+
+	ActivityProof      *types.AggregateSignature
+	ActivityProofRound uint64
 }
 
 type PublicState StateDB

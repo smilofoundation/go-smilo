@@ -1,6 +1,4 @@
 /*
-
-
 // Copyright 2015 The go-ethereum Authors
 
 // This file is part of the go-ethereum library.
@@ -33,8 +31,8 @@ var (
 	quorumEIP155ActivatedPrefix = []byte("quorum155active")
 )
 
-//returns whether we have a chain configuration that can't be updated
-//after the EIP155 HF has happened
+// returns whether we have a chain configuration that can't be updated
+// after the EIP155 HF has happened
 func GetIsQuorumEIP155Activated(db ethdb.KeyValueReader) bool {
 	data, _ := db.Get(quorumEIP155ActivatedPrefix)
 	return len(data) == 1
@@ -58,12 +56,12 @@ func WritePrivateStateRoot(db ethdb.Database, blockRoot, root common.Hash) error
 // with the number given as identifier (i.e. block number).
 func WritePrivateBlockBloom(db ethdb.Database, number uint64, receipts types.Receipts) error {
 	rbloom := types.CreateBloom(receipts)
-	return db.Put(append(privateBloomPrefix, encodeBlockNumber(number)...), rbloom[:])
+	return db.Put(append(privateBloomPrefix, encodeNumber(number)...), rbloom[:])
 }
 
 // GetPrivateBlockBloom retrieves the private bloom associated with the given number.
 func GetPrivateBlockBloom(db ethdb.Database, number uint64) (bloom types.Bloom) {
-	data, _ := db.Get(append(privateBloomPrefix, encodeBlockNumber(number)...))
+	data, _ := db.Get(append(privateBloomPrefix, encodeNumber(number)...))
 	if len(data) > 0 {
 		bloom = types.BytesToBloom(data)
 	}

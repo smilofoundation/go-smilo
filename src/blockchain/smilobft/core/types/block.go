@@ -19,31 +19,96 @@ package types
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
 	"reflect"
-	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/ethereum/go-ethereum/log"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
 )
 
 var (
-	EmptyRootHash  = common.HexToHash("56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421")
-	EmptyUncleHash = rlpHash([]*Header(nil))
+	EmptyRootHash                = common.HexToHash("56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421")
+	EmptyUncleHash               = rlpHash([]*Header(nil))
+	errInvalidSignature          = errors.New("aggregate signature is invalid")
+	ErrNonAggregatablePublicKeys = errors.New("provided public keys cannot be aggregated")
+	errNoQuorum                  = errors.New("aggregate signature does not contain quorum voting power")
+)
+
+const (
+	/* ===========
+	*  single fields sizes
+	*  ============
+	 */
+	blockNonceLength         = 8
+	uint64Length             = 8
+	uint256Length            = 32
+	maximumDifficultyBitlen  = 80
+	maximumBaseFeeBitlen     = 256
+	maximumVotingPowerBitlen = 256
+
+	// NOTE: some of the following constants are not used in the code yet, but it is useful to have them for estimating/capping data transfer
+	// (i.e. when a node is asking us to sync)
+
+	/* ===========
+	*  max header sizes, assuming 1000 committee members
+	*  to be used for data capping
+	*  ============
+	 */
+
+	// the original header size does not depend on the committee size
+	maximumOriginalHeaderSize = 6*common.HashLength + 1*common.AddressLength + 3*uint256Length + 3*uint64Length + BloomByteLength + blockNonceLength
+
+	// bls sig + signers bitmap (2 bit for each val) + signers coefficients (2 bytes for each val)
+	maximumAggregateSignatureSize = blst.BLSSignatureLength + 1000/4 + 2*1000
+	// ProposerSeal + Round + ActivityProofRound + QuorumCertificate + ActivityProof
+	maximumHeaderExtraSize = crypto.SignatureLength + uint64Length + uint64Length + 2*maximumAggregateSignatureSize
+	maximumHeaderSize      = maximumOriginalHeaderSize + maximumHeaderExtraSize //nolint
+
+	/* ===========
+	*  max epoch header sizes, assuming 1000 committee members
+	*  to be used for data capping
+	*  ============
+	 */
+
+	// we have the Epoch struct in addition, which contains 5 *big.Int + the Committee (address, power and bls pubkey)
+	maximumEpochHeaderExtraSize = maximumHeaderExtraSize + 5*uint256Length + 1000*100
+	maximumEpochHeaderSize      = maximumOriginalHeaderSize + maximumEpochHeaderExtraSize //nolint
+
+	/* ===========
+	*  sensible header sizes, assuming 100 committee members and no overlapping signatures with coefficient > 0
+	*  to be used for data estimation. The actual header can be bigger
+	*  ============
+	 */
+
+	// no coefficient array
+	sensibleAggregateSignatureSize = blst.BLSSignatureLength + 100/4                                                         //nolint
+	sensibleHeaderExtraSize        = crypto.SignatureLength + uint64Length + uint64Length + 2*sensibleAggregateSignatureSize //nolint
+	sensibleHeaderSize             = maximumOriginalHeaderSize + sensibleHeaderExtraSize                                     //nolint
+
+	/* ===========
+	*  sensible epoch header sizes, assuming 100 committee members and no overlapping signatures with coefficient > 0
+	*  to be used for data estimation. The actual header can be bigger
+	*  ============
+	 */
+
+	sensibleEpochHeaderExtraSize = sensibleHeaderSize + 5*uint256Length + 100*100           //nolint
+	sensibleEpochHeaderSize      = maximumOriginalHeaderSize + sensibleEpochHeaderExtraSize //nolint
 )
 
 // A BlockNonce is a 64-bit hash which proves (combined with the
 // mix-hash) that a sufficient amount of computation has been carried
 // out on a block.
-type BlockNonce [8]byte
+type BlockNonce [blockNonceLength]byte
 
 // EncodeNonce converts the given integer to a block nonce.
 func EncodeNonce(i uint64) BlockNonce {
@@ -69,7 +134,8 @@ func (n *BlockNonce) UnmarshalText(input []byte) error {
 
 //go:generate gencodec -type Header -field-override headerMarshaling -out gen_header_json.go
 
-// Header represents a block header in the Ethereum blockchain.
+// Header represents a block header in the Autonity blockchain.
+// NOTE: if field get changed here, modify also the constants for the maximum header size at the top of the file.
 type Header struct {
 	// NOTE: HeaderParentHashFromRLP relies on ParentHash being the first element of the struct. Do not move it.
 	ParentHash  common.Hash    `json:"parentHash"       gencodec:"required"`
@@ -88,21 +154,19 @@ type Header struct {
 	MixDigest   common.Hash    `json:"mixHash"          gencodec:"required"`
 	Nonce       BlockNonce     `json:"nonce"            gencodec:"required"`
 
-	// BaseFee was added by EIP-1559 and is ignored in legacy headers.
+	// BaseFee was added by EIP-1559 and is ignored in legacy headers (go-smilo has London off outside
+	// the Tendermint chains: a header which has none is valid there).
 	BaseFee *big.Int `json:"baseFeePerGas" rlp:"optional"`
 
-	/*
-		PoS header fields, round & quorumCertificate not taken into account
-		for computing the sigHash.
-	*/
-	Committee Committee `json:"committee"           gencodec:"required"`
-	// used for committee member lookup, lazily initialised.
-	committeeMap map[common.Address]*CommitteeMember
-	// Used to ensure the committeeMap is created only once.
-	once              sync.Once
-	ProposerSeal      []byte             `json:"proposerSeal"        gencodec:"required"`
-	Round             uint64             `json:"round"               gencodec:"required"`
-	QuorumCertificate AggregateSignature `json:"quorumCertificate"      gencodec:"required"`
+	// autonity custom fields
+	ProposerSeal       []byte `json:"proposerSeal"        gencodec:"required"`
+	Round              uint64 `json:"round"               gencodec:"required"`
+	ActivityProofRound uint64 `json:"activityProofRound"  gencodec:"required"`
+	// the following fields will be left nil if they were nil when encoded.
+	// see the headerExtra struct for rlp:nil tags and the custom decodeRLP method for Header. This is where sanity checks are done.
+	QuorumCertificate *AggregateSignature `json:"quorumCertificate"   gencodec:"optional"`
+	Epoch             *Epoch              `json:"epoch"               gencodec:"optional"`
+	ActivityProof     *AggregateSignature `json:"activityProof"       gencodec:"optional"`
 }
 
 type AggregateSignature struct {
@@ -113,65 +177,56 @@ type AggregateSignature struct {
 	Signers   *Signers           `rlp:"nil"`
 }
 
-func NewAggregateSignature(signature *blst.BlsSignature, signers *Signers) AggregateSignature {
-	return AggregateSignature{Signature: signature, Signers: signers}
+func NewAggregateSignature(signature *blst.BlsSignature, signers *Signers) *AggregateSignature {
+	return &AggregateSignature{Signature: signature, Signers: signers}
 }
 
-func (a AggregateSignature) Copy() AggregateSignature {
-	return AggregateSignature{Signature: a.Signature.Copy(), Signers: a.Signers.Copy()}
+func (a *AggregateSignature) Copy() *AggregateSignature {
+	return &AggregateSignature{Signature: a.Signature.Copy(), Signers: a.Signers.Copy()}
 }
 
-//go:generate gencodec -type CommitteeMember -field-override committeeMemberMarshaling -out gen_member_json.go
-
-type CommitteeMember struct {
-	Address           common.Address `json:"address"            gencodec:"required"       abi:"addr"`
-	VotingPower       *big.Int       `json:"votingPower"        gencodec:"required"`
-	ConsensusKeyBytes []byte         `json:"consensusKey"       gencodec:"required"       abi:"consensusKey"`
-	// this field is ignored when rlp/json encoding/decoding, it is computed locally from the bytes
-	ConsensusKey blst.PublicKey `json:"-" rlp:"-"`
-	Index        uint64         `json:"-" rlp:"-"` // index of this committee member in the committee array
+func (a *AggregateSignature) Malformed() bool {
+	return a.Signature == nil || a.Signers == nil
 }
 
-type committeeMemberMarshaling struct {
-	Address           common.Address
-	VotingPower       *hexutil.Big
-	ConsensusKeyBytes hexutil.Bytes
-}
-
-type Committee []CommitteeMember
-
-// MarshalledMember is a committee member in JSON: the voting power is a hex quantity, as a
-// number it does not keep more than 53 bits in most clients.
-type MarshalledMember struct {
-	Address     common.Address `json:"address"`
-	VotingPower *hexutil.Big   `json:"votingPower"`
-	// ConsensusKey is the BLS key of the validator (Autonity 0.13.0). The headers of the earlier releases have none.
-	ConsensusKey hexutil.Bytes `json:"consensusKey,omitempty"`
-}
-
-// Marshalled returns the committee as it is written in JSON. A nil committee is nil.
-func (c Committee) Marshalled() []MarshalledMember {
-	if c == nil {
-		return nil
+// validates the aggregate signature. It does not modify any internal data structure nor does any caching
+// returns map of signers and total power of the signers
+func (a *AggregateSignature) Validate(message common.Hash, committee *Committee, checkQuorum bool) (map[common.Address]struct{}, *big.Int, error) {
+	// validate signers information first
+	distinctSigners, _, _, err := a.Signers.validate(committee.Len())
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid signers information: %w", err)
 	}
-	members := make([]MarshalledMember, len(c))
-	for i, member := range c {
-		members[i] = MarshalledMember{Address: member.Address, VotingPower: (*hexutil.Big)(member.VotingPower), ConsensusKey: member.ConsensusKeyBytes}
-	}
-	return members
-}
 
-// Enrich adds some convenience information to the committee member structs
-func (c Committee) Enrich() error {
-	for i := range c {
-		consensusKey, err := blst.PublicKeyFromBytes(c[i].ConsensusKeyBytes)
-		if err != nil {
-			return fmt.Errorf("Error when decoding bls key: index %d, address: %v, err: %w", i, c[i].Address, err)
-		}
-		c[i].ConsensusKey = consensusKey
-		c[i].Index = uint64(i)
+	// verify signature
+	// multiply the public keys with coefficients to aggregate them
+	indexes := a.Signers.flattenUniq(distinctSigners, committee.Len())
+	keys := make([]blst.PublicKey, len(indexes))
+	for i, index := range indexes {
+		keys[i] = committee.Members[index].ConsensusKey
 	}
-	return nil
+	aggregatedKey := a.Signers.aggregatePublicKey(keys, distinctSigners)
+	if !aggregatedKey.Validate() {
+		log.Warn("aggregated public key from committee is zero! Please report the issue!", "signers", a.Signers.String())
+	}
+	valid := a.Signature.Verify(aggregatedKey, message[:], blst.DefaultAssumeZeroValid)
+	if !valid {
+		return nil, nil, errInvalidSignature
+	}
+
+	// Total assembled voting power for the activity proof
+	power := new(big.Int)
+	signers := make(map[common.Address]struct{}, distinctSigners)
+	for _, index := range indexes {
+		power.Add(power, committee.Members[index].VotingPower)
+		signers[committee.Members[index].Address] = struct{}{}
+	}
+
+	if checkQuorum && power.Cmp(bft.Quorum(committee.TotalVotingPower())) < 0 {
+		return nil, nil, errNoQuorum
+	}
+
+	return signers, power, nil
 }
 
 // originalHeader represents the ethereum blockchain header.
@@ -192,7 +247,8 @@ type originalHeader struct {
 	MixDigest   common.Hash    `json:"mixHash"          gencodec:"required"`
 	Nonce       BlockNonce     `json:"nonce"            gencodec:"required"`
 
-	// BaseFee was added by EIP-1559 and is ignored in legacy headers.
+	// BaseFee was added by EIP-1559 and is ignored in legacy headers (go-smilo has London off outside
+	// the Tendermint chains: a header which has none is valid there).
 	BaseFee *big.Int `json:"baseFeePerGas" rlp:"optional"`
 
 	/*
@@ -202,11 +258,15 @@ type originalHeader struct {
 	*/
 }
 
+// if anything gets added here, check that the `maximumHeaderExtraLength` still makes sense
 type headerExtra struct {
-	Committee         Committee          `json:"committee"           gencodec:"required"`
-	ProposerSeal      []byte             `json:"proposerSeal"        gencodec:"required"`
-	Round             uint64             `json:"round"               gencodec:"required"`
-	QuorumCertificate AggregateSignature `json:"quorumCertificate"      gencodec:"required"`
+	ProposerSeal       []byte `json:"proposerSeal"        gencodec:"required"`
+	Round              uint64 `json:"round"               gencodec:"required"`
+	ActivityProofRound uint64 `json:"activityProofRound"  gencodec:"required"`
+
+	QuorumCertificate *AggregateSignature `rlp:"nil" json:"quorumCertificate" gencodec:"required"`
+	Epoch             *Epoch              `rlp:"nil" json:"epoch"             gencodec:"required"`
+	ActivityProof     *AggregateSignature `rlp:"nil" json:"activityProof"     gencodec:"required"`
 }
 
 // headerMarshaling is used by gencodec (which can be invoked by running go
@@ -226,8 +286,9 @@ type headerMarshaling struct {
 	/*
 		PoS header fields type overrides
 	*/
-	ProposerSeal hexutil.Bytes
-	Round        hexutil.Uint64
+	ProposerSeal       hexutil.Bytes
+	Round              hexutil.Uint64
+	ActivityProofRound hexutil.Uint64
 }
 
 // Hash returns the block hash of the header, which is simply the keccak256 hash of its
@@ -249,8 +310,6 @@ func (h *Header) Hash() common.Hash {
 	return rlpHash(h)
 }
 
-var headerSize = common.StorageSize(reflect.TypeOf(Header{}).Size())
-
 // HashNoNonce returns the hash which is used as input for the proof-of-work search.
 func (h *Header) HashNoNonce() common.Hash {
 	return rlpHash([]interface{}{
@@ -270,37 +329,26 @@ func (h *Header) HashNoNonce() common.Hash {
 	})
 }
 
+func (h *Header) IsGenesis() bool {
+	return h.Number.Uint64() == 0
+}
+
+func (h *Header) IsEpochHeader() bool {
+	return h.Epoch != nil
+}
+
+// returns true if the block contains a quorum certificate or a finalization round
+func (h *Header) HasCommitInformation() bool {
+	return h.QuorumCertificate != nil || h.Round != 0
+}
+
+var headerSize = common.StorageSize(reflect.TypeOf(Header{}).Size())
+
 // Size returns the approximate memory used by all internal contents. It is used
 // to approximate and limit the memory consumption of various caches.
 func (h *Header) Size() common.StorageSize {
 	return headerSize + common.StorageSize(len(h.Extra)+(h.Difficulty.BitLen()+h.Number.BitLen())/8)
 }
-
-// SanityCheck checks a few basic things -- these checks are way beyond what
-// any 'sane' production values should hold, and can mainly be used to prevent
-// that the unbounded fields are stuffed with junk data to add processing
-// overhead
-func (h *Header) SanityCheck() error {
-	if h.Number != nil && !h.Number.IsUint64() {
-		return fmt.Errorf("too large block number: bitlen %d", h.Number.BitLen())
-	}
-	if h.Difficulty != nil {
-		if diffLen := h.Difficulty.BitLen(); diffLen > 80 {
-			return fmt.Errorf("too large block difficulty: bitlen %d", diffLen)
-		}
-	}
-	if eLen := len(h.Extra); eLen > 100*1024 {
-		return fmt.Errorf("too large block extradata: size %d", eLen)
-	}
-	if h.BaseFee != nil {
-		if bfLen := h.BaseFee.BitLen(); bfLen > 256 {
-			return fmt.Errorf("too large base fee: bitlen %d", bfLen)
-		}
-	}
-	return nil
-}
-
-//TODO: do we need to do this ? can we implement it all as a Extradata and avoid this this horrible workaround inherited by Autonity ??
 
 // DecodeRLP decodes the Ethereum
 func (h *Header) DecodeRLP(s *rlp.Stream) error {
@@ -309,21 +357,182 @@ func (h *Header) DecodeRLP(s *rlp.Stream) error {
 		return err
 	}
 
-	hExtra := &headerExtra{}
+	// *big.Int fields sanity checks
+	if origin.Number == nil {
+		return fmt.Errorf("header number is nil")
+	}
+	if origin.Difficulty == nil {
+		return fmt.Errorf("header difficulty is nil")
+	}
+	if !origin.Number.IsUint64() {
+		return fmt.Errorf("too large block number: bitlen %d", origin.Number.BitLen())
+	}
+	if diffLen := origin.Difficulty.BitLen(); diffLen > maximumDifficultyBitlen {
+		return fmt.Errorf("too large block difficulty: bitlen %d", diffLen)
+	}
+	if origin.BaseFee != nil {
+		if bfLen := origin.BaseFee.BitLen(); bfLen > maximumBaseFeeBitlen {
+			return fmt.Errorf("too large base fee: bitlen %d", bfLen)
+		}
+	}
+
+	// check that the extra is not too big even for an epoch header
+	if eLen := len(origin.Extra); eLen > maximumEpochHeaderExtraSize {
+		return fmt.Errorf("too large block extradata: size %d", eLen)
+	}
+
 	if origin.MixDigest == TendermintDigest {
-		err := rlp.DecodeBytes(origin.Extra, hExtra)
-		if err != nil {
-			log.Error("could not DecodeBytes origin.Extra")
+		hExtra := &headerExtra{}
+		if err := rlp.DecodeBytes(origin.Extra, hExtra); err != nil {
 			return err
 		}
+
+		// only genesis is allowed to have an empty proposer seal
+		if origin.Number.Uint64() != 0 && len(hExtra.ProposerSeal) != crypto.SignatureLength {
+			return fmt.Errorf("invalid proposer seal length: %d", len(hExtra.ProposerSeal))
+		}
+
+		// sanity checks
+		if hExtra.QuorumCertificate != nil {
+			if hExtra.QuorumCertificate.Malformed() {
+				return fmt.Errorf("malformed header quorum certificate")
+			}
+			if err := hExtra.QuorumCertificate.Signers.SanityCheck(); err != nil {
+				return fmt.Errorf("invalid quorum certificate signers info: %w", err)
+			}
+		}
+
+		if hExtra.ActivityProof != nil {
+			if hExtra.ActivityProof.Malformed() {
+				return fmt.Errorf("malformed header activity proof")
+			}
+			if err := hExtra.ActivityProof.Signers.SanityCheck(); err != nil {
+				return fmt.Errorf("invalid activity proof signers info: %w", err)
+			}
+		}
+
+		if hExtra.ActivityProof == nil && hExtra.ActivityProofRound != 0 {
+			return fmt.Errorf("activity proof round should be 0 if proof is empty")
+		}
+
+		if hExtra.Epoch != nil {
+			if hExtra.Epoch.Committee == nil {
+				return fmt.Errorf("committee should not be nil")
+			}
+
+			if len(hExtra.Epoch.Committee.Members) == 0 {
+				return fmt.Errorf("no members in committee set")
+			}
+
+			if err := hExtra.Epoch.Committee.Enrich(); err != nil {
+				return fmt.Errorf("error while deserializing consensus keys: %w", err)
+			}
+
+			// sanity check the voting power of the members
+			for _, member := range hExtra.Epoch.Committee.Members {
+				if member.VotingPower == nil {
+					return fmt.Errorf("voting power should not be nil")
+				}
+				if member.VotingPower.BitLen() > maximumVotingPowerBitlen {
+					return fmt.Errorf("voting power too large for committee member, bitlen: %d", member.VotingPower.BitLen())
+				}
+				if member.VotingPower.Cmp(common.Big0) <= 0 {
+					return fmt.Errorf("invalid voting power for committee member (negative or equal to 0): %s", member.VotingPower.String())
+				}
+			}
+
+			if hExtra.Epoch.PreviousEpochBlock == nil || hExtra.Epoch.NextEpochBlock == nil {
+				return fmt.Errorf("invalid epoch boundary")
+			}
+
+			if hExtra.Epoch.OmissionDelta == nil {
+				return fmt.Errorf("invalid omission epoch delta")
+			}
+
+			if hExtra.Epoch.OmissionDelta.Cmp(common.Big0) == 0 {
+				return fmt.Errorf("epoch omission delta is zero")
+			}
+
+			if !hExtra.Epoch.PreviousEpochBlock.IsUint64() {
+				return fmt.Errorf("too large previous epoch block number: bitlen %d", hExtra.Epoch.PreviousEpochBlock.BitLen())
+			}
+
+			if !hExtra.Epoch.NextEpochBlock.IsUint64() {
+				return fmt.Errorf("too large next epoch block number: bitlen %d", hExtra.Epoch.NextEpochBlock.BitLen())
+			}
+
+			if !hExtra.Epoch.OmissionDelta.IsUint64() {
+				return fmt.Errorf("too large omission delta: bitlen %d", hExtra.Epoch.OmissionDelta.BitLen())
+			}
+
+			if hExtra.Epoch.PreviousEpochBlock.Cmp(origin.Number) > 0 {
+				return fmt.Errorf("previous epoch block number %d is larger than current epoch block number %d", hExtra.Epoch.PreviousEpochBlock.Uint64(), origin.Number.Uint64())
+			}
+
+			if hExtra.Epoch.PreviousEpochBlock.Cmp(origin.Number) == 0 && origin.Number.Uint64() != 0 { // genesis is allowed to have previousEpochBlock == epochBlock == common.Big0
+				return fmt.Errorf("previous epoch block number %d is equal to current epoch block number %d", hExtra.Epoch.PreviousEpochBlock.Uint64(), origin.Number.Uint64())
+			}
+
+			if origin.Number.Cmp(hExtra.Epoch.NextEpochBlock) >= 0 {
+				return fmt.Errorf("current epoch block number %d is larger or equal than next epoch block number %d", origin.Number.Uint64(), hExtra.Epoch.NextEpochBlock.Uint64())
+			}
+
+			if hExtra.Epoch.Eip1559 == nil {
+				return fmt.Errorf("invalid eip1559 params")
+			}
+
+			if hExtra.Epoch.Eip1559.BaseFeeChangeDenominator == nil {
+				return fmt.Errorf("invalid base fee change denominator")
+			}
+
+			if hExtra.Epoch.Eip1559.BaseFeeChangeDenominator.Cmp(common.Big0) == 0 {
+				return fmt.Errorf("base fee change denominator is zero")
+			}
+
+			if !hExtra.Epoch.Eip1559.BaseFeeChangeDenominator.IsUint64() {
+				return fmt.Errorf("too large base fee change denominator: bitlen %d", hExtra.Epoch.Eip1559.BaseFeeChangeDenominator.BitLen())
+			}
+
+			if hExtra.Epoch.Eip1559.ElasticityMultiplier == nil {
+				return fmt.Errorf("invalid elasticity multiplier")
+			}
+
+			if hExtra.Epoch.Eip1559.ElasticityMultiplier.Cmp(common.Big0) == 0 {
+				return fmt.Errorf("elasticity multiplier is zero")
+			}
+
+			if !hExtra.Epoch.Eip1559.ElasticityMultiplier.IsUint64() {
+				return fmt.Errorf("too large elasticity multiplier: bitlen %d", hExtra.Epoch.Eip1559.ElasticityMultiplier.BitLen())
+			}
+
+			if hExtra.Epoch.Eip1559.MinBaseFee == nil {
+				return fmt.Errorf("invalid minimum base fee")
+			}
+
+			if hExtra.Epoch.Eip1559.MinBaseFee.Cmp(common.Big0) < 0 {
+				return fmt.Errorf("minimum base fee cannot be negative: %s", hExtra.Epoch.Eip1559.MinBaseFee.String())
+			}
+
+			if hExtra.Epoch.Eip1559.GasLimitBoundDivisor == nil {
+				return fmt.Errorf("invalid gas limit bound divisor")
+			}
+
+			if hExtra.Epoch.Eip1559.GasLimitBoundDivisor.Cmp(common.Big0) == 0 {
+				return fmt.Errorf("gas limit bound divisor is zero")
+			}
+
+			if !hExtra.Epoch.Eip1559.GasLimitBoundDivisor.IsUint64() {
+				return fmt.Errorf("too large gas limit bound divisor: bitlen %d", hExtra.Epoch.Eip1559.GasLimitBoundDivisor.BitLen())
+			}
+
+		}
+
 		h.QuorumCertificate = hExtra.QuorumCertificate
-		h.Committee = hExtra.Committee
+		h.ActivityProof = hExtra.ActivityProof
+		h.ActivityProofRound = hExtra.ActivityProofRound
 		h.ProposerSeal = hExtra.ProposerSeal
 		h.Round = hExtra.Round
-
-		if err := h.Committee.Enrich(); err != nil {
-			return fmt.Errorf("Error while deserializing consensus keys: %w", err)
-		}
+		h.Epoch = hExtra.Epoch
 	} else {
 		h.Extra = origin.Extra
 	}
@@ -359,17 +568,18 @@ func (h *Header) DecodeRLP(s *rlp.Stream) error {
 // extra data.
 func (h *Header) EncodeRLP(w io.Writer) error {
 	hExtra := headerExtra{
-		Committee:         h.Committee,
-		ProposerSeal:      h.ProposerSeal,
-		Round:             h.Round,
-		QuorumCertificate: h.QuorumCertificate,
+		ProposerSeal:       h.ProposerSeal,
+		Round:              h.Round,
+		QuorumCertificate:  h.QuorumCertificate,
+		Epoch:              h.Epoch,
+		ActivityProof:      h.ActivityProof,
+		ActivityProofRound: h.ActivityProofRound,
 	}
 
 	original := h.original()
 	if h.MixDigest == TendermintDigest {
 		extra, err := rlp.EncodeToBytes(hExtra)
 		if err != nil {
-			log.Error("could not EncodeToBytes")
 			return err
 		}
 		original.Extra = extra
@@ -439,10 +649,6 @@ type Block struct {
 	ReceivedFrom interface{}
 }
 
-func (b *Block) String() string {
-	return fmt.Sprintf("{Header: %v}", b.header)
-}
-
 // "external" block encoding. used for eth protocol, etc.
 type extblock struct {
 	Header *Header
@@ -499,70 +705,72 @@ func NewBlockWithHeader(header *Header) *Block {
 // CopyHeader creates a deep copy of a block header to prevent side effects from
 // modifying a header variable.
 func CopyHeader(h *Header) *Header {
-	// The fields are copied one by one, not the struct with `*h`: that would read the lookup
-	// of committee members (a sync.Once) while another goroutine builds it. The copy builds
-	// its own lookup, it may get another committee.
-	cpy := &Header{
-		ParentHash:  h.ParentHash,
-		UncleHash:   h.UncleHash,
-		Coinbase:    h.Coinbase,
-		Root:        h.Root,
-		TxHash:      h.TxHash,
-		ReceiptHash: h.ReceiptHash,
-		Bloom:       h.Bloom,
-		GasLimit:    h.GasLimit,
-		GasUsed:     h.GasUsed,
-		Time:        h.Time,
-		Extra:       h.Extra,
-		MixDigest:   h.MixDigest,
-		Nonce:       h.Nonce,
-		Round:       h.Round,
-		// copied below when the header is a Tendermint one, as before
-		Committee:         h.Committee,
-		ProposerSeal:      h.ProposerSeal,
-		QuorumCertificate: h.QuorumCertificate,
+	difficulty := big.NewInt(0)
+	if h.Difficulty != nil {
+		difficulty.Set(h.Difficulty)
 	}
-	if cpy.Difficulty = new(big.Int); h.Difficulty != nil {
-		cpy.Difficulty.Set(h.Difficulty)
+
+	number := big.NewInt(0)
+	if h.Number != nil {
+		number.Set(h.Number)
 	}
-	if cpy.Number = new(big.Int); h.Number != nil {
-		cpy.Number.Set(h.Number)
-	}
+
+	var baseFee *big.Int
 	if h.BaseFee != nil {
-		cpy.BaseFee = new(big.Int).Set(h.BaseFee)
+		baseFee = new(big.Int).Set(h.BaseFee)
 	}
+
+	extra := make([]byte, 0)
 	if len(h.Extra) > 0 {
-		cpy.Extra = make([]byte, len(h.Extra))
-		copy(cpy.Extra, h.Extra)
+		extra = make([]byte, len(h.Extra))
+		copy(extra, h.Extra)
 	}
 
-	if h.MixDigest == TendermintDigest {
-		//log.Debug("CopyHeader, PoS fields deep copy section", "len(h.Committee)", len(h.Committee))
-		/* PoS fields deep copy section*/
-		if len(h.Committee) > 0 {
-			cpy.Committee = make([]CommitteeMember, len(h.Committee))
-			for i, val := range h.Committee {
-				cpy.Committee[i] = CommitteeMember{
-					Address:           val.Address,
-					VotingPower:       new(big.Int).Set(val.VotingPower),
-					ConsensusKeyBytes: common.CopyBytes(val.ConsensusKeyBytes),
-					Index:             val.Index,
-				}
-				// a member which was not decoded from a key (a committee made by hand) has none
-				if val.ConsensusKey != nil {
-					cpy.Committee[i].ConsensusKey = val.ConsensusKey.Copy()
-				}
-			}
-		}
+	/* PoS fields deep copy section*/
+	proposerSeal := make([]byte, 0)
+	if len(h.ProposerSeal) > 0 {
+		proposerSeal = make([]byte, len(h.ProposerSeal))
+		copy(proposerSeal, h.ProposerSeal)
+	}
 
-		if len(h.ProposerSeal) > 0 {
-			cpy.ProposerSeal = make([]byte, len(h.ProposerSeal))
-			copy(cpy.ProposerSeal, h.ProposerSeal)
-		}
+	var quorumCertificate *AggregateSignature
+	if h.QuorumCertificate != nil {
+		quorumCertificate = h.QuorumCertificate.Copy()
+	}
 
-		if h.QuorumCertificate.Signature != nil && h.QuorumCertificate.Signers != nil {
-			cpy.QuorumCertificate = h.QuorumCertificate.Copy()
-		}
+	var activityProof *AggregateSignature
+	if h.ActivityProof != nil {
+		activityProof = h.ActivityProof.Copy()
+	}
+
+	var epoch *Epoch
+	if h.Epoch != nil {
+		epoch = h.Epoch.Copy()
+	}
+
+	cpy := &Header{
+		ParentHash:         h.ParentHash,
+		UncleHash:          h.UncleHash,
+		Coinbase:           h.Coinbase,
+		Root:               h.Root,
+		TxHash:             h.TxHash,
+		ReceiptHash:        h.ReceiptHash,
+		Bloom:              h.Bloom,
+		Difficulty:         difficulty,
+		Number:             number,
+		GasLimit:           h.GasLimit,
+		GasUsed:            h.GasUsed,
+		Time:               h.Time,
+		Extra:              extra,
+		MixDigest:          h.MixDigest,
+		Nonce:              h.Nonce,
+		ProposerSeal:       proposerSeal,
+		BaseFee:            baseFee,
+		Round:              h.Round,
+		QuorumCertificate:  quorumCertificate,
+		Epoch:              epoch,
+		ActivityProof:      activityProof,
+		ActivityProofRound: h.ActivityProofRound,
 	}
 
 	return cpy
@@ -611,17 +819,18 @@ func (b *Block) GasUsed() uint64      { return b.header.GasUsed }
 func (b *Block) Difficulty() *big.Int { return new(big.Int).Set(b.header.Difficulty) }
 func (b *Block) Time() uint64         { return b.header.Time }
 
-func (b *Block) NumberU64() uint64        { return b.header.Number.Uint64() }
-func (b *Block) MixDigest() common.Hash   { return b.header.MixDigest }
-func (b *Block) Nonce() uint64            { return binary.BigEndian.Uint64(b.header.Nonce[:]) }
-func (b *Block) Bloom() Bloom             { return b.header.Bloom }
-func (b *Block) Coinbase() common.Address { return b.header.Coinbase }
-func (b *Block) Root() common.Hash        { return b.header.Root }
-func (b *Block) ParentHash() common.Hash  { return b.header.ParentHash }
-func (b *Block) TxHash() common.Hash      { return b.header.TxHash }
-func (b *Block) ReceiptHash() common.Hash { return b.header.ReceiptHash }
-func (b *Block) UncleHash() common.Hash   { return b.header.UncleHash }
-func (b *Block) Extra() []byte            { return common.CopyBytes(b.header.Extra) }
+func (b *Block) NumberU64() uint64          { return b.header.Number.Uint64() }
+func (b *Block) MixDigest() common.Hash     { return b.header.MixDigest }
+func (b *Block) Nonce() uint64              { return binary.BigEndian.Uint64(b.header.Nonce[:]) }
+func (b *Block) Bloom() Bloom               { return b.header.Bloom }
+func (b *Block) Coinbase() common.Address   { return b.header.Coinbase }
+func (b *Block) Root() common.Hash          { return b.header.Root }
+func (b *Block) ParentHash() common.Hash    { return b.header.ParentHash }
+func (b *Block) TxHash() common.Hash        { return b.header.TxHash }
+func (b *Block) ReceiptHash() common.Hash   { return b.header.ReceiptHash }
+func (b *Block) UncleHash() common.Hash     { return b.header.UncleHash }
+func (b *Block) Extra() []byte              { return common.CopyBytes(b.header.Extra) }
+func (b *Block) HasCommitInformation() bool { return b.header.HasCommitInformation() }
 
 func (b *Block) BaseFee() *big.Int {
 	if b.header.BaseFee == nil {
@@ -640,6 +849,10 @@ func (b *Block) HashNoNonce() common.Hash {
 	return b.header.HashNoNonce()
 }
 
+func (b *Block) String() string {
+	return fmt.Sprintf("{Header: %v}", b.header)
+}
+
 // Size returns the true RLP encoded storage size of the block, either by encoding
 // and returning it, or returning a previsouly cached value.
 func (b *Block) Size() common.StorageSize {
@@ -652,11 +865,7 @@ func (b *Block) Size() common.StorageSize {
 	return common.StorageSize(c)
 }
 
-// SanityCheck can be used to prevent that unbounded fields are
-// stuffed with junk data to add processing overhead
-func (b *Block) SanityCheck() error {
-	return b.header.SanityCheck()
-}
+func (b *Block) IsEpochHead() bool { return b.header.IsEpochHeader() }
 
 type writeCounter common.StorageSize
 
@@ -682,8 +891,6 @@ func CalcUncleHash(uncles []*Header) common.Hash {
 // the sealed one.
 func (b *Block) WithSeal(header *Header) *Block {
 	cpy := *header
-	cpy.once, cpy.committeeMap = sync.Once{}, nil
-
 	return &Block{
 		header:       &cpy,
 		transactions: b.transactions,
@@ -734,4 +941,34 @@ func HeaderParentHashFromRLP(header []byte) common.Hash {
 		return common.Hash{}
 	}
 	return common.BytesToHash(parentHash)
+}
+
+// SanityCheck checks a few basic things -- these checks are way beyond what
+// any 'sane' production values should hold, and can mainly be used to prevent
+// that the unbounded fields are stuffed with junk data to add processing
+// overhead
+func (h *Header) SanityCheck() error {
+	if h.Number != nil && !h.Number.IsUint64() {
+		return fmt.Errorf("too large block number: bitlen %d", h.Number.BitLen())
+	}
+	if h.Difficulty != nil {
+		if diffLen := h.Difficulty.BitLen(); diffLen > 80 {
+			return fmt.Errorf("too large block difficulty: bitlen %d", diffLen)
+		}
+	}
+	if eLen := len(h.Extra); eLen > 100*1024 {
+		return fmt.Errorf("too large block extradata: size %d", eLen)
+	}
+	if h.BaseFee != nil {
+		if bfLen := h.BaseFee.BitLen(); bfLen > 256 {
+			return fmt.Errorf("too large base fee: bitlen %d", bfLen)
+		}
+	}
+	return nil
+}
+
+// SanityCheck can be used to prevent that unbounded fields are
+// stuffed with junk data to add processing overhead
+func (b *Block) SanityCheck() error {
+	return b.header.SanityCheck()
 }
