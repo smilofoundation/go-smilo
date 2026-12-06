@@ -20,7 +20,7 @@ import "github.com/ethereum/go-ethereum/common"
 
 // MainnetBootnodes are the enode URLs of the P2P bootstrap nodes running on
 // the main Ethereum network.
-//TODO: config bootnodes
+// TODO: config bootnodes
 // Ethereum Foundation Go Bootnodes
 var MainnetBootnodes = []string{}
 
@@ -35,7 +35,7 @@ var TestnetBootnodes = []string{
 
 // RinkebyBootnodes are the enode URLs of the P2P bootstrap nodes running on the
 // Rinkeby test network.
-//TODO: config bootnodes
+// TODO: config bootnodes
 var RinkebyBootnodes = []string{}
 
 // GoerliBootnodes are the enode URLs of the P2P bootstrap nodes running on the
@@ -54,7 +54,7 @@ var SportBootnodes = []string{
 
 // DiscoveryV5Bootnodes are the enode URLs of the P2P bootstrap nodes for the
 // experimental RLPx v5 topic-discovery network.
-//TODO: config bootnodes
+// TODO: config bootnodes
 var DiscoveryV5Bootnodes = []string{}
 
 // KnownDNSNetworks lists the DNS discovery trees used by default, per genesis

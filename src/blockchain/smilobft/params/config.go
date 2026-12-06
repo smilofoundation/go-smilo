@@ -24,6 +24,7 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/log"
 	"golang.org/x/crypto/sha3"
 )
 
@@ -279,19 +280,19 @@ var (
 	//
 	// This configuration is intentionally not using keyed fields to force anyone
 	// adding flags to the config to also have to set these fields.
-	AllEthashProtocolChanges = &ChainConfig{big.NewInt(20080914), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, nil, nil, new(EthashConfig), nil, nil, false, true, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}, false, nil, nil, nil}
+	AllEthashProtocolChanges = &ChainConfig{big.NewInt(20080914), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, nil, nil, new(EthashConfig), nil, nil, false, true, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}, false, nil, nil}
 
 	// AllCliqueProtocolChanges contains every protocol change (EIPs) introduced
 	// and accepted by the Ethereum core developers into the Clique consensus.
 	//
 	// This configuration is intentionally not using keyed fields to force anyone
 	// adding flags to the config to also have to set these fields.
-	AllCliqueProtocolChanges = &ChainConfig{big.NewInt(1337), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, nil, &CliqueConfig{Period: 0, Epoch: 30000}, nil, false, false, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}, false, nil, nil, nil}
+	AllCliqueProtocolChanges = &ChainConfig{big.NewInt(1337), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, nil, &CliqueConfig{Period: 0, Epoch: 30000}, nil, false, false, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}, false, nil, nil}
 
-	TestChainConfig = &ChainConfig{big.NewInt(10), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, new(EthashConfig), nil, nil, false, true, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}, false, nil, nil, nil}
+	TestChainConfig = &ChainConfig{big.NewInt(10), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, new(EthashConfig), nil, nil, false, true, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}, false, nil, nil}
 	TestRules       = TestChainConfig.Rules(new(big.Int))
 
-	SmiloTestChainConfig = &ChainConfig{big.NewInt(10), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(300000), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, new(EthashConfig), nil, nil, true, true, false, 0, 64, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}, false, nil, nil, nil}
+	SmiloTestChainConfig = &ChainConfig{big.NewInt(10), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(300000), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, new(EthashConfig), nil, nil, true, true, false, 0, 64, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}, false, nil, nil}
 )
 
 // TrustedCheckpoint represents a set of post-processed trie roots (CHT and
@@ -412,9 +413,132 @@ type ChainConfig struct {
 	TestMode bool `json:"testMode,omitempty"`
 
 	// The inflation controller and the vesting contracts (Autonity 0.14.0); the genesis takes defaults when missing.
-	InflationContractConfig  *InflationControllerGenesis `json:"inflation,omitempty"`
-	NonStakableVestingConfig *NonStakableVestingGenesis  `json:"nonStakableVesting,omitempty"`
-	StakableVestingConfig    *StakableVestingGenesis     `json:"stakableVesting,omitempty"`
+	InflationContractConfig      *InflationControllerGenesis    `json:"inflation,omitempty"`
+	OmissionAccountabilityConfig *OmissionAccountabilityGenesis `json:"omissionAccountability,omitempty"`
+}
+
+// SetDefaults fills the genesis parameters of the protocol contracts which are missing (Autonity 1.1.1).
+func (c *ChainConfig) SetDefaults() {
+	// accountability
+	if c.AccountabilityConfig == nil {
+		log.Info("Using default genesis parameters for the Accountability Contract")
+		c.AccountabilityConfig = DefaultAccountabilityConfig
+	}
+	// oracle
+	if c.OracleContractConfig == nil {
+		log.Info("Using default genesis parameters for the Oracle Contract")
+		oracle := *DefaultGenesisOracleConfig
+		// The contract needs two vote periods in an epoch: a genesis of an earlier release with a short epoch and no
+		// oracle section gets a vote period which fits.
+		if c.AutonityContractConfig != nil {
+			if epoch := c.AutonityContractConfig.EpochPeriod; epoch >= 2 && oracle.VotePeriod*2 > epoch {
+				oracle.VotePeriod = epoch / 2
+				log.Warn("The epoch is shorter than two default vote periods of the oracle, using a shorter vote period",
+					"epoch", epoch, "votePeriod", oracle.VotePeriod)
+			}
+		}
+		c.OracleContractConfig = &oracle
+	}
+	if err := c.OracleContractConfig.SetDefaults(); err != nil {
+		log.Crit("Error with Oracle Contract configuration", "err", err)
+	}
+	// ACU
+	if c.ASM.ACUContractConfig == nil {
+		log.Info("Config missing, using default parameters for the ACU contract")
+		c.ASM.ACUContractConfig = DefaultAcuContractGenesis
+	} else {
+		c.ASM.ACUContractConfig.SetDefaults()
+	}
+	// Supply Control
+	if c.ASM.SupplyControlConfig == nil {
+		log.Info("Config missing, using default parameters for the Supply Control contract")
+		c.ASM.SupplyControlConfig = DefaultSupplyControlGenesis
+	} else {
+		c.ASM.SupplyControlConfig.SetDefaults()
+	}
+	// Stabilization
+	if c.ASM.StabilizationContractConfig == nil {
+		log.Info("Config missing, using default parameters for the Stabilization contract")
+		c.ASM.StabilizationContractConfig = DefaultStabilizationGenesis
+	} else {
+		c.ASM.StabilizationContractConfig.SetDefaults()
+	}
+	// Auctioneer
+	if c.ASM.AuctioneerContractConfig == nil {
+		log.Info("Config missing, using default parameters for the Auctioneer contract")
+		c.ASM.AuctioneerContractConfig = DefaultAuctioneerGenesis
+	} else {
+		c.ASM.AuctioneerContractConfig.SetDefaults()
+	}
+	// Inflation controller
+	if c.InflationContractConfig == nil {
+		log.Info("Config missing, using default parameters for the Inflation Controller contract")
+		c.InflationContractConfig = DefaultInflationControllerGenesis
+	} else {
+		c.InflationContractConfig.SetDefaults()
+	}
+	// Omission
+	if c.OmissionAccountabilityConfig == nil {
+		omission := *DefaultOmissionAccountabilityConfig
+		// A genesis of an earlier release has no omission accountability section, and its epoch can be shorter than
+		// the default look-back window (the epoch has to be longer than delta + look-back window - 1, or the contract
+		// divides by zero): the look-back window is shortened to what the epoch allows.
+		if c.AutonityContractConfig != nil {
+			epoch := c.AutonityContractConfig.EpochPeriod
+			if epoch > omission.Delta && epoch <= omission.Delta+omission.LookbackWindow-1 {
+				omission.LookbackWindow = epoch - omission.Delta
+				log.Warn("The epoch is shorter than the default look-back window of the omission accountability, using a shorter one",
+					"epoch", epoch, "lookbackWindow", omission.LookbackWindow)
+			}
+		}
+		c.OmissionAccountabilityConfig = &omission
+	}
+}
+
+// PrepareProtocolContracts checks the genesis parameters of the protocol contracts of a Tendermint chain which depend
+// on each other (Autonity 1.1.1): the omission accountability and the provable fault accountability. It expects
+// SetDefaults and the preparation of the Autonity contract genesis before.
+func (c *ChainConfig) PrepareProtocolContracts() error {
+	if c.AutonityContractConfig == nil {
+		return errors.New("autonity config section missing in genesis")
+	}
+	if c.AutonityContractConfig.ClusteringThreshold == 0 {
+		return errors.New("clustering threshold must be greater than 0")
+	}
+
+	// check that pastPerformanceWeight <= inactivityThreshold
+	// This ensures that a validator having 100% inactivity in epoch x and 0% inactivity in epoch x + n
+	// will not be considered inactive again at epoch x + n
+	if c.OmissionAccountabilityConfig.PastPerformanceWeight > c.OmissionAccountabilityConfig.InactivityThreshold {
+		return fmt.Errorf("PastPerformanceWeight is too high. PastPerformanceWeight: %d, InactivityThreshold: %d", c.OmissionAccountabilityConfig.PastPerformanceWeight, c.OmissionAccountabilityConfig.InactivityThreshold)
+	}
+
+	delta := c.OmissionAccountabilityConfig.Delta
+	lookbackWindow := c.OmissionAccountabilityConfig.LookbackWindow
+
+	if lookbackWindow == 0 {
+		return errors.New("LookbackWindow needs to be >=1")
+	}
+
+	if delta <= 1 {
+		return errors.New("delta needs to be >=2")
+	}
+
+	// The equation `epochPeriod > delta+newLookbackWindow-1 always needs to hold to avoid division by 0 in the omission contract
+	if c.AutonityContractConfig.EpochPeriod <= delta+lookbackWindow-1 {
+		return fmt.Errorf("epoch period cannot be lower or equal than delta+lookbackWindow-1. epoch period: %d, delta: %d, lookback: %d", c.AutonityContractConfig.EpochPeriod, delta, lookbackWindow)
+	}
+
+	// provable fault and omission accountability check
+	if c.AccountabilityConfig.Range <= c.AccountabilityConfig.Delta || c.AccountabilityConfig.Range <= c.OmissionAccountabilityConfig.Delta {
+		return fmt.Errorf("accountability height range cannot be lower or equal than delta or omission delta")
+	}
+
+	if c.AccountabilityConfig.Range%4 != 0 {
+		return fmt.Errorf("accountability height range must be a multiple of 4")
+	}
+
+	return nil
 }
 
 // AsmConfig is the genesis of the Autonity Stabilization Mechanism contracts.
@@ -422,6 +546,7 @@ type AsmConfig struct {
 	ACUContractConfig           *AcuContractGenesis           `json:"acu,omitempty"`
 	StabilizationContractConfig *StabilizationContractGenesis `json:"stabilization,omitempty"`
 	SupplyControlConfig         *SupplyControlGenesis         `json:"supplyControl,omitempty"`
+	AuctioneerContractConfig    *AuctioneerContractGenesis    `json:"auctioneer,omitempty"`
 }
 
 // EthashConfig is the consensus engine configs for proof-of-work based sealing.

@@ -30,17 +30,30 @@ var (
 
 	// TestAutonityContractConfig has one validator for each of the keys above.
 	TestAutonityContractConfig = &AutonityContractGenesis{
-		MaxCommitteeSize: 21,
-		BlockPeriod:      1,
-		UnbondingPeriod:  120,
-		EpochPeriod:      30,
-		DelegationRate:   1200, // 12%
-		Treasury:         common.Address{120},
-		TreasuryFee:      1500000000000000, // 0.15%
-		MinBaseFee:       InitialBaseFee,
-		Operator:         common.Address{},
+		MaxCommitteeSize:         21,
+		BlockPeriod:              1,
+		UnbondingPeriod:          120,
+		EpochPeriod:              50,   // needs to be > DELTA+lookback-1
+		DelegationRate:           1200, // 12%
+		WithholdingThreshold:     0,    // 0%, no tolerance
+		ProposerRewardRate:       1000, // 10%
+		OracleRewardRate:         1000, // 10%
+		Treasury:                 common.Address{120},
+		WithheldRewardsPool:      common.Address{120},
+		TreasuryFee:              1500000000000000, // 0.15%
+		MinBaseFee:               InitialBaseFee,
+		Operator:                 common.Address{},
+		MaxScheduleDuration:      uint64(3 * SecondsInYear),
+		GasLimit:                 DefaultGenesisGasLimit,
+		GasLimitBoundDivisor:     DefaultGasLimitBoundDivisor,
+		BaseFeeChangeDenominator: DefaultBaseFeeChangeDenominator,
+		ElasticityMultiplier:     DefaultElasticityMultiplier,
+		ClusteringThreshold:      DefaultClusteringThreshold,
+		SkipGenesisVerification:  true,
+		TokenBond:                (*math.HexOrDecimal256)(new(big.Int)),
+		TokenMint:                (*math.HexOrDecimal256)(new(big.Int)),
 		// 40 million NTN to inflate
-		InitialInflationReserve: (*math.HexOrDecimal256)(new(big.Int).Mul(big.NewInt(40_000_000), NTNDecimalFactor)),
+		InitialInflationReserve: (*math.HexOrDecimal256)(new(big.Int).Mul(big.NewInt(40_000_000), NtnPrecision)),
 	}
 )
 
@@ -61,4 +74,23 @@ func init() {
 	if err := TestAutonityContractConfig.Prepare(AutonityVersionTendermint); err != nil {
 		panic(err)
 	}
+	// Autonity's TestChainConfig is a Tendermint chain; go-smilo's one is the ethash chain of the go-ethereum tests
+	config := *TestChainConfig
+	config.Tendermint = &TendermintConfig{}
+	config.AutonityContractConfig = TestAutonityContractConfig
+	config.AccountabilityConfig = TestAccountabilityConfig
+	config.OracleContractConfig = TestOracleConfig
+	config.InflationContractConfig = DefaultInflationControllerGenesis
+	config.ASM = AsmConfig{
+		ACUContractConfig:           DefaultAcuContractGenesis,
+		StabilizationContractConfig: DefaultStabilizationGenesis,
+		SupplyControlConfig:         DefaultSupplyControlGenesis,
+		AuctioneerContractConfig:    DefaultAuctioneerGenesis,
+	}
+	config.OmissionAccountabilityConfig = DefaultOmissionAccountabilityConfig
+	TestTendermintChainConfig = &config
 }
+
+// TestTendermintChainConfig is the chain config of the tests of the Tendermint chains: the test chain with the protocol
+// contracts, the validators of the test keys (Autonity's TestChainConfig). It is made in init, once the keys are there.
+var TestTendermintChainConfig *ChainConfig

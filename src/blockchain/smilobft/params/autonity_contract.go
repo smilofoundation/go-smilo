@@ -77,6 +77,23 @@ type AutonityContractGenesis struct {
 	// InitialInflationReserve is the NTN the inflation controller can mint over time (Autonity 0.14.0).
 	InitialInflationReserve *math.HexOrDecimal256 `json:"initialInflationReserve,omitempty" toml:",omitempty"`
 	Validators              []*Validator          `json:"validators,omitempty" toml:",omitempty"`
+
+	// Autonity 1.1.1. The parameters of the epoch (the eip1559 ones and the gas limit are kept in the epoch of the
+	// header), of the rewards and of the vesting schedules, which the Autonity contract has now.
+	MaxScheduleDuration      uint64                `json:"maxScheduleDuration,omitempty" toml:",omitempty"`
+	GasLimit                 uint64                `json:"gasLimit,omitempty" toml:",omitempty"`
+	GasLimitBoundDivisor     uint64                `json:"gasLimitBoundDivisor,omitempty" toml:",omitempty"`
+	BaseFeeChangeDenominator uint64                `json:"baseFeeChangeDenominator,omitempty" toml:",omitempty"`
+	ElasticityMultiplier     uint64                `json:"elasticityMultiplier,omitempty" toml:",omitempty"`
+	ClusteringThreshold      uint64                `json:"clusteringThreshold,omitempty" toml:",omitempty"`
+	WithheldRewardsPool      common.Address        `json:"withheldRewardsPool,omitempty" toml:",omitempty"`
+	WithholdingThreshold     uint64                `json:"withholdingThreshold,omitempty" toml:",omitempty"`
+	ProposerRewardRate       uint64                `json:"proposerRewardRate,omitempty" toml:",omitempty"`
+	OracleRewardRate         uint64                `json:"oracleRewardRate,omitempty" toml:",omitempty"`
+	Schedules                []Schedule            `json:"schedules,omitempty" toml:",omitempty"`
+	SkipGenesisVerification  bool                  `json:"skipGenesisVerification,omitempty" toml:",omitempty"`
+	TokenMint                *math.HexOrDecimal256 `json:"tokenMint,omitempty" toml:",omitempty"`
+	TokenBond                *math.HexOrDecimal256 `json:"tokenBond,omitempty" toml:",omitempty"`
 }
 
 // AutonityVersionTendermint is the Autonity Contract version backing Tendermint.
@@ -141,6 +158,30 @@ func (ac *AutonityContractGenesis) prepareDPoS() error {
 	if len(ac.GetValidators()) == 0 {
 		return errors.New("no initial validators")
 	}
+	// a genesis of an earlier release has none of the parameters of 1.1.1: the defaults of the contract
+	if ac.MaxScheduleDuration == 0 {
+		ac.MaxScheduleDuration = uint64(3 * SecondsInYear)
+	}
+	if ac.GasLimit == 0 {
+		ac.GasLimit = DefaultGenesisGasLimit
+	}
+	if ac.GasLimitBoundDivisor == 0 {
+		ac.GasLimitBoundDivisor = DefaultGasLimitBoundDivisor
+	}
+	if ac.BaseFeeChangeDenominator == 0 {
+		ac.BaseFeeChangeDenominator = DefaultBaseFeeChangeDenominator
+	}
+	if ac.ElasticityMultiplier == 0 {
+		ac.ElasticityMultiplier = DefaultElasticityMultiplier
+	}
+	if ac.ClusteringThreshold == 0 {
+		ac.ClusteringThreshold = DefaultClusteringThreshold
+	}
+	if ac.WithheldRewardsPool == (common.Address{}) {
+		ac.WithheldRewardsPool = ac.Treasury
+	}
+	// TokenMint and TokenBond are what the genesis sequence checks the allocations of the genesis against: a genesis
+	// of an earlier release has neither, nothing is checked then.
 	if ac.InitialInflationReserve == nil {
 		// a genesis of an earlier release has none: the inflation controller has nothing to mint (Autonity 0.14.0)
 		ac.InitialInflationReserve = (*math.HexOrDecimal256)(new(big.Int))
@@ -148,6 +189,11 @@ func (ac *AutonityContractGenesis) prepareDPoS() error {
 	for i, v := range ac.Validators {
 		if err := v.Validate(); err != nil {
 			return fmt.Errorf("error parsing validator %d, err: %v", i+1, err)
+		}
+	}
+	for i, sc := range ac.Schedules {
+		if err := sc.Validate(); err != nil {
+			return fmt.Errorf("error parsing schedule %d, err: %v", i+1, err)
 		}
 	}
 	return nil
@@ -242,14 +288,14 @@ type Validator struct {
 	SelfUnbondingStake       *big.Int        `abi:"selfUnbondingStake"`
 	SelfUnbondingShares      *big.Int        `abi:"selfUnbondingShares"`
 	SelfUnbondingStakeLocked *big.Int        `abi:"selfUnbondingStakeLocked"`
-	LiquidContract           *common.Address `abi:"liquidContract"`
+	LiquidStateContract      *common.Address `abi:"liquidStateContract"`
 	LiquidSupply             *big.Int        `abi:"liquidSupply"`
 	RegistrationBlock        *big.Int        `abi:"registrationBlock"`
 	TotalSlashed             *big.Int        `abi:"totalSlashed"`
 	JailReleaseBlock         *big.Int        `abi:"jailReleaseBlock"`
-	ProvableFaultCount       *big.Int        `abi:"provableFaultCount"`
 	ConsensusKey             []byte          `abi:"consensusKey"` // the BLS public key; ABI packing does not support hexutil.Bytes, hence the JSON methods below
 	State                    *uint8          `abi:"state"`
+	ConversionRatio          *big.Int        `abi:"conversionRatio"`
 }
 
 // validatorJSON is the JSON form of a Validator: the consensus key is a hex string.
@@ -266,14 +312,14 @@ type validatorJSON struct {
 	SelfUnbondingStake       *big.Int        `json:"selfUnbondingStake"`
 	SelfUnbondingShares      *big.Int        `json:"selfUnbondingShares"`
 	SelfUnbondingStakeLocked *big.Int        `json:"selfUnbondingStakeLocked"`
-	LiquidContract           *common.Address `json:"liquidContract"`
+	LiquidStateContract      *common.Address `json:"liquidStateContract"`
 	LiquidSupply             *big.Int        `json:"liquidSupply"`
 	RegistrationBlock        *big.Int        `json:"registrationBlock"`
 	TotalSlashed             *big.Int        `json:"totalSlashed"`
 	JailReleaseBlock         *big.Int        `json:"jailReleaseBlock"`
-	ProvableFaultCount       *big.Int        `json:"provableFaultCount"`
 	ConsensusKey             hexutil.Bytes   `json:"consensusKey"`
 	State                    *uint8          `json:"state"`
+	ConversionRatio          *big.Int        `json:"conversionRatio"`
 }
 
 // UnmarshalJSON reads a validator of a genesis file: the consensus key is a hex string.
@@ -294,14 +340,14 @@ func (u *Validator) UnmarshalJSON(input []byte) error {
 	u.SelfUnbondingStake = dec.SelfUnbondingStake
 	u.SelfUnbondingShares = dec.SelfUnbondingShares
 	u.SelfUnbondingStakeLocked = dec.SelfUnbondingStakeLocked
-	u.LiquidContract = dec.LiquidContract
+	u.LiquidStateContract = dec.LiquidStateContract
 	u.LiquidSupply = dec.LiquidSupply
 	u.RegistrationBlock = dec.RegistrationBlock
 	u.TotalSlashed = dec.TotalSlashed
 	u.JailReleaseBlock = dec.JailReleaseBlock
-	u.ProvableFaultCount = dec.ProvableFaultCount
 	u.ConsensusKey = dec.ConsensusKey
 	u.State = dec.State
+	u.ConversionRatio = dec.ConversionRatio
 	return nil
 }
 
@@ -320,14 +366,14 @@ func (u *Validator) MarshalJSON() ([]byte, error) {
 		SelfUnbondingStake:       u.SelfUnbondingStake,
 		SelfUnbondingShares:      u.SelfUnbondingShares,
 		SelfUnbondingStakeLocked: u.SelfUnbondingStakeLocked,
-		LiquidContract:           u.LiquidContract,
+		LiquidStateContract:      u.LiquidStateContract,
 		LiquidSupply:             u.LiquidSupply,
 		RegistrationBlock:        u.RegistrationBlock,
 		TotalSlashed:             u.TotalSlashed,
 		JailReleaseBlock:         u.JailReleaseBlock,
-		ProvableFaultCount:       u.ProvableFaultCount,
 		ConsensusKey:             u.ConsensusKey,
 		State:                    u.State,
+		ConversionRatio:          u.ConversionRatio,
 	})
 }
 
@@ -373,14 +419,14 @@ func (u *Validator) Validate() error {
 	if u.RegistrationBlock == nil {
 		u.RegistrationBlock = new(big.Int)
 	}
-	if u.LiquidContract == nil {
-		u.LiquidContract = new(common.Address)
+	if u.LiquidStateContract == nil {
+		u.LiquidStateContract = new(common.Address)
 	}
 	if u.State == nil {
 		u.State = new(uint8)
 	}
 	for _, field := range []**big.Int{&u.SelfBondedStake, &u.SelfUnbondingStake, &u.SelfUnbondingShares, &u.SelfUnbondingStakeLocked,
-		&u.UnbondingShares, &u.UnbondingStake, &u.JailReleaseBlock, &u.ProvableFaultCount} {
+		&u.UnbondingShares, &u.UnbondingStake, &u.JailReleaseBlock} {
 		if *field == nil {
 			*field = new(big.Int)
 		}
@@ -390,6 +436,10 @@ func (u *Validator) Validate() error {
 	}
 	if _, err = blst.PublicKeyFromBytes(u.ConsensusKey); err != nil {
 		return errors.New("cant decode bls public key")
+	}
+	// the conversion ratio starts at CONVERSION_RATIO_SCALE_FACTOR (10 ^ 18): everyone starts at 1:1 at genesis
+	if u.ConversionRatio == nil || u.ConversionRatio.Cmp(big.NewInt(1e18)) != 0 {
+		u.ConversionRatio = new(big.Int).SetUint64(1e18)
 	}
 	return nil
 }
