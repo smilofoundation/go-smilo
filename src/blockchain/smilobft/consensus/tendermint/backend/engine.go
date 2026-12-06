@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/crypto"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 
 	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/consensus"
@@ -165,7 +165,7 @@ func (sb *Backend) verifyHeaderAgainstParent(header, parent *types.Header) error
 		return err
 	}
 
-	return sb.verifyCommittedSeals(header, parent)
+	return sb.verifyQuorumCertificate(header, parent)
 }
 
 // VerifyHeaders is similar to VerifyHeader, but verifies a batch of headers
@@ -222,55 +222,51 @@ func (sb *Backend) verifySigner(header, parent *types.Header) error {
 	return errUnauthorized
 }
 
-// verifyCommittedSeals validates that the committed seals for header come from
-// committee members and that the voting power of the committed seals constitutes
-// a quorum.
-func (sb *Backend) verifyCommittedSeals(header, parent *types.Header) error {
-	// The length of Committed seals should be larger than 0
-	if len(header.CommittedSeals) == 0 {
-		return types.ErrEmptyCommittedSeals
+// verifyQuorumCertificate validates that the quorum certificate for header come from
+// committee members and that the voting power constitute a quorum.
+func (sb *Backend) verifyQuorumCertificate(header, parent *types.Header) error {
+	// un-finalized proposals will have these fields set to nil
+	if header.QuorumCertificate.Signature == nil || header.QuorumCertificate.Signers == nil {
+		return types.ErrEmptyQuorumCertificate
+	}
+	quorumCertificate := header.QuorumCertificate.Copy() // copy so that we do not modify the header when doing Signers.Validate()
+	if err := quorumCertificate.Signers.Validate(len(parent.Committee)); err != nil {
+		return fmt.Errorf("Invalid quorum certificate signers information: %w", err)
 	}
 
-	// Setup map to track votes made by committee members
-	votes := make(map[common.Address]int, len(parent.Committee))
-
-	// Calculate total voting power
+	// Calculate total voting power of committee
 	committeeVotingPower := new(big.Int)
 	for _, member := range parent.Committee {
 		committeeVotingPower.Add(committeeVotingPower, member.VotingPower)
 	}
 
-	// Total Voting power for this block
-	power := new(big.Int)
 	// The data that was signed over for this block
 	headerSeal := message.PrepareCommittedSeal(header.Hash(), int64(header.Round), header.Number)
 
-	// 1. Get committed seals from current header
-	for _, signedSeal := range header.CommittedSeals {
-		// 2. Get the address from signature
-		addr, err := tendermint.SigToAddr(headerSeal, signedSeal)
-		if err != nil {
-			sb.logger.Error("not a valid address", "err", err)
-			return types.ErrInvalidSignature
-		}
+	// Total Voting power for this block
+	power := new(big.Int)
+	for _, index := range quorumCertificate.Signers.FlattenUniq() {
+		power.Add(power, parent.Committee[index].VotingPower)
+	}
 
-		member := parent.CommitteeMember(addr)
-		if member == nil {
-			sb.logger.Error(fmt.Sprintf("block had seal from non committee member %q", addr))
-			return types.ErrInvalidCommittedSeals
-		}
-
-		votes[member.Address]++
-		if votes[member.Address] > 1 {
-			sb.logger.Error(fmt.Sprintf("committee member %q had multiple seals on block", addr))
-			return types.ErrInvalidCommittedSeals
-		}
-		power.Add(power, member.VotingPower)
+	// verify signature
+	var keys [][]byte //nolint
+	for _, index := range quorumCertificate.Signers.Flatten() {
+		keys = append(keys, parent.Committee[index].ConsensusKeyBytes)
+	}
+	aggregatedKey, err := blst.AggregatePublicKeys(keys)
+	if err != nil {
+		sb.logger.Crit("Failed to aggregate keys from committee members", "err", err)
+	}
+	valid := quorumCertificate.Signature.Verify(aggregatedKey, headerSeal[:])
+	if !valid {
+		sb.logger.Error("block had invalid committed seal")
+		return types.ErrInvalidQuorumCertificate
 	}
 
 	// We need at least a quorum for the block to be considered valid
 	if power.Cmp(bft.Quorum(committeeVotingPower)) < 0 {
-		return types.ErrInvalidCommittedSeals
+		return types.ErrInvalidQuorumCertificate
 	}
 
 	return nil
@@ -351,10 +347,7 @@ func (sb *Backend) AutonityContractFinalize(header *types.Header, chain consensu
 // Seal generates a new block for the given input block with the local miner's
 // seal place on top.
 func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-chan struct{}) (*types.Block, error) {
-	sb.coreMu.RLock()
-	isStarted := sb.coreStarted
-	sb.coreMu.RUnlock()
-	if !isStarted {
+	if !sb.coreRunning.Load() {
 		return nil, ErrStoppedEngine
 	}
 	// update the block header and signature and propose the block to core engine
@@ -406,6 +399,7 @@ func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 	// post block into BFT engine
 	sb.Post(events.NewCandidateBlockEvent{
 		NewCandidateBlock: *block,
+		CreatedAt:         time.Now(),
 	})
 
 	for {
@@ -432,27 +426,6 @@ func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 
 }
 
-//func (sb *Backend) setResultChan(results chan *types.Block) {
-//	sb.coreMu.Lock()
-//	defer sb.coreMu.Unlock()
-//
-//	sb.commitCh = results
-//}
-
-func (sb *Backend) sendResultChan(block *types.Block) {
-	sb.coreMu.Lock()
-	defer sb.coreMu.Unlock()
-
-	sb.commitCh <- block
-}
-
-func (sb *Backend) isResultChanNil() bool {
-	sb.coreMu.RLock()
-	defer sb.coreMu.RUnlock()
-
-	return sb.commitCh == nil
-}
-
 // CalcDifficulty is the difficulty adjustment algorithm. It returns the difficulty
 // that a new block should have based on the previous blocks in the blockchain and the
 // current signer.
@@ -468,7 +441,7 @@ func (sb *Backend) SetProposedBlockHash(hash common.Hash) {
 func (sb *Backend) AddSeal(block *types.Block) (*types.Block, error) {
 	header := block.Header()
 	hashData := types.SigHash(header)
-	signature, err := crypto.Sign(hashData[:], sb.privateKey)
+	signature, err := crypto.Sign(hashData[:], sb.nodeKey)
 	if err != nil {
 		return nil, err
 	}
@@ -500,10 +473,7 @@ func getCommittee(header *types.Header, chain consensus.ChainReader) (types.Comm
 
 // Start implements consensus.tendermint.Start
 func (sb *Backend) Start(_ context.Context, chain consensus.ChainReader, currentBlock func() *types.Block, hasBadBlock func(hash common.Hash) bool) error {
-	// the mutex along with coreStarted should prevent double start
-	sb.coreMu.Lock()
-	defer sb.coreMu.Unlock()
-	if sb.coreStarted {
+	if !sb.coreStarting.CompareAndSwap(false, true) {
 		return ErrStartedEngine
 	}
 	sb.stopped = make(chan struct{})
@@ -523,9 +493,11 @@ func (sb *Backend) Start(_ context.Context, chain consensus.ChainReader, current
 	sb.wg.Add(1)
 	go sb.faultyValidatorsWatcher(context.Background())
 
+	// Start Tendermint
+	sb.aggregator.start(context.Background())
 	sb.core.Start(context.Background(), sb.blockchain.ProtocolContracts())
 
-	sb.coreStarted = true
+	sb.coreRunning.CompareAndSwap(false, true)
 	return nil
 }
 
@@ -656,24 +628,20 @@ func (sb *Backend) IsJailed(address common.Address) bool {
 
 // Stop implements consensus.tendermint.Stop
 func (sb *Backend) Stop() error {
-	// the mutex along with coreStarted should prevent double stop
-	sb.coreMu.Lock()
-	if !sb.coreStarted {
-		sb.coreMu.Unlock()
+	if !sb.coreRunning.CompareAndSwap(true, false) {
 		return ErrStoppedEngine
 	}
-	sb.coreStarted = false
-	sb.coreMu.Unlock()
 	// We need to make sure we close sb.stopped before calling sb.core.Stop
 	// otherwise we can end up with a deadlock where sb.core.Stop is waiting
 	// for a routine to return from calling sb.AskSync but sb.AskSync will
 	// never return because we did not close sb.stopped.
 	close(sb.stopped)
 
-	// Stop Tendermint. Not under coreMu: this waits for the core goroutines, which
-	// may be calling back into the backend.
+	// Stop Tendermint. This waits for the core goroutines, which may be calling back into the backend.
+	sb.aggregator.stop()
 	sb.core.Stop()
 	sb.wg.Wait()
+	sb.coreStarting.CompareAndSwap(true, false)
 	return nil
 }
 

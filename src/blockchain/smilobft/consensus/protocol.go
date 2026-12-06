@@ -19,6 +19,7 @@ package consensus
 
 import (
 	"github.com/ethereum/go-ethereum/common"
+	"go-smilo/src/blockchain/smilobft/cmn/fixsizecache"
 
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
@@ -100,8 +101,11 @@ type Enqueuer interface {
 
 // Broadcaster defines the interface to find peers
 type Broadcaster interface {
-	// FindPeers retrieves peers by addresses
-	FindPeers(map[common.Address]struct{}) map[common.Address]Peer
+	// FindPeers retrieves connected peers by addresses
+	FindPeers([]common.Address) map[common.Address]Peer
+
+	// FindPeer retrieves a connected peer by its address
+	FindPeer(common.Address) (Peer, bool)
 }
 
 // Peer defines the interface to communicate with peer
@@ -110,6 +114,8 @@ type Peer interface {
 	Send(msgcode uint64, data interface{}) error
 	// SendRaw sends an already RLP-encoded message to this peer
 	SendRaw(msgcode uint64, data []byte) error
+	// Cache is the set of the messages the peer is known to have (Autonity 0.14.0)
+	Cache() *fixsizecache.Cache
 	String() string
 }
 

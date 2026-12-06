@@ -2,17 +2,19 @@ package interfaces
 
 import (
 	"context"
-	"go-smilo/src/blockchain/smilobft/cmn"
+	"math/big"
 	"time"
-
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
+	"go-smilo/src/blockchain/smilobft/cmn"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	ethcore "go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 )
 
 // Backend is the interface used by Core
@@ -28,7 +30,7 @@ type Backend interface {
 
 	// Commit delivers an approved proposal to backend.
 	// The delivered proposal will be put into blockchain.
-	Commit(proposalBlock *types.Block, round int64, seals [][]byte) error
+	Commit(proposalBlock *types.Block, round int64, quorumCertificate types.AggregateSignature) error
 
 	// GetContractABI returns the Autonity Contract ABI
 	GetContractABI() *abi.ABI
@@ -49,7 +51,7 @@ type Backend interface {
 	SetProposedBlockHash(hash common.Hash)
 
 	// Sign signs input data with the backend's private key
-	Sign(hash common.Hash) ([]byte, common.Address)
+	Sign(hash common.Hash) blst.Signature
 
 	Subscribe(types ...interface{}) *cmn.TypeMuxSubscription
 
@@ -65,10 +67,6 @@ type Backend interface {
 	// SetBlockchain is used to set the blockchain on this object
 	SetBlockchain(bc *ethcore.BlockChain)
 
-	// RemoveMessageFromLocalCache removes a local message from the known messages cache.
-	// It is called by Core when some unprocessed messages are removed from the untrusted backlog buffer.
-	RemoveMessageFromLocalCache(message message.Msg)
-
 	// Logger returns the object used for logging purposes.
 	Logger() log.Logger
 
@@ -77,15 +75,35 @@ type Backend interface {
 
 	// Gossiper returns gossiper object
 	Gossiper() Gossiper
+
+	// re-injects buffered future height messages
+	ProcessFutureMsgs(height uint64)
+
+	// returns future height buffered messages. Called by core for tendermint state dump
+	FutureMsgs() []message.Msg
+
+	// returns the channel used to pass messages between peer sessions and the aggregator
+	MessageCh() <-chan events.UnverifiedMessageEvent
 }
 
 type Core interface {
 	Start(ctx context.Context, contract *autonity.ProtocolContracts)
 	Stop()
-	CurrentHeightMessages() []message.Msg
 	CoreState() CoreState
 	Broadcaster() Broadcaster
 	Proposer() Proposer
 	Prevoter() Prevoter
 	Precommiter() Precommiter
+	Height() *big.Int
+	Round() int64
+	CurrentHeightMessages() []message.Msg
+
+	// Used by the aggregator
+	Power(h uint64, r int64) *message.AggregatedPower
+	VotesPower(h uint64, r int64, code uint8) *message.AggregatedPower
+	VotesPowerFor(h uint64, r int64, code uint8, v common.Hash) *message.AggregatedPower
+}
+
+type EventDispatcher interface {
+	Post(ev interface{})
 }

@@ -384,7 +384,7 @@ func (c *caller) getValidator(address common.Address) (autonity.AutonityValidato
 func (c *caller) totalRedistributed() (*big.Int, error) {
 	var total *big.Int
 	err := c.execute(func(instance *autonity.Autonity, opts *bind.CallOpts) error {
-		v, err := instance.TotalRedistributed(opts)
+		v, err := instance.AtnTotalRedistributed(opts)
 		total = v
 		return err
 	})

@@ -133,6 +133,7 @@ type Engine interface {
 
 	// Close terminates any background threads maintained by the consensus engine.
 	Close() error
+
 }
 
 // Handler should be implemented is the consensus needs to handle and send peer's message
@@ -148,9 +149,6 @@ type Handler interface {
 
 	// SetEnqueuer sets the enqueuer to inject blocks in import queue
 	SetEnqueuer(Enqueuer)
-
-	//msgCodes returns the number of extra implemented msgCodes by this consensus algorithm
-	Protocol() (protocolName string, extraMsgCodes uint64)
 }
 
 // PoW is a consensus engine based on proof-of-work.
@@ -173,6 +171,4 @@ type BFT interface {
 
 type Syncer interface {
 	SyncPeer(address common.Address)
-
-	ResetPeerCache(address common.Address)
 }

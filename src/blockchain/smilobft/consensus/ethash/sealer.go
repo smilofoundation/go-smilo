@@ -31,6 +31,8 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
+func (ethash *Ethash) SetResultChan(_ chan<- *types.Block) {}
+
 // Seal implements consensus.Engine, attempting to find a nonce that satisfies
 // the block's difficulty requirements.
 func (ethash *Ethash) Seal(chain consensus.ChainReader, block *types.Block, stop <-chan struct{}) (*types.Block, error) {

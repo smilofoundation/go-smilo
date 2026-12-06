@@ -73,10 +73,10 @@ func (sb *Backend) Gossip(fullnodeSet sportdao.FullnodeSet, payload []byte) erro
 	hash := types.RLPHash(payload)
 	sb.knownMessages.Add(hash, true)
 
-	targets := make(map[common.Address]struct{})
+	var targets []common.Address
 	for _, val := range fullnodeSet.List() {
 		if val.Address() != sb.Address() {
-			targets[val.Address()] = struct{}{}
+			targets = append(targets, val.Address())
 		}
 	}
 

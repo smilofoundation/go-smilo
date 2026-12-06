@@ -8,8 +8,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
+
+	"github.com/ethereum/go-ethereum/common"
 )
 
 // Only the next block of the chain may be voted for: with a quorum on a second
@@ -19,10 +21,8 @@ func TestProposalMustExtendTheHead(t *testing.T) {
 	genesis := chain.Genesis()
 	unsealed, err := makeBlockWithoutSeal(chain, engine, genesis)
 	require.NoError(t, err)
-	header := unsealed.Header()
-	seal, _ := engine.Sign(types.SigHash(header))
-	require.NoError(t, types.WriteSeal(header, seal))
-	block := unsealed.WithSeal(header)
+	block, err := engine.AddSeal(unsealed)
+	require.NoError(t, err)
 	// not a block from the future
 	time.Sleep(time.Duration(engine.config.BlockPeriod) * time.Second)
 	verify := func() error {
@@ -51,19 +51,19 @@ func TestProposalOfABlockOfTheChainIsAnAlreadyKnownBlock(t *testing.T) {
 	chain, engine := newBlockChain(1)
 	unsealed, err := makeBlockWithoutSeal(chain, engine, chain.Genesis())
 	require.NoError(t, err)
-	header := unsealed.Header()
-	seal, _ := engine.Sign(types.SigHash(header))
-	require.NoError(t, types.WriteSeal(header, seal))
-	block := unsealed.WithSeal(header)
+	block, err := engine.AddSeal(unsealed)
+	require.NoError(t, err)
 	time.Sleep(time.Duration(engine.config.BlockPeriod) * time.Second)
 
 	_, err = engine.VerifyProposal(block)
 	require.NoError(t, err, "the next block, not in the chain yet")
 
 	// the committed block is put in the chain the way the other tests of the engine do
-	committedSeal, _ := engine.Sign(message.PrepareCommittedSeal(block.Hash(), 0, block.Number()))
+	// the quorum certificate is not verified when a block is written to the chain
 	committed := block.Header()
-	require.NoError(t, types.WriteCommittedSeals(committed, [][]byte{committedSeal}))
+	certificate := types.AggregateSignature{Signature: engine.Sign(common.Hash{}).(*blst.BlsSignature), Signers: types.NewSigners(1)}
+	certificate.Signers.Increment(&chain.Genesis().Header().Committee[0])
+	require.NoError(t, types.WriteQuorumCertificate(committed, certificate))
 	block = block.WithSeal(committed)
 	state, privateState, err := chain.State()
 	require.NoError(t, err)

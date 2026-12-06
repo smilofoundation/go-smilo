@@ -495,21 +495,6 @@ func (mr *MockHandlerMockRecorder) NewChainHead() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NewChainHead", reflect.TypeOf((*MockHandler)(nil).NewChainHead))
 }
 
-// Protocol mocks base method.
-func (m *MockHandler) Protocol() (string, uint64) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Protocol")
-	ret0, _ := ret[0].(string)
-	ret1, _ := ret[1].(uint64)
-	return ret0, ret1
-}
-
-// Protocol indicates an expected call of Protocol.
-func (mr *MockHandlerMockRecorder) Protocol() *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Protocol", reflect.TypeOf((*MockHandler)(nil).Protocol))
-}
-
 // SetBroadcaster mocks base method.
 func (m *MockHandler) SetBroadcaster(arg0 Broadcaster) {
 	m.ctrl.T.Helper()
@@ -987,18 +972,6 @@ func NewMockSyncer(ctrl *gomock.Controller) *MockSyncer {
 // EXPECT returns an object that allows the caller to indicate expected use.
 func (m *MockSyncer) EXPECT() *MockSyncerMockRecorder {
 	return m.recorder
-}
-
-// ResetPeerCache mocks base method.
-func (m *MockSyncer) ResetPeerCache(address common.Address) {
-	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "ResetPeerCache", address)
-}
-
-// ResetPeerCache indicates an expected call of ResetPeerCache.
-func (mr *MockSyncerMockRecorder) ResetPeerCache(address interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResetPeerCache", reflect.TypeOf((*MockSyncer)(nil).ResetPeerCache), address)
 }
 
 // SyncPeer mocks base method.

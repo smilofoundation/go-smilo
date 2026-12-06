@@ -1,21 +1,27 @@
 package protocol
 
 import (
-	"github.com/ethereum/go-ethereum/crypto"
-
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
+	"go-smilo/src/blockchain/smilobft/cmn/fixsizecache"
 	"go-smilo/src/blockchain/smilobft/p2p"
+	"go-smilo/src/blockchain/smilobft/p2p/enode"
+)
+
+const (
+	buckets = 199
+	entries = 10
 )
 
 // Peer is a collection of relevant information we have about a `acn` peer.
 type Peer struct {
-	id      string // Unique ID for the peer, cached
+	id      enode.ID // Unique ID for the peer, cached
 	address common.Address
 
 	*p2p.Peer                   // The embedded P2P package peer
 	rw        p2p.MsgReadWriter // Input/output streams for snap
 	version   uint              // Protocol version negotiated
-
+	cache     *fixsizecache.Cache
 }
 
 // peerInfo represents a short summary of the `acn` protocol metadata known
@@ -28,13 +34,18 @@ type peerInfo struct {
 // version.
 func NewPeer(version uint, p *p2p.Peer, rw p2p.MsgReadWriter) *Peer {
 	peer := &Peer{
-		id:      p.ID().String(),
+		id:      p.ID(),
 		address: crypto.PubkeyToAddress(*p.Node().Pubkey()),
 		Peer:    p,
 		rw:      rw,
 		version: version,
+		cache:   fixsizecache.New(buckets, entries, fixsizecache.HashKey),
 	}
 	return peer
+}
+
+func (p *Peer) Cache() *fixsizecache.Cache {
+	return p.cache
 }
 
 // Close can be used to do peer related clean up, nothing for now
@@ -43,8 +54,7 @@ func (p *Peer) Close() {
 }
 
 // ID retrieves the peer's unique identifier.
-func (p *Peer) ID() string {
-
+func (p *Peer) ID() enode.ID {
 	return p.id
 }
 

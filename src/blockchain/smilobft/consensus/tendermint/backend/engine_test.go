@@ -1,20 +1,26 @@
 package backend
 
 import (
-	"bytes"
-	"github.com/ethereum/go-ethereum/log"
-	tendermintCore "go-smilo/src/blockchain/smilobft/consensus/tendermint/core"
+	"context"
+	"errors"
 	"math/big"
 	"reflect"
-	"runtime"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/golang/mock/gomock"
+
+	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/log"
 )
 
 func TestPrepare(t *testing.T) {
@@ -31,6 +37,7 @@ func TestPrepare(t *testing.T) {
 	}
 }
 
+// TODO(lorenzo) I don't understand what this test is doing + it is not working because the eventLoop part never executes
 func TestSealCommittedOtherHash(t *testing.T) {
 	chain, engine := newBlockChain(4)
 
@@ -49,7 +56,9 @@ func TestSealCommittedOtherHash(t *testing.T) {
 		if !ok {
 			t.Errorf("unexpected event comes: %v", reflect.TypeOf(ev.Data))
 		}
-		err = engine.Commit(otherBlock, 0, [][]byte{})
+		signers := types.NewSigners(4)
+		signers.Increment(&otherBlock.Header().Committee[0])
+		err = engine.Commit(otherBlock, 0, types.AggregateSignature{Signature: new(blst.BlsSignature), Signers: signers})
 		if err != nil {
 			t.Error("commit should not return error", err.Error())
 		}
@@ -58,13 +67,12 @@ func TestSealCommittedOtherHash(t *testing.T) {
 	}
 	go eventLoop()
 	seal := func() {
-		//resultCh := make(chan *types.Block)
 		block, err = engine.Seal(chain, block, nil)
 		if err != nil {
 			t.Error("seal should not return error", err.Error())
 		}
 
-		if block == nil {
+		if block != nil {
 			t.Error("seal should not be completed")
 		}
 	}
@@ -73,7 +81,7 @@ func TestSealCommittedOtherHash(t *testing.T) {
 	const timeoutDura = 2 * time.Second
 	timeout := time.NewTimer(timeoutDura)
 	<-timeout.C
-	// wait 2 seconds to ensure we cannot get any blocks from Istanbul
+	// wait 2 seconds to ensure we cannot get interface{} blocks from Tendermint
 }
 
 func TestSealCommitted(t *testing.T) {
@@ -84,7 +92,6 @@ func TestSealCommitted(t *testing.T) {
 	}
 	expectedBlock, _ := engine.AddSeal(block)
 
-	//resultCh := make(chan *types.Block)
 	block, err = engine.Seal(chain, block, nil)
 	if err != nil {
 		t.Errorf("error mismatch: have %v, want nil", err)
@@ -98,15 +105,15 @@ func TestSealCommitted(t *testing.T) {
 func TestVerifyHeader(t *testing.T) {
 	chain, engine := newBlockChain(1)
 
-	// errEmptyCommittedSeals case
+	// errEmptyQuorumCertificate case
 	block, err := makeBlockWithoutSeal(chain, engine, chain.Genesis())
 	if err != nil {
 		t.Fatal(err)
 	}
 	block, _ = engine.AddSeal(block)
 	err = engine.VerifyHeader(chain, block.Header(), false)
-	if err != types.ErrEmptyCommittedSeals {
-		t.Errorf("error mismatch: have %v, want %v", err, types.ErrEmptyCommittedSeals)
+	if err != types.ErrEmptyQuorumCertificate {
+		t.Errorf("error mismatch: have %v, want %v", err, types.ErrEmptyQuorumCertificate)
 	}
 
 	header := block.Header()
@@ -178,20 +185,19 @@ func TestVerifyHeader(t *testing.T) {
 	}
 	header = block.Header()
 	copy(header.Nonce[:], hexutil.MustDecode("0x111111111111"))
-	//header.Number = big.NewInt(int64(engine.config.Epoch))
 	err = engine.VerifyHeader(chain, header, false)
 	if err != errInvalidNonce {
 		t.Errorf("error mismatch: have %v, want %v", err, errInvalidNonce)
 	}
 }
 
-/* The logic of this needs to change with respect of Autonity contact */
+// The logic of this needs to change with respect of Autonity contact
 func TestVerifyHeaders(t *testing.T) {
 	chain, engine := newBlockChain(1)
 
 	// success case
-	headers := []*types.Header{}
-	blocks := []*types.Block{}
+	var headers []*types.Header
+	var blocks []*types.Block
 	size := 100
 
 	var err error
@@ -226,9 +232,9 @@ OUT1:
 		select {
 		case err := <-results:
 			if err != nil {
-				/*  The two following errors mean that the processing has gone right */
-				if err != types.ErrEmptyCommittedSeals && err != types.ErrInvalidCommittedSeals {
-					t.Errorf("error mismatch: have %v, want errEmptyCommittedSeals|errInvalidCommittedSeals", err)
+				//  The two following errors mean that the processing has gone right
+				if !errors.Is(err, types.ErrEmptyQuorumCertificate) && !errors.Is(err, types.ErrInvalidQuorumCertificate) {
+					t.Errorf("error mismatch: have %v, want errEmptyQuorumCertificate|errInvalidQuorumCertificate", err)
 					break OUT1
 				}
 			}
@@ -242,13 +248,13 @@ OUT1:
 	}
 }
 
-/* The logic of this needs to change with respect of Autonity contact */
+// The logic of this needs to change with respect of Autonity contact
 func TestVerifyHeadersAbortValidation(t *testing.T) {
 	chain, engine := newBlockChain(1)
 
 	// success case
-	headers := []*types.Header{}
-	blocks := []*types.Block{}
+	var headers []*types.Header
+	var blocks []*types.Block
 	size := 100
 
 	var err error
@@ -276,39 +282,40 @@ func TestVerifyHeadersAbortValidation(t *testing.T) {
 	const timeoutDura = 2 * time.Second
 
 	// abort cases
-	// Callers close the channel, which never blocks. With one thread it is closed
-	// before any header has been verified, so the verification has to stop short
-	// of the last one. Sending on it used to hang when the verification was done.
-	procs := runtime.GOMAXPROCS(1)
 	abort, results := engine.VerifyHeaders(chain, headers, nil)
-	close(abort)
+	timeout := time.NewTimer(timeoutDura)
 	index := 0
 OUT2:
 	for {
 		select {
 		case err := <-results:
-			if err != nil && err != types.ErrEmptyCommittedSeals && err != types.ErrInvalidCommittedSeals {
-				t.Errorf("error mismatch: have %v, want errEmptyCommittedSeals|errInvalidCommittedSeals", err)
-				break OUT2
+			if err != nil {
+				if !errors.Is(err, types.ErrEmptyQuorumCertificate) && !errors.Is(err, types.ErrInvalidQuorumCertificate) {
+					t.Errorf("error mismatch: have %v, want errEmptyQuorumCertificate|errInvalidQuorumCertificate", err)
+					break OUT2
+				}
 			}
 			index++
-		case <-time.After(200 * time.Millisecond):
+			if index == 5 {
+				abort <- struct{}{}
+			}
+			if index >= size {
+				t.Errorf("verifyheaders should be aborted")
+				break OUT2
+			}
+		case <-timeout.C:
 			break OUT2
 		}
 	}
-	runtime.GOMAXPROCS(procs)
-	if index >= size {
-		t.Errorf("verifyheaders should be aborted")
-	}
 }
 
-/* The logic of this needs to change with respect of Autonity contact */
+// The logic of this needs to change with respect of Autonity contact
 func TestVerifyErrorHeaders(t *testing.T) {
 	chain, engine := newBlockChain(1)
 
 	// success case
-	headers := []*types.Header{}
-	blocks := []*types.Block{}
+	var headers []*types.Header
+	var blocks []*types.Block
 	size := 100
 
 	var err error
@@ -340,7 +347,7 @@ func TestVerifyErrorHeaders(t *testing.T) {
 	_, results := engine.VerifyHeaders(chain, headers, nil)
 	timeout := time.NewTimer(timeoutDura)
 	index := 0
-	errors := 0
+	errorCount := 0
 	expectedErrors := 2
 
 OUT3:
@@ -348,13 +355,13 @@ OUT3:
 		select {
 		case err := <-results:
 			if err != nil {
-				if err != types.ErrEmptyCommittedSeals && err != types.ErrInvalidCommittedSeals {
-					errors++
+				if !errors.Is(err, types.ErrEmptyQuorumCertificate) && !errors.Is(err, types.ErrInvalidQuorumCertificate) {
+					errorCount++
 				}
 			}
 			index++
 			if index == size {
-				if errors != expectedErrors {
+				if errorCount != expectedErrors {
 					t.Errorf("error mismatch: have %v, want %v", err, expectedErrors)
 				}
 				break OUT3
@@ -365,29 +372,25 @@ OUT3:
 	}
 }
 
-func TestWriteCommittedSeals(t *testing.T) {
-
-	expectedCommittedSeal := append([]byte{1, 2, 3}, bytes.Repeat([]byte{0x00}, types.BFTExtraSeal-3)...)
-	var expectedErr error
-
+func TestWriteQuorumCertificate(t *testing.T) {
+	expectedQuorumCertificate := types.AggregateSignature{Signature: testSignature.(*blst.BlsSignature), Signers: types.NewSigners(1)}
+	expectedQuorumCertificate.Signers.Increment(testCommitteeMember)
 	h := &types.Header{}
-	h.MixDigest = types.TendermintDigest
 
 	// normal case
-	err := types.WriteCommittedSeals(h, [][]byte{expectedCommittedSeal})
-	if err != expectedErr {
-		t.Errorf("error mismatch: have %v, want %v", err, expectedErr)
+	err := types.WriteQuorumCertificate(h, expectedQuorumCertificate)
+	if err != nil {
+		t.Errorf("error mismatch: have %v, want %v", err, nil)
 	}
 
-	if !reflect.DeepEqual(h.CommittedSeals, [][]byte{expectedCommittedSeal}) {
-		t.Errorf("extra data mismatch: have %v, want %v", h.CommittedSeals, expectedCommittedSeal)
+	if !reflect.DeepEqual(h.QuorumCertificate, expectedQuorumCertificate) {
+		t.Errorf("extra data mismatch: have %v, want %v", h.QuorumCertificate, expectedQuorumCertificate)
 	}
 
 	// invalid seal
-	unexpectedCommittedSeal := append(expectedCommittedSeal, make([]byte, 1)...)
-	err = types.WriteCommittedSeals(h, [][]byte{unexpectedCommittedSeal})
-	if err != types.ErrInvalidCommittedSeals {
-		t.Errorf("error mismatch: have %v, want %v", err, types.ErrInvalidCommittedSeals)
+	err = types.WriteQuorumCertificate(h, types.AggregateSignature{})
+	if err != types.ErrInvalidQuorumCertificate {
+		t.Errorf("error mismatch: have %v, want %v", err, types.ErrInvalidQuorumCertificate)
 	}
 }
 
@@ -404,28 +407,309 @@ func TestAPIs(t *testing.T) {
 	}
 }
 
-func TestClose(t *testing.T) {
+// needed because backend.Close() also stops the aggregator. It checks that Stop() is called at maximum once
+func fakeAggregator() *aggregator {
+	mux := new(cmn.TypeMux)
+	stopped := false
+	fakeAggregator := &aggregator{
+		logger: log.Root(),
+		cancel: func() {
+			if !stopped {
+				stopped = true
+			} else {
+				// already stopped once
+				panic("aggregator stopped two times")
+			}
+		},
+		coreSub: mux.Subscribe(),
+	}
+	return fakeAggregator
+}
+
+// TODO(lorenzo) maybe we need to integrate checks on whether aggregator is running or not in these tests and in the next ones about starting
+func TestStop(t *testing.T) {
 	t.Run("engine is not running, error returned", func(t *testing.T) {
 		b := &Backend{}
 
 		err := b.Stop()
-		if err != ErrStoppedEngine {
-			t.Fatalf("expected %v, got %v", ErrStoppedEngine, err)
-		}
+		assertError(t, ErrStoppedEngine, err)
+		assertNotCoreStarted(t, b)
 	})
 
 	t.Run("engine is running, no errors", func(t *testing.T) {
-		b := &Backend{
-			coreStarted: true,
-			stopped:     make(chan struct{}),
-		}
-		b.core = tendermintCore.New(b, nil, common.Address{}, log.Root())
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
 
-		err := b.Close()
-		if err != nil {
-			t.Fatalf("expected <nil>, got %v", err)
+		tendermintC := interfaces.NewMockCore(ctrl)
+		tendermintC.EXPECT().Stop().MaxTimes(1)
+
+		b := &Backend{
+			core:       tendermintC,
+			aggregator: fakeAggregator(),
+			stopped:    make(chan struct{}),
+		}
+		b.coreStarting.Store(true)
+		b.coreRunning.Store(true)
+
+		err := b.Stop()
+		assertNilError(t, err)
+		assertNotCoreStarted(t, b)
+	})
+
+	t.Run("engine is running, stopped twice", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		tendermintC := interfaces.NewMockCore(ctrl)
+		tendermintC.EXPECT().Stop().MaxTimes(1)
+
+		b := &Backend{
+			core:       tendermintC,
+			aggregator: fakeAggregator(),
+			stopped:    make(chan struct{}),
+		}
+		b.coreStarting.Store(true)
+		b.coreRunning.Store(true)
+
+		err := b.Stop()
+		assertNilError(t, err)
+		assertNotCoreStarted(t, b)
+
+		err = b.Stop()
+		assertError(t, ErrStoppedEngine, err)
+		assertNotCoreStarted(t, b)
+	})
+
+	t.Run("engine is running, stopped from multiple goroutines", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		tendermintC := interfaces.NewMockCore(ctrl)
+		tendermintC.EXPECT().Stop().MaxTimes(1)
+
+		b := &Backend{
+			core:       tendermintC,
+			aggregator: fakeAggregator(),
+			stopped:    make(chan struct{}),
+		}
+		b.coreStarting.Store(true)
+		b.coreRunning.Store(true)
+
+		var wg sync.WaitGroup
+		stop := 10
+		errC := make(chan error, stop)
+
+		for i := 0; i < stop; i++ {
+			wg.Add(1)
+
+			go func(wg *sync.WaitGroup) {
+				defer wg.Done()
+				errC <- b.Stop()
+			}(&wg)
+
+		}
+
+		wg.Wait()
+		close(errC)
+
+		assertNotCoreStarted(t, b)
+
+		var sawNil bool
+
+		// Want nil once and ErrStoppedEngine 9 times
+		for e := range errC {
+			if e == nil {
+				if sawNil {
+					t.Fatalf("<nil> returned more than once, b.Stop() should have only returned nil the first time it was closed")
+				}
+				sawNil = true
+			} else if e != ErrStoppedEngine {
+				assertError(t, ErrStoppedEngine, e)
+			}
 		}
 	})
+}
+
+func TestStart(t *testing.T) {
+	t.Run("engine is not running, no errors", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		chain, _ := newBlockChain(1)
+		ctx := context.Background()
+		tendermintC := interfaces.NewMockCore(ctrl)
+		tendermintC.EXPECT().Start(gomock.Any(), gomock.Any()).MaxTimes(1)
+		tendermintC.EXPECT().Height().Return(common.Big1).AnyTimes()
+		g := interfaces.NewMockGossiper(ctrl)
+		g.EXPECT().UpdateStopChannel(gomock.Any())
+
+		b := &Backend{
+			core:       tendermintC,
+			gossiper:   g,
+			blockchain: chain,
+			eventMux:   cmn.NewTypeMux(),
+		}
+		b.aggregator = &aggregator{logger: log.Root(), backend: b, core: tendermintC}
+
+		err := b.Start(ctx, b.blockchain, nil, nil)
+		assertNilError(t, err)
+		assertCoreStarted(t, b)
+	})
+
+	t.Run("engine is running, error returned", func(t *testing.T) {
+		b := &Backend{}
+		b.coreStarting.Store(true)
+		b.coreRunning.Store(true)
+
+		err := b.Start(context.Background(), b.blockchain, nil, nil)
+		assertError(t, ErrStartedEngine, err)
+		assertCoreStarted(t, b)
+	})
+
+	t.Run("engine is not running, started twice", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		ctx := context.Background()
+		tendermintC := interfaces.NewMockCore(ctrl)
+		tendermintC.EXPECT().Start(gomock.Any(), gomock.Any()).MaxTimes(1)
+		tendermintC.EXPECT().Height().Return(common.Big1).AnyTimes()
+		chain, _ := newBlockChain(1)
+		g := interfaces.NewMockGossiper(ctrl)
+		g.EXPECT().UpdateStopChannel(gomock.Any())
+
+		b := &Backend{
+			core:       tendermintC,
+			gossiper:   g,
+			blockchain: chain,
+			eventMux:   cmn.NewTypeMux(),
+		}
+		b.aggregator = &aggregator{logger: log.Root(), backend: b, core: tendermintC}
+		b.coreStarting.Store(false)
+
+		err := b.Start(ctx, b.blockchain, nil, nil)
+		assertNilError(t, err)
+		assertCoreStarted(t, b)
+
+		err = b.Start(ctx, b.blockchain, nil, nil)
+		assertError(t, ErrStartedEngine, err)
+		assertCoreStarted(t, b)
+	})
+
+	t.Run("engine is not running, started from multiple goroutines", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		chain, _ := newBlockChain(1)
+		ctx := context.Background()
+		tendermintC := interfaces.NewMockCore(ctrl)
+		tendermintC.EXPECT().Start(gomock.Any(), gomock.Any()).AnyTimes()
+		tendermintC.EXPECT().Height().Return(common.Big1).AnyTimes()
+		g := interfaces.NewMockGossiper(ctrl)
+		g.EXPECT().UpdateStopChannel(gomock.Any())
+
+		b := &Backend{
+			core:       tendermintC,
+			gossiper:   g,
+			blockchain: chain,
+			eventMux:   cmn.NewTypeMux(),
+		}
+		b.aggregator = &aggregator{logger: log.Root(), backend: b, core: tendermintC}
+		b.coreStarting.Store(false)
+
+		var wg sync.WaitGroup
+		stop := 10
+		errC := make(chan error, stop)
+
+		for i := 0; i < stop; i++ {
+			wg.Add(1)
+
+			go func(wg *sync.WaitGroup) {
+				defer wg.Done()
+				errC <- b.Start(ctx, b.blockchain, nil, nil)
+			}(&wg)
+
+		}
+
+		wg.Wait()
+		close(errC)
+
+		assertCoreStarted(t, b)
+
+		var sawNil bool
+
+		// Want nil once and ErrStartedEngine 9 times
+		for e := range errC {
+			if e == nil {
+				if sawNil {
+					t.Fatalf("<nil> returned more than once, b.Start() should have only returned nil the first time it was started")
+				}
+				sawNil = true
+			} else if e != ErrStartedEngine {
+				assertError(t, ErrStartedEngine, e)
+			}
+		}
+	})
+}
+
+func TestMultipleRestart(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	times := 5
+	ctx := context.Background()
+	tendermintC := interfaces.NewMockCore(ctrl)
+	tendermintC.EXPECT().Start(gomock.Any(), gomock.Any()).MaxTimes(times)
+	tendermintC.EXPECT().Stop().MaxTimes(5)
+	tendermintC.EXPECT().Height().Return(common.Big1).AnyTimes()
+	chain, _ := newBlockChain(1)
+	g := interfaces.NewMockGossiper(ctrl)
+	g.EXPECT().UpdateStopChannel(gomock.Any()).MaxTimes(5)
+
+	b := &Backend{
+		core:       tendermintC,
+		gossiper:   g,
+		blockchain: chain,
+		eventMux:   cmn.NewTypeMux(),
+	}
+	b.aggregator = &aggregator{logger: log.Root(), backend: b, core: tendermintC}
+	b.coreStarting.Store(false)
+
+	for i := 0; i < times; i++ {
+		err := b.Start(ctx, b.blockchain, nil, nil)
+		assertNilError(t, err)
+		assertCoreStarted(t, b)
+
+		err = b.Stop()
+		assertNilError(t, err)
+		assertNotCoreStarted(t, b)
+	}
+}
+
+func assertError(t *testing.T, expected, got error) {
+	t.Helper()
+	if expected != got {
+		t.Fatalf("expected %v, got %v", expected, got)
+	}
+}
+
+func assertNilError(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("expected <nil>, got %v", err)
+	}
+}
+
+func assertCoreStarted(t *testing.T, b *Backend) {
+	t.Helper()
+	if !b.coreRunning.Load() {
+		t.Fatal("expected core to have started")
+	}
+}
+
+func assertNotCoreStarted(t *testing.T, b *Backend) {
+	t.Helper()
+	if b.coreRunning.Load() {
+		t.Fatal("expected core to have stopped")
+	}
 }
 
 func TestBackendSealHash(t *testing.T) {
@@ -435,4 +719,40 @@ func TestBackendSealHash(t *testing.T) {
 	if res.Hex() == "" {
 		t.Fatalf("expected not empty string")
 	}
+}
+
+// Close is what the node calls when it shuts down: the engine which is not running is not an error there (Stop reports
+// it, for the callers which care).
+func TestClose(t *testing.T) {
+	t.Run("engine is not running, no error", func(t *testing.T) {
+		b := &Backend{}
+		if err := b.Close(); err != nil {
+			t.Fatalf("expected <nil>, got %v", err)
+		}
+	})
+
+	t.Run("engine is running, stopped", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		tendermintC := interfaces.NewMockCore(ctrl)
+		tendermintC.EXPECT().Stop().MaxTimes(1)
+
+		b := &Backend{
+			core:       tendermintC,
+			aggregator: fakeAggregator(),
+			stopped:    make(chan struct{}),
+		}
+		b.coreStarting.Store(true)
+		b.coreRunning.Store(true)
+
+		if err := b.Close(); err != nil {
+			t.Fatalf("expected <nil>, got %v", err)
+		}
+		assertNotCoreStarted(t, b)
+		// once more: nothing to stop, no error
+		if err := b.Close(); err != nil {
+			t.Fatalf("expected <nil>, got %v", err)
+		}
+	})
 }

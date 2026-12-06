@@ -5,6 +5,7 @@
 package interfaces
 
 import (
+	fixsizecache "go-smilo/src/blockchain/smilobft/cmn/fixsizecache"
 	consensus "go-smilo/src/blockchain/smilobft/consensus"
 	message "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	types "go-smilo/src/blockchain/smilobft/core/types"
@@ -12,7 +13,6 @@ import (
 
 	common "github.com/ethereum/go-ethereum/common"
 	gomock "github.com/golang/mock/gomock"
-	lru "github.com/hashicorp/golang-lru"
 )
 
 // MockGossiper is a mock of Gossiper interface.
@@ -91,10 +91,10 @@ func (mr *MockGossiperMockRecorder) Gossip(committee, message interface{}) *gomo
 }
 
 // KnownMessages mocks base method.
-func (m *MockGossiper) KnownMessages() *lru.ARCCache {
+func (m *MockGossiper) KnownMessages() *fixsizecache.Cache {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "KnownMessages")
-	ret0, _ := ret[0].(*lru.ARCCache)
+	ret0, _ := ret[0].(*fixsizecache.Cache)
 	return ret0
 }
 
@@ -102,20 +102,6 @@ func (m *MockGossiper) KnownMessages() *lru.ARCCache {
 func (mr *MockGossiperMockRecorder) KnownMessages() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "KnownMessages", reflect.TypeOf((*MockGossiper)(nil).KnownMessages))
-}
-
-// RecentMessages mocks base method.
-func (m *MockGossiper) RecentMessages() *lru.ARCCache {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "RecentMessages")
-	ret0, _ := ret[0].(*lru.ARCCache)
-	return ret0
-}
-
-// RecentMessages indicates an expected call of RecentMessages.
-func (mr *MockGossiperMockRecorder) RecentMessages() *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecentMessages", reflect.TypeOf((*MockGossiper)(nil).RecentMessages))
 }
 
 // SetBroadcaster mocks base method.

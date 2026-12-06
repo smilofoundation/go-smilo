@@ -1,9 +1,8 @@
 package interfaces
 
 import (
-	lru "github.com/hashicorp/golang-lru"
-
 	"github.com/ethereum/go-ethereum/common"
+	"go-smilo/src/blockchain/smilobft/cmn/fixsizecache"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -14,8 +13,7 @@ type Gossiper interface {
 	AskSync(header *types.Header)
 	SetBroadcaster(broadcaster consensus.Broadcaster)
 	Broadcaster() consensus.Broadcaster
-	RecentMessages() *lru.ARCCache
-	KnownMessages() *lru.ARCCache
+	KnownMessages() *fixsizecache.Cache
 	Address() common.Address
 	UpdateStopChannel(chan struct{})
 }
