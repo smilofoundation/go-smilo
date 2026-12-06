@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
@@ -54,6 +55,10 @@ var (
 	ErrInvalidCommittedSeals = errors.New("invalid committed seals")
 	// ErrEmptyCommittedSeals is returned if the field of committed seals is zero.
 	ErrEmptyCommittedSeals = errors.New("zero committed seals")
+	// ErrInvalidQuorumCertificate is returned if the committed seal is not signed by any of parent validators.
+	ErrInvalidQuorumCertificate = errors.New("invalid quorum certificate")
+	// ErrEmptyQuorumCertificate is returned if the field of quorum certificate is empty.
+	ErrEmptyQuorumCertificate = errors.New("empty quorum certificate")
 	// ErrNegativeRound is returned if the round field is negative
 	ErrNegativeRound = errors.New("negative round")
 )
@@ -119,7 +124,7 @@ func BFTFilteredHeader(h *Header, keepSeal bool) *Header {
 		if !keepSeal {
 			newHeader.ProposerSeal = []byte{}
 		}
-		newHeader.CommittedSeals = [][]byte{}
+		newHeader.QuorumCertificate = AggregateSignature{}
 		newHeader.Round = 0
 		newHeader.Extra = []byte{}
 	} else {
@@ -240,7 +245,6 @@ func PrepareExtra(extraData []byte, vals []common.Address) ([]byte, error) {
 }
 
 // WriteSeal writes the extra-data field of the given header with the given seals.
-// suggest to rename to writeSeal.
 func WriteSeal(h *Header, seal []byte) error {
 	if h.MixDigest == TendermintDigest {
 		if len(seal) != BFTExtraSeal {
@@ -278,7 +282,8 @@ func WriteRound(h *Header, round int64) error {
 	return nil
 }
 
-// WriteCommittedSeals writes the extra-data field of a block header with given committed seals.
+// WriteCommittedSeals writes the extra-data field of a block header of Sport, SportDAO and Istanbul with given
+// committed seals. A Tendermint header has a quorum certificate (WriteQuorumCertificate).
 func WriteCommittedSeals(h *Header, committedSeals [][]byte) error {
 	if len(committedSeals) == 0 {
 		return ErrInvalidCommittedSeals
@@ -288,27 +293,28 @@ func WriteCommittedSeals(h *Header, committedSeals [][]byte) error {
 			return ErrInvalidCommittedSeals
 		}
 	}
-	if h.MixDigest == TendermintDigest {
-		h.CommittedSeals = make([][]byte, len(committedSeals))
-		for i, val := range committedSeals {
-			h.CommittedSeals[i] = make([]byte, len(val))
-			copy(h.CommittedSeals[i], val)
-		}
-	} else {
-		bftExtra, err := ExtractBFTHeaderExtra(h)
-		if err != nil {
-			return err
-		}
-		bftExtra.CommittedSeal = make([][]byte, len(committedSeals))
-		copy(bftExtra.CommittedSeal, committedSeals)
-
-		payload, err := rlp.EncodeToBytes(&bftExtra)
-		if err != nil {
-			return err
-		}
-
-		h.Extra = append(h.Extra[:BFTExtraVanity], payload...)
+	bftExtra, err := ExtractBFTHeaderExtra(h)
+	if err != nil {
+		return err
 	}
+	bftExtra.CommittedSeal = make([][]byte, len(committedSeals))
+	copy(bftExtra.CommittedSeal, committedSeals)
+
+	payload, err := rlp.EncodeToBytes(&bftExtra)
+	if err != nil {
+		return err
+	}
+
+	h.Extra = append(h.Extra[:BFTExtraVanity], payload...)
+	return nil
+}
+
+// WriteQuorumCertificate writes the quorum certificate (the aggregate of the precommits) into a Tendermint header.
+func WriteQuorumCertificate(h *Header, quorumCertificate AggregateSignature) error {
+	if quorumCertificate.Signature == nil || quorumCertificate.Signers == nil || quorumCertificate.Signers.Len() == 0 {
+		return ErrInvalidQuorumCertificate
+	}
+	h.QuorumCertificate = quorumCertificate.Copy()
 	return nil
 }
 
@@ -332,10 +338,12 @@ func GetSignatureAddress(data []byte, sig []byte) (common.Address, error) {
 	return crypto.PubkeyToAddress(*pubkey), nil
 }
 
+// String lists the members with the bytes of their consensus keys (the decoded key of a member which was made by
+// hand may be missing).
 func (c Committee) String() string {
 	var ret string
 	for _, val := range c {
-		ret += "[" + val.Address.String() + " - " + val.VotingPower.String() + "] "
+		ret += "[" + val.Address.String() + " - " + val.VotingPower.String() + " - " + hexutil.Encode(val.ConsensusKeyBytes) + "] " //nolint
 	}
 	return ret
 }

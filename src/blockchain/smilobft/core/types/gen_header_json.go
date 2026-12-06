@@ -56,18 +56,14 @@ func (h Header) MarshalJSON() ([]byte, error) {
 	if h.MixDigest == TendermintDigest {
 		// the fields of a Tendermint header are fields of the JSON object: the RPC says the
 		// same, and a client reads them with UnmarshalJSON. They are not hidden in extraData.
-		seals := make([]hexutil.Bytes, len(h.CommittedSeals))
-		for k, v := range h.CommittedSeals {
-			seals[k] = v
-		}
 		enc.Hash = h.Hash()
 		return json.Marshal(&struct {
 			*Header
-			Committee      []MarshalledMember `json:"committee"`
-			ProposerSeal   hexutil.Bytes      `json:"proposerSeal"`
-			Round          hexutil.Uint64     `json:"round"`
-			CommittedSeals []hexutil.Bytes    `json:"committedSeals"`
-		}{&enc, h.Committee.Marshalled(), h.ProposerSeal, hexutil.Uint64(h.Round), seals})
+			Committee         []MarshalledMember `json:"committee"`
+			ProposerSeal      hexutil.Bytes      `json:"proposerSeal"`
+			Round             hexutil.Uint64     `json:"round"`
+			QuorumCertificate AggregateSignature `json:"quorumCertificate"`
+		}{&enc, h.Committee.Marshalled(), h.ProposerSeal, hexutil.Uint64(h.Round), h.QuorumCertificate})
 	}
 	return json.Marshal(&enc)
 }
@@ -164,10 +160,10 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 		// Only a Tendermint header has these fields. They are not read from the others: a node
 		// of an earlier release sends them for every header, with other types (round as a number).
 		var bft struct {
-			Committee      []MarshalledMember `json:"committee"`
-			ProposerSeal   *hexutil.Bytes     `json:"proposerSeal"`
-			Round          *hexutil.Uint64    `json:"round"`
-			CommittedSeals []hexutil.Bytes    `json:"committedSeals"`
+			Committee         []MarshalledMember  `json:"committee"`
+			ProposerSeal      *hexutil.Bytes      `json:"proposerSeal"`
+			Round             *hexutil.Uint64     `json:"round"`
+			QuorumCertificate *AggregateSignature `json:"quorumCertificate"`
 		}
 		if err := json.Unmarshal(input, &bft); err != nil {
 			return err
@@ -178,7 +174,7 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 			if power == nil {
 				return errors.New("missing required field 'votingPower' for a member of the committee of Header")
 			}
-			h.Committee = append(h.Committee, CommitteeMember{Address: member.Address, VotingPower: (*big.Int)(power), ConsensusKey: member.ConsensusKey})
+			h.Committee = append(h.Committee, CommitteeMember{Address: member.Address, VotingPower: (*big.Int)(power), ConsensusKeyBytes: member.ConsensusKey})
 		}
 		if bft.ProposerSeal != nil {
 			h.ProposerSeal = *bft.ProposerSeal
@@ -186,12 +182,13 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 		if bft.Round != nil {
 			h.Round = uint64(*bft.Round)
 		}
-		if bft.CommittedSeals == nil {
-			return errors.New("missing required field 'committedSeals' for Header")
+		if bft.QuorumCertificate == nil {
+			return errors.New("missing required field 'quorumCertificate' for Header")
 		}
-		h.CommittedSeals = make([][]byte, len(bft.CommittedSeals))
-		for k, v := range bft.CommittedSeals {
-			h.CommittedSeals[k] = v
+		h.QuorumCertificate = *bft.QuorumCertificate
+		// the keys of the committee members are decoded from their bytes
+		if err := h.Committee.Enrich(); err != nil {
+			return err
 		}
 	}
 	if dec.BaseFee != nil {

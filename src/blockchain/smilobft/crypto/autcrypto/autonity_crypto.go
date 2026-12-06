@@ -5,6 +5,7 @@ package autcrypto
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/ecdsa"
 	"encoding/hex"
 	"errors"
@@ -136,6 +137,18 @@ func hexDecode(src []byte) ([]byte, error) {
 // compatible since it is used by precompiled contract for on-boarding validators of the whole lifecycle of a blockchain.
 func Hash(data []byte) common.Hash {
 	return blake2b.Sum256(data)
+}
+
+func HashFromReader(payload *bytes.Reader) (common.Hash, error) {
+	hasher, err := blake2b.New256(nil)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	_, err = payload.WriteTo(hasher)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	return common.BytesToHash(hasher.Sum(nil)), nil
 }
 
 // BLSPOPProof generate POP of BLS private key of Autonity protocol, the hash input start with a prefix of treasury

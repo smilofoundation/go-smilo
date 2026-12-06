@@ -1306,12 +1306,8 @@ func RPCMarshalHeader(head *types.Header) map[string]interface{} {
 
 	if head.MixDigest == types.TendermintDigest {
 		// the same fields and the same form as types.Header.MarshalJSON, which a client reads them with
-		seals := make([]hexutil.Bytes, len(head.CommittedSeals))
-		for i, seal := range head.CommittedSeals {
-			seals[i] = seal
-		}
 		result["committee"] = head.Committee.Marshalled()
-		result["committedSeals"] = seals
+		result["quorumCertificate"] = head.QuorumCertificate
 		result["round"] = hexutil.Uint64(head.Round)
 		result["proposerSeal"] = hexutil.Bytes(head.ProposerSeal)
 	}
