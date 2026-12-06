@@ -1,10 +1,12 @@
 package params
 
 import (
-	"github.com/stretchr/testify/require"
+	"encoding/json"
 	"math/big"
 	"net"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -129,17 +131,41 @@ func TestAccountabilityGenesis(t *testing.T) {
 	}
 }
 
-// Autonity 0.12.1 writes the symbols of the oracle with a dash (NTN-USD), as the oracle servers do, and gives the supply
-// control contract every coin which can exist.
+// Autonity 0.12.1 writes the symbols of the oracle with a dash (NTN-USD), as the oracle servers do; 0.14.0 prices the
+// coins in USDC (NTN-USDC). The supply control contract has every coin which can exist.
 func TestDefaultGenesisOfTheSystemContracts(t *testing.T) {
 	for _, symbol := range append(append([]string{}, OracleInitialSymbols...), DefaultAcuContractGenesis.Symbols...) {
 		require.Contains(t, symbol, "-", "symbol %q", symbol)
 		require.NotContains(t, symbol, "/", "symbol %q", symbol)
 	}
-	require.Contains(t, OracleInitialSymbols, "NTN-USD")
-	require.Contains(t, OracleInitialSymbols, "ATN-USD")
+	require.Contains(t, OracleInitialSymbols, "NTN-USDC")
+	require.Contains(t, OracleInitialSymbols, "ATN-USDC")
 	max := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
 	require.Equal(t, 0, max.Cmp((*big.Int)(DefaultSupplyControlGenesis.InitialAllocation)))
 	require.NoError(t, DefaultAccountabilityConfig.Validate())
 	require.NoError(t, TestAccountabilityConfig.Validate())
+}
+
+// The chain config is stored in the database as JSON and read again when the node starts. The inflation curve
+// convexity is negative by default (an int256 of the contract): go-ethereum's math.HexOrDecimal256 writes "-0x..." and
+// does not read it, the node then found no chain config and started as another chain (the e2e tests found it).
+func TestInflationCurveConvexityIsReadBack(t *testing.T) {
+	config := &ChainConfig{InflationContractConfig: &InflationControllerGenesis{}}
+	config.InflationContractConfig.SetDefaults()
+	require.Equal(t, -1, (*big.Int)(config.InflationContractConfig.InflationCurveConvexity).Sign(), "the default is negative")
+
+	data, err := json.Marshal(config)
+	require.NoError(t, err)
+	var read ChainConfig
+	require.NoError(t, json.Unmarshal(data, &read), string(data))
+	require.Equal(t, 0, (*big.Int)(config.InflationContractConfig.InflationCurveConvexity).Cmp((*big.Int)(read.InflationContractConfig.InflationCurveConvexity)))
+
+	for text, want := range map[string]int64{`"-1900"`: -1900, `"-0x76c"`: -1900, `"1900"`: 1900, `"0x76c"`: 1900, `"0"`: 0, `""`: 0} {
+		var value SignedHexOrDecimal256
+		require.NoError(t, json.Unmarshal([]byte(text), &value), text)
+		require.Equal(t, want, (*big.Int)(&value).Int64(), text)
+	}
+	var tooBig SignedHexOrDecimal256
+	require.Error(t, json.Unmarshal([]byte(`"0x8000000000000000000000000000000000000000000000000000000000000000"`), &tooBig))
+	require.Error(t, json.Unmarshal([]byte(`"-12x"`), &tooBig))
 }

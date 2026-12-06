@@ -54,3 +54,30 @@ func TestExpHeap(t *testing.T) {
 		t.Fatal("heap doesn't contain all live items")
 	}
 }
+
+// A suspended peer is refused until the chain is past the block it is suspended until, and not before.
+func TestSuspendedPeers(t *testing.T) {
+	var s suspendedPeers
+	s.setCurrentBlock(10)
+	s.add("a", 70)
+	s.add("b", 75)
+	if !s.contains("a") || !s.contains("b") || s.contains("c") {
+		t.Fatal("wrong suspended peers")
+	}
+
+	s.setCurrentBlock(70)
+	s.expire()
+	if !s.contains("a") {
+		t.Fatal("a is suspended until block 70 included")
+	}
+	s.setCurrentBlock(71)
+	s.expire()
+	if s.contains("a") || !s.contains("b") {
+		t.Fatal("a is not suspended any more, b is")
+	}
+	s.setCurrentBlock(76)
+	s.expire()
+	if s.contains("b") {
+		t.Fatal("b is not suspended any more")
+	}
+}

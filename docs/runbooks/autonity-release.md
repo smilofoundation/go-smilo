@@ -38,6 +38,7 @@ python3 -I .github/scripts/replay-upstream.py /path/to/autonity <commit>
 - The script does a three-way merge per file and maps paths and imports. It leaves conflict markers.
 - Resolve, build, test, and commit each upstream commit on its own. Name the upstream commit in the message, without `#` numbers, which GitHub would link.
 - Upstream may use APIs of a newer go-ethereum. Adapt to ours.
+- The replay also **deletes** the files upstream deleted or moved, ours included (0.14.0 took five live tests of `consensus/test`): read `git status --short | grep '^ D'` and put back what go-smilo still uses.
 - Do not copy what would hurt go-smilo. Examples so far: removing `geth init`, skipping tests which pass here, stopping the node when metrics fail.
 - Check upstream's change for bugs too. 0.7.0 recorded no economic metrics and could hang a new RPC.
 - Look at what upstream did to the same files later: `git log <release>..develop -- <file>`.

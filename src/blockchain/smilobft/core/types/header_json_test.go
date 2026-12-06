@@ -19,6 +19,9 @@ package types
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/rlp"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"math/big"
 	"reflect"
 	"strings"
@@ -26,6 +29,31 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 )
+
+// testCommitteeKeys are the consensus keys of the committee of the test headers: a member has a BLS key.
+var testCommitteeKeys = func() []blst.SecretKey {
+	var keys []blst.SecretKey
+	for _, hex := range []string{
+		"667e85b8b64622c4b8deadf59964e4c6ae38768a54dbbbc8bbd926777b896584",
+		"1b1cc854a8b1e2d0c32a6dd83f5f1a5eb1fdb58f1e5cf5c6e0b7d0e1c9a8f7d6",
+	} {
+		key, err := blst.SecretKeyFromHex(hex)
+		if err != nil {
+			panic(err)
+		}
+		keys = append(keys, key)
+	}
+	return keys
+}()
+
+// testQuorumCertificate is a certificate of the first of the committee.
+func testQuorumCertificate() AggregateSignature {
+	certificate := AggregateSignature{}
+	certificate.Signature = testCommitteeKeys[0].Sign([]byte("0xcafe")).(*blst.BlsSignature)
+	certificate.Signers = NewSigners(2)
+	certificate.Signers.increment(0)
+	return certificate
+}
 
 func tendermintTestHeader() *Header {
 	// a voting power which does not fit in 64 bits: JSON numbers lose it in most clients
@@ -42,12 +70,12 @@ func tendermintTestHeader() *Header {
 		Extra:      []byte{},
 		MixDigest:  TendermintDigest,
 		Committee: Committee{
-			{Address: common.HexToAddress("0xaa"), VotingPower: power},
-			{Address: common.HexToAddress("0xbb"), VotingPower: big.NewInt(5)},
+			{Address: common.HexToAddress("0xaa"), VotingPower: power, ConsensusKeyBytes: testCommitteeKeys[0].PublicKey().Marshal(), ConsensusKey: testCommitteeKeys[0].PublicKey()},
+			{Address: common.HexToAddress("0xbb"), VotingPower: big.NewInt(5), ConsensusKeyBytes: testCommitteeKeys[1].PublicKey().Marshal(), ConsensusKey: testCommitteeKeys[1].PublicKey(), Index: 1},
 		},
-		ProposerSeal:   []byte{1, 2, 3},
-		Round:          3,
-		CommittedSeals: [][]byte{{4, 5}, {6, 7, 8}},
+		ProposerSeal:      []byte{1, 2, 3},
+		Round:             3,
+		QuorumCertificate: testQuorumCertificate(),
 	}
 }
 
@@ -65,7 +93,7 @@ func TestTendermintHeaderJSONRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"committee", "proposerSeal", "round", "committedSeals"} {
+	for _, name := range []string{"committee", "proposerSeal", "round", "quorumCertificate"} {
 		if _, ok := fields[name]; !ok {
 			t.Errorf("the JSON of the header has no field %q: %s", name, data)
 		}
@@ -87,15 +115,18 @@ func TestTendermintHeaderJSONRoundTrip(t *testing.T) {
 	if decoded.Round != header.Round || !reflect.DeepEqual(decoded.ProposerSeal, header.ProposerSeal) {
 		t.Errorf("round and proposer seal: have %d %x, want %d %x", decoded.Round, decoded.ProposerSeal, header.Round, header.ProposerSeal)
 	}
-	if !reflect.DeepEqual(decoded.CommittedSeals, header.CommittedSeals) {
-		t.Errorf("committed seals: have %x, want %x", decoded.CommittedSeals, header.CommittedSeals)
+	have, _ := rlp.EncodeToBytes(decoded.QuorumCertificate)
+	want, _ := rlp.EncodeToBytes(header.QuorumCertificate)
+	if !bytes.Equal(have, want) {
+		t.Errorf("quorum certificate: have %x, want %x", have, want)
 	}
 	if len(decoded.Committee) != len(header.Committee) {
 		t.Fatalf("committee: have %d members, want %d", len(decoded.Committee), len(header.Committee))
 	}
 	for i, member := range header.Committee {
 		got := decoded.Committee[i]
-		if got.Address != member.Address || got.VotingPower.Cmp(member.VotingPower) != 0 {
+		if got.Address != member.Address || got.VotingPower.Cmp(member.VotingPower) != 0 || !bytes.Equal(got.ConsensusKeyBytes, member.ConsensusKeyBytes) ||
+			!bytes.Equal(got.ConsensusKey.Marshal(), member.ConsensusKey.Marshal()) || got.Index != member.Index {
 			t.Errorf("committee member %d: have %v %v, want %v %v", i, got.Address, got.VotingPower, member.Address, member.VotingPower)
 		}
 	}
@@ -125,7 +156,7 @@ func TestCommitteeVotingPowerIsAHexQuantity(t *testing.T) {
 // A header with no committed seals yet (a block which is not sealed) keeps the empty list.
 func TestTendermintHeaderJSONWithoutSeals(t *testing.T) {
 	header := tendermintTestHeader()
-	header.CommittedSeals = nil
+	header.QuorumCertificate = AggregateSignature{}
 	header.ProposerSeal = nil
 	header.Committee = nil
 	data, err := json.Marshal(header)
@@ -159,7 +190,7 @@ func TestOtherHeadersHaveNoBFTFieldsInJSON(t *testing.T) {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"committee", "proposerSeal", "round", "committedSeals"} {
+	for _, name := range []string{"committee", "proposerSeal", "round", "quorumCertificate", "committedSeals"} {
 		if _, ok := fields[name]; ok {
 			t.Errorf("a header of another engine has the field %q: %s", name, data)
 		}
@@ -227,11 +258,10 @@ func TestHeaderJSONOfAnEarlierReleaseWithOtherEngine(t *testing.T) {
 	}
 }
 
-// The consensus key of a committee member (Autonity 0.13.0) is in the JSON of the header, as hex, and comes back.
-// The JSON of an earlier release has no key: it decodes, with no key.
+// The consensus key of a committee member (Autonity 0.13.0) is in the JSON of the header, as hex, and comes back
+// decoded, with the index of the member in the committee.
 func TestCommitteeConsensusKeyInJSON(t *testing.T) {
 	header := tendermintTestHeader()
-	header.Committee[0].ConsensusKey = []byte{0xaa, 0xbb, 0xcc}
 	data, err := json.Marshal(header)
 	if err != nil {
 		t.Fatal(err)
@@ -244,15 +274,33 @@ func TestCommitteeConsensusKeyInJSON(t *testing.T) {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		t.Fatal(err)
 	}
-	if fields.Committee[0].ConsensusKey != "0xaabbcc" || fields.Committee[1].ConsensusKey != "" {
-		t.Errorf("keys in JSON: %+v\n%s", fields.Committee, data)
+	for i, member := range header.Committee {
+		if want := hexutil.Encode(member.ConsensusKeyBytes); fields.Committee[i].ConsensusKey != want {
+			t.Errorf("key %d in JSON: have %s, want %s", i, fields.Committee[i].ConsensusKey, want)
+		}
 	}
 
 	var decoded Header
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(decoded.Committee[0].ConsensusKey, []byte{0xaa, 0xbb, 0xcc}) || len(decoded.Committee[1].ConsensusKey) != 0 {
-		t.Errorf("keys after decoding: %x, %x", decoded.Committee[0].ConsensusKey, decoded.Committee[1].ConsensusKey)
+	for i := range header.Committee {
+		if decoded.Committee[i].ConsensusKey == nil || decoded.Committee[i].Index != uint64(i) {
+			t.Errorf("member %d after decoding: key %v, index %d", i, decoded.Committee[i].ConsensusKey, decoded.Committee[i].Index)
+		}
+	}
+}
+
+// A header of a committee member whose key is not a BLS key is refused: the engine reads the keys of the committee.
+func TestCommitteeWithAnInvalidConsensusKeyIsRefused(t *testing.T) {
+	header := tendermintTestHeader()
+	header.Committee[0].ConsensusKeyBytes = []byte{0xaa, 0xbb, 0xcc}
+	data, err := json.Marshal(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded Header
+	if err := json.Unmarshal(data, &decoded); err == nil {
+		t.Fatal("a header with an invalid consensus key was decoded")
 	}
 }

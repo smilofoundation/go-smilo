@@ -14,16 +14,23 @@ import (
 	"testing"
 	"time"
 
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
-	"go-smilo/src/blockchain/smilobft/p2p"
+	"github.com/golang/mock/gomock"
 
 	"github.com/ethereum/go-ethereum/common"
+	"go-smilo/src/blockchain/smilobft/cmn/fixsizecache"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+	"go-smilo/src/blockchain/smilobft/p2p"
 )
 
 func TestUnhandledMsgs(t *testing.T) {
 	t.Run("core not running, unhandled messages are saved", func(t *testing.T) {
 		blockchain, backend := newBlockChain(1)
 		engine := blockchain.Engine().(consensus.BFT)
+
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		broadcaster := consensus.NewMockBroadcaster(ctrl)
+		backend.SetBroadcaster(broadcaster)
 		// we close the engine for enabling cache storing
 		if err := engine.Stop(); err != nil {
 			t.Fatalf("can't stop the engine")
@@ -36,7 +43,6 @@ func TestUnhandledMsgs(t *testing.T) {
 			if result, err := backend.HandleMsg(addr, msg, nil); !result || err != nil {
 				t.Fatalf("handleMsg should have been successful")
 			}
-			msg.Discard() // simulate discarding of payload from acn handler
 		}
 
 		for i := int64(0); i < ringCapacity; i++ {
@@ -55,7 +61,7 @@ func TestUnhandledMsgs(t *testing.T) {
 				t.Fatalf("couldnt decode payload")
 			}
 			expectedPayload := append(counter, []byte("data")...)
-			if !reflect.DeepEqual(addr, expectedAddr) || !reflect.DeepEqual(payload, expectedPayload) {
+			if !reflect.DeepEqual(addr, expectedAddr) || !bytes.Equal(payload, expectedPayload) {
 				t.Fatalf("message lost or not expected")
 			}
 		}
@@ -70,7 +76,16 @@ func TestUnhandledMsgs(t *testing.T) {
 	})
 
 	t.Run("core running, unhandled messages are processed", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		mockedPeer := consensus.NewMockPeer(ctrl)
+		broadcaster := consensus.NewMockBroadcaster(ctrl)
+		addressCache := fixsizecache.New(1997, 10, fixsizecache.HashKey)
+		mockedPeer.EXPECT().Cache().Return(addressCache).AnyTimes()
+		broadcaster.EXPECT().FindPeer(gomock.Any()).Return(mockedPeer, true).AnyTimes()
+
 		blockchain, backend := newBlockChain(1)
+		backend.SetBroadcaster(broadcaster)
 		engine := blockchain.Engine().(consensus.BFT)
 		// we close the engine for enabling cache storing
 		if err := engine.Stop(); err != nil {
@@ -79,21 +94,20 @@ func TestUnhandledMsgs(t *testing.T) {
 
 		for i := int64(0); i < ringCapacity; i++ {
 			counter := big.NewInt(i).Bytes()
-			vote := message.NewPrevote(1, 2, common.BigToHash(big.NewInt(i)), dummySigner)
+			vote := message.NewPrevote(1, 1, common.BigToHash(big.NewInt(i)), backend.Sign, &blockchain.Genesis().Header().Committee[0], 1)
 			msg := p2p.Msg{Code: PrevoteNetworkMsg, Size: uint32(len(vote.Payload())), Payload: bytes.NewReader(vote.Payload())}
 			addr := common.BytesToAddress(append(counter, []byte("addr")...))
 			if result, err := backend.HandleMsg(addr, msg, nil); !result || err != nil {
 				t.Fatalf("handleMsg should have been successful")
 			}
-			msg.Discard() // simulate discarding of payload from acn handler
 		}
 		sub := backend.eventMux.Subscribe(events.MessageEvent{})
 		if err := backend.Start(context.Background(), blockchain, blockchain.CurrentBlock, blockchain.HasBadBlock); err != nil {
 			t.Fatalf("could not restart core")
 		}
 		backend.HandleUnhandledMsgs(context.Background())
-		// generous, as a loaded machine can need more than a second
-		timer := time.NewTimer(10 * time.Second)
+		// every message is verified (BLS), about 1.5 ms of a core: 4.5 s alone, more when the machine is busy
+		timer := time.NewTimer(60 * time.Second)
 		i := 0
 		var received [ringCapacity]bool
 		// events can come out of order so we track them using an array.
@@ -102,7 +116,7 @@ func TestUnhandledMsgs(t *testing.T) {
 			select {
 			case eve := <-sub.Chan():
 				message := eve.Data.(events.MessageEvent).Message
-				if message.R() != 1 || message.H() != 2 {
+				if message.R() != 1 || message.H() != 1 {
 					t.Fatalf("message not expected")
 				}
 				i++

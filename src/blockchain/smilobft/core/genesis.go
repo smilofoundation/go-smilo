@@ -85,14 +85,28 @@ type GenesisAlloc map[common.Address]GenesisAccount
 
 // ToGenesisBonds gives what the Autonity contract mints and bonds at genesis: the stake token (Newton) balance
 // of the accounts and what they bond to which validator.
+//
+// A map has no order, and the contract must end up in the same state on every node: the accounts and the validators
+// each account bonds to are sorted by address (Autonity 0.14.0).
 func (ga *GenesisAlloc) ToGenesisBonds() autonity_tendermint_0130.GenesisBonds {
-	ret := make(autonity_tendermint_0130.GenesisBonds, len(*ga))
+	ret := make(autonity_tendermint_0130.GenesisBonds, 0, len(*ga))
 	for addr, alloc := range *ga {
-		ret[addr] = autonity_tendermint_0130.GenesisBond{
-			NewtonBalance: alloc.NewtonBalance,
-			Bonds:         alloc.Bonds,
+		delegations := make([]autonity_tendermint_0130.Delegation, 0, len(alloc.Bonds))
+		for validator, amount := range alloc.Bonds {
+			delegations = append(delegations, autonity_tendermint_0130.Delegation{Validator: validator, Amount: amount})
 		}
+		sort.Slice(delegations, func(i, j int) bool {
+			return delegations[i].Validator.String() < delegations[j].Validator.String()
+		})
+		ret = append(ret, autonity_tendermint_0130.GenesisBond{
+			Staker:        addr,
+			NewtonBalance: alloc.NewtonBalance,
+			Bonds:         delegations,
+		})
 	}
+	sort.Slice(ret, func(i, j int) bool {
+		return ret[i].Staker.String() < ret[j].Staker.String()
+	})
 	return ret
 }
 
@@ -597,9 +611,9 @@ func (g *Genesis) SetBFT() error {
 		// first Tendermint contract (0.7.0) users of the type validator with a stake.
 		for _, v := range g.Config.AutonityContractConfig.GetValidators() {
 			committee = append(committee, types.CommitteeMember{
-				Address:      *v.NodeAddress,
-				VotingPower:  new(big.Int).Set(v.BondedStake),
-				ConsensusKey: v.ConsensusKey,
+				Address:           *v.NodeAddress,
+				VotingPower:       new(big.Int).Set(v.BondedStake),
+				ConsensusKeyBytes: v.ConsensusKey,
 			})
 		}
 		for _, v := range g.Config.AutonityContractConfig.Users {
@@ -617,6 +631,10 @@ func (g *Genesis) SetBFT() error {
 		}
 
 		sort.Sort(committee)
+		// the keys of the members are decoded from their bytes, and each member has its index in the committee
+		if err := committee.Enrich(); err != nil {
+			return fmt.Errorf("can't commit genesis block with an incorrect consensus key: %w", err)
+		}
 		g.Committee = committee
 		g.Mixhash = types.TendermintDigest
 

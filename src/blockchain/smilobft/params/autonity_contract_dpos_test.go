@@ -165,3 +165,45 @@ func TestValidatorJSONHasTheConsensusKeyInHex(t *testing.T) {
 	require.Equal(t, key, back.ConsensusKey)
 	require.Equal(t, v.OracleAddress, back.OracleAddress)
 }
+
+// The inflation controller of Autonity 0.14.0 is given the reserve it mints from at genesis. A genesis of an earlier
+// release has none: it is zero then (nothing to mint), not a nil which the deployment dereferences. The one the
+// operator wrote ("initialInflationReserve", a hex or decimal quantity) is kept.
+func TestInitialInflationReserveOfTheGenesis(t *testing.T) {
+	key, _ := crypto.GenerateKey()
+	addr := crypto.PubkeyToAddress(key.PublicKey)
+	node := enode.NewV4(&key.PublicKey, net.ParseIP("127.0.0.1"), 30303, 0)
+	genesis := func(reserve string) *AutonityContractGenesis {
+		config := &AutonityContractGenesis{
+			Operator:         common.HexToAddress("0xff"),
+			MaxCommitteeSize: 21,
+			Validators: []*Validator{{
+				Enode:         node.String(),
+				NodeAddress:   &addr,
+				OracleAddress: common.HexToAddress("0x01"),
+				ConsensusKey:  testConsensusKey(t),
+				BondedStake:   big.NewInt(1),
+			}},
+		}
+		if reserve != "" {
+			require.NoError(t, json.Unmarshal([]byte(`{"initialInflationReserve":`+reserve+`}`), config))
+		}
+		return config
+	}
+
+	for _, tc := range []struct {
+		name, json string
+		want       int64
+	}{
+		{"none", "", 0},
+		{"hex", `"0x20000000000"`, 0x20000000000},
+		{"decimal", `"1000"`, 1000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := genesis(tc.json)
+			require.NoError(t, config.Prepare(AutonityVersionTendermint))
+			require.NotNil(t, config.InitialInflationReserve)
+			require.Equal(t, 0, big.NewInt(tc.want).Cmp((*big.Int)(config.InitialInflationReserve)))
+		})
+	}
+}

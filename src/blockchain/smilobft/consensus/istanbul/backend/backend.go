@@ -157,10 +157,10 @@ func (sb *Backend) Gossip(valSet istanbul.ValidatorSet, payload []byte) error {
 	hash := types.RLPHash(payload)
 	sb.knownMessages.Add(hash, true)
 
-	targets := make(map[common.Address]struct{})
+	var targets []common.Address
 	for _, val := range valSet.List() {
 		if val.Address() != sb.Address() {
-			targets[val.Address()] = struct{}{}
+			targets = append(targets, val.Address())
 		}
 	}
 

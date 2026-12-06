@@ -21,9 +21,10 @@ import (
 	"math/rand"
 	"sync"
 
-	mapset "github.com/deckarep/golang-set"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"go-smilo/src/blockchain/smilobft/cmn/fixsizecache"
+
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/rlp"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -84,6 +85,10 @@ type Peer struct {
 	head common.Hash // Latest advertised head block hash
 	td   *big.Int    // Latest advertised head block total difficulty
 
+	// The consensus messages this peer is known to have, for the engines which gossip over the eth protocol (Sport,
+	// SportDAO, Istanbul): the Tendermint engine has the consensus network (ACN) peers, which have the same method.
+	consensusCache *fixsizecache.Cache
+
 	knownBlocks     *knownCache            // Set of block hashes known to be known by this peer
 	queuedBlocks    chan *blockPropagation // Queue of blocks to broadcast to the peer
 	queuedBlockAnns chan *types.Block      // Queue of blocks to announce to the peer
@@ -114,6 +119,7 @@ func NewPeer(version uint, p *p2p.Peer, rw p2p.MsgReadWriter, txpool TxPool) *Pe
 		Peer:            p,
 		rw:              rw,
 		version:         version,
+		consensusCache:  fixsizecache.New(0, 0, fixsizecache.HashKey),
 		knownTxs:        newKnownCache(maxKnownTxs),
 		knownBlocks:     newKnownCache(maxKnownBlocks),
 		queuedBlocks:    make(chan *blockPropagation, maxQueuedBlocks),
@@ -143,6 +149,11 @@ func NewPeer(version uint, p *p2p.Peer, rw p2p.MsgReadWriter, txpool TxPool) *Pe
 // data should encode as an RLP list.
 func (p *Peer) Send(msgcode uint64, data interface{}) error {
 	return p2p.Send(p.rw, msgcode, data)
+}
+
+// Cache is the set of consensus messages the peer is known to have (consensus.Peer).
+func (p *Peer) Cache() *fixsizecache.Cache {
+	return p.consensusCache
 }
 
 // SendRaw writes an already RLP-encoded byte string with the given code.
@@ -518,34 +529,27 @@ func (p *Peer) RequestTxs(hashes []common.Hash) error {
 
 // knownCache is a cache for known hashes.
 type knownCache struct {
-	hashes mapset.Set
-	max    int
+	hashes *fixsizecache.Cache
 }
 
 // newKnownCache creates a new knownCache with a max capacity.
-func newKnownCache(max int) *knownCache {
+func newKnownCache(maxEntries int) *knownCache {
 	return &knownCache{
-		max:    max,
-		hashes: mapset.NewSet(),
+		hashes: fixsizecache.New(
+			fixsizecache.NextPrime(maxEntries/20),
+			20,
+			fixsizecache.HashKey),
 	}
 }
 
 // Add adds a list of elements to the set.
 func (k *knownCache) Add(hashes ...common.Hash) {
-	for k.hashes.Cardinality() > max(0, k.max-len(hashes)) {
-		k.hashes.Pop()
-	}
 	for _, hash := range hashes {
-		k.hashes.Add(hash)
+		k.hashes.Add(hash, true)
 	}
 }
 
 // Contains returns whether the given item is in the set.
 func (k *knownCache) Contains(hash common.Hash) bool {
 	return k.hashes.Contains(hash)
-}
-
-// Cardinality returns the number of elements in the set.
-func (k *knownCache) Cardinality() int {
-	return k.hashes.Cardinality()
 }

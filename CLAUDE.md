@@ -19,13 +19,14 @@
   - `v1.10.16.4`: Autonity 0.12.2 (Autonity's testnets only: no change of the node)
   - `v1.10.16.5`: Autonity 0.12.3
   - `v1.10.16.6`: Autonity 0.13.0
+  - `v1.10.16.7`: Autonity 0.14.0
 - Tags are annotated, with a message naming the Autonity version and the geth base.
 - Every tag gets a GitHub release, titled `Smilodon PoS - Autonity <version> (GETH <base>)`.
 - `params/version.go` holds the numbers:
   - `Version*` and `SmiloVersion*`: the go-ethereum base, set both. `geth version` prints `SmiloVersion*`.
   - `AutonityVersion*`: the last Autonity release ported.
   - `SmiloMinorPatch`: the `<n>` of the tag. Set it in the PR of the release.
-- `AutonityVersionTendermint` in `params/autonity_contract.go` names the family of the delegated proof of stake contract (`0.10.1`, where it began) and selects how a genesis is prepared. 0.12.0 and 0.13.0 changed the contract and did not change it; change it only for a contract which the old genesis code cannot prepare.
+- `AutonityVersionTendermint` in `params/autonity_contract.go` names the family of the delegated proof of stake contract (`0.10.1`, where it began) and selects how a genesis is prepared. 0.12.0, 0.13.0 and 0.14.0 changed the contract and did not change it; change it only for a contract which the old genesis code cannot prepare.
 
 ## Layout
 

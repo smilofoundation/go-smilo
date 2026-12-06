@@ -236,6 +236,8 @@ type Server struct {
 
 	// State of run loop and listenLoop.
 	inboundHistory expHeap
+	// peers which sent invalid messages, refused for a number of blocks (Autonity 0.14.0)
+	suspended suspendedPeers
 
 	// raft peers info
 	checkPeerInRaft func(*enode.Node) bool
@@ -244,6 +246,7 @@ type Server struct {
 	committeeSubset []*enode.Node
 	enodeMu         sync.RWMutex
 	trusted         sync.Map
+	currentBlock    atomic.Uint64
 }
 
 type peerOpFunc func(map[enode.ID]*Peer)
@@ -518,6 +521,10 @@ func (srv *Server) inCommittee(id enode.ID) bool {
 		}
 	}
 	return false
+}
+
+func (srv *Server) SetCurrentBlockNumber(num uint64) {
+	srv.suspended.setCurrentBlock(num)
 }
 
 func (srv *Server) inCommitteeSubset(id enode.ID) bool {
@@ -951,7 +958,8 @@ running:
 			// A peer disconnected.
 			d := common.PrettyDuration(mclock.Now() - pd.created)
 			delete(peers, pd.ID())
-			srv.log.Debug("Removing p2p peer", "peercount", len(peers), "id", pd.ID(), "duration", d, "req", pd.requested, "err", pd.err)
+			srv.processPeerSuspension(pd)
+			srv.log.Debug("Removing p2p peer", "peercount", len(peers), "id", pd.ID(), "duration", d, "req", pd.requested, "err", pd.err, "server", srv.Net.String())
 			srv.dialsched.peerRemoved(pd.rw)
 			if pd.Inbound() {
 				inboundCount--
@@ -983,6 +991,7 @@ running:
 }
 
 func (srv *Server) postHandshakeChecks(peers map[enode.ID]*Peer, inboundCount int, c *conn) error {
+	srv.suspended.expire()
 	switch {
 	case !c.is(trustedConn|staticDialedConn) && len(peers) >= srv.MaxPeers:
 		return DiscTooManyPeers
@@ -992,6 +1001,8 @@ func (srv *Server) postHandshakeChecks(peers map[enode.ID]*Peer, inboundCount in
 		return DiscAlreadyConnected
 	case c.node.ID() == srv.localnode.ID():
 		return DiscSelf
+	case srv.suspended.contains(c.node.ID().String()):
+		return DiscSuspended
 	case srv.Net == Consensus && !srv.inCommittee(c.node.ID()):
 		return DiscPeerNotInCommittee
 	case srv.Net != Consensus && srv.inCommittee(c.node.ID()) && !srv.inCommitteeSubset(c.node.ID()):
@@ -1126,6 +1137,19 @@ func (srv *Server) checkInboundConn(remoteIP net.IP) error {
 	}
 	srv.inboundHistory.add(remoteIP.String(), now.Add(inboundThrottleTime))
 	return nil
+}
+
+func (srv *Server) processPeerSuspension(pd peerDrop) {
+	var p2pError *peerError
+	var protoError *ProtocolError
+	if errors.As(pd.err, &protoError) {
+		srv.suspended.add(pd.ID().String(), srv.suspended.currentBlock()+protoError.Suspension())
+	} else if errors.As(pd.err, &p2pError) {
+		switch p2pError.code {
+		case errInvalidMsgCode, errInvalidMsg:
+			srv.suspended.add(pd.ID().String(), srv.suspended.currentBlock()+p2pErrorSuspensionSpan)
+		}
+	}
 }
 
 // SetupConn runs the handshakes and attempts to add the connection

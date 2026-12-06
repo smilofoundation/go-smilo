@@ -257,7 +257,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		eventMux:          stack.EventMux(),
 		accountManager:    stack.AccountManager(),
 		p2pServer:         stack.Server(),
-		topologySelector:  NewGraphTopology(2, maxFullMeshPeers),
+		topologySelector:  NewGraphTopology(maxFullMeshPeers),
 		engine:            consEngine,
 		closeBloomHandler: make(chan struct{}),
 		networkID:         config.NetworkId,
@@ -394,7 +394,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		eth.accountability = accountability.NewFaultDetector(
 			eth.blockchain,
 			eth.address,
-			evMux.Subscribe(events.MessageEvent{}, events.AccountabilityEvent{}),
+			evMux.Subscribe(events.MessageEvent{}, events.AccountabilityEvent{}, events.OldMessageEvent{}),
 			msgStore, eth.txPool, eth.APIBackend, nodeKey,
 			eth.blockchain.ProtocolContracts(),
 			eth.log)
@@ -510,7 +510,8 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 	if chainConfig.Tendermint != nil {
 		log.Warn("$$$ Tendermint Consensus activated, will set it up", "chainConfig.Tendermint", chainConfig.Tendermint, "chainConfig", chainConfig)
 		// The backend is the engine: it owns and drives the one tendermint core.
-		return tendermintBackend.New(&config.Tendermint, stack.GetNodeKey(), db, chainConfig, vmConfig, stack.Config().TendermintServices(), evMux, ms, stack.Logger())
+		nodeKey, consensusKey := stack.Config().AutonityKeys()
+		return tendermintBackend.New(&config.Tendermint, nodeKey, consensusKey, db, chainConfig, vmConfig, stack.Config().TendermintServices(), evMux, ms, stack.Logger(), stack.Config().NoGossip)
 	}
 
 	// Otherwise assume proof-of-work
@@ -772,8 +773,8 @@ func (s *Smilo) StopMining() {
 }
 
 func (s *Smilo) FD() *accountability.FaultDetector { return s.accountability }
-func (s *Smilo) IsMining() bool      { return s.miner.Mining() }
-func (s *Smilo) Miner() *miner.Miner { return s.miner }
+func (s *Smilo) IsMining() bool                    { return s.miner.Mining() }
+func (s *Smilo) Miner() *miner.Miner               { return s.miner }
 
 func (s *Smilo) AccountManager() *accounts.Manager  { return s.accountManager }
 func (s *Smilo) BlockChain() *core.BlockChain       { return s.blockchain }
@@ -907,7 +908,8 @@ func (s *Smilo) chainHeadEventLoop(server *p2p.Server) {
 			log.Error("could not retrieve the committee enodes at head block", "err", err)
 			return
 		}
-		s.p2pServer.UpdateConsensusEnodes(s.topologySelector.RequestSubset(committee.List, s.p2pServer.LocalNode()), committee.List)
+		index := s.topologySelector.MyIndex(committee.List, s.p2pServer.LocalNode())
+		s.p2pServer.UpdateConsensusEnodes(s.topologySelector.RequestSubset(committee.List, index), committee.List)
 	}
 	startMining := func() {
 		// the same as StartMining, for a node which has no etherbase: the engine sets the coinbase. The miner
@@ -929,6 +931,9 @@ func (s *Smilo) chainHeadEventLoop(server *p2p.Server) {
 	for {
 		select {
 		case event := <-s.chainHeadCh:
+			// the number of the head is cached in the server: the peers which sent invalid messages are
+			// suspended for a number of blocks
+			s.p2pServer.SetCurrentBlockNumber(event.Block.NumberU64())
 			if event.Block.Header().CommitteeMember(localAddress) == nil {
 				// no longer in the committee: no need for the full connections and the mining
 				if wasValidating {

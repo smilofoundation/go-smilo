@@ -22,6 +22,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
@@ -46,6 +47,9 @@ func TestStopLeavesNoTimeout(t *testing.T) {
 	require.NoError(t, err)
 	defer chain.Stop()
 
+	key, err := blst.RandKey()
+	require.NoError(t, err)
+
 	var hold int32
 	held, release := make(chan struct{}), make(chan struct{})
 
@@ -67,8 +71,10 @@ func TestStopLeavesNoTimeout(t *testing.T) {
 	})
 	backendMock.EXPECT().HandleUnhandledMsgs(gomock.Any()).AnyTimes()
 	backendMock.EXPECT().AskSync(gomock.Any()).AnyTimes()
+	backendMock.EXPECT().ProcessFutureMsgs(gomock.Any()).AnyTimes()
+	backendMock.EXPECT().Sign(gomock.Any()).AnyTimes().DoAndReturn(func(h common.Hash) blst.Signature { return key.Sign(h[:]) })
 
-	c := New(backendMock, nil, self, log.New())
+	c := New(backendMock, nil, self, log.New(), false)
 	// the proposer of the first round is elected from the committee of the genesis header, with the contract
 	contracts, err := autonity.NewProtocolContracts(&params.ChainConfig{AutonityContractConfig: &params.AutonityContractGenesis{}}, db, nil, nil)
 	require.NoError(t, err)
@@ -80,7 +86,7 @@ func TestStopLeavesNoTimeout(t *testing.T) {
 
 	// the event loop is busy starting the next round
 	atomic.StoreInt32(&hold, 1)
-	require.NoError(t, mux.TypeMux.Post(events.CommitEvent{}))
+	c.Post(events.CommitEvent{})
 	select {
 	case <-held:
 	case <-time.After(5 * time.Second):

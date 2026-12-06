@@ -1,10 +1,11 @@
 package interfaces
 
 import (
+	"math/big"
+
 	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/core/types"
-	"math/big"
 )
 
 // VoteState save the prevote or precommit voting status for a specific value.
@@ -70,8 +71,9 @@ type CoreState struct {
 	CurHeightMessages []*MsgForDump
 	// backlog msgs
 	BacklogMessages []*MsgForDump
-	// backlog unchecked msgs.
-	UncheckedMsgs []*MsgForDump
+	//TODO(lorenzo) refinements, is this needed?
+	// backlog of future height msgs.
+	FutureMsgs []*MsgForDump
 	// Known msg of gossip.
 	KnownMsgHash []common.Hash
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ethereum/go-ethereum/common/math"
 	"go-smilo/src/blockchain/smilobft/cmn/acdefault"
 	"math/big"
 	"net"
@@ -73,7 +74,9 @@ type AutonityContractGenesis struct {
 	Treasury         common.Address `json:"treasury,omitempty" toml:",omitempty"`
 	TreasuryFee      uint64         `json:"treasuryFee,omitempty" toml:",omitempty"`
 	DelegationRate   uint64         `json:"delegationRate,omitempty" toml:",omitempty"`
-	Validators       []*Validator   `json:"validators,omitempty" toml:",omitempty"`
+	// InitialInflationReserve is the NTN the inflation controller can mint over time (Autonity 0.14.0).
+	InitialInflationReserve *math.HexOrDecimal256 `json:"initialInflationReserve,omitempty" toml:",omitempty"`
+	Validators              []*Validator          `json:"validators,omitempty" toml:",omitempty"`
 }
 
 // AutonityVersionTendermint is the Autonity Contract version backing Tendermint.
@@ -137,6 +140,10 @@ func (ac *AutonityContractGenesis) prepareDPoS() error {
 	}
 	if len(ac.GetValidators()) == 0 {
 		return errors.New("no initial validators")
+	}
+	if ac.InitialInflationReserve == nil {
+		// a genesis of an earlier release has none: the inflation controller has nothing to mint (Autonity 0.14.0)
+		ac.InitialInflationReserve = (*math.HexOrDecimal256)(new(big.Int))
 	}
 	for i, v := range ac.Validators {
 		if err := v.Validate(); err != nil {
