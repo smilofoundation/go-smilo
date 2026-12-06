@@ -327,6 +327,9 @@ github.com/steakknife/hamming
 ## explicit
 github.com/stretchr/testify/assert
 github.com/stretchr/testify/require
+# github.com/supranational/blst v0.3.14
+## explicit
+github.com/supranational/blst/bindings/go
 # github.com/syndtr/goleveldb v1.0.1-0.20200815110645-5c35d600f0ca
 ## explicit
 github.com/syndtr/goleveldb/leveldb
