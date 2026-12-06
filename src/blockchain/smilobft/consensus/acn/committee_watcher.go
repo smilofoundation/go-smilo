@@ -9,7 +9,9 @@ import (
 
 // TODO: watch for epoch rotation event instead
 func (acn *ACN) watchCommittee(ctx context.Context) {
-	acn.wg.Add(1)
+	if !acn.startRunner() {
+		return
+	}
 
 	chainHeadCh := make(chan core.ChainHeadEvent)
 	chainHeadSub := acn.chain.SubscribeChainHeadEvent(chainHeadCh)
