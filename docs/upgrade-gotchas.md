@@ -328,6 +328,13 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 
 - 0.12.2 (one commit, "Update Piccadilly and Bakerloo testnet config") changes the genesis of Autonity's own testnets and nothing else: go-smilo has no such networks (`params/config.go` has none, `core/genesis.go` neither), so this release only moves the version numbers (`AutonityVersion*`, `SmiloMinorPatch`). A release with no change of the node is still tagged, so that the tag says which Autonity release the code has caught up with.
 
+### Autonity 0.12.3
+
+- The engine fixes merged without a conflict (`propose.go`, `prevote.go`, `precommit.go`): read the diff of every such file anyway, and write the test which fails on the old code. The two for the proposal flow (`TestHandleProposal`: a second proposal of a round, an invalid proposal after the propose step) fail on the 0.12.1 files.
+- Not taken from 0.12.3: the lower default block gas limit (`GasCeil` 20M: go-smilo's miner defaults are its own, 190M to 230M), the buffered gauge changes (go-smilo has no `BufferedGauge`), the name of the snap protocol (again).
+- The Docker spec TDM-01-02 failed on the pull request of 0.12.3 with `panic: could not start SmiloBFT consensus on miner.worker, err: started engine`: the node's `--mine` start and the head event loop of a validator (`chainHeadEventLoop`, added with 0.10.1) call `Miner.Start` within 2 ms of each other, both see `IsMining() == false`, and the BFT engine refuses a second `Start`. A race of a startup is a bug in every release which has the second caller (`v1.10.16.1` to `.4`), even if CI passed those. `Miner.Start` is now idempotent (compare and swap on `mining`) and `coinbase` has a mutex. When a Docker spec panics, read the log around the panic before rerunning: the same spec passed on four earlier pull requests.
+- A live test which fails once on CI and passes on the rerun (`TestAutoMiningForNewSelectedValidator` on the merge of 0.12.1) is hard to explain from the tail of its log: `consensus-tests.sh` now prints the lines about peers, syncing, mining and imported segments too, so the next failure shows what the node did before it.
+
 ## Merging and releasing
 
 **TLDR:** one pull request at a time, and claim only what the tagged commit does.

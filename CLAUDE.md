@@ -17,6 +17,7 @@
   - `v1.10.16.2`: Autonity 0.12.0
   - `v1.10.16.3`: Autonity 0.12.1
   - `v1.10.16.4`: Autonity 0.12.2 (Autonity's testnets only: no change of the node)
+  - `v1.10.16.5`: Autonity 0.12.3
 - Tags are annotated, with a message naming the Autonity version and the geth base.
 - Every tag gets a GitHub release, titled `Smilodon PoS - Autonity <version> (GETH <base>)`.
 - `params/version.go` holds the numbers:

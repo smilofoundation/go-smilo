@@ -105,12 +105,20 @@ func TestHandleProposal(t *testing.T) {
 			Signature:     []byte{0x1},
 		}
 
+		testCommittee, _ := helpers.GenerateCommittee(3)
+		testCommittee = append(testCommittee, types.CommitteeMember{Address: addr, VotingPower: big.NewInt(1)})
+		valSet, err := committee.NewRoundRobinSet(testCommittee, testCommittee[1].Address)
+		if err != nil {
+			t.Error(err)
+		}
+
 		c := &Core{
 			address:          addr,
 			messages:         messages,
 			curRoundMessages: curRoundMessages,
 			logger:           logger,
 			round:            2,
+			committee:        valSet,
 			height:           big.NewInt(1),
 		}
 
@@ -267,6 +275,79 @@ func TestHandleProposal(t *testing.T) {
 		if err == nil {
 			t.Fatalf("Expected non nil error, got %v", err)
 		}
+	})
+
+	// Autonity 0.12.3: an invalid proposal which arrives when the node has moved on (its propose timeout fired, it sent
+	// a nil prevote already) must not make it send a second prevote.
+	t.Run("unverified proposal given after the propose step, no second prevote", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		addr := common.HexToAddress("0x0123456789")
+		block := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(1)})
+		messageMap := message.NewMessagesMap()
+		curRoundMessages := messageMap.GetOrCreate(2)
+		logger := log.New("backend", "test", "id", 0)
+
+		proposalBlock := message.NewProposal(2, big.NewInt(1), 1, block, dummySigner)
+		proposal, err := rlp.EncodeToBytes(proposalBlock)
+		require.NoError(t, err)
+		msg := &message.Message{
+			Code: consensus.MsgProposal, Payload: proposal, ConsensusMsg: proposalBlock, Address: addr,
+			CommittedSeal: []byte{}, Signature: []byte{0x1}, Power: common.Big1,
+		}
+		valSet, err := committee.NewRoundRobinSet(types.Committee{{Address: addr, VotingPower: big.NewInt(1)}}, addr)
+		require.NoError(t, err)
+
+		backendMock := interfaces.NewMockBackend(ctrl)
+		backendMock.EXPECT().VerifyProposal(gomock.Any()).Return(time.Nanosecond, errors.New("bad block"))
+		// no Sign, no Broadcast: the gomock controller fails the test on a call it does not expect
+
+		c := &Core{
+			address: addr, backend: backendMock, messages: messageMap, curRoundMessages: curRoundMessages, logger: logger,
+			proposeTimeout: tctypes.NewTimeout(tctypes.Propose, logger), committee: valSet, round: 2, height: big.NewInt(1),
+			step: tctypes.Prevote,
+		}
+		c.SetDefaultHandlers()
+		require.Error(t, c.proposer.HandleProposal(context.Background(), msg))
+		require.Equal(t, tctypes.Prevote, c.step, "the step did not change")
+	})
+
+	// Autonity 0.12.3: the first proposal of a round is the only one a node considers.
+	t.Run("second proposal in the same round is ignored", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		addr := common.HexToAddress("0x0123456789")
+		block := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(1)})
+		messageMap := message.NewMessagesMap()
+		curRoundMessages := messageMap.GetOrCreate(2)
+		logger := log.New("backend", "test", "id", 0)
+
+		first := message.NewProposal(2, big.NewInt(1), 1, block, dummySigner)
+		firstMsg := &message.Message{Code: consensus.MsgProposal, Address: addr, CommittedSeal: []byte{}, Signature: []byte{0x1}, Power: common.Big1}
+		curRoundMessages.SetProposal(first, firstMsg, true)
+
+		other := message.NewProposal(2, big.NewInt(1), -1, types.NewBlockWithHeader(&types.Header{Number: big.NewInt(1), Extra: []byte{9}}), dummySigner)
+		payload, err := rlp.EncodeToBytes(other)
+		require.NoError(t, err)
+		msg := &message.Message{
+			Code: consensus.MsgProposal, Payload: payload, ConsensusMsg: other, Address: addr,
+			CommittedSeal: []byte{}, Signature: []byte{0x1}, Power: common.Big1,
+		}
+		valSet, err := committee.NewRoundRobinSet(types.Committee{{Address: addr, VotingPower: big.NewInt(1)}}, addr)
+		require.NoError(t, err)
+
+		backendMock := interfaces.NewMockBackend(ctrl)
+		backendMock.EXPECT().VerifyProposal(gomock.Any()).Times(0)
+
+		c := &Core{
+			address: addr, backend: backendMock, messages: messageMap, curRoundMessages: curRoundMessages, logger: logger,
+			proposeTimeout: tctypes.NewTimeout(tctypes.Propose, logger), committee: valSet, round: 2, height: big.NewInt(1),
+		}
+		c.SetDefaultHandlers()
+		require.Equal(t, constants.ErrAlreadyProcessed, c.proposer.HandleProposal(context.Background(), msg))
+		require.Equal(t, first.ProposalBlock.Hash(), c.curRoundMessages.GetProposalHash(), "the first proposal is kept")
 	})
 
 	t.Run("future proposal given, backlog event posted", func(t *testing.T) {

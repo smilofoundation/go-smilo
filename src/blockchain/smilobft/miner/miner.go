@@ -20,6 +20,7 @@ package miner
 import (
 	"fmt"
 	"math/big"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -67,10 +68,11 @@ type Miner struct {
 
 	worker *worker
 
-	coinbase common.Address
-	mining   int32
-	eth      Backend
-	engine   consensus.Engine
+	coinbaseMu sync.RWMutex // guards coinbase: Start can be called by several goroutines at once
+	coinbase   common.Address
+	mining     int32
+	eth        Backend
+	engine     consensus.Engine
 
 	canStart    int32 // can start indicates whether we can start the mining operation
 	shouldStart int32 // should start indicates whether we should start after sync
@@ -113,7 +115,10 @@ out:
 			atomic.StoreInt32(&self.canStart, 1)
 			atomic.StoreInt32(&self.shouldStart, 0)
 			if shouldStart {
-				self.Start(self.coinbase)
+				self.coinbaseMu.RLock()
+				coinbase := self.coinbase
+				self.coinbaseMu.RUnlock()
+				self.Start(coinbase)
 			}
 			// unsubscribe. we're only interested in this event once
 			events.Unsubscribe()
@@ -131,7 +136,12 @@ func (self *Miner) Start(coinbase common.Address) {
 		log.Info("Network syncing, will start miner afterwards")
 		return
 	}
-	atomic.StoreInt32(&self.mining, 1)
+	// Start is called from the node's start, from the head event loop of a validator and when the
+	// downloader is done, and two of them can run at once. The BFT engine panics when it is started
+	// twice (the worker cannot go on without it), so only the call which turns mining on goes on.
+	if !atomic.CompareAndSwapInt32(&self.mining, 0, 1) {
+		return
+	}
 
 	log.Info("Starting mining operation")
 	self.worker.start()
@@ -219,7 +229,9 @@ func (self *Miner) SetGasCeil(ceil uint64) {
 }
 
 func (self *Miner) SetEtherbase(addr common.Address) {
+	self.coinbaseMu.Lock()
 	self.coinbase = addr
+	self.coinbaseMu.Unlock()
 	self.worker.setEtherbase(addr)
 }
 
