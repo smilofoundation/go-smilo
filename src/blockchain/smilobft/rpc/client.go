@@ -479,6 +479,11 @@ func (c *Client) newMessage(method string, paramsIn ...interface{}) (*jsonrpcMes
 // send registers op with the dispatch loop, then sends msg on the connection.
 // if sending fails, op is deregistered.
 func (c *Client) send(ctx context.Context, op *requestOp, msg interface{}) error {
+	// A call whose context is done must not reach the server: when the request can be sent and the
+	// context is done, select picks one at random, and the server would run a call its caller gave up on.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	select {
 	case c.reqInit <- op:
 		err := c.write(ctx, msg, false)
