@@ -19,6 +19,7 @@ package node
 import (
 	"crypto/ecdsa"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/plugin"
 	"io/ioutil"
@@ -30,9 +31,12 @@ import (
 	"go-smilo/src/blockchain/smilobft/accounts/external"
 	"go-smilo/src/blockchain/smilobft/accounts/scwallet"
 
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
 
 	"sync"
 
@@ -46,17 +50,21 @@ import (
 )
 
 const (
-	datadirPrivateKey      = "nodekey"            // Path within the datadir to the node's private key
-	datadirDefaultKeyStore = "keystore"           // Path within the datadir to the keystore
-	datadirStaticNodes     = "static-nodes.json"  // Path within the datadir to the static node list
-	datadirTrustedNodes    = "trusted-nodes.json" // Path within the datadir to the trusted node list
-	datadirNodeDatabase    = "nodes"              // Path within the datadir to store the node infos
+	datadirPrivateKey       = "autonitykeys"       // Path within the datadir to the node's private key and consensus key
+	datadirLegacyPrivateKey = "nodekey"            // the node key file of the releases before Autonity 0.13.0
+	datadirDefaultKeyStore  = "keystore"           // Path within the datadir to the keystore
+	datadirStaticNodes      = "static-nodes.json"  // Path within the datadir to the static node list
+	datadirTrustedNodes     = "trusted-nodes.json" // Path within the datadir to the trusted node list
+	datadirNodeDatabase     = "nodes"              // Path within the datadir to store the node infos
 )
 
 // Config represents a small collection of configuration values to fine tune the
 // P2P network layer of a protocol stack. These values can be further extended by
 // all registered services.
 type Config struct {
+	// ConsensusKey, it is used by consensus engine.
+	ConsensusKey blst.SecretKey `toml:"-"` // a secret: never written to a config file
+
 	// Name sets the instance name of the node. It must not contain the / character and is
 	// used in the devp2p node identifier. The instance name of geth is "geth". If no
 	// value is specified, the basename of the current executable is used.
@@ -78,6 +86,9 @@ type Config struct {
 
 	// Configuration of peer-to-peer networking.
 	P2P p2p.Config
+
+	// Configuration of peer-to-peer networking on consensus
+	ConsensusP2P p2p.Config
 
 	// KeyStoreDir is the file system folder that contains private keys. The directory can
 	// be specified as a relative path, in which case it is resolved relative to the
@@ -213,6 +224,47 @@ type Config struct {
 
 	// AllowUnprotectedTxs allows non EIP-155 protected transactions to be send over RPC.
 	AllowUnprotectedTxs bool `toml:",omitempty"`
+	tendermintServices  *interfaces.Services
+}
+
+func (c *Config) SetTendermintServices(handler *interfaces.Services) {
+	// nothing to do if we do not have custom tendermint services
+	if handler == nil {
+		return
+	}
+	// if we have any missing custom services, fill the spot with a function that returns the default handler
+	// this simplifies the instantiation of the custom services in the tendermint backend and core
+	// while at the same time keeping the tests lean
+	c.tendermintServices = &interfaces.Services{}
+	if handler.Broadcaster != nil {
+		c.tendermintServices.Broadcaster = handler.Broadcaster
+	} else {
+		c.tendermintServices.Broadcaster = func(c interfaces.Core) interfaces.Broadcaster { return c.Broadcaster() }
+	}
+	if handler.Proposer != nil {
+		c.tendermintServices.Proposer = handler.Proposer
+	} else {
+		c.tendermintServices.Proposer = func(c interfaces.Core) interfaces.Proposer { return c.Proposer() }
+	}
+	if handler.Prevoter != nil {
+		c.tendermintServices.Prevoter = handler.Prevoter
+	} else {
+		c.tendermintServices.Prevoter = func(c interfaces.Core) interfaces.Prevoter { return c.Prevoter() }
+	}
+	if handler.Precommiter != nil {
+		c.tendermintServices.Precommiter = handler.Precommiter
+	} else {
+		c.tendermintServices.Precommiter = func(c interfaces.Core) interfaces.Precommiter { return c.Precommiter() }
+	}
+	if handler.Gossiper != nil {
+		c.tendermintServices.Gossiper = handler.Gossiper
+	} else {
+		c.tendermintServices.Gossiper = func(b interfaces.Backend) interfaces.Gossiper { return b.Gossiper() }
+	}
+}
+
+func (c *Config) TendermintServices() *interfaces.Services {
+	return c.tendermintServices
 }
 
 // IPCEndpoint resolves an IPC endpoint based on a configured value, taking into
@@ -366,27 +418,59 @@ func (c *Config) instanceDir() string {
 	return filepath.Join(c.DataDir, c.name())
 }
 
-// NodeKey retrieves the currently configured private key of the node, checking
-// first any manually set key, falling back to the one found in the configured
-// data folder. If no key can be found, a new one is generated.
-func (c *Config) NodeKey() *ecdsa.PrivateKey {
-	// Use any specifically configured key.
-	if c.P2P.PrivateKey != nil {
-		return c.P2P.PrivateKey
+// AutonityKeys retrieves the currently configured private key of the node and the consensus key of the node, checking
+// first any manually set keys, falling back to the one found in the configured  data folder. If no keys can be found,
+// new ones are generated.
+func (c *Config) AutonityKeys() (*ecdsa.PrivateKey, blst.SecretKey) {
+	// Use any specifically configured key, keys are configured via CLI by flags in key file or in key hex string, at
+	// this point, if any of the keys are not nil, it indicates they were parsed on the flag loading phase, return them.
+	if c.P2P.PrivateKey == nil && c.ConsensusKey != nil {
+		log.Crit("Failed to get the configured Antonity keys, one of the keys is missing, this shouldn't happen!")
 	}
+	if c.P2P.PrivateKey != nil && c.ConsensusKey != nil {
+		return c.P2P.PrivateKey, c.ConsensusKey
+	}
+	if c.P2P.PrivateKey != nil {
+		// The node key alone was configured (--nodekey of the earlier releases): the consensus key is the one
+		// saved with this node key, or a new one.
+		return c.P2P.PrivateKey, c.consensusKeyOf(c.P2P.PrivateKey)
+	}
+
 	// Generate ephemeral key if no datadir is being used.
 	if c.DataDir == "" {
 		key, err := crypto.GenerateKey()
 		if err != nil {
 			log.Crit(fmt.Sprintf("Failed to generate ephemeral node key: %v", err))
 		}
-		return key
+
+		consensusKey, err := blst.RandKey()
+		if err != nil {
+			log.Crit(fmt.Sprintf("Failed to generate ephemeral consensus key: %v", err))
+		}
+
+		return key, consensusKey
 	}
 
 	keyfile := c.ResolvePath(datadirPrivateKey)
-	if key, err := crypto.LoadECDSA(keyfile); err == nil {
-		return key
+	if key, consensusKey, err := autcrypto.LoadAutonityKeys(keyfile); err == nil {
+		return key, consensusKey
 	}
+
+	// A node of an earlier release has its key in the file "nodekey": it keeps its identity (address and
+	// enode), and gets a consensus key which is saved with it in the new file.
+	if key, err := crypto.LoadECDSA(c.ResolvePath(datadirLegacyPrivateKey)); err == nil {
+		consensusKey, err := blst.RandKey()
+		if err != nil {
+			log.Crit(fmt.Sprintf("Failed to generate the consensus key: %v", err))
+		}
+		if err := autcrypto.SaveAutonityKeys(keyfile, key, consensusKey); err != nil {
+			log.Error(fmt.Sprintf("Failed to persist the keys of the node: %v", err))
+		} else {
+			log.Info("Created the keys file from the node key of an earlier release", "file", keyfile)
+		}
+		return key, consensusKey
+	}
+
 	// No persistent key found, generate and store a new one.
 	key, err := crypto.GenerateKey()
 	if err != nil {
@@ -395,13 +479,46 @@ func (c *Config) NodeKey() *ecdsa.PrivateKey {
 	instanceDir := filepath.Join(c.DataDir, c.name())
 	if err := os.MkdirAll(instanceDir, 0700); err != nil {
 		log.Error(fmt.Sprintf("Failed to persist node key: %v", err))
-		return key
+		return key, nil
 	}
+
+	consensusKey, err := blst.RandKey()
+	if err != nil {
+		log.Error(fmt.Sprintf("Failed to derive validator key: %v", err))
+	}
+
 	keyfile = filepath.Join(instanceDir, datadirPrivateKey)
-	if err := crypto.SaveECDSA(keyfile, key); err != nil {
+	if err := autcrypto.SaveAutonityKeys(keyfile, key, consensusKey); err != nil {
 		log.Error(fmt.Sprintf("Failed to persist node key: %v", err))
 	}
-	return key
+	return key, consensusKey
+}
+
+// consensusKeyOf returns the consensus key which goes with a node key given on its own. The keys file of the data
+// directory has it if it holds the same node key. Without such a file a new key is made, and saved with the node
+// key (the file is never overwritten: it may hold the keys of another identity).
+func (c *Config) consensusKeyOf(nodeKey *ecdsa.PrivateKey) blst.SecretKey {
+	var keyfile string
+	if c.DataDir != "" {
+		keyfile = c.ResolvePath(datadirPrivateKey)
+		if key, consensusKey, err := autcrypto.LoadAutonityKeys(keyfile); err == nil && crypto.PubkeyToAddress(key.PublicKey) == crypto.PubkeyToAddress(nodeKey.PublicKey) {
+			return consensusKey
+		}
+	}
+	consensusKey, err := blst.RandKey()
+	if err != nil {
+		log.Crit(fmt.Sprintf("Failed to generate the consensus key: %v", err))
+	}
+	if keyfile != "" {
+		if _, err := os.Stat(keyfile); os.IsNotExist(err) {
+			if err := os.MkdirAll(filepath.Dir(keyfile), 0700); err == nil {
+				if err := autcrypto.SaveAutonityKeys(keyfile, nodeKey, consensusKey); err != nil {
+					log.Error(fmt.Sprintf("Failed to persist the keys of the node: %v", err))
+				}
+			}
+		}
+	}
+	return consensusKey
 }
 
 // StaticNodes returns a list of node enode URLs configured as static nodes.

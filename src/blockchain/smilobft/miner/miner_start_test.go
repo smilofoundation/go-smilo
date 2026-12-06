@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -13,6 +14,8 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/eth/downloader"
+	"go-smilo/src/blockchain/smilobft/params"
 )
 
 // startCountingEngine is a BFT engine (to the worker) which counts how often it is started.
@@ -86,5 +89,81 @@ func TestStartAfterStopStartsTheEngineAgain(t *testing.T) {
 
 	if got := atomic.LoadInt32(&engine.starts); got != 2 {
 		t.Fatalf("the engine was started %d times, want 2 (one per Start after a Stop)", got)
+	}
+}
+
+// newTendermintMiner is a miner of a Tendermint chain (it waits for the chain sync before it starts the engine).
+func newTendermintMiner(t *testing.T) (*Miner, *startCountingEngine, *cmn.TypeMux) {
+	t.Helper()
+	backend := newTestWorkerBackend(t, ethashChainConfig, ethash.NewFaker(), 0)
+	engine := &startCountingEngine{Engine: ethash.NewFaker()}
+	chainConfig := *ethashChainConfig
+	chainConfig.Tendermint = &params.TendermintConfig{}
+	mux := new(cmn.TypeMux)
+	m := New(backend, testConfig, &chainConfig, mux, engine, nil, minBlocksEmptyMining)
+	t.Cleanup(m.Close)
+	return m, engine, mux
+}
+
+// postUntil posts an event until the condition holds: the miner subscribes to the downloader events in its own
+// goroutine, an event posted before that is lost.
+func postUntil(t *testing.T, mux *cmn.TypeMux, event interface{}, condition func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !condition() {
+		if time.Now().After(deadline) {
+			t.Fatal("the condition did not hold after the event")
+		}
+		mux.Post(event)
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A validator of a Tendermint chain does not start the consensus engine before the node is in sync with its peers
+// (Autonity 0.13.0): a validator which restarted would vote on a chain it has not caught up with. A failed sync does
+// not start it either; the end of a sync, or the news that there is nothing to sync, does.
+func TestTendermintMinerWaitsForTheChainSync(t *testing.T) {
+	m, engine, mux := newTendermintMiner(t)
+	started := func() bool { return atomic.LoadInt32(&engine.starts) == 1 }
+
+	m.Start(testBankAddress)
+	if atomic.LoadInt32(&engine.starts) != 0 || m.Mining() {
+		t.Fatal("the engine started before the chain sync")
+	}
+
+	// a sync which starts and fails does not let it start
+	for i := 0; i < 20; i++ {
+		mux.Post(downloader.StartEvent{})
+		mux.Post(downloader.FailedEvent{Err: errors.New("no peers")})
+		time.Sleep(5 * time.Millisecond)
+	}
+	if atomic.LoadInt32(&engine.starts) != 0 || m.Mining() {
+		t.Fatal("the engine started after a failed sync")
+	}
+
+	postUntil(t, mux, downloader.SyncedEvent{}, started)
+	if !m.Mining() {
+		t.Fatal("the miner does not mine after the sync")
+	}
+}
+
+// A node which is told to mine (--mine, miner_start) and a network of one node, which has nobody to sync with,
+// start at once.
+func TestTendermintMinerForceStart(t *testing.T) {
+	m, engine, _ := newTendermintMiner(t)
+
+	m.ForceStart(testBankAddress)
+	if atomic.LoadInt32(&engine.starts) != 1 || !m.Mining() {
+		t.Fatalf("the engine was started %d times, mining: %v", atomic.LoadInt32(&engine.starts), m.Mining())
+	}
+}
+
+// The other engines do not wait: their miner starts at once (and stops while the node syncs, as before).
+func TestMinerOfOtherChainsStartsAtOnce(t *testing.T) {
+	m, engine := newCountingMiner(t)
+
+	m.Start(testBankAddress)
+	if atomic.LoadInt32(&engine.starts) != 1 || !m.Mining() {
+		t.Fatalf("the engine was started %d times, mining: %v", atomic.LoadInt32(&engine.starts), m.Mining())
 	}
 }

@@ -97,7 +97,8 @@ func (ctx *ServiceContext) ExtRPCEnabled() bool {
 
 // NodeKey returns node key from config
 func (ctx *ServiceContext) NodeKey() *ecdsa.PrivateKey {
-	return ctx.Config.NodeKey()
+	nodeKey, _ := ctx.Config.AutonityKeys()
+	return nodeKey
 }
 
 // ServiceConstructor is the function signature of the constructors needed to be

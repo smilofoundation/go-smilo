@@ -32,7 +32,8 @@ func TestProtocolsOfTheEngine(t *testing.T) {
 		assert.Equal(t, uint64(17), protocol.Length, "version %d", protocol.Version)
 	}
 
-	// a chain with the engine of Tendermint: "tendermint", the consensus and the sync request
+	// a chain with the engine of Tendermint: "tendermint", with no message code more than eth has: the consensus,
+	// sync and accountability messages go over the consensus network (ACN) since Autonity 0.13.0
 	db := rawdb.NewMemoryDatabase()
 	(&core.Genesis{Config: params.TestChainConfig}).MustCommit(db)
 	chain, err := core.NewBlockChain(db, nil, params.TestChainConfig, tendermintNamed{ethash.NewFaker()}, vm.Config{}, nil, nil, nil, nil)
@@ -44,8 +45,7 @@ func TestProtocolsOfTheEngine(t *testing.T) {
 	require.Len(t, protocols, len(ProtocolVersions))
 	for _, protocol := range protocols {
 		assert.Equal(t, "tendermint", protocol.Name)
-		// the codes of eth (0 to 0x10), consensus (0x11), sync (0x12) and the off chain accountability (0x13)
-		assert.Equal(t, uint64(20), protocol.Length, "version %d", protocol.Version)
+		assert.Equal(t, uint64(17), protocol.Length, "version %d", protocol.Version)
 	}
 	assert.Equal(t, "tendermint", nodeInfo(chain, 1).Consensus)
 }

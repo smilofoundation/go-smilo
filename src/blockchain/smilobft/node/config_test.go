@@ -19,6 +19,7 @@ package node
 import (
 	"bytes"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/plugin"
 	"io/ioutil"
@@ -31,6 +32,10 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/assert"
+
+	"github.com/stretchr/testify/require"
+
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 
 	"github.com/ethereum/go-ethereum/crypto"
 
@@ -114,9 +119,9 @@ func TestIPCPathResolution(t *testing.T) {
 	}
 }
 
-// Tests that node keys can be correctly created, persisted, loaded and/or made
+// Tests that autonity keys can be correctly created, persisted, loaded and/or made
 // ephemeral.
-func TestNodeKeyPersistency(t *testing.T) {
+func TestAutonityKeysPersistency(t *testing.T) {
 	// Create a temporary folder and make sure no key is present
 	dir, err := ioutil.TempDir("", "node-test")
 	if err != nil {
@@ -131,19 +136,23 @@ func TestNodeKeyPersistency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to generate one-shot node key: %v", err)
 	}
-	config := &Config{Name: "unit-test", DataDir: dir, P2P: p2p.Config{PrivateKey: key}}
-	config.NodeKey()
+
+	consensusKey, err := blst.RandKey()
+	require.NoError(t, err)
+
+	config := &Config{ConsensusKey: consensusKey, Name: "unit-test", DataDir: dir, P2P: p2p.Config{PrivateKey: key}}
+	config.AutonityKeys()
 	if _, err := os.Stat(filepath.Join(keyfile)); err == nil {
 		t.Fatalf("one-shot node key persisted to data directory")
 	}
 
 	// Configure a node with no preset key and ensure it is persisted this time
 	config = &Config{Name: "unit-test", DataDir: dir}
-	config.NodeKey()
+	config.AutonityKeys()
 	if _, err := os.Stat(keyfile); err != nil {
 		t.Fatalf("node key not persisted to data directory: %v", err)
 	}
-	if _, err = crypto.LoadECDSA(keyfile); err != nil {
+	if _, _, err = autcrypto.LoadAutonityKeys(keyfile); err != nil {
 		t.Fatalf("failed to load freshly persisted node key: %v", err)
 	}
 	blob1, err := ioutil.ReadFile(keyfile)
@@ -153,7 +162,7 @@ func TestNodeKeyPersistency(t *testing.T) {
 
 	// Configure a new node and ensure the previously persisted key is loaded
 	config = &Config{Name: "unit-test", DataDir: dir}
-	config.NodeKey()
+	config.AutonityKeys()
 	blob2, err := ioutil.ReadFile(filepath.Join(keyfile))
 	if err != nil {
 		t.Fatalf("failed to read previously persisted node key: %v", err)
@@ -164,7 +173,7 @@ func TestNodeKeyPersistency(t *testing.T) {
 
 	// Configure ephemeral node and ensure no key is dumped locally
 	config = &Config{Name: "unit-test", DataDir: ""}
-	config.NodeKey()
+	config.AutonityKeys()
 	if _, err := os.Stat(filepath.Join(".", "unit-test", datadirPrivateKey)); err == nil {
 		t.Fatalf("ephemeral node key persisted to disk")
 	}
@@ -247,4 +256,74 @@ func TestConfig_IsPermissionEnabled_whenPermissionConfigIsNotAvailable(t *testin
 	}
 
 	assert.False(t, testObject.IsPermissionEnabled())
+}
+
+// A node of an earlier release has a node key file in its data directory and nothing else: it keeps its
+// identity, and gets a consensus key which is saved with the node key and stays the same.
+func TestAutonityKeysOfANodeOfAnEarlierRelease(t *testing.T) {
+	dir := t.TempDir()
+	instance := filepath.Join(dir, "unit-test")
+	require.NoError(t, os.MkdirAll(instance, 0700))
+	nodeKey, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	require.NoError(t, crypto.SaveECDSA(filepath.Join(instance, datadirLegacyPrivateKey), nodeKey))
+
+	config := &Config{Name: "unit-test", DataDir: dir}
+	key, consensusKey := config.AutonityKeys()
+	require.Equal(t, crypto.FromECDSA(nodeKey), crypto.FromECDSA(key), "the node keeps its identity")
+	require.NotNil(t, consensusKey)
+
+	saved, savedConsensusKey, err := autcrypto.LoadAutonityKeys(filepath.Join(instance, datadirPrivateKey))
+	require.NoError(t, err, "the keys are saved in the keys file")
+	require.Equal(t, crypto.FromECDSA(nodeKey), crypto.FromECDSA(saved))
+	require.Equal(t, consensusKey.Marshal(), savedConsensusKey.Marshal())
+
+	// and it is the same key at the next start
+	_, again := (&Config{Name: "unit-test", DataDir: dir}).AutonityKeys()
+	require.Equal(t, consensusKey.Marshal(), again.Marshal())
+}
+
+// --nodekey and --nodekeyhex of the earlier releases give the node key alone. The consensus key is the one saved
+// with the same node key, or a new one, which is saved when there is no keys file; the keys file of another node
+// is never overwritten.
+func TestAutonityKeysOfALoneNodeKey(t *testing.T) {
+	nodeKey, err := crypto.GenerateKey()
+	require.NoError(t, err)
+
+	t.Run("no data directory: an ephemeral consensus key", func(t *testing.T) {
+		config := &Config{Name: "unit-test", P2P: p2p.Config{PrivateKey: nodeKey}}
+		key, consensusKey := config.AutonityKeys()
+		require.Equal(t, crypto.FromECDSA(nodeKey), crypto.FromECDSA(key))
+		require.NotNil(t, consensusKey)
+	})
+
+	t.Run("the consensus key is saved and stays the same", func(t *testing.T) {
+		dir := t.TempDir()
+		_, first := (&Config{Name: "unit-test", DataDir: dir, P2P: p2p.Config{PrivateKey: nodeKey}}).AutonityKeys()
+		saved, savedConsensusKey, err := autcrypto.LoadAutonityKeys(filepath.Join(dir, "unit-test", datadirPrivateKey))
+		require.NoError(t, err)
+		require.Equal(t, crypto.FromECDSA(nodeKey), crypto.FromECDSA(saved))
+		require.Equal(t, first.Marshal(), savedConsensusKey.Marshal())
+
+		_, second := (&Config{Name: "unit-test", DataDir: dir, P2P: p2p.Config{PrivateKey: nodeKey}}).AutonityKeys()
+		require.Equal(t, first.Marshal(), second.Marshal())
+	})
+
+	t.Run("the keys file of another node is not overwritten", func(t *testing.T) {
+		dir := t.TempDir()
+		keyfile := filepath.Join(dir, "unit-test", datadirPrivateKey)
+		require.NoError(t, os.MkdirAll(filepath.Dir(keyfile), 0700))
+		otherKey, otherConsensusKey, err := autcrypto.GenAutonityKeys()
+		require.NoError(t, err)
+		require.NoError(t, autcrypto.SaveAutonityKeys(keyfile, otherKey, otherConsensusKey))
+		before, err := ioutil.ReadFile(keyfile)
+		require.NoError(t, err)
+
+		key, consensusKey := (&Config{Name: "unit-test", DataDir: dir, P2P: p2p.Config{PrivateKey: nodeKey}}).AutonityKeys()
+		require.Equal(t, crypto.FromECDSA(nodeKey), crypto.FromECDSA(key))
+		require.NotEqual(t, otherConsensusKey.Marshal(), consensusKey.Marshal(), "the key of the other node is not borrowed")
+		after, err := ioutil.ReadFile(keyfile)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+	})
 }

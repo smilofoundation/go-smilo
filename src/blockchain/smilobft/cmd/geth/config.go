@@ -218,6 +218,7 @@ func makeFullNode(ctx *cli.Context) (*node.Node, ethapi.Backend) {
 		}
 		utils.RegisterPermissionService(stack, ethService)
 	}
+	utils.RegisterConsensusService(stack, ethService, cfg.Eth.NetworkId)
 
 	// Whisper must be explicitly enabled by specifying at least 1 whisper flag or in dev mode
 	shhEnabled := enableWhisper(ctx)

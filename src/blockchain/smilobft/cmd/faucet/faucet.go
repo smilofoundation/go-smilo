@@ -44,6 +44,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/gorilla/websocket"
 
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
 
@@ -60,7 +61,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/p2p"
 	"go-smilo/src/blockchain/smilobft/p2p/nat"
 	"go-smilo/src/blockchain/smilobft/params"
-	"github.com/gorilla/websocket"
 )
 
 var (

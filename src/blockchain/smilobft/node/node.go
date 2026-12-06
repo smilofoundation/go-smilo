@@ -20,7 +20,6 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -40,26 +39,19 @@ import (
 	"github.com/prometheus/tsdb/fileutil"
 )
 
-// TendermintServices holds the behaviours of the Tendermint core which a test can replace.
-type TendermintServices struct {
-	Broadcaster  interfaces.Broadcaster
-	Prevoter     interfaces.Prevoter
-	Proposer     interfaces.Proposer
-	Precommitter interfaces.Precommiter
-}
-
 // Node is a container on which services can be registered.
 type Node struct {
-	eventmux      *cmn.TypeMux
-	config        *Config
-	accman        *accounts.Manager
-	log           log.Logger
-	ephemKeystore string            // if non-empty, the key directory that will be removed by Stop
-	dirLock       fileutil.Releaser // prevents concurrent use of instance directory
-	stop          chan struct{}     // Channel to wait for termination notifications
-	server        *p2p.Server       // Currently running P2P networking layer
-	startStopLock sync.Mutex        // Start/Stop are protected by an additional lock
-	state         int               // Tracks state of node lifecycle
+	eventmux        *cmn.TypeMux
+	config          *Config
+	accman          *accounts.Manager
+	log             log.Logger
+	ephemKeystore   string            // if non-empty, the key directory that will be removed by Stop
+	dirLock         fileutil.Releaser // prevents concurrent use of instance directory
+	stop            chan struct{}     // Channel to wait for termination notifications
+	server          *p2p.Server       // Currently running P2P networking layer (the execution network)
+	consensusServer *p2p.Server       // Currently running P2P networking layer for consensus (the ACN)
+	startStopLock   sync.Mutex        // Start/Stop are protected by an additional lock
+	state           int               // Tracks state of node lifecycle
 
 	lock          sync.Mutex
 	lifecycles    []Lifecycle // All registered backends, services, and auxiliary services that have a lifecycle
@@ -70,8 +62,6 @@ type Node struct {
 	inprocHandler *rpc.Server // In-process RPC request handler to process the API requests
 
 	databases map[*closeTrackingDB]struct{} // All open databases
-
-	tendermintServices *TendermintServices // behaviours of the Tendermint core which tests replace
 
 	pluginManager *plugin.PluginManager // Manage all plugins for this node. If plugin is not enabled, an EmptyPluginManager is set.
 }
@@ -112,13 +102,14 @@ func New(conf *Config) (*Node, error) {
 	}
 
 	node := &Node{
-		config:        conf,
-		inprocHandler: rpc.NewServer(),
-		eventmux:      new(cmn.TypeMux),
-		log:           conf.Logger,
-		stop:          make(chan struct{}),
-		server:        &p2p.Server{Config: conf.P2P},
-		databases:     make(map[*closeTrackingDB]struct{}),
+		config:          conf,
+		inprocHandler:   rpc.NewServer(),
+		eventmux:        new(cmn.TypeMux),
+		log:             conf.Logger,
+		stop:            make(chan struct{}),
+		server:          &p2p.Server{Net: p2p.Execution, Config: conf.P2P},
+		consensusServer: &p2p.Server{Net: p2p.Consensus, Config: conf.ConsensusP2P},
+		databases:       make(map[*closeTrackingDB]struct{}),
 
 		pluginManager: plugin.NewEmptyPluginManager(),
 	}
@@ -140,7 +131,7 @@ func New(conf *Config) (*Node, error) {
 	node.ephemKeystore = ephemeralKeystore
 
 	// Initialize the p2p server. This creates the node key and discovery databases.
-	node.server.Config.PrivateKey = node.config.NodeKey()
+	node.server.Config.PrivateKey, _ = node.config.AutonityKeys()
 	node.server.Config.Name = node.config.NodeName()
 	node.server.Config.Logger = node.log
 	if node.server.Config.StaticNodes == nil {
@@ -154,6 +145,10 @@ func New(conf *Config) (*Node, error) {
 	}
 	node.server.Config.EnableNodePermissionFlag = node.config.EnableNodePermissionFlag
 	node.server.Config.DataDir = node.config.DataDir
+
+	node.consensusServer.Config.PrivateKey, _ = node.config.AutonityKeys()
+	node.consensusServer.Config.Name = node.config.NodeName()
+	node.consensusServer.Config.Logger = node.log
 
 	// Check HTTP/WS prefixes are valid.
 	if err := validatePrefix("HTTP", conf.HTTPPathPrefix); err != nil {
@@ -280,16 +275,30 @@ func (n *Node) doClose(errs []error) error {
 func (n *Node) openEndpoints() error {
 	// start networking endpoints
 	n.log.Info("Starting peer-to-peer node", "instance", n.server.Name)
+	// The consensus network (ACN) belongs to the Tendermint chains: they register its protocols. The other
+	// engines have no use for a second listener, a second NAT mapping and a second peer set.
+	if n.hasConsensusNetwork() {
+		if err := n.consensusServer.Start(); err != nil {
+			return convertFileLockError(err)
+		}
+	}
 	if err := n.server.Start(); err != nil {
+		n.consensusServer.Stop()
 		return convertFileLockError(err)
 	}
 	// start RPC endpoints
 	err := n.startRPC()
 	if err != nil {
 		n.stopRPC()
+		n.consensusServer.Stop()
 		n.server.Stop()
 	}
 	return err
+}
+
+// hasConsensusNetwork tells whether a service registered protocols for the consensus network.
+func (n *Node) hasConsensusNetwork() bool {
+	return len(n.consensusServer.Protocols) > 0
 }
 
 // containsLifecycle checks if 'lfs' contains 'l'.
@@ -316,6 +325,7 @@ func (n *Node) stopServices(running []Lifecycle) error {
 	}
 
 	// Stop p2p networking.
+	n.consensusServer.Stop()
 	n.server.Stop()
 
 	if len(failure.Services) > 0 {
@@ -476,6 +486,17 @@ func (n *Node) RegisterProtocols(protocols []p2p.Protocol) {
 	n.server.Protocols = append(n.server.Protocols, protocols...)
 }
 
+// RegisterConsensusProtocols adds the protocols of the consensus network (ACN) to the node.
+func (n *Node) RegisterConsensusProtocols(protocols []p2p.Protocol) {
+	n.lock.Lock()
+	defer n.lock.Unlock()
+
+	if n.state != initializingState {
+		panic("can't register protocols on running/stopped node")
+	}
+	n.consensusServer.Protocols = append(n.consensusServer.Protocols, protocols...)
+}
+
 // RegisterAPIs registers the APIs a service provides on the node.
 func (n *Node) RegisterAPIs(apis []rpc.API) {
 	n.lock.Lock()
@@ -536,6 +557,14 @@ func (n *Node) Server() *p2p.Server {
 	defer n.lock.Unlock()
 
 	return n.server
+}
+
+// ConsensusServer retrieves the p2p server of the consensus network (ACN): the committee only.
+func (n *Node) ConsensusServer() *p2p.Server {
+	n.lock.Lock()
+	defer n.lock.Unlock()
+
+	return n.consensusServer
 }
 
 // DataDir retrieves the current datadir used by the protocol stack.
@@ -670,7 +699,8 @@ func (n *Node) IsPermissionEnabled() bool {
 
 // GetNodeKey returns the key of the node.
 func (n *Node) GetNodeKey() *ecdsa.PrivateKey {
-	return n.config.NodeKey()
+	nodeKey, _ := n.config.AutonityKeys()
+	return nodeKey
 }
 
 // ResetEventMux replaces the event multiplexer of the node.
@@ -707,17 +737,6 @@ func (n *Node) Lifecycle(lifecycle interface{}) error {
 		}
 	}
 	return ErrServiceUnknown
-}
-
-// SetTendermintServices sets the behaviours of the Tendermint core which a test replaces, to run a
-// byzantine validator (Autonity 0.8.4).
-func (n *Node) SetTendermintServices(handler *TendermintServices) {
-	n.tendermintServices = handler
-}
-
-// TendermintServices returns the behaviours set with SetTendermintServices, or nil.
-func (n *Node) TendermintServices() *TendermintServices {
-	return n.tendermintServices
 }
 
 // closeTrackingDB wraps the Close method of a database. When the database is closed by the

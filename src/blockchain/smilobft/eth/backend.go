@@ -76,6 +76,10 @@ import (
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
+const (
+	maxFullMeshPeers = 20
+)
+
 // Config contains the configuration options of the ETH protocol.
 // Deprecated: use ethconfig.Config instead.
 type Config = ethconfig.Config
@@ -102,7 +106,8 @@ type Smilo struct {
 	// the fault detector of the Tendermint chains (Autonity 0.12.0)
 	accountability *accountability.FaultDetector
 
-	p2pServer *p2p.Server
+	p2pServer        *p2p.Server
+	topologySelector networkTopology
 
 	// Handlers
 	txPool             *core.TxPool
@@ -243,6 +248,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	if err := pruner.RecoverPruning(stack.ResolvePath(""), chainDb, stack.ResolvePath(config.TrieCleanCacheJournal)); err != nil {
 		log.Error("Failed to recover state", "error", err)
 	}
+	nodeKey, _ := stack.Config().AutonityKeys()
 	eth := &Smilo{
 		config:            config,
 		chainDb:           chainDb,
@@ -251,12 +257,13 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		eventMux:          stack.EventMux(),
 		accountManager:    stack.AccountManager(),
 		p2pServer:         stack.Server(),
+		topologySelector:  NewGraphTopology(2, maxFullMeshPeers),
 		engine:            consEngine,
 		closeBloomHandler: make(chan struct{}),
 		networkID:         config.NetworkId,
 		gasPrice:          config.Miner.GasPrice,
 		etherbase:         config.Miner.Etherbase,
-		address:           crypto.PubkeyToAddress(stack.Config().NodeKey().PublicKey),
+		address:           crypto.PubkeyToAddress(nodeKey.PublicKey),
 		bloomRequests:     make(chan chan *bloombits.Retrieval),
 		bloomIndexer:      core.NewBloomIndexer(chainDb, params.BloomBitsBlocks, params.BloomConfirms),
 		glienickeCh:       make(chan core.WhitelistEvent),
@@ -387,12 +394,11 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		eth.accountability = accountability.NewFaultDetector(
 			eth.blockchain,
 			eth.address,
-			evMux.Subscribe(events.MessageEvent{}),
-			msgStore, eth.txPool, eth.APIBackend, stack.GetNodeKey(),
+			evMux.Subscribe(events.MessageEvent{}, events.AccountabilityEvent{}),
+			msgStore, eth.txPool, eth.APIBackend, nodeKey,
 			eth.blockchain.ProtocolContracts(),
 			eth.log)
-		// once the p2p protocol handler is initialised, the fault detector uses it for the off chain accountability protocol.
-		eth.accountability.SetBroadcaster(eth.handler)
+		// the fault detector gets its broadcaster (the consensus network, ACN) when the ACN is started, see consensus/acn.
 	}
 
 	if len(eth.config.DiscoveryURLs) > 0 && eth.config.EthDiscoveryURLs == nil {
@@ -504,7 +510,7 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 	if chainConfig.Tendermint != nil {
 		log.Warn("$$$ Tendermint Consensus activated, will set it up", "chainConfig.Tendermint", chainConfig.Tendermint, "chainConfig", chainConfig)
 		// The backend is the engine: it owns and drives the one tendermint core.
-		return tendermintBackend.New(&config.Tendermint, stack.GetNodeKey(), db, chainConfig, vmConfig, stack.TendermintServices(), evMux, ms, stack.Logger())
+		return tendermintBackend.New(&config.Tendermint, stack.GetNodeKey(), db, chainConfig, vmConfig, stack.Config().TendermintServices(), evMux, ms, stack.Logger())
 	}
 
 	// Otherwise assume proof-of-work
@@ -703,6 +709,8 @@ func (s *Smilo) SetEtherbase(etherbase common.Address) {
 // StartMining starts the miner with the given number of CPU threads. If mining
 // is already running, this method adjust the number of threads allowed to use
 // and updates the minimum price required by the transaction pool.
+// NOTE: this method bypasses the out-of-sync mining prevention check: the node starts mining even if it is not sure
+// that it is synced with the chain head (a validator in the committee starts mining by itself, once synced).
 func (s *Smilo) StartMining(threads int) error {
 	log.Warn("mining", "n", threads)
 	// Update the thread count within the consensus engine
@@ -744,7 +752,7 @@ func (s *Smilo) StartMining(threads int) error {
 		// introduced to speed sync times.
 		atomic.StoreUint32(&s.handler.acceptTxs, 1)
 
-		go s.miner.Start(eb)
+		go s.miner.ForceStart(eb)
 	}
 	return nil
 }
@@ -763,6 +771,7 @@ func (s *Smilo) StopMining() {
 	s.miner.Stop()
 }
 
+func (s *Smilo) FD() *accountability.FaultDetector { return s.accountability }
 func (s *Smilo) IsMining() bool      { return s.miner.Mining() }
 func (s *Smilo) Miner() *miner.Miner { return s.miner }
 
@@ -885,21 +894,24 @@ func (s *Smilo) glienickeEventLoop(server *p2p.Server, EnableNodePermissionFlag 
 func (s *Smilo) chainHeadEventLoop(server *p2p.Server) {
 	localAddress := crypto.PubkeyToAddress(*server.LocalNode().Node().Pubkey())
 
+	// the committee peers of the execution network: the node connects to a subset of the committee (the topology
+	// of Autonity 0.13.0), the other committee members connect to it
 	updateConsensusEnodes := func(block *types.Block) {
 		state, _, err := s.blockchain.StateAt(block.Header().Root)
 		if err != nil {
 			s.log.Error("Could not retrieve state at head block", "err", err)
 			return
 		}
-		enodesList, err := s.blockchain.ProtocolContracts().CommitteeEnodes(block, state)
+		committee, err := s.blockchain.ProtocolContracts().CommitteeEnodes(block, state, false)
 		if err != nil {
 			log.Error("could not retrieve the committee enodes at head block", "err", err)
 			return
 		}
-		s.p2pServer.UpdateConsensusEnodes(enodesList.List)
+		s.p2pServer.UpdateConsensusEnodes(s.topologySelector.RequestSubset(committee.List, s.p2pServer.LocalNode()), committee.List)
 	}
 	startMining := func() {
-		// the same as StartMining, for a node which has no etherbase: the engine sets the coinbase
+		// the same as StartMining, for a node which has no etherbase: the engine sets the coinbase. The miner
+		// starts the consensus engine when the node is in sync with its peers.
 		atomic.StoreUint32(&s.handler.acceptTxs, 1)
 		go s.miner.Start(localAddress)
 	}
@@ -920,9 +932,9 @@ func (s *Smilo) chainHeadEventLoop(server *p2p.Server) {
 			if event.Block.Header().CommitteeMember(localAddress) == nil {
 				// no longer in the committee: no need for the full connections and the mining
 				if wasValidating {
-					server.UpdateConsensusEnodes(nil)
 					log.Info("Local node no longer part of the consensus committee, mining stopped")
 					s.miner.Stop()
+					s.p2pServer.UpdateConsensusEnodes(nil, nil)
 					wasValidating = false
 				}
 				continue

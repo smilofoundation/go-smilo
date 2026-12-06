@@ -124,6 +124,8 @@ var (
 		utils.CacheNoPrefetchFlag,
 		utils.CachePreimagesFlag,
 		utils.ListenPortFlag,
+		utils.ConsensusListenPortFlag,
+		utils.ConsensusNATFlag,
 		utils.MaxPeersFlag,
 		utils.MaxPendingPeersFlag,
 		utils.MiningEnabledFlag,
@@ -147,6 +149,8 @@ var (
 		utils.NetrestrictFlag,
 		utils.NodeKeyFileFlag,
 		utils.NodeKeyHexFlag,
+		utils.AutonityKeysFileFlag,
+		utils.AutonityKeysHexFlag,
 		utils.OracleKeyFileFlag,
 		utils.OracleKeyHexFlag,
 		utils.DNSDiscoveryFlag,
@@ -284,6 +288,7 @@ func init() {
 		// See enodecmd.go:
 		ownershipProofCommand,
 		genNodeKeyCommand,
+		genAutonityKeysCommand,
 		// See config.go
 		dumpConfigCommand,
 		// See cmd/utils/flags_legacy.go
