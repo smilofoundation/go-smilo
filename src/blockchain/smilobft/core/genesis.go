@@ -74,9 +74,6 @@ type Genesis struct {
 	ParentHash common.Hash `json:"parentHash"`
 	BaseFee    *big.Int    `json:"baseFeePerGas"`
 
-	//PoS Fields
-	Committee types.Committee `json:"committee"           gencodec:"required"`
-
 	mu sync.RWMutex
 }
 
@@ -239,7 +236,7 @@ func SetupGenesisBlockWithOverride(db ethdb.Database, genesis *Genesis, override
 		if err != nil {
 			return genesis.Config, common.Hash{}, err
 		}
-		log.Info("********** genesis **********", "hash", block.Hash(), "block.Header().Committee", block.Header().Committee)
+		log.Info("********** genesis **********", "hash", block.Hash(), "epoch", block.Header().Epoch)
 
 		return genesis.Config, block.Hash(), nil
 	}
@@ -371,6 +368,10 @@ func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
 		if err := g.Config.AutonityContractConfig.Prepare(params.AutonityVersionTendermint); err != nil {
 			return nil, fmt.Errorf("invalid autonity contract config: %v", err)
 		}
+		g.Config.SetDefaults()
+		if err := g.Config.PrepareProtocolContracts(); err != nil {
+			return nil, fmt.Errorf("invalid protocol contracts config: %w", err)
+		}
 		if err := g.SetBFT(); err != nil {
 			return nil, err
 		}
@@ -392,15 +393,26 @@ func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
 		}
 	}
 
-	committee := g.Committee
+	var epoch *types.Epoch
 	if g.usesTendermintAutonity() {
 		// the committee of the genesis block is the one which the contract selected, with the consensus
 		// keys of its members
-		contractCommittee, err := g.deployAutonityContract(statedb, db)
+		committee, err := g.deployAutonityContract(statedb)
 		if err != nil {
 			return nil, err
 		}
-		committee = contractCommittee
+		epoch = &types.Epoch{
+			Committee:          committee,
+			PreviousEpochBlock: common.Big0,
+			NextEpochBlock:     new(big.Int).SetUint64(g.Config.AutonityContractConfig.EpochPeriod),
+			OmissionDelta:      new(big.Int).SetUint64(g.Config.OmissionAccountabilityConfig.Delta),
+			Eip1559: &types.Eip1559Params{
+				MinBaseFee:               new(big.Int).SetUint64(g.Config.AutonityContractConfig.MinBaseFee),
+				BaseFeeChangeDenominator: new(big.Int).SetUint64(g.Config.AutonityContractConfig.BaseFeeChangeDenominator),
+				ElasticityMultiplier:     new(big.Int).SetUint64(g.Config.AutonityContractConfig.ElasticityMultiplier),
+				GasLimitBoundDivisor:     new(big.Int).SetUint64(g.Config.AutonityContractConfig.GasLimitBoundDivisor),
+			},
+		}
 	}
 
 	root := statedb.IntermediateRoot(false)
@@ -427,7 +439,7 @@ func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
 		Coinbase:   g.Coinbase,
 		Root:       root,
 		Round:      0,
-		Committee:  committee,
+		Epoch:      epoch,
 	}
 	if g.GasLimit == 0 {
 		head.GasLimit = params.GenesisGasLimit
@@ -450,46 +462,48 @@ func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
 // deployAutonityContract deploys the system contracts of Tendermint chains (the Autonity contract and the
 // Accountability, Oracle and ASM contracts) into the genesis state, and mints and bonds the stake of the
 // genesis accounts.
-func (g *Genesis) deployAutonityContract(statedb *state.StateDB, db ethdb.Database) (types.Committee, error) {
+func (g *Genesis) deployAutonityContract(statedb *state.StateDB) (*types.Committee, error) {
 	// The contract rejects users without an enode, but only with a bare revert.
 	for _, user := range g.Config.AutonityContractConfig.Users {
 		if user.Enode == "" {
 			return nil, fmt.Errorf("autonity contract user %s has no enode, one is required for every user", user.Address.Hex())
 		}
 	}
+	evm := g.genesisEVM(statedb)
+	if err := autonity_tendermint_0130.ExecuteGenesisSequence(g.Config, g.Alloc.ToGenesisBonds(), evm); err != nil {
+		return nil, fmt.Errorf("cannot execute the genesis sequence: %w", err)
+	}
+	committee, err := autonity_tendermint_0130.CallGetCommittee(evm)
+	if err != nil {
+		return nil, fmt.Errorf("cannot retrieve genesis committee: %w", err)
+	}
+	return committee, nil
+}
+
+// genesisEVM is the EVM which deploys the protocol contracts in the genesis state.
+func (g *Genesis) genesisEVM(statedb vm.StateDB) *vm.EVM {
 	gasLimit := g.GasLimit
 	if gasLimit == 0 {
 		gasLimit = params.GenesisGasLimit
 	}
-	evmProvider := func(statedb vm.StateDB) *vm.EVM {
-		evmContext := vm.BlockContext{
-			CanTransfer: CanTransfer,
-			Transfer:    Transfer,
-			GetHash:     func(n uint64) common.Hash { return common.Hash{} },
-			Coinbase:    g.Coinbase,
-			BlockNumber: big.NewInt(0),
-			Time:        new(big.Int).SetUint64(g.Timestamp),
-			GasLimit:    gasLimit,
-			Difficulty:  g.Difficulty,
-		}
-		txContext := vm.TxContext{
-			Origin:   params.DeployerAddress,
-			GasPrice: new(big.Int),
-		}
-		return vm.NewEVM(evmContext, txContext, statedb, statedb, g.Config, vm.Config{})
+	evmContext := vm.BlockContext{
+		CanTransfer: CanTransfer,
+		Transfer:    Transfer,
+		GetHash:     func(n uint64) common.Hash { return common.Hash{} },
+		Coinbase:    g.Coinbase,
+		BlockNumber: big.NewInt(0),
+		Time:        new(big.Int).SetUint64(g.Timestamp),
+		GasLimit:    gasLimit,
+		Difficulty:  g.Difficulty,
+
+		ActivityProof:      nil,
+		ActivityProofRound: 0,
 	}
-	evmContracts, err := autonity_tendermint_0130.NewGenesisEVMContract(evmProvider, statedb, db, g.Config)
-	if err != nil {
-		return nil, fmt.Errorf("could not deploy the autonity contract in genesis: %v", err)
+	txContext := vm.TxContext{
+		Origin:   params.DeployerAddress,
+		GasPrice: new(big.Int),
 	}
-	if err := autonity_tendermint_0130.DeployContracts(g.Config, g.Alloc.ToGenesisBonds(), evmContracts); err != nil {
-		return nil, fmt.Errorf("could not deploy the autonity contracts in genesis: %v", err)
-	}
-	genesisCommittee, err := evmContracts.AutonityContract.Committee(nil, statedb)
-	if err != nil {
-		return nil, fmt.Errorf("cannot retrieve genesis committee: %w", err)
-	}
-	return types.Committee(genesisCommittee), nil
+	return vm.NewEVM(evmContext, txContext, statedb, statedb, g.Config, vm.Config{})
 }
 
 // Commit writes the block and state of a genesis specification to the database.
@@ -535,6 +549,26 @@ func (g *Genesis) Commit(db ethdb.Database) (*types.Block, error) {
 	rawdb.WriteHeadBlockHash(db, block.Hash())
 	rawdb.WriteHeadFastBlockHash(db, block.Hash())
 	rawdb.WriteHeadHeaderHash(db, block.Hash())
+	if g.usesTendermintAutonity() {
+		rawdb.WriteEpochHeaderHash(db, block.Hash())
+		rawdb.WriteContractsConfig(db, block.NumberU64(), &types.ContractsConfig{
+			EpochPeriod:         new(big.Int).SetUint64(g.Config.AutonityContractConfig.EpochPeriod),
+			BlockPeriod:         new(big.Int).SetUint64(g.Config.AutonityContractConfig.BlockPeriod),
+			GasLimit:            new(big.Int).SetUint64(g.Config.AutonityContractConfig.GasLimit),
+			ClusteringThreshold: new(big.Int).SetUint64(g.Config.AutonityContractConfig.ClusteringThreshold),
+			Accountability: types.AccountabilityParams{
+				Range:       new(big.Int).SetUint64(g.Config.AccountabilityConfig.Range),
+				Delta:       new(big.Int).SetUint64(g.Config.AccountabilityConfig.Delta),
+				GracePeriod: new(big.Int),
+			},
+			Eip1559: types.Eip1559Params{
+				MinBaseFee:               new(big.Int).SetUint64(g.Config.AutonityContractConfig.MinBaseFee),
+				BaseFeeChangeDenominator: new(big.Int).SetUint64(g.Config.AutonityContractConfig.BaseFeeChangeDenominator),
+				ElasticityMultiplier:     new(big.Int).SetUint64(g.Config.AutonityContractConfig.ElasticityMultiplier),
+				GasLimitBoundDivisor:     new(big.Int).SetUint64(g.Config.AutonityContractConfig.GasLimitBoundDivisor),
+			},
+		})
+	}
 
 	if config.AutonityContractConfig != nil {
 		log.Warn("Genesis, AutonityContractConfig is defined, will get AutonityContractConfig.Users and WriteEnodeWhitelist")
@@ -560,30 +594,6 @@ func (g *Genesis) Commit(db ethdb.Database) (*types.Block, error) {
 	return block, nil
 }
 
-// extractCommittee takes a slice of autonity users and extracts the validators
-// into a new type 'types.Committee' which is returned. It returns an error if
-// the provided users contained no validators.
-func extractCommittee(users []params.User) (types.Committee, error) {
-	var committee types.Committee
-	for _, v := range users {
-		if v.Type == params.UserValidator {
-			member := types.CommitteeMember{
-				Address:     *v.Address,
-				VotingPower: new(big.Int).SetUint64(v.Stake),
-			}
-			committee = append(committee, member)
-		}
-	}
-
-	if len(committee) == 0 {
-		return nil, fmt.Errorf("no validators specified in the initial autonity users")
-	}
-
-	sort.Sort(committee)
-	log.Info("starting BFT consensus", "validators", committee)
-	return committee, nil
-}
-
 // SetBFT sets default BFT(IBFT or Tendermint or SportDAO) config values
 func (g *Genesis) SetBFT() error {
 	if (g.Config.Sport != nil || g.Config.Istanbul != nil || g.Config.SportDAO != nil) && g.Config.AutonityContractConfig != nil {
@@ -606,39 +616,14 @@ func (g *Genesis) SetBFT() error {
 		log.Info("Genesis, starting BFT consensus", "committee", validators)
 
 	} else if g.Config.Tendermint != nil && g.Config.AutonityContractConfig != nil {
-		var committee types.Committee
-		// The delegated proof of stake contract (Autonity 0.10.1) has validators with a bonded stake, the
-		// first Tendermint contract (0.7.0) users of the type validator with a stake.
-		for _, v := range g.Config.AutonityContractConfig.GetValidators() {
-			committee = append(committee, types.CommitteeMember{
-				Address:           *v.NodeAddress,
-				VotingPower:       new(big.Int).Set(v.BondedStake),
-				ConsensusKeyBytes: v.ConsensusKey,
-			})
-		}
-		for _, v := range g.Config.AutonityContractConfig.Users {
-			if v.Type == params.UserValidator {
-				member := types.CommitteeMember{
-					Address:     *v.Address,
-					VotingPower: new(big.Int).SetUint64(v.Stake),
-				}
-				committee = append(committee, member)
-			}
-		}
-
-		if len(committee) == 0 { // we already have this check before, but just to make sure..
+		// The committee of the genesis block is selected by the contract (Autonity 1.1.1: it is in the epoch of the
+		// header of the genesis block).
+		if len(g.Config.AutonityContractConfig.GetValidators()) == 0 {
 			return fmt.Errorf("autonity Network requires at least 1 validator")
 		}
-
-		sort.Sort(committee)
-		// the keys of the members are decoded from their bytes, and each member has its index in the committee
-		if err := committee.Enrich(); err != nil {
-			return fmt.Errorf("can't commit genesis block with an incorrect consensus key: %w", err)
-		}
-		g.Committee = committee
 		g.Mixhash = types.TendermintDigest
 
-		log.Info("Genesis, starting Tendermint consensus", "committee", committee)
+		log.Info("Genesis, starting Tendermint consensus", "validators", len(g.Config.AutonityContractConfig.GetValidators()))
 	} else {
 		log.Warn("Genesis, core/genesis.go, SetBFT(), consensus invalid for call or AutonityContractConfig is nil, is this right ? ", "g.Config", g.Config)
 	}

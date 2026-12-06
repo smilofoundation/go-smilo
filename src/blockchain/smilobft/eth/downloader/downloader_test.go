@@ -19,6 +19,7 @@ package downloader
 import (
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/p2p"
 	"io/ioutil"
 	"math/big"
 	"os"
@@ -64,7 +65,7 @@ func newTester() *downloadTester {
 	if err != nil {
 		panic(err)
 	}
-	core.GenesisBlockForTesting(db, testAddress, big.NewInt(1000000000000000))
+	core.GenesisBlockForTesting(db, testAddress, big.NewInt(1000000000000000000))
 
 	chain, err := core.NewBlockChain(db, nil, params.TestChainConfig, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	if err != nil {
@@ -130,7 +131,7 @@ func (dl *downloadTester) newPeer(id string, version uint, blocks []*types.Block
 }
 
 // dropPeer simulates a hard peer removal from the connection pool.
-func (dl *downloadTester) dropPeer(id string) {
+func (dl *downloadTester) dropPeer(id string, _ p2p.DiscReason) {
 	dl.lock.Lock()
 	defer dl.lock.Unlock()
 

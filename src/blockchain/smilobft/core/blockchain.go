@@ -56,9 +56,10 @@ import (
 )
 
 var (
-	headBlockGauge     = metrics.NewRegisteredGauge("chain/head/block", nil)
-	headHeaderGauge    = metrics.NewRegisteredGauge("chain/head/header", nil)
-	headFastBlockGauge = metrics.NewRegisteredGauge("chain/head/receipt", nil)
+	headBlockGauge       = metrics.NewRegisteredGauge("chain/head/block", nil)
+	headEpochHeaderGauge = metrics.NewRegisteredGauge("chain/head/epoch/header", nil)
+	headHeaderGauge      = metrics.NewRegisteredGauge("chain/head/header", nil)
+	headFastBlockGauge   = metrics.NewRegisteredGauge("chain/head/receipt", nil)
 
 	accountReadTimer   = metrics.NewRegisteredTimer("chain/account/reads", nil)
 	accountHashTimer   = metrics.NewRegisteredTimer("chain/account/hashes", nil)
@@ -91,13 +92,15 @@ var (
 )
 
 const (
-	bodyCacheLimit      = 256
-	blockCacheLimit     = 256
-	receiptsCacheLimit  = 32
-	txLookupCacheLimit  = 1024
-	maxFutureBlocks     = 256
-	maxTimeFutureBlocks = 30
-	TriesInMemory       = 128
+	epochCacheLimit           = 512
+	contractsConfigCacheLimit = 512
+	bodyCacheLimit            = 256
+	blockCacheLimit           = 256
+	receiptsCacheLimit        = 32
+	txLookupCacheLimit        = 1024
+	maxFutureBlocks           = 256
+	maxTimeFutureBlocks       = 30
+	TriesInMemory             = 128
 
 	// BlockChainVersion ensures that an incompatible database forces a resync from scratch.
 	//
@@ -151,6 +154,19 @@ var defaultCacheConfig = &CacheConfig{
 	SnapshotWait:   true,
 }
 
+// blockStateCache is the result of the processing of a proposal which the engine verified: the block which a quorum
+// then commits is not executed again (Autonity 1.1.1).
+type blockStateCache struct {
+	hash            common.Hash
+	receipts        types.Receipts
+	privateReceipts types.Receipts
+	logs            []*types.Log
+	usedGas         uint64
+	stateDb         *state.StateDB
+	privateState    *state.StateDB
+	contractsConfig *types.ContractsConfig
+}
+
 // BlockChain represents the canonical chain given a database with a genesis
 // block. The Blockchain manages chain imports, reverts, chain reorganisations.
 //
@@ -186,6 +202,7 @@ type BlockChain struct {
 	chainFeed     event.Feed
 	chainSideFeed event.Feed
 	chainHeadFeed event.Feed
+	epochHeadFeed event.Feed
 	logsFeed      event.Feed
 	blockProcFeed event.Feed
 	glienickeFeed event.Feed
@@ -206,8 +223,12 @@ type BlockChain struct {
 	bodyRLPCache  *lru.Cache     // Cache for the most recent block bodies in RLP encoded format
 	receiptsCache *lru.Cache     // Cache for the most recent receipts per block
 	blockCache    *lru.Cache     // Cache for the most recent entire blocks
+	epochCache    *lru.Cache     // Cache for the most recent height's epoch
 	txLookupCache *lru.Cache     // Cache for the most recent transaction lookup data.
 	futureBlocks  *lru.Cache     // future blocks are blocks added for later processing
+
+	contractsConfigCache *lru.Cache   // Cache for the contracts config (Autonity 1.1.1)
+	cachedState          atomic.Value // the state of the last verified proposal: *blockStateCache
 
 	quit          chan struct{}  // blockchain quit channel
 	wg            sync.WaitGroup // chain processing wait group for shutting down
@@ -248,6 +269,8 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 	blockCache, _ := lru.New(blockCacheLimit)
 	txLookupCache, _ := lru.New(txLookupCacheLimit)
 	futureBlocks, _ := lru.New(maxFutureBlocks)
+	epochCache, _ := lru.New(epochCacheLimit)
+	contractsConfigCache, _ := lru.New(contractsConfigCacheLimit)
 
 	bc := &BlockChain{
 		chainConfig: chainConfig,
@@ -259,18 +282,21 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 			Journal:   cacheConfig.TrieCleanJournal,
 			Preimages: cacheConfig.Preimages,
 		}),
-		quit:              make(chan struct{}),
-		shouldPreserve:    shouldPreserve,
-		bodyCache:         bodyCache,
-		bodyRLPCache:      bodyRLPCache,
-		receiptsCache:     receiptsCache,
-		blockCache:        blockCache,
-		txLookupCache:     txLookupCache,
-		futureBlocks:      futureBlocks,
-		engine:            engine,
-		vmConfig:          vmConfig,
-		privateStateCache: state.NewDatabaseWithConfig(db, &trie.Config{Preimages: cacheConfig.Preimages}),
-		log:               logger,
+		quit:           make(chan struct{}),
+		shouldPreserve: shouldPreserve,
+		bodyCache:      bodyCache,
+		bodyRLPCache:   bodyRLPCache,
+		receiptsCache:  receiptsCache,
+		blockCache:     blockCache,
+		txLookupCache:  txLookupCache,
+		futureBlocks:   futureBlocks,
+		epochCache:     epochCache,
+
+		contractsConfigCache: contractsConfigCache,
+		engine:               engine,
+		vmConfig:             vmConfig,
+		privateStateCache:    state.NewDatabaseWithConfig(db, &trie.Config{Preimages: cacheConfig.Preimages}),
+		log:                  logger,
 	}
 	bc.SetValidator(NewBlockValidator(chainConfig, bc, engine))
 	bc.SetProcessor(NewStateProcessor(chainConfig, bc, engine))
@@ -690,8 +716,10 @@ func (bc *BlockChain) setHeadBeyondRoot(head uint64, root common.Hash, repair bo
 	bc.bodyRLPCache.Purge()
 	bc.receiptsCache.Purge()
 	bc.blockCache.Purge()
+	bc.epochCache.Purge()
 	bc.txLookupCache.Purge()
 	bc.futureBlocks.Purge()
+	bc.contractsConfigCache.Purge()
 
 	return rootNumber, bc.loadLastState()
 }
@@ -707,10 +735,35 @@ func (bc *BlockChain) SnapSyncCommitHead(hash common.Hash) error {
 	if _, err := trie.NewSecure(block.Root(), bc.stateCache.TrieDB()); err != nil {
 		return err
 	}
+	// fetch the contracts config from the state, as it is not part of the state snapshot (Autonity 1.1.1)
+	if bc.chainConfig.Tendermint != nil && bc.protocolContracts != nil {
+		syncState, err := state.New(block.Root(), bc.stateCache, bc.snaps)
+		if err != nil {
+			return fmt.Errorf("cannot open the state of the sync head: %w", err)
+		}
+		contractsConfig, err := bc.ProtocolContracts().CallGetClientConfig(syncState, block.Header())
+		if err != nil {
+			return fmt.Errorf("cannot get the contracts config of the sync head: %w", err)
+		}
+		batch := bc.db.NewBatchWithReader()
+		rawdb.WriteContractsConfig(batch, block.NumberU64(), contractsConfig)
+		if block.IsEpochHead() {
+			rawdb.WriteEpochHeaderHash(batch, block.Hash())
+		}
+		if err := batch.Write(); err != nil {
+			return fmt.Errorf("failed to commit the sync head: %w", err)
+		}
+	}
+
 	// If all checks out, manually set the head block
 	bc.mu.Lock()
 	bc.currentBlock.Store(block)
 	headBlockGauge.Update(int64(block.NumberU64()))
+	// update the epoch header markers as well if the pivot block is an epoch head.
+	if block.IsEpochHead() {
+		bc.hc.SetCurrentHeadEpochHeader(block.Header())
+		headEpochHeaderGauge.Update(int64(block.NumberU64()))
+	}
 	bc.mu.Unlock()
 
 	// Destroy any existing state snapshot and regenerate it in the background,
@@ -842,6 +895,7 @@ func (bc *BlockChain) ResetWithGenesisBlock(genesis *types.Block) error {
 	headBlockGauge.Update(int64(bc.genesisBlock.NumberU64()))
 	bc.hc.SetGenesis(bc.genesisBlock.Header())
 	bc.hc.SetCurrentHeader(bc.genesisBlock.Header())
+	bc.hc.SetCurrentHeadEpochHeader(bc.genesisBlock.Header())
 	bc.currentFastBlock.Store(bc.genesisBlock)
 	headFastBlockGauge.Update(int64(bc.genesisBlock.NumberU64()))
 	return nil
@@ -888,6 +942,10 @@ func (bc *BlockChain) ExportN(w io.Writer, first uint64, last uint64) error {
 func (bc *BlockChain) writeHeadBlock(block *types.Block) {
 	// Add the block to the canonical chain number scheme and mark as the head
 	batch := bc.db.NewBatch()
+	// update the head epoch marker in the DB for both the blockchain and the header chain.
+	if block.IsEpochHead() {
+		rawdb.WriteEpochHeaderHash(batch, block.Hash())
+	}
 	rawdb.WriteCanonicalHash(batch, block.Hash(), block.NumberU64())
 	rawdb.WriteTxLookupEntriesByBlock(batch, block)
 	rawdb.WriteHeadBlockHash(batch, block.Hash())
@@ -900,6 +958,10 @@ func (bc *BlockChain) writeHeadBlock(block *types.Block) {
 	}
 	// Update all in-memory chain markers in the last step
 	bc.hc.SetCurrentHeader(block.Header())
+	if block.IsEpochHead() {
+		bc.hc.SetCurrentHeadEpochHeader(block.Header())
+		headEpochHeaderGauge.Update(int64(block.NumberU64()))
+	}
 
 	bc.currentFastBlock.Store(block)
 	headFastBlockGauge.Update(int64(block.NumberU64()))
@@ -1530,7 +1592,7 @@ func (bc *BlockChain) writeKnownBlock(block *types.Block) error {
 }
 
 // WriteBlockWithState writes the block and all associated state to the database.
-func (bc *BlockChain) WriteBlockWithState(block *types.Block, receipts []*types.Receipt, logs []*types.Log, state, privateState *state.StateDB, emitHeadEvent bool) (status WriteStatus, err error) {
+func (bc *BlockChain) WriteBlockWithState(block *types.Block, receipts []*types.Receipt, logs []*types.Log, state, privateState *state.StateDB, emitHeadEvent bool, contractsConfig *types.ContractsConfig) (status WriteStatus, err error) {
 	bc.chainmu.Lock()
 	defer bc.chainmu.Unlock()
 
@@ -1539,12 +1601,12 @@ func (bc *BlockChain) WriteBlockWithState(block *types.Block, receipts []*types.
 	}
 	defer bc.wg.Done()
 
-	return bc.writeBlockWithState(block, receipts, logs, state, privateState, emitHeadEvent)
+	return bc.writeBlockWithState(block, receipts, logs, state, privateState, emitHeadEvent, contractsConfig)
 }
 
 // writeBlockWithState writes the block and all associated state to the database,
 // but is expects the chain mutex to be held.
-func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.Receipt, logs []*types.Log, state, privateState *state.StateDB, emitHeadEvent bool) (status WriteStatus, err error) {
+func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.Receipt, logs []*types.Log, state, privateState *state.StateDB, emitHeadEvent bool, contractsConfig *types.ContractsConfig) (status WriteStatus, err error) {
 	bc.wg.Add(1)
 	defer bc.wg.Done()
 
@@ -1581,11 +1643,14 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 	//
 	// Note all the components of block(td, hash->number map, header, body, receipts)
 	// should be written atomically. BlockBatch is used for containing all components.
-	blockBatch := bc.db.NewBatch()
+	blockBatch := bc.db.NewBatchWithReader()
 	rawdb.WriteTd(blockBatch, block.Hash(), block.NumberU64(), externTd)
 	rawdb.WriteBlock(blockBatch, block)
 	rawdb.WriteReceipts(blockBatch, block.Hash(), block.NumberU64(), receipts)
 	rawdb.WritePreimages(blockBatch, state.Preimages())
+	if contractsConfig != nil {
+		rawdb.WriteContractsConfig(blockBatch, block.NumberU64(), contractsConfig)
+	}
 	if err := blockBatch.Write(); err != nil {
 		bc.log.Crit("Failed to write block into disk", "err", err)
 	}
@@ -1704,6 +1769,10 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 		bc.chainFeed.Send(ChainEvent{Block: block, Hash: block.Hash(), Logs: logs})
 		if len(logs) > 0 {
 			bc.logsFeed.Send(logs)
+		}
+		if block.IsEpochHead() {
+			bc.epochHeadFeed.Send(EpochHeadEvent{block.Header()})
+			bc.log.Debug("writeBlockWithState: Set the epoch head", "number", block.Number(), "hash", block.Hash())
 		}
 		// In theory we should fire a ChainHeadEvent when we inject
 		// a canonical block, but sometimes we can insert a batch of
@@ -2032,7 +2101,7 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals bool) (int, er
 		}
 		// Process block using the parent state as reference point
 		substart := time.Now()
-		receipts, privateReceipts, logs, usedGas, err := bc.processor.Process(block, thisstate, privateState, bc.vmConfig)
+		receipts, privateReceipts, logs, usedGas, contractsConfig, err := bc.processFromCache(block, &thisstate, &privateState)
 		if err != nil {
 			log.Error("error Process block using the parent state as reference point, running c.processor.Process")
 			bc.reportBlock(block, receipts, err)
@@ -2086,7 +2155,7 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals bool) (int, er
 		// Write the block to the chain and get the status.
 
 		// chainmu is already held here, so the unlocked variant must be used.
-		status, err := bc.writeBlockWithState(block, allReceipts, logs, thisstate, privateState, false)
+		status, err := bc.writeBlockWithState(block, allReceipts, logs, thisstate, privateState, false, contractsConfig)
 		atomic.StoreUint32(&followupInterrupt, 1)
 		if err != nil {
 			return it.index, err
@@ -2802,6 +2871,11 @@ func (bc *BlockChain) SubscribeChainEvent(ch chan<- ChainEvent) event.Subscripti
 	return bc.scope.Track(bc.chainFeed.Subscribe(ch))
 }
 
+// SubscribeEpochHeadEvent registers a subscription of EpochHeadEvent.
+func (bc *BlockChain) SubscribeEpochHeadEvent(ch chan<- EpochHeadEvent) event.Subscription {
+	return bc.scope.Track(bc.epochHeadFeed.Subscribe(ch))
+}
+
 // SubscribeChainHeadEvent registers a subscription of ChainHeadEvent.
 func (bc *BlockChain) SubscribeChainHeadEvent(ch chan<- ChainHeadEvent) event.Subscription {
 	return bc.scope.Track(bc.chainHeadFeed.Subscribe(ch))
@@ -2873,4 +2947,75 @@ func (bc *BlockChain) GetMinGasPrice(blockNumber ...uint64) (*big.Int, error) {
 	contractMinGasPrice.SetUint64(minGasPrice)
 
 	return contractMinGasPrice, nil
+}
+
+// CacheProposalState keeps the result of the processing of a verified proposal: if a quorum commits the block, the
+// block is not executed again (Autonity 1.1.1).
+func (bc *BlockChain) CacheProposalState(hash common.Hash, receipts, privateReceipts types.Receipts, logs []*types.Log, usedGas uint64, db, privateDb *state.StateDB, contractsConfig *types.ContractsConfig) {
+	bc.cachedState.Store(&blockStateCache{hash: hash, receipts: receipts, privateReceipts: privateReceipts, logs: logs, usedGas: usedGas, stateDb: db, privateState: privateDb, contractsConfig: contractsConfig})
+}
+
+// IsProposalStateCached tells if the state of the proposal is the cached one.
+func (bc *BlockChain) IsProposalStateCached(hash common.Hash) bool {
+	st, _ := bc.cachedState.Load().(*blockStateCache)
+	return st != nil && st.hash == hash
+}
+
+// processFromCache processes a block with the processor, unless the state of the block was cached by the verification
+// of the proposal: the cached state replaces the state which was passed.
+func (bc *BlockChain) processFromCache(block *types.Block, statedb, privateState **state.StateDB) (types.Receipts, types.Receipts, []*types.Log, uint64, *types.ContractsConfig, error) {
+	if st, _ := bc.cachedState.Load().(*blockStateCache); st != nil && st.hash == block.Hash() {
+		bc.cachedState.Store((*blockStateCache)(nil))
+		// stop the prefetcher of the state which is replaced
+		(*statedb).StopPrefetcher()
+		*statedb = st.stateDb
+		*privateState = st.privateState
+		return st.receipts, st.privateReceipts, st.logs, st.usedGas, st.contractsConfig, nil
+	}
+	receipts, privateReceipts, logs, usedGas, epoch, contractsConfig, err := bc.processor.Process(block, *statedb, *privateState, bc.vmConfig)
+	if err == nil && bc.chainConfig.Tendermint != nil && !block.Header().Epoch.Equal(epoch) {
+		// the header of a block of a Tendermint chain has the epoch the block ends, and a quorum signed it: the epoch
+		// which the finalization of the contracts gives has to be the same
+		return receipts, privateReceipts, logs, usedGas, contractsConfig, consensus.ErrInconsistentEpochInfo
+	}
+	return receipts, privateReceipts, logs, usedGas, contractsConfig, err
+}
+
+// CommitteeByHeight returns the committee of the epoch which holds the height.
+func (bc *BlockChain) CommitteeByHeight(height uint64) (*types.Committee, error) {
+	epoch, err := bc.EpochByHeight(height)
+	if err != nil {
+		return nil, err
+	}
+	return epoch.Committee, nil
+}
+
+// EpochByHeight returns the epoch which holds the height.
+func (bc *BlockChain) EpochByHeight(height uint64) (*types.EpochInfo, error) {
+	// always get it from LRU cache first
+	if epoch, ok := bc.epochCache.Get(height); ok {
+		return epoch.(*types.EpochInfo), nil
+	}
+
+	if height == 0 {
+		epoch := &types.EpochInfo{
+			Epoch:      *bc.genesisBlock.Header().Epoch.Copy(),
+			EpochBlock: common.Big0,
+		}
+		bc.epochCache.Add(height, epoch)
+		return epoch, nil
+	}
+
+	epoch, err := bc.hc.EpochByHeight(height)
+	if err != nil {
+		return nil, err
+	}
+	bc.epochCache.Add(height, epoch)
+	return epoch, nil
+}
+
+// LatestEpoch retrieves the latest epoch of the blockchain.
+func (bc *BlockChain) LatestEpoch() (*types.EpochInfo, error) {
+	head := bc.currentBlock.Load().(*types.Block)
+	return bc.hc.EpochByHeight(head.NumberU64() + 1)
 }

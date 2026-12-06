@@ -110,7 +110,7 @@ func New(stack *node.Node, config *eth.Config) (*LightEthereum, error) {
 		peers:          peers,
 		reqDist:        newRequestDistributor(peers, quitSync, &mclock.System{}),
 		accountManager: stack.AccountManager(),
-		engine:         eth.CreateConsensusEngine(stack, chainConfig, config, nil, false, chainDb, nil, nil, nil),
+		engine:         eth.CreateConsensusEngine(stack, chainConfig, config, nil, false, chainDb, nil, nil, nil, nil),
 		shutdownChan:   make(chan bool),
 		networkId:      config.NetworkId,
 		p2pServer:      stack.Server(),

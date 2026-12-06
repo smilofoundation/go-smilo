@@ -14,7 +14,10 @@ type defaultEVMProvider struct {
 }
 
 func (p *defaultEVMProvider) EVM(header *types.Header, origin common.Address, statedb vm.StateDB) *vm.EVM {
-	coinbase, _ := types.Ecrecover(header)
+	// the coinbase of a header of a Tendermint chain is the address of its proposer: it is set in Prepare, whereas the
+	// seal of the proposer is not in the header yet when the proposer finalizes the block (Autonity 1.1.1 pays the
+	// proposer from the finalization, so the proposer and the verifiers have to use the same one)
+	coinbase := header.Coinbase
 	evmContext := vm.BlockContext{
 		CanTransfer: CanTransfer,
 		Transfer:    Transfer,
@@ -24,6 +27,9 @@ func (p *defaultEVMProvider) EVM(header *types.Header, origin common.Address, st
 		Time:        new(big.Int).SetUint64(header.Time),
 		GasLimit:    header.GasLimit,
 		Difficulty:  header.Difficulty,
+
+		ActivityProof:      header.ActivityProof,
+		ActivityProofRound: header.ActivityProofRound,
 	}
 	txContext := vm.TxContext{
 		Origin:   origin,

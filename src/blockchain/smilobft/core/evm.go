@@ -65,6 +65,10 @@ func NewEVMBlockContext(header *types.Header, chain ChainContext, author *common
 		Difficulty:  new(big.Int).Set(header.Difficulty),
 		BaseFee:     baseFee,
 		GasLimit:    header.GasLimit,
+
+		// the activity proof of the header, which the omission accountability reads (Autonity 1.1.1)
+		ActivityProof:      header.ActivityProof,
+		ActivityProofRound: header.ActivityProofRound,
 	}
 }
 

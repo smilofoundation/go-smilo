@@ -82,7 +82,8 @@ type Work struct {
 	tcount    int            // tx count in cycle
 	gasPool   *core.GasPool  // available gas used to pack transactions
 
-	Block *types.Block // the new block
+	Block           *types.Block           // the new block
+	contractsConfig *types.ContractsConfig // the contracts config of the new block (Tendermint chains)
 
 	header        *types.Header
 	txs           []*types.Transaction
@@ -428,7 +429,7 @@ func (self *worker) wait() {
 
 			// The private state has to be passed through so that its trie is flushed to disk.
 			// WriteBlockWithState also emits the chain, head, side and log events.
-			_, err := self.chain.WriteBlockWithState(block, allReceipts, logs, work.state, work.privateState, true)
+			_, err := self.chain.WriteBlockWithState(block, allReceipts, logs, work.state, work.privateState, true, work.contractsConfig)
 			if err != nil {
 				log.Error("Failed writWriteBlockAndStating block to chain", "err", err)
 				continue
@@ -608,7 +609,12 @@ func (self *worker) commitNewWork(timestamp int64) {
 		delete(self.possibleUncles, hash)
 	}
 	log.Debug("****************** worker.commitNewWork, Create the new block to seal with the consensus engine", "txs", len(work.txs))
-	work.Block, err = self.engine.Finalize(self.chain, header, work.state, work.txs, uncles, work.receipts)
+	if epochEngine, ok := self.engine.(consensus.EpochEngine); ok && self.chainConfig.Tendermint != nil {
+		// the receipt of the finalization of the protocol contracts is the last one of the block (Autonity 1.1.1)
+		work.Block, work.contractsConfig, err = epochEngine.FinalizeAndAssemble(self.chain, header, work.state, work.txs, uncles, &work.receipts)
+	} else {
+		work.Block, err = self.engine.Finalize(self.chain, header, work.state, work.txs, uncles, work.receipts)
+	}
 
 	if err != nil {
 		log.Error("Failed to finalize block for sealing", "err", err)

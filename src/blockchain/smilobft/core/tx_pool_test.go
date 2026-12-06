@@ -18,6 +18,7 @@ package core
 
 import (
 	"crypto/ecdsa"
+	crand "crypto/rand"
 	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
@@ -99,6 +100,15 @@ func (bc *testBlockChain) GetAutonityContract() *autonity.Contract {
 	return nil
 }
 
+func (bc *testBlockChain) Eip1559ParamsByHeight(_ uint64) (*types.Eip1559Params, error) {
+	return &types.Eip1559Params{
+		MinBaseFee:               common.Big0,
+		BaseFeeChangeDenominator: new(big.Int).SetUint64(params.DefaultBaseFeeChangeDenominator),
+		GasLimitBoundDivisor:     new(big.Int).SetUint64(params.DefaultGasLimitBoundDivisor),
+		ElasticityMultiplier:     new(big.Int).SetUint64(params.DefaultElasticityMultiplier),
+	}, nil
+}
+
 func (bc *testBlockChain) ProtocolContracts() *autonity_tendermint_0130.ProtocolContracts {
 	return nil
 }
@@ -114,7 +124,7 @@ func pricedTransaction(nonce uint64, gaslimit uint64, gasprice *big.Int, key *ec
 
 func pricedDataTransaction(nonce uint64, gaslimit uint64, gasprice *big.Int, key *ecdsa.PrivateKey, bytes uint64) *types.Transaction {
 	data := make([]byte, bytes)
-	rand.Read(data) // nolint
+	crand.Read(data)
 
 	tx, _ := types.SignTx(types.NewTransaction(nonce, common.Address{}, big.NewInt(0), gaslimit, gasprice, data), types.HomesteadSigner{}, key)
 	return tx

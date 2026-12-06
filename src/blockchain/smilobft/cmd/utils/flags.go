@@ -637,7 +637,7 @@ var (
 
 	NoGossip = cli.BoolFlag{
 		Name:  "nogossip",
-		Usage: "disable consensus message gossip",
+		Usage: "DEPRECATED, no effect since Autonity 1.1.1 (the consensus messages are routed by the clusters of the committee)",
 	}
 	//Consensus Network settings
 	ConsensusListenPortFlag = cli.IntFlag{
@@ -1457,6 +1457,7 @@ func SetNodeConfig(ctx *cli.Context, cfg *node.Config) {
 
 	if ctx.GlobalIsSet(NoGossip.Name) {
 		cfg.NoGossip = ctx.GlobalBool(NoGossip.Name)
+		log.Warn("The flag --" + NoGossip.Name + " has no effect any more: the consensus messages are routed by the clusters of the committee")
 	}
 	if ctx.GlobalIsSet(ExternalSignerFlag.Name) {
 		cfg.ExternalSigner = ctx.GlobalString(ExternalSignerFlag.Name)
