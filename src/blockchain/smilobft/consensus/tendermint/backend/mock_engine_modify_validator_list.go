@@ -1,13 +1,15 @@
 package backend
 
 import (
+	"math/big"
+	"testing"
+	"time"
+
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
+
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
-	"math/big"
-	"sync"
-	"testing"
-	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 )
@@ -38,8 +40,7 @@ func (m *ModifyCommitteeEngine) VerifyProposal(block *types.Block) (time.Duratio
 	return 0, nil
 }
 
-func (m *ModifyCommitteeEngine) VerifyHeader(headerChain consensus.ChainHeaderReader, header *types.Header, seal bool) error {
-	chain := consensus.ToChainReader(headerChain)
+func (m *ModifyCommitteeEngine) VerifyHeader(chain consensus.ChainHeaderReader, header *types.Header, seal bool) error {
 	if header.Number.Uint64() < 2 {
 		// skip genesis and the first block
 		return m.Backend.VerifyHeader(chain, header, seal)
@@ -47,23 +48,50 @@ func (m *ModifyCommitteeEngine) VerifyHeader(headerChain consensus.ChainHeaderRe
 	return nil
 }
 
-// Finalize makes the block a proposer assembles, then changes its committee (ModifyHeader) when the
-// byzantine validator is the proposer: the honest validators must refuse the proposal, because the
-// committee of a header is what the contract computes (consensus.ErrInconsistentCommitteeSet).
+// Finalize is the Finalize of the engine, with the block of the byzantine proposer changed.
 func (m *ModifyCommitteeEngine) Finalize(chain consensus.ChainReader, header *types.Header, st *state.StateDB, txs []*types.Transaction, uncles []*types.Header, receipts []*types.Receipt) (*types.Block, error) {
+	block, _, err := m.FinalizeAndAssemble(chain, header, st, txs, uncles, &receipts)
+	return block, err
+}
+
+// FinalizeAndAssemble makes the block a proposer assembles, then changes it (ModifyHeader) when the byzantine
+// validator is the proposer: the honest validators must refuse the proposal. (The miner calls it through
+// consensus.EpochEngine.)
+func (m *ModifyCommitteeEngine) FinalizeAndAssemble(chain consensus.ChainReader, header *types.Header, st *state.StateDB, txs []*types.Transaction, uncles []*types.Header, receipts *[]*types.Receipt) (*types.Block, *types.ContractsConfig, error) {
 	// the header is changed in place by the honest Finalize: read what is needed before
 	number, coinbase := header.Number.Uint64(), header.Coinbase
-	block, err := m.Backend.Finalize(chain, header, st, txs, uncles, receipts)
+	// create a normal block and check for errors
+	block, contractsConfig, err := m.Backend.FinalizeAndAssemble(chain, header, st, txs, uncles, receipts)
 	if err != nil {
-		return nil, err
+		// The miner of a node which the test stops can still be at work when its chain is closed: the error is
+		// logged, a proposer which cannot finalize makes no block and the test fails for the blocks it lacks.
+		m.T.Log("m.core.Finalize returned error:", err)
+		return nil, nil, err
 	}
-	if number < 2 || coinbase != m.Backend.Address() || len(block.Header().Committee) == 0 {
-		return block, nil
+	if number < 2 || coinbase != m.Backend.Address() {
+		// skip genesis and the first block, or a proposer which is not the malicious validator
+		return block, contractsConfig, nil
 	}
-	modified := m.Modifier.ModifyHeader(types.CopyHeader(block.Header()))
-	newBlock := types.NewBlock(modified, block.Transactions(), block.Uncles(), receipts, nil)
+
+	modified := types.CopyHeader(block.Header())
+	if modified.Epoch == nil {
+		// The committee is in the header of the last block of an epoch only (Autonity 1.1.1): the byzantine proposer
+		// puts the epoch it should not have in the others, with the committee which the chain has for the height.
+		info, err := chain.EpochByHeight(number)
+		if err != nil {
+			m.T.Error("cannot read the epoch of the byzantine block:", err)
+			return block, contractsConfig, nil
+		}
+		modified.Epoch = info.Epoch.Copy()
+	}
+	modified = m.Modifier.ModifyHeader(modified)
+	if err := modified.Epoch.Committee.Enrich(); err != nil {
+		m.T.Error("cannot enrich the changed committee:", err)
+	}
+	// the header is kept as it is: types.NewBlock would compute the receipts and uncle hashes again
+	newBlock := types.NewBlockWithHeader(modified).WithBody(block.Transactions(), block.Uncles())
 	m.marker.markMalicious(newBlock)
-	return newBlock, nil
+	return newBlock, contractsConfig, nil
 }
 
 type Changes struct {
@@ -92,16 +120,14 @@ func newChangeValidator(blocksFromRemoved map[common.Hash]uint64, blocksFromAdde
 	}
 }
 
-// markedMu guards the maps of the marked blocks: the miner and the engine both write them.
-var markedMu sync.Mutex
-
 // markMalicious records a block whose committee has an added validator, or has not a removed one.
 func (o changeValidator) markMalicious(block *types.Block) {
-	markedMu.Lock()
-	defer markedMu.Unlock()
-
-	committee := make(map[common.Address]struct{}, len(block.Header().Committee))
-	for _, member := range block.Header().Committee {
+	epoch := block.Header().Epoch
+	if epoch == nil || epoch.Committee == nil {
+		return
+	}
+	committee := make(map[common.Address]struct{}, len(epoch.Committee.Members))
+	for _, member := range epoch.Committee.Members {
 		committee[member.Address] = struct{}{}
 	}
 	for address := range o.brokenValidators.added {
@@ -113,6 +139,19 @@ func (o changeValidator) markMalicious(block *types.Block) {
 		if _, ok := committee[address]; !ok {
 			o.blocksFromRemoved[block.Hash()] = block.Number().Uint64()
 		}
+	}
+}
+
+// newMember is a member with a valid consensus key which is not in the committee.
+func newMember() types.CommitteeMember {
+	key, err := blst.RandKey()
+	if err != nil {
+		panic(err)
+	}
+	return types.CommitteeMember{
+		Address:           common.Address{3},
+		VotingPower:       new(big.Int).SetUint64(1),
+		ConsensusKeyBytes: key.PublicKey().Marshal(),
 	}
 }
 
@@ -132,14 +171,9 @@ func NewAddValidator(t *testing.T, engine consensus.Engine, changedValidators Ch
 }
 
 func (p addValidator) ModifyHeader(header *types.Header) *types.Header {
-	additionalValidator := types.CommitteeMember{
-		Address:     common.Address{3},
-		VotingPower: new(big.Int).SetUint64(1),
-	}
+	additionalValidator := newMember()
 	p.added[additionalValidator.Address] = struct{}{}
-
-	header.Committee = append(header.Committee, additionalValidator)
-
+	header.Epoch.Committee.Members = append(header.Epoch.Committee.Members, additionalValidator)
 	return header
 }
 
@@ -159,8 +193,9 @@ func NewRemoveValidator(t *testing.T, engine consensus.Engine, changedValidators
 }
 
 func (p removeValidator) ModifyHeader(header *types.Header) *types.Header {
-	p.removed[header.Committee[len(header.Committee)-1].Address] = struct{}{}
-	header.Committee = header.Committee[:len(header.Committee)-1]
+	members := header.Epoch.Committee.Members
+	p.removed[members[0].Address] = struct{}{}
+	header.Epoch.Committee.Members = members[1:]
 	return header
 }
 
@@ -180,14 +215,8 @@ func NewReplaceValidator(t *testing.T, engine consensus.Engine, changedValidator
 }
 
 func (p replaceValidator) ModifyHeader(header *types.Header) *types.Header {
-	maliciousValidator := types.CommitteeMember{
-		Address:     common.Address{3},
-		VotingPower: new(big.Int).SetUint64(1),
-	}
+	maliciousValidator := newMember()
 	p.added[maliciousValidator.Address] = struct{}{}
-	p.removed[header.Committee[len(header.Committee)-1].Address] = struct{}{}
-
-	header.Committee = append(header.Committee[:len(header.Committee)-1], maliciousValidator)
-
+	header.Epoch.Committee.Members[0] = maliciousValidator
 	return header
 }

@@ -5,16 +5,19 @@ import (
 	"math/big"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/log"
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
 	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
+	routerInterfaces "go-smilo/src/blockchain/smilobft/consensus/tendermint/router/interfaces"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/router/ping"
 	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	ethcore "go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/log"
 )
 
 // Backend is the interface used by Core
@@ -23,20 +26,23 @@ type Backend interface {
 
 	AddSeal(block *types.Block) (*types.Block, error)
 
-	AskSync(header *types.Header)
+	AskSync(committee *types.Committee, syncMsg *message.AskSyncMsg) error
 
 	// Broadcast sends a message to all validators (include self)
-	Broadcast(committee types.Committee, message message.Msg)
+	Broadcast(committee *types.Committee, message message.Msg)
 
 	// Commit delivers an approved proposal to backend.
 	// The delivered proposal will be put into blockchain.
-	Commit(proposalBlock *types.Block, round int64, quorumCertificate types.AggregateSignature) error
+	Commit(proposalBlock *types.Block, round int64, quorumCertificate *types.AggregateSignature) error
 
 	// GetContractABI returns the Autonity Contract ABI
 	GetContractABI() *abi.ABI
 
 	// Gossip sends a message to all validators (exclude self)
-	Gossip(committee types.Committee, message message.Msg)
+	Gossip(committee *types.Committee, message message.Msg, sender common.Address)
+
+	// SlowGossip sends a message to a subset of validators
+	SlowGossip(committee *types.Committee, message message.Msg, sender common.Address)
 
 	KnownMsgHash() []common.Hash
 
@@ -47,6 +53,11 @@ type Backend interface {
 
 	Post(ev interface{})
 
+	DispatchToCore(ev interface{})
+
+	DispatchToFD(ev interface{})
+
+	ProposedBlockHash() common.Hash
 	// SetProposedBlockHash is a setter for the proposed block hash
 	SetProposedBlockHash(hash common.Hash)
 
@@ -55,14 +66,21 @@ type Backend interface {
 
 	Subscribe(types ...interface{}) *cmn.TypeMuxSubscription
 
-	SyncPeer(address common.Address)
-
 	// VerifyProposal verifies the proposal. If a consensus.ErrFutureBlock error is returned,
 	// the time difference of the proposal and current time is also returned.
 	VerifyProposal(*types.Block) (time.Duration, error)
 
 	// Returns the main blockchain object.
 	BlockChain() *ethcore.BlockChain
+
+	// GetEpochByHeight returns the epoch information for a given height.
+	EpochByHeight(height uint64) (*types.EpochInfo, error)
+
+	// GetCommitteeByHeight returns the committee for a given height.
+	CommitteeByHeight(height uint64) (*types.Committee, error)
+
+	// MinNonExpiredHeight returns the minimum non-expired height based on the core height.
+	MinNonExpiredHeight(coreHeight uint64) (uint64, error)
 
 	// SetBlockchain is used to set the blockchain on this object
 	SetBlockchain(bc *ethcore.BlockChain)
@@ -73,8 +91,14 @@ type Backend interface {
 	// IsJailed returns true if the address belongs to the jailed validator list.
 	IsJailed(address common.Address) bool
 
+	// Jail jails the offender up to the end of the epoch
+	Jail(offender common.Address)
+
 	// Gossiper returns gossiper object
 	Gossiper() Gossiper
+
+	// Router returns router object
+	Router() Router
 
 	// re-injects buffered future height messages
 	ProcessFutureMsgs(height uint64)
@@ -84,6 +108,12 @@ type Backend interface {
 
 	// returns the channel used to pass messages between peer sessions and the aggregator
 	MessageCh() <-chan events.UnverifiedMessageEvent
+
+	// ProposalVerified notifies miner a proposal is verified
+	ProposalVerified(block *types.Block)
+
+	// IsProposalStateCached checks if the proposal is cached in the blockchain
+	IsProposalStateCached(hash common.Hash) bool
 }
 
 type Core interface {
@@ -96,12 +126,17 @@ type Core interface {
 	Precommiter() Precommiter
 	Height() *big.Int
 	Round() int64
-	CurrentHeightMessages() []message.Msg
+}
 
-	// Used by the aggregator
-	Power(h uint64, r int64) *message.AggregatedPower
-	VotesPower(h uint64, r int64, code uint8) *message.AggregatedPower
-	VotesPowerFor(h uint64, r int64, code uint8, v common.Hash) *message.AggregatedPower
+type Router interface {
+	Start(ctx context.Context, chain routerInterfaces.BlockChainProvider)
+	Stop()
+	SetBroadcaster(broadcaster routerInterfaces.PeerFinder)
+	Forward(committee *types.Committee, m message.Msg, sender common.Address, recipients []common.Address)
+	Pinger() ping.Pinger
+	Selector() routerInterfaces.PeerSelector
+	SetPinger(ping.Pinger)
+	SetSelector(routerInterfaces.PeerSelector)
 }
 
 type EventDispatcher interface {

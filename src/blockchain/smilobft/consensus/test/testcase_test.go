@@ -163,6 +163,7 @@ func runTest(t *testing.T, test *testCase) {
 	genesis := makeGenesis(t, nodes, nodeNames)
 	if test.genesisHook != nil {
 		genesis = test.genesisHook(genesis)
+		setTokenTotals(genesis)
 	}
 
 	// Start the node as an application container for ethereum service.

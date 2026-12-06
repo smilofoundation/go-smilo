@@ -18,8 +18,10 @@
 package consensus
 
 import (
-	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/cmn/fixsizecache"
+	"go-smilo/src/blockchain/smilobft/p2p/enode"
+
+	"github.com/ethereum/go-ethereum/common"
 
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
@@ -106,6 +108,9 @@ type Broadcaster interface {
 
 	// FindPeer retrieves a connected peer by its address
 	FindPeer(common.Address) (Peer, bool)
+
+	// CommitteeEnodes retrieves the enodes of the committee of the consensus network (Autonity 1.1.1).
+	CommitteeEnodes() []*enode.Node
 }
 
 // Peer defines the interface to communicate with peer

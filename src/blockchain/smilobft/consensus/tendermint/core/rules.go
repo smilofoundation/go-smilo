@@ -6,11 +6,12 @@ import (
 	"math/big"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/metrics"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/core"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/metrics"
 )
 
 // Line 22 in Algorithm 1 of The latest gossip on BFT consensus
@@ -24,7 +25,7 @@ func (c *Core) newProposalCheck(ctx context.Context, proposal *message.Propose) 
 	if c.step != Propose || proposal.ValidRound() != -1 {
 		return
 	}
-	// When lockedRound is set to any value other than -1 lockedValue is also
+	// When lockedRound is set to interface{} value other than -1 lockedValue is also
 	// set to a non nil value. So we can be sure that we will only try to access
 	// lockedValue when it is non nil.
 	c.prevoter.SendPrevote(ctx, !(c.lockedRound == -1 || proposal.Block().Hash() == c.lockedValue.Hash()))
@@ -60,6 +61,7 @@ func (c *Core) prevoteTimeoutCheck() {
 	}
 	if !c.prevoteTimeout.TimerStarted() && !c.sentPrecommit && c.curRoundMessages.PrevotesTotalPower().Cmp(c.CommitteeSet().Quorum()) >= 0 {
 		timeoutDuration := c.timeoutPrevote(c.Round())
+		c.syncState.updateSyncTimeout(timeoutDuration)
 		c.prevoteTimeout.ScheduleTimeout(timeoutDuration, c.Round(), c.Height(), c.onTimeoutPrevote)
 		c.logger.Debug("Scheduled Prevote Timeout", "Timeout Duration", timeoutDuration)
 	}
@@ -112,6 +114,7 @@ func (c *Core) quorumPrevotesNilCheck(ctx context.Context) {
 func (c *Core) precommitTimeoutCheck() {
 	if !c.precommitTimeout.TimerStarted() && c.curRoundMessages.PrecommitsTotalPower().Cmp(c.CommitteeSet().Quorum()) >= 0 {
 		timeoutDuration := c.timeoutPrecommit(c.Round())
+		c.syncState.updateSyncTimeout(timeoutDuration)
 		c.precommitTimeout.ScheduleTimeout(timeoutDuration, c.Round(), c.Height(), c.onTimeoutPrecommit)
 		c.logger.Debug("Scheduled Precommit Timeout", "Timeout Duration", timeoutDuration)
 	}
@@ -135,14 +138,14 @@ func (c *Core) quorumPrecommitsCheck(ctx context.Context, proposal *message.Prop
 	}
 
 	// if there is a quorum, verify the proposal if needed
-	if !verified {
+	if !verified && !c.backend.IsProposalStateCached(hash) {
 		if _, err := c.backend.VerifyProposal(proposal.Block()); err != nil {
 			// This can happen if while we are processing the proposal,
 			// we actually receive the finalized proposed block from p2p block propagation (other peers already reached quorum on it)
 			// In this case we can just consider the proposal as committed.
 			if errors.Is(err, core.ErrKnownBlock) || errors.Is(err, constants.ErrAlreadyHaveBlock) {
 				c.logger.Info("Verified proposal that was already in our local chain", "err", err)
-				c.SetStep(ctx, PrecommitDone) // we do not need to process any more consensus messages for this height
+				c.SetStep(ctx, PrecommitDone) // we do not need to process interface{} more consensus messages for this height
 				return true
 			}
 			// Impossible with the BFT assumptions of 1/3rd honest.

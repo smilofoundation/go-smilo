@@ -1,18 +1,27 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/cmn"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+	"go-smilo/src/blockchain/smilobft/core/types"
 
 	"github.com/ethereum/go-ethereum/common"
 )
 
-//TODO(lorenzo) need to add tests on the prevotes power caching
-// + tests on the searchQuorum function
+var NilValue = common.Hash{}
+
+type committeeProviderHelper struct {
+	committee *types.Committee
+}
+
+func (cp *committeeProviderHelper) CommitteeByHeight(_ uint64) (*types.Committee, error) {
+	return cp.committee, nil
+}
 
 func TestMsgStore(t *testing.T) {
 	height := uint64(100)
@@ -21,16 +30,19 @@ func TestMsgStore(t *testing.T) {
 	cSize := 5
 	proposerIdx := 0
 	committee, keys := GenerateCommittee(cSize)
-	proposer := committee[proposerIdx].Address
+	proposer := committee.Members[proposerIdx].Address
 	proposerKey := keys[proposer].consensus
+	cp := &committeeProviderHelper{committee: committee}
 
 	indexBob := 1
-	addrBob := committee[indexBob].Address
+	addrBob := committee.Members[indexBob].Address
 	keyBob := keys[addrBob].consensus
 	notNilValue := common.Hash{0x1}
 
 	t.Run("query msg store when msg store is empty", func(t *testing.T) {
 		ms := NewMsgStore()
+		ms.SetCommitteeProvider(cp)
+
 		proposals := ms.GetProposals(height, func(_ *message.Propose) bool {
 			return true
 		})
@@ -39,10 +51,11 @@ func TestMsgStore(t *testing.T) {
 
 	t.Run("save equivocation msgs in msg store", func(t *testing.T) {
 		ms := NewMsgStore()
-		preVoteNil := message.NewPrevote(round, height, NilValue, makeSigner(proposerKey), &committee[proposerIdx], cSize)
+		ms.SetCommitteeProvider(cp)
+		preVoteNil := message.NewPrevote(round, height, cmn.NilValue, makeSigner(proposerKey), &committee.Members[proposerIdx], cSize)
 		ms.Save(preVoteNil)
 
-		preVoteNoneNil := message.NewPrevote(round, height, notNilValue, makeSigner(proposerKey), &committee[proposerIdx], cSize)
+		preVoteNoneNil := message.NewPrevote(round, height, notNilValue, makeSigner(proposerKey), &committee.Members[proposerIdx], cSize)
 		ms.Save(preVoteNoneNil)
 		// check equivocated msg is also stored at msg store.
 		votes := ms.GetPrevotes(height, func(m *message.Prevote) bool {
@@ -50,25 +63,28 @@ func TestMsgStore(t *testing.T) {
 		})
 		assert.Equal(t, 2, len(votes))
 		assert.Equal(t, 1, votes[0].Signers().Len())
+		require.Equal(t, common.Big1, ms.PrevotesPowerFor(height, round, cmn.NilValue))
+		require.Equal(t, common.Big1, ms.PrevotesPowerFor(height, round, notNilValue))
 	})
 
 	t.Run("Save aggregated votes in msg store", func(t *testing.T) {
 		ms := NewMsgStore()
+		ms.SetCommitteeProvider(cp)
 		var prevotes []message.Vote
-		for _, member := range committee {
+		for _, member := range committee.Members {
 			m := member
-			preVoteNil := message.NewPrevote(round, height, NilValue, makeSigner(keys[member.Address].consensus), &m, cSize)
+			preVoteNil := message.NewPrevote(round, height, cmn.NilValue, makeSigner(keys[member.Address].consensus), &m, cSize)
 			prevotes = append(prevotes, preVoteNil)
 		}
 
-		aggVote := message.AggregatePrevotes(prevotes)
+		aggVote := message.AggregatePrevotesSingle(prevotes)
 		ms.Save(aggVote)
 
 		// for every account, they have the prevote saved.
-		for i, member := range committee {
+		for i, member := range committee.Members {
 			m := member
 			votes := ms.GetPrevotes(height, func(msg *message.Prevote) bool {
-				return msg.R() == round && msg.Value() == NilValue && msg.Signers().Contains(int(m.Index))
+				return msg.R() == round && msg.Value() == cmn.NilValue && msg.Signers().Contains(int(m.Index))
 			})
 			require.Equal(t, 1, len(votes))
 			require.Equal(t, true, votes[0].Signers().Contains(i))
@@ -76,19 +92,21 @@ func TestMsgStore(t *testing.T) {
 
 		// query for the target aggregated prevote, only 1 prevote is returned.
 		votes := ms.GetPrevotes(height, func(m *message.Prevote) bool {
-			return m.R() == round && m.Value() == NilValue
+			return m.R() == round && m.Value() == cmn.NilValue
 		})
 
 		require.Equal(t, 1, len(votes))
+		require.Equal(t, cmn.Big5, ms.PrevotesPowerFor(height, round, cmn.NilValue))
 	})
 
 	t.Run("query a presented preVote from msg store", func(t *testing.T) {
 		ms := NewMsgStore()
-		preVote := message.NewPrevote(round, height, NilValue, makeSigner(proposerKey), &committee[proposerIdx], cSize)
+		ms.SetCommitteeProvider(cp)
+		preVote := message.NewPrevote(round, height, cmn.NilValue, makeSigner(proposerKey), &committee.Members[proposerIdx], cSize)
 		ms.Save(preVote)
 
 		votes := ms.GetPrevotes(height, func(m *message.Prevote) bool {
-			return m.R() == round && m.Value() == NilValue && m.Signers().Contains(proposerIdx)
+			return m.R() == round && m.Value() == cmn.NilValue && m.Signers().Contains(proposerIdx)
 		})
 
 		assert.Equal(t, 1, len(votes))
@@ -97,15 +115,16 @@ func TestMsgStore(t *testing.T) {
 		assert.Equal(t, round, votes[0].R())
 		assert.Equal(t, 1, votes[0].Signers().Len())
 		assert.Equal(t, true, votes[0].Signers().Contains(proposerIdx))
-		assert.Equal(t, NilValue, votes[0].Value())
+		assert.Equal(t, cmn.NilValue, votes[0].Value())
 	})
 
 	t.Run("query multiple presented preVote from msg store", func(t *testing.T) {
 		ms := NewMsgStore()
-		preVoteNil := message.NewPrevote(round, height, NilValue, makeSigner(proposerKey), &committee[proposerIdx], cSize)
+		ms.SetCommitteeProvider(cp)
+		preVoteNil := message.NewPrevote(round, height, cmn.NilValue, makeSigner(proposerKey), &committee.Members[proposerIdx], cSize)
 		ms.Save(preVoteNil)
 
-		preVoteNoneNil := message.NewPrevote(round, height, notNilValue, makeSigner(keyBob), &committee[1], cSize)
+		preVoteNoneNil := message.NewPrevote(round, height, notNilValue, makeSigner(keyBob), &committee.Members[1], cSize)
 		ms.Save(preVoteNoneNil)
 
 		votes := ms.GetPrevotes(height, func(m *message.Prevote) bool {
@@ -125,24 +144,26 @@ func TestMsgStore(t *testing.T) {
 
 	t.Run("delete msgs at a specific height", func(t *testing.T) {
 		ms := NewMsgStore()
-		preVoteNil := message.NewPrevote(round, height, NilValue, makeSigner(proposerKey), &committee[proposerIdx], cSize)
+		ms.SetCommitteeProvider(cp)
+		preVoteNil := message.NewPrevote(round, height, cmn.NilValue, makeSigner(proposerKey), &committee.Members[proposerIdx], cSize)
 		ms.Save(preVoteNil)
-		preVoteNoneNil := message.NewPrevote(round, height, notNilValue, makeSigner(keyBob), &committee[1], cSize)
+		preVoteNoneNil := message.NewPrevote(round, height, notNilValue, makeSigner(keyBob), &committee.Members[1], cSize)
 		ms.Save(preVoteNoneNil)
-		ms.DeleteOlds(height)
+		ms.DeleteOlds(height + 1)
 		prevotes := ms.GetPrevotes(height, func(m *message.Prevote) bool {
 			return true
 		})
 		assert.Equal(t, 0, len(prevotes))
-		require.Equal(t, uint64(0), ms.PrevotesPowerFor(height, round, NilValue).Uint64())
+		require.Equal(t, uint64(0), ms.PrevotesPowerFor(height, round, cmn.NilValue).Uint64())
 	})
 
 	t.Run("get equivocated votes", func(t *testing.T) {
 		ms := NewMsgStore()
-		preVoteNil := message.NewPrevote(round, height, NilValue, makeSigner(proposerKey), &committee[proposerIdx], cSize)
+		ms.SetCommitteeProvider(cp)
+		preVoteNil := message.NewPrevote(round, height, cmn.NilValue, makeSigner(proposerKey), &committee.Members[proposerIdx], cSize)
 		ms.Save(preVoteNil)
 
-		preVoteNoneNil := message.NewPrevote(round, height, notNilValue, makeSigner(proposerKey), &committee[proposerIdx], cSize)
+		preVoteNoneNil := message.NewPrevote(round, height, notNilValue, makeSigner(proposerKey), &committee.Members[proposerIdx], cSize)
 		ms.Save(preVoteNoneNil)
 
 		v := common.Hash{0x23}
@@ -160,5 +181,29 @@ func TestMsgStore(t *testing.T) {
 		assert.NotEqual(t, v, votes[1].Value())
 		assert.Equal(t, 1, votes[0].Signers().Len())
 		assert.Equal(t, 1, votes[1].Signers().Len())
+	})
+	t.Run("SearchQuorum correctly detects quorum of prevotes", func(t *testing.T) {
+		ms := NewMsgStore()
+		ms.SetCommitteeProvider(cp)
+		preVoteNil := message.NewPrevote(round, height, cmn.NilValue, makeSigner(proposerKey), &committee.Members[proposerIdx], cSize)
+		ms.Save(preVoteNil)
+
+		require.Equal(t, 0, len(ms.SearchQuorum(height, round, cmn.NilValue, common.Big1)))
+
+		preVoteNotNil := message.NewPrevote(round, height, notNilValue, makeSigner(proposerKey), &committee.Members[proposerIdx], cSize)
+		ms.Save(preVoteNotNil)
+
+		require.Equal(t, 1, len(ms.SearchQuorum(height, round, cmn.NilValue, common.Big1)))
+		require.Equal(t, preVoteNotNil.Hash(), ms.SearchQuorum(height, round, cmn.NilValue, common.Big1)[0].Hash())
+
+		preVoteNotNil = message.NewPrevote(round, height, notNilValue, makeSigner(keyBob), &committee.Members[indexBob], cSize)
+		ms.Save(preVoteNotNil)
+
+		require.Equal(t, 2, len(ms.SearchQuorum(height, round, cmn.NilValue, common.Big1)))
+		require.Equal(t, 2, len(ms.SearchQuorum(height, round, cmn.NilValue, common.Big2)))
+		require.Equal(t, 0, len(ms.SearchQuorum(height, round, cmn.NilValue, common.Big3)))
+
+		require.Equal(t, 1, len(ms.SearchQuorum(height, round, notNilValue, common.Big1)))
+		require.Equal(t, 0, len(ms.SearchQuorum(height, round, notNilValue, common.Big2)))
 	})
 }

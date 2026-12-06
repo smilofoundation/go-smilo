@@ -4,7 +4,7 @@
 // The go-ethereum library is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Lesser General Public License as published by
 // the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
+// (at your option) interface{} later version.
 //
 // The go-ethereum library is distributed in the hope that it will be useful,
 // but WITHOUT ANY WARRANTY; without even the implied warranty of
@@ -76,14 +76,6 @@ var (
 	MsgPrecommitPackets = metrics.NewRegisteredMeter("core/handler/msg/precommit/packets", nil) //nolint:goconst
 
 	AggregatorCoreTransitBg = bufferedGauge{} // measures time for message passing from backend to aggregator
-
-	// temporary metrics to evaluate whether core.roundChangeMu is causing lock contention issues
-	RoundChangeMuBg = bufferedGauge{}
-
-	// temporary metrics to identify the cause of spikes in message processing time (Autonity 0.14.1; the gauges are no-ops)
-	BackendPostBg     = bufferedGauge{}
-	FutureRoundLockBg = bufferedGauge{}
-	GossipBg          = bufferedGauge{}
 )
 
 // bufferedGauge is the instant metric of Autonity (metrics.BufferedGauge): go-smilo's metrics package, the one of

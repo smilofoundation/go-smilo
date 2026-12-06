@@ -1,23 +1,25 @@
 package interfaces
 
 import (
-	"github.com/ethereum/go-ethereum/common"
-	"go-smilo/src/blockchain/smilobft/core/types"
 	"math/big"
+
+	"go-smilo/src/blockchain/smilobft/core/types"
+
+	"github.com/ethereum/go-ethereum/common"
 )
 
 type Committee interface {
 	// Committee Return the underlying types.Committee
-	Committee() types.Committee
+	Committee() *types.Committee
 
-	// GetByIndex Get validator by index
-	GetByIndex(i int) (types.CommitteeMember, error)
+	// MemberByIndex Get validator by index
+	MemberByIndex(i int) (*types.CommitteeMember, error)
 
-	// GetByAddress Get validator by given address
-	GetByAddress(addr common.Address) (int, types.CommitteeMember, error)
+	// MemberByAddress Get validator by given address
+	MemberByAddress(addr common.Address) (*types.CommitteeMember, error)
 
 	// GetProposer Get the round proposer
-	GetProposer(round int64) types.CommitteeMember
+	GetProposer(round int64) *types.CommitteeMember
 
 	// SetLastHeader Update with lastest block header
 	SetLastHeader(block *types.Header)

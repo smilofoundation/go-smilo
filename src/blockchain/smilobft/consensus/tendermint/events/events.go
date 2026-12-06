@@ -32,23 +32,94 @@ type NewCandidateBlockEvent struct {
 
 // UnverifiedMessageEvent is posted from the peer handlers to the aggregator
 type UnverifiedMessageEvent struct {
-	Message message.Msg
-	ErrCh   chan<- error
-	Sender  common.Address
-	Posted  time.Time
+	Message      message.Msg
+	ErrCh        chan<- error
+	Sender       common.Address
+	Posted       time.Time
+	Disseminated bool // proposals can be disseminated early
 }
 
 // MessageEvent is posted from the aggregator to core and the fault detector
 type MessageEvent struct {
-	Message message.Msg
-	ErrCh   chan<- error
-	Posted  time.Time
+	message      message.Msg
+	errCh        chan<- error
+	posted       time.Time
+	sender       common.Address
+	disseminated bool
+}
+
+func NewMessageEvent(message message.Msg, errCh chan<- error, sender common.Address, posted time.Time, disseminated bool) MessageEvent {
+	return MessageEvent{
+		message:      message,
+		errCh:        errCh,
+		sender:       sender,
+		posted:       posted,
+		disseminated: disseminated,
+	}
+}
+
+func (m MessageEvent) Message() message.Msg {
+	return m.message
+}
+
+func (m MessageEvent) Sender() common.Address {
+	return m.sender
+}
+
+func (m MessageEvent) Posted() time.Time {
+	return m.posted
+}
+
+func (m MessageEvent) ErrCh() chan<- error {
+	return m.errCh
+}
+
+func (m MessageEvent) Disseminated() bool {
+	return m.disseminated
+}
+
+func (m *MessageEvent) SetDisseminated(disseminated bool) {
+	m.disseminated = disseminated
 }
 
 // old messages are posted only to the fault detector
 type OldMessageEvent struct {
-	Message message.Msg
-	ErrCh   chan<- error
+	message message.Msg
+	errCh   chan<- error
+	sender  common.Address
+	posted  time.Time
+}
+
+func NewOldMessageEvent(message message.Msg, errCh chan<- error, sender common.Address, posted time.Time) OldMessageEvent {
+	return OldMessageEvent{
+		message: message,
+		errCh:   errCh,
+		sender:  sender,
+		posted:  posted,
+	}
+}
+
+func (o OldMessageEvent) Message() message.Msg {
+	return o.message
+}
+
+func (o OldMessageEvent) Sender() common.Address {
+	return o.sender
+}
+
+func (o OldMessageEvent) Posted() time.Time {
+	return o.posted
+}
+
+func (o OldMessageEvent) ErrCh() chan<- error {
+	return o.errCh
+}
+
+type MessageEventer interface {
+	Message() message.Msg
+	Sender() common.Address
+	Posted() time.Time
+	ErrCh() chan<- error
 }
 
 type Poster interface {
@@ -57,29 +128,6 @@ type Poster interface {
 
 // CommitEvent is posted when a proposal is committed
 type CommitEvent struct{}
-
-type RoundChangeEvent struct {
-	Height uint64
-	Round  int64
-}
-
-// change in voting power
-type PowerChangeEvent struct {
-	Height uint64
-	Round  int64
-	Code   uint8
-	Value  common.Hash
-}
-
-// change in future round voting power
-type FuturePowerChangeEvent struct {
-	Height uint64
-	Round  int64
-}
-
-type SyncEvent struct {
-	Addr common.Address
-}
 
 type AccountabilityEvent struct {
 	Sender  common.Address

@@ -5,14 +5,15 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/metrics"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/metrics"
 )
 
 type Proposer struct {
@@ -28,10 +29,26 @@ func (c *Proposer) SendProposal(_ context.Context, block *types.Block) {
 	if !c.IsProposer() {
 		panic("not proposer")
 	}
+
+	// We start preparing block as soon as proposal is verified, but there are situation
+	// that verified proposal is not finalized in the particular round hence this safety
+	// check to ensure that the block parent hash is same as last hash in core
+	if c.Backend().HeadBlock().Hash() != block.ParentHash() {
+		log.Info("verified proposal was not finalized in the last round", "aborting send proposal", "last header hash", c.Backend().HeadBlock().Hash(), "block parent hash", block.ParentHash())
+		return
+	}
+
 	if c.sentProposal {
 		return
 	}
-	self := c.LastHeader().CommitteeMember(c.address)
+	self, err := c.CommitteeSet().MemberByAddress(c.address)
+	if err != nil {
+		// it can happen in edge case addressed by docker e2e test, that is a validator resets at the epoch boundary,
+		// after which it leaves the committee, we cannot panic it in that case.
+		c.logger.Error("Validator is no longer in current committee", "err", err, "validator", c.address.String())
+		return
+	}
+
 	proposal := message.NewPropose(c.Round(), c.Height().Uint64(), c.validRound, block, c.backend.Sign, self)
 	c.sentProposal = true
 	c.backend.SetProposedBlockHash(block.Hash())
@@ -57,7 +74,6 @@ func (c *Proposer) HandleProposal(ctx context.Context, proposal *message.Propose
 		// message to the backlog is fine.
 		return constants.ErrFutureRoundMessage
 	}
-
 	// proposal is either for current round or old round
 	roundMessages := c.messages.GetOrCreate(proposal.R())
 
@@ -96,9 +112,18 @@ func (c *Proposer) HandleProposal(ctx context.Context, proposal *message.Propose
 		ProposalReceivedBlockTSDeltaBg.Add(time.Since(c.currBlockTimeStamp).Nanoseconds())
 	}
 
-	// Verify the proposal we received
-	start := time.Now()
-	duration, err := c.backend.VerifyProposal(proposal.Block()) // youssef: can we skip the verification for our own proposal?
+	var (
+		delay time.Duration
+		err   error
+		start = time.Now()
+	)
+
+	// skip verification for our own proposal
+	// skip if our own OR cached
+	// verify if not in our own and not state cached
+	if c.backend.ProposedBlockHash() != proposal.Block().Hash() && !c.backend.IsProposalStateCached(proposal.Block().Hash()) {
+		delay, err = c.backend.VerifyProposal(proposal.Block())
+	}
 
 	if metrics.Enabled {
 		now := time.Now()
@@ -106,22 +131,14 @@ func (c *Proposer) HandleProposal(ctx context.Context, proposal *message.Propose
 	}
 
 	if err != nil {
-		// if it's a future block, we will handle it again after the duration
-		// TODO: implement wiggle time / median time
+		// if it's a future block, we will handle it again after the delay
 		if errors.Is(err, consensus.ErrFutureBlock) {
-			c.logger.Debug("delaying processing of proposal due to future timestamp", "delay", duration)
-			c.StopFutureProposalTimer()
-			c.futureProposalTimer = time.AfterFunc(duration, func() {
-				c.SendEvent(backlogMessageEvent{
-					msg: proposal,
-				})
-			})
-			return err
+			return errors.Join(err, consensus.NewErrDelayedProposal(delay))
 		}
 		// if the proposal block is already in the chain, no need to prevote for nil
 		if errors.Is(err, core.ErrKnownBlock) || errors.Is(err, constants.ErrAlreadyHaveBlock) {
-			c.logger.Info("Verified proposal that was already in our local chain", "err", err, "duration", duration)
-			c.SetStep(ctx, PrecommitDone) // we do not need to process any more consensus messages for this height
+			c.logger.Info("Verified proposal that was already in our local chain", "err", err)
+			c.SetStep(ctx, PrecommitDone) // we do not need to process interface{} more consensus messages for this height
 			return constants.ErrAlreadyHaveBlock
 		}
 		// Proposal is invalid here, we need to prevote nil.
@@ -132,10 +149,12 @@ func (c *Proposer) HandleProposal(ctx context.Context, proposal *message.Propose
 			// do not to accept another proposal in current round
 			c.SetStep(ctx, Prevote)
 		}
-		c.logger.Warn("Failed to verify proposal", "err", err, "duration", duration)
+		c.logger.Warn("Failed to verify proposal", "err", err)
 		return err
 	}
 
+	// notify miner
+	go c.Backend().ProposalVerified(proposal.Block())
 	// Set the proposal for the current round
 	c.curRoundMessages.SetProposal(proposal, true)
 	c.LogProposalMessageEvent("MessageEvent(Proposal): Received", proposal)
@@ -181,7 +200,7 @@ func (c *Proposer) StopFutureProposalTimer() {
 }
 
 func (c *Proposer) LogProposalMessageEvent(message string, proposal *message.Propose) {
-	c.logger.Debug(message,
+	c.logger.Info(message,
 		"type", "Proposal",
 		"local address", log.Lazy{Fn: func() string { return c.Address().String() }},
 		"currentHeight", log.Lazy{Fn: c.Height},
@@ -190,7 +209,7 @@ func (c *Proposer) LogProposalMessageEvent(message string, proposal *message.Pro
 		"msgRound", proposal.R(),
 		"currentStep", c.step,
 		"isProposer", log.Lazy{Fn: c.IsProposer},
-		"currentProposer", log.Lazy{Fn: func() types.CommitteeMember { return c.CommitteeSet().GetProposer(c.Round()) }},
+		"currentProposer", log.Lazy{Fn: func() *types.CommitteeMember { return c.CommitteeSet().GetProposer(c.Round()) }},
 		"isNilMsg", log.Lazy{Fn: func() bool { return proposal.Block().Hash() == common.Hash{} }},
 		"value", log.Lazy{Fn: func() common.Hash { return proposal.Block().Hash() }},
 		"proposal", log.Lazy{Fn: func() string { return proposal.String() }},

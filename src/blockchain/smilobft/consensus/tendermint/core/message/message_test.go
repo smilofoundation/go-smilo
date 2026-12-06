@@ -2,15 +2,13 @@ package message
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
+	"fmt"
 	"math/big"
 	"reflect"
-
-	"crypto/rand"
-	"fmt"
 	"testing"
 
-	"github.com/influxdata/influxdb/pkg/deep"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
@@ -95,7 +93,7 @@ func TestMessageDecode(t *testing.T) {
 		require.Equal(t, vote.R(), decoded.R())
 		require.Equal(t, vote.H(), decoded.H())
 		require.Equal(t, vote.Value(), decoded.Value())
-		require.Equal(t, vote.Signers().Bits, decoded.Signers().Bits)
+		require.Equal(t, vote.Signers().Bitmap, decoded.Signers().Bitmap)
 		require.Equal(t, vote.Signers().Coefficients, decoded.Signers().Coefficients)
 		require.Equal(t, vote.Signature(), decoded.Signature())
 	})
@@ -110,7 +108,7 @@ func TestMessageDecode(t *testing.T) {
 		require.Equal(t, vote.R(), decoded.R())
 		require.Equal(t, vote.H(), decoded.H())
 		require.Equal(t, vote.Value(), decoded.Value())
-		require.Equal(t, vote.Signers().Bits, decoded.Signers().Bits)
+		require.Equal(t, vote.Signers().Bitmap, decoded.Signers().Bitmap)
 		require.Equal(t, vote.Signers().Coefficients, decoded.Signers().Coefficients)
 		require.Equal(t, vote.Signature(), decoded.Signature())
 	})
@@ -120,9 +118,8 @@ func TestMessageDecode(t *testing.T) {
 		proposal := NewPropose(1, 2, -1, block, defaultSigner, testCommitteeMember)
 		decoded := &Propose{}
 		reader := bytes.NewReader(proposal.Payload())
-		if err := rlp.Decode(reader, decoded); err != nil {
-			t.Fatalf("have %v, want nil", err)
-		}
+		err := rlp.Decode(reader, decoded)
+		require.NoError(t, err)
 		require.Equal(t, proposal.Code(), decoded.Code())
 		require.Equal(t, proposal.R(), decoded.R())
 		require.Equal(t, proposal.H(), decoded.H())
@@ -166,10 +163,12 @@ func TestValidate(t *testing.T) {
 
 	member1 := makeCommitteeMemberWithKey(key1, 0)
 	member2 := makeCommitteeMemberWithKey(key2, 1)
-	committee := types.Committee{*member1, *member2}
-	csize := len(committee)
 
-	header := &types.Header{Number: new(big.Int).SetUint64(25), Committee: committee}
+	committee := new(types.Committee)
+	committee.Members = []types.CommitteeMember{*member1, *member2}
+	csize := committee.Len()
+
+	header := newHeader(25, committee)
 
 	t.Run("invalid signature, error returned", func(t *testing.T) {
 		msg := newUnverifiedPrevote(1, 25, header.Hash(), func(hash common.Hash) blst.Signature {
@@ -178,14 +177,14 @@ func TestValidate(t *testing.T) {
 			hash[1] = 0xfe
 			return signer1(hash)
 		}, member1, csize)
-		err := msg.PreValidate(header)
+		err := msg.PreValidate(committee, true)
 		require.NoError(t, err)
 		err = msg.Validate()
 		require.True(t, errors.Is(err, ErrBadSignature))
 
 		// if aggregate with a valid signature, resulting signature is still invalid
 		msg2 := NewPrevote(1, 25, header.Hash(), signer2, member2, csize)
-		aggregatedVote := AggregatePrevotes([]Vote{msg, msg2})
+		aggregatedVote := AggregatePrevotesSingle([]Vote{msg, msg2})
 
 		// unverify the aggregated vote
 		unverifiedPrevote := &Prevote{}
@@ -195,21 +194,21 @@ func TestValidate(t *testing.T) {
 		}
 		require.False(t, unverifiedPrevote.verified)
 
-		err = unverifiedPrevote.PreValidate(header)
+		err = unverifiedPrevote.PreValidate(committee, true)
 		require.NoError(t, err)
 		err = unverifiedPrevote.Validate()
 		require.True(t, errors.Is(err, ErrBadSignature))
 	})
 	t.Run("valid signature, no error returned", func(t *testing.T) {
 		msg := newUnverifiedPrevote(1, 25, header.Hash(), signer1, member1, csize)
-		err := msg.PreValidate(header)
+		err := msg.PreValidate(committee, true)
 		require.NoError(t, err)
 		err = msg.Validate()
 		require.NoError(t, err)
 
 		// if aggregated with a valid signature, resulting signature is still valid
 		msg2 := NewPrevote(1, 25, header.Hash(), signer2, member2, csize)
-		aggregatedVote := AggregatePrevotes([]Vote{msg, msg2})
+		aggregatedVote := AggregatePrevotesSingle([]Vote{msg, msg2})
 
 		// unverify the aggregated vote
 		unverifiedPrevote := &Prevote{}
@@ -219,7 +218,7 @@ func TestValidate(t *testing.T) {
 		}
 		require.False(t, unverifiedPrevote.verified)
 
-		err = unverifiedPrevote.PreValidate(header)
+		err = unverifiedPrevote.PreValidate(committee, true)
 		require.NoError(t, err)
 		err = unverifiedPrevote.Validate()
 		require.NoError(t, err)
@@ -239,73 +238,104 @@ func TestPreValidate(t *testing.T) {
 			ConsensusKey:      blsKey.PublicKey(),
 			Index:             1,
 		}
-		header := &types.Header{Number: new(big.Int).SetUint64(25), Committee: types.Committee{otherCommitteeMember}}
+		committee := new(types.Committee)
+		committee.Members = []types.CommitteeMember{otherCommitteeMember}
+
+		header := newHeader(25, committee)
 		messages := []Msg{
 			newUnverifiedPropose(1, 25, -1, types.NewBlockWithHeader(header), defaultSigner, testCommitteeMember),
 			newUnverifiedLightPropose(1, 25, -1, types.NewBlockWithHeader(header), defaultSigner, testCommitteeMember),
 		}
 
 		for _, message := range messages {
-			err := message.PreValidate(header)
+			err := message.PreValidate(committee, true)
 			require.True(t, errors.Is(err, ErrUnauthorizedAddress))
 		}
 	})
 	t.Run("proposals from a committee member, no error", func(t *testing.T) {
-		header := &types.Header{Number: new(big.Int).SetUint64(25), Committee: []types.CommitteeMember{*testCommitteeMember}}
+		committee := new(types.Committee)
+		committee.Members = []types.CommitteeMember{*testCommitteeMember}
+		header := newHeader(25, committee)
 		messages := []Msg{
 			newUnverifiedPropose(1, 25, -1, types.NewBlockWithHeader(header), defaultSigner, testCommitteeMember),
 			newUnverifiedLightPropose(1, 25, -1, types.NewBlockWithHeader(header), defaultSigner, testCommitteeMember),
 		}
 
 		for _, message := range messages {
-			err := message.PreValidate(header)
+			err := message.PreValidate(committee, true)
 			require.NoError(t, err)
 		}
 	})
+
 	t.Run("votes with correct signers information, no error", func(t *testing.T) {
-		header := &types.Header{Number: new(big.Int).SetUint64(25), Committee: []types.CommitteeMember{*testCommitteeMember}}
+		committee := new(types.Committee)
+		committee.Members = []types.CommitteeMember{*testCommitteeMember}
+		header := newHeader(25, committee)
 		messages := []Msg{
 			newUnverifiedPrevote(1, 25, header.Hash(), defaultSigner, testCommitteeMember, 1),
 			newUnverifiedPrecommit(1, 25, header.Hash(), defaultSigner, testCommitteeMember, 1),
 		}
 
 		for _, message := range messages {
-			err := message.PreValidate(header)
+			err := message.PreValidate(committee, true)
 			require.NoError(t, err)
 		}
 	})
+
 	t.Run("votes with incorrect signers information, error is returned", func(t *testing.T) {
-		header := &types.Header{Number: new(big.Int).SetUint64(25), Committee: []types.CommitteeMember{*testCommitteeMember}}
+		committee := new(types.Committee)
+		committee.Members = []types.CommitteeMember{*testCommitteeMember}
+		header := newHeader(25, committee)
 		messages := []Vote{
 			newUnverifiedPrevote(1, 25, header.Hash(), defaultSigner, testCommitteeMember, 1),
 			newUnverifiedPrecommit(1, 25, header.Hash(), defaultSigner, testCommitteeMember, 1),
 		}
 
 		// tamper with signers information
-		messages[0].Signers().Bits = make([]byte, 100)
-		messages[1].Signers().Bits = make([]byte, 0)
+		messages[0].Signers().Bitmap = (*types.Bitmap)(new(big.Int).SetUint64(100))
+		messages[1].Signers().Bitmap = types.NewBitmap()
 
 		for _, message := range messages {
-			err := message.PreValidate(header)
+			err := message.PreValidate(committee, true)
+			t.Log(err)
 			require.Error(t, err)
 		}
 	})
-	t.Run("votes is complex aggregate but does not carry quorum, error is returned", func(t *testing.T) {
-		header := &types.Header{Number: new(big.Int).SetUint64(25), Committee: []types.CommitteeMember{*testCommitteeMember, *testCommitteeMember, *testCommitteeMember, *testCommitteeMember, *testCommitteeMember}}
-		vote := newUnverifiedPrevote(1, 25, header.Hash(), defaultSigner, testCommitteeMember, 5)
+	t.Run("votes has coefficient with bitlen > 16 but does is a network vote, error is returned", func(t *testing.T) {
+		n := 18
+		committee := new(types.Committee)
+		for i := 0; i < n; i++ {
+			committee.Members = append(committee.Members, *testCommitteeMember)
+		}
+		header := newHeader(25, committee)
+		vote := newUnverifiedPrevote(1, 25, header.Hash(), defaultSigner, testCommitteeMember, 18)
 
-		// let's make this vote complex by tweaking the signers (NOTE: this will not pass validate since the signature doesn't actually match the signers)
-		vote.Signers().Bits.Set(0, 2)
-		vote.Signers().Bits.Set(1, 1)
+		// make this vote bloated by tweaking the signers (NOTE: this will not pass validate since the signature doesn't actually match the signers)
+		vote.Signers().Coefficients = make([]*big.Int, n)
+		for i := 0; i < n-1; i++ {
+			vote.Signers().Bitmap.Set(i)
+			vote.Signers().Coefficients[i] = new(big.Int).SetUint64(1)
+		}
+		vote.Signers().Bitmap.Set(n - 1)
+		vote.Signers().Coefficients[n-1] = new(big.Int).SetUint64(1 << (n - 2))
 
-		err := vote.PreValidate(header)
-		require.True(t, errors.Is(err, ErrInvalidComplexAggregate))
+		t.Log(vote.Signers().String())
+		err := vote.PreValidate(committee, true)
+		t.Logf("prevalidate failed with error: %v", err)
+		require.True(t, errors.Is(err, types.ErrInvalidCoefficient))
+
+		// should not error out if cap is ignored
+		err = vote.PreValidate(committee, false)
+		t.Logf("prevalidate failed with error: %v", err)
+		require.NoError(t, err)
 	})
 
 }
 
 func TestMessageEncodeDecode(t *testing.T) {
-	header := &types.Header{Number: new(big.Int).SetUint64(2), Committee: []types.CommitteeMember{*testCommitteeMember}}
+	committee := new(types.Committee)
+	committee.Members = []types.CommitteeMember{*testCommitteeMember}
+	header := newHeader(2, committee)
 	messages := []Msg{
 		NewPropose(1, 2, -1, types.NewBlockWithHeader(header), defaultSigner, testCommitteeMember),
 		NewPrevote(1, 2, header.Hash(), defaultSigner, testCommitteeMember, 1),
@@ -318,7 +348,7 @@ func TestMessageEncodeDecode(t *testing.T) {
 		decoded := reflect.New(reflect.TypeOf(messages[i]).Elem()).Interface().(Msg)
 		err = rlp.Decode(buff, decoded)
 		require.NoError(t, err)
-		err = decoded.PreValidate(header)
+		err = decoded.PreValidate(committee, true)
 		require.NoError(t, err)
 		err = decoded.Validate()
 		require.NoError(t, err)
@@ -327,9 +357,9 @@ func TestMessageEncodeDecode(t *testing.T) {
 			decoded.H() != messages[i].H() ||
 			decoded.Code() != messages[i].Code() ||
 			decoded.Value() != messages[i].Value() ||
-			!deep.Equal(decoded.SignerKey().Marshal(), messages[i].SignerKey().Marshal()) ||
+			!bytes.Equal(decoded.SignerKey().Marshal(), messages[i].SignerKey().Marshal()) ||
 			decoded.Hash() != messages[i].Hash() ||
-			!deep.Equal(decoded.Payload(), messages[i].Payload()) {
+			!bytes.Equal(decoded.Payload(), messages[i].Payload()) {
 			t.Error("does not match", i)
 		}
 	}
@@ -341,10 +371,10 @@ func TestMessageHash(t *testing.T) {
 	r := int64(0)
 	v := common.HexToHash("0a5843ac1c1247324a23a23f23f742f89f431293123020912dade33149f4fffe")
 	vr := int64(-1)
-	csize := len(testCommittee)
+	csize := testCommittee.Len()
 	err := testCommittee.Enrich()
 	require.NoError(t, err)
-	header := &types.Header{Number: new(big.Int).SetUint64(25), Committee: testCommittee}
+	header := newHeader(25, &testCommittee)
 	block := types.NewBlockWithHeader(header)
 
 	t.Run("Aggregating same votes in different orders yields same hash", func(t *testing.T) {
@@ -355,61 +385,52 @@ func TestMessageHash(t *testing.T) {
 		key3, err := blst.RandKey()
 		require.NoError(t, err)
 
-		vote1 := NewPrevote(r, h, v, makeSigner(key1), &testCommittee[0], csize)
-		vote2 := NewPrevote(r, h, v, makeSigner(key2), &testCommittee[1], csize)
-		vote3 := NewPrevote(r, h, v, makeSigner(key3), &testCommittee[2], csize)
+		vote1 := NewPrevote(r, h, v, makeSigner(key1), &testCommittee.Members[0], csize)
+		vote2 := NewPrevote(r, h, v, makeSigner(key2), &testCommittee.Members[1], csize)
+		vote3 := NewPrevote(r, h, v, makeSigner(key3), &testCommittee.Members[2], csize)
 
-		aggregates1 := AggregatePrevotesSimple([]Vote{vote1, vote2, vote3})
-		aggregates2 := AggregatePrevotesSimple([]Vote{vote2, vote1, vote3})
-		aggregates3 := AggregatePrevotesSimple([]Vote{vote3, vote1, vote2})
+		aggregates1 := AggregatePrevotesSingle([]Vote{vote1, vote2, vote3})
+		aggregates2 := AggregatePrevotesSingle([]Vote{vote2, vote1, vote3})
+		aggregates3 := AggregatePrevotesSingle([]Vote{vote3, vote1, vote2})
 
-		require.Equal(t, 1, len(aggregates1))
-		require.Equal(t, 1, len(aggregates2))
-		require.Equal(t, 1, len(aggregates3))
-
-		hash := aggregates1[0].Hash()
-		require.Equal(t, hash, aggregates2[0].Hash())
-		require.Equal(t, hash, aggregates3[0].Hash())
+		hash := aggregates1.Hash()
+		require.Equal(t, hash, aggregates2.Hash())
+		require.Equal(t, hash, aggregates3.Hash())
 	})
 	t.Run("Change in the signature causes change in hash", func(t *testing.T) {
 		key1, err := blst.RandKey()
 		require.NoError(t, err)
-		proposal := NewPropose(r, h, vr, block, defaultSigner, &testCommittee[0])
-		proposal2 := NewPropose(r, h, vr, block, makeSigner(key1), &testCommittee[0])
+		proposal := NewPropose(r, h, vr, block, defaultSigner, &testCommittee.Members[0])
+		proposal2 := NewPropose(r, h, vr, block, makeSigner(key1), &testCommittee.Members[0])
 
 		require.NotEqual(t, proposal.Hash(), proposal2.Hash())
 
-		vote := NewPrecommit(r, h, v, defaultSigner, &testCommittee[0], csize)
-		vote2 := NewPrecommit(r, h, v, makeSigner(key1), &testCommittee[0], csize)
+		vote := NewPrecommit(r, h, v, defaultSigner, &testCommittee.Members[0], csize)
+		vote2 := NewPrecommit(r, h, v, makeSigner(key1), &testCommittee.Members[0], csize)
 
 		require.NotEqual(t, vote.Hash(), vote2.Hash())
 	})
-	t.Run("Change in the signers Bits and Coefficients should cause change in hash", func(t *testing.T) {
+	t.Run("Change in the signers Bitmap and Coefficients should cause change in hash", func(t *testing.T) {
 		// change signer
-		vote := NewPrecommit(r, h, v, defaultSigner, &testCommittee[0], csize)
-		vote2 := NewPrecommit(r, h, v, defaultSigner, &testCommittee[1], csize)
-		require.NotEqual(t, vote.Hash(), vote2.Hash())
-
-		// change committee size
-		vote = NewPrecommit(r, h, v, defaultSigner, &testCommittee[0], csize)
-		vote2 = NewPrecommit(r, h, v, defaultSigner, &testCommittee[0], csize+10)
+		vote := NewPrecommit(r, h, v, defaultSigner, &testCommittee.Members[0], csize)
+		vote2 := NewPrecommit(r, h, v, defaultSigner, &testCommittee.Members[1], csize)
 		require.NotEqual(t, vote.Hash(), vote2.Hash())
 	})
 	t.Run("Change in the signers auxiliary data structures should NOT cause change in hash", func(t *testing.T) {
 		// change signer
-		vote := NewPrecommit(r, h, v, defaultSigner, &testCommittee[0], csize)
-		vote2 := NewPrecommit(r, h, v, defaultSigner, &testCommittee[0], csize)
+		vote := NewPrecommit(r, h, v, defaultSigner, &testCommittee.Members[0], csize)
+		vote2 := NewPrecommit(r, h, v, defaultSigner, &testCommittee.Members[0], csize)
 
 		// tamper with internal signers data structures of vote2 and recompute hash
 		signers := types.NewSigners(csize)
-		signers.Increment(&testCommittee[0])
+		signers.AddSigner(&testCommittee.Members[0])
 		tamperedPower := make(map[int]*big.Int)
 		tamperedPower[123] = big.NewInt(1234)
 		signers.AssignPower(tamperedPower, big.NewInt(223423))
 
 		payload, _ := rlp.EncodeToBytes(extVote{
 			Code:      PrecommitCode,
-			Round:     uint64(r),
+			Round:     uint64(r), // #nosec
 			Height:    h,
 			Value:     v,
 			Signers:   signers,
@@ -430,6 +451,37 @@ func FuzzFromPayload(f *testing.F) {
 	})
 }
 
+func TestComplexAggregation(t *testing.T) {
+	h := uint64(1)
+	r := int64(0)
+	v1 := common.HexToHash("0a5843ac1c1247324a23a23f23f742f89f431293123020912dade33149f4fffe")
+	csize := len(testCommittee.Members)
+	err := testCommittee.Enrich()
+	require.NoError(t, err)
+	//header := &types.Header{Committee: testCommittee}
+	t.Run("aggregate same message", func(t *testing.T) {
+		var votes1 []Vote
+		votes1 = append(votes1, NewPrevote(r, h, v1, defaultSigner, &testCommittee.Members[0], csize))
+		votes1 = append(votes1, NewPrevote(r, h, v1, defaultSigner, &testCommittee.Members[1], csize))
+		aggregate1 := AggregatePrevotesSingle(votes1)
+		require.Equal(t, 2, len(aggregate1.Signers().FlattenUniq()))
+
+		var votes2 []Vote
+		votes2 = append(votes2, NewPrevote(r, h, v1, defaultSigner, &testCommittee.Members[0], csize))
+		votes2 = append(votes2, NewPrevote(r, h, v1, defaultSigner, &testCommittee.Members[2], csize))
+		aggregate2 := AggregatePrevotesSingle(votes2)
+		require.Equal(t, 2, len(aggregate2.Signers().FlattenUniq()))
+
+		aggregate3 := AggregatePrevotesSingle([]Vote{aggregate1, aggregate2})
+		require.Equal(t, 3, len(aggregate3.signers.FlattenUniq()))
+		require.Equal(t, 3, len(aggregate3.signers.Coefficients))
+		require.Equal(t, common.Big2.String(), aggregate3.signers.Coefficients[0].String())
+		for _, c := range aggregate3.signers.Coefficients[1:] {
+			require.Equal(t, common.Big1.String(), c.String())
+		}
+	})
+}
+
 func TestAggregateVotes(t *testing.T) {
 	// Rules:
 	// 1. votes are ordered by decreasing power
@@ -437,239 +489,82 @@ func TestAggregateVotes(t *testing.T) {
 	h := uint64(1)
 	r := int64(0)
 	v := common.HexToHash("0a5843ac1c1247324a23a23f23f742f89f431293123020912dade33149f4fffe")
-	csize := len(testCommittee)
+	csize := testCommittee.Len()
 	err := testCommittee.Enrich()
 	require.NoError(t, err)
-	header := &types.Header{Committee: testCommittee}
 
 	var votes []Vote
 
 	//NOTE: we can use whatever signer, the aggregation functions do not verify the signature
 
-	votes = append(votes, NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize))
-	aggregate := AggregatePrevotes(votes)
+	toBigInt := func(b *types.Bitmap) *big.Int { return (*big.Int)(b) }
+
+	votes = append(votes, NewPrevote(r, h, v, defaultSigner, &testCommittee.Members[0], csize))
+	aggregate := AggregatePrevotesSingle(votes)
 	t.Log(aggregate.Signers().String())
-	require.Equal(t, fmt.Sprintf("%08b", aggregate.Signers().Bits[0]), "01000000")
+	require.Equal(t, fmt.Sprintf("%08b", toBigInt(aggregate.Signers().Bitmap).Bytes()[0]), "00000001")
 	require.NoError(t, aggregate.Signers().Validate(csize))
 
-	votes = append(votes, NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize))
-	aggregate = AggregatePrevotes(votes)
+	votes = append(votes, NewPrevote(r, h, v, defaultSigner, &testCommittee.Members[0], csize))
+	aggregate = AggregatePrevotesSingle(votes)
 	t.Log(aggregate.Signers().String())
-	require.Equal(t, fmt.Sprintf("%08b", aggregate.Signers().Bits[0]), "01000000")
+	require.Equal(t, fmt.Sprintf("%08b", toBigInt(aggregate.Signers().Bitmap).Bytes()[0]), "00000001")
 	require.NoError(t, aggregate.Signers().Validate(csize))
 
-	votes = append(votes, NewPrevote(r, h, v, defaultSigner, &testCommittee[1], csize))
-	aggregate = AggregatePrevotes(votes)
+	votes = append(votes, NewPrevote(r, h, v, defaultSigner, &testCommittee.Members[1], csize))
+	aggregate = AggregatePrevotesSingle(votes)
 	t.Log(aggregate.Signers().String())
-	require.Equal(t, fmt.Sprintf("%08b", aggregate.Signers().Bits[0]), "01010000")
+	require.Equal(t, fmt.Sprintf("%08b", toBigInt(aggregate.Signers().Bitmap).Bytes()[0]), "00000011")
 	require.NoError(t, aggregate.Signers().Validate(csize))
 
-	votes = append(votes, NewPrevote(r, h, v, defaultSigner, &testCommittee[2], csize))
-	aggregate = AggregatePrevotes(votes)
+	votes = append(votes, NewPrevote(r, h, v, defaultSigner, &testCommittee.Members[2], csize))
+	aggregate = AggregatePrevotesSingle(votes)
 	t.Log(aggregate.Signers().String())
-	require.Equal(t, fmt.Sprintf("%08b", aggregate.Signers().Bits[0]), "01010100")
+	require.Equal(t, fmt.Sprintf("%08b", toBigInt(aggregate.Signers().Bitmap).Bytes()[0]), "00000111")
 	require.NoError(t, aggregate.Signers().Validate(csize))
 
-	votes = append(votes, NewPrevote(r, h, v, defaultSigner, &testCommittee[3], csize))
-	aggregate = AggregatePrevotes(votes)
+	votes = append(votes, NewPrevote(r, h, v, defaultSigner, &testCommittee.Members[3], csize))
+	aggregate = AggregatePrevotesSingle(votes)
 	t.Log(aggregate.Signers().String())
-	require.Equal(t, fmt.Sprintf("%08b", aggregate.Signers().Bits[0]), "01010101")
+	require.Equal(t, fmt.Sprintf("%08b", toBigInt(aggregate.Signers().Bitmap).Bytes()[0]), "00001111")
 	require.NoError(t, aggregate.Signers().Validate(csize))
 
-	aggregate2 := AggregatePrevotes([]Vote{NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee[1], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee[2], csize)})
-	aggregate3 := AggregatePrevotes([]Vote{aggregate, aggregate2})
+	aggregate2 := AggregatePrevotesSingle([]Vote{NewPrevote(r, h, v, defaultSigner, &testCommittee.Members[0], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee.Members[1], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee.Members[2], csize)})
+	aggregate3 := AggregatePrevotesSingle([]Vote{aggregate, aggregate2})
 	t.Log(aggregate3.Signers().String())
-	require.Equal(t, fmt.Sprintf("%08b", aggregate3.Signers().Bits[0]), "01010101")
+	require.Equal(t, fmt.Sprintf("%08b", toBigInt(aggregate3.Signers().Bitmap).Bytes()[0]), "00001111")
 	require.NoError(t, aggregate3.Signers().Validate(csize))
 
-	aggregate4 := AggregatePrevotes([]Vote{NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee[1], csize)})
-	aggregate5 := AggregatePrevotes([]Vote{NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee[2], csize)})
-	aggregate6 := AggregatePrevotes([]Vote{aggregate4, aggregate5})
+	aggregate4 := AggregatePrevotesSingle([]Vote{NewPrevote(r, h, v, defaultSigner, &testCommittee.Members[0], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee.Members[1], csize)})
+	aggregate5 := AggregatePrevotesSingle([]Vote{NewPrevote(r, h, v, defaultSigner, &testCommittee.Members[0], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee.Members[2], csize)})
+	aggregate6 := AggregatePrevotesSingle([]Vote{aggregate4, aggregate5})
 	t.Log(aggregate6.Signers().String())
-	require.Equal(t, fmt.Sprintf("%08b", aggregate6.Signers().Bits[0]), "10010100")
+	require.Equal(t, fmt.Sprintf("%08b", toBigInt(aggregate6.Signers().Bitmap).Bytes()[0]), "00000111")
 	require.NoError(t, aggregate6.Signers().Validate(csize))
 
-	aggregate7 := AggregatePrevotes([]Vote{aggregate6, aggregate3})
+	aggregate7 := AggregatePrevotesSingle([]Vote{aggregate6, aggregate3})
 	t.Log(aggregate7.Signers().String())
-	require.Equal(t, fmt.Sprintf("%08b", aggregate7.Signers().Bits[0]), "01010101")
+	require.Equal(t, fmt.Sprintf("%08b", toBigInt(aggregate7.Signers().Bitmap).Bytes()[0]), "00001111")
 	require.NoError(t, aggregate7.Signers().Validate(csize))
 
 	// aggregate with artificially inflated contribution from index = 0. validator 0 has already the maximum coefficient.
-	inflatedAggregate := AggregatePrevotes([]Vote{NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee[1], csize)})
-	inflatedAggregate.Signers().Increment(&testCommittee[0])
-	inflatedAggregate.Signers().Increment(&testCommittee[0])
-	inflatedAggregate.Signers().Increment(&testCommittee[0])
+	inflatedAggregate := AggregatePrevotesSingle([]Vote{NewPrevote(r, h, v, defaultSigner, &testCommittee.Members[0], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee.Members[1], csize)})
+
 	t.Log(inflatedAggregate.Signers().String())
-	require.Equal(t, fmt.Sprintf("%08b", inflatedAggregate.Signers().Bits[0]), "11010000")
+	require.Equal(t, fmt.Sprintf("%08b", toBigInt(inflatedAggregate.Signers().Bitmap).Bytes()[0]), "00000011")
+	require.NoError(t, inflatedAggregate.Signers().Validate(csize))
 
 	// inflatedAggregate has quorum
-	require.True(t, inflatedAggregate.Power().Cmp(bft.Quorum(header.TotalVotingPower())) >= 0)
+	require.True(t, inflatedAggregate.Power().Cmp(bft.Quorum(testCommittee.TotalVotingPower())) >= 0)
 
-	aggregate8 := AggregatePrevotes([]Vote{NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee[2], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee[3], csize)})
+	aggregate8 := AggregatePrevotesSingle([]Vote{NewPrevote(r, h, v, defaultSigner, &testCommittee.Members[0], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee.Members[2], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee.Members[3], csize)})
+	require.NoError(t, aggregate8.Signers().Validate(csize))
 
-	aggregate9 := AggregatePrevotes([]Vote{aggregate8, inflatedAggregate})
+	aggregate9 := AggregatePrevotesSingle([]Vote{aggregate8, inflatedAggregate})
 	t.Log(aggregate9.Signers().String())
-	// inflated aggregate is privileged because it carries higher voting power
-	require.Equal(t, fmt.Sprintf("%08b", aggregate9.Signers().Bits[0]), "11010000")
+	require.Equal(t, fmt.Sprintf("%08b", toBigInt(aggregate9.Signers().Bitmap).Bytes()[0]), "00001111")
 	require.NoError(t, aggregate9.Signers().Validate(csize))
 
-	aggregate10 := AggregatePrevotes([]Vote{NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee[2], csize)})
-	aggregate11 := AggregatePrevotes([]Vote{aggregate10, inflatedAggregate})
-	t.Log(aggregate11.Signers().String())
-	// inflated aggregate is privileged because it carries higher voting power
-	require.Equal(t, fmt.Sprintf("%08b", aggregate11.Signers().Bits[0]), "11010000")
-	require.NoError(t, aggregate11.Signers().Validate(csize))
-	aggregate12 := AggregatePrevotes([]Vote{inflatedAggregate, aggregate10})
-	t.Log(aggregate12.Signers().String())
-	// inflated aggregate is privileged because it carries higher voting power
-	require.Equal(t, fmt.Sprintf("%08b", aggregate12.Signers().Bits[0]), "11010000")
-	require.NoError(t, aggregate12.Signers().Validate(csize))
-
-	aggregate13 := AggregatePrevotes([]Vote{NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee[1], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee[2], csize)})
-	// aggregate13 is privileged because it carries higher voting power
-	aggregate14 := AggregatePrevotes([]Vote{inflatedAggregate, aggregate13})
-	t.Log(aggregate14.Signers().String())
-	require.Equal(t, fmt.Sprintf("%08b", aggregate14.Signers().Bits[0]), "01010100")
-	require.NoError(t, aggregate14.Signers().Validate(csize))
-}
-
-func TestAggregateVotesSimple(t *testing.T) {
-	// Rules:
-	// 1. votes are ordered by decreasing number of distinct signers
-	// 2. a vote is aggregated to the previous ones only if it adds information (i.e. adds a new signer)
-	// 3. a vote is aggregated to the previous one only if it does not produce a complex signature
-	h := uint64(1)
-	r := int64(0)
-	v := common.HexToHash("0a5843ac1c1247324a23a23f23f742f89f431293123020912dade33149f4fffe")
-	csize := len(testCommittee)
-	err := testCommittee.Enrich()
-	require.NoError(t, err)
-
-	var votes []Vote
-
-	votes = append(votes, NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize))
-	aggregates := AggregatePrevotesSimple(votes)
-	for _, aggregate := range aggregates {
-		t.Log(aggregate.Signers().String())
-	}
-	require.Equal(t, 1, len(aggregates))
-	require.Equal(t, fmt.Sprintf("%08b", aggregates[0].Signers().Bits[0]), "01000000")
-	require.NoError(t, aggregates[0].Signers().Validate(csize))
-
-	votes = append(votes, NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize))
-	aggregates = AggregatePrevotesSimple(votes)
-	for _, aggregate := range aggregates {
-		t.Log(aggregate.Signers().String())
-	}
-	require.Equal(t, 1, len(aggregates))
-	require.Equal(t, fmt.Sprintf("%08b", aggregates[0].Signers().Bits[0]), "01000000")
-	require.NoError(t, aggregates[0].Signers().Validate(csize))
-
-	votes = append(votes, NewPrevote(r, h, v, defaultSigner, &testCommittee[1], csize))
-	aggregates = AggregatePrevotesSimple(votes)
-	for _, aggregate := range aggregates {
-		t.Log(aggregate.Signers().String())
-	}
-	require.Equal(t, 1, len(aggregates))
-	require.Equal(t, fmt.Sprintf("%08b", aggregates[0].Signers().Bits[0]), "01010000")
-	require.NoError(t, aggregates[0].Signers().Validate(csize))
-
-	votes = append(votes, NewPrevote(r, h, v, defaultSigner, &testCommittee[2], csize))
-	aggregates = AggregatePrevotesSimple(votes)
-	for _, aggregate := range aggregates {
-		t.Log(aggregate.Signers().String())
-	}
-	require.Equal(t, 1, len(aggregates))
-	require.Equal(t, fmt.Sprintf("%08b", aggregates[0].Signers().Bits[0]), "01010100")
-	require.NoError(t, aggregates[0].Signers().Validate(csize))
-
-	votes = append(votes, NewPrevote(r, h, v, defaultSigner, &testCommittee[3], csize))
-	aggregates = AggregatePrevotesSimple(votes)
-	for _, aggregate := range aggregates {
-		t.Log(aggregate.Signers().String())
-	}
-	require.Equal(t, 1, len(aggregates))
-	require.Equal(t, fmt.Sprintf("%08b", aggregates[0].Signers().Bits[0]), "01010101")
-	require.NoError(t, aggregates[0].Signers().Validate(csize))
-
-	// aggregate overlaps, should not get merged
-
-	aggregates2 := AggregatePrevotesSimple([]Vote{NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee[1], csize)})
-	aggregates3 := AggregatePrevotesSimple([]Vote{NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee[2], csize)})
-	aggregates4 := AggregatePrevotesSimple([]Vote{aggregates2[0], aggregates3[0]})
-	for _, aggregate := range aggregates4 {
-		t.Log(aggregate.Signers().String())
-	}
-	require.Equal(t, 2, len(aggregates4))
-	require.Equal(t, fmt.Sprintf("%08b", aggregates4[0].Signers().Bits[0]), "01010000")
-	require.Equal(t, fmt.Sprintf("%08b", aggregates4[1].Signers().Bits[0]), "01000100")
-	require.NoError(t, aggregates4[0].Signers().Validate(csize))
-	require.NoError(t, aggregates4[1].Signers().Validate(csize))
-
-	vote := NewPrevote(r, h, v, defaultSigner, &testCommittee[3], csize)
-	aggregates5 := AggregatePrevotesSimple([]Vote{aggregates2[0], aggregates3[0], vote})
-	for _, aggregate := range aggregates5 {
-		t.Log(aggregate.Signers().String())
-	}
-	require.Equal(t, 2, len(aggregates5))
-	require.Equal(t, fmt.Sprintf("%08b", aggregates5[0].Signers().Bits[0]), "01010001")
-	require.Equal(t, fmt.Sprintf("%08b", aggregates5[1].Signers().Bits[0]), "01000100")
-	require.NoError(t, aggregates5[0].Signers().Validate(csize))
-	require.NoError(t, aggregates5[1].Signers().Validate(csize))
-
-	// check that public keys and signatures have been aggregated correctly
-	sig0 := blst.Aggregate([]blst.Signature{NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize).Signature(), NewPrevote(r, h, v, defaultSigner, &testCommittee[1], csize).Signature(), NewPrevote(r, h, v, defaultSigner, &testCommittee[3], csize).Signature()})
-	sig1 := blst.Aggregate([]blst.Signature{NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize).Signature(), NewPrevote(r, h, v, defaultSigner, &testCommittee[2], csize).Signature()})
-	agg0, _ := blst.AggregatePublicKeys([][]byte{testCommittee[0].ConsensusKeyBytes, testCommittee[1].ConsensusKeyBytes, testCommittee[3].ConsensusKeyBytes})
-	agg1, _ := blst.AggregatePublicKeys([][]byte{testCommittee[0].ConsensusKeyBytes, testCommittee[2].ConsensusKeyBytes})
-
-	require.Equal(t, aggregates5[0].Signature().Marshal(), sig0.Marshal())
-	require.Equal(t, aggregates5[1].Signature().Marshal(), sig1.Marshal())
-
-	require.Equal(t, aggregates5[0].SignerKey().Marshal(), agg0.Marshal())
-	require.Equal(t, aggregates5[1].SignerKey().Marshal(), agg1.Marshal())
-
-	// check that votes with higher number of signers get privileged
-
-	vote = NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize)
-	vote.Signers().Increment(&testCommittee[1])
-	vote.Signers().Increment(&testCommittee[2])
-
-	vote2 := NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize)
-	vote3 := NewPrevote(r, h, v, defaultSigner, &testCommittee[3], csize)
-
-	aggregates6 := AggregatePrevotesSimple([]Vote{vote, vote2, vote3})
-	for _, aggregate := range aggregates6 {
-		t.Log(aggregate.Signers().String())
-	}
-	require.Equal(t, 1, len(aggregates6))
-	require.Equal(t, fmt.Sprintf("%08b", aggregates6[0].Signers().Bits[0]), "01010101")
-	require.NoError(t, aggregates6[0].Signers().Validate(csize))
-
-	// throw some complex aggregates into the mix
-	complexAggregate := AggregatePrevotesSimple([]Vote{NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee[1], csize), NewPrevote(r, h, v, defaultSigner, &testCommittee[2], csize)})
-	complexAggregate[0].Signers().Increment(&testCommittee[0])
-
-	aggregates7 := AggregatePrevotesSimple([]Vote{complexAggregate[0]})
-	for _, aggregate := range aggregates7 {
-		t.Log(aggregate.Signers().String())
-	}
-	require.Equal(t, 1, len(aggregates7))
-	require.Equal(t, fmt.Sprintf("%08b", aggregates7[0].Signers().Bits[0]), "10010100")
-	require.NoError(t, aggregates7[0].Signers().Validate(csize))
-
-	vote = NewPrevote(r, h, v, defaultSigner, &testCommittee[3], csize)
-	vote2 = NewPrevote(r, h, v, defaultSigner, &testCommittee[0], csize)
-
-	aggregates8 := AggregatePrevotesSimple([]Vote{vote, vote2, complexAggregate[0]})
-	for _, aggregate := range aggregates8 {
-		t.Log(aggregate.Signers().String())
-	}
-	require.Equal(t, 2, len(aggregates8))
-	require.Equal(t, fmt.Sprintf("%08b", aggregates8[0].Signers().Bits[0]), "10010100")
-	require.Equal(t, fmt.Sprintf("%08b", aggregates8[1].Signers().Bits[0]), "00000001")
-	require.NoError(t, aggregates8[0].Signers().Validate(csize))
-	require.NoError(t, aggregates8[1].Signers().Validate(csize))
 }
 
 func TestPower(t *testing.T) {
@@ -677,41 +572,41 @@ func TestPower(t *testing.T) {
 	h := uint64(1)
 	err := testCommittee.Enrich()
 	require.NoError(t, err)
-	header := &types.Header{Number: new(big.Int).SetUint64(25), Committee: testCommittee}
+	header := newHeader(25, &testCommittee)
 	block := types.NewBlockWithHeader(header)
-	csize := len(testCommittee)
+	csize := testCommittee.Len()
 
-	proposal := NewPropose(r, h, -1, block, defaultSigner, &testCommittee[0])
+	proposal := NewPropose(r, h, -1, block, defaultSigner, &testCommittee.Members[0])
 
 	power := Power([]Msg{proposal})
-	require.Equal(t, testCommittee[0].VotingPower.Uint64(), power.Uint64())
+	require.Equal(t, testCommittee.Members[0].VotingPower.Uint64(), power.Uint64())
 
-	vote := NewPrevote(r, h, block.Hash(), defaultSigner, &testCommittee[0], csize)
-
-	power = Power([]Msg{proposal, vote})
-	require.Equal(t, testCommittee[0].VotingPower.Uint64(), power.Uint64())
-
-	vote.Signers().Increment(&testCommittee[0])
-	vote.Signers().Increment(&testCommittee[1])
+	vote := NewPrevote(r, h, block.Hash(), defaultSigner, &testCommittee.Members[0], csize)
 
 	power = Power([]Msg{proposal, vote})
-	require.Equal(t, testCommittee[0].VotingPower.Uint64()+testCommittee[1].VotingPower.Uint64(), power.Uint64())
+	require.Equal(t, testCommittee.Members[0].VotingPower.Uint64(), power.Uint64())
 
-	vote2 := NewPrecommit(r, h, block.Hash(), defaultSigner, &testCommittee[0], csize)
-	vote2.Signers().Increment(&testCommittee[3])
+	vote.Signers().AddSigner(&testCommittee.Members[0])
+	vote.Signers().AddSigner(&testCommittee.Members[1])
+
+	power = Power([]Msg{proposal, vote})
+	require.Equal(t, testCommittee.Members[0].VotingPower.Uint64()+testCommittee.Members[1].VotingPower.Uint64(), power.Uint64())
+
+	vote2 := NewPrecommit(r, h, block.Hash(), defaultSigner, &testCommittee.Members[0], csize)
+	vote2.Signers().AddSigner(&testCommittee.Members[3])
 
 	power = Power([]Msg{proposal, vote, vote2})
-	require.Equal(t, testCommittee[0].VotingPower.Uint64()+testCommittee[1].VotingPower.Uint64()+testCommittee[3].VotingPower.Uint64(), power.Uint64())
+	require.Equal(t, testCommittee.Members[0].VotingPower.Uint64()+testCommittee.Members[1].VotingPower.Uint64()+testCommittee.Members[3].VotingPower.Uint64(), power.Uint64())
 
-	proposal2 := NewPropose(r, h, -1, block, defaultSigner, &testCommittee[3])
+	proposal2 := NewPropose(r, h, -1, block, defaultSigner, &testCommittee.Members[3])
 
 	power = Power([]Msg{proposal, vote, vote2, proposal2})
-	require.Equal(t, testCommittee[0].VotingPower.Uint64()+testCommittee[1].VotingPower.Uint64()+testCommittee[3].VotingPower.Uint64(), power.Uint64())
+	require.Equal(t, testCommittee.Members[0].VotingPower.Uint64()+testCommittee.Members[1].VotingPower.Uint64()+testCommittee.Members[3].VotingPower.Uint64(), power.Uint64())
 
-	proposal3 := NewPropose(r, h, -1, block, defaultSigner, &testCommittee[2])
+	proposal3 := NewPropose(r, h, -1, block, defaultSigner, &testCommittee.Members[2])
 
 	power = Power([]Msg{proposal, vote, vote2, proposal2, proposal3})
-	require.Equal(t, header.TotalVotingPower().Uint64(), power.Uint64())
+	require.Equal(t, testCommittee.TotalVotingPower().Uint64(), power.Uint64())
 }
 
 func TestOverQuorumVotes(t *testing.T) {
@@ -719,21 +614,21 @@ func TestOverQuorumVotes(t *testing.T) {
 	h := uint64(1)
 	err := testCommittee.Enrich()
 	require.NoError(t, err)
-	header := &types.Header{Number: new(big.Int).SetUint64(25), Committee: testCommittee}
+	header := newHeader(25, &testCommittee)
 	block := types.NewBlockWithHeader(header)
-	csize := len(testCommittee)
-	quorum := bft.Quorum(header.TotalVotingPower())
+	csize := testCommittee.Len()
+	quorum := bft.Quorum(testCommittee.TotalVotingPower())
 
-	vote := NewPrevote(r, h, block.Hash(), defaultSigner, &testCommittee[0], csize)
+	vote := NewPrevote(r, h, block.Hash(), defaultSigner, &testCommittee.Members[0], csize)
 	require.Nil(t, OverQuorumVotes([]Msg{vote}, quorum))
-	vote2 := NewPrevote(r, h, block.Hash(), defaultSigner, &testCommittee[1], csize)
+	vote2 := NewPrevote(r, h, block.Hash(), defaultSigner, &testCommittee.Members[1], csize)
 	result := OverQuorumVotes([]Msg{vote, vote2}, quorum)
 	require.NotNil(t, result)
 	require.Equal(t, 2, len(result))
 	require.Equal(t, vote.Hash(), result[0].Hash())
 	require.Equal(t, vote2.Hash(), result[1].Hash())
 
-	vote.Signers().Increment(&testCommittee[1])
+	vote.Signers().AddSigner(&testCommittee.Members[1])
 	result = OverQuorumVotes([]Msg{vote}, quorum)
 	require.NotNil(t, result)
 	require.Equal(t, 1, len(result))
@@ -769,4 +664,19 @@ func BenchmarkDecodeVote(b *testing.B) {
 		p2pPrevote.Payload = bytes.NewReader(payload)
 		b.StartTimer()
 	}
+}
+
+func newHeader(number uint64, c *types.Committee) *types.Header {
+	header := &types.Header{Number: new(big.Int).SetUint64(number)}
+
+	var epoch types.Epoch
+	epoch.Committee = c
+	epoch.PreviousEpochBlock = common.Big0
+	epoch.NextEpochBlock = new(big.Int).SetUint64(number + 30)
+	header.Epoch = &epoch
+	if err := header.Epoch.Committee.Enrich(); err != nil {
+		panic(err)
+	}
+
+	return header
 }

@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 )
 
 // p2p refuses to send a message code outside of the registered protocol length, and
@@ -19,6 +20,6 @@ func TestTendermintAddsNoMessageToEth(t *testing.T) {
 		require.Equal(t, consensus.EthProtocol.Lengths[version], protocol.Lengths[version])
 	}
 	// the codes of the consensus network are above the codes of the eth messages
-	require.True(t, ProposeNetworkMsg > consensus.EthProtocol.Lengths[protocol.Versions[0]]-1)
-	require.Equal(t, AccountabilityNetworkMsg, SyncNetworkMsg+1)
+	require.True(t, message.ProposeNetworkMsg > consensus.EthProtocol.Lengths[protocol.Versions[0]]-1)
+	require.Equal(t, message.AccountabilityNetworkMsg, message.SyncNetworkMsg+1)
 }

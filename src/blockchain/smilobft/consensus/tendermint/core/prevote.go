@@ -2,16 +2,17 @@ package core
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"time"
+
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+	"go-smilo/src/blockchain/smilobft/core/types"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/metrics"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
-	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
 type Prevoter struct {
@@ -31,9 +32,14 @@ func (c *Prevoter) SendPrevote(ctx context.Context, isNil bool) {
 	} else {
 		c.logger.Info("Prevoting on nil", "round", c.Round(), "height", c.Height().Uint64())
 	}
-	//TODO(lorenzo) refactor and use the CommitteeSet() interface instead? Also add Len() method
-	self := c.LastHeader().CommitteeMember(c.address)
-	prevote := message.NewPrevote(c.Round(), c.Height().Uint64(), value, c.backend.Sign, self, len(c.CommitteeSet().Committee()))
+	self, err := c.CommitteeSet().MemberByAddress(c.address)
+	if err != nil {
+		// it can happen in edge case addressed by docker e2e test, that is a validator resets at the epoch boundary,
+		// after which it leaves the committee, we cannot panic it in that case.
+		c.logger.Error("Validator is no longer in current committee", "err", err, "validator", c.address.String())
+		return
+	}
+	prevote := message.NewPrevote(c.Round(), c.Height().Uint64(), value, c.backend.Sign, self, c.CommitteeSet().Committee().Len())
 	c.LogPrevoteMessageEvent("MessageEvent(Prevote): Sent", prevote)
 	c.sentPrevote = true
 	c.Broadcaster().Broadcast(prevote)
@@ -49,36 +55,30 @@ func (c *Prevoter) HandlePrevote(ctx context.Context, prevote *message.Prevote) 
 	if prevote.R() < c.Round() {
 		// We only process old rounds while future rounds messages are pushed on to the backlog
 		oldRoundMessages := c.messages.GetOrCreate(prevote.R())
-		oldRoundMessages.AddPrevote(prevote)
-		start := time.Now()
-		c.backend.Post(events.PowerChangeEvent{Height: c.Height().Uint64(), Round: c.Round(), Code: message.PrevoteCode, Value: prevote.Value()})
-		BackendPostBg.Add(time.Since(start).Nanoseconds())
+		prevoteContributed := oldRoundMessages.AddPrevote(prevote)
 
 		// Proposal would be nil if node haven't received the proposal yet.
 		proposal := c.curRoundMessages.Proposal()
 		if proposal == nil {
-			return constants.ErrOldRoundMessage
+			return errors.Join(constants.ErrOldRoundMessage, redundancyError(prevoteContributed))
 		}
 
 		// Line 28 in Algorithm 1 of The latest gossip on BFT consensus.
 		// check if we have quorum prevotes on vr
 		c.oldProposalCheck(ctx, proposal)
-		return constants.ErrOldRoundMessage
+		return errors.Join(constants.ErrOldRoundMessage, redundancyError(prevoteContributed))
 	}
 
 	// After checking the message we know it is from the same height and round, so we should store it even if
 	// c.curRoundMessages.Step() < prevote. The propose Timeout which is started at the beginning of the round
 	// will update the step to at least prevote and when it handle its on preVote(nil), then it will also have
 	// votes from other nodes.
-	c.curRoundMessages.AddPrevote(prevote)
-	start := time.Now()
-	c.backend.Post(events.PowerChangeEvent{Height: c.Height().Uint64(), Round: c.Round(), Code: message.PrevoteCode, Value: prevote.Value()})
-	BackendPostBg.Add(time.Since(start).Nanoseconds())
+	prevoteContributed := c.curRoundMessages.AddPrevote(prevote)
 
 	c.LogPrevoteMessageEvent("MessageEvent(Prevote): Received", prevote)
 	// check upon conditions for current round proposal
 	c.currentPrevoteChecks(ctx)
-	return nil
+	return redundancyError(prevoteContributed)
 }
 
 func (c *Prevoter) LogPrevoteMessageEvent(message string, prevote *message.Prevote) {
@@ -91,7 +91,7 @@ func (c *Prevoter) LogPrevoteMessageEvent(message string, prevote *message.Prevo
 		"msgRound", prevote.R(),
 		"currentStep", c.step,
 		"isProposer", log.Lazy{Fn: c.IsProposer},
-		"currentProposer", log.Lazy{Fn: func() types.CommitteeMember { return c.CommitteeSet().GetProposer(c.Round()) }},
+		"currentProposer", log.Lazy{Fn: func() *types.CommitteeMember { return c.CommitteeSet().GetProposer(c.Round()) }},
 		"isNilMsg", prevote.Value() == common.Hash{},
 		"value", prevote.Value(),
 		"totalVotes", log.Lazy{Fn: c.curRoundMessages.PrevotesTotalPower},

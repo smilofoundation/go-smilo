@@ -13,15 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/cmn"
-	"go-smilo/src/blockchain/smilobft/consensus/ethash"
-	tdmcommittee "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/committee"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
-	ethcore "go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
-	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/params"
 )
@@ -34,18 +30,18 @@ func TestStopLeavesNoTimeout(t *testing.T) {
 
 	self := common.HexToAddress("0x1")
 	// another node proposes, so every round starts a propose timeout
-	// The committee is a round robin one (no contract or state is needed to pick a proposer), set after Start.
-	committee := types.Committee{{Address: common.HexToAddress("0x2"), VotingPower: big.NewInt(1)}}
-	head := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(0), Difficulty: big.NewInt(1), Committee: committee})
-	next := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(1), Difficulty: big.NewInt(1), Committee: committee})
-
-	// Core.Start reads the head of the chain.
-	db := rawdb.NewMemoryDatabase()
-	genesis := &ethcore.Genesis{Config: params.AllEthashProtocolChanges, Committee: committee}
-	genesis.MustCommit(db)
-	chain, err := ethcore.NewBlockChain(db, nil, genesis.Config, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
-	require.NoError(t, err)
-	defer chain.Stop()
+	committee, _ := GenerateCommittee(1)
+	epoch := &types.EpochInfo{
+		Epoch: types.Epoch{
+			Committee:          committee,
+			PreviousEpochBlock: big.NewInt(0),
+			NextEpochBlock:     big.NewInt(1000),
+			OmissionDelta:      big.NewInt(10),
+		},
+		EpochBlock: big.NewInt(0),
+	}
+	head := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(0), Difficulty: big.NewInt(1)})
+	next := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(1), Difficulty: big.NewInt(1)})
 
 	key, err := blst.RandKey()
 	require.NoError(t, err)
@@ -53,11 +49,11 @@ func TestStopLeavesNoTimeout(t *testing.T) {
 	var hold int32
 	held, release := make(chan struct{}), make(chan struct{})
 
-	mux := cmn.NewTypeMuxSilent(nil)
+	mux := cmn.NewTypeMuxSilent(log.Root())
 	backendMock := interfaces.NewMockBackend(ctrl)
 	backendMock.EXPECT().Address().AnyTimes().Return(self)
 	backendMock.EXPECT().Logger().AnyTimes().Return(log.New())
-	backendMock.EXPECT().BlockChain().AnyTimes().Return(chain)
+	backendMock.EXPECT().EpochByHeight(gomock.Any()).AnyTimes().Return(epoch, nil)
 	backendMock.EXPECT().Subscribe(gomock.Any()).AnyTimes().DoAndReturn(mux.Subscribe)
 	backendMock.EXPECT().Post(gomock.Any()).AnyTimes().Do(mux.Post)
 	backendMock.EXPECT().HeadBlock().AnyTimes().DoAndReturn(func() *types.Block {
@@ -70,19 +66,16 @@ func TestStopLeavesNoTimeout(t *testing.T) {
 		return head
 	})
 	backendMock.EXPECT().HandleUnhandledMsgs(gomock.Any()).AnyTimes()
-	backendMock.EXPECT().AskSync(gomock.Any()).AnyTimes()
+	backendMock.EXPECT().AskSync(gomock.Any(), gomock.Any()).AnyTimes()
 	backendMock.EXPECT().ProcessFutureMsgs(gomock.Any()).AnyTimes()
 	backendMock.EXPECT().Sign(gomock.Any()).AnyTimes().DoAndReturn(func(h common.Hash) blst.Signature { return key.Sign(h[:]) })
 
-	c := New(backendMock, nil, self, log.New(), false)
-	// the proposer of the first round is elected from the committee of the genesis header, with the contract
-	contracts, err := autonity.NewProtocolContracts(&params.ChainConfig{AutonityContractConfig: &params.AutonityContractGenesis{}}, db, nil, nil)
+	c := New(backendMock, nil, self, log.New())
+	// the proposer of a round is elected from the committee of the epoch, with the protocol contracts
+	contracts, err := autonity.NewProtocolContracts(&params.ChainConfig{AutonityContractConfig: &params.AutonityContractGenesis{}}, rawdb.NewMemoryDatabase(), nil, nil)
 	require.NoError(t, err)
 	c.Start(context.Background(), contracts)
 	require.Eventually(t, c.proposeTimeout.TimerStarted, 5*time.Second, time.Millisecond)
-	roundRobin, err := tdmcommittee.NewRoundRobinSet(committee, common.Address{})
-	require.NoError(t, err)
-	c.setCommitteeSet(roundRobin)
 
 	// the event loop is busy starting the next round
 	atomic.StoreInt32(&hold, 1)

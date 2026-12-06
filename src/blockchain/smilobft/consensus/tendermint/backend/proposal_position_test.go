@@ -45,7 +45,7 @@ func TestProposalMustExtendTheHead(t *testing.T) {
 
 // A proposal for a block which the chain has already is not a fault: other peers reached the quorum on it before
 // this node verified it, and the block came over the network. The core takes the height as decided
-// (ErrAlreadyHaveBlock); any other error with a quorum of precommits is a fatal safety error, which stops the
+// (ErrAlreadyHaveBlock); interface{} other error with a quorum of precommits is a fatal safety error, which stops the
 // node.
 func TestProposalOfABlockOfTheChainIsAnAlreadyKnownBlock(t *testing.T) {
 	chain, engine := newBlockChain(1)
@@ -61,13 +61,15 @@ func TestProposalOfABlockOfTheChainIsAnAlreadyKnownBlock(t *testing.T) {
 	// the committed block is put in the chain the way the other tests of the engine do
 	// the quorum certificate is not verified when a block is written to the chain
 	committed := block.Header()
-	certificate := types.AggregateSignature{Signature: engine.Sign(common.Hash{}).(*blst.BlsSignature), Signers: types.NewSigners(1)}
-	certificate.Signers.Increment(&chain.Genesis().Header().Committee[0])
-	require.NoError(t, types.WriteQuorumCertificate(committed, certificate))
+	committee, err := chain.CommitteeByHeight(1)
+	require.NoError(t, err)
+	certificate := &types.AggregateSignature{Signature: engine.Sign(common.Hash{}).(*blst.BlsSignature), Signers: types.NewSigners(1)}
+	certificate.Signers.AddSigner(&committee.Members[0])
+	committed.QuorumCertificate = certificate
 	block = block.WithSeal(committed)
 	state, privateState, err := chain.State()
 	require.NoError(t, err)
-	_, err = chain.WriteBlockWithState(block, nil, nil, state, privateState, false)
+	_, err = chain.WriteBlockWithState(block, nil, nil, state, privateState, false, nil)
 	require.NoError(t, err)
 	require.True(t, chain.HasHeader(block.Hash(), block.NumberU64()))
 

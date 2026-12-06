@@ -5,22 +5,31 @@ import (
 	"go-smilo/src/blockchain/smilobft/cmn"
 	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"math/big"
+	"math/rand"
 	"sync"
+	"sync/atomic" // nolint
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/metrics"
+	com "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/committee"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/metrics"
 )
 
+// channel size between core and other modules (i.e. aggregator)
+const EventQueueSize = 1000
+
+const timeoutRandomizationBoundary = int(5 * time.Second)
+
 // New creates a Tendermint consensus Core
-func New(backend interfaces.Backend, services *interfaces.Services, address common.Address, logger log.Logger, noGossip bool) *Core {
+func New(backend interfaces.Backend, services *interfaces.Services, address common.Address, logger log.Logger) *Core {
 	messagesMap := message.NewMap()
 	roundMessage := messagesMap.GetOrCreate(0)
 	c := &Core{
@@ -28,7 +37,7 @@ func New(backend interfaces.Backend, services *interfaces.Services, address comm
 		address:                address,
 		logger:                 logger,
 		backend:                backend,
-		futureRound:            make(map[int64][]message.Msg),
+		futureRound:            make(map[int64][]events.MessageEvent),
 		futurePower:            make(map[int64]*message.AggregatedPower),
 		pendingCandidateBlocks: make(map[uint64]*types.Block),
 		stopped:                make(chan struct{}, 4),
@@ -43,7 +52,7 @@ func New(backend interfaces.Backend, services *interfaces.Services, address comm
 		newHeight:              time.Now(),
 		newRound:               time.Now(),
 		stepChange:             time.Now(),
-		noGossip:               noGossip,
+		syncState:              &SyncState{},
 	}
 	c.SetDefaultHandlers()
 	if services != nil {
@@ -70,6 +79,38 @@ func (c *Core) SetDefaultHandlers() {
 	c.proposer = &Proposer{c}
 }
 
+type SyncState struct {
+	lastLivenessTime atomic.Int64
+	timeOut          atomic.Int64
+}
+
+func (s *SyncState) setLastLivenessTime(t time.Time) {
+	s.lastLivenessTime.Store(t.UnixNano())
+}
+
+func (s *SyncState) getLastLivenessTime() time.Time {
+	return time.Unix(0, s.lastLivenessTime.Load())
+}
+
+func (s *SyncState) setSyncTimeout(d time.Duration) {
+	s.timeOut.Store(int64(d))
+}
+
+func (s *SyncState) getSyncTimeout() time.Duration {
+	return time.Duration(s.timeOut.Load())
+}
+
+// updateSyncTimeout is called to adjust the sync timeout according to the dynamic timeouts of tendermint steps.
+func (s *SyncState) updateSyncTimeout(timeout time.Duration) {
+	// if a round timer is greater than the current sync timeout, update the sync timeout
+	// this ensures that if we progress of rounds ( >> 0), we won't flood the network uselessly with ask-syncs
+	if timeout > s.getSyncTimeout() {
+		// as tendermint can generate nil prevote/precomit after round timeout,
+		// thus we add a few buffer seconds to reduce unnecessary ask-syncs.
+		s.setSyncTimeout(addRandomness(timeout + constants.AskSyncBufferTime))
+	}
+}
+
 type Core struct {
 	blockPeriod uint64
 	address     common.Address
@@ -78,13 +119,14 @@ type Core struct {
 	backend interfaces.Backend
 	cancel  context.CancelFunc
 
-	messageSub          *cmn.TypeMuxSubscription
+	stateEventSub       *cmn.TypeMuxSubscription
+	messageEventCh      chan events.MessageEvent
 	candidateBlockCh    chan events.NewCandidateBlockEvent
 	committedCh         chan events.CommitEvent
 	timeoutEventSub     *cmn.TypeMuxSubscription
-	syncEventSub        *cmn.TypeMuxSubscription
 	futureProposalTimer *time.Timer
 	stopped             chan struct{}
+	syncState           *SyncState
 
 	// map[Height]UnminedBlock
 	pendingCandidateBlocks map[uint64]*types.Block
@@ -94,13 +136,13 @@ type Core struct {
 	//
 
 	// used to ensure that the aggregator can get the correct power values by calling Power, VotesPower, VotesPowerFor
-	// TODO(lorenzo) can this be a performance problem? (aggregator blocking round change in Core)
 	roundChangeMu sync.Mutex
 	stateMu       sync.RWMutex
 	height        *big.Int
 	round         int64
-	committee     interfaces.Committee
-	lastHeader    *types.Header
+	// save current epoch, updated on epoch rotation.
+	epoch     *types.EpochInfo
+	committee interfaces.Committee
 	// height, round, committeeSet and lastHeader are the ONLY guarded fields.
 	// everything else MUST be accessed only by the main thread.
 	step             Step
@@ -110,7 +152,7 @@ type Core struct {
 
 	// future round messages are accessed also by the backend (to sync other peers) and the aggregator.
 	// they need a lock.
-	futureRound     map[int64][]message.Msg
+	futureRound     map[int64][]events.MessageEvent
 	futurePower     map[int64]*message.AggregatedPower // power cache for future value msgs (per round)
 	futureRoundLock sync.RWMutex
 
@@ -143,7 +185,6 @@ type Core struct {
 	newHeight          time.Time
 	newRound           time.Time
 	currBlockTimeStamp time.Time
-	noGossip           bool
 }
 
 func (c *Core) Prevoter() interfaces.Prevoter {
@@ -172,6 +213,8 @@ func (c *Core) Post(ev interface{}) {
 		c.committedCh <- ev
 	case events.NewCandidateBlockEvent:
 		c.candidateBlockCh <- ev
+	case events.MessageEvent:
+		c.messageEventCh <- ev
 	}
 }
 
@@ -271,10 +314,9 @@ func (c *Core) Commit(ctx context.Context, round int64, messages *message.RoundM
 	if proposal == nil {
 		// Should never happen really. Let's panic to catch bugs.
 		panic("Core commit called with empty proposal")
-		return
 	}
 	proposalHash := proposal.Block().Header().Hash()
-	c.logger.Debug("Committing a block", "hash", proposalHash)
+	c.logger.Debug("Committing a block", "hash", proposalHash, "number", proposal.Block().Number().Uint64())
 
 	precommitWithQuorum := messages.PrecommitFor(proposalHash)
 	quorumCertificate := types.NewAggregateSignature(precommitWithQuorum.Signature().(*blst.BlsSignature), precommitWithQuorum.Signers())
@@ -300,8 +342,11 @@ func (c *Core) measureHeightRoundMetrics(round int64) {
 	}
 }
 
-type backlogMessageEvent struct {
-	msg message.Msg
+// add some randomness (in a defined bound) to a duration.
+// used to prevent all nodes asking sync at the same time
+func addRandomness(duration time.Duration) time.Duration {
+	return duration + time.Duration(rand.Intn(timeoutRandomizationBoundary))
+
 }
 
 // current round == 0 --> height change
@@ -318,9 +363,7 @@ func (c *Core) processFuture(previousRound int64, currentRound int64) {
 
 	for r := previousRound + 1; r <= currentRound; r++ {
 		for _, msg := range c.futureRound[r] {
-			go c.SendEvent(backlogMessageEvent{
-				msg: msg,
-			})
+			go c.Post(msg)
 		}
 		delete(c.futureRound, r)
 		delete(c.futurePower, r)
@@ -333,13 +376,18 @@ func (c *Core) StartRound(ctx context.Context, round int64) {
 		c.logger.Crit("⚠️ CONSENSUS FAILED ⚠️")
 	}
 
+	// if the node is starting a new height, reset the timeout to the default value
+	if round == 0 {
+		c.syncState.setSyncTimeout(addRandomness(constants.DefaultSyncTimeout))
+	}
+
 	previousRound := c.Round()
 
 	c.measureHeightRoundMetrics(round)
 	// Set initial FSM state
 	c.setInitialState(round)
 	c.SetStep(ctx, Propose)
-	c.logger.Debug("Starting new Round", "Height", c.Height(), "Round", round)
+	c.logger.Info("Starting new Round", "Height", c.Height(), "Round", round)
 
 	// If the node is the proposer for this round then it would propose validValue or a new block, otherwise,
 	// proposeTimeout is started, where the node waits for a proposal from the proposer of the current round.
@@ -361,19 +409,15 @@ func (c *Core) StartRound(ctx context.Context, round int64) {
 		}
 	} else {
 		timeoutDuration := c.timeoutPropose(round)
+		c.syncState.updateSyncTimeout(timeoutDuration)
 		c.proposeTimeout.ScheduleTimeout(timeoutDuration, round, c.Height(), c.onTimeoutPropose)
 		c.logger.Debug("Scheduled Propose Timeout", "Timeout Duration", timeoutDuration)
 	}
 	c.processFuture(previousRound, round)
-	start := time.Now()
-	c.backend.Post(events.RoundChangeEvent{Height: c.Height().Uint64(), Round: round})
-	BackendPostBg.Add(time.Since(start).Nanoseconds())
 }
 
 func (c *Core) setInitialState(r int64) {
-	start := time.Now()
 	c.roundChangeMu.Lock()
-	RoundChangeMuBg.Add(time.Since(start).Nanoseconds())
 	defer c.roundChangeMu.Unlock()
 
 	// Start of new height where round is 0
@@ -382,14 +426,24 @@ func (c *Core) setInitialState(r int64) {
 		c.setHeight(new(big.Int).Add(lastBlockMined.Number(), common.Big1))
 		lastHeader := lastBlockMined.Header()
 		c.committee.SetLastHeader(lastHeader)
-		c.setLastHeader(lastHeader)
+		epoch, err := c.Backend().EpochByHeight(c.Height().Uint64())
+		if err != nil {
+			panic("failed to fetch epoch info: " + err.Error())
+		}
+		if c.epoch.EpochBlock.Cmp(epoch.EpochBlock) != 0 {
+			log.Debug("on epoch rotation, update committee!", "number", lastBlockMined.Number())
+			c.epoch = epoch
+			committeeSet := com.NewWeightedRandomSamplingCommittee(lastHeader, epoch.Committee, c.protocolContracts)
+			c.setCommitteeSet(committeeSet)
+		}
+
 		c.lockedRound = -1
 		c.lockedValue = nil
 		c.validRound = -1
 		c.validValue = nil
 		c.messages.Reset()
 		c.futureRoundLock.Lock()
-		c.futureRound = make(map[int64][]message.Msg)
+		c.futureRound = make(map[int64][]events.MessageEvent)
 		c.futurePower = make(map[int64]*message.AggregatedPower)
 		c.futureRoundLock.Unlock()
 		// update height duration timer
@@ -454,6 +508,9 @@ func (c *Core) SetStep(ctx context.Context, step Step) {
 	c.step = step
 	c.stepChange = now
 
+	// mark liveness timestamp
+	c.syncState.setLastLivenessTime(time.Now())
+
 	// stop consensus timeouts
 	c.stopAllTimeouts()
 
@@ -493,16 +550,11 @@ func (c *Core) setHeight(height *big.Int) {
 	defer c.stateMu.Unlock()
 	c.height = height
 }
+
 func (c *Core) setCommitteeSet(set interfaces.Committee) {
 	c.stateMu.Lock()
 	defer c.stateMu.Unlock()
 	c.committee = set
-}
-
-func (c *Core) setLastHeader(lastHeader *types.Header) {
-	c.stateMu.Lock()
-	defer c.stateMu.Unlock()
-	c.lastHeader = lastHeader
 }
 
 func (c *Core) Round() int64 {
@@ -523,106 +575,10 @@ func (c *Core) CommitteeSet() interfaces.Committee {
 	return c.committee
 }
 
-func (c *Core) LastHeader() *types.Header {
-	c.stateMu.RLock()
-	defer c.stateMu.RUnlock()
-	return c.lastHeader
-}
-
-func (c *Core) Power(h uint64, r int64) *message.AggregatedPower {
-	start := time.Now()
-	c.roundChangeMu.Lock()
-	RoundChangeMuBg.Add(time.Since(start).Nanoseconds())
-	defer c.roundChangeMu.Unlock()
-
-	if h != c.Height().Uint64() {
-		return message.NewAggregatedPower()
-	}
-
-	power := message.NewAggregatedPower()
-	if r > c.Round() {
-		// future round
-		c.futureRoundLock.RLock()
-		futurePower, ok := c.futurePower[r]
-		if ok {
-			power = futurePower.Copy()
-		}
-		c.futureRoundLock.RUnlock()
-	} else {
-		// old or current round
-		power = c.messages.GetOrCreate(r).Power()
-	}
-
-	return power
-}
-
-// NOTE: this assumes that r <= currentRound. If not, the returned power will be 0 even if there might be future round messages in c.futureRound
-// This methods should not be used to compute power for future rounds
-func (c *Core) VotesPower(h uint64, r int64, code uint8) *message.AggregatedPower {
-	start := time.Now()
-	c.roundChangeMu.Lock()
-	RoundChangeMuBg.Add(time.Since(start).Nanoseconds())
-	defer c.roundChangeMu.Unlock()
-
-	if h != c.Height().Uint64() {
-		return message.NewAggregatedPower()
-	}
-	roundMessages := c.messages.GetOrCreate(r)
-	var power *message.AggregatedPower
-
-	switch code {
-	case message.ProposalCode:
-		c.logger.Crit("Proposal code passed into VotesPower")
-	case message.PrevoteCode:
-		power = roundMessages.PrevotesTotalAggregatedPower()
-	case message.PrecommitCode:
-		power = roundMessages.PrecommitsTotalAggregatedPower()
-	default:
-		c.logger.Crit("unknown message code", "code", code)
-	}
-	return power
-}
-
-// NOTE: assume r <= currentRound. If not, the returned power will be 0 even if there might be future round messages in c.futureRound
-// This methods should not be used to compute power for future rounds
-func (c *Core) VotesPowerFor(h uint64, r int64, code uint8, v common.Hash) *message.AggregatedPower {
-	start := time.Now()
-	c.roundChangeMu.Lock()
-	RoundChangeMuBg.Add(time.Since(start).Nanoseconds())
-	defer c.roundChangeMu.Unlock()
-
-	if h != c.Height().Uint64() {
-		return message.NewAggregatedPower()
-	}
-	roundMessages := c.messages.GetOrCreate(r)
-	var power *message.AggregatedPower
-
-	switch code {
-	case message.ProposalCode:
-		c.logger.Crit("Proposal code passed into VotesPower")
-	case message.PrevoteCode:
-		power = roundMessages.PrevotesAggregatedPower(v)
-	case message.PrecommitCode:
-		power = roundMessages.PrecommitsAggregatedPower(v)
-	default:
-		c.logger.Crit("unknown message code", "code", code)
-	}
-	return power
-}
-
-func (c *Core) CurrentHeightMessages() []message.Msg {
-	c.futureRoundLock.RLock()
-	var future []message.Msg
-	for _, msgs := range c.futureRound {
-		future = append(future, msgs...)
-	}
-	c.futureRoundLock.RUnlock()
-	return append(c.messages.All(), future...)
-}
-
 func (c *Core) Backend() interfaces.Backend {
 	return c.backend
 }
+
 func (c *Core) Logger() log.Logger {
 	return c.logger
 }

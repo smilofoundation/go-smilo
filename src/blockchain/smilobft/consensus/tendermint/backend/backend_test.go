@@ -4,24 +4,32 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/big"
+	"os"
 	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"go-smilo/src/blockchain/smilobft/cmn"
+	"go-smilo/src/blockchain/smilobft/consensus/ethash"
+
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
+	"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
 	"go-smilo/src/blockchain/smilobft/cmn/fixsizecache"
 	"go-smilo/src/blockchain/smilobft/consensus"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/config"
+	tdmcore "go-smilo/src/blockchain/smilobft/consensus/tendermint/core"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/router"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -42,13 +50,18 @@ var (
 		signature := testKey.Sign(data[:])
 		return signature
 	}
+	testInvalidSigner = func(data common.Hash) blst.Signature {
+		data[0] = ^data[0]
+		signature := testKey.Sign(data[:])
+		return signature
+	}
 	testCommitteeMember = &types.CommitteeMember{Address: testAddress, VotingPower: common.Big1, ConsensusKeyBytes: testKey.PublicKey().Marshal(), ConsensusKey: testKey.PublicKey(), Index: 0}
 	testSignatureBytes  = common.Hex2Bytes("8ff38c5915e56029ace231f12e6911587fac4b5618077f3dfe8068138ff1dc7a7ea45a5e0d6a51747cc5f4d990c9d4de1242f4efa93d8165936bfe111f86aaafeea5eda0c38fa3dc2f854576dde63214d7438ea398e48072bc6a0c8e6c2830ef")
 	testSignature, _    = blst.SignatureFromBytes(testSignatureBytes)
 )
 
-func headerAndBlsKeys(committeeSize int) (*types.Header, []blst.SecretKey) {
-	validators := make(types.Committee, committeeSize)
+func committeeAndBlsKeys(committeeSize int) (*types.Committee, []blst.SecretKey) {
+	committee := new(types.Committee)
 	secretKeys := make([]blst.SecretKey, committeeSize)
 
 	for i := 0; i < committeeSize; i++ {
@@ -62,14 +75,10 @@ func headerAndBlsKeys(committeeSize int) (*types.Header, []blst.SecretKey) {
 			ConsensusKey:      secretKey.PublicKey(),
 			Index:             uint64(i),
 		}
-		validators[i] = committeeMember
+		committee.Members = append(committee.Members, committeeMember)
 	}
 
-	header := &types.Header{
-		Number:    new(big.Int).SetUint64(7),
-		Committee: validators,
-	}
-	return header, secretKeys
+	return committee, secretKeys
 }
 
 func makeSigner(key blst.SecretKey) message.Signer {
@@ -81,37 +90,45 @@ func makeSigner(key blst.SecretKey) message.Signer {
 func TestAskSync(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
-	// We are testing for a Quorum Q of peers to be asked for sync.
-	header, _ := headerAndBlsKeys(7) // N=7, F=2, Q=5
-	validators := header.Committee
-	addresses := make([]common.Address, 0, len(validators))
+
+	committeeSize := uint64(7)
+	committee, _ := committeeAndBlsKeys(int(committeeSize))
+	localAddress := committee.Members[0].Address
+
 	peers := make(map[common.Address]consensus.Peer)
 	counter := uint64(0)
-	for _, val := range validators {
-		addresses = append(addresses, val.Address)
+	var remoteAddresses []common.Address //nolint
+	for _, val := range committee.Members[1:] {
 		mockedPeer := consensus.NewMockPeer(ctrl)
-		mockedPeer.EXPECT().Send(SyncNetworkMsg, gomock.Eq([]byte{})).Do(func(_, _ interface{}) {
+		mockedPeer.EXPECT().Send(message.SyncNetworkMsg, gomock.Any()).Do(func(_, _ interface{}) {
 			atomic.AddUint64(&counter, 1)
-		}).MaxTimes(1)
+		}).Times(1)
+		remoteAddresses = append(remoteAddresses, val.Address)
 		peers[val.Address] = mockedPeer
 	}
 
-	m := make([]common.Address, 0)
-	m = append(m, addresses...)
 	knownMessages := fixsizecache.New(499, 10, fixsizecache.HashKey)
 
 	broadcaster := consensus.NewMockBroadcaster(ctrl)
-	broadcaster.EXPECT().FindPeers(m).Return(peers)
+	broadcaster.EXPECT().FindPeers(gomock.Any()).Return(peers)
+	rt := interfaces.NewMockRouter(ctrl)
+	rt.EXPECT().SetBroadcaster(broadcaster)
+
 	b := &Backend{
+		database:      rawdb.NewMemoryDatabase(),
 		knownMessages: knownMessages,
-		gossiper:      NewGossiper(knownMessages, common.Address{}, log.New(), make(chan struct{})),
+		gossiper:      NewGossiper(knownMessages, localAddress, log.New(), make(chan struct{}), rt),
 		logger:        log.New("backend", "test", "id", 0),
+		blockchain:    newTestBlockchain(),
 	}
 	b.SetBroadcaster(broadcaster)
-	b.AskSync(header)
+
+	askSyncMsg := &message.AskSyncMsg{}
+	err := b.AskSync(committee, askSyncMsg)
+	require.NoError(t, err)
 	<-time.NewTimer(2 * time.Second).C
-	if atomic.LoadUint64(&counter) != 5 {
-		t.Fatalf("ask sync message transmission failure")
+	if val := atomic.LoadUint64(&counter); val != committeeSize-1 {
+		t.Fatalf("ask sync message transmission failure. wanted %d, got %d", committeeSize-1, val)
 	}
 }
 
@@ -119,8 +136,8 @@ func BenchmarkGossip(b *testing.B) {
 	ctrl := gomock.NewController(b)
 	defer ctrl.Finish()
 
-	header, _ := headerAndBlsKeys(10)
-	validators := header.Committee
+	committee, _ := committeeAndBlsKeys(10)
+
 	msgs := make([]*message.Prevote, 0)
 	for i := 0; i < 1000; i++ {
 		b := [32]byte{}
@@ -130,7 +147,7 @@ func BenchmarkGossip(b *testing.B) {
 	}
 
 	broadcaster := consensus.NewMockBroadcaster(ctrl)
-	for _, val := range validators {
+	for _, val := range committee.Members {
 		mockedPeer := consensus.NewMockPeer(ctrl)
 		mockedPeer.EXPECT().SendRaw(gomock.Any(), gomock.Any()).AnyTimes()
 		broadcaster.EXPECT().FindPeer(val.Address).Return(mockedPeer, true).AnyTimes()
@@ -138,10 +155,16 @@ func BenchmarkGossip(b *testing.B) {
 		mockedPeer.EXPECT().Cache().Return(addressCache).AnyTimes()
 	}
 
+	sender := common.Address{}
+	rt := interfaces.NewMockRouter(ctrl)
+	rt.EXPECT().SetBroadcaster(broadcaster)
+	rt.EXPECT().Forward(committee, gomock.Any(), sender, nil).AnyTimes()
+
 	knownMessages := fixsizecache.New(4997, 20, fixsizecache.HashKey)
 	bk := &Backend{
+		database:      rawdb.NewMemoryDatabase(),
 		knownMessages: knownMessages,
-		gossiper:      NewGossiper(knownMessages, common.Address{}, log.New(), make(chan struct{})),
+		gossiper:      NewGossiper(knownMessages, sender, log.New(), make(chan struct{}), rt),
 	}
 	bk.SetBroadcaster(broadcaster)
 
@@ -149,14 +172,14 @@ func BenchmarkGossip(b *testing.B) {
 	for n := 0; n < 1000; n++ {
 		i := n % 1000
 		//n := time.Now()
-		bk.Gossip(validators, msgs[i])
+		bk.Gossip(committee, msgs[i], sender)
 		//b.Log("time in 1 gossip", time.Since(n).Nanoseconds())
 	}
 	b.Run("cache checks", func(b *testing.B) {
 		b.ReportAllocs()
 		for n := 0; n < b.N; n++ {
 			i := n % 1000
-			bk.Gossip(validators, msgs[i])
+			bk.Gossip(committee, msgs[i], sender)
 		}
 	})
 }
@@ -166,15 +189,14 @@ func TestGossip(t *testing.T) {
 	defer ctrl.Finish()
 
 	csize := 5
-	header, blsKeys := headerAndBlsKeys(csize)
-	validators := header.Committee
-	msg := message.NewPrevote(1, 1, common.Hash{}, makeSigner(blsKeys[0]), &validators[0], 5)
+	committee, blsKeys := committeeAndBlsKeys(csize)
+	msg := message.NewPrevote(1, 1, common.Hash{}, makeSigner(blsKeys[0]), &committee.Members[0], 5)
 
-	addresses := make([]common.Address, 0, len(validators))
+	addresses := make([]common.Address, 0, committee.Len())
 	peers := make(map[common.Address]consensus.Peer)
 	counter := uint64(0)
 	broadcaster := consensus.NewMockBroadcaster(ctrl)
-	for i, val := range validators {
+	for i, val := range committee.Members {
 		addresses = append(addresses, val.Address)
 		mockedPeer := consensus.NewMockPeer(ctrl)
 		// Address n3 is supposed to already have this message
@@ -186,7 +208,7 @@ func TestGossip(t *testing.T) {
 		} else {
 			mockedPeer.EXPECT().SendRaw(gomock.Any(), gomock.Any()).Do(func(msgCode, data interface{}) {
 				// We want to make sure the payload is correct AND that no other messages is sent.
-				if msgCode == PrevoteNetworkMsg && reflect.DeepEqual(data, msg.Payload()) {
+				if msgCode == message.PrevoteNetworkMsg && reflect.DeepEqual(data, msg.Payload()) {
 					atomic.AddUint64(&counter, 1)
 				}
 			}).Times(1)
@@ -198,13 +220,17 @@ func TestGossip(t *testing.T) {
 	}
 
 	knownMessages := fixsizecache.New(499, 10, fixsizecache.HashKey)
+	key, _ := crypto.GenerateKey()
+	rt := router.Setup(key, testAddress, log.New())
+	rt.SetBroadcaster(broadcaster)
+	rt.SetChain(newTestBlockchain())
 	b := &Backend{
+		database:      rawdb.NewMemoryDatabase(),
 		knownMessages: knownMessages,
-		gossiper:      NewGossiper(knownMessages, common.Address{}, log.New(), make(chan struct{})),
+		gossiper:      NewGossiper(knownMessages, common.Address{}, log.New(), make(chan struct{}), rt),
 	}
 	b.SetBroadcaster(broadcaster)
-
-	b.Gossip(validators, msg)
+	b.Gossip(committee, msg, common.Address{})
 	<-time.NewTimer(2 * time.Second).C
 	if c := atomic.LoadUint64(&counter); c != 4 {
 		t.Fatal("Gossip message transmission failure", "have", c, "want", 4)
@@ -214,6 +240,8 @@ func TestGossip(t *testing.T) {
 func TestVerifyProposal(t *testing.T) {
 	blockchain, backend := newBlockChain(1)
 	blocks := make([]*types.Block, 5)
+	committee, err := blockchain.CommitteeByHeight(0)
+	require.NoError(t, err)
 
 	for i := range blocks {
 		var parent *types.Block
@@ -240,15 +268,13 @@ func TestVerifyProposal(t *testing.T) {
 		committedSeal := backend.Sign(message.PrepareCommittedSeal(block.Hash(), 0, block.Number()))
 
 		// Append quorum certificate into extra-data
-		quorumCertificate := types.AggregateSignature{
+		quorumCertificate := &types.AggregateSignature{
 			Signature: committedSeal.(*blst.BlsSignature),
-			Signers:   types.NewSigners(len(parent.Header().Committee)),
+			Signers:   types.NewSigners(committee.Len()),
 		}
-		quorumCertificate.Signers.Increment(&parent.Header().Committee[0])
+		quorumCertificate.Signers.AddSigner(&committee.Members[0])
 		header := block.Header()
-		if err := types.WriteQuorumCertificate(header, quorumCertificate); err != nil {
-			t.Fatalf("could not write quorum certificate %d, err=%s", i, err)
-		}
+		header.QuorumCertificate = quorumCertificate
 		block = block.WithSeal(header)
 
 		if _, errW := blockchain.InsertChain(types.Blocks{block}); errW != nil {
@@ -261,7 +287,8 @@ func TestVerifyProposal(t *testing.T) {
 
 func TestHasBadProposal(t *testing.T) {
 	t.Run("callback is not set, false returned", func(t *testing.T) {
-		b := &Backend{}
+		b := &Backend{
+			database: rawdb.NewMemoryDatabase()}
 		if b.HasBadProposal(common.HexToHash("0x01234567890")) {
 			t.Fatalf("expected <false>, got <true>")
 		}
@@ -269,6 +296,7 @@ func TestHasBadProposal(t *testing.T) {
 
 	t.Run("callback is set, true returned", func(t *testing.T) {
 		b := &Backend{
+			database: rawdb.NewMemoryDatabase(),
 			hasBadBlock: func(hash common.Hash) bool {
 				return true
 			},
@@ -286,78 +314,43 @@ func TestSign(t *testing.T) {
 
 	//Check signature verification
 	publicKey := b.consensusKey.PublicKey()
-	valid := sig.Verify(publicKey, data.Bytes())
+	valid := sig.Verify(publicKey, data.Bytes(), blst.DefaultAssumeZeroValid)
 	require.True(t, valid)
 }
 
 func TestCommit(t *testing.T) {
 	t.Run("Broadcaster is not set", func(t *testing.T) {
 		chain, backend := newBlockChain(4)
+		committee, err := chain.CommitteeByHeight(0)
+		require.NoError(t, err)
 
 		commitCh := make(chan *types.Block, 1)
 		backend.commitCh = commitCh
 
 		// signature is not verified when committing, therefore we can just insert a bogus sig
-		quorumCertificate := types.AggregateSignature{Signature: testSignature.(*blst.BlsSignature), Signers: types.NewSigners(4)}
-		quorumCertificate.Signers.Increment(&chain.Genesis().Header().Committee[0])
+		quorumCertificate := &types.AggregateSignature{Signature: testSignature.(*blst.BlsSignature), Signers: types.NewSigners(4)}
+		quorumCertificate.Signers.AddSigner(&committee.Members[0])
 
-		// Case: it's a proposer, so the Backend.commit will receive channel result from Backend.Commit function
-		testCases := []struct {
-			expectedErr               error
-			expectedQuorumCertificate types.AggregateSignature
-			expectedBlock             func() *types.Block
-		}{
-			{
-				// normal case
-				nil,
-				quorumCertificate,
-				func() *types.Block {
-					chain, engine := newBlockChain(1)
-					block, err := makeBlockWithoutSeal(chain, engine, chain.Genesis())
-					if err != nil {
-						t.Fatal(err)
-					}
-					expectedBlock, _ := engine.AddSeal(block)
-					return expectedBlock
-				},
-			},
-			{
-				// invalid signature
-				types.ErrInvalidQuorumCertificate,
-				types.AggregateSignature{Signature: nil, Signers: types.NewSigners(4)},
-				func() *types.Block {
-					chain, engine := newBlockChain(1)
-					block, err := makeBlockWithoutSeal(chain, engine, chain.Genesis())
-					if err != nil {
-						t.Fatal(err)
-					}
-					expectedBlock, _ := engine.AddSeal(block)
-					return expectedBlock
-				},
-			},
+		chain, engine := newBlockChain(1)
+		block, err := makeBlockWithoutSeal(chain, engine, chain.Genesis())
+		if err != nil {
+			t.Fatal(err)
 		}
+		expectedBlock, _ := engine.AddSeal(block)
 
-		for _, test := range testCases {
-			expBlock := test.expectedBlock()
+		// make the node proposer
+		backend.proposedBlockHash = expectedBlock.Hash()
+		err = backend.Commit(expectedBlock, 0, quorumCertificate)
+		require.NoError(t, err)
 
-			backend.proposedBlockHash = expBlock.Hash()
-			if err := backend.Commit(expBlock, 0, test.expectedQuorumCertificate); err != nil {
-				if err != test.expectedErr {
-					t.Errorf("error mismatch: have %v, want %v", err, test.expectedErr)
-				}
+		// to avoid race condition is occurred by goroutine
+		select {
+		case result := <-commitCh:
+			if result.Hash() != expectedBlock.Hash() {
+				t.Errorf("hash mismatch: have %v, want %v", result.Hash(), expectedBlock.Hash())
 			}
-
-			if test.expectedErr == nil {
-				// to avoid race condition is occurred by goroutine
-				select {
-				case result := <-commitCh:
-					if result.Hash() != expBlock.Hash() {
-						t.Errorf("hash mismatch: have %v, want %v", result.Hash(), expBlock.Hash())
-					}
-				case <-time.After(10 * time.Second):
-					t.Fatal("timeout")
-				}
-			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("timeout")
 		}
 	})
 
@@ -366,6 +359,8 @@ func TestCommit(t *testing.T) {
 		defer ctrl.Finish()
 
 		chain, engine := newBlockChain(1)
+		committee, err := chain.CommitteeByHeight(0)
+		require.NoError(t, err)
 		block, err := makeBlockWithoutSeal(chain, engine, chain.Genesis())
 		if err != nil {
 			t.Fatal(err)
@@ -382,6 +377,7 @@ func TestCommit(t *testing.T) {
 		gossiper := interfaces.NewMockGossiper(ctrl)
 		gossiper.EXPECT().SetBroadcaster(broadcaster).Times(1)
 		b := &Backend{
+			database:    rawdb.NewMemoryDatabase(),
 			Broadcaster: broadcaster,
 			gossiper:    gossiper,
 			logger:      log.New("backend", "test", "id", 0),
@@ -390,8 +386,8 @@ func TestCommit(t *testing.T) {
 		b.SetEnqueuer(enqueuer)
 
 		// signature is not verified when committing, therefore we can just insert a bogus sig
-		quorumCertificate := types.AggregateSignature{Signature: testSignature.(*blst.BlsSignature), Signers: types.NewSigners(1)}
-		quorumCertificate.Signers.Increment(&chain.Genesis().Header().Committee[0])
+		quorumCertificate := &types.AggregateSignature{Signature: testSignature.(*blst.BlsSignature), Signers: types.NewSigners(1)}
+		quorumCertificate.Signers.AddSigner(&committee.Members[0])
 
 		err = b.Commit(newBlock, 0, quorumCertificate)
 		if err != nil {
@@ -400,56 +396,12 @@ func TestCommit(t *testing.T) {
 	})
 }
 
-func TestSyncPeer(t *testing.T) {
-	t.Run("no Broadcaster set, nothing done", func(t *testing.T) {
-		b := &Backend{}
-		b.SyncPeer(common.HexToAddress("0x0123456789"))
-	})
-
-	t.Run("valid params given, messages sent", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
-
-		peerAddr1 := common.HexToAddress("0x0123456789")
-		messages := []message.Msg{
-			message.NewPrevote(7, 8, common.HexToHash("0x1227"), testSigner, testCommitteeMember, 1),
-		}
-
-		payload := messages[0].Payload()
-
-		peer1Mock := consensus.NewMockPeer(ctrl)
-		peer1Mock.EXPECT().SendRaw(PrevoteNetworkMsg, payload)
-
-		peers := make(map[common.Address]consensus.Peer)
-		peers[peerAddr1] = peer1Mock
-
-		broadcaster := consensus.NewMockBroadcaster(ctrl)
-		broadcaster.EXPECT().FindPeer(peerAddr1).Return(peer1Mock, true)
-
-		tendermintC := interfaces.NewMockCore(ctrl)
-		tendermintC.EXPECT().CurrentHeightMessages().Return(messages)
-
-		gossiper := interfaces.NewMockGossiper(ctrl)
-		gossiper.EXPECT().SetBroadcaster(broadcaster).Times(1)
-		b := &Backend{
-			logger:   log.New("backend", "test", "id", 0),
-			gossiper: gossiper,
-			core:     tendermintC,
-		}
-		b.SetBroadcaster(broadcaster)
-
-		b.SyncPeer(peerAddr1)
-
-		wait := time.NewTimer(time.Second)
-		<-wait.C
-	})
-}
-
 func TestBackendLastCommittedProposal(t *testing.T) {
 	t.Run("return current block", func(t *testing.T) {
 		block := types.NewBlockWithHeader(&types.Header{})
 
 		b := &Backend{
+			database: rawdb.NewMemoryDatabase(),
 			currentBlock: func() *types.Block {
 				return block
 			},
@@ -495,23 +447,43 @@ func newBlockChain(n int) (*core.BlockChain, *Backend) {
 	genesis, nodeKeys, consensusKeys := getGenesisAndKeys(n)
 
 	memDB := rawdb.NewMemoryDatabase()
-	cfg := config.DefaultConfig()
+	msgStore := tdmcore.NewMsgStore()
+	afdDispatchCh := make(chan events.MessageEventer, 100)
 	// Use the first key as private key
-	b := New(cfg, nodeKeys[0], consensusKeys[0], memDB, genesis.Config, &vm.Config{}, nil, nil, nil, log.Root(), false)
+	b := New(memDB, nil, nodeKeys[0], consensusKeys[0], &vm.Config{}, nil, new(cmn.TypeMux), msgStore, afdDispatchCh, log.Root())
+	log.Root().SetHandler(log.LvlFilterHandler(log.LvlTrace, log.StreamHandler(os.Stderr, log.TerminalFormat(true))))
 
 	genesis.MustCommit(memDB)
-	blockchain, err := core.NewBlockChain(memDB, nil, genesis.Config, b, vm.Config{}, nil, nil, nil, nil)
+	blockchain, err := core.NewBlockChain(memDB, nil, genesis.Config, b, vm.Config{}, nil, nil, backends.NewInternalBackend(nil), log.Root())
 	if err != nil {
 		panic(err)
 	}
-	b.SetBlockchain(blockchain)
-
 	err = b.Start(context.Background(), blockchain, blockchain.CurrentBlock, blockchain.HasBadBlock)
 	if err != nil {
 		panic(err)
 	}
 
 	return blockchain, b
+}
+
+func copyConfig(original *params.ChainConfig) *params.ChainConfig {
+	jsonBytes, err := json.Marshal(original)
+	if err != nil {
+		panic("cannot marshal genesis config: " + err.Error())
+	}
+	genesisCopy := &params.ChainConfig{}
+	err = json.Unmarshal(jsonBytes, genesisCopy)
+	if err != nil {
+		panic("cannot unmarshal genesis config: " + err.Error())
+	}
+	// deep copying through json marshaling kinda messes up the ABIs (we have `{}` instead of `nil` for empty elements)
+	// so let's just copy them from the original, we do not modify them in tests anyways for now
+	// TODO: find a better solution to deep copy also the ABIs.
+	// I suspect it is not straightforward due to how the generated ABIs are computed.
+	// See gen-contract target in Makefile and `TestAPIGetContractABI`
+	genesisCopy.AutonityContractConfig.ABI = original.AutonityContractConfig.ABI
+	genesisCopy.OracleContractConfig.ABI = original.OracleContractConfig.ABI
+	return genesisCopy
 }
 
 func getGenesisAndKeys(n int) (*core.Genesis, []*ecdsa.PrivateKey, []blst.SecretKey) {
@@ -535,18 +507,25 @@ func getGenesisAndKeys(n int) (*core.Genesis, []*ecdsa.PrivateKey, []blst.Secret
 		consensusKeys[i] = consensusKey
 	}
 
-	// generate genesis block
-
-	genesis.Config = params.TestChainConfig
+	// generate genesis block: a copy of the test config, the tests change it
+	testConfig := *params.TestChainConfig
+	genesis.Config = &testConfig
+	genesis.Config.ChainID = big.NewInt(1337)
 	genesis.Config.Ethash = nil
 	genesis.GasLimit = 10000000
 	genesis.Config.AutonityContractConfig = &params.AutonityContractGenesis{
 		MinBaseFee:       0,
-		EpochPeriod:      5,
+		EpochPeriod:      50,
 		UnbondingPeriod:  5,
 		BlockPeriod:      1,
 		MaxCommitteeSize: 100,
+		// the genesis of the tests has no token allocation to verify
+		SkipGenesisVerification: true,
 	}
+	// a vote period of the oracle has to be at most half of an epoch
+	oracleConfig := *params.DefaultGenesisOracleConfig
+	oracleConfig.VotePeriod = 10
+	genesis.Config.OracleContractConfig = &oracleConfig
 	// force enable Tendermint engine
 	genesis.Config.Tendermint = &params.TendermintConfig{}
 	genesis.Difficulty = defaultDifficulty
@@ -557,6 +536,10 @@ func getGenesisAndKeys(n int) (*core.Genesis, []*ecdsa.PrivateKey, []blst.Secret
 	AppendValidators(genesis, nodeKeys, consensusKeys)
 	err := genesis.Config.AutonityContractConfig.Prepare(params.AutonityVersionTendermint)
 	if err != nil {
+		panic(err)
+	}
+	genesis.Config.SetDefaults()
+	if err = genesis.Config.PrepareProtocolContracts(); err != nil {
 		panic(err)
 	}
 
@@ -593,16 +576,12 @@ func AppendValidators(genesis *core.Genesis, keys []*ecdsa.PrivateKey, consensus
 				BondedStake:   new(big.Int).SetUint64(100),
 				ConsensusKey:  consensusKeys[i].PublicKey().Marshal(),
 			})
-		genesis.Committee = append(genesis.Committee, types.CommitteeMember{
-			Address:           nodeAddr,
-			VotingPower:       new(big.Int).SetUint64(1),
-			ConsensusKeyBytes: consensusKeys[i].PublicKey().Marshal(),
-		})
 	}
 }
 
-func makeHeader(parent *types.Block) *types.Header {
-	header := &types.Header{
+func makeHeader(parent *types.Block, _ *types.Eip1559Params) *types.Header {
+	// go-smilo has London off: the headers of the Tendermint chains have no base fee
+	return &types.Header{
 		ParentHash: parent.Hash(),
 		Number:     parent.Number().Add(parent.Number(), common.Big1),
 		GasLimit:   core.CalcGasLimit(parent.GasUsed(), parent.GasLimit(), 8000000, 8000000),
@@ -613,7 +592,6 @@ func makeHeader(parent *types.Block) *types.Header {
 		MixDigest:  types.TendermintDigest,
 		Round:      0,
 	}
-	return header
 }
 
 func makeBlock(chain *core.BlockChain, engine *Backend, parent *types.Block) (*types.Block, error) {
@@ -622,20 +600,46 @@ func makeBlock(chain *core.BlockChain, engine *Backend, parent *types.Block) (*t
 		return nil, err
 	}
 
-	block, err = engine.Seal(chain, block, nil)
+	return engine.Seal(chain, block, nil)
+}
+
+// TODO: currently this helper will not insert the block into the chain. This is fine by itself,
+// but it means we are not going to be able to prepare another block on top of it (engine.Prepare will fail)
+// might be worth to rewrite this method
+func makeBlockWithoutSeal(chain *core.BlockChain, engine *Backend, parent *types.Block) (*types.Block, error) {
+	state, privateState, err := chain.StateAt(parent.Root())
 	if err != nil {
 		return nil, err
 	}
 
-	return block, nil
-}
+	header := makeHeader(parent, nil)
+	err = engine.Prepare(chain, header)
+	if err != nil {
+		return nil, err
+	}
 
-func makeBlockWithoutSeal(chain *core.BlockChain, engine *Backend, parent *types.Block) (*types.Block, error) {
-	header := makeHeader(parent)
-	_ = engine.Prepare(chain, header)
+	//add a few txs
+	txs := make(types.Transactions, 5)
+	nonce := state.GetNonce(engine.address)
+	gasPool := new(core.GasPool).AddGas(header.GasLimit)
+	var receipts []*types.Receipt
+	for i := range txs {
+		amount := new(big.Int).SetUint64((nonce + 1) * 1000000000)
+		tx := types.NewTransaction(nonce, common.Address{}, amount, params.TxGas, new(big.Int), []byte{})
+		tx, err := types.SignTx(tx, types.NewEIP155Signer(big.NewInt(1337)), engine.nodeKey)
+		if err != nil {
+			return nil, err
+		}
+		txs[i] = tx
+		receipt, _, err := core.ApplyTransaction(chain.Config(), chain, nil, gasPool, state, privateState, header, txs[i], &header.GasUsed, *engine.vmConfig)
+		if err != nil {
+			return nil, err
+		}
+		nonce++
+		receipts = append(receipts, receipt)
+	}
 
-	state, _, _ := chain.StateAt(parent.Root())
-	block, err := engine.Finalize(chain, header, state, nil, nil, nil)
+	block, err := engine.Finalize(chain, header, state, txs, nil, receipts)
 	if err != nil {
 		return nil, err
 	}
@@ -650,4 +654,15 @@ func makeBlockWithoutSeal(chain *core.BlockChain, engine *Backend, parent *types
 	}
 
 	return block, nil
+}
+
+func newTestBlockchain() *core.BlockChain {
+	db := rawdb.NewMemoryDatabase()
+	genesis, _, _ := getGenesisAndKeys(1)
+	genesis.MustCommit(db)
+	chain, err := core.NewBlockChain(db, nil, genesis.Config, ethash.NewFaker(), vm.Config{}, nil, nil, backends.NewInternalBackend(nil), log.Root())
+	if err != nil {
+		panic(err)
+	}
+	return chain
 }

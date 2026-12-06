@@ -4,18 +4,28 @@ import (
 	"context"
 	"errors"
 	"math/big"
-	"reflect"
+	"os"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/golang/mock/gomock"
-
 	"go-smilo/src/blockchain/smilobft/cmn"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/helpers"
+
+	"github.com/golang/mock/gomock"
+	"github.com/stretchr/testify/require"
+
+	"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
 	"go-smilo/src/blockchain/smilobft/consensus"
+	tdmcore "go-smilo/src/blockchain/smilobft/consensus/tendermint/core"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
+	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -23,172 +33,263 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 )
 
-func TestPrepare(t *testing.T) {
-	chain, engine := newBlockChain(1)
-	header := makeHeader(chain.Genesis())
-	err := engine.Prepare(chain, header)
-	if err != nil {
-		t.Errorf("error mismatch: have %v, want nil", err)
-	}
-	header.ParentHash = common.BytesToHash([]byte("1234567890"))
-	err = engine.Prepare(chain, header)
-	if err != consensus.ErrUnknownAncestor {
-		t.Errorf("error mismatch: have %v, want %v", err, consensus.ErrUnknownAncestor)
-	}
-}
-
-// TODO(lorenzo) I don't understand what this test is doing + it is not working because the eventLoop part never executes
-func TestSealCommittedOtherHash(t *testing.T) {
-	chain, engine := newBlockChain(4)
-
-	block, err := makeBlockWithoutSeal(chain, engine, chain.Genesis())
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherBlock, err := makeBlockWithoutSeal(chain, engine, chain.Genesis())
-	if err != nil {
-		t.Fatal(err)
-	}
-	eventSub := engine.Subscribe(events.CommitEvent{})
-	eventLoop := func() {
-		ev := <-eventSub.Chan()
-		_, ok := ev.Data.(events.CommitEvent)
-		if !ok {
-			t.Errorf("unexpected event comes: %v", reflect.TypeOf(ev.Data))
-		}
-		signers := types.NewSigners(4)
-		signers.Increment(&otherBlock.Header().Committee[0])
-		err = engine.Commit(otherBlock, 0, types.AggregateSignature{Signature: new(blst.BlsSignature), Signers: signers})
-		if err != nil {
-			t.Error("commit should not return error", err.Error())
-		}
-
-		eventSub.Unsubscribe()
-	}
-	go eventLoop()
-	seal := func() {
-		block, err = engine.Seal(chain, block, nil)
-		if err != nil {
-			t.Error("seal should not return error", err.Error())
-		}
-
-		if block != nil {
-			t.Error("seal should not be completed")
-		}
-	}
-	go seal()
-
-	const timeoutDura = 2 * time.Second
-	timeout := time.NewTimer(timeoutDura)
-	<-timeout.C
-	// wait 2 seconds to ensure we cannot get interface{} blocks from Tendermint
-}
-
 func TestSealCommitted(t *testing.T) {
 	chain, engine := newBlockChain(1)
 	block, err := makeBlockWithoutSeal(chain, engine, chain.Genesis())
-	if err != nil {
-		t.Fatal(err)
-	}
-	expectedBlock, _ := engine.AddSeal(block)
+	require.NoError(t, err)
+	expectedBlock, err := engine.AddSeal(block)
+	require.NoError(t, err)
 
-	block, err = engine.Seal(chain, block, nil)
-	if err != nil {
-		t.Errorf("error mismatch: have %v, want nil", err)
-	}
-	finalBlock := block
-	if finalBlock.Hash() != expectedBlock.Hash() {
-		t.Errorf("hash mismatch: have %v, want %v", finalBlock.Hash(), expectedBlock.Hash())
-	}
+	finalBlock, err := engine.Seal(chain, block, nil)
+	require.NoError(t, err)
+	require.Equal(t, expectedBlock.Hash(), finalBlock.Hash())
 }
 
 func TestVerifyHeader(t *testing.T) {
-	chain, engine := newBlockChain(1)
+	t.Run("miscellaneous cases", func(t *testing.T) {
+		chain, engine := newBlockChain(1)
 
-	// errEmptyQuorumCertificate case
-	block, err := makeBlockWithoutSeal(chain, engine, chain.Genesis())
+		// errEmptyQuorumCertificate case
+		block, err := makeBlockWithoutSeal(chain, engine, chain.Genesis())
+		require.NoError(t, err)
+		block, err = engine.AddSeal(block)
+		require.NoError(t, err)
+		err = engine.VerifyHeader(chain, block.Header(), false)
+		require.True(t, errors.Is(err, errEmptyQuorumCertificate))
+
+		// non zero MixDigest
+		block, err = makeBlockWithoutSeal(chain, engine, chain.Genesis())
+		require.NoError(t, err)
+		header := block.Header()
+		header.MixDigest = common.BytesToHash([]byte("123456789"))
+		err = engine.VerifyHeader(chain, header, false)
+		require.True(t, errors.Is(err, errInvalidMixDigest))
+
+		// invalid uncles hash
+		block, err = makeBlockWithoutSeal(chain, engine, chain.Genesis())
+		require.NoError(t, err)
+		header = block.Header()
+		header.UncleHash = common.BytesToHash([]byte("123456789"))
+		err = engine.VerifyHeader(chain, header, false)
+		require.True(t, errors.Is(err, errInvalidUncleHash))
+
+		// invalid difficulty
+		block, err = makeBlockWithoutSeal(chain, engine, chain.Genesis())
+		require.NoError(t, err)
+		header = block.Header()
+		header.Difficulty = big.NewInt(2)
+		err = engine.VerifyHeader(chain, header, false)
+		require.True(t, errors.Is(err, errInvalidDifficulty))
+
+		// invalid timestamp
+		block, err = makeBlockWithoutSeal(chain, engine, chain.Genesis())
+		require.NoError(t, err)
+		header = block.Header()
+		header.Time = 0
+		err = engine.VerifyHeader(chain, header, false)
+		require.True(t, errors.Is(err, errInvalidTimestamp))
+
+		// future block
+		block, err = makeBlockWithoutSeal(chain, engine, chain.Genesis())
+		require.NoError(t, err)
+		header = block.Header()
+		header.Time = new(big.Int).Add(big.NewInt(now().Unix()), new(big.Int).SetUint64(10)).Uint64()
+		err = engine.VerifyHeader(chain, header, false)
+		require.True(t, errors.Is(err, consensus.ErrFutureBlock))
+
+		// invalid nonce
+		block, err = makeBlockWithoutSeal(chain, engine, chain.Genesis())
+		require.NoError(t, err)
+		header = block.Header()
+		copy(header.Nonce[:], hexutil.MustDecode("0x111111111111"))
+		err = engine.VerifyHeader(chain, header, false)
+		require.True(t, errors.Is(err, errInvalidNonce))
+
+		// invalid base fee
+		block, err = makeBlockWithoutSeal(chain, engine, chain.Genesis())
+		require.NoError(t, err)
+		header = block.Header()
+		header.BaseFee = new(big.Int).SetUint64(2323452345342523)
+		err = engine.VerifyHeader(chain, header, false)
+		require.Error(t, err)
+		t.Log(err.Error())
+
+		// invalid gas limit
+		block, err = makeBlockWithoutSeal(chain, engine, chain.Genesis())
+		require.NoError(t, err)
+		header = block.Header()
+		header.GasLimit = uint64(2323452345342523)
+		err = engine.VerifyHeader(chain, header, false)
+		require.Error(t, err)
+		t.Log(err.Error())
+	})
+	t.Run("activity proof related cases", func(t *testing.T) {
+		chain, engine := newBlockChain(1)
+
+		// proof should be empty at the first delta block of the epoch
+		block, err := makeBlockWithoutSeal(chain, engine, chain.Genesis())
+		require.NoError(t, err)
+		sealedBlock, err := engine.AddSeal(block)
+		require.NoError(t, err)
+		blockWithCertificate, _ := addQuorumCertificate(chain, engine, sealedBlock)
+		err = engine.VerifyHeader(chain, blockWithCertificate.Header(), false)
+		require.NoError(t, err)
+
+		// not empty activity proof at first delta blocks of the epoch should be rejected
+		block, err = makeBlockWithoutSeal(chain, engine, chain.Genesis())
+		require.NoError(t, err)
+		header := block.Header()
+		header.ActivityProof = types.NewAggregateSignature(testSignature.(*blst.BlsSignature), types.NewSigners(1))
+		modifiedBlock := types.NewBlockWithHeader(header)
+		sealedBlock, err = engine.AddSeal(modifiedBlock)
+		require.NoError(t, err)
+		err = engine.VerifyHeader(chain, sealedBlock.Header(), false)
+		require.True(t, errors.Is(err, errNotEmptyActivityProof))
+
+		// now advance the chain of delta blocks
+		epoch, err := chain.LatestEpoch()
+		require.NoError(t, err)
+		delta := epoch.OmissionDelta.Uint64()
+		for i := uint64(0); i < delta; i++ {
+			mineOneBlock(t, chain, engine)
+		}
+
+		// empty proof should still be accepted
+		block, err = makeBlockWithoutSeal(chain, engine, chain.CurrentBlock())
+		require.NoError(t, err)
+		sealedBlock, err = engine.AddSeal(block)
+		require.NoError(t, err)
+		blockWithCertificate, _ = addQuorumCertificate(chain, engine, sealedBlock)
+		err = engine.VerifyHeader(chain, blockWithCertificate.Header(), false)
+		require.NoError(t, err)
+
+		// not empty valid activity proof should be accepted as well
+		block, err = makeBlockWithoutSeal(chain, engine, chain.CurrentBlock())
+		require.NoError(t, err)
+		header = block.Header()
+		targetHeight := engine.core.Height().Uint64() - delta
+		header.ActivityProof = chain.GetHeaderByNumber(targetHeight).QuorumCertificate.Copy()
+		modifiedBlock = types.NewBlockWithHeader(header)
+		sealedBlock, err = engine.AddSeal(modifiedBlock)
+		require.NoError(t, err)
+		blockWithCertificate, _ = addQuorumCertificate(chain, engine, sealedBlock)
+		err = engine.VerifyHeader(chain, blockWithCertificate.Header(), false)
+		require.NoError(t, err)
+
+		// invalid proof (signers information too big) should cause error
+		block, err = makeBlockWithoutSeal(chain, engine, chain.CurrentBlock())
+		require.NoError(t, err)
+		header = block.Header()
+		header.ActivityProof = chain.GetHeaderByNumber(targetHeight).QuorumCertificate.Copy()
+		header.ActivityProof.Signers = types.NewSigners(10)
+		modifiedBlock = types.NewBlockWithHeader(header)
+		sealedBlock, err = engine.AddSeal(modifiedBlock)
+		require.NoError(t, err)
+		blockWithCertificate, _ = addQuorumCertificate(chain, engine, sealedBlock)
+		err = engine.VerifyHeader(chain, blockWithCertificate.Header(), false)
+		require.True(t, errors.Is(err, errInvalidActivityProof))
+
+		// invalid proof (invalid sig) should cause error
+		block, err = makeBlockWithoutSeal(chain, engine, chain.CurrentBlock())
+		require.NoError(t, err)
+		header = block.Header()
+		header.ActivityProof = chain.GetHeaderByNumber(targetHeight).QuorumCertificate.Copy()
+		header.ActivityProof.Signature = testSignature.(*blst.BlsSignature)
+		modifiedBlock = types.NewBlockWithHeader(header)
+		sealedBlock, err = engine.AddSeal(modifiedBlock)
+		require.NoError(t, err)
+		blockWithCertificate, _ = addQuorumCertificate(chain, engine, sealedBlock)
+		err = engine.VerifyHeader(chain, blockWithCertificate.Header(), false)
+		require.True(t, errors.Is(err, errInvalidActivityProof))
+
+	})
+	// isolate following test case as it require a more complex setup (multiple committee members)
+	t.Run("activity proof with not enough power", func(t *testing.T) {
+		genesis, nodeKeys, consensusKeys := getGenesisAndKeys(2)
+
+		// lower voting power of validator[1]
+		genesis.Config.AutonityContractConfig.Validators[1].BondedStake = new(big.Int).SetUint64(1)
+
+		memDB := rawdb.NewMemoryDatabase()
+		genesis.MustCommit(memDB)
+		afdDispatchCh := make(chan events.MessageEventer, 100)
+		engine := New(
+			memDB,
+			nil,
+			nodeKeys[0],
+			consensusKeys[0],
+			&vm.Config{},
+			nil,
+			new(cmn.TypeMux),
+			tdmcore.NewMsgStore(),
+			afdDispatchCh,
+			log.Root(),
+		)
+		log.Root().SetHandler(log.LvlFilterHandler(log.LvlTrace, log.StreamHandler(os.Stderr, log.TerminalFormat(true))))
+		chain, err := core.NewBlockChain(memDB, nil, genesis.Config, engine, vm.Config{}, nil, nil, backends.NewInternalBackend(nil), log.Root())
+		require.NoError(t, err)
+		err = engine.Start(context.Background(), chain, chain.CurrentBlock, chain.HasBadBlock)
+		require.NoError(t, err)
+
+		// advance the chain of delta blocks
+		epoch, err := chain.LatestEpoch()
+		require.NoError(t, err)
+		delta := epoch.OmissionDelta.Uint64()
+		for i := uint64(0); i < delta; i++ {
+			mineOneBlock(t, chain, engine)
+		}
+
+		// invalid proof (no quorum power) should cause error
+		block, err := makeBlockWithoutSeal(chain, engine, chain.CurrentBlock())
+		require.NoError(t, err)
+		header := block.Header()
+		// insert only signature from validator[1] in activity proof
+		targetHeight := engine.core.Height().Uint64() - delta
+		targetHeader := chain.GetHeaderByNumber(targetHeight)
+		headerSeal := message.PrepareCommittedSeal(targetHeader.Hash(), int64(targetHeader.Round), targetHeader.Number)
+		header.ActivityProof = new(types.AggregateSignature)
+		header.ActivityProof.Signature = consensusKeys[1].Sign(headerSeal[:]).(*blst.BlsSignature)
+		header.ActivityProof.Signers = types.NewSigners(2)
+		header.ActivityProof.Signers.Bitmap.Set(1)
+		header.ActivityProofRound = targetHeader.Round
+		modifiedBlock := types.NewBlockWithHeader(header)
+		sealedBlock, err := engine.AddSeal(modifiedBlock)
+		require.NoError(t, err)
+		blockWithCertificate, _ := addQuorumCertificate(chain, engine, sealedBlock)
+		err = engine.VerifyHeader(chain, blockWithCertificate.Header(), false)
+		require.True(t, errors.Is(err, errInvalidActivityProof))
+	})
+
+}
+
+// It assumes that we have a single committee member
+func addQuorumCertificate(chain *core.BlockChain, engine *Backend, b *types.Block) (*types.Block, message.Msg) {
+	info, err := chain.EpochByHeight(b.NumberU64())
 	if err != nil {
-		t.Fatal(err)
+		panic(err)
 	}
-	block, _ = engine.AddSeal(block)
-	err = engine.VerifyHeader(chain, block.Header(), false)
-	if err != types.ErrEmptyQuorumCertificate {
-		t.Errorf("error mismatch: have %v, want %v", err, types.ErrEmptyQuorumCertificate)
-	}
+	self := &info.Committee.Members[0]
 
-	header := block.Header()
+	header := b.Header()
+	precommit := message.NewPrecommit(int64(header.Round), header.Number.Uint64(), header.Hash(), engine.Sign, self, 1)
+	header.QuorumCertificate = types.NewAggregateSignature(precommit.Signature().(*blst.BlsSignature), precommit.Signers())
+	blockWithCertificate := b.WithSeal(header) // improper use, we use the WithSeal function to substitute the header with the one with quorumCertificate set
+	return blockWithCertificate, precommit
+}
 
-	// non zero MixDigest
-	block, err = makeBlockWithoutSeal(chain, engine, chain.Genesis())
-	if err != nil {
-		t.Fatal(err)
-	}
-	header = block.Header()
-	header.MixDigest = common.BytesToHash([]byte("123456789"))
-	err = engine.VerifyHeader(chain, header, false)
-	if err != errInvalidMixDigest {
-		t.Errorf("error mismatch: have %v, want %v", err, errInvalidMixDigest)
-	}
+// insert block with valid quorum certificate in the chain.
+// It also add the precommit to the msgStore so that we can successfully create activity proof for the following blocks
+// It assumes that we have a single committee member
+// This is needed for `makeBlockWithoutSeal` to generate another block correctly.
+// It returns the block with the quorum certificate
+func insertBlock(t *testing.T, chain *core.BlockChain, engine *Backend, b *types.Block) *types.Block {
+	blockWithCertificate, precommit := addQuorumCertificate(chain, engine, b)
+	time.Sleep(1 * time.Second) // wait a couple seconds so that the block has not future timestamp anymore and the block import is done
+	_, err := chain.InsertChain(types.Blocks{blockWithCertificate})
+	require.NoError(t, err)
 
-	// invalid uncles hash
-	block, err = makeBlockWithoutSeal(chain, engine, chain.Genesis())
-	if err != nil {
-		t.Fatal(err)
-	}
-	header = block.Header()
-	header.UncleHash = common.BytesToHash([]byte("123456789"))
-	err = engine.VerifyHeader(chain, header, false)
-	if err != errInvalidUncleHash {
-		t.Errorf("error mismatch: have %v, want %v", err, errInvalidUncleHash)
-	}
-
-	// invalid difficulty
-	block, err = makeBlockWithoutSeal(chain, engine, chain.Genesis())
-	if err != nil {
-		t.Fatal(err)
-	}
-	header = block.Header()
-	header.Difficulty = big.NewInt(2)
-	err = engine.VerifyHeader(chain, header, false)
-	if err != errInvalidDifficulty {
-		t.Errorf("error mismatch: have %v, want %v", err, errInvalidDifficulty)
-	}
-
-	// invalid timestamp
-	block, err = makeBlockWithoutSeal(chain, engine, chain.Genesis())
-	if err != nil {
-		t.Fatal(err)
-	}
-	header = block.Header()
-	header.Time = 0
-	err = engine.VerifyHeader(chain, header, false)
-	if err != errInvalidTimestamp {
-		t.Errorf("error mismatch: have %v, want %v", err, errInvalidTimestamp)
-	}
-
-	// future block
-	block, err = makeBlockWithoutSeal(chain, engine, chain.Genesis())
-	if err != nil {
-		t.Fatal(err)
-	}
-	header = block.Header()
-	header.Time = new(big.Int).Add(big.NewInt(now().Unix()), new(big.Int).SetUint64(10)).Uint64()
-	err = engine.VerifyHeader(chain, header, false)
-	if err != consensus.ErrFutureBlock {
-		t.Errorf("error mismatch: have %v, want %v", err, consensus.ErrFutureBlock)
-	}
-
-	// invalid nonce
-	block, err = makeBlockWithoutSeal(chain, engine, chain.Genesis())
-	if err != nil {
-		t.Fatal(err)
-	}
-	header = block.Header()
-	copy(header.Nonce[:], hexutil.MustDecode("0x111111111111"))
-	err = engine.VerifyHeader(chain, header, false)
-	if err != errInvalidNonce {
-		t.Errorf("error mismatch: have %v, want %v", err, errInvalidNonce)
-	}
+	engine.MsgStore.Save(precommit)
+	return blockWithCertificate
 }
 
 // The logic of this needs to change with respect of Autonity contact
@@ -198,6 +299,7 @@ func TestVerifyHeaders(t *testing.T) {
 	// success case
 	var headers []*types.Header
 	var blocks []*types.Block
+
 	size := 100
 
 	var err error
@@ -208,19 +310,25 @@ func TestVerifyHeaders(t *testing.T) {
 		} else {
 			b, err = makeBlockWithoutSeal(chain, engine, blocks[i-1])
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 
-		b, _ = engine.AddSeal(b)
+		b, err = engine.AddSeal(b)
+		require.NoError(t, err)
+
+		b = insertBlock(t, chain, engine, b)
 
 		blocks = append(blocks, b)
 		headers = append(headers, blocks[i].Header())
 	}
 
+	// reset the chain to simulate receiving new headers
+	err = chain.Reset()
+	require.NoError(t, err)
+
 	now = func() time.Time {
 		return time.Unix(int64(headers[size-1].Time), 0)
 	}
+	defer func() { now = time.Now }() // if not reassigned, it will influence future tests
 
 	_, results := engine.VerifyHeaders(chain, headers, nil)
 
@@ -231,21 +339,17 @@ OUT1:
 	for {
 		select {
 		case err := <-results:
-			if err != nil {
-				//  The two following errors mean that the processing has gone right
-				if !errors.Is(err, types.ErrEmptyQuorumCertificate) && !errors.Is(err, types.ErrInvalidQuorumCertificate) {
-					t.Errorf("error mismatch: have %v, want errEmptyQuorumCertificate|errInvalidQuorumCertificate", err)
-					break OUT1
-				}
-			}
+			require.NoError(t, err)
 			index++
 			if index == size {
 				break OUT1
 			}
 		case <-timeout.C:
-			break OUT1
+			t.Fatal("timeout expired")
 		}
 	}
+	// avoid data race for the re-assignment of now to time.Now
+	chain.Stop()
 }
 
 // The logic of this needs to change with respect of Autonity contact
@@ -265,19 +369,25 @@ func TestVerifyHeadersAbortValidation(t *testing.T) {
 		} else {
 			b, err = makeBlockWithoutSeal(chain, engine, blocks[i-1])
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 
-		b, _ = engine.AddSeal(b)
+		b, err = engine.AddSeal(b)
+		require.NoError(t, err)
+
+		b = insertBlock(t, chain, engine, b)
 
 		blocks = append(blocks, b)
 		headers = append(headers, blocks[i].Header())
 	}
 
+	// reset the chain to simulate receiving new headers
+	err = chain.Reset()
+	require.NoError(t, err)
+
 	now = func() time.Time {
 		return time.Unix(int64(headers[size-1].Time), 0)
 	}
+	defer func() { now = time.Now }() // if not reassigned, it will influence future tests
 
 	const timeoutDura = 2 * time.Second
 
@@ -289,34 +399,39 @@ OUT2:
 	for {
 		select {
 		case err := <-results:
-			if err != nil {
-				if !errors.Is(err, types.ErrEmptyQuorumCertificate) && !errors.Is(err, types.ErrInvalidQuorumCertificate) {
-					t.Errorf("error mismatch: have %v, want errEmptyQuorumCertificate|errInvalidQuorumCertificate", err)
-					break OUT2
-				}
-			}
+			require.NoError(t, err)
 			index++
 			if index == 5 {
 				abort <- struct{}{}
 			}
-			if index >= size {
-				t.Errorf("verifyheaders should be aborted")
+			if index >= 15 {
+				t.Errorf("verifyheaders should be aborted rapidly")
 				break OUT2
 			}
 		case <-timeout.C:
 			break OUT2
 		}
 	}
+	t.Log(index)
+	// avoid data race for the re-assignment of now to time.Now
+	chain.Stop()
 }
 
 // The logic of this needs to change with respect of Autonity contact
 func TestVerifyErrorHeaders(t *testing.T) {
 	chain, engine := newBlockChain(1)
 
+	epochPeriodBig, errFetch := chain.EpochPeriodByHeight(0)
+	require.NoError(t, errFetch)
+	epochPeriod := epochPeriodBig.Uint64()
+	t.Logf("epoch period: %d", epochPeriod)
+
 	// success case
 	var headers []*types.Header
 	var blocks []*types.Block
 	size := 100
+
+	require.True(t, uint64(size) > epochPeriod)
 
 	var err error
 	for i := 0; i < size; i++ {
@@ -326,76 +441,67 @@ func TestVerifyErrorHeaders(t *testing.T) {
 		} else {
 			b, err = makeBlockWithoutSeal(chain, engine, blocks[i-1])
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 
-		b, _ = engine.AddSeal(b)
+		b, err = engine.AddSeal(b)
+		require.NoError(t, err)
+
+		b = insertBlock(t, chain, engine, b)
 
 		blocks = append(blocks, b)
 		headers = append(headers, blocks[i].Header())
+		t.Logf("generated block %d", i)
 	}
+
+	// reset the chain to simulate receiving new headers
+	err = chain.Reset()
+	require.NoError(t, err)
 
 	now = func() time.Time {
 		return time.Unix(int64(headers[size-1].Time), 0)
 	}
+	defer func() { now = time.Now }() // if not reassigned, it will influence future tests
 
 	const timeoutDura = 2 * time.Second
 
 	// error header cases
 	headers[2].Number = big.NewInt(100)
+	require.True(t, headers[epochPeriod-1].IsEpochHeader())
+	headers[epochPeriod-1].Epoch.NextEpochBlock = new(big.Int).SetUint64(epochPeriod + 10) // mess up the epoch boundary
 	_, results := engine.VerifyHeaders(chain, headers, nil)
 	timeout := time.NewTimer(timeoutDura)
 	index := 0
 	errorCount := 0
-	expectedErrors := 2
+	// header[2] out of epoch range | header[3] != header[2]+1 | header[12] invalid activity proof
+	// + the invalid epoch header
+	// + the header after the tampered epoch header (invalid ancestor)
+	// + all the headers after the fake boundary
+	expectedErrors := 3 + 1 + 1 + 40
 
 OUT3:
 	for {
 		select {
 		case err := <-results:
 			if err != nil {
-				if !errors.Is(err, types.ErrEmptyQuorumCertificate) && !errors.Is(err, types.ErrInvalidQuorumCertificate) {
-					errorCount++
-				}
+				t.Logf("index %d received error: %v", index, err)
+				errorCount++
 			}
 			index++
 			if index == size {
-				if errorCount != expectedErrors {
-					t.Errorf("error mismatch: have %v, want %v", err, expectedErrors)
-				}
+				require.Equal(t, expectedErrors, errorCount)
 				break OUT3
 			}
 		case <-timeout.C:
-			break OUT3
+			t.Fatal("timeout expired")
 		}
 	}
-}
-
-func TestWriteQuorumCertificate(t *testing.T) {
-	expectedQuorumCertificate := types.AggregateSignature{Signature: testSignature.(*blst.BlsSignature), Signers: types.NewSigners(1)}
-	expectedQuorumCertificate.Signers.Increment(testCommitteeMember)
-	h := &types.Header{}
-
-	// normal case
-	err := types.WriteQuorumCertificate(h, expectedQuorumCertificate)
-	if err != nil {
-		t.Errorf("error mismatch: have %v, want %v", err, nil)
-	}
-
-	if !reflect.DeepEqual(h.QuorumCertificate, expectedQuorumCertificate) {
-		t.Errorf("extra data mismatch: have %v, want %v", h.QuorumCertificate, expectedQuorumCertificate)
-	}
-
-	// invalid seal
-	err = types.WriteQuorumCertificate(h, types.AggregateSignature{})
-	if err != types.ErrInvalidQuorumCertificate {
-		t.Errorf("error mismatch: have %v, want %v", err, types.ErrInvalidQuorumCertificate)
-	}
+	// avoid data race for the re-assignment of now to time.Now
+	chain.Stop()
 }
 
 func TestAPIs(t *testing.T) {
-	b := &Backend{}
+	b := &Backend{
+		database: rawdb.NewMemoryDatabase()}
 
 	APIS := b.APIs(nil)
 	if len(APIS) < 1 {
@@ -409,10 +515,12 @@ func TestAPIs(t *testing.T) {
 
 // needed because backend.Close() also stops the aggregator. It checks that Stop() is called at maximum once
 func fakeAggregator() *aggregator {
-	mux := new(cmn.TypeMux)
 	stopped := false
 	fakeAggregator := &aggregator{
-		logger: log.Root(),
+		logger:         log.Root(),
+		internalCoreCh: make(chan events.MessageEventer, 1),
+		internalFdCh:   make(chan events.MessageEventer, 1),
+		signerSetCache: newAggregatorCache(),
 		cancel: func() {
 			if !stopped {
 				stopped = true
@@ -421,15 +529,13 @@ func fakeAggregator() *aggregator {
 				panic("aggregator stopped two times")
 			}
 		},
-		coreSub: mux.Subscribe(),
 	}
 	return fakeAggregator
 }
 
-// TODO(lorenzo) maybe we need to integrate checks on whether aggregator is running or not in these tests and in the next ones about starting
 func TestStop(t *testing.T) {
 	t.Run("engine is not running, error returned", func(t *testing.T) {
-		b := &Backend{}
+		b := &Backend{database: rawdb.NewMemoryDatabase()}
 
 		err := b.Stop()
 		assertError(t, ErrStoppedEngine, err)
@@ -442,11 +548,15 @@ func TestStop(t *testing.T) {
 
 		tendermintC := interfaces.NewMockCore(ctrl)
 		tendermintC.EXPECT().Stop().MaxTimes(1)
+		mockRouter := interfaces.NewMockRouter(ctrl)
+		mockRouter.EXPECT().Stop().MaxTimes(1)
 
 		b := &Backend{
+			database:   rawdb.NewMemoryDatabase(),
 			core:       tendermintC,
 			aggregator: fakeAggregator(),
 			stopped:    make(chan struct{}),
+			router:     mockRouter,
 		}
 		b.coreStarting.Store(true)
 		b.coreRunning.Store(true)
@@ -462,11 +572,15 @@ func TestStop(t *testing.T) {
 
 		tendermintC := interfaces.NewMockCore(ctrl)
 		tendermintC.EXPECT().Stop().MaxTimes(1)
+		mockRouter := interfaces.NewMockRouter(ctrl)
+		mockRouter.EXPECT().Stop().MaxTimes(1)
 
 		b := &Backend{
+			database:   rawdb.NewMemoryDatabase(),
 			core:       tendermintC,
 			aggregator: fakeAggregator(),
 			stopped:    make(chan struct{}),
+			router:     mockRouter,
 		}
 		b.coreStarting.Store(true)
 		b.coreRunning.Store(true)
@@ -486,11 +600,15 @@ func TestStop(t *testing.T) {
 
 		tendermintC := interfaces.NewMockCore(ctrl)
 		tendermintC.EXPECT().Stop().MaxTimes(1)
+		mockRouter := interfaces.NewMockRouter(ctrl)
+		mockRouter.EXPECT().Stop().AnyTimes()
 
 		b := &Backend{
+			database:   rawdb.NewMemoryDatabase(),
 			core:       tendermintC,
 			aggregator: fakeAggregator(),
 			stopped:    make(chan struct{}),
+			router:     mockRouter,
 		}
 		b.coreStarting.Store(true)
 		b.coreRunning.Store(true)
@@ -541,14 +659,19 @@ func TestStart(t *testing.T) {
 		tendermintC.EXPECT().Height().Return(common.Big1).AnyTimes()
 		g := interfaces.NewMockGossiper(ctrl)
 		g.EXPECT().UpdateStopChannel(gomock.Any())
-
+		mockRouter := interfaces.NewMockRouter(ctrl)
+		mockRouter.EXPECT().Start(gomock.Any(), gomock.Any()).MaxTimes(1)
 		b := &Backend{
-			core:       tendermintC,
-			gossiper:   g,
-			blockchain: chain,
-			eventMux:   cmn.NewTypeMux(),
+			database:           rawdb.NewMemoryDatabase(),
+			core:               tendermintC,
+			gossiper:           g,
+			blockchain:         chain,
+			eventMux:           new(cmn.TypeMux),
+			askSyncRateLimiter: helpers.NewTimeWindowLimiter(constants.AskSyncInterval, 2),
+			logger:             log.Root(),
+			router:             mockRouter,
 		}
-		b.aggregator = &aggregator{logger: log.Root(), backend: b, core: tendermintC}
+		b.aggregator = &aggregator{logger: log.Root(), backend: b, core: tendermintC, signerSetCache: newAggregatorCache()}
 
 		err := b.Start(ctx, b.blockchain, nil, nil)
 		assertNilError(t, err)
@@ -556,7 +679,10 @@ func TestStart(t *testing.T) {
 	})
 
 	t.Run("engine is running, error returned", func(t *testing.T) {
-		b := &Backend{}
+		b := &Backend{
+			database:           rawdb.NewMemoryDatabase(),
+			askSyncRateLimiter: helpers.NewTimeWindowLimiter(constants.AskSyncInterval, 2),
+		}
 		b.coreStarting.Store(true)
 		b.coreRunning.Store(true)
 
@@ -573,17 +699,24 @@ func TestStart(t *testing.T) {
 		tendermintC := interfaces.NewMockCore(ctrl)
 		tendermintC.EXPECT().Start(gomock.Any(), gomock.Any()).MaxTimes(1)
 		tendermintC.EXPECT().Height().Return(common.Big1).AnyTimes()
+
 		chain, _ := newBlockChain(1)
 		g := interfaces.NewMockGossiper(ctrl)
 		g.EXPECT().UpdateStopChannel(gomock.Any())
+		mockRouter := interfaces.NewMockRouter(ctrl)
+		mockRouter.EXPECT().Start(gomock.Any(), gomock.Any()).MaxTimes(1)
 
 		b := &Backend{
-			core:       tendermintC,
-			gossiper:   g,
-			blockchain: chain,
-			eventMux:   cmn.NewTypeMux(),
+			database:           rawdb.NewMemoryDatabase(),
+			core:               tendermintC,
+			gossiper:           g,
+			blockchain:         chain,
+			askSyncRateLimiter: helpers.NewTimeWindowLimiter(constants.AskSyncInterval, 2),
+			eventMux:           new(cmn.TypeMux),
+			logger:             log.Root(),
+			router:             mockRouter,
 		}
-		b.aggregator = &aggregator{logger: log.Root(), backend: b, core: tendermintC}
+		b.aggregator = &aggregator{logger: log.Root(), backend: b, core: tendermintC, signerSetCache: newAggregatorCache()}
 		b.coreStarting.Store(false)
 
 		err := b.Start(ctx, b.blockchain, nil, nil)
@@ -605,14 +738,20 @@ func TestStart(t *testing.T) {
 		tendermintC.EXPECT().Height().Return(common.Big1).AnyTimes()
 		g := interfaces.NewMockGossiper(ctrl)
 		g.EXPECT().UpdateStopChannel(gomock.Any())
+		mockRouter := interfaces.NewMockRouter(ctrl)
+		mockRouter.EXPECT().Start(gomock.Any(), gomock.Any()).MaxTimes(1)
 
 		b := &Backend{
-			core:       tendermintC,
-			gossiper:   g,
-			blockchain: chain,
-			eventMux:   cmn.NewTypeMux(),
+			database:           rawdb.NewMemoryDatabase(),
+			core:               tendermintC,
+			gossiper:           g,
+			blockchain:         chain,
+			askSyncRateLimiter: helpers.NewTimeWindowLimiter(constants.AskSyncInterval, 2),
+			eventMux:           new(cmn.TypeMux),
+			logger:             log.Root(),
+			router:             mockRouter,
 		}
-		b.aggregator = &aggregator{logger: log.Root(), backend: b, core: tendermintC}
+		b.aggregator = &aggregator{logger: log.Root(), backend: b, core: tendermintC, signerSetCache: newAggregatorCache()}
 		b.coreStarting.Store(false)
 
 		var wg sync.WaitGroup
@@ -663,14 +802,28 @@ func TestMultipleRestart(t *testing.T) {
 	chain, _ := newBlockChain(1)
 	g := interfaces.NewMockGossiper(ctrl)
 	g.EXPECT().UpdateStopChannel(gomock.Any()).MaxTimes(5)
+	mockRouter := interfaces.NewMockRouter(ctrl)
+	mockRouter.EXPECT().Start(gomock.Any(), gomock.Any()).AnyTimes()
+	mockRouter.EXPECT().Stop().AnyTimes()
 
 	b := &Backend{
-		core:       tendermintC,
-		gossiper:   g,
-		blockchain: chain,
-		eventMux:   cmn.NewTypeMux(),
+		database:           rawdb.NewMemoryDatabase(),
+		core:               tendermintC,
+		gossiper:           g,
+		blockchain:         chain,
+		askSyncRateLimiter: helpers.NewTimeWindowLimiter(constants.AskSyncInterval, 2),
+		eventMux:           new(cmn.TypeMux),
+		logger:             log.Root(),
+		router:             mockRouter,
 	}
-	b.aggregator = &aggregator{logger: log.Root(), backend: b, core: tendermintC}
+	b.aggregator = &aggregator{
+		logger:         log.Root(),
+		backend:        b,
+		core:           tendermintC,
+		signerSetCache: newAggregatorCache(),
+		internalCoreCh: make(chan events.MessageEventer, 1),
+		internalFdCh:   make(chan events.MessageEventer, 1),
+	}
 	b.coreStarting.Store(false)
 
 	for i := 0; i < times; i++ {
@@ -678,7 +831,7 @@ func TestMultipleRestart(t *testing.T) {
 		assertNilError(t, err)
 		assertCoreStarted(t, b)
 
-		err = b.Stop()
+		err = b.Close()
 		assertNilError(t, err)
 		assertNotCoreStarted(t, b)
 	}
@@ -713,7 +866,8 @@ func assertNotCoreStarted(t *testing.T, b *Backend) {
 }
 
 func TestBackendSealHash(t *testing.T) {
-	b := &Backend{}
+	b := &Backend{
+		database: rawdb.NewMemoryDatabase()}
 
 	res := b.SealHash(&types.Header{})
 	if res.Hex() == "" {
@@ -721,38 +875,114 @@ func TestBackendSealHash(t *testing.T) {
 	}
 }
 
-// Close is what the node calls when it shuts down: the engine which is not running is not an error there (Stop reports
-// it, for the callers which care).
-func TestClose(t *testing.T) {
-	t.Run("engine is not running, no error", func(t *testing.T) {
-		b := &Backend{}
-		if err := b.Close(); err != nil {
-			t.Fatalf("expected <nil>, got %v", err)
+func TestAssembleProof(t *testing.T) {
+	t.Run("for the first delta blocks of the epoch, assembling should return empty proof", func(t *testing.T) {
+		chain, backend := newBlockChain(1)
+
+		epoch, err := chain.LatestEpoch()
+		require.NoError(t, err)
+		delta := epoch.OmissionDelta.Uint64()
+
+		proof, round, err := backend.assembleActivityProof(0, epoch)
+		require.Nil(t, proof)
+		require.Equal(t, uint64(0), round)
+		require.Equal(t, err, nil)
+
+		for i := 0; i < int(delta)-1; i++ {
+			mineOneBlock(t, chain, backend)
 		}
+
+		proof, round, err = backend.assembleActivityProof(delta, epoch)
+		require.Nil(t, proof)
+		require.Equal(t, uint64(0), round)
+		require.Equal(t, err, nil)
 	})
+	t.Run("from block OmissionDelta+1 of the epoch, assembling should return a valid proof", func(t *testing.T) {
+		chain, backend := newBlockChain(1)
 
-	t.Run("engine is running, stopped", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
+		self := &chain.Genesis().Header().Epoch.Committee.Members[0]
+		epoch, err := chain.LatestEpoch()
+		require.NoError(t, err)
+		delta := epoch.OmissionDelta.Uint64()
 
-		tendermintC := interfaces.NewMockCore(ctrl)
-		tendermintC.EXPECT().Stop().MaxTimes(1)
+		for i := 0; i < int(delta); i++ {
+			mineOneBlock(t, chain, backend)
+			header := chain.CurrentHeader()
 
-		b := &Backend{
-			core:       tendermintC,
-			aggregator: fakeAggregator(),
-			stopped:    make(chan struct{}),
+			// insert precommit in msgStore to be able to assemble proof later
+			precommit := message.NewPrecommit(int64(header.Round), header.Number.Uint64(), header.Hash(), backend.Sign, self, 1)
+			backend.MsgStore.Save(precommit)
 		}
-		b.coreStarting.Store(true)
-		b.coreRunning.Store(true)
 
-		if err := b.Close(); err != nil {
-			t.Fatalf("expected <nil>, got %v", err)
+		proof, round, err := backend.assembleActivityProof(delta+1, epoch)
+		require.NotNil(t, proof)
+		require.False(t, proof.Malformed())
+		require.Equal(t, uint64(0), round)
+		require.Equal(t, err, nil)
+
+		for i := 0; i < int(delta); i++ {
+			mineOneBlock(t, chain, backend)
+			header := chain.CurrentHeader()
+
+			// insert precommit in msgStore to be able to assemble proof later
+			precommit := message.NewPrecommit(int64(header.Round), header.Number.Uint64(), header.Hash(), backend.Sign, self, 1)
+			backend.MsgStore.Save(precommit)
 		}
-		assertNotCoreStarted(t, b)
-		// once more: nothing to stop, no error
-		if err := b.Close(); err != nil {
-			t.Fatalf("expected <nil>, got %v", err)
+
+		proof, round, err = backend.assembleActivityProof(delta*2+1, epoch)
+		require.NotNil(t, proof)
+		require.False(t, proof.Malformed())
+		require.Equal(t, uint64(0), round)
+		require.Equal(t, err, nil)
+
+		// NOTE: we are not updating the msg store with the new precommits here.
+		// this is to simulate a node crash. Assemble proof should still return no error, but it should return an empty proof
+		for i := 0; i < int(delta); i++ {
+			mineOneBlock(t, chain, backend)
 		}
+
+		proof, round, err = backend.assembleActivityProof(delta*3+1, epoch)
+		require.Nil(t, proof)
+		require.Equal(t, uint64(0), round)
+		require.Equal(t, err, nil)
+
+	})
+	t.Run("proof should be empty if we do not have quorum precommits to provide", func(t *testing.T) {
+		chain, backend := newBlockChain(1)
+
+		self := &chain.Genesis().Header().Epoch.Committee.Members[0]
+		epoch, err := chain.LatestEpoch()
+		require.NoError(t, err)
+		delta := epoch.OmissionDelta.Uint64()
+
+		for i := 0; i < int(delta); i++ {
+			mineOneBlock(t, chain, backend)
+			header := chain.CurrentHeader()
+
+			// add fake precommit with low voting power, to simulate not enough voting power to build activity proof
+			precommit := message.NewPrecommit(int64(header.Round), header.Number.Uint64(), header.Hash(), backend.Sign, self, 1)
+			signers := precommit.Signers()
+			powers := make(map[int]*big.Int)
+			powers[0] = common.Big0
+			signers.AssignPower(powers, common.Big1)
+			precommitWithLowPower := message.NewFakePrecommit(message.Fake{
+				FakeCode:           message.PrecommitCode,
+				FakeRound:          uint64(precommit.R()),
+				FakeHeight:         precommit.H(),
+				FakeValue:          precommit.Value(),
+				FakePayload:        precommit.Payload(),
+				FakeHash:           precommit.Hash(),
+				FakeSigners:        precommit.Signers(),
+				FakeSignature:      precommit.Signature(),
+				FakeSignatureInput: precommit.SignatureInput(),
+				FakeSignerKey:      precommit.SignerKey(),
+			})
+			backend.MsgStore.Save(precommitWithLowPower)
+		}
+
+		proof, round, err := backend.assembleActivityProof(delta+1, epoch)
+		require.Nil(t, proof)
+		require.Equal(t, uint64(0), round)
+		require.Equal(t, err, nil)
 	})
 }

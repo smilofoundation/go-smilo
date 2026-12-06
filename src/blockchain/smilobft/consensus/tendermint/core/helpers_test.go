@@ -6,7 +6,6 @@ import (
 	"math/big"
 	"math/rand"
 	"reflect"
-	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -45,7 +44,6 @@ var (
 		VotingPower:       common.Big1,
 		Index:             0,
 	}
-	testCommittee = types.Committee{*testCommitteeMember}
 )
 
 func makeSigner(key blst.SecretKey) message.Signer {
@@ -62,7 +60,7 @@ func defaultSigner(h common.Hash) blst.Signature {
 func signersWithPower(index uint64, committeeSize int, requestedPower *big.Int) *types.Signers {
 	signers := types.NewSigners(committeeSize)
 	fakeMember := &types.CommitteeMember{Index: index, VotingPower: requestedPower}
-	signers.Increment(fakeMember)
+	signers.AddSigner(fakeMember)
 	return signers
 }
 
@@ -78,6 +76,20 @@ func waitForExpects(ctrl *gomock.Controller) {
 	ctrl.Finish()
 }
 
+// controllerSatisfied tells whether every expected call of the controller was made. The vendored gomock (v1.3.1) has
+// no Satisfied (go.uber.org/mock, which upstream uses, has): the check of Finish is repeated on the same fields
+// without ending the controller.
+func controllerSatisfied(ctrl *gomock.Controller) bool {
+	v := reflect.ValueOf(ctrl).Elem()
+	mu := reflect.NewAt(v.FieldByName("mu").Type(), unsafe.Pointer(v.FieldByName("mu").UnsafeAddr())).Interface().(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
+	calls := v.FieldByName("expectedCalls")
+	calls = reflect.NewAt(calls.Type(), unsafe.Pointer(calls.UnsafeAddr())).Elem()
+	failures := calls.MethodByName("Failures").Call(nil)[0]
+	return failures.Len() == 0
+}
+
 type AddressKeyMap map[common.Address]Keys
 
 type Keys struct {
@@ -85,8 +97,8 @@ type Keys struct {
 	node      *ecdsa.PrivateKey
 }
 
-func GenerateCommittee(n int) (types.Committee, AddressKeyMap) {
-	validators := make(types.Committee, 0)
+func GenerateCommittee(n int) (*types.Committee, AddressKeyMap) {
+	committee := new(types.Committee)
 	keymap := make(AddressKeyMap)
 	for i := 0; i < n; i++ {
 		privateKey, _ := crypto.GenerateKey()
@@ -97,37 +109,37 @@ func GenerateCommittee(n int) (types.Committee, AddressKeyMap) {
 			ConsensusKey:      consensusKey.PublicKey(),
 			ConsensusKeyBytes: consensusKey.PublicKey().Marshal(),
 		}
-		validators = append(validators, committeeMember)
+		committee.Members = append(committee.Members, committeeMember)
 		keymap[committeeMember.Address] = Keys{consensus: consensusKey, node: privateKey}
 	}
-	sort.Sort(validators)
+	types.SortCommitteeMembers(committee.Members)
 	// assign indexes
 	for i := 0; i < n; i++ {
-		validators[i].Index = uint64(i)
+		committee.Members[i].Index = uint64(i)
 	}
-	return validators, keymap
+	return committee, keymap
 }
 
 func NewTestCommitteeSet(n int) interfaces.Committee {
 	validators, _ := GenerateCommittee(n)
-	set, _ := tdmcommittee.NewRoundRobinSet(validators, validators[0].Address)
+	set, _ := tdmcommittee.NewRoundRobinSet(validators, validators.Members[0].Address)
 	return set
 }
 
 func NewTestCommitteeSetWithKeys(n int) (interfaces.Committee, AddressKeyMap) {
 	validators, keyMap := GenerateCommittee(n)
-	set, _ := tdmcommittee.NewRoundRobinSet(validators, validators[0].Address)
+	set, _ := tdmcommittee.NewRoundRobinSet(validators, validators.Members[0].Address)
 	return set, keyMap
 }
 
-func generateBlockProposal(r int64, h *big.Int, vr int64, invalid bool, signer message.Signer, member *types.CommitteeMember) *message.Propose {
+func generateBlockProposal(r int64, h *big.Int, vr int64, invalid bool, signer message.Signer, member *types.CommitteeMember, parentHeader *types.Header) *message.Propose {
 	var block *types.Block
 	if invalid {
-		header := &types.Header{Number: h}
+		header := &types.Header{Number: h, ParentHash: parentHeader.Hash()}
 		header.Difficulty = nil
 		block = types.NewBlock(header, nil, nil, nil, new(trie.Trie))
 	} else {
-		block = generateBlock(h)
+		block = generateBlock(h, parentHeader)
 	}
 	return message.NewPropose(r, h.Uint64(), vr, block, signer, member)
 }
@@ -142,24 +154,27 @@ func randomProposal(t *testing.T) *message.Propose {
 	require.NoError(t, err)
 	consensusPubkey := consensusKey.PublicKey()
 	committeeMember := &types.CommitteeMember{Address: addr, ConsensusKey: consensusPubkey, ConsensusKeyBytes: consensusPubkey.Marshal(), VotingPower: common.Big1, Index: 0}
-	return generateBlockProposal(currentRound, currentHeight, currentRound-1, false, makeSigner(consensusKey), committeeMember)
+	lastHeader := &types.Header{
+		Number: big.NewInt(currentHeight.Int64()).Sub(currentHeight, common.Big1),
+	}
+	return generateBlockProposal(currentRound, currentHeight, currentRound-1, false, makeSigner(consensusKey), committeeMember, lastHeader)
 }
 
 // Committee will be ordered such that the proposer for round(n) == committeeSet.members[n % len(committeeSet.members)]
 func prepareCommittee(t *testing.T, cSize int) (interfaces.Committee, AddressKeyMap) {
-	committeeMembers, privateKeys := GenerateCommittee(cSize)
-	committeeSet, err := tdmcommittee.NewRoundRobinSet(committeeMembers, committeeMembers[len(committeeMembers)-1].Address)
+	committee, privateKeys := GenerateCommittee(cSize)
+	committeeSet, err := tdmcommittee.NewRoundRobinSet(committee, committee.Members[committee.Len()-1].Address)
 	assert.NoError(t, err)
 	return committeeSet, privateKeys
 }
 
-func generateBlock(height *big.Int) *types.Block {
+func generateBlock(height *big.Int, parentHeader *types.Header) *types.Block {
 	// use random nonce to create different blocks
 	var nonce types.BlockNonce
 	for i := 0; i < len(nonce); i++ {
 		nonce[i] = byte(rand.Intn(256))
 	}
-	header := &types.Header{Number: height, Nonce: nonce, MixDigest: types.TendermintDigest}
+	header := &types.Header{Number: height, Nonce: nonce, ParentHash: parentHeader.Hash()}
 	block := types.NewBlockWithHeader(header)
 	return block
 }
@@ -182,18 +197,4 @@ func newUnverifiedPropose(r int64, h uint64, vr int64, block *types.Block, signe
 		panic("cannot decode propose: " + err.Error())
 	}
 	return unverifiedPropose
-}
-
-// controllerSatisfied tells whether every expected call of the controller was made. The vendored gomock (v1.3.1) has
-// no Satisfied (go.uber.org/mock, which upstream uses, has): the check of Finish is repeated on the same fields
-// without ending the controller.
-func controllerSatisfied(ctrl *gomock.Controller) bool {
-	v := reflect.ValueOf(ctrl).Elem()
-	mu := reflect.NewAt(v.FieldByName("mu").Type(), unsafe.Pointer(v.FieldByName("mu").UnsafeAddr())).Interface().(*sync.Mutex)
-	mu.Lock()
-	defer mu.Unlock()
-	calls := v.FieldByName("expectedCalls")
-	calls = reflect.NewAt(calls.Type(), unsafe.Pointer(calls.UnsafeAddr())).Elem()
-	failures := calls.MethodByName("Failures").Call(nil)[0]
-	return failures.Len() == 0
 }

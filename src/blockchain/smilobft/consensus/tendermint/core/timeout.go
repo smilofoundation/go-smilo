@@ -2,13 +2,15 @@ package core
 
 import (
 	"context"
-	"github.com/ethereum/go-ethereum/metrics"
 	"math/big"
 	"sync"
 	"time"
 
-	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/metrics"
+
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
+
+	"github.com/ethereum/go-ethereum/log"
 )
 
 const (

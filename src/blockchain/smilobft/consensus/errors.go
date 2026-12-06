@@ -16,7 +16,11 @@
 
 package consensus
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+	"time"
+)
 
 var (
 	// ErrUnknownAncestor is returned when validating a block requires an ancestor
@@ -48,7 +52,36 @@ var (
 	// ErrInconsistentCommitteeSet is returned if the committee set is inconsistent
 	ErrInconsistentCommitteeSet = errors.New("inconsistent committee set")
 
+	// ErrInconsistentEpochInfo is returned if the epoch info is inconsistent
+	ErrInconsistentEpochInfo = errors.New("inconsistent epoch info")
+
 	// ErrCommitteeMemberNotFound is returned if the committee member is missing from
 	// the committee set.
 	ErrCommitteeMemberNotFound = errors.New("committee member not found")
+
+	// ErrOutOfEpochRange is return if the inserting height is out of epoch range.
+	ErrOutOfEpochRange = errors.New("the inserting height is out of epoch range")
+
+	// ErrInvalidEpochBoundary is return if the bi-direction link of epoch header is broken.
+	ErrInvalidEpochBoundary = errors.New("invalid epoch boundary")
 )
+
+type ErrDelayedProposal struct {
+	delay time.Duration
+}
+
+func NewErrDelayedProposal(delay time.Duration) ErrDelayedProposal {
+	return ErrDelayedProposal{delay: delay}
+}
+
+func (e ErrDelayedProposal) Error() string {
+	return fmt.Sprintf("proposal was delayed of %s", e.delay.String())
+}
+
+func (e ErrDelayedProposal) Delay() time.Duration {
+	return e.delay
+}
+
+func (e ErrDelayedProposal) Is(target error) bool {
+	return target == ErrFutureBlock
+}

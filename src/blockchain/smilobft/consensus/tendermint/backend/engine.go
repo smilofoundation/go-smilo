@@ -1,52 +1,49 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"math/big"
 	"time"
 
-	"github.com/ethereum/go-ethereum/crypto"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
-	"go-smilo/src/blockchain/smilobft/crypto/blst"
+	"go-smilo/src/blockchain/smilobft/cmn"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130/bindings"
 
-	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/rpc"
 	"go-smilo/src/blockchain/smilobft/trie"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/event"
-	"github.com/ethereum/go-ethereum/log"
-)
-
-const (
-	inmemorySnapshots = 128 // Number of recent vote snapshots to keep in memory
-	inmemoryPeers     = 150
-	inmemoryMessages  = 8192
 )
 
 // ErrStartedEngine is returned if the engine is already started
 var ErrStartedEngine = errors.New("started engine")
 
 var (
-	// errInvalidProposal is returned when a prposal is malformed.
+	// errInvalidProposal is returned when a proposal is malformed.
 	//errInvalidProposal = errors.New("invalid proposal")
 	// errUnknownBlock is returned when the list of committee is requested for a block
 	// that is not part of the local blockchain.
 	errUnknownBlock = errors.New("unknown block")
 	// errUnauthorized is returned if a header is signed by a non authorized entity.
 	errUnauthorized = errors.New("unauthorized")
-	// errInvalidCoindbase is returned if the signer is not the coinbase address,
+	// errInvalidCoinbase is returned if the signer is not the coinbase address,
 	errInvalidCoinbase = errors.New("invalid coinbase")
 	// errInvalidDifficulty is returned if the difficulty of a block is not 1
 	errInvalidDifficulty = errors.New("invalid difficulty")
@@ -54,12 +51,17 @@ var (
 	errInvalidMixDigest = errors.New("invalid BFT mix digest")
 	// errInvalidNonce is returned if a block's nonce is invalid
 	errInvalidNonce = errors.New("invalid nonce")
-	// errInvalidUncleHash is returned if a block contains an non-empty uncle list.
+	// errInvalidUncleHash is returned if a block contains a non-empty uncle list.
 	errInvalidUncleHash = errors.New("non empty uncle hash")
 	// errInvalidTimestamp is returned if the timestamp of a block is lower than the previous block's timestamp + the minimum block period.
 	errInvalidTimestamp = errors.New("invalid timestamp")
 	// errInvalidRound is returned if the round exceed maximum round number.
-	errInvalidRound = errors.New("invalid round")
+	errInvalidRound             = errors.New("invalid round")
+	errNotEmptyActivityProof    = errors.New("activity proof should be empty")
+	errInvalidActivityProof     = errors.New("invalid activity proof")
+	errInvalidQuorumCertificate = errors.New("invalid quorum certificate")
+	errEmptyQuorumCertificate   = errors.New("empty quorum certificate")
+	errCannotFindHash           = errors.New("cannot find hash")
 )
 var (
 	defaultDifficulty             = big.NewInt(1)
@@ -67,6 +69,7 @@ var (
 	nilUncleHash                  = types.CalcUncleHash(nil) // Always Keccak256(RLP([])) as uncles are meaningless outside of PoW.
 	emptyNonce                    = types.BlockNonce{}
 	now                           = time.Now
+	sealDelayBg                   = bufferedGauge{} // injected sleep delay before producing new candidate block
 )
 
 // Author retrieves the Ethereum address of the account that minted the given
@@ -88,23 +91,45 @@ func (sb *Backend) VerifyHeader(chain consensus.ChainHeaderReader, header *types
 	if parent == nil {
 		return consensus.ErrUnknownAncestor
 	}
-	return sb.verifyHeader(chain, header, parent)
+
+	// get the epoch information for the header we are verifying
+	epoch, err := chain.EpochByHeight(header.Number.Uint64())
+	if err != nil {
+		return fmt.Errorf("cannot fetch epoch information for height %d: %w", header.Number.Uint64(), err)
+	}
+
+	hash := func(h uint64) (common.Hash, error) {
+		targetHeader := sb.BlockChain().GetHeaderByNumber(h)
+		if targetHeader == nil {
+			return common.Hash{}, errCannotFindHash
+		}
+		return targetHeader.Hash(), nil
+	}
+
+	return sb.verifyHeader(chain.Config(), header, parent, epoch, hash)
 }
 
-// verifyHeader checks whether a header conforms to the consensus rules. It
-// expects the parent header to be provided unless header is the genesis
-// header.
-func (sb *Backend) verifyHeader(chain consensus.ChainHeaderReader, header, parent *types.Header) error {
-	if header.Number == nil {
-		return errUnknownBlock
-	}
+type HashGetter func(h uint64) (common.Hash, error)
+
+// verifyHeader checks whether a header conforms to the consensus rules. It expects the parent header to always be != nil.
+// it cannot be used to verify the genesis header.
+func (sb *Backend) verifyHeader(config *params.ChainConfig, header *types.Header, parent *types.Header,
+	epoch *types.EpochInfo, hash HashGetter) error {
 	if header.Round > constants.MaxRound {
 		return errInvalidRound
 	}
 	// Don't waste time checking blocks from the future
-
 	if header.Time > uint64(now().Unix()+allowedFutureBlockTimeSeconds) {
 		return consensus.ErrFutureBlock
+	}
+
+	// check the chain is coherent
+	if parent.Number.Uint64() != header.Number.Uint64()-1 || parent.Hash() != header.ParentHash {
+		return consensus.ErrUnknownAncestor
+	}
+	// Ensure that the block's timestamp isn't too close to it's parent
+	if parent.Time+1 > header.Time { // Todo : fetch block period from contract
+		return errInvalidTimestamp
 	}
 
 	// Ensure that the coinbase is valid
@@ -115,7 +140,7 @@ func (sb *Backend) verifyHeader(chain consensus.ChainHeaderReader, header, paren
 	if header.MixDigest != types.TendermintDigest {
 		return errInvalidMixDigest
 	}
-	// Ensure that the block doesn't contain any uncles which are meaningless in BFT
+	// Ensure that the block doesn't contain interface{} uncles which are meaningless in BFT
 	if header.UncleHash != nilUncleHash {
 		return errInvalidUncleHash
 	}
@@ -131,52 +156,107 @@ func (sb *Backend) verifyHeader(chain consensus.ChainHeaderReader, header, paren
 	if header.GasUsed > header.GasLimit {
 		return fmt.Errorf("invalid gasUsed: have %d, gasLimit %d", header.GasUsed, header.GasLimit)
 	}
+
+	// header number should pass the corresponding epoch boundary check.
+	if header.Number.Uint64() <= epoch.EpochBlock.Uint64() || header.Number.Uint64() > epoch.NextEpochBlock.Uint64() {
+		sb.logger.Error("header is out of epoch range",
+			"height", header.Number.Uint64(), "epochBlock", epoch.EpochBlock.Uint64(), "nextEpochBlock", epoch.NextEpochBlock.Uint64())
+		return consensus.ErrOutOfEpochRange
+	}
+
 	// Autonity runs with London from genesis. go-smilo has London off in every network (SmiloPay pays the
 	// gas), so the EIP-1559 attributes are checked only where a chain config turns the fork on.
-	// minbasefee is only checked when processing a proposal.
-	if chain.Config().IsLondon(header.Number) {
-		if err := misc.VerifyEip1559Header(chain.Config(), parent, header); err != nil {
+	if config.IsLondon(header.Number) {
+		if err := misc.VerifyEip1559Header(config, parent, header); err != nil {
+			// Verify the header's EIP-1559 attributes.
 			return err
 		}
 	}
 
-	// If this is the genesis block there is no further verification to be
-	// done.
-	if header.IsGenesis() {
-		return nil
+	// epoch bi-direction link check for epoch header and its parent epoch header.
+	if header.IsEpochHeader() {
+		if epoch.NextEpochBlock.Uint64() != header.Number.Uint64() || header.Epoch.PreviousEpochBlock.Uint64() != epoch.EpochBlock.Uint64() {
+			sb.logger.Error("epoch header failed bi-direction check",
+				"height", header.Number.Uint64(), "epochBlock", epoch.EpochBlock.Uint64(), "nextEpochBlock", epoch.NextEpochBlock.Uint64(), "previousEpochBlock", header.Epoch.PreviousEpochBlock.Uint64())
+			return consensus.ErrInvalidEpochBoundary
+		}
 	}
-	// We expect the parent to be non nil when header is not the genesis header.
-	if parent == nil {
-		return errUnknownBlock
-	}
-	return sb.verifyHeaderAgainstParent(header, parent)
+
+	// check proposer seal, quorum certificate and activity proof
+	return sb.verifyHeaderSignatures(header, epoch, hash)
 }
 
-// verifyHeaderAgainstParent verifies that the given header is valid with respect to its parent.
-func (sb *Backend) verifyHeaderAgainstParent(header, parent *types.Header) error {
-	if parent.Number.Uint64() != header.Number.Uint64()-1 || parent.Hash() != header.ParentHash {
-		return consensus.ErrUnknownAncestor
-	}
-	// Ensure that the block's timestamp isn't too close to it's parent
-	if parent.Time+1 > header.Time { // Todo : fetch block period from contract
-		return errInvalidTimestamp
-	}
-	if err := sb.verifySigner(header, parent); err != nil {
+// verifyHeaderSignatures verifies the proposer seal, quorum certificate and activity proof
+func (sb *Backend) verifyHeaderSignatures(header *types.Header, epoch *types.EpochInfo, hash HashGetter) error {
+	if err := sb.verifySigner(header, epoch.Committee); err != nil {
 		return err
 	}
 
-	return sb.verifyQuorumCertificate(header, parent)
+	if err := sb.verifyActivityProof(header, epoch, hash); err != nil {
+		return fmt.Errorf("error while validating header activity proof: %w", err)
+	}
+
+	return sb.verifyQuorumCertificate(header, epoch.Committee)
+}
+
+// verify activity proof during header verification
+func (sb *Backend) verifyActivityProof(header *types.Header, epoch *types.EpochInfo, hash HashGetter) error {
+	mustBeEmpty := header.Number.Uint64() <= epoch.EpochBlock.Uint64()+epoch.OmissionDelta.Uint64()
+
+	if mustBeEmpty && header.ActivityProof != nil {
+		return errNotEmptyActivityProof
+	}
+
+	if header.ActivityProof != nil {
+		targetHeight := header.Number.Uint64() - epoch.OmissionDelta.Uint64()
+		targetHash, err := hash(targetHeight)
+		if err != nil {
+			return err
+		}
+		headerSeal := message.PrepareCommittedSeal(targetHash, int64(header.ActivityProofRound), new(big.Int).SetUint64(targetHeight))
+		_, _, err = header.ActivityProof.Validate(headerSeal, epoch.Committee, true)
+		if err != nil {
+			return errors.Join(errInvalidActivityProof, err)
+		}
+	}
+	return nil
 }
 
 // VerifyHeaders is similar to VerifyHeader, but verifies a batch of headers
 // concurrently. The method returns a quit channel to abort the operations and
 // a results channel to retrieve the async verifications (the order is that of
 // the input slice).
-func (sb *Backend) VerifyHeaders(headerChain consensus.ChainHeaderReader, headers []*types.Header, seals []bool) (chan<- struct{}, <-chan error) {
-	chain := consensus.ToChainReader(headerChain)
+func (sb *Backend) VerifyHeaders(chain consensus.ChainHeaderReader, headers []*types.Header, _ []bool) (chan<- struct{}, <-chan error) {
 	abort := make(chan struct{}, 1)
 	results := make(chan error, len(headers))
+
+	hash := func(h uint64) (common.Hash, error) {
+		var targetHeader *types.Header
+		if h >= headers[0].Number.Uint64() {
+			index := h - headers[0].Number.Uint64()
+			if index < uint64(len(headers)) {
+				targetHeader = headers[index]
+			}
+		} else {
+			targetHeader = sb.BlockChain().GetHeaderByNumber(h)
+		}
+		if targetHeader == nil {
+			return common.Hash{}, errCannotFindHash
+		}
+		return targetHeader.Hash(), nil
+	}
+
 	go func() {
+		firstHeight := headers[0].Number.Uint64()
+		epoch, err := chain.EpochByHeight(firstHeight)
+		// short circuit, if we cannot find the correct epoch for the 1st header, we quit this batch of verification.
+		if err != nil {
+			sb.logger.Error("VerifyHeaders", "cannot find epoch for the 1st header of the batch: ", err.Error(), "height", firstHeight)
+			results <- err
+			return
+		}
+		chainConfig := chain.Config()
+
 		for i, header := range headers {
 			var parent *types.Header
 			switch {
@@ -185,7 +265,27 @@ func (sb *Backend) VerifyHeaders(headerChain consensus.ChainHeaderReader, header
 			case i == 0:
 				parent = chain.GetHeaderByHash(header.ParentHash)
 			}
-			err := sb.verifyHeader(chain, header, parent)
+
+			if parent == nil {
+				err = consensus.ErrUnknownAncestor
+			} else {
+				// check header against parent and parent epoch head.
+				err = sb.verifyHeader(chainConfig, header, parent, epoch, hash)
+			}
+
+			if err != nil {
+				sb.logger.Error("VerifyHeaders, error verifying header", "error", err)
+			}
+
+			// cross epoch header check, update the committee and epoch boundary if current header is an epoch head.
+			// the verification behind this header will be continued with the updated epoch info.
+			if header.IsEpochHeader() {
+				epoch = &types.EpochInfo{
+					Epoch:      *header.Epoch,
+					EpochBlock: header.Number,
+				}
+			}
+
 			select {
 			case <-abort:
 				return
@@ -193,6 +293,7 @@ func (sb *Backend) VerifyHeaders(headerChain consensus.ChainHeaderReader, header
 			}
 		}
 	}()
+
 	return abort, results
 }
 
@@ -206,7 +307,7 @@ func (sb *Backend) VerifyUncles(chain consensus.ChainReader, block *types.Block)
 }
 
 // verifySigner checks that the signer is part of the committee.
-func (sb *Backend) verifySigner(header, parent *types.Header) error {
+func (sb *Backend) verifySigner(header *types.Header, committee *types.Committee) error {
 	// resolve the authorization key and check against signers
 	signer, err := types.ECRecover(header)
 	if err != nil {
@@ -216,7 +317,7 @@ func (sb *Backend) verifySigner(header, parent *types.Header) error {
 		return errInvalidCoinbase
 	}
 	// Signer should be in the validator set of previous block's extraData.
-	if parent.CommitteeMember(signer) != nil {
+	if committee.MemberByAddress(signer) != nil {
 		return nil
 	}
 	return errUnauthorized
@@ -224,49 +325,16 @@ func (sb *Backend) verifySigner(header, parent *types.Header) error {
 
 // verifyQuorumCertificate validates that the quorum certificate for header come from
 // committee members and that the voting power constitute a quorum.
-func (sb *Backend) verifyQuorumCertificate(header, parent *types.Header) error {
-	// un-finalized proposals will have these fields set to nil
-	if header.QuorumCertificate.Signature == nil || header.QuorumCertificate.Signers == nil {
-		return types.ErrEmptyQuorumCertificate
+func (sb *Backend) verifyQuorumCertificate(header *types.Header, committee *types.Committee) error {
+	// un-finalized proposals will have quorum certificate set to nil
+	if header.QuorumCertificate == nil {
+		return errEmptyQuorumCertificate
 	}
-	quorumCertificate := header.QuorumCertificate.Copy() // copy so that we do not modify the header when doing Signers.Validate()
-	if err := quorumCertificate.Signers.Validate(len(parent.Committee)); err != nil {
-		return fmt.Errorf("Invalid quorum certificate signers information: %w", err)
-	}
-
-	// Calculate total voting power of committee
-	committeeVotingPower := new(big.Int)
-	for _, member := range parent.Committee {
-		committeeVotingPower.Add(committeeVotingPower, member.VotingPower)
-	}
-
 	// The data that was signed over for this block
 	headerSeal := message.PrepareCommittedSeal(header.Hash(), int64(header.Round), header.Number)
-
-	// Total Voting power for this block
-	power := new(big.Int)
-	for _, index := range quorumCertificate.Signers.FlattenUniq() {
-		power.Add(power, parent.Committee[index].VotingPower)
-	}
-
-	// verify signature
-	var keys [][]byte //nolint
-	for _, index := range quorumCertificate.Signers.Flatten() {
-		keys = append(keys, parent.Committee[index].ConsensusKeyBytes)
-	}
-	aggregatedKey, err := blst.AggregatePublicKeys(keys)
+	_, _, err := header.QuorumCertificate.Validate(headerSeal, committee, true)
 	if err != nil {
-		sb.logger.Crit("Failed to aggregate keys from committee members", "err", err)
-	}
-	valid := quorumCertificate.Signature.Verify(aggregatedKey, headerSeal[:])
-	if !valid {
-		sb.logger.Error("block had invalid committed seal")
-		return types.ErrInvalidQuorumCertificate
-	}
-
-	// We need at least a quorum for the block to be considered valid
-	if power.Cmp(bft.Quorum(committeeVotingPower)) < 0 {
-		return types.ErrInvalidQuorumCertificate
+		return errors.Join(errInvalidQuorumCertificate, err)
 	}
 
 	return nil
@@ -276,96 +344,177 @@ func (sb *Backend) verifyQuorumCertificate(header, parent *types.Header) error {
 // rules of a particular engine. The changes are executed inline.
 func (sb *Backend) Prepare(headerChain consensus.ChainHeaderReader, header *types.Header) error {
 	chain := consensus.ToChainReader(headerChain)
-	// unused fields, force to set to empty
+	parentHeader := chain.GetHeader(header.ParentHash, header.Number.Uint64()-1)
+	if parentHeader == nil {
+		return consensus.ErrUnknownAncestor
+	}
+	if sb.blockchain == nil {
+		// the worker prepares its first block when the miner is created, before the engine is started
+		sb.blockchain = chain.(*core.BlockChain)
+	}
 	header.Coinbase = sb.Address()
 	header.Nonce = emptyNonce
 	header.MixDigest = types.TendermintDigest
-
-	// copy the parent extra data as the header extra data
-	number := header.Number.Uint64()
-	parent := chain.GetHeader(header.ParentHash, number-1)
-	if parent == nil {
-		return consensus.ErrUnknownAncestor
-	}
 	// use the same difficulty for all blocks
 	header.Difficulty = defaultDifficulty
 
 	// set header's timestamp
 	// todo: block period from contract
-	header.Time = new(big.Int).Add(big.NewInt(int64(parent.Time)), new(big.Int).SetUint64(1)).Uint64()
+	header.Time = parentHeader.Time + 1
 	if int64(header.Time) < time.Now().Unix() {
 		header.Time = uint64(time.Now().Unix())
 	}
+
+	// try fetching from the chain, this would fail on epoch boundary
+	epochInfo, err := sb.EpochByHeight(header.Number.Uint64())
+	if err != nil {
+		// we are expected to land here on epoch boundaries
+		parentState, _, stateErr := sb.blockchain.StateAt(parentHeader.Root)
+		if stateErr != nil {
+			return fmt.Errorf("error while fetching the state of the parent of height %d: %w", header.Number.Uint64(), stateErr)
+		}
+		epochInfo, err = sb.blockchain.ProtocolContracts().CallEpochByHeight(parentState, parentHeader, header.Number)
+		if err != nil {
+			return fmt.Errorf("error while fetching epoch information for height %d: %w", header.Number.Uint64(), err)
+		}
+	}
+
+	// assemble nodes' activity proof of height h from the msgs of h-delta
+	proof, round, err := sb.assembleActivityProof(header.Number.Uint64(), epochInfo)
+	if err != nil {
+		return fmt.Errorf("error while assembling activity proof: %w", err)
+	}
+	header.ActivityProof = proof
+	header.ActivityProofRound = round
 	return nil
 }
 
-// Finalize runs any post-transaction state modifications (e.g. block rewards)
-// and assembles the final block.
-//
-// Note, the block header and state database might be updated to reflect any
-// consensus rules that happen at finalization (e.g. block rewards).
-func (sb *Backend) Finalize(chain consensus.ChainReader, header *types.Header, state *state.StateDB, txs []*types.Transaction, uncles []*types.Header, receipts []*types.Receipt) (*types.Block, error) {
+// assembleActivityProof assembles the nodes' activity proof of height `h` with the aggregated precommit
+// of height: `h-delta`. The proposer is incentivised to include as many signers as possible.
+// If the proposer does not have to OR cannot provide a valid activity proof, it should leave the proof empty (internal pointers set to nil)
+func (sb *Backend) assembleActivityProof(h uint64, epochInfo *types.EpochInfo) (*types.AggregateSignature, uint64, error) {
+	epochBlock := epochInfo.EpochBlock.Uint64()
+	delta := epochInfo.OmissionDelta.Uint64()
+
+	// for the 1st delta blocks of the epoch, the proposer does not have to provide an activity proof
+	if h <= epochBlock+delta {
+		sb.logger.Debug("Skip to assemble activity proof at the start of epoch", "height", h, "epochBlock", epochBlock)
+		return nil, 0, nil
+	}
+
+	// after delta blocks, get quorum certificates from height h-delta.
+	targetHeight := h - delta
+	targetHeader := sb.BlockChain().GetHeaderByNumber(targetHeight)
+	if targetHeader == nil {
+		return nil, 0, fmt.Errorf("cannot find header by height %d", targetHeight)
+	}
+	targetRound := targetHeader.Round
+
+	precommits := sb.MsgStore.GetPrecommits(targetHeight, func(m *message.Precommit) bool {
+		return m.R() == int64(targetRound) && m.Value() == targetHeader.Hash()
+	})
+
+	// we should have provided an activity proof, but we do not have past messages
+	if len(precommits) == 0 {
+		sb.logger.Warn("Failed to provide activity valid activity proof as proposer", "height", h, "targetHeight", targetHeight, "targetRound", targetRound)
+		return nil, 0, nil
+	}
+
+	votes := make([]message.Vote, len(precommits))
+	for i, p := range precommits {
+		votes[i] = p
+	}
+
+	aggregatePrecommit := message.AggregatePrecommitsSingle(votes)
+
+	// if we do not have enough voting power, leave the proof empty
+	quorum := bft.Quorum(epochInfo.Committee.TotalVotingPower())
+	if aggregatePrecommit.Power().Cmp(quorum) < 0 {
+		sb.logger.Warn("Failed to provide activity valid activity proof as proposer, not enough voting power", "height", h, "targetHeight", targetHeight, "targetRound", targetRound, "power", aggregatePrecommit.Power(), "quorum", quorum)
+		return nil, 0, nil
+	}
+
+	return types.NewAggregateSignature(aggregatePrecommit.Signature().(*blst.BlsSignature), aggregatePrecommit.Signers()), targetRound, nil
+}
+
+// FinalizeEpoch runs the post-transaction state modifications of a block (the finalization of the protocol
+// contracts), it does not modify the passed header. It returns the receipt of the finalization, which is the last
+// one of the block, the epoch which starts with the block if the block is an epoch block, and the configuration of the
+// contracts.
+func (sb *Backend) FinalizeEpoch(chain consensus.ChainReader, header *types.Header, state *state.StateDB, txs []*types.Transaction,
+	_ []*types.Header, receipts []*types.Receipt) (*types.Receipt, *types.Epoch, *types.ContractsConfig, error) {
 	if sb.blockchain == nil {
 		sb.blockchain = chain.(*core.BlockChain) // in the case of Finalize() called before the engine start()
 	}
-
-	committeeSet, _, err := sb.AutonityContractFinalize(header, chain, state, txs, receipts)
+	state.Prepare(cmn.ACHash(header.Number), len(txs))
+	receipt, epochInfo, contractsConfig, err := sb.AutonityContractFinalize(header, chain, state, txs, receipts)
 	if err != nil {
-		sb.logger.Error("AutonityContractFinalize", "err", err.Error())
-		return nil, err
+		return nil, nil, nil, err
 	}
-
-	//receipts = append(receipts, receipt)
-
-	header.Root = state.IntermediateRoot(chain.Config().IsEIP158(header.Number))
-
-	// drop uncles
-	header.UncleHash = nilUncleHash
-
-	// add committee to extraData's committee section
-	header.Committee = committeeSet
-	// Assemble and return the final block for sealing
-	return types.NewBlock(header, txs, nil, receipts, new(trie.Trie)), nil
+	return receipt, epochInfo, contractsConfig, nil
 }
 
-// AutonityContractFinalize runs the Autonity Contract finalize function, which was deployed
-// in the genesis block. It returns the committee field containing the list of committee
-// members allowed to participate in consensus for the next block.
-func (sb *Backend) AutonityContractFinalize(header *types.Header, chain consensus.ChainReader, state *state.StateDB,
-	txs []*types.Transaction, receipts []*types.Receipt) (types.Committee, *types.Receipt, error) {
-	sb.contractsMu.Lock()
-	defer sb.contractsMu.Unlock()
+// Finalize runs interface{} post-transaction state modifications and assembles the final block: the finalization
+// receipt is appended to the receipts of the block and the epoch, if the block ends one, is put in its header.
+func (sb *Backend) Finalize(chain consensus.ChainReader, header *types.Header, state *state.StateDB, txs []*types.Transaction,
+	uncles []*types.Header, receipts []*types.Receipt) (*types.Block, error) {
+	block, _, err := sb.FinalizeAndAssemble(chain, header, state, txs, uncles, &receipts)
+	return block, err
+}
 
-	committeeSet, receipt, err := sb.blockchain.ProtocolContracts().FinalizeAndGetCommittee(header, state)
+// FinalizeAndAssemble calls FinalizeEpoch to compute the post transaction state modifications and assembles the final
+// block. The receipt of the finalization is appended to the receipts.
+func (sb *Backend) FinalizeAndAssemble(chain consensus.ChainReader, header *types.Header, state *state.StateDB, txs []*types.Transaction,
+	uncles []*types.Header, receipts *[]*types.Receipt) (*types.Block, *types.ContractsConfig, error) {
+	receipt, epochInfo, contractsConfig, err := sb.FinalizeEpoch(chain, header, state, txs, uncles, *receipts)
 	if err != nil {
-		sb.logger.Error("Autonity Contract finalize", "err", err)
+		sb.logger.Error("AutonityContractFinalize", "err", err.Error())
 		return nil, nil, err
 	}
-	return committeeSet, receipt, nil
+	*receipts = append(*receipts, receipt)
+	// No block rewards in BFT, so the state remains as is and uncles are dropped
+	header.Root = state.IntermediateRoot(chain.Config().IsEIP158(header.Number))
+	header.UncleHash = nilUncleHash
+	header.Epoch = epochInfo
+
+	// Assemble and return the final block for sealing
+	return types.NewBlock(header, txs, nil, *receipts, new(trie.Trie)), contractsConfig, nil
+}
+
+// AutonityContractFinalize is called to finalize the protocol contracts. It returns as well the
+// epoch if the block ends the epoch, with the committee of the next one.
+func (sb *Backend) AutonityContractFinalize(
+	header *types.Header,
+	_ consensus.ChainReader,
+	state *state.StateDB,
+	_ []*types.Transaction,
+	_ []*types.Receipt,
+) (*types.Receipt, *types.Epoch, *types.ContractsConfig, error) {
+
+	receipt, epochInfo, contractsConfig, err := sb.blockchain.ProtocolContracts().FinalizeAndGetCommittee(header, state)
+	if err != nil {
+		sb.logger.Error("Autonity Contract finalize", "err", err)
+		return nil, nil, nil, err
+	}
+	return receipt, epochInfo, contractsConfig, nil
 }
 
 // Seal generates a new block for the given input block with the local miner's
-// seal place on top.
+// seal place on top: it proposes the block and waits for the committed block.
 func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-chan struct{}) (*types.Block, error) {
 	if !sb.coreRunning.Load() {
 		return nil, ErrStoppedEngine
 	}
-	// update the block header and signature and propose the block to core engine
-	header := block.Header()
-	parent := chain.GetHeader(header.ParentHash, header.Number.Uint64()-1)
+
+	parent := chain.GetHeader(block.ParentHash(), block.NumberU64()-1)
 	if parent == nil {
-		sb.logger.Error("Error ancestor")
 		return nil, consensus.ErrUnknownAncestor
 	}
-	nodeAddress := sb.Address()
-	if parent.CommitteeMember(nodeAddress) == nil {
-		sb.logger.Error("error validator errUnauthorized", "addr", sb.address)
-		return nil, errUnauthorized
-	}
 
+	// we do the validator authorization later, just before sending proposal
 	block, err := sb.AddSeal(block)
 	if err != nil {
-		sb.logger.Error("seal error updateBlock", "err", err.Error())
+		sb.logger.Error("sealing error", "err", err.Error())
 		return nil, err
 	}
 
@@ -373,28 +522,20 @@ func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 	delay := time.Unix(int64(block.Header().Time), 0).Sub(now())
 	select {
 	case <-time.After(delay):
+		// nothing to do
+	case <-sb.stopped:
+		return nil, nil
 	case <-stop:
-		log.Debug("Seal, Bail out <-stop")
 		return nil, nil
 	}
-
-	//log.Debug("will crash ?? ", "sb.config.MinBlocksEmptyMining", sb.config.MinBlocksEmptyMining)
-	//log.Debug("will crash ?? ", "block.Number()", block.Number())
-	//log.Trace("If we're mining, but nothing is being processed, wake on new transactions ? ", "MinBlocksEmptyMining", sb.config.MinBlocksEmptyMining, "BlockNum", block.Number(), "BlockNum Cmp MinBlocksMining", block.Number().Cmp(sb.config.MinBlocksEmptyMining))
-	//if len(block.Transactions()) == 0 && block.Number().Cmp(sb.config.MinBlocksEmptyMining) >= 0 {
-	//	log.Debug("Seal, Bail out errWaitTransactions")
-	//	return nil, errWaitTransactions
-	//}
 
 	// get the proposed block hash and clear it if the seal() is completed.
 	sb.sealMu.Lock()
 	sb.proposedBlockHash = block.Hash()
-	sb.logger.Debug("get the proposed block hash and clear it if the seal() is completed ", "hash", sb.proposedBlockHash)
-	clear := func() {
+	defer func() {
 		sb.proposedBlockHash = common.Hash{}
 		sb.sealMu.Unlock()
-	}
-	defer clear()
+	}()
 
 	// post block into BFT engine
 	sb.Post(events.NewCandidateBlockEvent{
@@ -409,32 +550,47 @@ func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 				// the engine was restarted
 				return nil, nil
 			}
-			sb.logger.Debug("Seal, got back the committed block from commitChBlock")
 			// if the block hash and the hash from channel are the same,
 			// return the result. Otherwise, keep waiting the next hash.
 			if result != nil && block.Hash() == result.Hash() {
-				log.Debug("Seal, lock hash and the hash from channel are the same. return result", "block.Hash", block.Hash(), "result.Hash", result.Hash(), "result", result.String())
 				return result, nil
-			} else {
-				log.Error("Seal, lock hash and the hash from channel NOT the same. Keep waiting the next hash.", "block.Hash", block.Hash(), "result.Hash", result.Hash())
 			}
+			sb.logger.Error("Seal, the committed block is not the sealed one, waiting for the next one", "sealed", block.Hash())
+		case <-sb.stopped:
+			return nil, nil
 		case <-stop:
-			log.Error("Seal, Bail out for, select, <-stop")
 			return nil, nil
 		}
 	}
+}
 
+func (sb *Backend) SetProposalVerifiedEventChan(proposalVerifiedCh chan<- *types.Block) {
+	sb.proposalVerifiedCh = proposalVerifiedCh
+}
+
+func (sb *Backend) ProposalVerified(block *types.Block) {
+	if sb.proposalVerifiedCh != nil {
+		sb.proposalVerifiedCh <- block
+	}
+}
+
+func (sb *Backend) IsProposalStateCached(hash common.Hash) bool {
+	return sb.blockchain.IsProposalStateCached(hash)
 }
 
 // CalcDifficulty is the difficulty adjustment algorithm. It returns the difficulty
 // that a new block should have based on the previous blocks in the blockchain and the
 // current signer.
-func (sb *Backend) CalcDifficulty(headerChain consensus.ChainHeaderReader, time uint64, parent *types.Header) *big.Int {
+func (sb *Backend) CalcDifficulty(chain consensus.ChainHeaderReader, time uint64, parent *types.Header) *big.Int {
 	return defaultDifficulty
 }
 
 func (sb *Backend) SetProposedBlockHash(hash common.Hash) {
 	sb.proposedBlockHash = hash
+}
+
+func (sb *Backend) ProposedBlockHash() common.Hash {
+	return sb.proposedBlockHash
 }
 
 // AddSeal update timestamp and signature of the block based on its number of transactions
@@ -445,9 +601,7 @@ func (sb *Backend) AddSeal(block *types.Block) (*types.Block, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := types.WriteSeal(header, signature); err != nil {
-		return nil, err
-	}
+	header.ProposerSeal = signature
 	return block.WithSeal(header), nil
 }
 
@@ -457,25 +611,17 @@ func (sb *Backend) APIs(headerChain consensus.ChainHeaderReader) []rpc.API {
 	return []rpc.API{{
 		Namespace: "tendermint",
 		Version:   "1.0",
-		Service:   &API{chain: chain, tendermint: sb, getCommittee: getCommittee},
+		Service:   &API{chain: chain, tendermint: sb},
 		Public:    true,
 	}}
 }
 
-// getCommittee retrieves the committee for the given header.
-func getCommittee(header *types.Header, chain consensus.ChainReader) (types.Committee, error) {
-	parent := chain.GetHeaderByHash(header.ParentHash)
-	if parent == nil {
-		return nil, errUnknownBlock
-	}
-	return parent.Committee, nil
-}
-
 // Start implements consensus.tendermint.Start
-func (sb *Backend) Start(_ context.Context, chain consensus.ChainReader, currentBlock func() *types.Block, hasBadBlock func(hash common.Hash) bool) error {
+func (sb *Backend) Start(ctx context.Context, chain consensus.ChainReader, currentBlock func() *types.Block, hasBadBlock func(hash common.Hash) bool) error {
 	if !sb.coreStarting.CompareAndSwap(false, true) {
 		return ErrStartedEngine
 	}
+
 	sb.stopped = make(chan struct{})
 	sb.UpdateStopChannel(sb.stopped)
 	// clear previous data
@@ -489,54 +635,146 @@ func (sb *Backend) Start(_ context.Context, chain consensus.ChainReader, current
 	sb.currentBlock = currentBlock
 	sb.hasBadBlock = hasBadBlock
 
-	// the validators which the accountability contract jailed or slashed are tracked from now on
 	sb.wg.Add(1)
-	go sb.faultyValidatorsWatcher(context.Background())
+	go sb.faultyValidatorsWatcher(ctx)
+	sb.router.Start(ctx, sb.BlockChain())
+
+	sb.startRateLimiterGCRoutine()
 
 	// Start Tendermint
-	sb.aggregator.start(context.Background())
-	sb.core.Start(context.Background(), sb.blockchain.ProtocolContracts())
-
+	sb.core.Start(ctx, sb.blockchain.ProtocolContracts())
+	sb.aggregator.start(ctx)
 	sb.coreRunning.CompareAndSwap(false, true)
 	return nil
 }
 
-// faultyValidatorsWatcher keeps the list of the jailed validators of the engine: a validator is jailed when
-// the accountability contract has a fault proof against it, until the block it is released at after its
-// slashing (Autonity 0.12.0). The engine drops the consensus messages of a jailed validator.
-func (sb *Backend) faultyValidatorsWatcher(ctx context.Context) {
-	var subscriptions event.SubscriptionScope
-	newFaultProofCh := make(chan *autonity.AccountabilityNewFaultProof)
-	slashingEventCh := make(chan *autonity.AccountabilitySlashingEvent)
-	chainHeadCh := make(chan core.ChainHeadEvent)
+// Stop implements consensus.tendermint.Stop: it signals core to stop all background threads.
+func (sb *Backend) Stop() error {
+	if !sb.coreRunning.CompareAndSwap(true, false) {
+		return ErrStoppedEngine
+	}
+	// We need to make sure we close sb.stopped before calling sb.core.Stop
+	// otherwise we can end up with a deadlock where sb.core.Stop is waiting
+	// for a routine to return from calling sb.AskSync but sb.AskSync will
+	// never return because we did not close sb.stopped.
+	close(sb.stopped)
+	// Stop Tendermint
+	sb.aggregator.stop()
+	sb.core.Stop()
+	sb.router.Stop()
+	sb.wg.Wait()
+	sb.coreStarting.CompareAndSwap(true, false)
+	return nil
+}
 
-	if sb.blockchain.ProtocolContracts().Accountability == nil {
-		// no backend to read the events of the accountability contract from
+// Close implements consensus.Engine.Close. It stops the engine if it is running.
+func (sb *Backend) Close() error {
+	if err := sb.Stop(); err != nil && err != ErrStoppedEngine {
+		return err
+	}
+	return nil
+}
+
+// ProtocolOld implements consensus.Engine.ProtocolOld
+func (sb *Backend) ProtocolOld() consensus.Protocol {
+	return consensus.TendermintProtocol
+}
+
+func (sb *Backend) SealHash(header *types.Header) common.Hash {
+	return types.SigHash(header)
+}
+
+func (sb *Backend) SetBlockchain(bc *core.BlockChain) {
+	sb.blockchain = bc
+	sb.currentBlock = bc.CurrentBlock
+	sb.hasBadBlock = bc.HasBadBlock
+}
+
+func (sb *Backend) Jail(offender common.Address) {
+	select {
+	case sb.jailingCh <- offender:
+	default:
+		sb.logger.Warn("jailing channel full - cannot jail", "offender", offender)
+	}
+}
+
+// note: not sure if jailing for more than current epoch is supported by the cleanup code currently
+func (sb *Backend) jail(offender common.Address, epochOfJailing uint64) {
+	if sb.IsJailed(offender) {
+		return
+	}
+
+	sb.jailed.Lock()
+	// the validator is in a perpetual jailed state
+	// which should only be temporary until it gets updated at the next epoch event.
+	sb.jailed.validators[offender] = epochOfJailing
+	sb.jailed.Unlock()
+
+	// persist in db
+	jailedCount := rawdb.ReadJailedCount(sb.database, epochOfJailing)
+	batch := sb.database.NewBatch()
+	rawdb.WriteJailedAddress(batch, epochOfJailing, jailedCount, offender)
+	rawdb.WriteJailedCount(batch, epochOfJailing, jailedCount+1)
+	if err := batch.Write(); err != nil {
+		sb.logger.Crit("Batch write failed", "err", err)
+	}
+}
+
+func (sb *Backend) faultyValidatorsWatcher(ctx context.Context) {
+	// subscribe to relevant events
+	var subscriptions event.SubscriptionScope
+	newEpochEventCh := make(chan *bindings.AutonityNewEpoch)
+	newFaultProofCh := make(chan *bindings.AccountabilityNewFaultProof)
+	if sb.blockchain.ProtocolContracts().Accountability == nil || sb.blockchain.ProtocolContracts().AutonityFilterer == nil {
+		// no backend to read the events of the contracts from
+		sb.wg.Done()
+		return
+	}
+	subNewEpochEvent, err := sb.blockchain.ProtocolContracts().WatchNewEpoch(nil, newEpochEventCh)
+	if err != nil {
+		sb.logger.Error("Could not watch the new epoch events of the Autonity contract", "err", err)
 		sb.wg.Done()
 		return
 	}
 	subNewFaultProofs, err := sb.blockchain.ProtocolContracts().WatchNewFaultProof(nil, newFaultProofCh, nil)
 	if err != nil {
 		sb.logger.Error("Could not watch the fault proofs of the accountability contract", "err", err)
+		subNewEpochEvent.Unsubscribe()
 		sb.wg.Done()
 		return
 	}
-	subSlashingEvent, err := sb.blockchain.ProtocolContracts().WatchSlashingEvent(nil, slashingEventCh)
-	if err != nil {
-		sb.logger.Error("Could not watch the slashing events of the accountability contract", "err", err)
-		subNewFaultProofs.Unsubscribe()
-		sb.wg.Done()
-		return
-	}
-	subChainHead := sb.blockchain.SubscribeChainHeadEvent(chainHeadCh)
+	subscriptions.Track(subNewEpochEvent)
 	subscriptions.Track(subNewFaultProofs)
-	subscriptions.Track(subSlashingEvent)
-	subscriptions.Track(subChainHead)
-
 	defer func() {
 		subscriptions.Close()
 		sb.wg.Done()
 	}()
+
+	// re-initialize jailed metadata from disk
+	currentHeader := sb.blockchain.CurrentBlock().Header()
+	state, _, err := sb.blockchain.StateAt(currentHeader.Root)
+	if err != nil {
+		sb.logger.Crit("Could not retrieve state at head block", "err", err)
+	}
+	lastEpochIDBig, err := sb.blockchain.ProtocolContracts().AutonityContract.CallGetEpochID(state, currentHeader)
+	if err != nil {
+		sb.logger.Crit("Could not retrieve epoch id", "err", err)
+	}
+	lastEpochID := lastEpochIDBig.Uint64()
+	jailedCount := rawdb.ReadJailedCount(sb.database, lastEpochID)
+	jailedAddresses := make([]common.Address, 0, jailedCount)
+	emptyAddress := common.Address{}
+	for i := 0; i < int(jailedCount); i++ {
+		address := rawdb.ReadJailedAddress(sb.database, lastEpochID, uint64(i))
+		if !bytes.Equal(address[:], emptyAddress[:]) {
+			jailedAddresses = append(jailedAddresses, address)
+		}
+	}
+	sb.jailed.Lock()
+	for _, address := range jailedAddresses {
+		sb.jailed.validators[address] = lastEpochID
+	}
+	sb.jailed.Unlock()
 
 	for {
 		select {
@@ -550,7 +788,7 @@ func (sb *Backend) faultyValidatorsWatcher(ctx context.Context) {
 			// a fault proof against our own node has been finalized on-chain
 			// we cannot do anything about it now, let's just write a summary for the validator operator
 			if ev.Offender == sb.address {
-				event, err := sb.blockchain.ProtocolContracts().Events(nil, ev.Id)
+				event, err := sb.blockchain.ProtocolContracts().GetEvent(nil, ev.Id)
 				if err != nil {
 					// this should never happen
 					sb.logger.Crit("Can't retrieve accountability event", "id", ev.Id)
@@ -561,101 +799,42 @@ func (sb *Backend) faultyValidatorsWatcher(ctx context.Context) {
 				sb.logger.Warn("Your validator has been found guilty of consensus misbehaviour", "address", event.Offender, "event id", ev.Id.Uint64(), "event type", eventType, "rule", rule, "block", event.Block.Uint64(), "epoch", event.Epoch.Uint64(), "faulty message hash", common.BigToHash(event.MessageHash))
 				sb.logger.Warn(explanation)
 			}
-			sb.jailedLock.Lock()
-			// a 0 value means that the validator is in a perpetual jailed state
-			// which should only be temporary until it gets updated at the next
-			// slashing event.
-			sb.jailed[ev.Offender] = 0
-			sb.jailedLock.Unlock()
-		case ev := <-slashingEventCh:
-			// local node got slashed, print out information about the slashing that can be correlated with the information about the fault proof above.
-			if ev.Validator == sb.address {
-				sb.logger.Warn("Your validator has been slashed", "amount", ev.Amount.Uint64(), "jail release block", ev.ReleaseBlock.Uint64(), "jailbound", ev.IsJailbound, "event id", ev.EventId.Uint64())
+			epochOfJailing := ev.Epoch.Uint64()
+			if epochOfJailing < lastEpochID {
+				// we don't care about these jailed validators as they are not in the committee anymore
+				continue
 			}
-			sb.jailedLock.Lock()
-			if ev.IsJailbound {
-				// the validator is jailed permanently, won't be able to enter committee and
-				// his messages will be discarded at validation, no need to keep track
-				delete(sb.jailed, ev.Validator)
-			} else {
-				sb.jailed[ev.Validator] = ev.ReleaseBlock.Uint64()
+			sb.jail(ev.Offender, epochOfJailing)
+		case offender := <-sb.jailingCh:
+			sb.jail(offender, lastEpochID)
+		case ev := <-newEpochEventCh:
+			// remove jailed validators from db
+			// they cannot be in committee and their messages are discarded
+			jailedCount := rawdb.ReadJailedCount(sb.database, lastEpochID)
+			batch := sb.database.NewBatch()
+			for i := 0; i < int(jailedCount); i++ {
+				rawdb.DeleteJailedAddress(batch, lastEpochID, uint64(i))
 			}
-			sb.jailedLock.Unlock()
-		case ev := <-chainHeadCh:
-			sb.updateJailed(ev.Block)
+			rawdb.DeleteJailedCount(batch, lastEpochID)
+			if err := batch.Write(); err != nil {
+				sb.logger.Crit("Failed to remove jailed validator from db", "err", err)
+			}
+			// remove from map
+			sb.jailed.Lock()
+			for k, epochID := range sb.jailed.validators {
+				if epochID <= lastEpochID {
+					delete(sb.jailed.validators, k)
+				}
+			}
+			sb.jailed.Unlock()
+			lastEpochID = ev.Epoch.Uint64()
 		}
 	}
 }
 
-// updateJailed follows the jailed validators with the state of the chain. The slashing of a validator happens when the
-// accountability contract finalizes the block at the end of an epoch, and a go-smilo block has no receipt for the
-// finalization: its SlashingEvent is in no log. So the release block is read from the contract at each head.
-func (sb *Backend) updateJailed(head *types.Block) {
-	sb.jailedLock.Lock()
-	defer sb.jailedLock.Unlock()
-	if len(sb.jailed) == 0 {
-		return
-	}
-	statedb, _, err := sb.blockchain.StateAt(head.Root())
-	if err != nil {
-		sb.logger.Error("Could not read the state to update the jailed validators", "err", err)
-		return
-	}
-	const jailedState = 2 // active, paused, jailed
-	for address, release := range sb.jailed {
-		validator, err := sb.blockchain.ProtocolContracts().Validator(statedb, head.Header(), address)
-		if err != nil {
-			sb.logger.Error("Could not read a jailed validator", "address", address, "err", err)
-			continue
-		}
-		switch {
-		case validator.State == jailedState && validator.JailReleaseBlock != nil && validator.JailReleaseBlock.Sign() > 0:
-			// slashed: it is jailed until that block
-			sb.jailed[address] = validator.JailReleaseBlock.Uint64()
-		case release != 0 && release < head.NumberU64():
-			delete(sb.jailed, address)
-		}
-	}
-}
-
-// IsJailed tells if the validator is jailed.
 func (sb *Backend) IsJailed(address common.Address) bool {
-	sb.jailedLock.RLock()
-	defer sb.jailedLock.RUnlock()
-	_, ok := sb.jailed[address]
+	sb.jailed.RLock()
+	defer sb.jailed.RUnlock()
+	_, ok := sb.jailed.validators[address]
 	return ok
-}
-
-// Stop implements consensus.tendermint.Stop
-func (sb *Backend) Stop() error {
-	if !sb.coreRunning.CompareAndSwap(true, false) {
-		return ErrStoppedEngine
-	}
-	// We need to make sure we close sb.stopped before calling sb.core.Stop
-	// otherwise we can end up with a deadlock where sb.core.Stop is waiting
-	// for a routine to return from calling sb.AskSync but sb.AskSync will
-	// never return because we did not close sb.stopped.
-	close(sb.stopped)
-
-	// Stop Tendermint. This waits for the core goroutines, which may be calling back into the backend.
-	sb.aggregator.stop()
-	sb.core.Stop()
-	sb.wg.Wait()
-	sb.coreStarting.CompareAndSwap(true, false)
-	return nil
-}
-
-func (sb *Backend) SealHash(header *types.Header) common.Hash {
-	return types.SigHash(header)
-}
-
-func (sb *Backend) SetBlockchain(bc *core.BlockChain) {
-	sb.blockchain = bc
-	sb.currentBlock = bc.CurrentBlock
-	sb.hasBadBlock = bc.HasBadBlock
-}
-
-// Protocol implements consensus.Engine.Protocol
-func (sb *Backend) ProtocolOld() consensus.Protocol {
-	return consensus.TendermintProtocol
 }

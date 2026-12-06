@@ -7,6 +7,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/cmn"
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/golang/mock/gomock"
 
@@ -22,15 +23,19 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 )
 
+func makeBogusMessageEvent(msg message.Msg, alreadyDisseminated bool) events.MessageEvent {
+	return events.NewMessageEvent(msg, nil, common.Address{}, time.Now(), alreadyDisseminated)
+}
+
 type testCase struct {
-	id               uint64
-	round            int64
-	height           *big.Int
-	step             Step
-	message          message.Msg
-	outcome          error
-	panic            bool
-	shouldDisconnect bool
+	id         uint64
+	round      int64
+	height     *big.Int
+	step       Step
+	message    message.Msg
+	outcome    error
+	panic      bool
+	shouldJail bool
 }
 
 func (tc *testCase) String() string {
@@ -39,8 +44,8 @@ func (tc *testCase) String() string {
 
 func searchForFutureMsg(engine *Core, msg message.Msg) bool {
 	messages := engine.futureRound[msg.R()]
-	for _, message := range messages {
-		if message.Hash() == msg.Hash() {
+	for _, event := range messages {
+		if event.Message().Hash() == msg.Hash() {
 			return true
 		}
 	}
@@ -52,16 +57,16 @@ func TestHandleMessage(t *testing.T) {
 	defer ctrl.Finish()
 
 	committeeSet, keysMap := NewTestCommitteeSetWithKeys(4)
-	currentValidator, _ := committeeSet.GetByIndex(0)
-	sender, _ := committeeSet.GetByIndex(1)
+	currentValidator, _ := committeeSet.MemberByIndex(0)
+	sender, _ := committeeSet.MemberByIndex(1)
 	senderKey := keysMap[sender.Address].consensus
 
 	createPrevote := func(round int64, height int64) message.Msg {
-		return message.NewPrevote(round, uint64(height), common.BytesToHash([]byte{0x1}), makeSigner(senderKey), &sender, 4)
+		return message.NewPrevote(round, uint64(height), common.BytesToHash([]byte{0x1}), makeSigner(senderKey), sender, 4)
 	}
 
 	createPrecommit := func(round int64, height int64) message.Msg {
-		return message.NewPrecommit(round, uint64(height), common.BytesToHash([]byte{0x1}), makeSigner(senderKey), &sender, 4)
+		return message.NewPrecommit(round, uint64(height), common.BytesToHash([]byte{0x1}), makeSigner(senderKey), sender, 4)
 	}
 
 	cases := []testCase{
@@ -130,37 +135,17 @@ func TestHandleMessage(t *testing.T) {
 			2,
 			big.NewInt(2),
 			Precommit,
-			createPrecommit(1, 1),
-			constants.ErrOldHeightMessage,
-			false,
-			false,
-		},
-		{
-			7,
-			2,
-			big.NewInt(2),
-			PrecommitDone,
-			createPrecommit(2, 2),
-			constants.ErrHeightClosed,
-			false,
-			false,
-		},
-		{
-			8,
-			2,
-			big.NewInt(2),
-			Precommit,
 			createPrecommit(1, 2),
 			constants.ErrOldRoundMessage,
 			false,
 			false,
 		},
 		{
-			9,
+			7,
 			1,
 			big.NewInt(2),
 			Propose,
-			message.NewPropose(1, 2, -1, types.NewBlockWithHeader(&types.Header{}), makeSigner(senderKey), &sender),
+			message.NewPropose(1, 2, -1, types.NewBlockWithHeader(&types.Header{}), makeSigner(senderKey), sender),
 			constants.ErrNotFromProposer,
 			false,
 			true,
@@ -178,7 +163,7 @@ func TestHandleMessage(t *testing.T) {
 			round:            tc.round,
 			height:           tc.height,
 			step:             tc.step,
-			futureRound:      make(map[int64][]message.Msg),
+			futureRound:      make(map[int64][]events.MessageEvent),
 			futurePower:      make(map[int64]*message.AggregatedPower),
 			messages:         messageMap,
 			curRoundMessages: messageMap.GetOrCreate(0),
@@ -210,19 +195,11 @@ func TestHandleMessage(t *testing.T) {
 			}
 
 			if err != nil {
-				// check if disconnection is required
-				disconnect := shouldDisconnectSender(err)
-				if tc.shouldDisconnect != disconnect {
+				// check if jailing is required
+				shouldJail := shouldJailSigner(err)
+				if tc.shouldJail != shouldJail {
 					t.Log(tc.String())
-					t.Fatal("unexpected behaviour, shouldDisconnectSender returning", "disconnect=", disconnect, ", expecting=", tc.shouldDisconnect)
-				}
-
-				if err == constants.ErrFutureRoundMessage {
-					// check backlog
-					found := searchForFutureMsg(&engine, tc.message)
-					if !found {
-						t.Fatal("future round message not found in backlog")
-					}
+					t.Fatal("unexpected behaviour, shouldJailSigner returning", "shouldJail=", shouldJail, ", expecting=", tc.shouldJail)
 				}
 			}
 		}()
@@ -233,11 +210,11 @@ func TestHandleMessage(t *testing.T) {
 func TestHandleFutureRound(t *testing.T) {
 	// setup
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
+	defer waitForExpects(ctrl)
 
 	committeeSet, keysMap := NewTestCommitteeSetWithKeys(10)
-	sender1, _ := committeeSet.GetByIndex(0)
-	sender2, _ := committeeSet.GetByIndex(1)
+	sender1, _ := committeeSet.MemberByIndex(0)
+	sender2, _ := committeeSet.MemberByIndex(1)
 
 	currentHeight := big.NewInt(1)
 	currentRound := int64(0)
@@ -251,7 +228,7 @@ func TestHandleFutureRound(t *testing.T) {
 		round:            currentRound,
 		height:           currentHeight,
 		step:             Propose,
-		futureRound:      make(map[int64][]message.Msg),
+		futureRound:      make(map[int64][]events.MessageEvent),
 		futurePower:      make(map[int64]*message.AggregatedPower),
 		messages:         messageMap,
 		curRoundMessages: messageMap.GetOrCreate(0),
@@ -260,23 +237,26 @@ func TestHandleFutureRound(t *testing.T) {
 		prevoteTimeout:   NewTimeout(Prevote, logger),
 		precommitTimeout: NewTimeout(Precommit, logger),
 		backend:          backendMock,
+		syncState:        &SyncState{},
 	}
 	engine.SetDefaultHandlers()
 
 	// handling vote
-	vote := message.NewPrevote(currentRound+1, currentHeight.Uint64(), common.BytesToHash([]byte{0x1}), makeSigner(keysMap[sender2.Address].consensus), &sender2, 4)
-	err := engine.handleMsg(context.Background(), vote)
-	require.True(t, errors.Is(err, constants.ErrFutureRoundMessage))
+	vote := message.NewPrevote(currentRound+1, currentHeight.Uint64(), common.BytesToHash([]byte{0x1}), makeSigner(keysMap[sender2.Address].consensus), sender2, 4)
+	// future round messages are forwarded right away
+	backendMock.EXPECT().Gossip(gomock.Any(), gomock.Any(), gomock.Any()).MaxTimes(1) // called in a goroutine
+	engine.handleEvent(context.Background(), makeBogusMessageEvent(vote, false))
 
 	// check that vote was saved in the future messages and power was updated accordingly
 	found := searchForFutureMsg(&engine, vote)
 	require.True(t, found)
 	require.Equal(t, common.Big1, engine.futurePower[vote.R()].Power())
 
+	lastHeader := &types.Header{Number: currentHeight.Sub(currentHeight, common.Big1)}
 	// same thing for future round proposal
-	propose := message.NewPropose(currentRound+1, currentHeight.Uint64(), -1, generateBlock(currentHeight), makeSigner(keysMap[sender1.Address].consensus), &sender1)
-	err = engine.handleMsg(context.Background(), propose)
-	require.True(t, errors.Is(err, constants.ErrFutureRoundMessage))
+	propose := message.NewPropose(currentRound+1, currentHeight.Uint64(), -1, generateBlock(currentHeight, lastHeader), makeSigner(keysMap[sender1.Address].consensus), sender1)
+	// proposals are never disseminated in Core
+	engine.handleEvent(context.Background(), makeBogusMessageEvent(propose, true))
 
 	found = searchForFutureMsg(&engine, propose)
 	require.True(t, found)
@@ -292,7 +272,7 @@ func TestCoreStopDoesntPanic(t *testing.T) {
 
 	backendMock.EXPECT().Subscribe(gomock.Any()).Return(sub).MaxTimes(5)
 
-	c := New(backendMock, nil, common.HexToAddress("0x0123456789"), log.Root(), false)
+	c := New(backendMock, nil, common.HexToAddress("0x0123456789"), log.Root())
 	_, c.cancel = context.WithCancel(context.Background())
 	c.subscribeEvents()
 	c.stopped <- struct{}{}
