@@ -9,26 +9,25 @@ import (
 	"go-smilo/src/blockchain/smilobft/cmn/fixsizecache"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
 type Gossiper struct {
-	knownMessages      *fixsizecache.Cache // the cache of self messages
-	address            common.Address      // address of the local peer
-	broadcaster        consensus.Broadcaster
-	logger             log.Logger
-	stopped            chan struct{}
-	concurrencyLimiter chan struct{}
+	knownMessages *fixsizecache.Cache // the cache of self messages
+	address       common.Address      // address of the local peer
+	broadcaster   consensus.Broadcaster
+	logger        log.Logger
+	stopped       chan struct{}
 }
 
 func NewGossiper(knownMessages *fixsizecache.Cache, address common.Address, logger log.Logger, stopped chan struct{}) *Gossiper {
 	return &Gossiper{
-		knownMessages:      knownMessages,
-		address:            address,
-		logger:             logger,
-		stopped:            stopped,
-		concurrencyLimiter: make(chan struct{}, 64),
+		knownMessages: knownMessages,
+		address:       address,
+		logger:        logger,
+		stopped:       stopped,
 	}
 }
 
@@ -53,6 +52,10 @@ func (g *Gossiper) UpdateStopChannel(stopCh chan struct{}) {
 }
 
 func (g *Gossiper) Gossip(committee types.Committee, message message.Msg) {
+	now := time.Now()
+	defer func() {
+		core.GossipBg.Add(time.Since(now).Nanoseconds())
+	}()
 	hash := message.Hash()
 	if !g.knownMessages.Contains(hash) {
 		g.knownMessages.Add(hash, true)
@@ -72,13 +75,7 @@ func (g *Gossiper) Gossip(committee types.Committee, message message.Msg) {
 				continue
 			}
 			p.Cache().Add(hash, true)
-			g.concurrencyLimiter <- struct{}{}
-			go func() {
-				defer func() {
-					<-g.concurrencyLimiter
-				}()
-				p.SendRaw(code, payload) //nolint
-			}()
+			go p.SendRaw(code, payload) //nolint
 		}
 	}
 }
