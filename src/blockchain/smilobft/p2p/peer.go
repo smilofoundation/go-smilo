@@ -62,6 +62,19 @@ var (
 	PrevotePacketsEg              = metrics.NewRegisteredMeter(egressMeterName+"/acn/1/0x12/packets", nil)  //nolint:goconst
 	PrecommitPayloadEg            = metrics.NewRegisteredMeter(egressMeterName+"/acn/1/0x13", nil)          //nolint:goconst
 	PrecommitPacketsEg            = metrics.NewRegisteredMeter(egressMeterName+"/acn/1/0x13/packets", nil)  //nolint:goconst
+
+	// counters
+	TransactionPacketsInCounter          = metrics.GetOrRegisterCounter(ingressMeterName+"/aut/66/0x02/packets/count", nil) //nolint:goconst
+	NewPooledTransactionPacketsInCounter = metrics.GetOrRegisterCounter(ingressMeterName+"/aut/66/0x08/packets/count", nil) //nolint:goconst
+	ProposalPacketsInCounter             = metrics.GetOrRegisterCounter(ingressMeterName+"/acn/1/0x11/packets/count", nil)  //nolint:goconst
+	PrevotePacketsInCounter              = metrics.GetOrRegisterCounter(ingressMeterName+"/acn/1/0x12/packets/count", nil)  //nolint:goconst
+	PrecommitPacketsInCounter            = metrics.GetOrRegisterCounter(ingressMeterName+"/acn/1/0x13/packets/count", nil)  //nolint:goconst
+
+	TransactionPacketsEgCounter          = metrics.GetOrRegisterCounter(egressMeterName+"/aut/66/0x02/packets/count", nil) //nolint:goconst
+	NewPooledTransactionPacketsEgCounter = metrics.GetOrRegisterCounter(egressMeterName+"/aut/66/0x08/packets/count", nil) //nolint:goconst
+	ProposalPacketsEgCounter             = metrics.GetOrRegisterCounter(egressMeterName+"/acn/1/0x11/packets/count", nil)  //nolint:goconst
+	PrevotePacketsEgCounter              = metrics.GetOrRegisterCounter(egressMeterName+"/acn/1/0x12/packets/count", nil)  //nolint:goconst
+	PrecommitPacketsEgCounter            = metrics.GetOrRegisterCounter(egressMeterName+"/acn/1/0x13/packets/count", nil)  //nolint:goconst
 )
 
 const (
@@ -138,6 +151,7 @@ type Peer struct {
 	wg       sync.WaitGroup
 	protoErr chan error
 	closed   chan struct{}
+	pingRecv chan struct{}
 	disc     chan DiscReason
 
 	// events receives message send / receive events if set
@@ -264,6 +278,7 @@ func newPeer(log log.Logger, conn *conn, protocols []Protocol) *Peer {
 		disc:     make(chan DiscReason),
 		protoErr: make(chan error, len(protomap)+1), // protocols + pingLoop
 		closed:   make(chan struct{}),
+		pingRecv: make(chan struct{}, 16),
 		log:      log.New("id", conn.node.ID(), "conn", conn.flags),
 	}
 	return p
@@ -324,9 +339,11 @@ loop:
 }
 
 func (p *Peer) pingLoop() {
-	ping := time.NewTimer(pingInterval)
 	defer p.wg.Done()
+
+	ping := time.NewTimer(pingInterval)
 	defer ping.Stop()
+
 	for {
 		select {
 		case <-ping.C:
@@ -335,6 +352,10 @@ func (p *Peer) pingLoop() {
 				return
 			}
 			ping.Reset(pingInterval)
+
+		case <-p.pingRecv:
+			SendItems(p.rw, pongMsg)
+
 		case <-p.closed:
 			return
 		}
@@ -361,13 +382,14 @@ func (p *Peer) handle(msg Msg) error {
 	switch {
 	case msg.Code == pingMsg:
 		msg.Discard()
-		go SendItems(p.rw, pongMsg)
+		select {
+		case p.pingRecv <- struct{}{}:
+		case <-p.closed:
+		}
 	case msg.Code == discMsg:
-		var reason [1]DiscReason
 		// This is the last message. We don't need to discard or
 		// check errors because, the connection will be closed after it.
-		rlp.Decode(msg.Payload, &reason)
-		return reason[0]
+		return decodeDisconnectMessage(msg.Payload)
 	case msg.Code < baseProtocolLength:
 		// ignore other base protocol messages
 		return msg.Discard()
@@ -378,9 +400,10 @@ func (p *Peer) handle(msg Msg) error {
 			return fmt.Errorf("msg code out of range: %v", msg.Code)
 		}
 		if metrics.Enabled {
-			data, packet := getP2PMetricIngress(msg.Code-proto.offset, proto)
+			data, packet, counter := getP2PMetricIngress(msg.Code-proto.offset, proto)
 			data.Mark(int64(msg.meterSize))
 			packet.Mark(1)
+			counter.Inc(1)
 		}
 		select {
 		case proto.in <- msg:
@@ -392,41 +415,63 @@ func (p *Peer) handle(msg Msg) error {
 	return nil
 }
 
-func getP2PMetricIngress(code uint64, proto *protoRW) (metrics.Meter, metrics.Meter) {
+func getP2PMetricIngress(code uint64, proto *protoRW) (metrics.Meter, metrics.Meter, metrics.Counter) {
 	switch code {
 	case 0x02:
-		return TransactionPayloadIn, TransactionPacketsIn
+		return TransactionPayloadIn, TransactionPacketsIn, TransactionPacketsInCounter
 	case 0x08:
-		return NewPooledTransactionPayloadIn, NewPooledTransactionPacketsIn
+		return NewPooledTransactionPayloadIn, NewPooledTransactionPacketsIn, NewPooledTransactionPacketsInCounter
 	case 0x11:
-		return ProposalPayloadIn, ProposalPacketsIn
+		return ProposalPayloadIn, ProposalPacketsIn, ProposalPacketsInCounter
 	case 0x12:
-		return PrevotePayloadIn, PrevotePacketsIn
+		return PrevotePayloadIn, PrevotePacketsIn, PrevotePacketsInCounter
 	case 0x13:
-		return PrecommitPayloadIn, PrecommitPacketsIn
+		return PrecommitPayloadIn, PrecommitPacketsIn, PrecommitPacketsInCounter
 	default:
 		m := fmt.Sprintf("%s/%s/%d/%#02x", ingressMeterName, proto.Name, proto.Version, code)
-		return metrics.GetOrRegisterMeter(m, nil), metrics.GetOrRegisterMeter(m+"/packets", nil) //nolint:goconst
+		return metrics.GetOrRegisterMeter(m, nil), metrics.GetOrRegisterMeter(m+"/packets", nil), metrics.GetOrRegisterCounter(m+"/packets/count", nil) //nolint:goconst
 	}
 }
 
-func getP2PMetricEgress(code uint64, name string, version uint) (metrics.Meter, metrics.Meter) {
+func getP2PMetricEgress(code uint64, name string, version uint) (metrics.Meter, metrics.Meter, metrics.Counter) {
 	switch code {
 	case 0x02:
-		return TransactionPayloadEg, TransactionPacketsEg
+		return TransactionPayloadEg, TransactionPacketsEg, TransactionPacketsEgCounter
 	case 0x08:
-		return NewPooledTransactionPayloadEg, NewPooledTransactionPacketsEg
+		return NewPooledTransactionPayloadEg, NewPooledTransactionPacketsEg, NewPooledTransactionPacketsEgCounter
 	case 0x11:
-		return ProposalPayloadEg, ProposalPacketsEg
+		return ProposalPayloadEg, ProposalPacketsEg, ProposalPacketsEgCounter
 	case 0x12:
-		return PrevotePayloadEg, PrevotePacketsEg
+		return PrevotePayloadEg, PrevotePacketsEg, PrevotePacketsEgCounter
 	case 0x13:
-		return PrecommitPayloadEg, PrecommitPacketsEg
+		return PrecommitPayloadEg, PrecommitPacketsEg, PrecommitPacketsEgCounter
 	default:
 		m := fmt.Sprintf("%s/%s/%d/%#02x", egressMeterName, name, version, code)
-		return metrics.GetOrRegisterMeter(m, nil), metrics.GetOrRegisterMeter(m+"/packets", nil) //nolint:goconst
+		return metrics.GetOrRegisterMeter(m, nil), metrics.GetOrRegisterMeter(m+"/packets", nil), metrics.GetOrRegisterCounter(m+"/packets/count", nil) //nolint:goconst
 	}
 }
+
+// decodeDisconnectMessage decodes the payload of discMsg.
+func decodeDisconnectMessage(r io.Reader) (reason DiscReason) {
+	s := rlp.NewStream(r, 100)
+	k, _, err := s.Kind()
+	if err != nil {
+		return DiscInvalid
+	}
+	if k == rlp.List {
+		s.List()
+		err = s.Decode(&reason)
+	} else {
+		// Legacy path: some implementations, including geth, used to send the disconnect
+		// reason as a byte array by accident.
+		err = s.Decode(&reason)
+	}
+	if err != nil {
+		reason = DiscInvalid
+	}
+	return reason
+}
+
 func countMatchingProtocols(protocols []Protocol, caps []Cap) int {
 	n := 0
 	for _, cap := range caps {

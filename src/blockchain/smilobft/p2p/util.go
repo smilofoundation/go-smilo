@@ -123,3 +123,38 @@ func (s *suspendedPeers) currentBlock() uint64 {
 	defer s.mu.Unlock()
 	return s.current
 }
+
+// suspendedForTime are the peers which are refused until a time: a peer whose chain sync failed (Autonity 1.1.1).
+type suspendedForTime struct {
+	mu    sync.Mutex
+	until map[string]mclock.AbsTime
+}
+
+// add suspends the peer until the time.
+func (s *suspendedForTime) add(id string, until mclock.AbsTime) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.until == nil {
+		s.until = make(map[string]mclock.AbsTime)
+	}
+	s.until[id] = until
+}
+
+// contains tells whether the peer is suspended.
+func (s *suspendedForTime) contains(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.until[id]
+	return ok
+}
+
+// expire forgets the peers whose time is over.
+func (s *suspendedForTime) expire(now mclock.AbsTime) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, until := range s.until {
+		if until < now {
+			delete(s.until, id)
+		}
+	}
+}

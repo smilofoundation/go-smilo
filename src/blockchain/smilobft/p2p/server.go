@@ -76,6 +76,9 @@ const (
 	// This time limits inbound connection attempts per source IP.
 	inboundThrottleTime = 30 * time.Second
 
+	// smaller rate limit window on ACN port
+	acnInboundThrottleTime = 10 * time.Second
+
 	// Maximum time allowed for reading a complete message.
 	// This is effectively the amount of time a connection can be idle.
 	frameReadTimeout = 30 * time.Second
@@ -238,6 +241,8 @@ type Server struct {
 	inboundHistory expHeap
 	// peers which sent invalid messages, refused for a number of blocks (Autonity 0.14.0)
 	suspended suspendedPeers
+	// peers whose chain sync failed, refused for a time (Autonity 1.1.1)
+	suspendedForTimespan suspendedForTime
 
 	// raft peers info
 	checkPeerInRaft func(*enode.Node) bool
@@ -521,6 +526,27 @@ func (srv *Server) inCommittee(id enode.ID) bool {
 		}
 	}
 	return false
+}
+
+func (srv *Server) ConsensusEndpoint(id enode.ID) (string, error) {
+	var (
+		ip   net.IP
+		port int
+	)
+
+	srv.enodeMu.RLock()
+	for _, node := range srv.committee {
+		if id == node.ID() {
+			ip = node.IP()
+			port = node.TCP()
+			break
+		}
+	}
+	srv.enodeMu.RUnlock()
+	if ip == nil || port == 0 {
+		return "", errors.New("ip or port is nil")
+	}
+	return fmt.Sprintf("%s:%d", ip, port), nil
 }
 
 func (srv *Server) SetCurrentBlockNumber(num uint64) {
@@ -992,6 +1018,7 @@ running:
 
 func (srv *Server) postHandshakeChecks(peers map[enode.ID]*Peer, inboundCount int, c *conn) error {
 	srv.suspended.expire()
+	srv.suspendedForTimespan.expire(srv.clock.Now())
 	switch {
 	case !c.is(trustedConn|staticDialedConn) && len(peers) >= srv.MaxPeers:
 		return DiscTooManyPeers
@@ -1002,6 +1029,8 @@ func (srv *Server) postHandshakeChecks(peers map[enode.ID]*Peer, inboundCount in
 	case c.node.ID() == srv.localnode.ID():
 		return DiscSelf
 	case srv.suspended.contains(c.node.ID().String()):
+		return DiscSuspended
+	case srv.suspendedForTimespan.contains(c.node.ID().String()):
 		return DiscSuspended
 	case srv.Net == Consensus && !srv.inCommittee(c.node.ID()):
 		return DiscPeerNotInCommittee
@@ -1135,21 +1164,38 @@ func (srv *Server) checkInboundConn(remoteIP net.IP) error {
 	if !netutil.IsLAN(remoteIP) && srv.inboundHistory.contains(remoteIP.String()) {
 		return fmt.Errorf("too many attempts")
 	}
-	srv.inboundHistory.add(remoteIP.String(), now.Add(inboundThrottleTime))
+	if srv.Net == Consensus {
+		srv.inboundHistory.add(remoteIP.String(), now.Add(acnInboundThrottleTime))
+	} else {
+		srv.inboundHistory.add(remoteIP.String(), now.Add(inboundThrottleTime))
+	}
 	return nil
 }
 
 func (srv *Server) processPeerSuspension(pd peerDrop) {
 	var p2pError *peerError
 	var protoError *ProtocolError
-	if errors.As(pd.err, &protoError) {
-		srv.suspended.add(pd.ID().String(), srv.suspended.currentBlock()+protoError.Suspension())
-	} else if errors.As(pd.err, &p2pError) {
+	var reason DiscReason
+
+	switch {
+	case errors.As(pd.err, &protoError):
+		if protoError.Suspension() > 0 {
+			srv.suspended.add(pd.ID().String(), srv.suspended.currentBlock()+protoError.Suspension())
+		}
+	case errors.As(pd.err, &p2pError):
 		switch p2pError.code {
 		case errInvalidMsgCode, errInvalidMsg:
 			srv.suspended.add(pd.ID().String(), srv.suspended.currentBlock()+p2pErrorSuspensionSpan)
 		}
+	case errors.As(pd.err, &reason):
+		if reason == DiscSyncFailed {
+			now := srv.clock.Now()
+			srv.suspendedForTimespan.add(pd.ID().String(), now.Add(syncFailedSuspensionSpan))
+		}
+	default:
+		// do nothing, no suspension
 	}
+
 }
 
 // SetupConn runs the handshakes and attempts to add the connection
@@ -1323,6 +1369,14 @@ func (srv *Server) runPeer(p *Peer) {
 		RemoteAddress: p.RemoteAddr().String(),
 		LocalAddress:  p.LocalAddr().String(),
 	})
+}
+
+func (srv *Server) Committee() []*enode.Node {
+	srv.enodeMu.RLock()
+	defer srv.enodeMu.RUnlock()
+	committee := make([]*enode.Node, len(srv.committee))
+	copy(committee, srv.committee)
+	return committee
 }
 
 // NodeInfo represents a short summary of the information known about the host.

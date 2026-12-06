@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"errors"
+	"github.com/ethereum/go-ethereum/common/mclock"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/crypto"
@@ -18,7 +19,7 @@ func newSuspensionTestServer(t *testing.T) *Server {
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
 	return &Server{
-		Config:    Config{MaxPeers: 10, PrivateKey: key},
+		Config:    Config{MaxPeers: 10, PrivateKey: key, clock: mclock.System{}},
 		localnode: enode.NewLocalNode(db, key),
 	}
 }
