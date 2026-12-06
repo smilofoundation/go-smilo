@@ -2,25 +2,24 @@ package autonity_tendermint_0130_test
 
 import (
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
-	"go-smilo/src/blockchain/smilobft/crypto/blst"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130/bindings"
 	"math"
 	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 
 	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
-	"go-smilo/src/blockchain/smilobft/p2p/enode"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
-// deployedContracts is a chain of four validators of 100 Newton each, with the contracts of the genesis deployed.
+// deployedContracts is a chain of the four validators of the test config (10000 Newton each, as the genesis of the
+// validators says), with the contracts of the
+// genesis deployed.
 type deployedContracts struct {
 	t               *testing.T
 	contracts       *autonity.ProtocolContracts
@@ -28,49 +27,25 @@ type deployedContracts struct {
 	statedb         *state.StateDB
 	addresses       []common.Address
 	unbondingPeriod int64
+	epochPeriod     int64
 	operator        common.Address
 	provider        func(header *types.Header, origin common.Address, statedb vm.StateDB) *vm.EVM
 }
 
 func newDeployedContracts(t *testing.T) *deployedContracts {
-	const unbondingPeriod = 60
-	genesis := &params.AutonityContractGenesis{
-		Operator: common.Address{0x66}, Treasury: common.Address{0x77},
-		MinBaseFee: 5000, EpochPeriod: 3, UnbondingPeriod: unbondingPeriod, BlockPeriod: 1, MaxCommitteeSize: 10, DelegationRate: 1000,
-	}
+	config := testConfig(t)
+	genesis := config.AutonityContractConfig
+	genesis.UnbondingPeriod = 60
 	var addresses []common.Address
-	for i := 0; i < 4; i++ {
-		key, err := crypto.GenerateKey()
-		require.NoError(t, err)
-		address := crypto.PubkeyToAddress(key.PublicKey)
-		addresses = append(addresses, address)
-		url := enode.NewV4(&key.PublicKey, []byte{127, 0, 0, 1}, 30303+i, 30303+i).String()
-		consensusKey, err := blst.RandKey()
-		require.NoError(t, err)
-		genesis.Validators = append(genesis.Validators, &params.Validator{Enode: url, BondedStake: big.NewInt(100), Treasury: address, OracleAddress: address, ConsensusKey: consensusKey.PublicKey().Marshal()})
+	for _, validator := range genesis.Validators {
+		addresses = append(addresses, *validator.NodeAddress)
 	}
-	require.NoError(t, genesis.Prepare(params.AutonityVersionTendermint))
-	config := &params.ChainConfig{
-		ChainID: big.NewInt(1), HomesteadBlock: big.NewInt(0), EIP150Block: big.NewInt(0), EIP155Block: big.NewInt(0),
-		EIP158Block: big.NewInt(0), ByzantiumBlock: big.NewInt(0), ConstantinopleBlock: big.NewInt(0),
-		PetersburgBlock: big.NewInt(0), IstanbulBlock: big.NewInt(0), Tendermint: &params.TendermintConfig{},
-		AutonityContractConfig: genesis, AccountabilityConfig: &params.TestAccountabilityConfig,
-	}
-	db := rawdb.NewMemoryDatabase()
-	statedb, err := state.New(common.Hash{}, state.NewDatabase(db), nil)
-	require.NoError(t, err)
-	provider := evm(config)
-	genesisContracts, err := autonity.NewGenesisEVMContract(func(statedb vm.StateDB) *vm.EVM {
-		return provider(nil, params.DeployerAddress, statedb)
-	}, statedb, db, config)
-	require.NoError(t, err)
-	require.NoError(t, autonity.DeployContracts(config, nil, genesisContracts))
+	db, statedb, provider := deployGenesis(t, config, nil)
 	contracts, err := autonity.NewProtocolContracts(config, db, provider, nil)
 	require.NoError(t, err)
-	contractABI := contracts.ABI()
 
-	return &deployedContracts{t: t, contracts: contracts, contractABI: contractABI, statedb: statedb, addresses: addresses,
-		unbondingPeriod: unbondingPeriod, operator: genesis.Operator, provider: provider}
+	return &deployedContracts{t: t, contracts: contracts, contractABI: contracts.ABI(), statedb: statedb, addresses: addresses,
+		unbondingPeriod: int64(genesis.UnbondingPeriod), epochPeriod: int64(genesis.EpochPeriod), operator: genesis.Operator, provider: provider}
 }
 
 func (d *deployedContracts) header(number int64) *types.Header {
@@ -94,10 +69,10 @@ func (d *deployedContracts) newton(number int64, account common.Address) *big.In
 	return balance
 }
 
-func (d *deployedContracts) validator(number int64, address common.Address) autonity.AutonityValidator {
+func (d *deployedContracts) validator(number int64, address common.Address) bindings.IAutonityValidator {
 	d.t.Helper()
-	v, err := d.contracts.Validator(d.statedb, d.header(number), address)
-	require.NoError(d.t, err)
+	var v bindings.IAutonityValidator
+	require.NoError(d.t, d.contractABI.Unpack(&v, "getValidator", d.call(number, address, "getValidator", address)))
 	return v
 }
 
@@ -109,18 +84,19 @@ func TestSelfUnbondingGivesTheStakeBack(t *testing.T) {
 	contracts, statedb, addresses, unbondingPeriod := d.contracts, d.statedb, d.addresses, d.unbondingPeriod
 	header, call, newton := d.header, d.call, d.newton
 	validator := addresses[0]
-	stakeOf := func(number int64) autonity.AutonityValidator { return d.validator(number, validator) }
+	stake := new(big.Int).Set(params.TestAutonityContractConfig.Validators[0].BondedStake)
+	stakeOf := func(number int64) bindings.IAutonityValidator { return d.validator(number, validator) }
 
 	// the genesis finalizes its initialization: the validators are bonded, their account holds nothing
-	_, _, err := contracts.FinalizeAndGetCommittee(header(1), statedb)
+	_, _, _, err := contracts.FinalizeAndGetCommittee(header(1), statedb)
 	require.NoError(t, err)
 	require.Equal(t, 0, big.NewInt(0).Cmp(newton(1, validator)), "all the Newton of the validator is bonded")
-	require.Equal(t, 0, big.NewInt(100).Cmp(stakeOf(1).BondedStake))
+	require.Equal(t, 0, stake.Cmp(stakeOf(1).BondedStake))
 
 	call(2, validator, "unbond", validator, big.NewInt(40))
 	released := int64(0)
 	for number := int64(2); number < 2+3*unbondingPeriod; number++ {
-		_, _, err := contracts.FinalizeAndGetCommittee(header(number), statedb)
+		_, _, _, err := contracts.FinalizeAndGetCommittee(header(number), statedb)
 		require.NoError(t, err)
 		if newton(number, validator).Sign() > 0 {
 			released = number
@@ -131,8 +107,9 @@ func TestSelfUnbondingGivesTheStakeBack(t *testing.T) {
 	require.True(t, released >= 2+unbondingPeriod, "the stake came back at block %d, before the unbonding period", released)
 	require.Equal(t, 0, big.NewInt(40).Cmp(newton(released, validator)), "the Newton of the account")
 	v := stakeOf(released)
-	require.Equal(t, 0, big.NewInt(60).Cmp(v.BondedStake), "bonded stake %v", v.BondedStake)
-	require.Equal(t, 0, big.NewInt(60).Cmp(v.SelfBondedStake), "self bonded stake %v", v.SelfBondedStake)
+	left := new(big.Int).Sub(stake, big.NewInt(40))
+	require.Equal(t, 0, left.Cmp(v.BondedStake), "bonded stake %v", v.BondedStake)
+	require.Equal(t, 0, left.Cmp(v.SelfBondedStake), "self bonded stake %v", v.SelfBondedStake)
 	require.Zero(t, v.SelfUnbondingStake.Sign(), "nothing is left to unbond: %v", v.SelfUnbondingStake)
 	require.Zero(t, v.SelfUnbondingStakeLocked.Sign(), "nothing is locked: %v", v.SelfUnbondingStakeLocked)
 }
@@ -144,7 +121,7 @@ func TestSelfUnbondingGivesTheStakeBack(t *testing.T) {
 func TestBondingToAValidatorWhichIsNotActiveAnyMoreIsRefused(t *testing.T) {
 	d := newDeployedContracts(t)
 	validator, delegator := d.addresses[0], d.addresses[1]
-	_, _, err := d.contracts.FinalizeAndGetCommittee(d.header(1), d.statedb)
+	_, _, _, err := d.contracts.FinalizeAndGetCommittee(d.header(1), d.statedb)
 	require.NoError(t, err)
 
 	// the delegator has 40 Newton, minted by the operator, and bonds them to the validator which is active
@@ -156,10 +133,10 @@ func TestBondingToAValidatorWhichIsNotActiveAnyMoreIsRefused(t *testing.T) {
 	// the treasury of the validator pauses it before the end of the epoch
 	d.call(2, validator, "pauseValidator", validator)
 
-	for number := int64(2); number < 10; number++ {
-		_, _, err := d.contracts.FinalizeAndGetCommittee(d.header(number), d.statedb)
+	for number := int64(2); number < d.epochPeriod+2; number++ {
+		_, _, _, err := d.contracts.FinalizeAndGetCommittee(d.header(number), d.statedb)
 		require.NoError(t, err)
 	}
-	require.Equal(t, 0, big.NewInt(40).Cmp(d.newton(10, delegator)), "the refused bonding gives the Newton back")
-	require.Equal(t, 0, big.NewInt(100).Cmp(d.validator(10, validator).BondedStake), "the stake of the validator did not grow")
+	require.Equal(t, 0, big.NewInt(40).Cmp(d.newton(d.epochPeriod+2, delegator)), "the refused bonding gives the Newton back")
+	require.Equal(t, 0, params.TestAutonityContractConfig.Validators[0].BondedStake.Cmp(d.validator(d.epochPeriod+2, validator).BondedStake), "the stake of the validator did not grow")
 }

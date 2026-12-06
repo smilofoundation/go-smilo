@@ -41,15 +41,15 @@ contract("Oracle", accounts => {
       await autonity.bond(nodeAddr, 10, {from: accounts[8]});
 
       // wait for epoch to end so that accounts[8] becomes a committee member
-      let currentEpoch = (await autonity.epochID()).toNumber()
+      let currentEpoch = (await autonity.getEpochID()).toNumber()
       for (;;){
         await utils.timeout(5000)
-        let epoch = (await autonity.epochID()).toNumber()
+        let epoch = (await autonity.getEpochID()).toNumber()
         if(epoch > currentEpoch){
           break;
         }
       }
-      
+
       // wait for an additional oracle round so that he is a "fully valid" oracle voter
       let currentRound = (await oracle.getRound()).toNumber()
       for (;;){
@@ -76,8 +76,8 @@ contract("Oracle", accounts => {
       const proposerInitBalance = toBN(await web3.eth.getBalance(proposer));
       const autonityInitBalance = toBN(await web3.eth.getBalance(autonity.address));
 
-      await oracle.vote(0, [], 0, {from:accounts[8]});
-     
+      await oracle.vote(0, [], 0, 0, {from:accounts[8]});
+
       // check that voter balance did not change (refund was successfull)
       const updatedBalance = toBN(await web3.eth.getBalance(accounts[8]))
       assert.equal(updatedBalance.toString(), origBalance.toString());
@@ -90,18 +90,18 @@ contract("Oracle", accounts => {
       assert.equal(await web3.eth.getBalance(autonity.address), autonityInitBalance.toString(), "autonity balance changed");
     });
     it('double vote, only first is refunded', async function () {
-      let currentEpoch = (await autonity.epochID()).toNumber()
+      let currentEpoch = (await autonity.getEpochID()).toNumber()
       const proposer = accounts[2];
       let proposerInitBalance = toBN(await web3.eth.getBalance(proposer));
       let autonityInitBalance = toBN(await web3.eth.getBalance(autonity.address));
-      
+
       // first vote gets refunded
       let origBalance = toBN(await web3.eth.getBalance(accounts[8]));
       let round = await oracle.getRound()
-      await oracle.vote(0, [], 0, {from:accounts[8]});
+      await oracle.vote(0, [], 0, 0, {from:accounts[8]});
       let updatedBalance = toBN(await web3.eth.getBalance(accounts[8]))
       assert.equal(updatedBalance.toString(), origBalance.toString());
-      
+
       /*
        * normally the baseFee gets sent to the Autonity Contract for redistribution and the tip to the block proposer (see core/state_transition.go TransitionDb())
        * since for the oracle vote we are refunding both the baseFee and the tip, the balance of the AC and the block proposer should not change.
@@ -112,18 +112,18 @@ contract("Oracle", accounts => {
       // make sure we are still in the same round
       round2 = await oracle.getRound()
       assert.equal(round.toString(),round2.toString())
-      
+
       // second vote should fail, with !=0 gas expense
       await truffleAssert.fails(
-        oracle.vote(0,[],0,{from:accounts[8]}),
-        truffleAssert.ErrorType.REVERT,
-        "already voted"
+          oracle.vote(0, [], 0, 0,{from:accounts[8]}),
+          truffleAssert.ErrorType.REVERT,
+          "already voted"
       );
       let failedTxHash = (await web3.eth.getBlock("latest")).transactions[0]
       const tx = await web3.eth.getTransaction(failedTxHash);
       const receipt = await web3.eth.getTransactionReceipt(failedTxHash);
       assert.equal(receipt.status,false)
-      
+
       // compute total gasCost, baseFee and effectiveTip
       txBlock = await web3.eth.getBlock(tx.blockNumber)
       baseFee = toBN(txBlock.baseFeePerGas)
@@ -134,11 +134,11 @@ contract("Oracle", accounts => {
 
       // gasCost = baseCost + tip
       assert.equal(gasCost.toString(),baseCost.add(tip).toString())
-    
+
       // make sure that we are still in the same epoch --> no fee redistribution has happened
-      let epoch = (await autonity.epochID()).toNumber()
+      let epoch = (await autonity.getEpochID()).toNumber()
       assert.equal(epoch,currentEpoch)
-      
+
       // gasCost should have been spent
       updatedBalance2 = toBN(await web3.eth.getBalance(accounts[8]))
       assert.equal(updatedBalance2.toString(), updatedBalance.sub(gasCost).toString());

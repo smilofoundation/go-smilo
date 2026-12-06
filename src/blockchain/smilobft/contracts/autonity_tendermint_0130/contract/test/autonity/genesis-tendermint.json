@@ -6,12 +6,19 @@
       "delegationRate": 1000,
       "blockPeriod": 1,
       "maxCommitteeSize": 7,
+      "gasLimit": 20000000,
+      "gasLimitBoundDivisor": 1024,
+      "baseFeeChangeDenominator":8,
+      "elasticityMultiplier":2,
       "unbondingPeriod": 120,
       "epochPeriod": 30,
       "treasury": "0x4b07239bd581d21aefcdee0c6db38070f9a5fd2d",
+      "withheldRewardsPool": "0x4b07239bd581d21aefcdee0c6db38070f9a5fd2d",
       "treasuryFee": 150000000,
       "operator": "0x4b07239bd581d21aefcdee0c6db38070f9a5fd2d",
       "initialInflationReserve": "0x2116545850052128000000",
+      "skipGenesisVerification": true,
+      "clusteringThreshold": 64,
       "validators": [
         {
           "enode": "enode://e766ac390e2d99b559aef773c3656fa8d50df2310496ac26ca6c3fc84e21dabb8a0162cc8e34f938d45e0a8ed04955f8ddf1c380182f8ef17a3f08885064505f@172.25.0.11:30303",
@@ -27,12 +34,23 @@
     },
     "accountability": {
       "innocenceProofSubmissionWindow": 30,
-      "baseSlashingRateLow": 500,
-      "baseSlashingRateMid": 1000,
-      "collusionFactor": 550,
-      "historyFactor": 750,
-      "jailFactor": 60,
-      "slashingRatePrecision": 10000
+      "delta": 10,
+      "range": 256,
+      "baseSlashingRateLow": 400,
+      "baseSlashingRateMid": 600,
+      "baseSlashingRateHigh": 800,
+      "collusionFactor": 200,
+      "historyFactor": 500,
+      "jailFactor": 48
+    },
+   	"omissionAccountability": {
+      "inactivityThreshold": 1000,
+      "lookbackWindow": 10,  
+      "pastPerformanceWeight": 1000,
+      "initialJailingPeriod": 300,
+      "initialProbationPeriod": 24,
+      "initialSlashingRate": 25,
+      "delta": 5
     },
     "testMode": true
   },

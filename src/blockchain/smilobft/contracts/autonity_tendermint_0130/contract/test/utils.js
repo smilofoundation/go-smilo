@@ -4,13 +4,14 @@ const config = require('./config');
 const exec = util.promisify(require('child_process').exec);
 const Autonity = artifacts.require("Autonity");
 const Accountability = artifacts.require("Accountability");
+const OmissionAccountability = artifacts.require("OmissionAccountability");
 const UpgradeManager = artifacts.require("UpgradeManager");
 const Oracle = artifacts.require("Oracle")
 const Acu = artifacts.require("ACU")
 const SupplyControl = artifacts.require("SupplyControl")
-const Stabilization = artifacts.require("Stabilization")
+const Stabilization = artifacts.require("StabilizationMock")
 const InflationController = artifacts.require("InflationController")
-const NonStakableVesting = artifacts.require("NonStakableVesting")
+const AuctioneerMock = artifacts.require("AuctioneerMock")
 const AutonityTest = artifacts.require("AutonityTest");
 const mockEnodeVerifier = artifacts.require("MockEnodeVerifier")
 const mockCommitteeSelector = artifacts.require("MockCommitteeSelector")
@@ -19,6 +20,7 @@ const ec = new EC('secp256k1');
 const keccak256 = require('keccak256');
 const ethers = require('ethers');
 const truffleAssert = require('truffle-assertions');
+const {SLASHING_RATE_PRECISION} = require("./config");
 
 // Validator Status in Autonity Contract
 const ValidatorState = {
@@ -28,36 +30,23 @@ const ValidatorState = {
   jailbound : 3
 }
 
-
-// end epoch so the LastEpochBlock is closer
-// then set epoch period 
-async function shortenEpochPeriod(autonity, epochPeriod, operator, deployer) {
-  await endEpoch(autonity, operator, deployer);
-  await autonity.setEpochPeriod(epochPeriod, {from: operator});
-}
-
-// while testing we might ran into situations were currentHeight > lastEpochBlock + epochPeriod
-// in this case in order to be able to finalize we need to setEpochPeriod to a bigger value
-// also we need to take into account that if we are running against autonity, the network will keep mining as we do these operations
 async function endEpoch(contract,operator,deployer){
-  let lastEpochBlock = (await contract.getLastEpochBlock()).toNumber();
-  let currentHeight = await web3.eth.getBlockNumber();
-  let currentEpoch = (await contract.epochID()).toNumber()
-  let delta = currentHeight - lastEpochBlock
-  let epochPeriod = delta + 5
+  let epochPeriod = (await contract.getEpochPeriod()).toNumber();
+  let currentEpoch = (await contract.getEpochID()).toNumber();
+  let nextEpochBlock = (await contract.getNextEpochBlock()).toNumber();
 
-  await contract.setEpochPeriod(epochPeriod,{from: operator})
-
-  assert.equal(epochPeriod,(await contract.getEpochPeriod()).toNumber())
-
-  // close epoch
-  for (let i=0;i<(lastEpochBlock + epochPeriod) - currentHeight;i++) {
-    let height = await web3.eth.getBlockNumber()
-    contract.finalize({from: deployer})
-    await waitForNewBlock(height);
-  }
-  let newEpoch = (await contract.epochID()).toNumber()
-  assert.equal(currentEpoch+1,newEpoch)
+    for (let i=0;i<=epochPeriod;i++) {
+      contract.finalize({from: deployer})
+      let newEpochID = (await contract.getEpochID()).toNumber()
+      if (newEpochID === currentEpoch+1) {
+        console.log("epoch ended successfully", "new epoch ID: ", newEpochID)
+        break;
+      }
+      let height = await web3.eth.getBlockNumber()
+      console.log("end epoch for AC contract, ", "current height: ", height, "epoch ID: ",
+          newEpochID, "nextEpochBlock", nextEpochBlock, "epoch period: ", epochPeriod);
+      await waitForNewBlock(height);
+    }
 }
 
 async function validatorState(autonity, validatorAddresses) {
@@ -147,10 +136,10 @@ async function mockEnodePrecompile() {
       const verifyEnodeAddr = "0x00000000000000000000000000000000000000ff";
       await setCode(verifyEnodeAddr, code, "enode verifier").then(
         (result) => {
-            console.log(result); 
+            console.log(result);
         },
         (error) => {
-            console.log(error); 
+            console.log(error);
     });
 }
 
@@ -163,10 +152,10 @@ async function mockCommitteeSelectorPrecompile() {
   const contractAddress = "0x00000000000000000000000000000000000000fa";
   await setCode(contractAddress, code, "committee selector").then(
     (result) => {
-        console.log(result); 
+        console.log(result);
     },
     (error) => {
-        console.log(error); 
+        console.log(error);
     });
 }
 
@@ -205,7 +194,7 @@ async function _mineEmptyBlock() {
       method: "evm_mine",
     }, (err, res) => {
       if (res?.result) { resolve(); }
-      else { 
+      else {
         reject();
       }
     });
@@ -220,74 +209,91 @@ const createAutonityTestContract = async (validators, autonityConfig, deployer) 
   return AutonityTest.new(validators, autonityConfig, deployer);
 }
 
-async function initialize(autonity, autonityConfig, validators, accountabilityConfig, deployer, operator, shortenEpoch) {
-  await autonity.finalizeInitialization({from: deployer});
+async function initialize(autonity, autonityConfig, validators, accountabilityConfig, omissionAccountabilityConfig, deployer, operator) {
+  await autonity.finalizeInitialization(omissionAccountabilityConfig.delta,{from:deployer});
 
   // accountability contract
   const accountability = await Accountability.new(autonity.address, accountabilityConfig, {from: deployer});
-  
+
   // oracle contract
-  let voters = validators.map((item, index) => (item.oracleAddress));
-  const oracle = await Oracle.new(voters, autonity.address, operator, [], 30, {from: deployer});
+  let voters = validators.map((item) => (item.oracleAddress));
+  let treasuries = validators.map((item) => (item.treasury));
+  let nodes = validators.map((item) => (item.nodeAddress));
+  const oracle = await Oracle.new(voters, nodes, treasuries, [], {
+    autonity: autonity.address,
+    operator,
+    votePeriod: 3,
+    outlierDetectionThreshold: 100,
+    outlierSlashingThreshold: 100,
+    baseSlashingRate: 10,
+    nonRevealThreshold: 3,
+    revealResetInterval: 10,
+    slashingRateCap: 1000,
+  }, {from: deployer});
 
   // acu contract (temporary empty basket and scale = 2)
   const acu = await Acu.new([], [], 2, autonity.address, operator, oracle.address, {from: deployer});
-  
+
   // supply control contract. we will set the stabilizer address later
   const supplyControl = await SupplyControl.new(autonity.address,operator,"0x0000000000000000000000000000000000000000",{from:deployer,value:1})
-
-  // stabilization contract, random temporary config and zeroAddress as collateral token
-
-  const stabilization = await Stabilization.new(config.STABILIZATION_CONFIG,autonity.address,operator,oracle.address,supplyControl.address,"0x0000000000000000000000000000000000000000",{from:deployer})
+  const auctioneer = await AuctioneerMock.new({from:deployer});
+  const stabilization = await Stabilization.new({from:deployer});
   const upgradeManager = await UpgradeManager.new(autonity.address,operator,{from:deployer})
 
-  await supplyControl.setStabilizer(stabilization.address,{from:operator});
-  
-  // non stakable contract
-  const nonStakableVesting = await NonStakableVesting.new(autonity.address, operator, {from: deployer})
-  
+  // omission accountability contract
+  const omissionAccountability = await OmissionAccountability.new(autonity.address, operator, omissionAccountabilityConfig, {from:deployer})
+
+  await autonity.setSupplyControlContract(supplyControl.address, {from: operator});
+  await autonity.setAuctioneerContract(auctioneer.address, {from: operator});
+  await autonity.setStabilizationContract(stabilization.address, {from: operator});
   await autonity.setAccountabilityContract(accountability.address, {from:operator});
   await autonity.setAcuContract(acu.address, {from: operator});
-  await autonity.setSupplyControlContract(acu.address, {from: operator});
-  await autonity.setStabilizationContract(acu.address, {from: operator});
   await autonity.setOracleContract(oracle.address, {from:operator});
   await autonity.setUpgradeManagerContract(upgradeManager.address, {from:operator});
-  await autonity.setNonStakableVestingContract(nonStakableVesting.address, {from: operator})
+  await autonity.setOmissionAccountabilityContract(omissionAccountability.address, {from: operator});
 
-  if (shortenEpoch) {
-    await shortenEpochPeriod(autonity, autonityConfig.protocol.epochPeriod, operator, deployer);
-  }
 }
 
 // deploys protocol contracts
 // set shortenEpoch = false if no need to call utils.endEpoch
-const deployContracts = async (validators, autonityConfig, accountabilityConfig, deployer, operator, shortenEpoch = true) => {
+const deployContracts = async (validators, autonityConfig, accountabilityConfig, omissionAccountabilityConfig, deployer, operator, shortenEpoch = true) => {
     // we deploy first the inflation controller contract because it requires a genesis timestamp
     // greater than the one of the autonity contract. This is obviously not going to happen for a real network but
     // we can't really simulate a proper genesis sequence with truffle. As consequence all calculations
     // regarding the inflation rate will be wrong here which should be tested using the native go framework.
     const inflationController = await InflationController.new(config.INFLATION_CONTROLLER_CONFIG ,{from:deployer})
-    // autonity contract
-    const autonity = await createAutonityContract(validators, autonityConfig, {from: deployer});
-    await autonity.setInflationControllerContract(inflationController.address, {from:operator});
-    await initialize(autonity, autonityConfig, validators, accountabilityConfig, deployer, operator, shortenEpoch);
 
+    const autonity = await createAutonityContract(validators, autonityConfig, {from: deployer});
+
+    // now init autonity contract with sub protocol contracts, otherwise finalize() will be reverted.
+    await autonity.setInflationControllerContract(inflationController.address, {from:operator});
+    await initialize(autonity, autonityConfig, validators, accountabilityConfig, omissionAccountabilityConfig, deployer, operator);
     return autonity;
 };
 
 // deploys AutonityTest, a contract inheriting Autonity and exposing the "_applyNewCommissionRates" function
 // set shortenEpoch = false if no need to call utils.endEpoch
-const deployAutonityTestContract = async (validators, autonityConfig, accountabilityConfig, deployer, operator, shortenEpoch = true) => {
+const deployAutonityTestContract = async (validators, autonityConfig, accountabilityConfig, omissionAccountabilityConfig, deployer, operator, shortenEpoch = true) => {
     const inflationController = await InflationController.new(config.INFLATION_CONTROLLER_CONFIG,{from:deployer})
+
     const autonityTest = await createAutonityTestContract(validators, autonityConfig, {from: deployer});
+
+    // now init autonity contract with sub protocol contracts, otherwise finalize() will be reverted.
     await autonityTest.setInflationControllerContract(inflationController.address, {from:operator});
-    await initialize(autonityTest, autonityConfig, validators, accountabilityConfig, deployer, operator, shortenEpoch);
+    await initialize(autonityTest, autonityConfig, validators, accountabilityConfig, omissionAccountabilityConfig, deployer, operator);
     return autonityTest;
 };
 
 function ruleToRate(accountabilityConfig,rule){
-  //TODO(lorenzo) create mapping rule to rate once finalized in autonity.sol. bypass severity conversion?
-  return accountabilityConfig.baseSlashingRateMid
+  if(rule == 9) { // equivocation
+    return accountabilityConfig.baseSlashingRates.low
+  }
+  if(rule >= 0 && rule <= 6) {
+    return accountabilityConfig.baseSlashingRates.mid
+  }
+  if(rule == 7 || rule == 8){ // invalid proposal and invalid proposer
+    return accountabilityConfig.baseSlashingRates.high
+  }
 }
 
 async function signTransaction(from, to, privateKey, methodRequest = null) {
@@ -402,10 +408,8 @@ function keccakHash(input) {
   return keccak256(Buffer.from(input)).toString('hex');
 }
 
-async function slash(config, accountability, epochOffenceCount, offender, reporter) {
+async function slash(config, accountability, epochOffenceCount, offender, reporter, epochPeriod) {
   const event = {
-    "chunks": 1,
-    "chunkId": 1,
     "eventType": 0,
     "rule": 0, // PN rule --> severity mid
     "reporter": reporter,
@@ -417,13 +421,13 @@ async function slash(config, accountability, epochOffenceCount, offender, report
     "reportingBlock": 2,
     "messageHash": 0,
   }
-  let tx = await accountability.slash(event, epochOffenceCount);
+  let tx = await accountability.slash(event, epochOffenceCount, epochPeriod);
   let txEvent;
   truffleAssert.eventEmitted(tx, 'SlashingEvent', (ev) => {
     txEvent = ev;
     return ev.amount.toNumber() > 0;
   });
-  let slashingRate = ruleToRate(config, event.rule) / config.slashingRatePrecision;
+  let slashingRate = ruleToRate(config, event.rule) / SLASHING_RATE_PRECISION;
   return {txEvent, slashingRate};
 }
 

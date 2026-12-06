@@ -1,7 +1,6 @@
 package autonity_tendermint_0130_test
 
 import (
-	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"math"
 	"math/big"
 	"testing"
@@ -17,7 +16,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
-	"go-smilo/src/blockchain/smilobft/p2p/enode"
+	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/params/generated"
 )
@@ -45,85 +44,76 @@ func evm(config *params.ChainConfig) autonity.EVMProvider {
 	}
 }
 
-// Deploys the contracts of the genesis (Autonity, Accountability, Oracle and the ASM ones) and runs every
-// call which the node makes on the Autonity contract, so that the Go bindings can't drift from the contract.
-func TestDefaultContractBindings(t *testing.T) {
+// testConfig is the chain config of the tests: the test chain of params (four validators of the test keys) with a
+// random operator, a Tendermint chain (the protocol contracts are larger than what EIP-170 allows elsewhere).
+func testConfig(t *testing.T) *params.ChainConfig {
 	operatorKey, err := crypto.GenerateKey()
 	require.NoError(t, err)
-	operator := crypto.PubkeyToAddress(operatorKey.PublicKey)
+	config := *params.TestTendermintChainConfig
+	genesis := *params.TestTendermintChainConfig.AutonityContractConfig
+	genesis.Operator = crypto.PubkeyToAddress(operatorKey.PublicKey)
+	config.AutonityContractConfig = &genesis
+	config.Tendermint = &params.TendermintConfig{}
+	config.HomesteadBlock, config.EIP150Block, config.EIP155Block, config.EIP158Block = big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0)
+	config.ByzantiumBlock, config.ConstantinopleBlock, config.PetersburgBlock, config.IstanbulBlock = big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0)
+	return &config
+}
 
-	const minBaseFee = 5000
-	genesis := &params.AutonityContractGenesis{
-		Operator:         operator,
-		Treasury:         common.Address{0x77},
-		MinBaseFee:       minBaseFee,
-		EpochPeriod:      3,
-		UnbondingPeriod:  60,
-		BlockPeriod:      1,
-		MaxCommitteeSize: 10,
-		DelegationRate:   1000,
+// genesisBonds gives every validator of the config its stake in Newton, bonded to itself.
+func genesisBonds(config *params.ChainConfig, stake int64) autonity.GenesisBonds {
+	var bonds autonity.GenesisBonds
+	for _, validator := range config.AutonityContractConfig.Validators {
+		bonds = append(bonds, autonity.GenesisBond{
+			Staker:        *validator.NodeAddress,
+			NewtonBalance: big.NewInt(stake),
+			Bonds:         []autonity.Delegation{{Validator: *validator.NodeAddress, Amount: big.NewInt(stake)}},
+		})
 	}
-	var validators, oracleAddresses []common.Address
-	var enodes []string
-	for i := 0; i < 4; i++ {
-		key, err := crypto.GenerateKey()
-		require.NoError(t, err)
-		address := crypto.PubkeyToAddress(key.PublicKey)
-		oracleKey, err := crypto.GenerateKey()
-		require.NoError(t, err)
-		oracleAddress := crypto.PubkeyToAddress(oracleKey.PublicKey)
-		oracleAddresses = append(oracleAddresses, oracleAddress)
-		url := enode.NewV4(&key.PublicKey, []byte{127, 0, 0, 1}, 30303+i, 30303+i).String()
-		consensusKey, err := blst.RandKey()
-		require.NoError(t, err)
-		validators = append(validators, address)
-		enodes = append(enodes, url)
-		genesis.Validators = append(genesis.Validators, &params.Validator{Enode: url, BondedStake: big.NewInt(100), Treasury: address, OracleAddress: oracleAddress, ConsensusKey: consensusKey.PublicKey().Marshal()})
-	}
-	require.NoError(t, genesis.Prepare(params.AutonityVersionTendermint))
+	return bonds
+}
 
-	config := &params.ChainConfig{
-		ChainID:                big.NewInt(1),
-		HomesteadBlock:         big.NewInt(0),
-		EIP150Block:            big.NewInt(0),
-		EIP155Block:            big.NewInt(0),
-		EIP158Block:            big.NewInt(0),
-		ByzantiumBlock:         big.NewInt(0),
-		ConstantinopleBlock:    big.NewInt(0),
-		PetersburgBlock:        big.NewInt(0),
-		IstanbulBlock:          big.NewInt(0),
-		Tendermint:             &params.TendermintConfig{},
-		AutonityContractConfig: genesis,
-		AccountabilityConfig:   &params.TestAccountabilityConfig,
-	}
+// deployGenesis runs the genesis sequence of the config on a new state: the ten protocol contracts are deployed, the
+// stake of the validators is minted and bonded.
+func deployGenesis(t *testing.T, config *params.ChainConfig, bonds autonity.GenesisBonds) (ethdb.Database, *state.StateDB, autonity.EVMProvider) {
 	db := rawdb.NewMemoryDatabase()
 	statedb, err := state.New(common.Hash{}, state.NewDatabase(db), nil)
 	require.NoError(t, err)
+	provider := evm(config)
+	require.NoError(t, autonity.ExecuteGenesisSequence(config, bonds, provider(nil, params.DeployerAddress, statedb)))
+	return db, statedb, provider
+}
 
+// Deploys the contracts of the genesis (the ten protocol contracts of Autonity 1.1.1) and runs every call which the
+// node makes on the Autonity contract, so that the Go bindings can't drift from the contract.
+func TestDefaultContractBindings(t *testing.T) {
+	config := testConfig(t)
+	genesis := config.AutonityContractConfig
+	operator := genesis.Operator
+	var validators, oracleAddresses []common.Address
+	for _, validator := range genesis.Validators {
+		validators = append(validators, *validator.NodeAddress)
+		oracleAddresses = append(oracleAddresses, validator.OracleAddress)
+	}
+
+	db, statedb, provider := deployGenesis(t, config, genesisBonds(config, 100))
 	header := func(number int64) *types.Header {
 		return &types.Header{Number: big.NewInt(number), GasLimit: math.MaxUint64 / 2, Difficulty: big.NewInt(1)}
 	}
-	block := func(number int64) *types.Block { return types.NewBlockWithHeader(header(number)) }
-
-	provider := evm(config)
-	genesisContracts, err := autonity.NewGenesisEVMContract(func(statedb vm.StateDB) *vm.EVM {
-		return provider(nil, params.DeployerAddress, statedb)
-	}, statedb, db, config)
-	require.NoError(t, err)
-	require.NoError(t, autonity.DeployContracts(config, nil, genesisContracts))
 
 	contracts, err := autonity.NewProtocolContracts(config, db, provider, nil)
 	require.NoError(t, err)
 	contractABI := contracts.ABI()
 
-	for name, address := range map[string]common.Address{
+	// every protocol contract is deployed at its address (a missing deployment fails here)
+	deployed := map[string]common.Address{
 		"autonity": params.AutonityContractAddress, "accountability": params.AccountabilityContractAddress,
 		"oracle": params.OracleContractAddress, "acu": params.ACUContractAddress,
 		"supply control": params.SupplyControlContractAddress, "stabilization": params.StabilizationContractAddress,
-		// 0.14.0: the inflation controller and the two vesting contracts (the upgrade manager came with 0.13.0)
 		"upgrade manager": params.UpgradeManagerContractAddress, "inflation controller": params.InflationControllerContractAddress,
-		"stakable vesting": params.StakableVestingContractAddress, "non stakable vesting": params.NonStakableVestingContractAddress,
-	} {
+		"omission accountability": params.OmissionAccountabilityContractAddress, "auctioneer": params.AuctioneerContractAddress,
+	}
+	require.Len(t, deployed, len(params.ProtocolContracts), "the test lists every protocol contract")
+	for name, address := range deployed {
 		assert.NotEmpty(t, statedb.GetCode(address), "the %s contract is deployed at genesis", name)
 	}
 
@@ -139,20 +129,24 @@ func TestDefaultContractBindings(t *testing.T) {
 
 	whitelist, err := contracts.ValidatorEnodes(statedb, header(2))
 	require.NoError(t, err)
-	assert.Len(t, whitelist.StrList, len(enodes), "the enodes of the validators are the whitelist")
+	assert.Len(t, whitelist.StrList, len(validators), "the enodes of the validators are the whitelist")
 
-	price, err := contracts.MinimumBaseFee(header(2), statedb)
+	clientConfig, err := contracts.CallGetClientConfig(statedb, header(2))
 	require.NoError(t, err)
-	assert.EqualValues(t, minBaseFee, price)
+	assert.EqualValues(t, genesis.MinBaseFee, clientConfig.Eip1559.MinBaseFee.Uint64())
+	assert.EqualValues(t, genesis.EpochPeriod, clientConfig.EpochPeriod.Uint64())
 
-	committee, receipt, err := contracts.FinalizeAndGetCommittee(header(2), statedb)
+	_, epoch, _, err := contracts.FinalizeAndGetCommittee(header(2), statedb)
 	require.NoError(t, err)
-	require.NotNil(t, receipt)
-	assert.Len(t, committee, len(validators))
-
-	h := header(2)
-	h.Committee = committee
-	assert.Contains(t, validators, contracts.Proposer(h, statedb, 3, 0))
+	require.Nil(t, epoch, "block 2 does not end an epoch")
+	epochInfo, err := contracts.CallEpochByHeight(statedb, header(2), big.NewInt(3))
+	require.NoError(t, err)
+	assert.Equal(t, len(validators), epochInfo.Committee.Len())
+	for _, member := range epochInfo.Committee.Members {
+		assert.Contains(t, validators, member.Address)
+		assert.NotNil(t, member.ConsensusKey)
+	}
+	assert.Contains(t, validators, contracts.Proposer(epochInfo.Committee, statedb, 3, 0))
 
 	// An upgrade: the operator fills the buffer and completes it, the protocol reads the new contract out of
 	// the old one at the end of the block (finalize), and the validators stay.
@@ -165,15 +159,13 @@ func TestDefaultContractBindings(t *testing.T) {
 	_, _, err = provider(header(3), operator, statedb).Call(vm.AccountRef(operator), params.AutonityContractAddress, input, math.MaxUint64/2, new(big.Int), false)
 	require.NoError(t, err)
 
-	upgraded, _, err := contracts.FinalizeAndGetCommittee(header(3), statedb)
+	_, _, _, err = contracts.FinalizeAndGetCommittee(header(3), statedb)
 	require.NoError(t, err)
-	assert.Len(t, upgraded, len(validators))
-	stored, err := rawdb.GetKeyValue(db, autonity.AutonityABIKey)
+	stored, err := rawdb.GetKeyValue(db, autonity.AbiKey)
 	require.NoError(t, err)
 	assert.Equal(t, generated.AutonityUpgradeTestAbiJSON, string(stored), "the contract was not upgraded")
 
 	whitelist, err = contracts.ValidatorEnodes(statedb, header(4))
 	require.NoError(t, err)
-	assert.Len(t, whitelist.StrList, len(enodes), "the upgrade lost the validators")
-	_ = block
+	assert.Len(t, whitelist.StrList, len(validators), "the upgrade lost the validators")
 }

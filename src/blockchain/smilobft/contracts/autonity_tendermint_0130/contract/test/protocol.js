@@ -2,9 +2,10 @@
 const assert = require('assert');
 const truffleAssert = require('truffle-assertions');
 const utils = require('./utils.js');
-const liquidContract = artifacts.require("Liquid")
+const liquidStateContract = artifacts.require("ILiquid")
 const AccountabilityTest = artifacts.require("AccountabilityTest")
 const config = require("./config");
+const {SLASHING_RATE_PRECISION} = require("./config");
 
 // testing protocol contracts interactions.
 
@@ -13,17 +14,15 @@ const config = require("./config");
 async function modifiedSlashingFeeAccountability(autonity, accountabilityConfig, operator, deployer) {
   let config = JSON.parse(JSON.stringify(accountabilityConfig));
   // so that we don't encounter error due to fraction and we don't do 100% slashing
-  config.collusionFactor = 0,
-  config.historyFactor = 0;
+  config.factors.collusion = 0,
+  config.factors.history = 0;
   let accountability = await AccountabilityTest.new(autonity.address, config, {from: deployer});
   await autonity.setAccountabilityContract(accountability.address, {from:operator});
   return accountability;
 }
 
-async function killValidatorWithSlash(config, accountability, offender, reporter) {
+async function killValidatorWithSlash(config, accountability, offender, reporter, epochPeriod) {
   const event = {
-    "chunks": 1, 
-    "chunkId": 1,
     "eventType": 0,
     "rule": 0, // PN rule --> severity mid
     "reporter": reporter,
@@ -37,15 +36,15 @@ async function killValidatorWithSlash(config, accountability, offender, reporter
   }
 
   // high offence count for 100% slash
-  let epochOffenceCount = config.slashingRatePrecision;
-  let tx = await accountability.slash(event, epochOffenceCount);
+  let epochOffenceCount = SLASHING_RATE_PRECISION;
+  let tx = await accountability.slash(event, epochOffenceCount, epochPeriod);
   let txEvent;
   // validator needs to have non-self-bonding to be jailbound
   truffleAssert.eventEmitted(tx, 'SlashingEvent', (ev) => {
     txEvent = ev;
     return ev.amount.toNumber() > 0 && ev.isJailbound == true;
   });
-  let slashingRate = utils.ruleToRate(config, event.rule) / config.slashingRatePrecision;
+  let slashingRate = utils.ruleToRate(config, event.rule) / SLASHING_RATE_PRECISION;
   return {txEvent, slashingRate};
 }
 
@@ -76,7 +75,8 @@ async function selfUnbondAndSlash(config, autonity, accountability, delegator, v
   }
 
   // slash
-  let {txEvent, slashingRate} = await utils.slash(config, accountability, 1, validator, validator);
+  let epochPeriod = await autonity.getCurrentEpochPeriod();
+  let {txEvent, slashingRate} = await utils.slash(config, accountability, 1, validator, validator, epochPeriod);
   valInfo = await autonity.getValidator(validator);
   assert.equal(
     Number(valInfo.bondedStake) + Number(valInfo.selfUnbondingStake),
@@ -132,7 +132,8 @@ async function unbondAndSlash(config, autonity, accountability, delegators, vali
     checkUnbondingRequest(request, tokenUnbondArray[i], share, false);
     requestID++;
   }
-  let {txEvent, slashingRate} = await utils.slash(config, accountability, 1, validator, validator);
+  let epochPeriod = await autonity.getCurrentEpochPeriod();
+  let {txEvent, slashingRate} = await utils.slash(config, accountability, 1, validator, validator, epochPeriod);
   slashCount++;
   valInfo = await autonity.getValidator(validator);
   assert.equal(
@@ -170,7 +171,7 @@ async function unbondAndSlash(config, autonity, accountability, delegators, vali
 async function bondSlashUnbond(config, autonity, accountability, delegators, validator, tokenBond, tokenUnbond, operator, deployer) {
   // not applicable for 100% slash
   let valInfo = await autonity.getValidator(validator);
-  const valLiquid = await liquidContract.at(valInfo.liquidContract);
+  const valLiquid = await liquidStateContract.at(valInfo.liquidStateContract);
   let balances = [];
   let tokenBondArray = [];
   let tokenUnbondArray = [];
@@ -196,7 +197,8 @@ async function bondSlashUnbond(config, autonity, accountability, delegators, val
 
   // to compare with expected NTN without slashing, need to store old ratio
   const oldDelegatedStakes = delegatedStakes;
-  let {txEvent, slashingRate} = await utils.slash(config, accountability, 1, validator, validator);
+  let epochPeriod = await autonity.getCurrentEpochPeriod();
+  let {txEvent, slashingRate} = await utils.slash(config, accountability, 1, validator, validator, epochPeriod);
   valInfo = await autonity.getValidator(validator);
   assert.equal(
     Number(valInfo.bondedStake) + Number(valInfo.unbondingStake),
@@ -252,14 +254,21 @@ contract('Protocol', function (accounts) {
   let autonityConfig = config.autonityConfig(operator, treasuryAccount)
   const accountabilityConfig = {
     "innocenceProofSubmissionWindow": 30,
-    "latestAccountabilityEventsRange": 256,
-    "baseSlashingRateLow": 500,
-    "baseSlashingRateMid": 1000,
-    "collusionFactor": 550,
-    "historyFactor": 750,
-    "jailFactor": 1,
-    "slashingRatePrecision": 10000
+    "delta": 10,
+    "range": 256,
+    "baseSlashingRates" : {
+      "low": 400,
+      "mid": 1000,
+      "high": 1200,
+    },
+    "factors" : {
+      "collusion": 200,
+      "history": 500,
+      "jail": 1,
+    },
   }
+
+  const omissionAccountabilityConfig = config.OMISSION_ACCOUNTABILITY_CONFIG
 
   const genesisNodeAddresses = config.GENESIS_NODE_ADDRESSES
 
@@ -269,9 +278,10 @@ contract('Protocol', function (accounts) {
 
   let autonity;
   let accountability;
+
   describe('After effects of slashing 1', function () {
     beforeEach(async function () {
-      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig, deployer, operator);
+      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig, omissionAccountabilityConfig, deployer, operator);
       accountability = await AccountabilityTest.new(autonity.address, accountabilityConfig, {from: deployer});
       await autonity.setAccountabilityContract(accountability.address, {from: operator});
     });
@@ -315,7 +325,7 @@ contract('Protocol', function (accounts) {
 
   describe('After effects of slashing 2', function () {
     beforeEach(async function () {
-      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig,  deployer, operator);
+      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig, omissionAccountabilityConfig, deployer, operator);
       accountability = await AccountabilityTest.new(autonity.address, accountabilityConfig, {from: deployer});
       await autonity.setAccountabilityContract(accountability.address, {from:operator});
     });
@@ -353,7 +363,7 @@ contract('Protocol', function (accounts) {
 
   describe('After effects of slashing 3', function () {
     beforeEach(async function () {
-      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig,  deployer, operator);
+      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig, omissionAccountabilityConfig, deployer, operator);
       accountability = await AccountabilityTest.new(autonity.address, accountabilityConfig, {from: deployer});
       await autonity.setAccountabilityContract(accountability.address, {from:operator});
     });
@@ -377,7 +387,8 @@ contract('Protocol', function (accounts) {
       let unbondingRequest = await autonity.getUnbondingRequest(requestID);
       assert.equal(unbondingRequest.unbondingShare, tokenMint, "unexpected unbondingShare");
 
-      await killValidatorWithSlash(accountabilityConfig, accountability, validator, treasury);
+      let epochPeriod = await autonity.getCurrentEpochPeriod();
+      await killValidatorWithSlash(accountabilityConfig, accountability, validator, treasury, epochPeriod);
       await utils.mineTillUnbondingRelease(autonity, operator, deployer, false);
       await utils.endEpoch(autonity, operator, deployer);
       assert.equal((await autonity.balanceOf(delegator)).toNumber(), balance, "balance increased after 100% slash");
@@ -386,7 +397,7 @@ contract('Protocol', function (accounts) {
 
   describe('After effects of slashing 4', function () {
     beforeEach(async function () {
-      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig,  deployer, operator);
+      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig, omissionAccountabilityConfig, deployer, operator);
       accountability = await AccountabilityTest.new(autonity.address, accountabilityConfig, {from: deployer});
       await autonity.setAccountabilityContract(accountability.address, {from:operator});
     });
@@ -422,7 +433,7 @@ contract('Protocol', function (accounts) {
       }
       await autonity.activateValidator(validator, {from: treasury});
       // repeat
-      let slashingRate = utils.ruleToRate(accountabilityConfig, 0) / accountabilityConfig.slashingRatePrecision; // rule 0 --> severity mid
+      let slashingRate = utils.ruleToRate(accountabilityConfig, 0) / SLASHING_RATE_PRECISION; // rule 0 --> severity mid
       // multiplying tokenBond with roundingFactor so we don't get fraction ratio of LNTN:NTN or unbondingShare:unbondingStake
       roundingFactor = roundingFactor * (1 - slashingRate);
       await bondSlashUnbond(accountabilityConfig, autonity, accountability, delegators, validator, tokenBond * roundingFactor, tokenUnbond, operator, deployer);
@@ -431,7 +442,7 @@ contract('Protocol', function (accounts) {
 
   describe('After effects of slashing 5', function () {
     beforeEach(async function () {
-      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig,  deployer, operator);
+      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig, omissionAccountabilityConfig, deployer, operator);
       accountability = await AccountabilityTest.new(autonity.address, accountabilityConfig, {from: deployer});
       await autonity.setAccountabilityContract(accountability.address, {from:operator});
     });
@@ -446,7 +457,8 @@ contract('Protocol', function (accounts) {
       // let bonding apply
       await utils.endEpoch(autonity, operator, deployer);
 
-      await killValidatorWithSlash(accountabilityConfig, accountability, validator, treasury);
+      let epochPeriod = await autonity.getCurrentEpochPeriod();
+      await killValidatorWithSlash(accountabilityConfig, accountability, validator, treasury, epochPeriod);
       let balance = (await autonity.balanceOf(delegator)).toNumber();
       await autonity.unbond(validator, tokenMint, {from: delegator});
       let requestID = (await autonity.getHeadUnbondingID()).toNumber() - 1;
@@ -461,7 +473,7 @@ contract('Protocol', function (accounts) {
 
   describe('After effects of slashing 6', function () {
     beforeEach(async function () {
-      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig,  deployer, operator);
+      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig, omissionAccountabilityConfig, deployer, operator);
       accountability = await AccountabilityTest.new(autonity.address, accountabilityConfig, {from: deployer});
       await autonity.setAccountabilityContract(accountability.address, {from:operator});
     });
@@ -493,7 +505,8 @@ contract('Protocol', function (accounts) {
       await web3.eth.sendTransaction({from: anyAccount, to: autonity.address, value: reward});
 
       let epochOffenceCount = 1;
-      await utils.slash(accountabilityConfig, accountability, epochOffenceCount, validator, reporter)
+      let epochPeriod = await autonity.getCurrentEpochPeriod();
+      await utils.slash(accountabilityConfig, accountability, epochOffenceCount, validator, reporter, epochPeriod)
       let treasuryBalance = await web3.eth.getBalance(treasury);
       let reporterTreasuryBalance = Number(await web3.eth.getBalance(reporterTreasury));
       await utils.endEpoch(autonity, operator, deployer);
@@ -508,7 +521,7 @@ contract('Protocol', function (accounts) {
 
   describe('After effects of slashing 7', function () {
     beforeEach(async function () {
-      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig,  deployer, operator);
+      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig, omissionAccountabilityConfig, deployer, operator);
       accountability = await AccountabilityTest.new(autonity.address, accountabilityConfig, {from: deployer});
       await autonity.setAccountabilityContract(accountability.address, {from:operator});
     });
@@ -543,7 +556,8 @@ contract('Protocol', function (accounts) {
       // send funds to contract account, to get them distributed later on.
       await web3.eth.sendTransaction({from: anyAccount, to: autonity.address, value: reward});
 
-      await killValidatorWithSlash(accountabilityConfig, accountability, validator, reporter)
+      let epochPeriod = await autonity.getCurrentEpochPeriod();
+      await killValidatorWithSlash(accountabilityConfig, accountability, validator, reporter, epochPeriod)
       let treasuryBalance = await web3.eth.getBalance(treasury);
       let reporterTreasuryBalance = Number(await web3.eth.getBalance(reporterTreasury));
       await utils.endEpoch(autonity, operator, deployer);
@@ -558,7 +572,7 @@ contract('Protocol', function (accounts) {
 
   describe('After effects of slashing 8', function () {
     beforeEach(async function () {
-      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig,  deployer, operator, false);
+      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig, omissionAccountabilityConfig, deployer, operator, false);
       accountability = await AccountabilityTest.new(autonity.address, accountabilityConfig, {from: deployer});
       await autonity.setAccountabilityContract(accountability.address, {from:operator});
     });
@@ -568,7 +582,8 @@ contract('Protocol', function (accounts) {
       const treasury = validators[0].treasury;
 
       let epochOffenceCount = 1;
-      let {txEvent, slashingRate} = await utils.slash(accountabilityConfig, accountability, epochOffenceCount, validator, treasury);
+      let epochPeriod = await autonity.getCurrentEpochPeriod();
+      let {txEvent, slashingRate} = await utils.slash(accountabilityConfig, accountability, epochOffenceCount, validator, treasury, epochPeriod);
       let releaseBlock = txEvent.releaseBlock.toNumber();
 
       let validatorInfo = await autonity.getValidator(validator);
@@ -592,7 +607,7 @@ contract('Protocol', function (accounts) {
 
   describe('After effects of slashing 9', function () {
     beforeEach(async function () {
-      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig,  deployer, operator);
+      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig, omissionAccountabilityConfig, deployer, operator);
       accountability = await AccountabilityTest.new(autonity.address, accountabilityConfig, {from: deployer});
       await autonity.setAccountabilityContract(accountability.address, {from:operator});
     });
@@ -602,13 +617,15 @@ contract('Protocol', function (accounts) {
       let tasks = [];
       let status = [];
       let jailTask = async function(validator, reporter) {
-        let {txEvent, _} = await utils.slash(accountabilityConfig, accountability, 1, validator, reporter);
+        let epochPeriod = await autonity.getCurrentEpochPeriod();
+        let {txEvent, _} = await utils.slash(accountabilityConfig, accountability, 1, validator, reporter, epochPeriod);
         assert.equal(txEvent.isJailbound, false, "slashed too much, validator jailbound instead of jailed");
       }
       tasks.push(jailTask);
       status.push(utils.ValidatorState.jailed);
       let jailboundTask = async function(validator, reporter) {
-        await killValidatorWithSlash(accountabilityConfig, accountability, validator, reporter);
+        let epochPeriod = await autonity.getCurrentEpochPeriod();
+        await killValidatorWithSlash(accountabilityConfig, accountability, validator, reporter, epochPeriod);
       }
       tasks.push(jailboundTask);
       status.push(utils.ValidatorState.jailbound);
@@ -683,7 +700,7 @@ contract('Protocol', function (accounts) {
 
   describe('After effects of slashing 10', function () {
     beforeEach(async function () {
-      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig,  deployer, operator);
+      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig, omissionAccountabilityConfig, deployer, operator);
       accountability = await AccountabilityTest.new(autonity.address, accountabilityConfig, {from: deployer});
       await autonity.setAccountabilityContract(accountability.address, {from:operator});
     });
@@ -699,7 +716,8 @@ contract('Protocol', function (accounts) {
       await autonity.bond(validator, tokenMint, {from: newAccount});
       await utils.endEpoch(autonity, operator, deployer);
 
-      await killValidatorWithSlash(accountabilityConfig, accountability, validator, treasury);
+      let epochPeriod = await autonity.getCurrentEpochPeriod();
+      await killValidatorWithSlash(accountabilityConfig, accountability, validator, treasury, epochPeriod);
 
       let validatorInfo = await autonity.getValidator(validator);
       assert.equal(validatorInfo.state, utils.ValidatorState.jailbound, "validator not jailbound");
@@ -717,7 +735,7 @@ contract('Protocol', function (accounts) {
 
   describe('After effects of slashing 11', function () {
     beforeEach(async function () {
-      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig,  deployer, operator);
+      autonity = await utils.deployAutonityTestContract(validators, autonityConfig, accountabilityConfig, omissionAccountabilityConfig, deployer, operator);
       accountability = await AccountabilityTest.new(autonity.address, accountabilityConfig, {from: deployer});
       await autonity.setAccountabilityContract(accountability.address, {from:operator});
     });
@@ -750,7 +768,8 @@ contract('Protocol', function (accounts) {
       for (let iter = 0; iter < delegatorAddresses.length; iter++) {
         const delegator = delegatorAddresses[iter];
         const validator = validatorAddresses[iter];
-        await killValidatorWithSlash(accountabilityConfig, accountability, validator, delegator)
+        let epochPeriod = await autonity.getCurrentEpochPeriod();
+        await killValidatorWithSlash(accountabilityConfig, accountability, validator, delegator, epochPeriod)
         let valInfo = await autonity.getValidator(validator);
         assert.equal(valInfo.state, utils.ValidatorState.jailbound, "validator not jailbound");
         assert.equal(
