@@ -21,7 +21,7 @@ import (
 
 	"errors"
 	smilobft "go-smilo/src/blockchain/smilobft"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"math/big"
 	"time"
 
@@ -251,7 +251,7 @@ func (b *LesApiBackend) AutonityContract() *autonity.Contract {
 	return nil
 }
 
-func (b *LesApiBackend) ProtocolContracts() *autonity_tendermint_0120.ProtocolContracts {
+func (b *LesApiBackend) ProtocolContracts() *autonity_tendermint_0130.ProtocolContracts {
 	//todo add autonity contract integration to LES
 	return nil
 }
