@@ -3,7 +3,6 @@ package types
 import (
 	"fmt"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/ethereum/go-ethereum/log"
@@ -22,10 +21,23 @@ const (
 	defaultTTL        = 120
 )
 
+// NewNodes parses the enodes (the endpoint of the eth protocol). With EnableNodePermissionFlag a name which
+// does not resolve yet is tried again for a while.
 func NewNodes(strList []string, EnableNodePermissionFlag bool) *Nodes {
 	getEnode := getParseFunc(EnableNodePermissionFlag)
+	return newNodes(strList, EnableNodePermissionFlag, func(enodeStr string) (*enode.Node, error) {
+		return cache.Get(enodeStr, getEnode)
+	})
+}
 
-	idx := new(int32)
+// NewACNNodes parses the enodes with the endpoint of the Autonity Consensus Network: the `acn` query of the
+// url, or the host of the enode with the default port of the consensus network. A node which does not parse
+// is left out.
+func NewACNNodes(strList []string) *Nodes {
+	return newNodes(strList, true, enode.ParseACNV4)
+}
+
+func newNodes(strList []string, EnableNodePermissionFlag bool, parser func(string) (*enode.Node, error)) *Nodes {
 	wg := sync.WaitGroup{}
 	errCh := make(chan error, len(strList))
 
@@ -34,19 +46,19 @@ func NewNodes(strList []string, EnableNodePermissionFlag bool) *Nodes {
 		make([]string, len(strList)),
 	}
 
-	for _, enodeStr := range strList {
+	for i, enodeStr := range strList {
+		idx := i
 		wg.Add(1)
 
 		go func(enodeStr string) {
 			log.Debug("performing", "node", enodeStr)
-			newEnode, err := cache.Get(enodeStr, getEnode)
+			newEnode, err := parser(enodeStr)
 			if err != nil {
 				errCh <- err
 			}
 
-			currentIdx := atomic.AddInt32(idx, 1) - 1
-			n.List[currentIdx] = newEnode
-			n.StrList[currentIdx] = enodeStr
+			n.List[idx] = newEnode
+			n.StrList[idx] = enodeStr
 
 			wg.Done()
 		}(enodeStr)

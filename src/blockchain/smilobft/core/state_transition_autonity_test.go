@@ -8,7 +8,6 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -23,7 +22,7 @@ func TestStateTransitionChargesExecutionGas(t *testing.T) {
 	deployed := crypto.CreateAddress(deployer, 0)
 
 	t.Run("tendermint", func(t *testing.T) {
-		testChargesExecutionGas(t, autonity_tendermint_0120.AutonityContractAddress, func(config *params.ChainConfig) {
+		testChargesExecutionGas(t, params.AutonityContractAddress, func(config *params.ChainConfig) {
 			config.Tendermint = &params.TendermintConfig{}
 		})
 	})

@@ -1,15 +1,14 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"math/big"
 	"net"
 	"testing"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
@@ -41,7 +40,11 @@ func validator(t *testing.T) *params.Validator {
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
 	url := enode.NewV4(&key.PublicKey, net.ParseIP("127.0.0.1"), 30303, 30303).URLv4()
-	return &params.Validator{Enode: url, Treasury: crypto.PubkeyToAddress(key.PublicKey), BondedStake: big.NewInt(100)}
+	consensusKey, err := blst.RandKey()
+	require.NoError(t, err)
+	address := crypto.PubkeyToAddress(key.PublicKey)
+	return &params.Validator{Enode: url, Treasury: address, OracleAddress: address, BondedStake: big.NewInt(100),
+		ConsensusKey: consensusKey.PublicKey().Marshal()}
 }
 
 func TestGenesisDeploysAutonityContractWithDefaultCodeSize(t *testing.T) {
@@ -55,7 +58,7 @@ func TestGenesisDeploysAutonityContractWithDefaultCodeSize(t *testing.T) {
 
 	statedb, err := state.New(block.Root(), state.NewDatabase(db), nil)
 	require.NoError(t, err)
-	size := len(statedb.GetCode(autonity_tendermint_0120.AutonityContractAddress))
+	size := len(statedb.GetCode(params.AutonityContractAddress))
 	require.True(t, size > params.MaxCodeSize, "the contract fits in the default limit now: %d bytes", size)
 }
 
@@ -87,7 +90,9 @@ func TestGenesisWhitelistHasTheValidators(t *testing.T) {
 }
 
 func TestGenesisRejectsAutonityValidatorWithoutEnode(t *testing.T) {
-	genesis := tendermintGenesis(t, validator(t), &params.Validator{Treasury: common.HexToAddress("0x1234"), BondedStake: big.NewInt(100)})
+	noEnode := validator(t)
+	noEnode.Enode = ""
+	genesis := tendermintGenesis(t, validator(t), noEnode)
 	err := genesis.Config.AutonityContractConfig.Prepare(params.AutonityVersionTendermint)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "enode must be specified")

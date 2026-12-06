@@ -252,7 +252,7 @@ func TestGenesis_InitialNewton_Bindings(t *testing.T) {
 	address := crypto.PubkeyToAddress(key.PublicKey)
 
 	config := params.TestChainConfig
-	//config.AutonityContractConfig.Operator = autonity.DeployerAddress
+	//config.AutonityContractConfig.Operator = params.DeployerAddress
 
 	genesis := &Genesis{
 		BaseFee: big.NewInt(params.InitialBaseFee),

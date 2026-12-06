@@ -178,7 +178,7 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 			if power == nil {
 				return errors.New("missing required field 'votingPower' for a member of the committee of Header")
 			}
-			h.Committee = append(h.Committee, CommitteeMember{Address: member.Address, VotingPower: (*big.Int)(power)})
+			h.Committee = append(h.Committee, CommitteeMember{Address: member.Address, VotingPower: (*big.Int)(power), ConsensusKey: member.ConsensusKey})
 		}
 		if bft.ProposerSeal != nil {
 			h.ProposerSeal = *bft.ProposerSeal

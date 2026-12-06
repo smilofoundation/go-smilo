@@ -22,7 +22,6 @@ import (
 	"math/big"
 
 	"go-smilo/src/blockchain/smilobft/cmn"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"go-smilo/src/blockchain/smilobft/params/generated"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -287,7 +286,7 @@ func (st *StateTransition) preCheck() error {
 // (Autonity 0.12.0) lets a contract creation whose code starts with the selector of the vote function
 // pass this test (the check of the recipient is skipped when there is none): here a creation is never a vote.
 func isOracleVote(msg Message) bool {
-	if msg.To() == nil || *msg.To() != autonity_tendermint_0120.OracleContractAddress {
+	if msg.To() == nil || *msg.To() != params.OracleContractAddress {
 		return false
 	}
 	method, err := generated.OracleAbi.MethodById(msg.Data())
@@ -446,7 +445,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		st.refundGas(st.refundQuotient())
 		// Autonity 0.6.0 (Tendermint) has a fixed contract address, the older
 		// versions derive it from the configured deployer.
-		addr := autonity_tendermint_0120.AutonityContractAddress
+		addr := params.AutonityContractAddress
 		if st.evm.ChainConfig().Tendermint == nil {
 			var innerErr error
 			addr, innerErr = st.evm.ChainConfig().AutonityContractConfig.GetContractAddress()

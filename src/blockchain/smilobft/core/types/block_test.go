@@ -351,3 +351,27 @@ func TestRlpDecodeParentHash(t *testing.T) {
 		}
 	}
 }
+
+// A copy of a header of a Tendermint chain has the whole committee: the address, the voting power and the
+// consensus key (BLS, Autonity 0.13.0) of each member, and shares none of it with the header.
+func TestCopyHeaderKeepsTheConsensusKeysOfTheCommittee(t *testing.T) {
+	header := &Header{
+		Number: big.NewInt(5), Difficulty: big.NewInt(1), MixDigest: TendermintDigest,
+		Committee: Committee{
+			{Address: common.Address{1}, VotingPower: big.NewInt(3), ConsensusKey: []byte{1, 2, 3}},
+			{Address: common.Address{2}, VotingPower: big.NewInt(4), ConsensusKey: []byte{4, 5, 6}},
+		},
+	}
+	cpy := CopyHeader(header)
+	for i, member := range header.Committee {
+		if cpy.Committee[i].Address != member.Address ||
+			cpy.Committee[i].VotingPower.Cmp(member.VotingPower) != 0 ||
+			!bytes.Equal(cpy.Committee[i].ConsensusKey, member.ConsensusKey) {
+			t.Fatalf("member %d: have %+v, want %+v", i, cpy.Committee[i], member)
+		}
+	}
+	cpy.Committee[0].ConsensusKey[0] = 9
+	if header.Committee[0].ConsensusKey[0] != 1 {
+		t.Fatal("the copy shares the consensus key with the header")
+	}
+}

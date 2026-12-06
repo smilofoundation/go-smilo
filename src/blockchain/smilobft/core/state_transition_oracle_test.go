@@ -7,7 +7,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -53,14 +52,14 @@ func applyOnTendermint(t *testing.T, to *common.Address, data []byte, code map[c
 		gasUsed:      result.UsedGas,
 		senderPaid:   new(big.Int).Sub(balance, statedb.GetBalance(sender)),
 		smiloPayUsed: new(big.Int).Sub(smiloPay, statedb.GetSmiloPay(sender, big.NewInt(100))),
-		contractGot:  statedb.GetBalance(autonity_tendermint_0120.AutonityContractAddress),
+		contractGot:  statedb.GetBalance(params.AutonityContractAddress),
 	}
 }
 
 // A successful vote of a validator to the oracle contract is free (the voters are refunded what the vote cost, in coin
 // and in SmiloPay), a call of anything else is not, and a contract creation never is.
 func TestOracleVoteIsFree(t *testing.T) {
-	oracle := autonity_tendermint_0120.OracleContractAddress
+	oracle := params.OracleContractAddress
 	other := common.HexToAddress("0x2222")
 	// the code of the oracle contract does not matter here: it succeeds
 	stop := []byte{0x00}

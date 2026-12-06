@@ -279,19 +279,19 @@ var (
 	//
 	// This configuration is intentionally not using keyed fields to force anyone
 	// adding flags to the config to also have to set these fields.
-	AllEthashProtocolChanges = &ChainConfig{big.NewInt(20080914), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, nil, nil, new(EthashConfig), nil, nil, false, true, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}}
+	AllEthashProtocolChanges = &ChainConfig{big.NewInt(20080914), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, nil, nil, new(EthashConfig), nil, nil, false, true, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}, false}
 
 	// AllCliqueProtocolChanges contains every protocol change (EIPs) introduced
 	// and accepted by the Ethereum core developers into the Clique consensus.
 	//
 	// This configuration is intentionally not using keyed fields to force anyone
 	// adding flags to the config to also have to set these fields.
-	AllCliqueProtocolChanges = &ChainConfig{big.NewInt(1337), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, nil, &CliqueConfig{Period: 0, Epoch: 30000}, nil, false, false, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}}
+	AllCliqueProtocolChanges = &ChainConfig{big.NewInt(1337), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, nil, &CliqueConfig{Period: 0, Epoch: 30000}, nil, false, false, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}, false}
 
-	TestChainConfig = &ChainConfig{big.NewInt(10), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, new(EthashConfig), nil, nil, false, true, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}}
+	TestChainConfig = &ChainConfig{big.NewInt(10), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, new(EthashConfig), nil, nil, false, true, false, 0, 32, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}, false}
 	TestRules       = TestChainConfig.Rules(new(big.Int))
 
-	SmiloTestChainConfig = &ChainConfig{big.NewInt(10), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(300000), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, new(EthashConfig), nil, nil, true, true, false, 0, 64, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}}
+	SmiloTestChainConfig = &ChainConfig{big.NewInt(10), big.NewInt(0), nil, false, big.NewInt(0), common.Hash{}, big.NewInt(0), big.NewInt(0), big.NewInt(300000), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0), nil, nil, nil, new(EthashConfig), nil, nil, true, true, false, 0, 64, 32, nil, nil, nil, nil, nil, big.NewInt(0), nil, nil, nil, AsmConfig{}, false}
 )
 
 // TrustedCheckpoint represents a set of post-processed trie roots (CHT and
@@ -407,6 +407,9 @@ type ChainConfig struct {
 	AccountabilityConfig *AccountabilityGenesis `json:"accountability,omitempty"`
 	OracleContractConfig *OracleContractGenesis `json:"oracle,omitempty"`
 	ASM                  AsmConfig              `json:"asm,omitempty"`
+
+	// TestMode skips the check of the caller of the protocol only precompiled contracts: tests call them directly.
+	TestMode bool `json:"testMode,omitempty"`
 }
 
 // AsmConfig is the genesis of the Autonity Stabilization Mechanism contracts.

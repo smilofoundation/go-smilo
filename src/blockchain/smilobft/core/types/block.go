@@ -93,7 +93,7 @@ type Header struct {
 		PoS header fields, round & committedSeals not taken into account
 		for computing the sigHash.
 	*/
-	Committee          Committee `json:"committee"           gencodec:"required"`
+	Committee Committee `json:"committee"           gencodec:"required"`
 	// used for committee member lookup, lazily initialised.
 	committeeMap map[common.Address]*CommitteeMember
 	// Used to ensure the committeeMap is created only once.
@@ -105,8 +105,9 @@ type Header struct {
 }
 
 type CommitteeMember struct {
-	Address     common.Address `json:"address"            gencodec:"required"       abi:"addr"`
-	VotingPower *big.Int       `json:"votingPower"        gencodec:"required"`
+	Address      common.Address `json:"address"            gencodec:"required"       abi:"addr"`
+	VotingPower  *big.Int       `json:"votingPower"        gencodec:"required"`
+	ConsensusKey []byte         `json:"consensusKey"        gencodec:"required"`
 }
 
 type Committee []CommitteeMember
@@ -116,6 +117,8 @@ type Committee []CommitteeMember
 type MarshalledMember struct {
 	Address     common.Address `json:"address"`
 	VotingPower *hexutil.Big   `json:"votingPower"`
+	// ConsensusKey is the BLS key of the validator (Autonity 0.13.0). The headers of the earlier releases have none.
+	ConsensusKey hexutil.Bytes `json:"consensusKey,omitempty"`
 }
 
 // Marshalled returns the committee as it is written in JSON. A nil committee is nil.
@@ -125,7 +128,7 @@ func (c Committee) Marshalled() []MarshalledMember {
 	}
 	members := make([]MarshalledMember, len(c))
 	for i, member := range c {
-		members[i] = MarshalledMember{Address: member.Address, VotingPower: (*hexutil.Big)(member.VotingPower)}
+		members[i] = MarshalledMember{Address: member.Address, VotingPower: (*hexutil.Big)(member.VotingPower), ConsensusKey: member.ConsensusKey}
 	}
 	return members
 }
@@ -497,8 +500,9 @@ func CopyHeader(h *Header) *Header {
 			cpy.Committee = make([]CommitteeMember, len(h.Committee))
 			for i, val := range h.Committee {
 				cpy.Committee[i] = CommitteeMember{
-					Address:     val.Address,
-					VotingPower: new(big.Int).Set(val.VotingPower),
+					Address:      val.Address,
+					VotingPower:  new(big.Int).Set(val.VotingPower),
+					ConsensusKey: common.CopyBytes(val.ConsensusKey),
 				}
 			}
 		}
