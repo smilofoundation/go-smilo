@@ -79,6 +79,11 @@ var (
 
 	// temporary metrics to evaluate whether core.roundChangeMu is causing lock contention issues
 	RoundChangeMuBg = bufferedGauge{}
+
+	// temporary metrics to identify the cause of spikes in message processing time (Autonity 0.14.1; the gauges are no-ops)
+	BackendPostBg     = bufferedGauge{}
+	FutureRoundLockBg = bufferedGauge{}
+	GossipBg          = bufferedGauge{}
 )
 
 // bufferedGauge is the instant metric of Autonity (metrics.BufferedGauge): go-smilo's metrics package, the one of

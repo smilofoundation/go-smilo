@@ -18,6 +18,7 @@ package acn
 
 import (
 	"context"
+	"errors"
 	"math"
 	"sync"
 
@@ -41,6 +42,8 @@ type ACN struct {
 	peers      *peerSet
 	chain      *core.BlockChain
 	wg         sync.WaitGroup
+	mu         sync.Mutex // guards stopped and the Add of wg: an Add while Stop waits is a misuse of the wait group
+	stopped    bool
 	forkFilter forkid.Filter // Fork ID filter, constant across the lifetime of the node
 	server     *p2p.Server
 	log        log.Logger
@@ -70,6 +73,21 @@ func New(stack *node.Node, backend *eth.Smilo, netID uint64) {
 	backend.FD().SetBroadcaster(acn)
 }
 
+// errACNStopped is returned to a peer which connects while the consensus network is stopping.
+var errACNStopped = errors.New("consensus network stopped")
+
+// startRunner registers a goroutine in the wait group of the ACN. It tells false when the ACN is stopping: the peers
+// which connect then are refused, instead of being added to a wait group which Stop is waiting on.
+func (acn *ACN) startRunner() bool {
+	acn.mu.Lock()
+	defer acn.mu.Unlock()
+	if acn.stopped {
+		return false
+	}
+	acn.wg.Add(1)
+	return true
+}
+
 func (acn *ACN) Start() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	acn.watchCommittee(ctx)
@@ -93,7 +111,9 @@ func (acn *ACN) FindPeer(target common.Address) (consensus.Peer, bool) {
 // runConsensusPeer registers a `consensus` peer into the consensus peerset and
 // starts handling inbound messages.
 func (acn *ACN) runConsensusPeer(peer *protocol.Peer, handler protocol.HandlerFunc) error {
-	acn.wg.Add(1)
+	if !acn.startRunner() {
+		return errACNStopped
+	}
 	defer acn.wg.Done()
 
 	genesis := acn.chain.Genesis()
@@ -118,7 +138,12 @@ func (acn *ACN) Stop() error {
 	// This also closes the gate for any new registrations on the peer set.
 	// sessions which are already established but not added to h.peers yet
 	// will exit when they try to register.
-	acn.cancel()
+	acn.mu.Lock()
+	acn.stopped = true
+	acn.mu.Unlock()
+	if acn.cancel != nil {
+		acn.cancel()
+	}
 	acn.peers.close()
 	acn.wg.Wait()
 

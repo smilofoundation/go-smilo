@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"math/big"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/require"
 
+	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/cmn/fixsizecache"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
@@ -24,6 +26,7 @@ import (
 
 type aggregatorEnv struct {
 	a         *aggregator
+	backend   *interfaces.MockBackend
 	core      *interfaces.MockCore
 	committee types.Committee
 	keys      []blst.SecretKey
@@ -37,18 +40,22 @@ func newAggregatorEnv(t *testing.T, size int, inCore []message.Msg) *aggregatorE
 
 	header, keys := headerAndBlsKeys(size)
 	env := &aggregatorEnv{committee: header.Committee, keys: keys, posted: make(chan interface{}, 64)}
-	backend := interfaces.NewMockBackend(ctrl)
-	backend.EXPECT().Post(gomock.Any()).Do(func(ev interface{}) { env.posted <- ev }).AnyTimes()
+	env.backend = interfaces.NewMockBackend(ctrl)
+	env.backend.EXPECT().Post(gomock.Any()).Do(func(ev interface{}) { env.posted <- ev }).AnyTimes()
 	env.core = interfaces.NewMockCore(ctrl)
 	env.core.EXPECT().CurrentHeightMessages().Return(inCore).AnyTimes()
-	env.a = newAggregator(backend, env.core, log.Root(), fixsizecache.New(499, 10, fixsizecache.HashKey))
+	env.a = newAggregator(env.backend, env.core, log.Root(), fixsizecache.New(499, 10, fixsizecache.HashKey))
 	return env
 }
 
 // prevote is the prevote of member `member` for the value, signed by the key of `signer` (the same, unless a test
 // wants an invalid signature).
 func (e *aggregatorEnv) prevote(member, signer int, value common.Hash) *message.Prevote {
-	return message.NewPrevote(1, 5, value, makeSigner(e.keys[signer]), &e.committee[member], len(e.committee))
+	return e.prevoteAt(5, 1, member, signer, value)
+}
+
+func (e *aggregatorEnv) prevoteAt(height uint64, round int64, member, signer int, value common.Hash) *message.Prevote {
+	return message.NewPrevote(round, height, value, makeSigner(e.keys[signer]), &e.committee[member], len(e.committee))
 }
 
 func (e *aggregatorEnv) event(msg message.Msg, sender byte) (events.UnverifiedMessageEvent, chan error) {
@@ -194,4 +201,39 @@ func TestPowerContribution(t *testing.T) {
 	require.Equal(t, int64(1+4), powerContribution(aggregator, core, committee).Int64())
 	require.Equal(t, int64(0), powerContribution(aggregator, aggregator, committee).Int64(), "nothing new")
 	require.Equal(t, int64(1+2+4), powerContribution(aggregator, big.NewInt(0), committee).Int64())
+}
+
+// What the aggregator keeps has to leave it (Autonity 0.14.1: the maps of heights and rounds grew for ever): on its tick
+// the messages of the heights the core has passed move to the stale messages, the ones of the current height are
+// processed and their rounds leave the map.
+func TestAggregatorDropsTheHeightsAndRoundsItProcessed(t *testing.T) {
+	env := newAggregatorEnv(t, 4, nil)
+	value := common.HexToHash("0x1234")
+	env.core.EXPECT().Height().Return(big.NewInt(5)).AnyTimes()
+	env.backend.EXPECT().MessageCh().Return(make(chan events.UnverifiedMessageEvent)).AnyTimes()
+
+	old, _ := env.event(env.prevoteAt(4, 0, 0, 0, value), 1)
+	env.a.saveMessage(old)
+	for round := int64(0); round < 3; round++ {
+		ev, _ := env.event(env.prevoteAt(5, round, 1, 1, value), 2)
+		env.a.saveMessage(ev)
+	}
+	require.Len(t, env.a.messages, 2)
+	require.Len(t, env.a.messages[5], 3)
+
+	// the events of the core (start subscribes to them)
+	env.a.coreSub = new(cmn.TypeMux).Subscribe(events.RoundChangeEvent{})
+	ctx, cancel := context.WithCancel(context.Background())
+	env.a.wg.Add(1)
+	go env.a.loop(ctx)
+	time.Sleep(3 * aggregationPeriod)
+	cancel()
+	env.a.wg.Wait()
+
+	require.NotContains(t, env.a.messages, uint64(4), "the old height is still in the aggregator")
+	require.Empty(t, env.a.messages[5], "the rounds of the current height were processed and are still in the aggregator")
+	require.True(t, env.a.empty(5, 1))
+	require.Len(t, env.a.staleMessages, 1, "the message of the old height is kept for the fault detector")
+	// the processed rounds were sent to the core: one aggregate for each
+	require.Equal(t, map[int]bool{1: true}, env.signersPosted())
 }
