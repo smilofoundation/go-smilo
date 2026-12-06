@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"encoding/json"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/params"
 	"math/big"
 	"strconv"
 	"testing"
@@ -13,7 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 	"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/ethclient"
 )
@@ -37,7 +38,7 @@ func interact(rpcPort int) *interactor {
 		return i
 	}
 
-	instance, err := autonity.NewAutonity(autonity.AutonityContractAddress, client)
+	instance, err := autonity.NewAutonity(params.AutonityContractAddress, client)
 	if err != nil {
 		i.err = err
 		return i
@@ -159,9 +160,9 @@ func (t *transactor) execute(action func(instance *autonity.Autonity, opts *bind
 }
 
 // public writers
-func (t *transactor) registerValidator(enode string, oracleAddress common.Address, multisig []byte) (*types.Transaction, error) {
+func (t *transactor) registerValidator(enode string, oracleAddress common.Address, consensusKey, signatures []byte) (*types.Transaction, error) {
 	return t.execute(func(instance *autonity.Autonity, opts *bind.TransactOpts) (*types.Transaction, error) {
-		return instance.RegisterValidator(opts, enode, oracleAddress, multisig)
+		return instance.RegisterValidator(opts, enode, oracleAddress, consensusKey, signatures)
 	})
 }
 

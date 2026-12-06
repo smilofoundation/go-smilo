@@ -10,15 +10,15 @@ import (
 
 // p2p refuses to send a message code outside of the registered protocol length, and
 // the send errors of consensus messages are not checked: they would just get lost.
-func TestProtocolCoversConsensusMessages(t *testing.T) {
+// The consensus messages have their own network (ACN): the eth protocol of a Tendermint chain is the eth protocol.
+func TestTendermintAddsNoMessageToEth(t *testing.T) {
 	b := &Backend{}
 	protocol := b.ProtocolOld()
-	_, extraCodes := b.Protocol()
 
 	for _, version := range protocol.Versions {
-		length := protocol.Lengths[version]
-		require.Equal(t, consensus.EthProtocol.Lengths[version]+extraCodes, length)
-		require.True(t, length > TendermintMsg, "consensus message code is not registered")
-		require.True(t, length > SyncMsg, "sync message code is not registered")
+		require.Equal(t, consensus.EthProtocol.Lengths[version], protocol.Lengths[version])
 	}
+	// the codes of the consensus network are above the codes of the eth messages
+	require.True(t, ProposeNetworkMsg > consensus.EthProtocol.Lengths[protocol.Versions[0]]-1)
+	require.Equal(t, AccountabilityNetworkMsg, SyncNetworkMsg+1)
 }

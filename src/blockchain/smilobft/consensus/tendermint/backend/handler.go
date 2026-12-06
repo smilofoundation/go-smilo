@@ -4,25 +4,24 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"go-smilo/src/blockchain/smilobft/consensus"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
-	"go-smilo/src/blockchain/smilobft/core/types"
-	"go-smilo/src/blockchain/smilobft/p2p"
+	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 	"io"
-	"io/ioutil"
-	"math/big"
-	"reflect"
+
+	lru "github.com/hashicorp/golang-lru"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/log"
-	lru "github.com/hashicorp/golang-lru"
+	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
+	"go-smilo/src/blockchain/smilobft/p2p"
 )
 
 const (
-	TendermintMsg     = 0x11
-	SyncMsg           = 0x12
-	AccountabilityMsg = 0x13
-	NewBlockMsg       = 0x07
+	ProposeNetworkMsg        uint64 = 0x11
+	PrevoteNetworkMsg        uint64 = 0x12
+	PrecommitNetworkMsg      uint64 = 0x13
+	SyncNetworkMsg           uint64 = 0x14
+	AccountabilityNetworkMsg uint64 = 0x15
 )
 
 type UnhandledMsg struct {
@@ -33,11 +32,16 @@ type UnhandledMsg struct {
 var (
 	// errDecodeFailed is returned when decode message fails
 	errDecodeFailed = errors.New("fail to decode tendermint message")
+	NetworkCodes    = map[uint8]uint64{
+		message.ProposalCode:  ProposeNetworkMsg,
+		message.PrevoteCode:   PrevoteNetworkMsg,
+		message.PrecommitCode: PrecommitNetworkMsg,
+	}
 )
 
 // Protocol implements consensus.Handler.Protocol
 func (sb *Backend) Protocol() (protocolName string, extraMsgCodes uint64) {
-	return "tendermint", 3 //nolint
+	return "tendermint", 5 //nolint
 }
 
 func (sb *Backend) HandleUnhandledMsgs(ctx context.Context) {
@@ -59,78 +63,28 @@ func (sb *Backend) HandleUnhandledMsgs(ctx context.Context) {
 
 // HandleMsg implements consensus.Handler.HandleMsg
 func (sb *Backend) HandleMsg(addr common.Address, msg p2p.Msg, errCh chan<- error) (bool, error) {
-	if msg.Code != TendermintMsg && msg.Code != SyncMsg && msg.Code != AccountabilityMsg {
+	if msg.Code < ProposeNetworkMsg || msg.Code > AccountabilityNetworkMsg {
 		return false, nil
 	}
 
 	sb.coreMu.Lock()
 	defer sb.coreMu.Unlock()
 
-	if msg.Code == TendermintMsg {
-		if !sb.coreStarted {
-			buffer := new(bytes.Buffer)
-			if _, err := io.Copy(buffer, msg.Payload); err != nil {
-				return true, errDecodeFailed
-			}
-			savedMsg := msg
-			savedMsg.Payload = buffer
-			sb.pendingMessages.Enqueue(UnhandledMsg{addr: addr, msg: savedMsg})
-			return true, nil //return nil to avoid shutting down connection during block sync.
-		}
-		var data []byte
-		// todo(youssef): this will be decoded again in core, why?
-		if err := msg.Decode(&data); err != nil {
-			return true, errDecodeFailed
-		}
-		hash := types.RLPHash(data)
-		// Mark peer's message
-		ms, ok := sb.recentMessages.Get(addr)
-		var m *lru.ARCCache
-		if ok {
-			m, _ = ms.(*lru.ARCCache)
-		} else {
-			m, _ = lru.NewARC(inmemoryMessages)
-			sb.recentMessages.Add(addr, m)
-		}
-		m.Add(hash, true)
-		// Mark self known message
-		if _, ok := sb.knownMessages.Get(hash); ok {
-			return true, nil
-		}
-		sb.knownMessages.Add(hash, true)
-
-		go func() {
-			err := sb.eventMux.Post(events.MessageEvent{
-				Payload: data,
-				ErrCh:   errCh,
-			})
-			if err != nil {
-				log.Error("Could not send sb.eventMux.Post, TendermintMsg", "err", err, "msg", msg.String())
-			} else {
-				log.Debug("Sent sb.eventMux.Post, TendermintMsg", "msg", msg.String())
-			}
-		}()
-		return true, nil
-	}
-	if msg.Code == SyncMsg {
+	switch msg.Code {
+	case ProposeNetworkMsg:
+		return handleConsensusMsg(sb, addr, msg, errCh, new(message.Propose))
+	case PrevoteNetworkMsg:
+		return handleConsensusMsg(sb, addr, msg, errCh, new(message.Prevote))
+	case PrecommitNetworkMsg:
+		return handleConsensusMsg(sb, addr, msg, errCh, new(message.Precommit))
+	case SyncNetworkMsg:
 		if !sb.coreStarted {
 			sb.logger.Debug("Sync message received but core not running")
 			return true, nil // we return nil as we don't want to shut down the connection if core is stopped
 		}
-		sb.logger.Info("Received sync message", "from", addr)
-		go func() {
-			err := sb.eventMux.Post(events.SyncEvent{Addr: addr})
-			if err != nil {
-				log.Error("Could not send sb.eventMux.Post, SyncMsg", "err", err, "msg", msg.String())
-			} else {
-				log.Debug("Sent sb.eventMux.Post, SyncMsg", "msg", msg.String())
-			}
-		}()
-
-		return true, nil
-	}
-
-	if msg.Code == AccountabilityMsg {
+		sb.logger.Debug("Received sync message", "from", addr)
+		go sb.Post(events.SyncEvent{Addr: addr})
+	case AccountabilityNetworkMsg:
 		if !sb.coreStarted {
 			sb.logger.Debug("Accountability Msg received but core not running")
 			return true, nil // we return nil as we don't want to shut down the connection if core is stopped
@@ -140,53 +94,67 @@ func (sb *Backend) HandleMsg(addr common.Address, msg p2p.Msg, errCh chan<- erro
 			// this error will freeze peer for 30 seconds by according to dev p2p protocol.
 			return true, errDecodeFailed
 		}
+
 		// post the off chain accountability msg to the event handler, let the event handler to handle DoS attack vectors.
 		sb.logger.Debug("Received Accountability Msg", "from", addr)
-		go func() {
-			err := sb.eventMux.Post(events.AccountabilityEvent{Sender: addr, Payload: data, ErrCh: errCh})
-			if err != nil {
-				log.Error("Could not send sb.eventMux.Post, AccountabilityMsg", "err", err, "msg", msg.String())
-			}
-		}()
+		go sb.Post(events.AccountabilityEvent{Sender: addr, Payload: data, ErrCh: errCh})
+	default:
+		return false, nil
+	}
+
+	return true, nil
+}
+
+// handleConsensusMsg decodes a proposal, a prevote or a precommit into msg (a new, empty message of the kind of the
+// network message code) and hands it to the core. (Upstream types it with generics.)
+func handleConsensusMsg(sb *Backend, sender common.Address, p2pMsg p2p.Msg, errCh chan<- error, msg message.Msg) (bool, error) {
+	buffer := bytes.NewBuffer(make([]byte, 0, p2pMsg.Size))
+	// We copy the message here as it can't be saved directly due to
+	// a call to Discard in the eth handler which is going to empty this buffer.
+	if _, err := io.Copy(buffer, p2pMsg.Payload); err != nil {
+		return true, err
+	}
+	p2pMsg.Payload = bytes.NewReader(buffer.Bytes())
+	if !sb.coreStarted {
+		sb.pendingMessages.Enqueue(UnhandledMsg{addr: sender, msg: p2pMsg})
+		return true, nil // return nil to avoid shutting down connection during block sync.
+	}
+	hash := autcrypto.Hash(buffer.Bytes())
+	// Mark peer's message as known.
+	ms, ok := sb.recentMessages.Get(sender)
+	var m *lru.ARCCache
+	if ok {
+		m, _ = ms.(*lru.ARCCache)
+	} else {
+		m, _ = lru.NewARC(inmemoryMessages)
+		sb.recentMessages.Add(sender, m)
+	}
+	m.Add(hash, true)
+	// Mark the message known for ourselves
+	if _, ok := sb.knownMessages.Get(hash); ok {
 		return true, nil
 	}
-
-	if msg.Code == NewBlockMsg {
-		log.Debug("Tendermint received NewBlockMsg", "size", msg.Size, "payload.type", reflect.TypeOf(msg.Payload), "sender", addr, "msg", msg.String())
-		if reader, ok := msg.Payload.(*bytes.Reader); ok {
-			payload, err := ioutil.ReadAll(reader)
-			if err != nil {
-				return true, err
-			}
-			reader.Reset(payload)
-			defer reader.Reset(payload)
-			var request struct {
-				Block *types.Block
-				TD    *big.Int
-			}
-			if err := msg.Decode(&request); err != nil {
-				log.Debug("Speaker was unable to decode the NewBlockMsg", "error", err, "msg", msg.String())
-				return false, nil
-			}
-			newRequestedBlock := request.Block
-			if newRequestedBlock.Header().MixDigest == types.TendermintDigest {
-				log.Debug("Speaker already proposed this block", "hash", newRequestedBlock.Hash(), "sender", addr, "msg", msg.String())
-				return true, nil
-			} else {
-				log.Debug("newRequestedBlock.Header().MixDigest != types.BFTDigest", "MixDigest", newRequestedBlock.Header().MixDigest, "TendermintDigest", types.TendermintDigest)
-			}
-		}
-	} else {
-		log.Debug("Tendermint received other msg", "msg.Code", msg.Code, "size", msg.Size, "payload.type", reflect.TypeOf(msg.Payload), "sender", addr, "msg", msg.String())
-
+	sb.knownMessages.Add(hash, true)
+	if err := p2pMsg.Decode(msg); err != nil {
+		sb.logger.Error("Error decoding consensus message", "err", err)
+		return true, err
 	}
-
-	return false, nil
+	go sb.Post(events.MessageEvent{
+		Message: msg,
+		ErrCh:   errCh,
+	})
+	return true, nil
 }
 
 // SetBroadcaster implements consensus.Handler.SetBroadcaster
 func (sb *Backend) SetBroadcaster(broadcaster consensus.Broadcaster) {
 	sb.Broadcaster = broadcaster
+	sb.gossiper.SetBroadcaster(broadcaster)
+}
+
+// SetEnqueuer implements consensus.Handler.SetEnqueuer
+func (sb *Backend) SetEnqueuer(enqueuer consensus.Enqueuer) {
+	sb.Enqueuer = enqueuer
 }
 
 func (sb *Backend) NewChainHead() error {

@@ -52,7 +52,7 @@ func hookStartNode(nodeIndex string, durationAfterStop float64) hook {
 	return func(block *types.Block, validator *testNode, tCase *testCase, currentTime time.Time) error {
 		stopTime := tCase.getStopTime(nodeIndex)
 		if block == nil && currentTime.Sub(stopTime).Seconds() >= durationAfterStop {
-			if err := validator.startNode(); err != nil {
+			if err := validator.startNode(false); err != nil {
 				return err
 			}
 			return validator.startService()

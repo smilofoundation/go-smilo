@@ -2,6 +2,7 @@ package test
 
 import (
 	"context"
+	"go-smilo/src/blockchain/smilobft/params"
 	"math/big"
 	"sync"
 	"testing"
@@ -12,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/ethclient"
 )
@@ -50,14 +50,14 @@ func TestACGasFeesReachTheContract(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			from := crypto.PubkeyToAddress(validator.privateKey.PublicKey)
+			from := crypto.PubkeyToAddress(validator.nodeKey.PublicKey)
 			nonce, err := client.PendingNonceAt(ctx, from)
 			if err != nil {
 				return err
 			}
 			for i := 0; i < transfers; i++ {
 				tx, err := types.SignTx(types.NewTransaction(nonce+uint64(i), recipient, big.NewInt(1), 21000, gasPrice, nil),
-					types.NewEIP155Signer(chainID), validator.privateKey)
+					types.NewEIP155Signer(chainID), validator.nodeKey)
 				if err != nil {
 					return err
 				}
@@ -104,13 +104,13 @@ func TestACGasFeesReachTheContract(t *testing.T) {
 			// contract counts what it handed out (the stakes of this test are equal and the fees divide by them, so nothing is left over by the rounding).
 			st, _, err := chain.State()
 			require.NoError(t, err)
-			held := new(big.Int).Set(st.GetBalance(autonity.AutonityContractAddress))
+			held := new(big.Int).Set(st.GetBalance(params.AutonityContractAddress))
 			reader := interact(validators["V2"].rpcPort)
 			defer reader.close()
 			redistributed, err := reader.call(head).totalRedistributed()
 			require.NoError(t, err)
 			held.Add(held, redistributed)
-			t.Logf("paid by the transactions %v, held by the contract %v, redistributed %v", paid, st.GetBalance(autonity.AutonityContractAddress), redistributed)
+			t.Logf("paid by the transactions %v, held by the contract %v, redistributed %v", paid, st.GetBalance(params.AutonityContractAddress), redistributed)
 			require.Equal(t, paid.String(), held.String(), "the gas paid reaches the contract, which hands it to the stake (what it holds and what it handed out)")
 		},
 	}

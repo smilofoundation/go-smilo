@@ -3,14 +3,9 @@ package core
 import (
 	"context"
 
-	"go-smilo/src/blockchain/smilobft/consensus"
-
-	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
-
-	"github.com/ethereum/go-ethereum/common"
 )
 
 type Prevoter struct {
@@ -18,126 +13,71 @@ type Prevoter struct {
 }
 
 func (c *Prevoter) SendPrevote(ctx context.Context, isNil bool) {
-	logger := c.logger.New("step", c.step)
-
-	var prevote = &message.Vote{
-		Round:  c.Round(),
-		Height: c.Height(),
-	}
-
-	if isNil {
-		prevote.ProposedBlockHash = common.Hash{}
-	} else {
-		if h := c.curRoundMessages.GetProposalHash(); h == (common.Hash{}) {
+	value := common.Hash{}
+	if !isNil {
+		proposal := c.curRoundMessages.Proposal()
+		if proposal == nil {
 			c.logger.Error("sendPrevote Proposal is empty! It should not be empty!")
 			return
 		}
-		prevote.ProposedBlockHash = c.curRoundMessages.GetProposalHash()
+		value = proposal.Block().Hash()
+		c.logger.Info("Prevoting on proposal", "proposal", value, "round", c.Round(), "height", c.Height().Uint64())
+	} else {
+		c.logger.Info("Prevoting on nil", "round", c.Round(), "height", c.Height().Uint64())
 	}
-
-	encodedVote, err := rlp.EncodeToBytes(&prevote)
-	if err != nil {
-		logger.Error("Failed to encode", "subject", prevote)
-		return
-	}
-
+	prevote := message.NewPrevote(c.Round(), c.Height().Uint64(), value, c.backend.Sign)
 	c.LogPrevoteMessageEvent("MessageEvent(Prevote): Sent", prevote, c.address.String(), "broadcast")
-
 	c.sentPrevote = true
-	c.Br().SignAndBroadcast(ctx, &message.Message{
-		Code:          consensus.MsgPrevote,
-		Payload:       encodedVote,
-		Address:       c.address,
-		CommittedSeal: []byte{},
-	})
+	c.Broadcaster().Broadcast(prevote)
 }
 
-func (c *Prevoter) HandlePrevote(ctx context.Context, msg *message.Message) error {
-	preVote := msg.ConsensusMsg.(*message.Vote)
-	if err := c.CheckMessage(preVote.Round, preVote.Height.Uint64(), types.Prevote); err != nil {
-		// Store old round prevote messages for future rounds since it is required for validRound
-		if err == constants.ErrOldRoundMessage {
-			// We only process old rounds while future rounds messages are pushed on to the backlog
-			oldRoundMessages := c.messages.GetOrCreate(preVote.Round)
-			c.AcceptVote(oldRoundMessages, types.Prevote, preVote.ProposedBlockHash, *msg)
+func (c *Prevoter) HandlePrevote(ctx context.Context, prevote *message.Prevote) error {
+	if prevote.R() > c.Round() {
+		return constants.ErrFutureRoundMessage
+	}
+	if prevote.R() < c.Round() {
+		// We only process old rounds while future rounds messages are pushed on to the backlog
+		oldRoundMessages := c.messages.GetOrCreate(prevote.R())
+		oldRoundMessages.AddPrevote(prevote)
 
-			// Line 28 in Algorithm 1 of The latest gossip on BFT consensus.
-			if c.step == types.Propose {
-				// ProposalBlock would be nil if node haven't receive proposal yet.
-				if c.curRoundMessages.ProposalDetails.ProposalBlock != nil {
-					vr := c.curRoundMessages.ProposalDetails.ValidRound
-					h := c.curRoundMessages.ProposalDetails.ProposalBlock.Hash()
-					rs := c.messages.GetOrCreate(vr)
-
-					if vr >= 0 && vr < c.Round() && rs.PrevotesPower(h).Cmp(c.CommitteeSet().Quorum()) >= 0 {
-						c.SendPrevote(ctx, !(c.lockedRound <= vr || h == c.lockedValue.Hash()))
-						c.SetStep(types.Prevote)
-						return nil
-					}
-				}
-			}
+		// Proposal would be nil if node haven't received the proposal yet.
+		proposal := c.curRoundMessages.Proposal()
+		if proposal == nil {
+			return constants.ErrOldRoundMessage
 		}
-		return err
+
+		// Line 28 in Algorithm 1 of The latest gossip on BFT consensus.
+		// check if we have quorum prevotes on vr
+		c.oldProposalCheck(ctx, proposal)
+		return constants.ErrOldRoundMessage
 	}
 
 	// After checking the message we know it is from the same height and round, so we should store it even if
 	// c.curRoundMessages.Step() < prevote. The propose Timeout which is started at the beginning of the round
 	// will update the step to at least prevote and when it handle its on preVote(nil), then it will also have
 	// votes from other nodes.
-	prevoteHash := preVote.ProposedBlockHash
-	c.AcceptVote(c.curRoundMessages, types.Prevote, prevoteHash, *msg)
+	c.curRoundMessages.AddPrevote(prevote)
+	c.LogPrevoteMessageEvent("MessageEvent(Prevote): Received", prevote, prevote.Sender().String(), c.address.String())
 
-	c.LogPrevoteMessageEvent("MessageEvent(Prevote): Received", preVote, msg.Address.String(), c.address.String())
-
-	// Now we can add the preVote to our current round state
-	if c.step >= types.Prevote {
-		curProposalHash := c.curRoundMessages.GetProposalHash()
-
-		// Line 36 in Algorithm 1 of The latest gossip on BFT consensus
-		if curProposalHash != (common.Hash{}) && c.curRoundMessages.PrevotesPower(curProposalHash).Cmp(c.CommitteeSet().Quorum()) >= 0 && !c.setValidRoundAndValue {
-
-			c.logger.Debug("Stopped Scheduled Prevote Timeout")
-
-			if c.step == types.Prevote {
-				c.lockedValue = c.curRoundMessages.Proposal().ProposalBlock
-				c.lockedRound = c.Round()
-				c.precommiter.SendPrecommit(ctx, false)
-				c.SetStep(types.Precommit)
-			}
-			c.validValue = c.curRoundMessages.Proposal().ProposalBlock
-			c.validRound = c.Round()
-			c.setValidRoundAndValue = true
-			// Line 44 in Algorithm 1 of The latest gossip on BFT consensus
-		} else if c.step == types.Prevote && c.curRoundMessages.PrevotesPower(common.Hash{}).Cmp(c.CommitteeSet().Quorum()) >= 0 {
-
-			c.precommiter.SendPrecommit(ctx, true)
-			c.SetStep(types.Precommit)
-
-			// Line 34 in Algorithm 1 of The latest gossip on BFT consensus
-		} else if c.step == types.Prevote && !c.prevoteTimeout.TimerStarted() && !c.sentPrecommit && c.curRoundMessages.PrevotesTotalPower().Cmp(c.CommitteeSet().Quorum()) >= 0 {
-			timeoutDuration := c.timeoutPrevote(c.Round())
-			c.prevoteTimeout.ScheduleTimeout(timeoutDuration, c.Round(), c.Height(), c.onTimeoutPrevote)
-			c.logger.Debug("Scheduled Prevote Timeout", "Timeout Duration", timeoutDuration)
-		}
-	}
-
+	// check upon conditions for current round proposal
+	c.currentPrevoteChecks(ctx)
 	return nil
 }
 
-func (c *Prevoter) LogPrevoteMessageEvent(message string, prevote *message.Vote, from, to string) {
-	currentProposalHash := c.curRoundMessages.GetProposalHash()
+func (c *Prevoter) LogPrevoteMessageEvent(message string, prevote *message.Prevote, from, to string) {
+	currentProposalHash := c.curRoundMessages.ProposalHash()
 	c.logger.Debug(message,
 		"from", from,
 		"to", to,
 		"currentHeight", c.Height(),
-		"msgHeight", prevote.Height,
+		"msgHeight", prevote.H(),
 		"currentRound", c.Round(),
-		"msgRound", prevote.Round,
+		"msgRound", prevote.R(),
 		"currentStep", c.step,
 		"isProposer", c.IsProposer(),
 		"currentProposer", c.CommitteeSet().GetProposer(c.Round()),
-		"isNilMsg", prevote.ProposedBlockHash == common.Hash{},
-		"hash", prevote.ProposedBlockHash,
+		"isNilMsg", prevote.Value() == common.Hash{},
+		"value", prevote.Value(),
 		"type", "Prevote",
 		"totalVotes", c.curRoundMessages.PrevotesTotalPower(),
 		"totalNilVotes", c.curRoundMessages.PrevotesPower(common.Hash{}),

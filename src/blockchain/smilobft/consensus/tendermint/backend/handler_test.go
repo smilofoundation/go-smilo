@@ -1,57 +1,56 @@
 package backend
 
 import (
-	"go-smilo/src/blockchain/smilobft/cmn"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
+	"bytes"
 	"testing"
 	"time"
+
+	"go-smilo/src/blockchain/smilobft/cmn"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
+	"go-smilo/src/blockchain/smilobft/p2p"
+
+	"github.com/hashicorp/golang-lru"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
-	lru "github.com/hashicorp/golang-lru"
-
-	"go-smilo/src/blockchain/smilobft/core/types"
-	"go-smilo/src/blockchain/smilobft/p2p"
 )
 
 func TestTendermintMessage(t *testing.T) {
 	_, backend := newBlockChain(1)
-
 	// generate one msg
-	data := []byte("data1")
-	hash := types.RLPHash(data)
-	msg := makeMsg(TendermintMsg, data)
-	addr := common.BytesToAddress([]byte("address"))
+	data := message.NewPrevote(1, 2, common.Hash{}, testSigner)
+	msg := p2p.Msg{Code: PrevoteNetworkMsg, Size: uint32(len(data.Payload())), Payload: bytes.NewReader(data.Payload())}
 
 	// 1. this message should not be in cache
 	// for peers
-	if _, ok := backend.recentMessages.Get(addr); ok {
+	if _, ok := backend.recentMessages.Get(testAddress); ok {
 		t.Fatalf("the cache of messages for this peer should be nil")
 	}
 
 	// for self
-	if _, ok := backend.knownMessages.Get(hash); ok {
+	if _, ok := backend.knownMessages.Get(data.Hash()); ok {
 		t.Fatalf("the cache of messages should be nil")
 	}
 
 	// 2. this message should be in cache after we handle it
 	errCh := make(chan error, 1)
-	_, err := backend.HandleMsg(addr, msg, errCh)
+	_, err := backend.HandleMsg(testAddress, msg, errCh)
 	if err != nil {
 		t.Fatalf("handle message failed: %v", err)
 	}
 	// for peers
-	if ms, ok := backend.recentMessages.Get(addr); ms == nil || !ok {
+	if ms, ok := backend.recentMessages.Get(testAddress); ms == nil || !ok {
 		t.Fatalf("the cache of messages for this peer cannot be nil")
 	} else if m, ok := ms.(*lru.ARCCache); !ok {
 		t.Fatalf("the cache of messages for this peer cannot be casted")
-	} else if _, ok := m.Get(hash); !ok {
+	} else if _, ok := m.Get(data.Hash()); !ok {
 		t.Fatalf("the cache of messages for this peer cannot be found")
 	}
 
 	// for self
-	if _, ok := backend.knownMessages.Get(hash); !ok {
+	if _, ok := backend.knownMessages.Get(data.Hash()); !ok {
 		t.Fatalf("the cache of messages cannot be found")
 	}
 }
@@ -65,7 +64,7 @@ func TestSynchronisationMessage(t *testing.T) {
 			logger:      log.New("backend", "test", "id", 0),
 			eventMux:    eventMux,
 		}
-		msg := makeMsg(SyncMsg, []byte{})
+		msg := makeMsg(SyncNetworkMsg, []byte{})
 		addr := common.BytesToAddress([]byte("address"))
 		errCh := make(chan error, 1)
 		if res, err := b.HandleMsg(addr, msg, errCh); !res || err != nil {
@@ -87,7 +86,7 @@ func TestSynchronisationMessage(t *testing.T) {
 			logger:      log.New("backend", "test", "id", 0),
 			eventMux:    eventMux,
 		}
-		msg := makeMsg(SyncMsg, []byte{})
+		msg := makeMsg(SyncNetworkMsg, []byte{})
 		addr := common.BytesToAddress([]byte("address"))
 		errCh := make(chan error, 1)
 		if res, err := b.HandleMsg(addr, msg, errCh); !res || err != nil {
@@ -112,7 +111,7 @@ func TestAccountabilityMessage(t *testing.T) {
 		eventMux := new(cmn.TypeMux)
 		sub := eventMux.Subscribe(events.AccountabilityEvent{})
 		b := &Backend{coreStarted: false, logger: log.New("backend", "test"), eventMux: eventMux}
-		if res, err := b.HandleMsg(sender, makeMsg(AccountabilityMsg, payload), make(chan error, 1)); !res || err != nil {
+		if res, err := b.HandleMsg(sender, makeMsg(AccountabilityNetworkMsg, payload), make(chan error, 1)); !res || err != nil {
 			t.Fatalf("HandleMsg: handled %v, error %v", res, err)
 		}
 		select {
@@ -127,7 +126,7 @@ func TestAccountabilityMessage(t *testing.T) {
 		sub := eventMux.Subscribe(events.AccountabilityEvent{})
 		b := &Backend{coreStarted: true, logger: log.New("backend", "test"), eventMux: eventMux}
 		errCh := make(chan error, 1)
-		if res, err := b.HandleMsg(sender, makeMsg(AccountabilityMsg, payload), errCh); !res || err != nil {
+		if res, err := b.HandleMsg(sender, makeMsg(AccountabilityNetworkMsg, payload), errCh); !res || err != nil {
 			t.Fatalf("HandleMsg: handled %v, error %v", res, err)
 		}
 		select {
@@ -149,7 +148,7 @@ func TestAccountabilityMessage(t *testing.T) {
 		sub := eventMux.Subscribe(events.AccountabilityEvent{})
 		b := &Backend{coreStarted: true, logger: log.New("backend", "test"), eventMux: eventMux}
 		// a list, not bytes
-		if res, err := b.HandleMsg(sender, makeMsg(AccountabilityMsg, []uint{1, 2}), make(chan error, 1)); !res || err != errDecodeFailed {
+		if res, err := b.HandleMsg(sender, makeMsg(AccountabilityNetworkMsg, []uint{1, 2}), make(chan error, 1)); !res || err != errDecodeFailed {
 			t.Fatalf("HandleMsg: handled %v, error %v, want the decode error", res, err)
 		}
 		select {
@@ -162,13 +161,12 @@ func TestAccountabilityMessage(t *testing.T) {
 
 func TestProtocol(t *testing.T) {
 	b := &Backend{}
-
 	name, code := b.Protocol()
 	if name != "tendermint" {
 		t.Fatalf("expected 'tendermint', got %v", name)
 	}
-	if code != 3 {
-		t.Fatalf("expected 3 (consensus, sync and accountability messages), got %v", code)
+	if code != 5 {
+		t.Fatalf("expected 2, got %v", code)
 	}
 }
 

@@ -2,17 +2,20 @@ package interfaces
 
 import (
 	"context"
+	"go-smilo/src/blockchain/smilobft/cmn"
 	"time"
+
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
-	"go-smilo/src/blockchain/smilobft/cmn"
 	ethcore "go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
-// Backend provides application specific functions for Istanbul Core
+// Backend is the interface used by Core
 type Backend interface {
 	Address() common.Address
 
@@ -21,7 +24,7 @@ type Backend interface {
 	AskSync(header *types.Header)
 
 	// Broadcast sends a message to all validators (include self)
-	Broadcast(ctx context.Context, committee types.Committee, payload []byte) error
+	Broadcast(committee types.Committee, message message.Msg)
 
 	// Commit delivers an approved proposal to backend.
 	// The delivered proposal will be put into blockchain.
@@ -31,22 +34,22 @@ type Backend interface {
 	GetContractABI() *abi.ABI
 
 	// Gossip sends a message to all validators (exclude self)
-	Gossip(ctx context.Context, committee types.Committee, payload []byte)
+	Gossip(committee types.Committee, message message.Msg)
 
 	KnownMsgHash() []common.Hash
 
 	HandleUnhandledMsgs(ctx context.Context)
 
 	// HeadBlock retrieves latest committed proposal and the address of proposer
-	HeadBlock() (*types.Block, common.Address)
+	HeadBlock() *types.Block
 
 	Post(ev interface{})
 
-	// Setter for proposed block hash
+	// SetProposedBlockHash is a setter for the proposed block hash
 	SetProposedBlockHash(hash common.Hash)
 
 	// Sign signs input data with the backend's private key
-	Sign([]byte) ([]byte, error)
+	Sign(hash common.Hash) ([]byte, common.Address)
 
 	Subscribe(types ...interface{}) *cmn.TypeMuxSubscription
 
@@ -59,16 +62,30 @@ type Backend interface {
 	// Returns the main blockchain object.
 	BlockChain() *ethcore.BlockChain
 
-	//Used to set the blockchain on this
+	// SetBlockchain is used to set the blockchain on this object
 	SetBlockchain(bc *ethcore.BlockChain)
 
 	// RemoveMessageFromLocalCache removes a local message from the known messages cache.
 	// It is called by Core when some unprocessed messages are removed from the untrusted backlog buffer.
-	RemoveMessageFromLocalCache(payload []byte)
+	RemoveMessageFromLocalCache(message message.Msg)
 
 	// Logger returns the object used for logging purposes.
 	Logger() log.Logger
 
 	// IsJailed returns true if the address belongs to the jailed validator list.
 	IsJailed(address common.Address) bool
+
+	// Gossiper returns gossiper object
+	Gossiper() Gossiper
+}
+
+type Core interface {
+	Start(ctx context.Context, contract *autonity.ProtocolContracts)
+	Stop()
+	CurrentHeightMessages() []message.Msg
+	CoreState() CoreState
+	Broadcaster() Broadcaster
+	Proposer() Proposer
+	Prevoter() Prevoter
+	Precommiter() Precommiter
 }

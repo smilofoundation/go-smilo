@@ -148,9 +148,9 @@ func (sb *Backend) Commit(proposal sportdao.BlockProposal, seals [][]byte) error
 		sb.logger.Error("ERROR WHEN comparing proposedBlockHash with actual sealed block hash", "proposedBlockHash", sb.proposedBlockHash, "block.Hash", block.Hash())
 	}
 
-	if sb.broadcaster != nil {
-		sb.logger.Debug("broadcaster Enqueue fetcherID block")
-		sb.broadcaster.Enqueue(fetcherID, block)
+	if sb.enqueuer != nil {
+		sb.logger.Debug("enqueuer Enqueue fetcherID block")
+		sb.enqueuer.Enqueue(fetcherID, block)
 	} else {
 		sb.logger.Debug("Failed broadcast Enqueue fetcherID block, wtf ? ", "proposedBlockHash", sb.proposedBlockHash, "block.Hash", block.Hash())
 	}

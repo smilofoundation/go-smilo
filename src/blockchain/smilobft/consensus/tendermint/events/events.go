@@ -18,6 +18,7 @@ package events
 
 import (
 	"github.com/ethereum/go-ethereum/common"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
@@ -28,7 +29,7 @@ type NewCandidateBlockEvent struct {
 
 // MessageEvent is posted for Istanbul engine communication
 type MessageEvent struct {
-	Payload []byte
+	Message message.Msg
 	ErrCh   chan<- error //error channel
 }
 

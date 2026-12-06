@@ -37,8 +37,8 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul/validator"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
-	"go-smilo/src/blockchain/smilobft/trie"
 	"go-smilo/src/blockchain/smilobft/ethdb"
+	"go-smilo/src/blockchain/smilobft/trie"
 )
 
 const (
@@ -115,6 +115,7 @@ type Backend struct {
 
 	// event subscription for ChainHeadEvent event
 	broadcaster consensus.Broadcaster
+	enqueuer    consensus.Enqueuer
 
 	recentMessages *lru.ARCCache // the cache of peer's messages
 	knownMessages  *lru.ARCCache // the cache of self messages
@@ -228,9 +229,9 @@ func (sb *Backend) Commit(proposal istanbul.Proposal, seals [][]byte) error {
 		return nil
 	}
 
-	if sb.broadcaster != nil {
-		sb.logger.Debug("broadcaster Enqueue fetcherID block")
-		sb.broadcaster.Enqueue(fetcherID, block)
+	if sb.enqueuer != nil {
+		sb.logger.Debug("enqueuer Enqueue fetcherID block")
+		sb.enqueuer.Enqueue(fetcherID, block)
 	} else {
 		sb.logger.Debug("Failed broadcast Enqueue fetcherID block, wtf ? ", "proposedBlockHash", sb.proposedBlockHash, "block.Hash", block.Hash())
 	}

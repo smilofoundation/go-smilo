@@ -20,9 +20,9 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
 	"go-smilo/src/blockchain/smilobft/consensus"
-	tctypes "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/rpc"
 )
 
@@ -61,7 +61,7 @@ func (api *API) GetCommitteeAtHash(hash common.Hash) (types.Committee, error) {
 
 // Get Autonity contract address
 func (api *API) GetContractAddress() common.Address {
-	return autonity.AutonityContractAddress
+	return params.AutonityContractAddress
 }
 
 // Get Autonity contract ABI
@@ -75,6 +75,6 @@ func (api *API) GetCommitteeEnodes() []string {
 }
 
 // Get current tendermint's core state
-func (api *API) GetCoreState() tctypes.TendermintState {
+func (api *API) GetCoreState() interfaces.CoreState {
 	return api.tendermint.CoreState()
 }

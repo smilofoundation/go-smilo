@@ -61,12 +61,12 @@ var (
 		Lengths:  map[uint]uint64{eth66: 18, eth65: 18},
 	}
 
-	// Tendermint adds three message codes to eth: consensus (0x11), sync request (0x12) and the off chain
-	// accountability protocol of the fault detector (0x13, Autonity 0.12.0).
+	// Tendermint adds no message code to eth (Autonity 0.13.0): the consensus, sync and accountability messages
+	// go over the consensus network (ACN) between the members of the committee.
 	TendermintProtocol = Protocol{
 		Name:     "tendermint",
 		Versions: []uint{eth66, eth65},
-		Lengths:  map[uint]uint64{eth66: 20, eth65: 20},
+		Lengths:  map[uint]uint64{eth66: 17, eth65: 17},
 	}
 
 	SportProtocol = Protocol{
@@ -92,10 +92,14 @@ type Protocol struct {
 	Lengths map[uint]uint64
 }
 
-// Broadcaster defines the interface to enqueue blocks to fetcher and find peer
-type Broadcaster interface {
+// Enqueuer defines the interface to enqueue blocks to fetcher (Autonity 0.13.0 splits it from the Broadcaster)
+type Enqueuer interface {
 	// Enqueue add a block into fetcher queue
 	Enqueue(id string, block *types.Block)
+}
+
+// Broadcaster defines the interface to find peers
+type Broadcaster interface {
 	// FindPeers retrieves peers by addresses
 	FindPeers(map[common.Address]struct{}) map[common.Address]Peer
 }
@@ -104,6 +108,8 @@ type Broadcaster interface {
 type Peer interface {
 	// Send sends the message to this peer
 	Send(msgcode uint64, data interface{}) error
+	// SendRaw sends an already RLP-encoded message to this peer
+	SendRaw(msgcode uint64, data []byte) error
 	String() string
 }
 

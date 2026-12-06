@@ -7,13 +7,17 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/ethereum/go-ethereum/crypto"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+
+	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/helpers"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -21,7 +25,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/rpc"
 	"go-smilo/src/blockchain/smilobft/trie"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/event"
 	"github.com/ethereum/go-ethereum/log"
 )
@@ -67,10 +70,9 @@ var (
 )
 
 // Author retrieves the Ethereum address of the account that minted the given
-// block, which may be different from the header's coinbase if a consensus
-// engine is based on signatures.
+// block.
 func (sb *Backend) Author(header *types.Header) (common.Address, error) {
-	return types.Ecrecover(header)
+	return header.Coinbase, nil
 }
 
 // VerifyHeader checks whether a header conforms to the consensus rules of a
@@ -206,20 +208,17 @@ func (sb *Backend) VerifyUncles(chain consensus.ChainReader, block *types.Block)
 // verifySigner checks that the signer is part of the committee.
 func (sb *Backend) verifySigner(header, parent *types.Header) error {
 	// resolve the authorization key and check against signers
-	signer, err := types.Ecrecover(header)
+	signer, err := types.ECRecover(header)
 	if err != nil {
 		return err
 	}
-
 	if header.Coinbase != signer {
 		return errInvalidCoinbase
 	}
-
 	// Signer should be in the validator set of previous block's extraData.
 	if parent.CommitteeMember(signer) != nil {
 		return nil
 	}
-
 	return errUnauthorized
 }
 
@@ -243,13 +242,13 @@ func (sb *Backend) verifyCommittedSeals(header, parent *types.Header) error {
 
 	// Total Voting power for this block
 	power := new(big.Int)
-	// The data that was sined over for this block
-	headerSeal := helpers.PrepareCommittedSeal(header.Hash(), int64(header.Round), header.Number)
+	// The data that was signed over for this block
+	headerSeal := message.PrepareCommittedSeal(header.Hash(), int64(header.Round), header.Number)
 
 	// 1. Get committed seals from current header
 	for _, signedSeal := range header.CommittedSeals {
 		// 2. Get the address from signature
-		addr, err := types.GetSignatureAddress(headerSeal, signedSeal)
+		addr, err := tendermint.SigToAddr(headerSeal, signedSeal)
 		if err != nil {
 			sb.logger.Error("not a valid address", "err", err)
 			return types.ErrInvalidSignature
@@ -358,10 +357,8 @@ func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 	if !isStarted {
 		return nil, ErrStoppedEngine
 	}
-
 	// update the block header and signature and propose the block to core engine
 	header := block.Header()
-
 	parent := chain.GetHeader(header.ParentHash, header.Number.Uint64()-1)
 	if parent == nil {
 		sb.logger.Error("Error ancestor")
@@ -407,7 +404,7 @@ func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 	defer clear()
 
 	// post block into BFT engine
-	sb.postEvent(events.NewCandidateBlockEvent{
+	sb.Post(events.NewCandidateBlockEvent{
 		NewCandidateBlock: *block,
 	})
 
@@ -467,20 +464,17 @@ func (sb *Backend) SetProposedBlockHash(hash common.Hash) {
 	sb.proposedBlockHash = hash
 }
 
-// update timestamp and signature of the block based on its number of transactions
+// AddSeal update timestamp and signature of the block based on its number of transactions
 func (sb *Backend) AddSeal(block *types.Block) (*types.Block, error) {
 	header := block.Header()
-	// sign the hash
-	seal, err := sb.Sign(types.SigHash(header).Bytes())
+	hashData := types.SigHash(header)
+	signature, err := crypto.Sign(hashData[:], sb.privateKey)
 	if err != nil {
 		return nil, err
 	}
-
-	err = types.WriteSeal(header, seal)
-	if err != nil {
+	if err := types.WriteSeal(header, signature); err != nil {
 		return nil, err
 	}
-
 	return block.WithSeal(header), nil
 }
 
@@ -513,6 +507,7 @@ func (sb *Backend) Start(_ context.Context, chain consensus.ChainReader, current
 		return ErrStartedEngine
 	}
 	sb.stopped = make(chan struct{})
+	sb.UpdateStopChannel(sb.stopped)
 	// clear previous data
 	sb.proposedBlockHash = common.Hash{}
 	if sb.commitCh != nil {
@@ -580,6 +575,20 @@ func (sb *Backend) faultyValidatorsWatcher(ctx context.Context) {
 		case <-sb.stopped:
 			return
 		case ev := <-newFaultProofCh:
+			// a fault proof against our own node has been finalized on-chain
+			// we cannot do anything about it now, let's just write a summary for the validator operator
+			if ev.Offender == sb.address {
+				event, err := sb.blockchain.ProtocolContracts().Events(nil, ev.Id)
+				if err != nil {
+					// this should never happen
+					sb.logger.Crit("Can't retrieve accountability event", "id", ev.Id)
+				}
+				eventType := autonity.AccountabilityEventType(event.EventType).String()
+				rule := autonity.Rule(event.Rule).String()
+				explanation := autonity.Rule(event.Rule).Explanation()
+				sb.logger.Warn("Your validator has been found guilty of consensus misbehaviour", "address", event.Offender, "event id", ev.Id.Uint64(), "event type", eventType, "rule", rule, "block", event.Block.Uint64(), "epoch", event.Epoch.Uint64(), "faulty message hash", common.BigToHash(event.MessageHash))
+				sb.logger.Warn(explanation)
+			}
 			sb.jailedLock.Lock()
 			// a 0 value means that the validator is in a perpetual jailed state
 			// which should only be temporary until it gets updated at the next
@@ -587,8 +596,18 @@ func (sb *Backend) faultyValidatorsWatcher(ctx context.Context) {
 			sb.jailed[ev.Offender] = 0
 			sb.jailedLock.Unlock()
 		case ev := <-slashingEventCh:
+			// local node got slashed, print out information about the slashing that can be correlated with the information about the fault proof above.
+			if ev.Validator == sb.address {
+				sb.logger.Warn("Your validator has been slashed", "amount", ev.Amount.Uint64(), "jail release block", ev.ReleaseBlock.Uint64(), "jailbound", ev.IsJailbound, "event id", ev.EventId.Uint64())
+			}
 			sb.jailedLock.Lock()
-			sb.jailed[ev.Validator] = ev.ReleaseBlock.Uint64()
+			if ev.IsJailbound {
+				// the validator is jailed permanently, won't be able to enter committee and
+				// his messages will be discarded at validation, no need to keep track
+				delete(sb.jailed, ev.Validator)
+			} else {
+				sb.jailed[ev.Validator] = ev.ReleaseBlock.Uint64()
+			}
 			sb.jailedLock.Unlock()
 		case ev := <-chainHeadCh:
 			sb.updateJailed(ev.Block)

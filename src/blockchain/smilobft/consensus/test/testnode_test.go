@@ -3,6 +3,8 @@ package test
 import (
 	"crypto/ecdsa"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/consensus/acn"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"net"
 	"sync"
 
@@ -23,6 +25,8 @@ type networkRate struct {
 
 type testNode struct {
 	netNode
+	consensusKey      blst.SecretKey    // used to generate POP in genesis, and by the consensus engine
+	oracleKey         *ecdsa.PrivateKey // used to generate POP in genesis
 	isRunning         bool
 	stoppedForEver    bool // stopped by hookStopNodeForever: no check of the test covers it any more
 	node              *node.Node
@@ -42,17 +46,19 @@ type testNode struct {
 }
 
 type netNode struct {
-	listener   []net.Listener
-	privateKey *ecdsa.PrivateKey
-	host       string
-	address    common.Address
-	port       int
-	url        string
-	rpcPort    int
+	listener []net.Listener
+	nodeKey  *ecdsa.PrivateKey
+	host     string
+	acnhost  string
+	address  common.Address
+	port     int
+	acnPort  int
+	url      string
+	rpcPort  int
 }
 
 func (n *netNode) EthAddress() common.Address {
-	return crypto.PubkeyToAddress(n.privateKey.PublicKey)
+	return crypto.PubkeyToAddress(n.nodeKey.PublicKey)
 }
 
 type block struct {
@@ -60,7 +66,7 @@ type block struct {
 	txs  int
 }
 
-func (validator *testNode) startNode() error {
+func (validator *testNode) startNode(forceMining bool) error {
 	// Start the node and configure a full Ethereum node on it
 	var err error
 	validator.node, err = node.New(validator.nodeConfig)
@@ -73,8 +79,14 @@ func (validator *testNode) startNode() error {
 		return err
 	}
 
+	acn.New(validator.node, validator.service, validator.ethConfig.NetworkId)
+
 	if err := validator.node.Start(); err != nil {
 		return fmt.Errorf("cannot start a node %s", err)
+	}
+
+	if forceMining {
+		validator.service.StartMining(0)
 	}
 
 	// Start tracking the node and it's enode
