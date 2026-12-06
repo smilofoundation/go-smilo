@@ -18,6 +18,7 @@ package p2p
 
 import (
 	"container/heap"
+	"sync"
 
 	"github.com/ethereum/go-ethereum/common/mclock"
 )
@@ -72,4 +73,53 @@ func (h *expHeap) Pop() interface{} {
 	x := old[n-1]
 	*h = old[0 : n-1]
 	return x
+}
+
+// suspendedPeers are the peers which sent an invalid message: they are refused until a given block (Autonity 0.14.0
+// has it with a generic expiry heap, which the language level of go-smilo does not have).
+type suspendedPeers struct {
+	mu      sync.Mutex
+	until   map[string]uint64
+	current uint64
+}
+
+// add suspends the peer until the block, which is not accepted any more once the chain is past it.
+func (s *suspendedPeers) add(id string, block uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.until == nil {
+		s.until = make(map[string]uint64)
+	}
+	s.until[id] = block
+}
+
+// contains tells whether the peer is suspended.
+func (s *suspendedPeers) contains(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.until[id]
+	return ok
+}
+
+// expire forgets the peers whose block is behind the head of the chain.
+func (s *suspendedPeers) expire() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, block := range s.until {
+		if block < s.current {
+			delete(s.until, id)
+		}
+	}
+}
+
+func (s *suspendedPeers) setCurrentBlock(num uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.current = num
+}
+
+func (s *suspendedPeers) currentBlock() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.current
 }

@@ -342,12 +342,6 @@ func (h *handler) runEthPeer(peer *eth.Peer, handler eth.Handler) error {
 	}
 	h.chainSync.handlePeerEvent(peer)
 
-	if syncer, ok := h.chain.Engine().(consensus.Syncer); ok && h.chain.Config().Tendermint != nil {
-		if addr, ok := peer.Address(); ok {
-			syncer.ResetPeerCache(addr)
-		}
-	}
-
 	// Propagate existing transactions. new transactions appearing
 	// after this will be sent via broadcasts.
 	h.syncTransactions(peer)
@@ -493,12 +487,6 @@ func (h *handler) unregisterPeer(id string) {
 	h.downloader.UnregisterPeer(id)
 	h.txFetcher.Drop(id)
 
-	if syncer, ok := h.chain.Engine().(consensus.Syncer); ok && h.chain.Config().Tendermint != nil {
-		if addr, ok := peer.Address(); ok {
-			syncer.ResetPeerCache(addr)
-		}
-	}
-
 	if err := h.peers.unregisterPeer(id); err != nil {
 		logger.Error("Ethereum peer removal failed", "err", err)
 	}
@@ -616,7 +604,11 @@ func (h *handler) Enqueue(id string, block *types.Block) {
 }
 
 // FindPeers retrieves the peers by the addresses of their nodes (consensus.Broadcaster).
-func (h *handler) FindPeers(targets map[common.Address]struct{}) map[common.Address]consensus.Peer {
+func (h *handler) FindPeers(targets []common.Address) map[common.Address]consensus.Peer {
+	wanted := make(map[common.Address]struct{}, len(targets))
+	for _, addr := range targets {
+		wanted[addr] = struct{}{}
+	}
 	m := make(map[common.Address]consensus.Peer)
 
 	for _, p := range h.peers.allPeers() {
@@ -625,7 +617,7 @@ func (h *handler) FindPeers(targets map[common.Address]struct{}) map[common.Addr
 			log.Error("p.Node().Pubkey() is nil")
 			continue
 		}
-		if _, ok := targets[addr]; ok {
+		if _, ok := wanted[addr]; ok {
 			m[addr] = p.Peer
 		}
 	}
@@ -633,6 +625,13 @@ func (h *handler) FindPeers(targets map[common.Address]struct{}) map[common.Addr
 	log.Debug("eth/handler.go, FindPeers(), ", "len(foundPeers)", len(m))
 
 	return m
+}
+
+// FindPeer retrieves the peer by the address of its node (consensus.Broadcaster).
+func (h *handler) FindPeer(target common.Address) (consensus.Peer, bool) {
+	peers := h.FindPeers([]common.Address{target})
+	p, ok := peers[target]
+	return p, ok
 }
 
 // BroadcastBlock will either propagate a block to a subset of its peers, or
@@ -659,7 +658,8 @@ func (h *handler) BroadcastBlock(block *types.Block, propagate bool) {
 		log.Trace("Propagated block", "hash", hash, "recipients", len(transfer), "duration", common.PrettyDuration(time.Since(block.ReceivedAt)))
 		return
 	}
-	// Otherwise if the block is indeed in out own chain, announce it
+	// Otherwise if the block is indeed in our own chain, announce it
+	// note: sometimes blocks get gossiped to other peers before getting inserted in the local chain, thus this check
 	if h.chain.HasBlock(hash, block.NumberU64()) {
 		for _, peer := range peers {
 			peer.AsyncSendNewBlockHash(block)

@@ -146,3 +146,31 @@ func Test_SplitTagsFlag(t *testing.T) {
 		})
 	}
 }
+
+// --nogossip (Autonity 0.14.0) turns off the gossip of the consensus messages: it reaches the node configuration, and
+// stays off when the flag is not given.
+func TestSetNodeConfigNoGossip(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{"flag not given", nil, false},
+		{"flag given", []string{"--" + NoGossip.Name}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := cli.NewApp()
+			app.Flags = []cli.Flag{NoGossip, DataDirFlag}
+			var cfg node.Config
+			app.Action = func(ctx *cli.Context) error {
+				SetNodeConfig(ctx, &cfg)
+				return nil
+			}
+			dir, err := ioutil.TempDir("", "nogossip-")
+			assert.NoError(t, err)
+			defer os.RemoveAll(dir)
+			assert.NoError(t, app.Run(append([]string{"geth", "--" + DataDirFlag.Name, dir}, tc.args...)))
+			assert.Equal(t, tc.want, cfg.NoGossip)
+		})
+	}
+}
