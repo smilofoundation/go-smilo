@@ -52,7 +52,7 @@ func TestGenesisBondsAreSorted(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		bonds := map[common.Address]*big.Int{}
 		for j := 0; j < 10; j++ {
-			bonds[common.BigToAddress(big.NewInt(int64(1000*i + 7*j + 1)))] = big.NewInt(int64(j + 1))
+			bonds[common.BigToAddress(big.NewInt(int64(1000*i+7*j+1)))] = big.NewInt(int64(j + 1))
 		}
 		alloc[common.BigToAddress(big.NewInt(int64(i*13+1)))] = GenesisAccount{NewtonBalance: big.NewInt(int64(i + 1)), Bonds: bonds}
 	}
