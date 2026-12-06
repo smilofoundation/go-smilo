@@ -13,7 +13,9 @@ import (
 type fakePrecompile struct{}
 
 func (fakePrecompile) RequiredGas([]byte) uint64                  { return 1 }
-func (fakePrecompile) Run(input []byte, _ uint64) ([]byte, error) { return input, nil }
+func (fakePrecompile) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([]byte, error) {
+	return input, nil
+}
 
 // The verifiers of the fault detector are precompiled contracts of the Tendermint chains: on another chain the same
 // address is an account like any other.

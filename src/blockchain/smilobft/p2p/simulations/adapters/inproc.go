@@ -24,16 +24,18 @@ import (
 	"net"
 	"sync"
 
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
+
 	"github.com/ethereum/go-ethereum/event"
 	"github.com/ethereum/go-ethereum/log"
 
 	"go-smilo/src/blockchain/smilobft/rpc"
 
+	"github.com/gorilla/websocket"
 	"go-smilo/src/blockchain/smilobft/node"
 	"go-smilo/src/blockchain/smilobft/p2p"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
 	"go-smilo/src/blockchain/smilobft/p2p/simulations/pipes"
-	"github.com/gorilla/websocket"
 )
 
 // SimAdapter is a NodeAdapter which creates in-memory simulation nodes and
@@ -93,8 +95,22 @@ func (s *SimAdapter) NewNode(config *NodeConfig) (Node, error) {
 		return nil, err
 	}
 
+	// in the p2p simulation test framework, we generate random consensus key for node setup.
+	consensusKey, err := blst.RandKey()
+	if err != nil {
+		return nil, err
+	}
+
 	n, err := node.New(&node.Config{
+		ConsensusKey: consensusKey,
 		P2P: p2p.Config{
+			PrivateKey:      config.PrivateKey,
+			MaxPeers:        math.MaxInt32,
+			NoDiscovery:     true,
+			Dialer:          s,
+			EnableMsgEvents: config.EnableMsgEvents,
+		},
+		ConsensusP2P: p2p.Config{
 			PrivateKey:      config.PrivateKey,
 			MaxPeers:        math.MaxInt32,
 			NoDiscovery:     true,

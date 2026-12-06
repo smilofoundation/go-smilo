@@ -16,9 +16,8 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	tdmcommittee "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/committee"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
-	tctypes "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	ethcore "go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -57,19 +56,19 @@ func TestStopLeavesNoTimeout(t *testing.T) {
 	backendMock.EXPECT().BlockChain().AnyTimes().Return(chain)
 	backendMock.EXPECT().Subscribe(gomock.Any()).AnyTimes().DoAndReturn(mux.Subscribe)
 	backendMock.EXPECT().Post(gomock.Any()).AnyTimes().Do(mux.Post)
-	backendMock.EXPECT().HeadBlock().AnyTimes().DoAndReturn(func() (*types.Block, common.Address) {
+	backendMock.EXPECT().HeadBlock().AnyTimes().DoAndReturn(func() *types.Block {
 		if atomic.CompareAndSwapInt32(&hold, 1, 0) {
 			close(held)
 			<-release
 			// a block was committed, so the engine starts a new round
-			return next, common.Address{}
+			return next
 		}
-		return head, common.Address{}
+		return head
 	})
 	backendMock.EXPECT().HandleUnhandledMsgs(gomock.Any()).AnyTimes()
 	backendMock.EXPECT().AskSync(gomock.Any()).AnyTimes()
 
-	c := New(backendMock)
+	c := New(backendMock, nil, self, log.New())
 	// the proposer of the first round is elected from the committee of the genesis header, with the contract
 	contracts, err := autonity.NewProtocolContracts(&params.ChainConfig{AutonityContractConfig: &params.AutonityContractGenesis{}}, db, nil, nil)
 	require.NoError(t, err)
@@ -105,7 +104,7 @@ func TestStopLeavesNoTimeout(t *testing.T) {
 		t.Fatal("the engine did not stop")
 	}
 
-	timeouts := mux.Subscribe(tctypes.TimeoutEvent{})
+	timeouts := mux.Subscribe(TimeoutEvent{})
 	defer timeouts.Unsubscribe()
 	select {
 	case <-timeouts.Chan():

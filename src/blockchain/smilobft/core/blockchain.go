@@ -20,7 +20,7 @@ package core
 import (
 	"errors"
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"io"
 	"math/big"
 	mrand "math/rand"
@@ -224,7 +224,7 @@ type BlockChain struct {
 
 	privateStateCache state.Database // Private state database to reuse between imports (contains state cache)
 	autonityContract  *autonity.Contract
-	protocolContracts *autonity_tendermint_0120.ProtocolContracts
+	protocolContracts *autonity_tendermint_0130.ProtocolContracts
 
 	log log.Logger
 }
@@ -322,7 +322,7 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 		if contractBackendCreator != nil {
 			contractBackend = contractBackendCreator(bc, db)
 		}
-		contracts, err := autonity_tendermint_0120.NewProtocolContracts(chainConfig, db, GetDefaultEVM(bc), contractBackend)
+		contracts, err := autonity_tendermint_0130.NewProtocolContracts(chainConfig, db, GetDefaultEVM(bc), contractBackend)
 		if err != nil {
 			return nil, err
 		}
@@ -1567,7 +1567,7 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 		}
 	} else if bc.chainConfig.Tendermint != nil && bc.ProtocolContracts() != nil {
 		err = bc.updateEnodesWhitelist(state, block)
-		if err != nil && err != autonity_tendermint_0120.ErrAutonityContract {
+		if err != nil && err != autonity_tendermint_0130.ErrAutonityContract {
 			log.Error("Could not UpdateEnodesWhitelist with SmartContract, ", "err", err)
 			return NonStatTy, err
 		}
@@ -2778,14 +2778,14 @@ func (bc *BlockChain) updateEnodesWhitelist(state *state.StateDB, block *types.B
 	whitelist, err := bc.protocolContracts.ValidatorEnodes(state, block.Header())
 	if err != nil {
 		log.Error("Could not call contract", "err", err)
-		return autonity_tendermint_0120.ErrAutonityContract
+		return autonity_tendermint_0130.ErrAutonityContract
 	}
 	bc.UpdateEnodeWhitelist(whitelist)
 	return nil
 }
 
 // ProtocolContracts gives the system contracts of a Tendermint chain (Autonity, Accountability, ...).
-func (bc *BlockChain) ProtocolContracts() *autonity_tendermint_0120.ProtocolContracts {
+func (bc *BlockChain) ProtocolContracts() *autonity_tendermint_0130.ProtocolContracts {
 	return bc.protocolContracts
 }
 

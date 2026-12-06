@@ -19,18 +19,20 @@ package main
 import (
 	"crypto/ecdsa"
 	"fmt"
+	"os"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"gopkg.in/urfave/cli.v1"
 
 	"go-smilo/src/blockchain/smilobft/cmd/utils"
+	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 )
 
-// The Autonity contract registers a validator with a proof that the owner of the node key and the owner of
-// the oracle key chose its treasury account: both keys sign the treasury address (the contract of 0.10.1 asked
-// for the node key only, the one of 0.12.0 for both). These two commands are how an operator makes the key and
-// the proof.
+// The Autonity contract registers a validator with a proof of ownership: the node key and the oracle key sign the
+// treasury address, and the consensus key (BLS) signs it as a proof of possession (Autonity 0.13.0). These two
+// commands are how an operator makes the keys file and the proof.
 var (
 	writeAddressFlag = cli.BoolFlag{
 		Name:  "writeaddress",
@@ -40,21 +42,23 @@ var (
 	ownershipProofCommand = cli.Command{
 		Action: utils.MigrateFlags(genOwnershipProof),
 		Name:   "genOwnershipProof",
-		Usage:  "Generate the proof of ownership of the node key and the oracle key",
+		Usage:  "Generate the proof of ownership of the node key, the oracle key and the consensus key",
 		Flags: []cli.Flag{
-			utils.NodeKeyFileFlag,
-			utils.NodeKeyHexFlag,
+			utils.AutonityKeysFileFlag,
+			utils.AutonityKeysHexFlag,
 			utils.OracleKeyFileFlag,
 			utils.OracleKeyHexFlag,
 		},
 		Description: `
     	geth genOwnershipProof
-		Generates a proof, given a node private key, an oracle private key and the
-		treasury address. The proof is printed on stdout as a hex string. Pass it as
-		it is when registering the validator (registerValidator).
-		There are two ways to pass the node key
-			1. --nodekey <node key file name>
-			2. --nodekeyhex <node key in hex>
+		Generates an ownership proof, given the keys file of the node (the node key and
+		the consensus key), the oracle private key and the treasury address. The proof is
+		printed on stdout as a hex string. Pass it as it is when registering the validator
+		(registerValidator). If the keys file has no consensus key (the file of an earlier
+		release, a node key only), a new consensus key is made and appended to the file.
+		There are two ways to pass the keys of the node
+			1. --autonitykeys <keys file name>
+			2. --autonitykeyshex <keys in hex>
 		Similarly there are two ways to pass the oracle key
 			1. --oraclekey <oracle key file name>
 			2. --oraclekeyhex <oracle key in hex>`,
@@ -65,7 +69,7 @@ var (
 	genNodeKeyCommand = cli.Command{
 		Action: utils.MigrateFlags(genNodeKey),
 		Name:   "genNodeKey",
-		Usage:  "Generate node key",
+		Usage:  "Generate node key (for the chains which have no consensus key: use genAutonityKeys for Tendermint)",
 		Flags: []cli.Flag{
 			writeAddressFlag,
 		},
@@ -76,73 +80,98 @@ var (
 		ArgsUsage: "<outkeyfile>",
 		Category:  "MISCELLANEOUS COMMANDS",
 	}
+
+	genAutonityKeysCommand = cli.Command{
+		Action: utils.MigrateFlags(genAutonityKeys),
+		Name:   "genAutonityKeys",
+		Usage:  "Generate the keys file of a node",
+		Flags: []cli.Flag{
+			writeAddressFlag,
+		},
+		Description: `
+    	geth genAutonityKeys <outkeyfile>
+		Generate a node key and a consensus key and write them to the given file.
+		Write out the address and the public keys with --writeaddress`,
+		ArgsUsage: "<outkeyfile>",
+		Category:  "MISCELLANEOUS COMMANDS",
+	}
 )
 
-// signTreasury signs the treasury address with a key. The message carries the prefix of an
-// Ethereum signed message, as the contract recovers it (web3.eth.sign is compatible).
-func signTreasury(key *ecdsa.PrivateKey, treasury []byte) ([]byte, error) {
-	prefix := fmt.Sprintf("\x19Ethereum Signed Message:\n%d", len(treasury))
-	hash := crypto.Keccak256Hash([]byte(prefix), treasury)
-	return crypto.Sign(hash.Bytes(), key)
-}
-
-// ownershipProof is the proof of ownership of the node key and the oracle key for a treasury address: the
-// signature of the node key, then the signature of the oracle key (65 bytes each), which is what the Autonity
-// contract takes as the multisig.
-func ownershipProof(nodeKey, oracleKey *ecdsa.PrivateKey, treasury []byte) ([]byte, error) {
-	nodeSignature, err := signTreasury(nodeKey, treasury)
-	if err != nil {
-		return nil, err
-	}
-	oracleSignature, err := signTreasury(oracleKey, treasury)
-	if err != nil {
-		return nil, err
-	}
-	return append(nodeSignature, oracleSignature...), nil
-}
-
-// loadKey reads a key from a file or from its hex form, whichever flag is set.
-func loadKey(ctx *cli.Context, fileFlag, hexFlag cli.StringFlag, what string) *ecdsa.PrivateKey {
-	if fileName := ctx.GlobalString(fileFlag.Name); fileName != "" {
-		key, err := crypto.LoadECDSA(fileName)
-		if err != nil {
-			utils.Fatalf("Failed to load the %s private key: %v", what, err)
-		}
-		return key
-	}
-	if keyHex := ctx.GlobalString(hexFlag.Name); keyHex != "" {
-		key, err := crypto.HexToECDSA(keyHex)
-		if err != nil {
-			utils.Fatalf("Failed to parse the %s private key: %v", what, err)
-		}
-		return key
-	}
-	utils.Fatalf("The %s key is not provided: use --%s or --%s. Usage: geth genOwnershipProof [options] <treasuryAddress>", what, fileFlag.Name, hexFlag.Name)
-	return nil
-}
-
-// genOwnershipProof prints the proof of ownership of a node key and an oracle key for a treasury address.
+// genOwnershipProof generates the ownership proof of the node key, the oracle key and the consensus key of a
+// validator. If the keys file is of the format of the earlier releases (a node key only), it generates a random
+// consensus key and appends it to the file.
 func genOwnershipProof(ctx *cli.Context) error {
 	args := ctx.Args()
 	if len(args) != 1 {
 		utils.Fatalf(`Usage: geth genOwnershipProof [options] <treasuryAddress>`)
 	}
-	nodeKey := loadKey(ctx, utils.NodeKeyFileFlag, utils.NodeKeyHexFlag, "node")
-	oracleKey := loadKey(ctx, utils.OracleKeyFileFlag, utils.OracleKeyHexFlag, "oracle")
 
-	data, err := hexutil.Decode(args[0])
-	if err != nil {
-		utils.Fatalf("Failed to decode: %v", err)
+	var nodePrivateKey, oraclePrivateKey *ecdsa.PrivateKey
+	var consensusKey blst.SecretKey
+	var err error
+	if nodeKeyFile := ctx.GlobalString(utils.AutonityKeysFileFlag.Name); nodeKeyFile != "" {
+		s, statErr := os.Stat(nodeKeyFile)
+		if statErr != nil {
+			utils.Fatalf("Failed to load the node private key: %v", statErr)
+		}
+		if s.Size() < autcrypto.AutonityKeysLenInChar {
+			// the file of an earlier release: the node key only
+			nodePrivateKey, err = crypto.LoadECDSA(nodeKeyFile)
+			if err != nil {
+				utils.Fatalf("Failed to load the node private key: %v", err)
+			}
+			consensusKey, err = blst.RandKey()
+			if err != nil {
+				utils.Fatalf("Failed to generate node consensus key: %v", err)
+			}
+			if err = autcrypto.SaveAutonityKeys(nodeKeyFile, nodePrivateKey, consensusKey); err != nil {
+				utils.Fatalf("Failed to save the node consensus key: %v", err)
+			}
+		} else {
+			nodePrivateKey, consensusKey, err = autcrypto.LoadAutonityKeys(nodeKeyFile)
+			if err != nil {
+				utils.Fatalf("Failed to load the node private key: %v", err)
+			}
+		}
+	} else if privateKeysHex := ctx.GlobalString(utils.AutonityKeysHexFlag.Name); privateKeysHex != "" {
+		// the consensus key must be in the hex string
+		nodePrivateKey, consensusKey, err = autcrypto.HexToAutonityKeys(privateKeysHex)
+		if err != nil {
+			utils.Fatalf("Failed to parse the node private key: %v", err)
+		}
+	} else {
+		utils.Fatalf(`The keys of the node are not provided: use --%s or --%s. Usage: geth genOwnershipProof [options] <treasuryAddress>`,
+			utils.AutonityKeysFileFlag.Name, utils.AutonityKeysHexFlag.Name)
 	}
-	proof, err := ownershipProof(nodeKey, oracleKey, data)
-	if err != nil {
-		utils.Fatalf("Failed to sign: %v", err)
+
+	if oracleKeyFile := ctx.GlobalString(utils.OracleKeyFileFlag.Name); oracleKeyFile != "" {
+		oraclePrivateKey, err = crypto.LoadECDSA(oracleKeyFile)
+		if err != nil {
+			utils.Fatalf("Failed to load the oracle private key: %v", err)
+		}
+	} else if oracleKeyHex := ctx.GlobalString(utils.OracleKeyHexFlag.Name); oracleKeyHex != "" {
+		oraclePrivateKey, err = crypto.HexToECDSA(oracleKeyHex)
+		if err != nil {
+			utils.Fatalf("Failed to parse the oracle private key: %v", err)
+		}
+	} else {
+		utils.Fatalf(`The oracle key is not provided: use --%s or --%s. Usage: geth genOwnershipProof [options] <treasuryAddress>`,
+			utils.OracleKeyFileFlag.Name, utils.OracleKeyHexFlag.Name)
 	}
-	fmt.Println("Signature hex:", hexutil.Encode(proof))
+
+	signatures, err := autcrypto.AutonityPOPProof(nodePrivateKey, oraclePrivateKey, args[0], consensusKey)
+	if err != nil {
+		if err == hexutil.ErrMissingPrefix {
+			utils.Fatalf("Failed to decode: hex string without 0x prefix")
+		}
+		utils.Fatalf("Failed to generate the Autonity proof of ownership: %v", err)
+	}
+	fmt.Println(hexutil.Encode(signatures))
 	return nil
 }
 
-// genNodeKey writes a new node key to a file.
+// genNodeKey writes a new node key to a file. A node of a Tendermint chain needs a consensus key too (see
+// genAutonityKeys); the other engines have no use for one.
 func genNodeKey(ctx *cli.Context) error {
 	outKeyFile := ctx.Args().First()
 	if len(outKeyFile) == 0 {
@@ -157,6 +186,28 @@ func genNodeKey(ctx *cli.Context) error {
 	}
 	if ctx.Bool(writeAddressFlag.Name) {
 		fmt.Printf("%x\n", crypto.FromECDSAPub(&nodeKey.PublicKey)[1:])
+	}
+	return nil
+}
+
+// genAutonityKeys generates a node key and a consensus key, and writes them to a file.
+func genAutonityKeys(ctx *cli.Context) error {
+	outKeyFile := ctx.Args().First()
+	if len(outKeyFile) == 0 {
+		utils.Fatalf("Out key file must be provided!! Usage: geth genAutonityKeys <outkeyfile> [options]")
+	}
+
+	nodeKey, consensusKey, err := autcrypto.GenAutonityKeys()
+	if err != nil {
+		utils.Fatalf("could not generate the keys: %v", err)
+	}
+	if err = autcrypto.SaveAutonityKeys(outKeyFile, nodeKey, consensusKey); err != nil {
+		utils.Fatalf("could not save the keys: %v", err)
+	}
+	if ctx.Bool(writeAddressFlag.Name) {
+		fmt.Printf("Node address: %s\n", crypto.PubkeyToAddress(nodeKey.PublicKey).String())
+		fmt.Printf("Node public key: 0x%x\n", crypto.FromECDSAPub(&nodeKey.PublicKey)[1:])
+		fmt.Println("Consensus public key:", consensusKey.PublicKey().Hex())
 	}
 	return nil
 }

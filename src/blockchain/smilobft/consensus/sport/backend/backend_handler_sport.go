@@ -116,6 +116,11 @@ func (sb *backend) SetBroadcaster(broadcaster consensus.Broadcaster) {
 	sb.broadcaster = broadcaster
 }
 
+// SetEnqueuer implements consensus.Handler.SetEnqueuer
+func (sb *backend) SetEnqueuer(enqueuer consensus.Enqueuer) {
+	sb.enqueuer = enqueuer
+}
+
 func (sb *backend) NewChainHead() error {
 	sb.coreMu.RLock()
 	defer sb.coreMu.RUnlock()

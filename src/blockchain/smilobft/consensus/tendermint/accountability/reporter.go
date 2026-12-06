@@ -3,13 +3,19 @@ package accountability
 import (
 	"context"
 	"errors"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
-	"github.com/ethereum/go-ethereum/common"
 	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 )
 
 const (
-	ChunkProofSize        = 1024 // 1KB is around 800k gas
+	/* 1KB is around 800_000 gas
+	* current gas limit = 20_000_000
+	* 20_000_000 / 800_000 = 25Kb
+	* set chunk size to 2KB
+	 */
+	ChunkProofSize        = 2048
 	MaxSubmissionAttempts = 100
 	SubmissionDelay       = 1 * time.Second
 	MaxChunks             = 10
@@ -68,7 +74,7 @@ func (fd *FaultDetector) tryReport(ev *autonity.AccountabilityEvent) error {
 			return errPendingReport
 		}
 	}
-	fd.logger.Warn("Reporting faulty validator", "offender", ev.Offender, "rule", ev.Rule, "block", ev.Block)
+	fd.logger.Warn("Reporting faulty validator", "offender", ev.Offender, "rule", autonity.Rule(ev.Rule).String(), "block", ev.Block)
 	fd.eventReporterCh <- ev
 	return nil
 }
@@ -88,23 +94,29 @@ func (fd *FaultDetector) eventReporter() {
 				EventType:      ev.EventType,
 				Rule:           ev.Rule,
 				Reporter:       ev.Reporter,
+				Id:             common.Big0, // not required for submission
 				Block:          common.Big0, // not required for submission
 				Epoch:          common.Big0, // not required for submission
 				ReportingBlock: common.Big0, // not required for submission
 				MessageHash:    common.Big0, // not required for submission
 				Offender:       ev.Offender,
-				RawProof:       ev.RawProof[i*ChunkProofSize : min((i+1)*ChunkProofSize, len(ev.RawProof))],
+				RawProof:       ev.RawProof[i*ChunkProofSize : minInt((i+1)*ChunkProofSize, len(ev.RawProof))],
 			}
-			if tx, err := fd.protocolContracts.HandleEvent(fd.transactOps, chunkedEvent); err == nil {
+			if tx, err := fd.protocolContracts.HandleEvent(fd.txOpts, chunkedEvent); err == nil {
 				fd.logger.Warn("Accountability transaction sent", "tx", tx.Hash(), "gas", tx.Gas(), "size", tx.Size())
 				// wait until it get mined before moving to the next one
-
 				attempt := 0
+			GetTxLoop:
 				for ; attempt < MaxSubmissionAttempts; attempt++ {
-					time.Sleep(SubmissionDelay)
-					_, _, blockNumber, _, _ := fd.ethBackend.GetTransaction(context.Background(), tx.Hash())
-					if blockNumber != 0 {
-						break
+					select {
+					case <-fd.stopRetry:
+						return
+					default:
+						time.Sleep(SubmissionDelay)
+						_, _, blockNumber, _, _ := fd.ethBackend.GetTransaction(context.Background(), tx.Hash())
+						if blockNumber != 0 {
+							break GetTxLoop
+						}
 					}
 				}
 				if attempt == MaxSubmissionAttempts {
@@ -112,13 +124,14 @@ func (fd *FaultDetector) eventReporter() {
 					break
 				}
 			} else {
-				fd.logger.Error("Accountability transaction", "err", err)
+				fd.logger.Error("Cannot submit accountability transaction", "err", err)
 			}
 		}
 	}
 }
 
-func min(a, b int) int {
+// minInt is the min builtin of go 1.21, which the go 1.15 language level of go-smilo does not have.
+func minInt(a, b int) int {
 	if a < b {
 		return a
 	}

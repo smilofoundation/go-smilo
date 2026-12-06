@@ -1,19 +1,18 @@
 package core
 
 import (
-	"go-smilo/src/blockchain/smilobft/consensus"
+	"context"
 	"math/big"
 	"math/rand"
 	"testing"
 
-	"crypto/ecdsa"
+	"github.com/golang/mock/gomock"
+	"github.com/stretchr/testify/require"
+
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/metrics"
-	"github.com/stretchr/testify/require"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
 )
 
 func TestCore_MeasureHeightRoundMetrics(t *testing.T) {
@@ -21,13 +20,13 @@ func TestCore_MeasureHeightRoundMetrics(t *testing.T) {
 		c := &Core{
 			address:          common.Address{},
 			logger:           log.New("Core", "test", "id", 0),
-			proposeTimeout:   types.NewTimeout(types.Propose, log.New("Core", "test", "id", 0)),
-			prevoteTimeout:   types.NewTimeout(types.Prevote, log.New("Core", "test", "id", 0)),
-			precommitTimeout: types.NewTimeout(types.Precommit, log.New("Core", "test", "id", 0)),
+			proposeTimeout:   NewTimeout(Propose, log.New("Core", "test", "id", 0)),
+			prevoteTimeout:   NewTimeout(Prevote, log.New("Core", "test", "id", 0)),
+			precommitTimeout: NewTimeout(Precommit, log.New("Core", "test", "id", 0)),
 			round:            0,
 			height:           big.NewInt(1),
 		}
-		c.MeasureHeightRoundMetrics(0)
+		c.measureHeightRoundMetrics(0)
 		if m := metrics.Get("tendermint/height/change"); m == nil {
 			t.Fatalf("test case failed.")
 		}
@@ -37,13 +36,13 @@ func TestCore_MeasureHeightRoundMetrics(t *testing.T) {
 		c := &Core{
 			address:          common.Address{},
 			logger:           log.New("Core", "test", "id", 0),
-			proposeTimeout:   types.NewTimeout(types.Propose, log.New("Core", "test", "id", 0)),
-			prevoteTimeout:   types.NewTimeout(types.Prevote, log.New("Core", "test", "id", 0)),
-			precommitTimeout: types.NewTimeout(types.Precommit, log.New("Core", "test", "id", 0)),
+			proposeTimeout:   NewTimeout(Propose, log.New("Core", "test", "id", 0)),
+			prevoteTimeout:   NewTimeout(Prevote, log.New("Core", "test", "id", 0)),
+			precommitTimeout: NewTimeout(Precommit, log.New("Core", "test", "id", 0)),
 			round:            0,
 			height:           big.NewInt(1),
 		}
-		c.MeasureHeightRoundMetrics(1)
+		c.measureHeightRoundMetrics(1)
 		if m := metrics.Get("tendermint/round/change"); m == nil {
 			t.Fatalf("test case failed.")
 		}
@@ -55,13 +54,13 @@ func TestCore_measureMetricsOnTimeOut(t *testing.T) {
 		c := &Core{
 			address:          common.Address{},
 			logger:           log.New("Core", "test", "id", 0),
-			proposeTimeout:   types.NewTimeout(types.Propose, log.New("Core", "test", "id", 0)),
-			prevoteTimeout:   types.NewTimeout(types.Prevote, log.New("Core", "test", "id", 0)),
-			precommitTimeout: types.NewTimeout(types.Precommit, log.New("Core", "test", "id", 0)),
+			proposeTimeout:   NewTimeout(Propose, log.New("Core", "test", "id", 0)),
+			prevoteTimeout:   NewTimeout(Prevote, log.New("Core", "test", "id", 0)),
+			precommitTimeout: NewTimeout(Precommit, log.New("Core", "test", "id", 0)),
 			round:            0,
 			height:           big.NewInt(1),
 		}
-		c.measureMetricsOnTimeOut(consensus.MsgProposal, 2)
+		c.measureMetricsOnTimeOut(Propose, 2)
 		if m := metrics.Get("tendermint/timer/propose"); m == nil {
 			t.Fatalf("test case failed.")
 		}
@@ -71,13 +70,13 @@ func TestCore_measureMetricsOnTimeOut(t *testing.T) {
 		c := &Core{
 			address:          common.Address{},
 			logger:           log.New("Core", "test", "id", 0),
-			proposeTimeout:   types.NewTimeout(types.Propose, log.New("Core", "test", "id", 0)),
-			prevoteTimeout:   types.NewTimeout(types.Prevote, log.New("Core", "test", "id", 0)),
-			precommitTimeout: types.NewTimeout(types.Precommit, log.New("Core", "test", "id", 0)),
+			proposeTimeout:   NewTimeout(Propose, log.New("Core", "test", "id", 0)),
+			prevoteTimeout:   NewTimeout(Prevote, log.New("Core", "test", "id", 0)),
+			precommitTimeout: NewTimeout(Precommit, log.New("Core", "test", "id", 0)),
 			round:            0,
 			height:           big.NewInt(1),
 		}
-		c.measureMetricsOnTimeOut(consensus.MsgPrevote, 2)
+		c.measureMetricsOnTimeOut(Prevote, 2)
 		if m := metrics.Get("tendermint/timer/prevote"); m == nil {
 			t.Fatalf("test case failed.")
 		}
@@ -87,13 +86,13 @@ func TestCore_measureMetricsOnTimeOut(t *testing.T) {
 		c := &Core{
 			address:          common.Address{},
 			logger:           log.New("Core", "test", "id", 0),
-			proposeTimeout:   types.NewTimeout(types.Propose, log.New("Core", "test", "id", 0)),
-			prevoteTimeout:   types.NewTimeout(types.Prevote, log.New("Core", "test", "id", 0)),
-			precommitTimeout: types.NewTimeout(types.Precommit, log.New("Core", "test", "id", 0)),
+			proposeTimeout:   NewTimeout(Propose, log.New("Core", "test", "id", 0)),
+			prevoteTimeout:   NewTimeout(Prevote, log.New("Core", "test", "id", 0)),
+			precommitTimeout: NewTimeout(Precommit, log.New("Core", "test", "id", 0)),
 			round:            0,
 			height:           big.NewInt(1),
 		}
-		c.measureMetricsOnTimeOut(consensus.MsgPrecommit, 2)
+		c.measureMetricsOnTimeOut(Precommit, 2)
 		if m := metrics.Get("tendermint/timer/precommit"); m == nil {
 			t.Fatalf("test case failed.")
 		}
@@ -101,19 +100,25 @@ func TestCore_measureMetricsOnTimeOut(t *testing.T) {
 }
 
 func TestCore_Setters(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	backendMock := interfaces.NewMockBackend(ctrl)
+	c := New(backendMock, nil, common.Address{}, log.Root())
 	t.Run("SetStep", func(t *testing.T) {
-		c := &Core{
-			logger: log.New("addr", "tendermint core"),
-		}
+		timeoutDuration := c.timeoutPropose(0)
+		timeoutCallback := func(_ int64, _ *big.Int) {}
+		c.proposeTimeout.ScheduleTimeout(timeoutDuration, 0, common.Big1, timeoutCallback)
+		require.True(t, c.proposeTimeout.TimerStarted())
 
-		c.SetStep(types.Propose)
-		require.Equal(t, types.Propose, c.step)
+		c.SetStep(context.Background(), Propose)
+		require.Equal(t, Propose, c.step)
+		// set step should also stop timeouts
+		require.False(t, c.proposeTimeout.TimerStarted())
 	})
 
 	t.Run("setRound", func(t *testing.T) {
-		c := &Core{}
-		c.setRound(0)
-		require.Equal(t, int64(0), c.Round())
+		c.setRound(27)
+		require.Equal(t, int64(27), c.Round())
 	})
 
 	t.Run("setHeight", func(t *testing.T) {
@@ -137,50 +142,4 @@ func TestCore_Setters(t *testing.T) {
 		c.setLastHeader(prevBlock.Header())
 		require.Equal(t, prevBlock.Header(), c.LastHeader())
 	})
-}
-
-func TestCore_AcceptVote(t *testing.T) {
-
-	t.Run("AcceptPreVote", func(t *testing.T) {
-		messagesMap := message.NewMessagesMap()
-		roundMessage := messagesMap.GetOrCreate(0)
-		c := &Core{
-			messages:         messagesMap,
-			curRoundMessages: roundMessage,
-		}
-		currentHeight := big.NewInt(int64(rand.Intn(maxSize) + 1)) //nolint
-		currentRound := int64(0)
-		key, err := crypto.GenerateKey()
-		require.NoError(t, err)
-		clientAddr := crypto.PubkeyToAddress(key.PublicKey)
-
-		prevoteMsg, _, _ := prepareVote(t, consensus.MsgPrevote, currentRound, currentHeight, common.Hash{}, clientAddr, key)
-		c.AcceptVote(c.CurRoundMessages(), types.Prevote, common.Hash{}, *prevoteMsg)
-		require.Equal(t, 1, len(c.CurRoundMessages().GetMessages()))
-	})
-
-	t.Run("AcceptPreCommit", func(t *testing.T) {
-		messagesMap := message.NewMessagesMap()
-		roundMessage := messagesMap.GetOrCreate(0)
-		c := &Core{
-			messages:         messagesMap,
-			curRoundMessages: roundMessage,
-		}
-		currentHeight := big.NewInt(int64(rand.Intn(maxSize) + 1)) //nolint
-		currentRound := int64(0)
-		key, err := crypto.GenerateKey()
-		require.NoError(t, err)
-		clientAddr := crypto.PubkeyToAddress(key.PublicKey)
-
-		prevoteMsg, _, _ := prepareVote(t, consensus.MsgPrecommit, currentRound, currentHeight, common.Hash{}, clientAddr, key)
-		c.AcceptVote(c.CurRoundMessages(), types.Precommit, common.Hash{}, *prevoteMsg)
-		require.Equal(t, 1, len(c.CurRoundMessages().GetMessages()))
-	})
-}
-
-func signer(prv *ecdsa.PrivateKey) func(data []byte) ([]byte, error) {
-	return func(data []byte) ([]byte, error) {
-		hashData := crypto.Keccak256(data)
-		return crypto.Sign(hashData, prv)
-	}
 }

@@ -20,7 +20,6 @@ package core
 import (
 	"math/big"
 
-	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -70,7 +69,7 @@ func NewEVMBlockContext(header *types.Header, chain ChainContext, author *common
 }
 
 // GetDefaultEVM gives the protocol contracts (Autonity contract and the others) a new EVM for a header.
-func GetDefaultEVM(chain *BlockChain) func(header *types.Header, origin common.Address, statedb *state.StateDB) *vm.EVM {
+func GetDefaultEVM(chain *BlockChain) func(header *types.Header, origin common.Address, statedb vm.StateDB) *vm.EVM {
 	return (&defaultEVMProvider{chain}).EVM
 }
 

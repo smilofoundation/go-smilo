@@ -79,6 +79,9 @@ const (
 	DiscUnexpectedIdentity
 	DiscSelf
 	DiscReadTimeout
+	// Autonity 0.13.0 (the consensus network): upstream has DiscJailed before these, go-smilo does not jail peers
+	DiscPeerNotInCommittee
+	DiscPeerOutsideTopology
 	DiscSubprotocolError = 0x10
 )
 
@@ -95,6 +98,8 @@ var discReasonToString = [...]string{
 	DiscUnexpectedIdentity:  "unexpected identity",
 	DiscSelf:                "connected to self",
 	DiscReadTimeout:         "read timeout",
+	DiscPeerNotInCommittee:  "validator is not part of committee",
+	DiscPeerOutsideTopology: "peer outside topology",
 	DiscSubprotocolError:    "subprotocol error",
 }
 

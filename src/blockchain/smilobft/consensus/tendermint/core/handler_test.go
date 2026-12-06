@@ -2,16 +2,9 @@ package core
 
 import (
 	"context"
-	"github.com/influxdata/influxdb/pkg/deep"
-	"github.com/stretchr/testify/require"
+	"errors"
+	"fmt"
 	"go-smilo/src/blockchain/smilobft/cmn"
-	"go-smilo/src/blockchain/smilobft/consensus"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/helpers"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	"math/big"
 	"testing"
 
@@ -20,168 +13,213 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/rlp"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
+	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
+type testCase struct {
+	id               uint64
+	round            int64
+	height           *big.Int
+	step             Step
+	message          message.Msg
+	outcome          error
+	panic            bool
+	shouldDisconnect bool
+	jailed           bool // signals if the sender should be considered as jailed
+}
+
+func (tc *testCase) String() string {
+	return fmt.Sprintf("%#v", tc)
+}
+
 func TestHandleCheckedMessage(t *testing.T) {
-	committeeSet, keysMap := helpers.NewTestCommitteeSetWithKeys(4)
+	committeeSet, keysMap := NewTestCommitteeSetWithKeys(4)
+	header := types.Header{Committee: committeeSet.Committee(), Number: common.Big1}
 	currentValidator, _ := committeeSet.GetByIndex(0)
 	sender, _ := committeeSet.GetByIndex(1)
 	senderKey := keysMap[sender.Address]
 
-	createPrevote := func(round int64, height int64) *message.Message {
-		vote := &message.Vote{
-			Round:             round,
-			Height:            big.NewInt(height),
-			ProposedBlockHash: common.BytesToHash([]byte{0x1}),
-		}
-		encoded, err := rlp.EncodeToBytes(&vote)
-		if err != nil {
-			t.Fatalf("could not encode vote")
-		}
-		return &message.Message{
-			Code:         consensus.MsgPrevote,
-			Payload:      encoded,
-			ConsensusMsg: vote,
-			Address:      sender.Address,
-			Power:        common.Big1,
-		}
+	createPrevote := func(round int64, height int64) message.Msg {
+		return message.NewPrevote(round, uint64(height), common.BytesToHash([]byte{0x1}), makeSigner(senderKey, sender.Address))
 	}
 
-	createPrecommit := func(round int64, height int64) *message.Message {
-		vote := &message.Vote{
-			Round:             round,
-			Height:            big.NewInt(height),
-			ProposedBlockHash: common.BytesToHash([]byte{0x1}),
-		}
-		encoded, err := rlp.EncodeToBytes(&vote)
-		if err != nil {
-			t.Fatalf("could not encode vote")
-		}
-		data := helpers.PrepareCommittedSeal(common.BytesToHash([]byte{0x1}), vote.Round, vote.Height)
-		hashData := crypto.Keccak256(data)
-		commitSign, err := crypto.Sign(hashData, senderKey)
-		if err != nil {
-			t.Fatalf("error signing")
-		}
-		return &message.Message{
-			Code:          consensus.MsgPrecommit,
-			Payload:       encoded,
-			Address:       sender.Address,
-			CommittedSeal: commitSign,
-			ConsensusMsg:  vote,
-			Power:         common.Big1,
-		}
+	createPrecommit := func(round int64, height int64) message.Msg {
+		return message.NewPrecommit(round, uint64(height), common.BytesToHash([]byte{0x1}), makeSigner(senderKey, sender.Address))
 	}
 
-	cases := []struct {
-		round   int64
-		height  *big.Int
-		step    types.Step
-		message *message.Message
-		outcome error
-		panic   bool
-	}{
+	// NOTE: jailed is ignored in this test case, it is useful on for the test of HandleMessage
+	cases := []testCase{
 		{
+			0,
 			1,
 			big.NewInt(2),
-			types.Propose,
+			Propose,
 			createPrevote(1, 2),
-			constants.ErrFutureStepMessage,
+			nil,
+			false,
+			false,
 			false,
 		},
 		{
 			1,
+			1,
 			big.NewInt(2),
-			types.Propose,
+			Propose,
 			createPrevote(2, 2),
 			constants.ErrFutureRoundMessage,
 			false,
+			false,
+			false,
 		},
 		{
+			2,
 			0,
 			big.NewInt(2),
-			types.Propose,
+			Propose,
 			createPrevote(0, 3),
 			constants.ErrFutureHeightMessage,
 			true,
+			false,
+			false,
 		},
 		{
+			3,
 			0,
 			big.NewInt(2),
-			types.Prevote,
+			Prevote,
 			createPrevote(0, 2),
 			nil,
 			false,
-		},
-		{
-			0,
-			big.NewInt(2),
-			types.Precommit,
-			createPrecommit(0, 2),
-			nil,
+			false,
 			false,
 		},
 		{
+			4,
 			0,
-			big.NewInt(5),
-			types.Precommit,
-			createPrecommit(0, 10),
-			constants.ErrFutureHeightMessage,
-			true,
+			big.NewInt(2),
+			Precommit,
+			createPrecommit(0, 2),
+			nil,
+			false,
+			false,
+			false,
 		},
 		{
 			5,
+			0,
+			big.NewInt(5),
+			Precommit,
+			createPrecommit(0, 10),
+			constants.ErrFutureHeightMessage,
+			true,
+			false,
+			false,
+		},
+		{
+			6,
+			5,
 			big.NewInt(2),
-			types.Precommit,
+			Precommit,
 			createPrecommit(20, 2),
 			constants.ErrFutureRoundMessage,
+			false,
+			false,
+			false,
+		},
+		{
+			7,
+			2,
+			big.NewInt(2),
+			Precommit,
+			createPrecommit(1, 1),
+			constants.ErrOldHeightMessage,
+			false,
+			false,
+			false,
+		},
+
+		{
+			8,
+			2,
+			big.NewInt(2),
+			PrecommitDone,
+			createPrecommit(2, 2),
+			constants.ErrHeightClosed,
+			false,
+			false,
+			false,
+		},
+		{
+			9,
+			2,
+			big.NewInt(2),
+			Precommit,
+			createPrecommit(1, 2),
+			constants.ErrOldRoundMessage,
+			false,
+			false,
 			false,
 		},
 	}
 
-	for _, testCase := range cases {
+	for _, tc := range cases {
 		logger := log.New("backend", "test", "id", 0)
-		messageMap := message.NewMessagesMap()
+		messageMap := message.NewMap()
 		engine := Core{
 			logger:            logger,
 			address:           currentValidator.Address,
-			backlogs:          make(map[common.Address][]*message.Message),
-			round:             testCase.round,
-			height:            testCase.height,
-			step:              testCase.step,
+			backlogs:          make(map[common.Address][]message.Msg),
+			round:             tc.round,
+			height:            tc.height,
+			step:              tc.step,
 			futureRoundChange: make(map[int64]map[common.Address]*big.Int),
 			messages:          messageMap,
 			curRoundMessages:  messageMap.GetOrCreate(0),
 			committee:         committeeSet,
-			proposeTimeout:    types.NewTimeout(types.Propose, logger),
-			prevoteTimeout:    types.NewTimeout(types.Prevote, logger),
-			precommitTimeout:  types.NewTimeout(types.Precommit, logger),
+			proposeTimeout:    NewTimeout(Propose, logger),
+			prevoteTimeout:    NewTimeout(Prevote, logger),
+			precommitTimeout:  NewTimeout(Precommit, logger),
 		}
 		engine.SetDefaultHandlers()
 
 		func() {
 			defer func() {
 				r := recover()
-				if r == nil && testCase.panic {
+				if r == nil && tc.panic {
+					t.Log(tc.String())
 					t.Errorf("The code did not panic")
 				}
-				if r != nil && !testCase.panic {
+				if r != nil && !tc.panic {
+					t.Log(tc.String())
 					t.Errorf("Unexpected panic")
 				}
 			}()
+			tc.message.Validate(header.CommitteeMember)
+			err := engine.handleValidMsg(context.Background(), tc.message)
 
-			err := engine.handleValidMsg(context.Background(), testCase.message)
-
-			if err != testCase.outcome {
-				t.Fatal("unexpected handlecheckedmsg returning ",
-					"err=", err, ", expecting=", testCase.outcome, " with msgCode=", testCase.message.Code)
+			if !errors.Is(err, tc.outcome) {
+				t.Log(tc.String())
+				t.Fatal("unexpected behaviour, handleValidMsg returning", "err=", err, ", expecting=", tc.outcome)
 			}
 
 			if err != nil {
-				backlogValue := engine.backlogs[sender.Address][0]
-				if backlogValue != testCase.message {
-					t.Fatal("unexpected backlog message")
+				// check if disconnection is required
+				disconnect := shouldDisconnectSender(err)
+				if tc.shouldDisconnect != disconnect {
+					t.Log(tc.String())
+					t.Fatal("unexpected behaviour, shouldDisconnectSender returning", "disconnect=", disconnect, ", expecting=", tc.shouldDisconnect)
+				}
+
+				if err == constants.ErrFutureRoundMessage {
+					// check backlog
+					backlogValue := engine.backlogs[sender.Address][0]
+					if backlogValue != tc.message {
+						t.Fatal("unexpected backlog message")
+					}
 				}
 			}
 		}()
@@ -189,93 +227,144 @@ func TestHandleCheckedMessage(t *testing.T) {
 }
 
 func TestHandleMsg(t *testing.T) {
-	t.Run("old height message return error", func(t *testing.T) {
+	committeeSet, keysMap := NewTestCommitteeSetWithKeys(4)
+	header := types.Header{Committee: committeeSet.Committee(), Number: common.Big1}
+	currentValidator, _ := committeeSet.GetByIndex(0)
+	sender, _ := committeeSet.GetByIndex(1)
+	senderKey := keysMap[sender.Address]
+
+	cases := []testCase{
+		{
+			0,
+			1,
+			big.NewInt(2),
+			Propose,
+			message.NewPrevote(2, 1, common.BytesToHash([]byte{0x1}), makeSigner(senderKey, sender.Address)),
+			constants.ErrOldHeightMessage,
+			false,
+			false,
+			false,
+		},
+		{
+			1,
+			1,
+			big.NewInt(2),
+			Propose,
+			message.NewPrevote(2, 3, common.BytesToHash([]byte{0x1}), makeSigner(senderKey, sender.Address)),
+			constants.ErrFutureHeightMessage,
+			false,
+			false,
+			false,
+		},
+		{
+			2,
+			1,
+			big.NewInt(2),
+			Propose,
+			message.NewPrevote(1, 2, common.BytesToHash([]byte{0x1}), makeSigner(senderKey, sender.Address)),
+			ErrValidatorJailed,
+			false,
+			false,
+			true,
+		},
+		{
+			3,
+			1,
+			big.NewInt(2),
+			Propose,
+			message.NewPrevote(1, 2, common.BytesToHash([]byte{0x1}), func(hash common.Hash) ([]byte, common.Address) {
+				out, _ := crypto.Sign(append(hash[:], []byte{0xca, 0xfe}...), senderKey)
+				return out, sender.Address
+			}),
+			message.ErrBadSignature,
+			false,
+			true,
+			false,
+		},
+		{
+			4,
+			1,
+			big.NewInt(2),
+			Propose,
+			message.NewPropose(1, 2, -1, types.NewBlockWithHeader(&types.Header{}), makeSigner(senderKey, sender.Address)),
+			constants.ErrNotFromProposer,
+			false,
+			true,
+			false,
+		},
+	}
+
+	for _, tc := range cases {
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
 		backendMock := interfaces.NewMockBackend(ctrl)
-		c := &Core{
-			logger:   log.New("backend", "test", "id", 0),
-			backend:  backendMock,
-			address:  common.HexToAddress("0x1234567890"),
-			backlogs: make(map[common.Address][]*message.Message),
-			step:     types.Propose,
-			round:    1,
-			height:   big.NewInt(2),
-		}
-		c.SetDefaultHandlers()
-		vote := &message.Vote{
-			Round:             2,
-			Height:            big.NewInt(1),
-			ProposedBlockHash: common.BytesToHash([]byte{0x1}),
-		}
-		payload, err := rlp.EncodeToBytes(vote)
-		require.NoError(t, err)
-		msg := &message.Message{
-			Code:         consensus.MsgPrevote,
-			Payload:      payload,
-			ConsensusMsg: vote,
-			Address:      common.Address{},
-		}
+		backendMock.EXPECT().IsJailed(sender.Address).Return(tc.jailed).MaxTimes(1)
 
-		if err := c.handleMsg(context.Background(), msg); err != constants.ErrOldHeightMessage {
-			t.Fatal("errOldHeightMessage not returned")
-		}
-	})
+		logger := log.New("backend", "test", "id", 3)
+		c := New(backendMock, nil, currentValidator.Address, logger)
 
-	t.Run("future height message return error but are saved", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
-		backendMock := interfaces.NewMockBackend(ctrl)
-		c := &Core{
-			logger:           log.New("backend", "test", "id", 0),
-			backend:          backendMock,
-			address:          common.HexToAddress("0x1234567890"),
-			backlogs:         make(map[common.Address][]*message.Message),
-			backlogUntrusted: map[uint64][]*message.Message{},
-			step:             types.Propose,
-			round:            1,
-			height:           big.NewInt(2),
-		}
-		c.SetDefaultHandlers()
-		vote := &message.Vote{
-			Round:             2,
-			Height:            big.NewInt(3),
-			ProposedBlockHash: common.BytesToHash([]byte{0x1}),
-		}
-		payload, err := rlp.EncodeToBytes(vote)
-		require.NoError(t, err)
-		msg := &message.Message{
-			Code:         consensus.MsgPrevote,
-			Payload:      payload,
-			ConsensusMsg: vote,
-			Address:      common.Address{},
-		}
+		c.height = tc.height
+		c.round = tc.round
+		c.step = tc.step
+		c.committee = committeeSet
+		c.setLastHeader(&header)
 
-		if err := c.handleMsg(context.Background(), msg); err != constants.ErrFutureHeightMessage {
-			t.Fatal("errFutureHeightMessage not returned")
-		}
-		if backlog, ok := c.backlogUntrusted[3]; !(ok && len(backlog) > 0 && deep.Equal(backlog[0], msg)) {
-			t.Fatal("future message not saved in the untrusted buffer")
-		}
-	})
+		func() {
+			defer func() {
+				r := recover()
+				if r == nil && tc.panic {
+					t.Log(tc.String())
+					t.Errorf("The code did not panic")
+				}
+				if r != nil && !tc.panic {
+					t.Log(tc.String())
+					t.Errorf("Unexpected panic")
+				}
+			}()
+			tc.message.Validate(header.CommitteeMember)
+			err := c.handleMsg(context.Background(), tc.message)
+
+			if !errors.Is(err, tc.outcome) {
+				t.Log(tc.String())
+				t.Fatal("unexpected behaviour, handleMsg returning", "err=", err, ", expecting=", tc.outcome)
+			}
+
+			if err != nil {
+				// check if disconnection is required
+				disconnect := shouldDisconnectSender(err)
+				if tc.shouldDisconnect != disconnect {
+					t.Log(tc.String())
+					t.Fatal("unexpected behaviour, shouldDisconnectSender returning", "disconnect=", disconnect, ", expecting=", tc.shouldDisconnect)
+				}
+
+				if err == constants.ErrFutureRoundMessage {
+					backlogValue := c.backlogs[sender.Address][0]
+					if backlogValue != tc.message {
+						t.Fatal("unexpected backlog message")
+					}
+				}
+
+				if err == constants.ErrFutureHeightMessage {
+					backlogValue := c.backlogUntrusted[tc.message.H()][0]
+					if backlogValue != tc.message {
+						t.Fatal("unexpected untrusted backlog message")
+					}
+				}
+			}
+		}()
+	}
 }
 
 func TestCoreStopDoesntPanic(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
-	addr := common.HexToAddress("0x0123456789")
-
 	backendMock := interfaces.NewMockBackend(ctrl)
-	backendMock.EXPECT().Logger().AnyTimes().Return(log.Root())
-	backendMock.EXPECT().Address().AnyTimes().Return(addr)
-
-	logger := log.New("testAddress", "0x0000")
-	eMux := cmn.NewTypeMuxSilent(logger)
+	eMux := cmn.NewTypeMuxSilent(log.Root())
 	sub := eMux.Subscribe(events.MessageEvent{})
 
 	backendMock.EXPECT().Subscribe(gomock.Any()).Return(sub).MaxTimes(5)
 
-	c := New(backendMock)
+	c := New(backendMock, nil, common.HexToAddress("0x0123456789"), log.Root())
 	_, c.cancel = context.WithCancel(context.Background())
 	c.subscribeEvents()
 	c.stopped <- struct{}{}

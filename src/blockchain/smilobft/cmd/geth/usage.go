@@ -185,8 +185,12 @@ var AppHelpFlagGroups = []flags.FlagGroup{
 			utils.NetrestrictFlag,
 			utils.NodeKeyFileFlag,
 			utils.NodeKeyHexFlag,
+			utils.AutonityKeysFileFlag,
+			utils.AutonityKeysHexFlag,
 			utils.OracleKeyFileFlag,
 			utils.OracleKeyHexFlag,
+			utils.ConsensusListenPortFlag,
+			utils.ConsensusNATFlag,
 		},
 	},
 	{

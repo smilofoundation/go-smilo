@@ -29,7 +29,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/crypto"
 
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 
@@ -85,10 +85,10 @@ type GenesisAlloc map[common.Address]GenesisAccount
 
 // ToGenesisBonds gives what the Autonity contract mints and bonds at genesis: the stake token (Newton) balance
 // of the accounts and what they bond to which validator.
-func (ga *GenesisAlloc) ToGenesisBonds() autonity_tendermint_0120.GenesisBonds {
-	ret := make(autonity_tendermint_0120.GenesisBonds, len(*ga))
+func (ga *GenesisAlloc) ToGenesisBonds() autonity_tendermint_0130.GenesisBonds {
+	ret := make(autonity_tendermint_0130.GenesisBonds, len(*ga))
 	for addr, alloc := range *ga {
-		ret[addr] = autonity_tendermint_0120.GenesisBond{
+		ret[addr] = autonity_tendermint_0130.GenesisBond{
 			NewtonBalance: alloc.NewtonBalance,
 			Bonds:         alloc.Bonds,
 		}
@@ -378,10 +378,15 @@ func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
 		}
 	}
 
+	committee := g.Committee
 	if g.usesTendermintAutonity() {
-		if err := g.deployAutonityContract(statedb, db); err != nil {
+		// the committee of the genesis block is the one which the contract selected, with the consensus
+		// keys of its members
+		contractCommittee, err := g.deployAutonityContract(statedb, db)
+		if err != nil {
 			return nil, err
 		}
+		committee = contractCommittee
 	}
 
 	root := statedb.IntermediateRoot(false)
@@ -408,7 +413,7 @@ func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
 		Coinbase:   g.Coinbase,
 		Root:       root,
 		Round:      0,
-		Committee:  g.Committee,
+		Committee:  committee,
 	}
 	if g.GasLimit == 0 {
 		head.GasLimit = params.GenesisGasLimit
@@ -431,18 +436,18 @@ func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
 // deployAutonityContract deploys the system contracts of Tendermint chains (the Autonity contract and the
 // Accountability, Oracle and ASM contracts) into the genesis state, and mints and bonds the stake of the
 // genesis accounts.
-func (g *Genesis) deployAutonityContract(statedb *state.StateDB, db ethdb.Database) error {
+func (g *Genesis) deployAutonityContract(statedb *state.StateDB, db ethdb.Database) (types.Committee, error) {
 	// The contract rejects users without an enode, but only with a bare revert.
 	for _, user := range g.Config.AutonityContractConfig.Users {
 		if user.Enode == "" {
-			return fmt.Errorf("autonity contract user %s has no enode, one is required for every user", user.Address.Hex())
+			return nil, fmt.Errorf("autonity contract user %s has no enode, one is required for every user", user.Address.Hex())
 		}
 	}
 	gasLimit := g.GasLimit
 	if gasLimit == 0 {
 		gasLimit = params.GenesisGasLimit
 	}
-	evmProvider := func(statedb *state.StateDB) *vm.EVM {
+	evmProvider := func(statedb vm.StateDB) *vm.EVM {
 		evmContext := vm.BlockContext{
 			CanTransfer: CanTransfer,
 			Transfer:    Transfer,
@@ -454,19 +459,23 @@ func (g *Genesis) deployAutonityContract(statedb *state.StateDB, db ethdb.Databa
 			Difficulty:  g.Difficulty,
 		}
 		txContext := vm.TxContext{
-			Origin:   autonity_tendermint_0120.DeployerAddress,
+			Origin:   params.DeployerAddress,
 			GasPrice: new(big.Int),
 		}
 		return vm.NewEVM(evmContext, txContext, statedb, statedb, g.Config, vm.Config{})
 	}
-	evmContracts, err := autonity_tendermint_0120.NewGenesisEVMContract(evmProvider, statedb, db, g.Config)
+	evmContracts, err := autonity_tendermint_0130.NewGenesisEVMContract(evmProvider, statedb, db, g.Config)
 	if err != nil {
-		return fmt.Errorf("could not deploy the autonity contract in genesis: %v", err)
+		return nil, fmt.Errorf("could not deploy the autonity contract in genesis: %v", err)
 	}
-	if err := autonity_tendermint_0120.DeployContracts(g.Config, g.Alloc.ToGenesisBonds(), evmContracts); err != nil {
-		return fmt.Errorf("could not deploy the autonity contracts in genesis: %v", err)
+	if err := autonity_tendermint_0130.DeployContracts(g.Config, g.Alloc.ToGenesisBonds(), evmContracts); err != nil {
+		return nil, fmt.Errorf("could not deploy the autonity contracts in genesis: %v", err)
 	}
-	return nil
+	genesisCommittee, err := evmContracts.AutonityContract.Committee(nil, statedb)
+	if err != nil {
+		return nil, fmt.Errorf("cannot retrieve genesis committee: %w", err)
+	}
+	return types.Committee(genesisCommittee), nil
 }
 
 // Commit writes the block and state of a genesis specification to the database.
@@ -588,8 +597,9 @@ func (g *Genesis) SetBFT() error {
 		// first Tendermint contract (0.7.0) users of the type validator with a stake.
 		for _, v := range g.Config.AutonityContractConfig.GetValidators() {
 			committee = append(committee, types.CommitteeMember{
-				Address:     *v.NodeAddress,
-				VotingPower: new(big.Int).Set(v.BondedStake),
+				Address:      *v.NodeAddress,
+				VotingPower:  new(big.Int).Set(v.BondedStake),
+				ConsensusKey: v.ConsensusKey,
 			})
 		}
 		for _, v := range g.Config.AutonityContractConfig.Users {

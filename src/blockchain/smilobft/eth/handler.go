@@ -232,8 +232,13 @@ func newHandler(config *handlerConfig) (*handler, error) {
 
 	// Quorum
 	if handler, ok := h.chain.Engine().(consensus.Handler); ok {
-		log.Debug("NewProtocolManager, Going to setup broadcaster into handler")
-		handler.SetBroadcaster(h)
+		handler.SetEnqueuer(h)
+		if h.chain.Config().Tendermint == nil {
+			// the consensus messages of the other BFT engines go through the eth protocol; Tendermint has its own
+			// network (ACN), whose handler is the broadcaster of the engine
+			log.Debug("NewProtocolManager, Going to setup broadcaster into handler")
+			handler.SetBroadcaster(h)
+		}
 	}
 	// /Quorum
 

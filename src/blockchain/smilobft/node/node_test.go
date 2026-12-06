@@ -19,6 +19,7 @@ package node
 import (
 	"errors"
 	"fmt"
+	"github.com/stretchr/testify/require"
 	"io"
 	"io/ioutil"
 	"net"
@@ -27,6 +28,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 
 	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/ethdb"
@@ -37,13 +40,15 @@ import (
 )
 
 var (
-	testNodeKey, _ = crypto.GenerateKey()
+	testNodeKey, _      = crypto.GenerateKey()
+	testConsensusKey, _ = blst.RandKey()
 )
 
 func testNodeConfig() *Config {
 	return &Config{
-		Name: "test node",
-		P2P:  p2p.Config{PrivateKey: testNodeKey},
+		ConsensusKey: testConsensusKey,
+		Name:         "test node",
+		P2P:          p2p.Config{PrivateKey: testNodeKey},
 	}
 }
 
@@ -641,4 +646,36 @@ func containsAPI(stackAPIs []rpc.API, api rpc.API) bool {
 		}
 	}
 	return false
+}
+
+// The consensus network (ACN) is the one of the Tendermint chains: the other engines register no protocol
+// for it and the node opens no listener, no NAT mapping and no peer set for it. It was started for every
+// chain at first, which made `geth` of a Sport or Clique chain wait for a NAT discovery (about two seconds)
+// before it started, and listen on a second port.
+func TestConsensusServerStartsOnlyWithProtocols(t *testing.T) {
+	for _, withProtocol := range []bool{false, true} {
+		withProtocol := withProtocol
+		t.Run(fmt.Sprintf("registered=%v", withProtocol), func(t *testing.T) {
+			config := testNodeConfig()
+			config.P2P.ListenAddr = "127.0.0.1:0"
+			config.P2P.NoDiscovery = true
+			config.ConsensusP2P = p2p.Config{ListenAddr: "127.0.0.1:0", NoDiscovery: true}
+			stack, err := New(config)
+			require.NoError(t, err)
+			defer stack.Close()
+
+			if withProtocol {
+				stack.RegisterConsensusProtocols([]p2p.Protocol{{Name: "acn", Version: 1, Length: 1,
+					Run: func(*p2p.Peer, p2p.MsgReadWriter) error { return nil }}})
+			}
+			require.NoError(t, stack.Start())
+
+			require.NotZero(t, stack.Server().Self().TCP(), "the execution network always listens")
+			if withProtocol {
+				require.NotZero(t, stack.ConsensusServer().Self().TCP(), "the consensus network listens")
+			} else {
+				require.Zero(t, stack.ConsensusServer().Self().TCP(), "the consensus network is not started")
+			}
+		})
+	}
 }

@@ -42,6 +42,25 @@ import (
 	"go-smilo/src/blockchain/smilobft/p2p/netutil"
 )
 
+// Network says which of the two p2p servers of a node a Server is: the execution network (eth, snap and the
+// other protocols) or the consensus network (ACN, only the consensus committee).
+type Network int32
+
+const (
+	Execution = iota + 1
+	Consensus
+)
+
+func (ser Network) String() string {
+	switch ser {
+	case Consensus:
+		return "consensus"
+	case Execution:
+		return "execution"
+	}
+	return "Invalid"
+}
+
 const (
 	defaultDialTimeout = 15 * time.Second
 
@@ -180,6 +199,9 @@ type Server struct {
 	// Config fields may not be modified while the server is running.
 	Config
 
+	// Net is the network which this server is for: Execution (the zero value is treated as Execution too) or Consensus.
+	Net Network
+
 	// Hooks for testing. These are useful because we can inhibit
 	// the whole protocol stack.
 	newTransport func(net.Conn, *ecdsa.PublicKey) transport
@@ -218,8 +240,10 @@ type Server struct {
 	// raft peers info
 	checkPeerInRaft func(*enode.Node) bool
 
-	consensusNodes []*enode.Node
-	trusted        sync.Map
+	committee       []*enode.Node
+	committeeSubset []*enode.Node
+	enodeMu         sync.RWMutex
+	trusted         sync.Map
 }
 
 type peerOpFunc func(map[enode.ID]*Peer)
@@ -434,43 +458,77 @@ func (srv *Server) UpdateWhitelist(enodes []*enode.Node) {
 }
 
 // UpdateConsensusEnodes is responsible to make sure that
-// a node belonging to the consensus committee is fully connected
-// to the other consensus committee nodes (Autonity 0.10.1). It does not touch the peers which
+// a node belonging to the consensus committee is connected
+// to the committee nodes of its subset of the topology (Autonity 0.13.0). It does not touch the peers which
 // go-smilo's network permissioning (UpdateWhitelist) accepts.
-func (srv *Server) UpdateConsensusEnodes(enodes []*enode.Node) {
+func (srv *Server) UpdateConsensusEnodes(newCommitteeSubset []*enode.Node, newCommittee []*enode.Node) {
+	srv.enodeMu.Lock()
+	currentCommitteeSubset := make([]*enode.Node, len(srv.committeeSubset))
+	copy(currentCommitteeSubset, srv.committeeSubset)
+	srv.committee = newCommittee
+	srv.committeeSubset = newCommitteeSubset
+	srv.enodeMu.Unlock()
 	// Check for peers that needs to be disconnected
-	for _, connectedPeer := range srv.consensusNodes {
+	for _, connectedPeer := range currentCommitteeSubset {
 		found := false
-		for _, committeeEnode := range enodes {
-			if connectedPeer.ID() == committeeEnode.ID() {
+		for _, whitelistedEnode := range newCommitteeSubset {
+			if connectedPeer.ID() == whitelistedEnode.ID() {
 				found = true
 				break
 			}
 		}
 		if !found {
-			log.Debug("dropping node from static peers", "enode", connectedPeer.String())
-			srv.RemoveTrustedPeer(connectedPeer)
-			srv.dialsched.removeStatic(connectedPeer)
+			go func(peer *enode.Node) {
+				log.Debug("Dropping node from static peers", "enode", peer.String(), "server", srv.Net.String())
+				srv.RemoveTrustedPeer(peer)
+				switch srv.Net {
+				case Consensus:
+					srv.RemovePeer(peer)
+				default:
+					srv.dialsched.removeStatic(peer)
+				}
+			}(connectedPeer)
 		}
 	}
-
 	// Check for peers that needs to be connected
-	for _, committeeEnode := range enodes {
+	for _, whitelistedEnode := range newCommitteeSubset {
 		found := false
-		for _, oldEnode := range srv.consensusNodes {
-			if oldEnode.ID() == committeeEnode.ID() {
+		for _, oldEnode := range currentCommitteeSubset {
+			if oldEnode.ID() == whitelistedEnode.ID() {
 				found = true
 				break
 			}
 		}
 		if !found {
-			log.Debug("connecting to validator", "enode", committeeEnode.String())
-			srv.AddTrustedPeer(committeeEnode)
-			srv.AddPeer(committeeEnode)
+			go func(peer *enode.Node) {
+				log.Debug("Connecting to validator", "enode", peer.String())
+				srv.AddTrustedPeer(peer)
+				srv.AddPeer(peer)
+			}(whitelistedEnode)
 		}
 	}
+}
 
-	srv.consensusNodes = enodes
+func (srv *Server) inCommittee(id enode.ID) bool {
+	srv.enodeMu.RLock()
+	defer srv.enodeMu.RUnlock()
+	for _, node := range srv.committee {
+		if id == node.ID() {
+			return true
+		}
+	}
+	return false
+}
+
+func (srv *Server) inCommitteeSubset(id enode.ID) bool {
+	srv.enodeMu.RLock()
+	defer srv.enodeMu.RUnlock()
+	for _, node := range srv.committeeSubset {
+		if id == node.ID() {
+			return true
+		}
+	}
+	return false
 }
 
 // SubscribeEvents subscribes the given channel to peer events
@@ -660,8 +718,8 @@ func (srv *Server) setupDiscovery() error {
 		}
 	}
 
-	// Don't listen on UDP endpoint if DHT is disabled.
-	if srv.NoDiscovery && !srv.DiscoveryV5 {
+	// Don't listen on UDP endpoint if DHT is disabled, nor for the consensus network.
+	if (srv.NoDiscovery && !srv.DiscoveryV5) || srv.Net == Consensus {
 		return nil
 	}
 
@@ -742,6 +800,7 @@ func (srv *Server) setupDialScheduler() {
 
 		historyExpiration: srv.DialHistoryExpiration,
 		trusted:           &srv.trusted,
+		net:               srv.Net,
 	}
 	if srv.EnableNodePermissionFlag {
 		config.maxDialPeers = 0 // only the whitelist, which is dialed as static nodes
@@ -883,6 +942,8 @@ running:
 				if p.Inbound() {
 					inboundCount++
 				}
+				// disconnect superfluous peers
+				srv.enforcePeersLimit(peers)
 			}
 			c.cont <- err
 
@@ -931,8 +992,27 @@ func (srv *Server) postHandshakeChecks(peers map[enode.ID]*Peer, inboundCount in
 		return DiscAlreadyConnected
 	case c.node.ID() == srv.localnode.ID():
 		return DiscSelf
+	case srv.Net == Consensus && !srv.inCommittee(c.node.ID()):
+		return DiscPeerNotInCommittee
+	case srv.Net != Consensus && srv.inCommittee(c.node.ID()) && !srv.inCommitteeSubset(c.node.ID()):
+		return DiscPeerOutsideTopology
 	default:
 		return nil
+	}
+}
+
+// enforcePeersLimit disconnects the peers which are not in the committee when the execution network has more
+// peers than MaxPeers (the committee nodes of the subset are connected whatever the limit). Static and trusted
+// peers are kept, as they are when a peer is accepted (addPeerChecks): the validators of a BFT chain are often
+// listed as static nodes, and a node which dropped them could not follow the chain.
+func (srv *Server) enforcePeersLimit(peers map[enode.ID]*Peer) {
+	if srv.Net == Consensus || len(peers) <= srv.MaxPeers {
+		return
+	}
+	for _, p := range peers {
+		if !srv.inCommittee(p.ID()) && !p.rw.is(trustedConn|staticDialedConn) {
+			p.Disconnect(DiscTooManyPeers)
+		}
 	}
 }
 
@@ -1008,7 +1088,7 @@ func (srv *Server) listenLoop() {
 			if tcp, ok := fd.RemoteAddr().(*net.TCPAddr); ok {
 				addr = tcp
 			}
-			fd = newMeteredConn(fd, true, addr)
+			fd = newMeteredConn(fd, true, addr, srv.Net)
 			srv.log.Trace("Accepted connection", "addr", fd.RemoteAddr())
 		}
 		go func() {

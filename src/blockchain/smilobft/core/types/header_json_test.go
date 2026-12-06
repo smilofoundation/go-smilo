@@ -17,6 +17,7 @@
 package types
 
 import (
+	"bytes"
 	"encoding/json"
 	"math/big"
 	"reflect"
@@ -223,5 +224,35 @@ func TestHeaderJSONOfAnEarlierReleaseWithOtherEngine(t *testing.T) {
 	}
 	if header.Number.Uint64() != 7 || string(header.Extra) != "\x01\x02" || header.Round != 0 {
 		t.Errorf("header: number %v, extra %x, round %d", header.Number, header.Extra, header.Round)
+	}
+}
+
+// The consensus key of a committee member (Autonity 0.13.0) is in the JSON of the header, as hex, and comes back.
+// The JSON of an earlier release has no key: it decodes, with no key.
+func TestCommitteeConsensusKeyInJSON(t *testing.T) {
+	header := tendermintTestHeader()
+	header.Committee[0].ConsensusKey = []byte{0xaa, 0xbb, 0xcc}
+	data, err := json.Marshal(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields struct {
+		Committee []struct {
+			ConsensusKey string `json:"consensusKey"`
+		} `json:"committee"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields.Committee[0].ConsensusKey != "0xaabbcc" || fields.Committee[1].ConsensusKey != "" {
+		t.Errorf("keys in JSON: %+v\n%s", fields.Committee, data)
+	}
+
+	var decoded Header
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(decoded.Committee[0].ConsensusKey, []byte{0xaa, 0xbb, 0xcc}) || len(decoded.Committee[1].ConsensusKey) != 0 {
+		t.Errorf("keys after decoding: %x, %x", decoded.Committee[0].ConsensusKey, decoded.Committee[1].ConsensusKey)
 	}
 }

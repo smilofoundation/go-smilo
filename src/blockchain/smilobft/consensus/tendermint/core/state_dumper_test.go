@@ -1,23 +1,22 @@
 package core
 
 import (
-	"github.com/ethereum/go-ethereum/log"
-	"github.com/golang/mock/gomock"
-	"go-smilo/src/blockchain/smilobft/consensus"
-	tdmcommittee "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/committee"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
-	tctypes "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
+	"context"
 	"math/big"
 	"math/rand"
 	"testing"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/log"
+	tdmcommittee "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/committee"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
@@ -36,14 +35,12 @@ func TestGetProposal(t *testing.T) {
 	defer ctrl.Finish()
 	nodeAddr := common.BytesToAddress([]byte("node"))
 	backendMock := interfaces.NewMockBackend(ctrl)
-	backendMock.EXPECT().Address().Return(nodeAddr)
-	backendMock.EXPECT().Logger().AnyTimes().Return(log.Root())
-	core := New(backendMock)
+	core := New(backendMock, nil, nodeAddr, log.Root())
 
-	proposalMsg, proposal := randomProposal(t)
-	core.messages.GetOrCreate(proposal.Round).SetProposal(proposal, proposalMsg, true)
+	proposal := randomProposal(t)
+	core.messages.GetOrCreate(proposal.R()).SetProposal(proposal, true)
 
-	assert.Equal(t, proposal.ProposalBlock.Hash(), *getProposal(core, proposal.Round))
+	assert.Equal(t, proposal.Block().Hash(), *getProposal(core, proposal.R()))
 }
 
 func TestGetRoundState(t *testing.T) {
@@ -53,18 +50,14 @@ func TestGetRoundState(t *testing.T) {
 	defer ctrl.Finish()
 
 	backendMock := interfaces.NewMockBackend(ctrl)
-	backendMock.EXPECT().Address().Return(sender)
-	backendMock.EXPECT().Logger().AnyTimes().Return(log.Root())
-
-	c := New(backendMock)
-
+	c := New(backendMock, nil, sender, log.Root())
 	rounds := []int64{0, 1}
 	height := big.NewInt(int64(100) + 1)
 
 	// Prepare 2 rounds of messages
-	proposals := make([]*message.Proposal, 2)
-	proposals[0], _ = prepareRoundMsgs(t, c, rounds[0], height, sender)
-	proposals[1], _ = prepareRoundMsgs(t, c, rounds[1], height, sender)
+	proposals := make([]*message.Propose, 2)
+	proposals[0], _ = prepareRoundMsgs(c, rounds[0], height)
+	proposals[1], _ = prepareRoundMsgs(c, rounds[1], height)
 
 	// Get the states
 	states := getRoundState(c)
@@ -88,29 +81,26 @@ func TestGetCoreState(t *testing.T) {
 	defer ctrl.Finish()
 
 	backendMock := interfaces.NewMockBackend(ctrl)
-	backendMock.EXPECT().Address().Return(sender)
-	backendMock.EXPECT().Logger().AnyTimes().Return(log.Root())
 	backendMock.EXPECT().KnownMsgHash().Return(knownMsgHash)
-
-	c := New(backendMock)
+	c := New(backendMock, nil, sender, log.Root())
 
 	var rounds = []int64{0, 1}
 
 	// Prepare 2 rounds of messages
-	proposals := make([]*message.Proposal, 2)
+	proposals := make([]*message.Propose, 2)
 	proposers := make([]common.Address, 2)
-	proposals[0], proposers[0] = prepareRoundMsgs(t, c, rounds[0], height, sender)
-	proposals[1], proposers[1] = prepareRoundMsgs(t, c, rounds[1], height, sender)
+	proposals[0], proposers[0] = prepareRoundMsgs(c, rounds[0], height)
+	proposals[1], proposers[1] = prepareRoundMsgs(c, rounds[1], height)
 
 	one := common.Big1
 	members := []types.CommitteeMember{{Address: proposers[0], VotingPower: one}, {Address: proposers[1], VotingPower: one}}
 	committeeSet, err := tdmcommittee.NewRoundRobinSet(members, proposers[1]) // todo construct set here
 	require.NoError(t, err)
-	setCoreState(c, height, rounds[1], tctypes.Propose, proposals[0].ProposalBlock, rounds[0], proposals[0].ProposalBlock, rounds[0], committeeSet,
+	setCoreState(c, height, rounds[1], Propose, proposals[0].Block(), rounds[0], proposals[0].Block(), rounds[0], committeeSet,
 		prevBlock.Header())
 
-	var e = tctypes.CoreStateRequestEvent{
-		StateChan: make(chan tctypes.TendermintState),
+	var e = StateRequestEvent{
+		StateChan: make(chan interfaces.CoreState),
 	}
 	go c.handleStateDump(e)
 	state := <-e.StateChan
@@ -119,11 +109,11 @@ func TestGetCoreState(t *testing.T) {
 	assert.Len(t, state.CurHeightMessages, 6)
 	assert.Equal(t, height, state.Height)
 	assert.Equal(t, rounds[1], state.Round)
-	assert.Equal(t, uint64(tctypes.Propose), state.Step)
-	assert.Equal(t, proposals[1].ProposalBlock.Hash(), *state.Proposal)
-	assert.Equal(t, proposals[0].ProposalBlock.Hash(), *state.LockedValue)
+	assert.Equal(t, uint64(Propose), state.Step)
+	assert.Equal(t, proposals[1].Value(), *state.Proposal)
+	assert.Equal(t, proposals[0].Value(), *state.LockedValue)
 	assert.Equal(t, rounds[0], state.LockedRound)
-	assert.Equal(t, proposals[0].ProposalBlock.Hash(), *state.ValidValue)
+	assert.Equal(t, proposals[0].Value(), *state.ValidValue)
 	assert.Equal(t, rounds[0], state.ValidRound)
 	assert.Equal(t, committeeSet.Committee().String(), state.Committee.String())
 	assert.Equal(t, committeeSet.GetProposer(rounds[1]).Address, state.Proposer)
@@ -146,47 +136,42 @@ func TestGetCoreState(t *testing.T) {
 	}
 }
 
-func randomProposal(t *testing.T) (*message.Message, *message.Proposal) {
+func randomProposal(t *testing.T) *message.Propose {
 	currentHeight := big.NewInt(int64(rand.Intn(100) + 1))
-	currentRound := int64(rand.Intn(constants.MaxRound) + 1) // a higher round is refused
-
+	currentRound := int64(rand.Intn(100) + 1)
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
-
-	proposer := crypto.PubkeyToAddress(key.PublicKey)
-
-	return generateBlockProposal(t, currentRound, currentHeight, currentRound-1, proposer, false, key)
+	addr := crypto.PubkeyToAddress(key.PublicKey)
+	return generateBlockProposal(currentRound, currentHeight, currentRound-1, false, makeSigner(key, addr))
 }
 
-func checkRoundState(t *testing.T, s tctypes.RoundState, wantRound int64, wantProposal *message.Proposal, wantVerfied bool) {
-	require.Equal(t, wantProposal.ProposalBlock.Hash(), s.Proposal)
+func checkRoundState(t *testing.T, s interfaces.RoundState, wantRound int64, wantProposal *message.Propose, wantVerfied bool) {
+	require.Equal(t, wantProposal.Block().Hash(), s.Proposal)
 	require.Len(t, s.PrevoteState, 1)
 	require.Len(t, s.PrecommitState, 1)
 	require.Equal(t, wantRound, s.Round)
 
 	require.Equal(t, wantVerfied, s.PrevoteState[0].ProposalVerified)
-	require.Equal(t, wantProposal.ProposalBlock.Hash(), s.PrevoteState[0].Value)
+	require.Equal(t, wantProposal.Block().Hash(), s.PrevoteState[0].Value)
 
 	require.Equal(t, wantVerfied, s.PrecommitState[0].ProposalVerified)
-	require.Equal(t, wantProposal.ProposalBlock.Hash(), s.PrecommitState[0].Value)
+	require.Equal(t, wantProposal.Block().Hash(), s.PrecommitState[0].Value)
 }
 
-func prepareRoundMsgs(t *testing.T, c *Core, r int64, h *big.Int, sender common.Address) (proposal *message.Proposal, proposer common.Address) {
-	privKey, err := crypto.GenerateKey()
-	require.NoError(t, err)
-	proposalMsg, proposal := generateBlockProposal(t, r, h, 0, crypto.PubkeyToAddress(privKey.PublicKey), false, privKey)
-	prevoteMsg, _, _ := prepareVote(t, consensus.MsgPrevote, r, h, proposal.ProposalBlock.Hash(), sender, privKey)
-	precommitMsg, _, _ := prepareVote(t, consensus.MsgPrecommit, r, h, proposal.ProposalBlock.Hash(), sender, privKey)
-	c.messages.GetOrCreate(r).SetProposal(proposal, proposalMsg, true)
-	c.messages.GetOrCreate(r).AddPrevote(proposal.ProposalBlock.Hash(), *prevoteMsg)
-	c.messages.GetOrCreate(r).AddPrecommit(proposal.ProposalBlock.Hash(), *precommitMsg)
-	return proposal, proposalMsg.Address
+func prepareRoundMsgs(c *Core, r int64, h *big.Int) (*message.Propose, common.Address) {
+	proposal := generateBlockProposal(r, h, 0, false, makeSigner(testKey, testAddr)).MustVerify(stubVerifier)
+	prevoteMsg := message.NewPrevote(r, h.Uint64(), proposal.Block().Hash(), makeSigner(testKey, testAddr)).MustVerify(stubVerifier)
+	precommitMsg := message.NewPrecommit(r, h.Uint64(), proposal.Block().Hash(), makeSigner(testKey, testAddr)).MustVerify(stubVerifier)
+	c.messages.GetOrCreate(r).SetProposal(proposal, true)
+	c.messages.GetOrCreate(r).AddPrevote(prevoteMsg)
+	c.messages.GetOrCreate(r).AddPrecommit(precommitMsg)
+	return proposal, proposal.Sender()
 }
 
-func setCoreState(c *Core, h *big.Int, r int64, s tctypes.Step, lv *types.Block, lr int64, vv *types.Block, vr int64, committee interfaces.Committee, header *types.Header) {
+func setCoreState(c *Core, h *big.Int, r int64, s Step, lv *types.Block, lr int64, vv *types.Block, vr int64, committee interfaces.Committee, header *types.Header) {
 	c.setHeight(h)
 	c.setRound(r)
-	c.SetStep(s)
+	c.SetStep(context.Background(), s)
 	c.lockedValue = lv
 	c.lockedRound = lr
 	c.validValue = vv
@@ -199,6 +184,8 @@ func setCoreState(c *Core, h *big.Int, r int64, s tctypes.Step, lv *types.Block,
 	c.setValidRoundAndValue = true
 }
 
+// The state of an engine which is not running is asked for with a request nothing answers: the call returns an
+// empty state after a timeout (it blocked forever, and the RPC call with it).
 func TestCoreStateWhenStopped(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
@@ -209,7 +196,7 @@ func TestCoreStateWhenStopped(t *testing.T) {
 	backendMock.EXPECT().Post(gomock.Any()).Do(func(interface{}) { close(posted) })
 	c := &Core{backend: backendMock}
 
-	done := make(chan tctypes.TendermintState)
+	done := make(chan interfaces.CoreState)
 	go func() { done <- c.CoreState() }()
 
 	select {

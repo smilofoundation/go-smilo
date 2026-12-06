@@ -2,6 +2,7 @@ package backend
 
 import (
 	"bytes"
+	"github.com/ethereum/go-ethereum/log"
 	tendermintCore "go-smilo/src/blockchain/smilobft/consensus/tendermint/core"
 	"math/big"
 	"reflect"
@@ -418,7 +419,7 @@ func TestClose(t *testing.T) {
 			coreStarted: true,
 			stopped:     make(chan struct{}),
 		}
-		b.core = tendermintCore.New(b)
+		b.core = tendermintCore.New(b, nil, common.Address{}, log.Root())
 
 		err := b.Close()
 		if err != nil {

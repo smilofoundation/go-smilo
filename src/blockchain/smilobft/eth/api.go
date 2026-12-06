@@ -31,7 +31,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/rlp"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 
 	"go-smilo/src/blockchain/smilobft/rpc"
 
@@ -134,6 +134,7 @@ func NewPrivateMinerAPI(e *Smilo) *PrivateMinerAPI {
 // usable by this process. If mining is already running, this method adjust the
 // number of threads allowed to use and updates the minimum price required by the
 // transaction pool.
+// NOTE: will start mining even if the node is out of sync with the chain head
 func (api *PrivateMinerAPI) Start(threads *int) error {
 	if threads == nil {
 		return api.e.StartMining(runtime.NumCPU())
@@ -613,7 +614,7 @@ type AutonityContractAPI struct {
 // themselves make no use of the method receiver. This design is required to be
 // able to fit into the current approach taken for registering rpc services.
 // See rpc.Server.RegisterName().
-func NewAutonityContractAPI(bc *core.BlockChain, ac *autonity_tendermint_0120.ProtocolContracts) *AutonityContractAPI {
+func NewAutonityContractAPI(bc *core.BlockChain, ac *autonity_tendermint_0130.ProtocolContracts) *AutonityContractAPI {
 	var contractABI = ac.ABI()
 	var contractViewMethods = make(map[string]reflect.Value)
 

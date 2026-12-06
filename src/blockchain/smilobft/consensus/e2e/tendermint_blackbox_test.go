@@ -25,6 +25,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/accounts/keystore"
+	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
 	"go-smilo/src/blockchain/smilobft/rpc"
 )
@@ -41,7 +43,9 @@ type node struct {
 	dir       string
 	address   common.Address
 	key       *ecdsa.PrivateKey
+	blsKey    blst.SecretKey // the consensus key of a Tendermint validator
 	p2pPort   int
+	acnPort   int // the consensus network (ACN) of a Tendermint chain
 	rpcPort   int
 	bbPort    int
 	publicKey string // blackbox public key, the privateFor identifier
@@ -107,17 +111,21 @@ func newNetwork(t *testing.T) *network {
 	blackbox := filepath.Join(root, "build", "third-party", "blackbox-v2-0")
 
 	nodes := make([]*node, validators)
-	ports := freePorts(t, 3*validators)
+	ports := freePorts(t, 4*validators)
 	for i := range nodes {
 		key, err := crypto.GenerateKey()
+		require.NoError(t, err)
+		blsKey, err := blst.RandKey()
 		require.NoError(t, err)
 		nodes[i] = &node{
 			dir:     filepath.Join(dir, fmt.Sprintf("n%d", i)),
 			key:     key,
+			blsKey:  blsKey,
 			address: crypto.PubkeyToAddress(key.PublicKey),
-			p2pPort: ports[3*i],
-			rpcPort: ports[3*i+1],
-			bbPort:  ports[3*i+2],
+			p2pPort: ports[4*i],
+			rpcPort: ports[4*i+1],
+			bbPort:  ports[4*i+2],
+			acnPort: ports[4*i+3],
 		}
 		require.NoError(t, os.MkdirAll(nodes[i].dir, 0700))
 	}
@@ -183,24 +191,31 @@ func usesSnapshot(node int) bool {
 func (nw *network) startValidators(genesis, rpcAPI string) {
 	t, root, dir, geth, nodes := nw.t, nw.root, nw.dir, nw.geth, nw.nodes
 	password := filepath.Join(dir, "password")
+	tendermint := genesisIsTendermint(t, genesis)
 	require.NoError(t, ioutil.WriteFile(password, []byte(keyPassword), 0600))
 	for i, n := range nodes {
 		ks := keystore.NewKeyStore(filepath.Join(n.dir, "keystore"), keystore.LightScryptN, keystore.LightScryptP)
 		_, err := ks.ImportECDSA(n.key, keyPassword)
 		require.NoError(t, err)
 		require.NoError(t, ioutil.WriteFile(filepath.Join(n.dir, "nodekey"), []byte(fmt.Sprintf("%x", crypto.FromECDSA(n.key))), 0600))
+		require.NoError(t, autcrypto.SaveAutonityKeys(filepath.Join(n.dir, "autonitykeys"), n.key, n.blsKey))
 		run(t, root, geth, "--datadir", n.dir, "init", genesis)
 
-		args := []string{
-			"--datadir", n.dir,
-			"--nodekey", filepath.Join(n.dir, "nodekey"),
+		// A Tendermint chain takes the node key and the consensus key from one file (Autonity 0.13.0).
+		// The other engines keep the node key file of the earlier releases, which the node still reads.
+		keys := []string{"--nodekey", filepath.Join(n.dir, "nodekey")}
+		if tendermint {
+			keys = []string{"--autonitykeys", filepath.Join(n.dir, "autonitykeys"), "--consensus.port", fmt.Sprint(n.acnPort)}
+		}
+		args := append([]string{"--datadir", n.dir}, keys...)
+		args = append(args,
 			"--networkid", fmt.Sprint(chainID),
 			"--port", fmt.Sprint(n.p2pPort), "--nat", "none", "--nodiscover",
 			"--rpc", "--rpcaddr", "127.0.0.1", "--rpcport", fmt.Sprint(n.rpcPort), "--rpcapi", rpcAPI,
 			"--ipcdisable", "--nousb", "--syncmode", "full",
 			"--unlock", n.address.Hex(), "--password", password, "--allow-insecure-unlock",
 			"--etherbase", n.address.Hex(), "--mine", "--miner.threads", "1",
-		}
+		)
 		if usesSnapshot(i) {
 			args = append(args, "--snapshot")
 		}
@@ -435,9 +450,12 @@ func writeGenesis(t *testing.T, dir string, nodes []*node) string {
 	var validators []map[string]interface{}
 	alloc := map[string]interface{}{}
 	for _, n := range nodes {
-		url := enode.NewV4(&n.key.PublicKey, net.ParseIP("127.0.0.1"), n.p2pPort, n.p2pPort).URLv4()
+		// the enode has the endpoint of the consensus network (acn) too
+		url := enode.AppendConsensusEndpoint("127.0.0.1", fmt.Sprint(n.acnPort),
+			enode.NewV4(&n.key.PublicKey, net.ParseIP("127.0.0.1"), n.p2pPort, n.p2pPort).URLv4())
 		validators = append(validators, map[string]interface{}{
 			"enode": url, "treasury": n.address.Hex(), "bondedStake": 100, "oracleAddress": n.address.Hex(),
+			"consensusKey": hexutil.Encode(n.blsKey.PublicKey().Marshal()),
 		})
 		alloc[n.address.Hex()] = map[string]string{"balance": "0x100000000000000000000000000000000"}
 	}
@@ -458,6 +476,19 @@ func writeGenesis(t *testing.T, dir string, nodes []*node) string {
 		"alloc":      alloc,
 	})
 	return path
+}
+
+// genesisIsTendermint tells whether the genesis file is of a Tendermint chain.
+func genesisIsTendermint(t *testing.T, genesis string) bool {
+	data, err := ioutil.ReadFile(genesis)
+	require.NoError(t, err)
+	var parsed struct {
+		Config struct {
+			Tendermint *json.RawMessage `json:"tendermint"`
+		} `json:"config"`
+	}
+	require.NoError(t, json.Unmarshal(data, &parsed))
+	return parsed.Config.Tendermint != nil
 }
 
 func writeJSON(t *testing.T, path string, value interface{}) {

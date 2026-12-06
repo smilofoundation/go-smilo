@@ -24,10 +24,10 @@ import (
 	mapset "github.com/deckarep/golang-set"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/rlp"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/p2p"
-	"github.com/ethereum/go-ethereum/rlp"
 )
 
 const (
@@ -143,6 +143,11 @@ func NewPeer(version uint, p *p2p.Peer, rw p2p.MsgReadWriter, txpool TxPool) *Pe
 // data should encode as an RLP list.
 func (p *Peer) Send(msgcode uint64, data interface{}) error {
 	return p2p.Send(p.rw, msgcode, data)
+}
+
+// SendRaw writes an already RLP-encoded byte string with the given code.
+func (p *Peer) SendRaw(msgcode uint64, data []byte) error {
+	return p2p.SendRaw(p.rw, msgcode, data)
 }
 
 // Close signals the broadcast goroutine to terminate. Only ever call this if

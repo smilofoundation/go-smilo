@@ -97,3 +97,11 @@
 [Metrics] InfluxDBUsername
 [Metrics] InfluxDBPassword
 [Metrics] InfluxDBTags
+[Node.ConsensusP2P] MaxPeers
+[Node.ConsensusP2P] MaxPendingPeers
+[Node.ConsensusP2P] NoDiscovery
+[Node.ConsensusP2P] BootstrapNodes
+[Node.ConsensusP2P] StaticNodes
+[Node.ConsensusP2P] TrustedNodes
+[Node.ConsensusP2P] ListenAddr
+[Node.ConsensusP2P] EnableMsgEvents

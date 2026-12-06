@@ -3,14 +3,13 @@ package accountability
 import (
 	"errors"
 	"fmt"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
+	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
+
 	"github.com/ethereum/go-ethereum/common"
-	"go-smilo/src/blockchain/smilobft/consensus"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/backend"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/crypto"
-	"go-smilo/src/blockchain/smilobft/core/types"
-	"go-smilo/src/blockchain/smilobft/eth/protocols/eth"
 	"github.com/ethereum/go-ethereum/rlp"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/backend"
+	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
+	"go-smilo/src/blockchain/smilobft/eth/protocols/eth"
 )
 
 var (
@@ -54,7 +53,7 @@ func (r *AccusationRateLimiter) validAccusationRate(sender common.Address) error
 	// potentially be received once the network session get established from a disaster, thus it could exceed the number
 	// of accusation that could be produced by rule engine over a height, so we set higher rate limit during 1 second
 	// to be tolerant for such case.
-	if times > maxAccusationRatePerHeight*2 {
+	if times > maxAccusationPerHeight*2 {
 		return errAccusationRateMalicious
 	}
 
@@ -115,7 +114,7 @@ func (r *AccusationRateLimiter) checkHeightAccusationRate(sender common.Address,
 	}
 	hMap[height] = times + 1
 
-	if hMap[height] > maxAccusationRatePerHeight {
+	if hMap[height] > maxAccusationPerHeight {
 		return errAccusationRateMalicious
 	}
 
@@ -154,16 +153,17 @@ func (i *InnocenceProofBuffer) getInnocenceProofFromCache(challengeHash common.H
 
 // this function take accountability events: an accusation or an innocence proof event to handle off chain accusation
 // protocol. It returns error to freeze remote peer for 30s by according to dev p2p protocol to prevent from DoS attack.
+// NOTE: sender is the p2p sender of the offchain accountability message
 func (fd *FaultDetector) handleOffChainAccountabilityEvent(payload []byte, sender common.Address) error {
 	// drop peer if the accusation exceed the rate limit during the last 1 seconds.
 	err := fd.rateLimiter.validAccusationRate(sender)
 	if err != nil {
-		fd.logger.Error("drop peer connection", "err", err)
+		fd.logger.Error("accountability abuse detected!", "err", err)
 		return err
 	}
 
 	// drop peer if it sent duplicated accusation event.
-	msgHash := types.RLPHash(payload)
+	msgHash := autcrypto.Hash(payload)
 	err = fd.rateLimiter.checkPeerDuplicatedAccusation(sender, msgHash)
 	if err != nil {
 		fd.logger.Error("duplicated accusation from peer", "err", err)
@@ -183,7 +183,7 @@ func (fd *FaultDetector) handleOffChainAccountabilityEvent(payload []byte, sende
 		return err
 	}
 
-	// drop peer if the event is not from validator node.
+	// drop peer if the proof does not come from a committee member
 	msgHeight := proof.Message.H()
 	lastHeader := fd.blockchain.GetHeaderByNumber(msgHeight - 1)
 	if lastHeader == nil {
@@ -200,7 +200,9 @@ func (fd *FaultDetector) handleOffChainAccountabilityEvent(payload []byte, sende
 		fd.logger.Info("over rated accusation over a height", "error", err)
 		return err
 	}
-
+	if err = verifyProofSignatures(fd.blockchain, proof); err != nil {
+		return err
+	}
 	// handle accusation and provide innocence proof.
 	if proof.Type == autonity.Accusation {
 		return fd.handleOffChainAccusation(proof, sender, msgHash)
@@ -215,12 +217,17 @@ func (fd *FaultDetector) handleOffChainAccountabilityEvent(payload []byte, sende
 
 func (fd *FaultDetector) handleOffChainAccusation(accusation *Proof, sender common.Address, accusationHash common.Hash) error {
 	// if the suspected msg's sender is not current peer, then it would be a DoS attack, drop the peer with an error returned.
-	if accusation.Message.Address != fd.address {
+	if accusation.Message.Sender() != fd.address {
 		return errInvalidAccusation
 	}
 
+	// last param represent the current height for which we are doing consensus (lastBlock + 1)
+	if err := preVerifyAccusation(fd.blockchain, accusation.Message, fd.blockchain.CurrentBlock().NumberU64()+1); err != nil {
+		return nil
+	}
+
 	// check if the accusation sent by remote peer is valid or not, an invalid accusation will drop sender's peer.
-	if !verifyAccusation(fd.blockchain, accusation) {
+	if !verifyAccusation(accusation) {
 		return errInvalidAccusation
 	}
 
@@ -245,35 +252,13 @@ func (fd *FaultDetector) handleOffChainAccusation(accusation *Proof, sender comm
 
 func (fd *FaultDetector) handleOffChainProofOfInnocence(proof *Proof, sender common.Address) error {
 	// if the sender is not the one being challenged against, then drop the peer by returning error.
-	if proof.Message.Address != sender {
+	if proof.Message.Sender() != sender {
 		return errInvalidInnocenceProof
 	}
-
-	// check if evidence msgs are from committee members of that height.
-	h := proof.Message.H()
-
-	lastHeader := fd.blockchain.GetHeaderByNumber(h - 1)
-	if lastHeader == nil {
-		return errNoParentHeader
-	}
-
-	// validate message.
-	if err := proof.Message.Validate(crypto.CheckValidatorSignature, lastHeader); err != nil {
-		return errInvalidInnocenceProof
-	}
-
-	for _, m := range proof.Evidences {
-		// the height of msg of the evidences is checked at Validate function.
-		if err := m.Validate(crypto.CheckValidatorSignature, lastHeader); err != nil {
-			return errInvalidInnocenceProof
-		}
-	}
-
 	// check if the proof is valid, an invalid proof of innocence will freeze the peer connection.
-	if !validInnocenceProof(proof, fd.blockchain) {
+	if !verifyInnocenceProof(proof, fd.blockchain) {
 		return errInvalidInnocenceProof
 	}
-
 	// the proof is valid, withdraw the off chain challenge.
 	fd.removeOffChainAccusation(proof)
 	return nil
@@ -313,10 +298,9 @@ func (fd *FaultDetector) getExpiredOffChainAccusation(currentChainHeight uint64)
 	defer fd.offChainAccusationsMu.RUnlock()
 	var expiredOnes []*Proof
 	for _, proof := range fd.offChainAccusations {
-		// since it already get delta block passed through when the accusation was being generated, so current head
-		// comparing to the msg height should count delta block, besides this, we counter extra 10 block as the off
-		// chain proof window.
-		if currentChainHeight-proof.Message.H() > (offChainAccusationProofWindow + consensus.DeltaBlocks) {
+		// NOTE: accusations for message at height h is generated at height h + delta by the fault detector
+		// then we have up to h + delta + offchainWindow to resolve it offchain
+		if currentChainHeight-proof.Message.H() > (DeltaBlocks + offChainAccusationProofWindow) {
 			expiredOnes = append(expiredOnes, proof)
 		}
 	}
@@ -325,7 +309,6 @@ func (fd *FaultDetector) getExpiredOffChainAccusation(currentChainHeight uint64)
 
 // if those off chain challenge have no innocence proof within the proof window, then escalate them on-chain.
 func (fd *FaultDetector) escalateExpiredAccusations(currentChainHeight uint64) {
-
 	escalatedOnes := fd.getExpiredOffChainAccusation(currentChainHeight)
 	for _, accusation := range escalatedOnes {
 		fd.removeOffChainAccusation(accusation)
@@ -339,16 +322,16 @@ func (fd *FaultDetector) escalateExpiredAccusations(currentChainHeight uint64) {
 func (fd *FaultDetector) sendOffChainAccusationMsg(accusation *Proof) {
 	// send the off chain accusation msg to the suspected one,
 	if fd.broadcaster == nil {
-		fd.logger.Info("p2p protocol handler is not ready yet")
+		fd.logger.Warn("p2p protocol handler is not ready yet")
 		return
 	}
 
 	targets := make(map[common.Address]struct{})
-	targets[accusation.Message.Address] = struct{}{}
+	targets[accusation.Message.Sender()] = struct{}{}
 	peers := fd.broadcaster.FindPeers(targets)
 	if len(peers) == 0 {
 		//todo: if we need to gossip this message in case of there are no direct peer connection.
-		fd.logger.Error("no peer connection for off chain accountability event")
+		fd.logger.Debug("No direct p2p connection with suspect")
 		return
 	}
 
@@ -358,14 +341,14 @@ func (fd *FaultDetector) sendOffChainAccusationMsg(accusation *Proof) {
 		return
 	}
 
-	fd.logger.Info("send off chain accusation msg to remote peer", "addr", accusation.Message.Address)
-	go peers[accusation.Message.Address].Send(backend.AccountabilityMsg, rProof) //nolint
+	fd.logger.Info("Attempting direct p2p resolution..", "suspect", accusation.Message.Sender())
+	go peers[accusation.Message.Sender()].Send(backend.AccountabilityNetworkMsg, rProof) //nolint
 }
 
 // sendOffChainInnocenceProof, send an innocence proof to receiver peer.
 func (fd *FaultDetector) sendOffChainInnocenceProof(receiver common.Address, payload []byte) {
 	if fd.broadcaster == nil {
-		fd.logger.Info("p2p protocol handler is not ready yet")
+		fd.logger.Warn("p2p protocol handler is not ready yet")
 		return
 	}
 	targets := make(map[common.Address]struct{})
@@ -373,10 +356,10 @@ func (fd *FaultDetector) sendOffChainInnocenceProof(receiver common.Address, pay
 	peers := fd.broadcaster.FindPeers(targets)
 	if len(peers) == 0 {
 		//todo: if we need to gossip this message in case of there are no direct peer connection.
-		fd.logger.Error("no peer connection for off chain innocence proof event")
+		fd.logger.Debug("no peer connection for off chain innocence proof event")
 		return
 	}
 
-	fd.logger.Info("send off chain innocence proof msg to remote peer", "addr", receiver)
-	go peers[receiver].Send(backend.AccountabilityMsg, payload) //nolint
+	fd.logger.Info("Sending requested innocence proof", "addr", receiver)
+	go peers[receiver].Send(backend.AccountabilityNetworkMsg, payload) //nolint
 }

@@ -76,6 +76,11 @@ type Miner struct {
 
 	canStart    int32 // can start indicates whether we can start the mining operation
 	shouldStart int32 // should start indicates whether we should start after sync
+
+	// waitForSync is set for a Tendermint chain: the consensus engine of a validator starts only when the node
+	// is in sync with its peers (or when ForceStart is called), so that a validator which restarts does not vote
+	// on a chain it has not caught up with.
+	waitForSync bool
 }
 
 func New(eth Backend, config *Config, chainConfig *params.ChainConfig, mux *cmn.TypeMux, engine consensus.Engine, isLocalBlock func(block *types.Block) bool, minBlocksEmptyMining *big.Int) *Miner {
@@ -85,6 +90,11 @@ func New(eth Backend, config *Config, chainConfig *params.ChainConfig, mux *cmn.
 		engine:   engine,
 		worker:   newWorker(config, chainConfig, engine, common.Address{}, eth, mux, minBlocksEmptyMining),
 		canStart: 1,
+		// a Tendermint validator starts consensus once it is in sync with its peers (Autonity 0.13.0), see update
+		waitForSync: chainConfig != nil && chainConfig.Tendermint != nil,
+	}
+	if miner.waitForSync {
+		miner.canStart = 0
 	}
 	log.Info("$$$$$$$ Going to register and update new miner instance")
 	miner.Register(NewCpuAgent(eth.BlockChain(), engine))
@@ -93,39 +103,78 @@ func New(eth Backend, config *Config, chainConfig *params.ChainConfig, mux *cmn.
 	return miner
 }
 
+// maxSyncFailures is the number of sequential failures of the first chain sync after which a node warns that it
+// may be under attack (upstream stops the node then: go-smilo only says so, the node does not start consensus).
+const maxSyncFailures = 100
+
 // update keeps track of the downloader events. Please be aware that this is a one shot type of update loop.
-// It's entered once and as soon as `Done` or `Failed` has been broadcasted the events are unregistered and
-// the loop is exited. This to prevent a major security vuln where external parties can DOS you with blocks
-// and halt your mining operation for as long as the DOS continues.
+// It's entered once and as soon as `Done` (or `Synced`, for a Tendermint chain) or `Failed` has been broadcasted the
+// events are unregistered and the loop is exited. This to prevent a major security vuln where external parties can
+// DOS you with blocks and halt your mining operation for as long as the DOS continues.
+//
+// The consensus engine of a Tendermint validator is started when it is reasonably sure to be at the head of the
+// chain: the first chain sync with its peers ended (Done), or it found that it has nothing to sync (Synced). It does
+// not start with the first chain sync failing (Failed): the node tries again.
 func (self *Miner) update() {
-	events := self.mux.Subscribe(downloader.StartEvent{}, downloader.DoneEvent{}, downloader.FailedEvent{})
+	events := self.mux.Subscribe(downloader.StartEvent{}, downloader.DoneEvent{}, downloader.SyncedEvent{}, downloader.FailedEvent{})
+	syncFailures := 0
 out:
 	for ev := range events.Chan() {
 		switch ev.Data.(type) {
 		case downloader.StartEvent:
+			if self.waitForSync {
+				log.Info("Chain syncing started, waiting for completion to start the consensus engine")
+				continue
+			}
 			atomic.StoreInt32(&self.canStart, 0)
 			if self.Mining() {
 				self.Stop()
 				atomic.StoreInt32(&self.shouldStart, 1)
 				log.Info("Mining aborted due to sync")
 			}
-		case downloader.DoneEvent, downloader.FailedEvent:
-			shouldStart := atomic.LoadInt32(&self.shouldStart) == 1
-
-			atomic.StoreInt32(&self.canStart, 1)
-			atomic.StoreInt32(&self.shouldStart, 0)
-			if shouldStart {
-				self.coinbaseMu.RLock()
-				coinbase := self.coinbase
-				self.coinbaseMu.RUnlock()
-				self.Start(coinbase)
+		case downloader.FailedEvent:
+			if self.waitForSync {
+				syncFailures++
+				log.Info("Chain syncing failed", "failures", syncFailures)
+				if syncFailures == maxSyncFailures {
+					log.Warn("Multiple sequential chain sync failures: the node is probably under attack by peers which prevent it from syncing, try restarting it with a trusted set of peers")
+				}
+				continue
 			}
+			self.syncDone()
+			events.Unsubscribe()
+			break out
+		case downloader.DoneEvent, downloader.SyncedEvent:
+			log.Info("Chain syncing completed, the consensus engine can start")
+			self.syncDone()
 			// unsubscribe. we're only interested in this event once
 			events.Unsubscribe()
 			// stop immediately and ignore all further pending events
 			break out
 		}
 	}
+}
+
+// syncDone allows the miner to start and starts it when a start was asked.
+func (self *Miner) syncDone() {
+	shouldStart := atomic.LoadInt32(&self.shouldStart) == 1
+
+	atomic.StoreInt32(&self.canStart, 1)
+	atomic.StoreInt32(&self.shouldStart, 0)
+	if shouldStart {
+		self.coinbaseMu.RLock()
+		coinbase := self.coinbase
+		self.coinbaseMu.RUnlock()
+		self.Start(coinbase)
+	}
+}
+
+// ForceStart starts the miner without waiting for the chain sync to end, which is what it does for a
+// Tendermint chain otherwise. It is for the node which is asked to mine (--mine, miner_start) and for networks of
+// one node, which have no peer to sync with.
+func (self *Miner) ForceStart(coinbase common.Address) {
+	atomic.StoreInt32(&self.canStart, 1)
+	self.Start(coinbase)
 }
 
 func (self *Miner) Start(coinbase common.Address) {

@@ -1,20 +1,20 @@
 package backend
 
 import (
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-	"go-smilo/src/blockchain/smilobft/params/generated"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
 	"math/big"
 	"testing"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/golang/mock/gomock"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ethereum/go-ethereum/common"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/params"
+	"go-smilo/src/blockchain/smilobft/params/generated"
 	"go-smilo/src/blockchain/smilobft/rpc"
-
 )
 
 func TestGetCommittee(t *testing.T) {
@@ -90,18 +90,11 @@ func TestGetCommitteeAtHash(t *testing.T) {
 }
 
 func TestAPIGetContractABI(t *testing.T) {
-	chain, engine := newBlockChain(1)
-	block, err := makeBlock(chain, engine, chain.Genesis())
-	require.Nil(t, err)
-	_, err = chain.InsertChain(types.Blocks{block})
-	require.Nil(t, err)
-
-	want := generated.AutonityAbi
-
+	_, engine := newBlockChain(1)
 	api := &API{
 		tendermint: engine,
 	}
-
+	want := generated.AutonityAbi
 	got := *api.GetContractABI()
 	assert.Equal(t, want, got)
 }
@@ -113,7 +106,7 @@ func TestAPIGetContractAddress(t *testing.T) {
 	_, err = chain.InsertChain(types.Blocks{block})
 	assert.Nil(t, err)
 
-	want := autonity_tendermint_0120.AutonityContractAddress
+	want := params.AutonityContractAddress
 
 	API := &API{
 		tendermint: engine,

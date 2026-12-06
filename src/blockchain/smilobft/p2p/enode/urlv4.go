@@ -47,7 +47,12 @@ var (
 	ErrInvalidHost      = errors.New("invalid host")
 )
 
-const defaultPort = ":30303"
+const (
+	DefaultETHPort    = ":30303"
+	DefaultETHPortInt = 30303
+	DefaultACNPort    = ":20203"
+	DefaultACNPortInt = 20203
+)
 
 // MustParseV4 parses a node URL. It panics if the URL is not valid.
 func MustParseV4(rawurl string) *Node {
@@ -67,8 +72,8 @@ func MustParseV4(rawurl string) *Node {
 //
 // For incomplete nodes, the designator must look like one of these
 //
-//    enode://<hex node id>
-//    <hex node id>
+//	enode://<hex node id>
+//	<hex node id>
 //
 // For complete nodes, the node ID is encoded in the username portion
 // of the URL, separated from the host by an @ sign. The hostname can
@@ -81,9 +86,29 @@ func MustParseV4(rawurl string) *Node {
 // a node with IP address 10.3.58.6, TCP listening port 30303
 // and UDP discovery port 30301.
 //
-//    enode://<hex node id>@10.3.58.6:30303?discport=30301
+//	enode://<hex node id>@10.3.58.6:30303?discport=30301
 func ParseV4(rawurl string) (*Node, error) {
 	return parseV4(rawurl, nil)
+}
+
+// ParseACNV4 parses a node URL for the consensus network (ACN) of Autonity: the endpoint of the node for
+// that protocol is the `acn` query of the URL, or else the host of the URL with the default port of the
+// consensus network.
+//
+//	enode://<hex node id>@10.3.58.6:30303?discport=30301&acn=10.3.58.5:20203
+//
+// A host name is resolved as ParseV4WithResolve does.
+func ParseACNV4(rawurl string) (*Node, error) {
+	return parseV4Proto(rawurl, rs.resolveFunc, acnProtoParams)
+}
+
+// ParseV4NoResolve returns a node object without attempting to resolve a host name. Useful to read an enode string.
+func ParseV4NoResolve(rawurl string) (*Node, error) {
+	// resolveFunc is dummy as we are only looking to parse the enode via ParseV4CustomResolve.
+	noResolve := func(host string) ([]net.IP, error) {
+		return []net.IP{{127, 0, 0, 1}}, nil
+	}
+	return ParseV4CustomResolve(rawurl, noResolve)
 }
 
 // ParseV4CustomResolve parses a node URL, using resolve for hosts which are not IP addresses.
@@ -92,6 +117,10 @@ func ParseV4CustomResolve(rawurl string, resolve func(host string) ([]net.IP, er
 }
 
 func parseV4(rawurl string, resolve func(host string) ([]net.IP, error)) (*Node, error) {
+	return parseV4Proto(rawurl, resolve, ethProtoParams)
+}
+
+func parseV4Proto(rawurl string, resolve func(host string) ([]net.IP, error), protoParser func(u *url.URL) (string, uint64, uint64, error)) (*Node, error) {
 	if m := incompleteNodeURL.FindStringSubmatch(rawurl); m != nil {
 		id, err := parsePubkey(m[1])
 		if err != nil {
@@ -100,7 +129,7 @@ func parseV4(rawurl string, resolve func(host string) ([]net.IP, error)) (*Node,
 		return NewV4(id, nil, 0, 0), nil
 	}
 
-	return parseComplete(rawurl, resolve)
+	return parseComplete(rawurl, resolve, protoParser)
 }
 
 func GetParseV4WithResolveMaxTry(maxTry int, wait time.Duration) func(rawurl string) (*Node, error) {
@@ -151,11 +180,70 @@ func isNewV4(n *Node) bool {
 	return n.r.IdentityScheme() == "" && n.r.Load(&k) == nil && len(n.r.Signature()) == 0
 }
 
-func parseComplete(rawurl string, resolveFunc func(host string) ([]net.IP, error)) (*Node, error) {
+// IPPort splits host:port, appending the default port when the host has none.
+func IPPort(host string, defaultPort string) (string, uint64, error) {
+	if strings.LastIndex(host, ":") == -1 {
+		// append the default port
+		host += defaultPort
+	}
+	h, port, err := net.SplitHostPort(host)
+	if err != nil {
+		return "", 0, fmt.Errorf("%w: %v", ErrInvalidHost, err)
+	}
+	p, err := strconv.ParseUint(port, 10, 16)
+	if err != nil {
+		return "", 0, ErrInvalidPort
+	}
+	return h, p, nil
+}
+
+// ethProtoParams gives the host, TCP port and UDP (discovery) port of the eth protocol endpoint of a URL.
+func ethProtoParams(u *url.URL) (string, uint64, uint64, error) {
+	host, tcpPort, err := IPPort(u.Host, DefaultETHPort)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	udpPort := tcpPort
+	qv := u.Query()
+	if qv.Get("discport") != "" {
+		udpPort, err = strconv.ParseUint(qv.Get("discport"), 10, 16)
+		if err != nil {
+			return "", 0, 0, ErrInvalidDisport
+		}
+	}
+	return host, tcpPort, udpPort, nil
+}
+
+// acnProtoParams gives the host and port of the consensus network endpoint of a URL (there is no UDP port).
+func acnProtoParams(u *url.URL) (string, uint64, uint64, error) {
+	qv := u.Query()
+	if qv.Get("acn") != "" {
+		acnIP, acnPort, err := IPPort(qv.Get("acn"), DefaultACNPort)
+		if err != nil {
+			return "", 0, 0, err
+		}
+		if acnIP == "" {
+			// no host given: the host of the eth endpoint
+			acnIP, _, _, err = ethProtoParams(u)
+			if err != nil {
+				return "", 0, 0, err
+			}
+		}
+		return acnIP, acnPort, 0, nil
+	}
+	// the same host as the eth endpoint, with the default port of the consensus network
+	acnIP, _, _, err := ethProtoParams(u)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	return acnIP, uint64(DefaultACNPortInt), 0, nil
+}
+
+func parseComplete(rawurl string, resolveFunc func(host string) ([]net.IP, error),
+	protoParser func(u *url.URL) (string, uint64, uint64, error)) (*Node, error) {
 	var (
-		id               *ecdsa.PublicKey
-		ip               net.IP
-		tcpPort, udpPort uint64
+		id *ecdsa.PublicKey
+		ip net.IP
 	)
 	u, err := url.Parse(rawurl)
 	if err != nil {
@@ -171,28 +259,9 @@ func parseComplete(rawurl string, resolveFunc func(host string) ([]net.IP, error
 	if id, err = parsePubkey(u.User.String()); err != nil {
 		return nil, fmt.Errorf("invalid public key (%v)", err)
 	}
-	if strings.LastIndex(u.Host, ":") == -1 {
-		//set default port
-		u.Host += defaultPort
-	}
-	// Parse the IP address.
-	host, port, err := net.SplitHostPort(u.Host)
+	host, tcpPort, udpPort, err := protoParser(u)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidHost, err)
-	}
-
-	// Parse the port numbers.
-	if tcpPort, err = strconv.ParseUint(port, 10, 16); err != nil {
-		return nil, ErrInvalidPort
-	}
-
-	udpPort = tcpPort
-	qv := u.Query()
-	if qv.Get("discport") != "" {
-		udpPort, err = strconv.ParseUint(qv.Get("discport"), 10, 16)
-		if err != nil {
-			return nil, ErrInvalidDisport
-		}
+		return nil, err
 	}
 
 	if ip = net.ParseIP(host); ip == nil {
@@ -290,4 +359,16 @@ func PubkeyToIDV4(key *ecdsa.PublicKey) ID {
 	math.ReadBits(key.X, e[:len(e)/2])
 	math.ReadBits(key.Y, e[len(e)/2:])
 	return ID(crypto.Keccak256Hash(e))
+}
+
+// AppendConsensusEndpoint adds the endpoint of the consensus network (acn) to an enode URL.
+func AppendConsensusEndpoint(host, port string, ens string) string {
+	u, err := url.Parse(ens)
+	if err != nil {
+		return ens
+	}
+	q := u.Query()
+	q.Add("acn", host+":"+port)
+	u.RawQuery = q.Encode()
+	return u.String()
 }

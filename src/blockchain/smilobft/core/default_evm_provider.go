@@ -4,7 +4,6 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
-	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 )
@@ -14,14 +13,14 @@ type defaultEVMProvider struct {
 	bc *BlockChain
 }
 
-func (p *defaultEVMProvider) EVM(header *types.Header, origin common.Address, statedb *state.StateDB) *vm.EVM {
+func (p *defaultEVMProvider) EVM(header *types.Header, origin common.Address, statedb vm.StateDB) *vm.EVM {
 	coinbase, _ := types.Ecrecover(header)
 	evmContext := vm.BlockContext{
 		CanTransfer: CanTransfer,
 		Transfer:    Transfer,
 		GetHash:     GetHashFn(header, p.bc),
 		Coinbase:    coinbase,
-		BlockNumber: header.Number,
+		BlockNumber: new(big.Int).Set(header.Number),
 		Time:        new(big.Int).SetUint64(header.Time),
 		GasLimit:    header.GasLimit,
 		Difficulty:  header.Difficulty,

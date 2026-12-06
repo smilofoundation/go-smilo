@@ -26,6 +26,9 @@ func TestAbiJSONGivesTheAbi(t *testing.T) {
 		"ACU":                 {ACUAbiJSON, ACUAbi, ACUBytecode},
 		"Stabilization":       {StabilizationAbiJSON, StabilizationAbi, StabilizationBytecode},
 		"SupplyControl":       {SupplyControlAbiJSON, SupplyControlAbi, SupplyControlBytecode},
+		"AutonityTest":        {AutonityTestAbiJSON, AutonityTestAbi, AutonityTestBytecode},
+		"AccountabilityTest":  {AccountabilityTestAbiJSON, AccountabilityTestAbi, AccountabilityTestBytecode},
+		"UpgradeManager":      {UpgradeManagerAbiJSON, UpgradeManagerAbi, UpgradeManagerBytecode},
 	} {
 		parsed, err := abi.JSON(strings.NewReader(contract.text))
 		require.NoError(t, err, name)

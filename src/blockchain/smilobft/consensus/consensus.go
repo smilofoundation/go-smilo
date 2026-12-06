@@ -146,6 +146,9 @@ type Handler interface {
 	// SetBroadcaster sets the broadcaster to send message to peers
 	SetBroadcaster(Broadcaster)
 
+	// SetEnqueuer sets the enqueuer to inject blocks in import queue
+	SetEnqueuer(Enqueuer)
+
 	//msgCodes returns the number of extra implemented msgCodes by this consensus algorithm
 	Protocol() (protocolName string, extraMsgCodes uint64)
 }

@@ -142,6 +142,7 @@ type dialConfig struct {
 
 	historyExpiration time.Duration // how long a dialed node is not dialed again
 	trusted           *sync.Map     // nodes which pass netrestrict (Autonity 0.8.4)
+	net               Network       // the p2p network of the server which dials (for the metrics)
 }
 
 func (cfg dialConfig) withDefaults() dialConfig {
@@ -567,7 +568,7 @@ func (t *dialTask) dial(d *dialScheduler, dest *enode.Node) error {
 		d.log.Trace("Dial error", "id", t.dest.ID(), "addr", nodeAddr(t.dest), "conn", t.flags, "err", cleanupDialErr(err))
 		return &dialError{err}
 	}
-	mfd := newMeteredConn(fd, false, &net.TCPAddr{IP: dest.IP(), Port: dest.TCP()})
+	mfd := newMeteredConn(fd, false, &net.TCPAddr{IP: dest.IP(), Port: dest.TCP()}, d.net)
 	return d.setupFunc(mfd, t.flags, dest)
 }
 

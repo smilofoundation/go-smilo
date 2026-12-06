@@ -7,6 +7,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/common/math"
+	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
 	"go-smilo/src/blockchain/smilobft/params/generated"
 )
@@ -17,7 +18,7 @@ var (
 
 	//Oracle Contract defaults
 	OracleVotePeriod           = uint64(30)
-	OracleInitialSymbols       = []string{"AUD-USD", "CAD-USD", "EUR-USD", "GBP-USD", "JPY-USD", "SEK-USD", "ATN-USD", "NTN-USD"}
+	OracleInitialSymbols       = []string{"AUD-USD", "CAD-USD", "EUR-USD", "GBP-USD", "JPY-USD", "SEK-USD", "ATN-USD", "NTN-USD", "NTN-ATN"}
 	DefaultGenesisOracleConfig = &OracleContractGenesis{
 		Bytecode:   generated.OracleBytecode,
 		ABI:        &generated.OracleAbi,
@@ -54,6 +55,16 @@ var (
 		JailFactor:                     48,   // 1 day with 30 mins epoch
 		SlashingRatePrecision:          10_000,
 	}
+
+	// the protocol contracts are deployed at genesis by the zero address, one after the other
+	DeployerAddress               = common.Address{}
+	AutonityContractAddress       = crypto.CreateAddress(DeployerAddress, 0)
+	AccountabilityContractAddress = crypto.CreateAddress(DeployerAddress, 1)
+	OracleContractAddress         = crypto.CreateAddress(DeployerAddress, 2)
+	ACUContractAddress            = crypto.CreateAddress(DeployerAddress, 3)
+	SupplyControlContractAddress  = crypto.CreateAddress(DeployerAddress, 4)
+	StabilizationContractAddress  = crypto.CreateAddress(DeployerAddress, 5)
+	UpgradeManagerContractAddress = crypto.CreateAddress(DeployerAddress, 6)
 )
 
 // TestAccountabilityConfig is the accountability genesis of the tests (the values of Autonity's tests).

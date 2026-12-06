@@ -28,7 +28,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -44,7 +44,7 @@ type StateProcessor struct {
 	bc                *BlockChain         // Canonical block chain
 	engine            consensus.Engine    // Consensus engine used for block rewards
 	autonityContract  *autonity.Contract
-	protocolContracts *autonity_tendermint_0120.ProtocolContracts
+	protocolContracts *autonity_tendermint_0130.ProtocolContracts
 }
 
 // NewStateProcessor initialises a new StateProcessor.
@@ -60,7 +60,7 @@ func (p *StateProcessor) SetAutonityContract(contract *autonity.Contract) {
 	p.autonityContract = contract
 }
 
-func (p *StateProcessor) SetProtocolContracts(contract *autonity_tendermint_0120.ProtocolContracts) {
+func (p *StateProcessor) SetProtocolContracts(contract *autonity_tendermint_0130.ProtocolContracts) {
 	p.protocolContracts = contract
 }
 

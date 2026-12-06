@@ -1,6 +1,7 @@
 package params
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/cmn/acdefault"
@@ -9,9 +10,11 @@ import (
 	"reflect"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
 )
 
@@ -238,7 +241,87 @@ type Validator struct {
 	TotalSlashed             *big.Int        `abi:"totalSlashed"`
 	JailReleaseBlock         *big.Int        `abi:"jailReleaseBlock"`
 	ProvableFaultCount       *big.Int        `abi:"provableFaultCount"`
+	ConsensusKey             []byte          `abi:"consensusKey"` // the BLS public key; ABI packing does not support hexutil.Bytes, hence the JSON methods below
 	State                    *uint8          `abi:"state"`
+}
+
+// validatorJSON is the JSON form of a Validator: the consensus key is a hex string.
+type validatorJSON struct {
+	Treasury                 common.Address  `json:"treasury"`
+	NodeAddress              *common.Address `json:"nodeAddress"`
+	OracleAddress            common.Address  `json:"oracleAddress"`
+	Enode                    string          `json:"enode"`
+	CommissionRate           *big.Int        `json:"commissionRate"`
+	BondedStake              *big.Int        `json:"bondedStake"`
+	UnbondingStake           *big.Int        `json:"unbondingStake"`
+	UnbondingShares          *big.Int        `json:"unbondingShares"`
+	SelfBondedStake          *big.Int        `json:"selfBondedStake"`
+	SelfUnbondingStake       *big.Int        `json:"selfUnbondingStake"`
+	SelfUnbondingShares      *big.Int        `json:"selfUnbondingShares"`
+	SelfUnbondingStakeLocked *big.Int        `json:"selfUnbondingStakeLocked"`
+	LiquidContract           *common.Address `json:"liquidContract"`
+	LiquidSupply             *big.Int        `json:"liquidSupply"`
+	RegistrationBlock        *big.Int        `json:"registrationBlock"`
+	TotalSlashed             *big.Int        `json:"totalSlashed"`
+	JailReleaseBlock         *big.Int        `json:"jailReleaseBlock"`
+	ProvableFaultCount       *big.Int        `json:"provableFaultCount"`
+	ConsensusKey             hexutil.Bytes   `json:"consensusKey"`
+	State                    *uint8          `json:"state"`
+}
+
+// UnmarshalJSON reads a validator of a genesis file: the consensus key is a hex string.
+func (u *Validator) UnmarshalJSON(input []byte) error {
+	var dec validatorJSON
+	if err := json.Unmarshal(input, &dec); err != nil {
+		return err
+	}
+	u.Treasury = dec.Treasury
+	u.NodeAddress = dec.NodeAddress
+	u.OracleAddress = dec.OracleAddress
+	u.Enode = dec.Enode
+	u.CommissionRate = dec.CommissionRate
+	u.BondedStake = dec.BondedStake
+	u.UnbondingStake = dec.UnbondingStake
+	u.UnbondingShares = dec.UnbondingShares
+	u.SelfBondedStake = dec.SelfBondedStake
+	u.SelfUnbondingStake = dec.SelfUnbondingStake
+	u.SelfUnbondingShares = dec.SelfUnbondingShares
+	u.SelfUnbondingStakeLocked = dec.SelfUnbondingStakeLocked
+	u.LiquidContract = dec.LiquidContract
+	u.LiquidSupply = dec.LiquidSupply
+	u.RegistrationBlock = dec.RegistrationBlock
+	u.TotalSlashed = dec.TotalSlashed
+	u.JailReleaseBlock = dec.JailReleaseBlock
+	u.ProvableFaultCount = dec.ProvableFaultCount
+	u.ConsensusKey = dec.ConsensusKey
+	u.State = dec.State
+	return nil
+}
+
+// MarshalJSON writes a validator as the genesis file reads it.
+func (u *Validator) MarshalJSON() ([]byte, error) {
+	return json.Marshal(&validatorJSON{
+		Treasury:                 u.Treasury,
+		NodeAddress:              u.NodeAddress,
+		OracleAddress:            u.OracleAddress,
+		Enode:                    u.Enode,
+		CommissionRate:           u.CommissionRate,
+		BondedStake:              u.BondedStake,
+		UnbondingStake:           u.UnbondingStake,
+		UnbondingShares:          u.UnbondingShares,
+		SelfBondedStake:          u.SelfBondedStake,
+		SelfUnbondingStake:       u.SelfUnbondingStake,
+		SelfUnbondingShares:      u.SelfUnbondingShares,
+		SelfUnbondingStakeLocked: u.SelfUnbondingStakeLocked,
+		LiquidContract:           u.LiquidContract,
+		LiquidSupply:             u.LiquidSupply,
+		RegistrationBlock:        u.RegistrationBlock,
+		TotalSlashed:             u.TotalSlashed,
+		JailReleaseBlock:         u.JailReleaseBlock,
+		ProvableFaultCount:       u.ProvableFaultCount,
+		ConsensusKey:             u.ConsensusKey,
+		State:                    u.State,
+	})
 }
 
 // getAddressFromEnode gets the account address from the validator's enode.
@@ -268,6 +351,9 @@ func (u *Validator) Validate() error {
 		return fmt.Errorf("mismatching address %q and address from enode %q", u.NodeAddress.String(), a.String())
 	}
 	u.NodeAddress = &a
+	if u.OracleAddress == (common.Address{}) {
+		return fmt.Errorf("missing oracle address from genesis for node %q", a.String())
+	}
 	if u.TotalSlashed == nil {
 		u.TotalSlashed = new(big.Int)
 	}
@@ -294,6 +380,9 @@ func (u *Validator) Validate() error {
 	}
 	if u.CommissionRate != nil && u.CommissionRate.Cmp(big.NewInt(0)) != 0 {
 		return fmt.Errorf("commission rate for enode %q not allowed", a.String())
+	}
+	if _, err = blst.PublicKeyFromBytes(u.ConsensusKey); err != nil {
+		return errors.New("cant decode bls public key")
 	}
 	return nil
 }

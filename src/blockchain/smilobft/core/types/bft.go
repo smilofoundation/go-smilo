@@ -27,7 +27,10 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
 	lru "github.com/hashicorp/golang-lru"
+	"golang.org/x/crypto/blake2b"
 	"golang.org/x/crypto/sha3"
+
+	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 )
 
 var (
@@ -141,46 +144,60 @@ func BFTFilteredHeader(h *Header, keepSeal bool) *Header {
 	return newHeader
 }
 
-// sigHash returns the hash which is used as input for the BFT
+// SigHash returns the hash which is used as input for the BFT
 // signing. It is the hash of the entire header apart from the 65 byte signature
 // contained at the end of the extra data.
 //
 // Note, the method requires the extra data to be at least 65 bytes, otherwise it
 // panics. This is done to avoid accidentally using both forms (signature present
 // or not), which could be abused to produce different hashes for the same header.
-func SigHash(header *Header) (hash common.Hash) {
-	hasher := sha3.NewLegacyKeccak256()
-
-	// Clean seal is required for calculating proposer seal.
-	err := rlp.Encode(hasher, BFTFilteredHeader(header, false))
+func SigHash(header *Header) common.Hash {
+	inputData, err := rlp.EncodeToBytes(BFTFilteredHeader(header, false))
 	if err != nil {
-		log.Error("can't hash the header", "err", err, "header", header)
+		log.Error("can't encode header", "err", err, "header", header)
 		return common.Hash{}
 	}
-	hasher.Sum(hash[:0])
-	return hash
+	if header.MixDigest == TendermintDigest {
+		// Autonity 0.13.0 hashes with blake2b
+		return blake2b.Sum256(inputData)
+	}
+	// Sport, SportDAO and Istanbul keep keccak: their chains must not change what a header signs
+	return crypto.Keccak256Hash(inputData)
 }
 
-// Ecrecover extracts the Ethereum account address from a signed header.
+// ECRecover extracts the account address of the proposer from a signed Tendermint header.
+func ECRecover(header *Header) (common.Address, error) {
+	hash := SigHash(header)
+	// note that we can use the hash alone for the key
+	// as the hash is over an object containing the proposer address
+	// e.g. every proposer will have a different header hash for the same block content.
+	if addr, ok := recentAddresses.Get(hash); ok {
+		return addr.(common.Address), nil
+	}
+	addr, err := autcrypto.SigToAddr(hash[:], header.ProposerSeal)
+	if err != nil {
+		return addr, err
+	}
+	recentAddresses.Add(hash, addr)
+	return addr, nil
+}
+
+// Ecrecover extracts the Ethereum account address from a signed header of any of the BFT engines.
 func Ecrecover(header *Header) (common.Address, error) {
+	if header.MixDigest == TendermintDigest {
+		return ECRecover(header)
+	}
 	hash := header.Hash()
-	var addr common.Address
 	if addr, ok := recentAddresses.Get(hash); ok {
 		return addr.(common.Address), nil
 	}
 
-	var err error
-	if header.MixDigest == TendermintDigest {
-		addr, err = GetSignatureAddress(SigHash(header).Bytes(), header.ProposerSeal)
-	} else {
-		// Retrieve the signature from the header extra-data
-		var bftExtra *BFTExtra
-		bftExtra, err = ExtractBFTHeaderExtra(header)
-		if err != nil {
-			return common.Address{}, err
-		}
-		addr, err = GetSignatureAddress(SigHash(header).Bytes(), bftExtra.Seal)
+	// Retrieve the signature from the header extra-data
+	bftExtra, err := ExtractBFTHeaderExtra(header)
+	if err != nil {
+		return common.Address{}, err
 	}
+	addr, err := GetSignatureAddress(SigHash(header).Bytes(), bftExtra.Seal)
 	if err != nil {
 		return addr, err
 	}
@@ -266,7 +283,6 @@ func WriteCommittedSeals(h *Header, committedSeals [][]byte) error {
 	if len(committedSeals) == 0 {
 		return ErrInvalidCommittedSeals
 	}
-
 	for _, seal := range committedSeals {
 		if len(seal) != BFTExtraSeal {
 			return ErrInvalidCommittedSeals

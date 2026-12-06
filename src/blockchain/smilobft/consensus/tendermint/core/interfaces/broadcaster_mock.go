@@ -5,7 +5,6 @@
 package interfaces
 
 import (
-	context "context"
 	message "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	reflect "reflect"
 
@@ -35,14 +34,14 @@ func (m *MockBroadcaster) EXPECT() *MockBroadcasterMockRecorder {
 	return m.recorder
 }
 
-// SignAndBroadcast mocks base method.
-func (m *MockBroadcaster) SignAndBroadcast(ctx context.Context, msg *message.Message) {
+// Broadcast mocks base method.
+func (m *MockBroadcaster) Broadcast(msg message.Msg) {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "SignAndBroadcast", ctx, msg)
+	m.ctrl.Call(m, "Broadcast", msg)
 }
 
-// SignAndBroadcast indicates an expected call of SignAndBroadcast.
-func (mr *MockBroadcasterMockRecorder) SignAndBroadcast(ctx, msg interface{}) *gomock.Call {
+// Broadcast indicates an expected call of Broadcast.
+func (mr *MockBroadcasterMockRecorder) Broadcast(msg interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SignAndBroadcast", reflect.TypeOf((*MockBroadcaster)(nil).SignAndBroadcast), ctx, msg)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Broadcast", reflect.TypeOf((*MockBroadcaster)(nil).Broadcast), msg)
 }

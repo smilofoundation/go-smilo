@@ -101,6 +101,10 @@ var (
 		Name:  "alias",
 		Usage: "Comma separated aliases for function and event renaming, e.g. original1=alias1, original2=alias2",
 	}
+	testFlag = cli.BoolFlag{
+		Name:  "test",
+		Usage: "Generate test bindings",
+	}
 )
 
 func init() {
@@ -119,6 +123,7 @@ func init() {
 		outFlag,
 		langFlag,
 		aliasFlag,
+		testFlag,
 	}
 	app.Action = utils.MigrateFlags(abigen)
 	cli.CommandHelpTemplate = flags.OriginCommandHelpTemplate
@@ -257,7 +262,7 @@ func abigen(c *cli.Context) error {
 		}
 	}
 	// Generate the contract binding
-	code, err := bind.Bind(types, abis, bins, sigs, c.GlobalString(pkgFlag.Name), lang, libs, aliases)
+	code, err := bind.Bind(types, abis, bins, sigs, c.GlobalString(pkgFlag.Name), lang, libs, aliases, c.GlobalBool(testFlag.Name))
 	if err != nil {
 		utils.Fatalf("Failed to generate ABI binding: %v", err)
 	}

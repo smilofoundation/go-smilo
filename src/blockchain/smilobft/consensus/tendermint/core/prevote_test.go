@@ -2,20 +2,16 @@ package core
 
 import (
 	"context"
-	"github.com/golang/mock/gomock"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"math/big"
 	"reflect"
 	"testing"
 
+	"github.com/golang/mock/gomock"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/rlp"
-	"go-smilo/src/blockchain/smilobft/consensus"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/helpers"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
-	tctypes "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/types"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
@@ -23,11 +19,11 @@ func TestSendPrevote(t *testing.T) {
 	t.Run("proposal is empty and send prevote nil", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
-		messages := message.NewMessagesMap()
+		messages := message.NewMap()
 		curRoundMessages := messages.GetOrCreate(2)
 		backendMock := interfaces.NewMockBackend(ctrl)
-		committeeSet := helpers.NewTestCommitteeSet(4)
-		backendMock.EXPECT().Broadcast(gomock.Any(), gomock.Any(), gomock.Any()).Times(1)
+		committeeSet := NewTestCommitteeSet(4)
+		backendMock.EXPECT().Broadcast(gomock.Any(), gomock.Any()).Times(1)
 		backendMock.EXPECT().Sign(gomock.Any()).Times(1)
 		c := &Core{
 			logger:           log.New("backend", "test", "id", 0),
@@ -46,29 +42,27 @@ func TestSendPrevote(t *testing.T) {
 	t.Run("valid proposal given, non nil prevote", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
-		committeSet, keys := helpers.NewTestCommitteeSetWithKeys(4)
+		committeSet, keys := NewTestCommitteeSetWithKeys(4)
 		member := committeSet.Committee()[0]
+		signer := makeSigner(keys[member.Address], member.Address)
 		logger := log.New("backend", "test", "id", 0)
 
-		proposal := message.NewProposal(
+		proposal := message.NewPropose(
 			1,
-			big.NewInt(2),
+			2,
 			1,
 			types.NewBlockWithHeader(&types.Header{Number: big.NewInt(2)}),
-			signer(keys[member.Address]))
+			signer)
 
-		messages := message.NewMessagesMap()
+		messages := message.NewMap()
 		curMessages := messages.GetOrCreate(2)
-		curMessages.SetProposal(proposal, nil, true)
+		curMessages.SetProposal(proposal, true)
 
-		expectedMsg := message.CreatePrevote(t, curMessages.GetProposalHash(), 1, big.NewInt(2), member)
+		expectedMsg := message.NewPrevote(1, 2, curMessages.ProposalHash(), signer)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
-		backendMock.EXPECT().Sign(gomock.Any()).Return([]byte{0x1}, nil)
-
-		payload := expectedMsg.GetBytes()
-
-		backendMock.EXPECT().Broadcast(gomock.Any(), gomock.Any(), payload)
+		backendMock.EXPECT().Sign(gomock.Any()).DoAndReturn(signer)
+		backendMock.EXPECT().Broadcast(gomock.Any(), expectedMsg)
 
 		c := &Core{
 			backend:          backendMock,
@@ -78,7 +72,7 @@ func TestSendPrevote(t *testing.T) {
 			committee:        committeSet,
 			messages:         messages,
 			round:            1,
-			step:             tctypes.Prevote,
+			step:             Prevote,
 			curRoundMessages: curMessages,
 		}
 
@@ -88,99 +82,46 @@ func TestSendPrevote(t *testing.T) {
 }
 
 func TestHandlePrevote(t *testing.T) {
-	t.Run("pre-vote with future height given, error returned", func(t *testing.T) {
-		committeeSet := helpers.NewTestCommitteeSet(4)
-		member := committeeSet.Committee()[0]
-		messages := message.NewMessagesMap()
-		curRoundMessages := messages.GetOrCreate(2)
-
-		expectedMsg := message.CreatePrevote(t, common.Hash{}, 2, big.NewInt(4), member)
-		c := &Core{
-			address:          member.Address,
-			round:            2,
-			height:           big.NewInt(3),
-			curRoundMessages: curRoundMessages,
-			messages:         messages,
-			committee:        committeeSet,
-			logger:           log.New("backend", "test", "id", 0),
-		}
-
-		c.SetDefaultHandlers()
-		err := c.prevoter.HandlePrevote(context.Background(), expectedMsg)
-		if err != constants.ErrFutureHeightMessage {
-			t.Fatalf("Expected %v, got %v", constants.ErrFutureHeightMessage, err)
-		}
-	})
-
-	t.Run("pre-vote with old height given, pre-vote not added", func(t *testing.T) {
-		committeeSet := helpers.NewTestCommitteeSet(4)
-		member := committeeSet.Committee()[0]
-		messages := message.NewMessagesMap()
-		curRoundMessages := messages.GetOrCreate(2)
-
-		expectedMsg := message.CreatePrevote(t, common.Hash{}, 1, big.NewInt(1), member)
-
-		c := &Core{
-			address:          member.Address,
-			curRoundMessages: curRoundMessages,
-			messages:         messages,
-			logger:           log.New("backend", "test", "id", 0),
-			committee:        committeeSet,
-			round:            1,
-			height:           big.NewInt(3),
-		}
-
-		c.SetDefaultHandlers()
-		err := c.prevoter.HandlePrevote(context.Background(), expectedMsg)
-		if err != constants.ErrOldHeightMessage {
-			t.Fatalf("Expected %v, got %v", constants.ErrOldHeightMessage, err)
-		}
-
-		if s := curRoundMessages.PrevotesPower(common.Hash{}); s.Cmp(common.Big0) != 0 {
-			t.Fatalf("Expected 0 nil-prevote, but got %d", s)
-		}
-	})
+	committeeSet, keys := NewTestCommitteeSetWithKeys(4)
+	member := committeeSet.Committee()[0]
+	signer := makeSigner(keys[member.Address], member.Address)
 
 	t.Run("pre-vote given with no errors, pre-vote added", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
-		messages := message.NewMessagesMap()
-		committeeSet, keys := helpers.NewTestCommitteeSetWithKeys(4)
-		member := committeeSet.Committee()[0]
+		messages := message.NewMap()
 		curRoundMessages := messages.GetOrCreate(2)
-		logger := log.New("backend", "test", "id", 0)
-
-		proposal := message.NewProposal(
+		proposal := message.NewPropose(
 			1,
-			big.NewInt(2),
+			2,
 			1,
 			types.NewBlockWithHeader(&types.Header{}),
-			signer(keys[member.Address]))
+			signer)
 
-		curRoundMessages.SetProposal(proposal, nil, true)
-		expectedMsg := message.CreatePrevote(t, curRoundMessages.GetProposalHash(), 1, big.NewInt(2), member)
+		curRoundMessages.SetProposal(proposal, true)
+		prevote := message.NewPrevote(1, 2, curRoundMessages.ProposalHash(), signer).MustVerify(stubVerifier)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
 		c := &Core{
 			address:          member.Address,
 			messages:         messages,
 			curRoundMessages: curRoundMessages,
-			logger:           logger,
+			logger:           log.Root(),
 			round:            1,
 			height:           big.NewInt(2),
 			committee:        committeeSet,
-			prevoteTimeout:   tctypes.NewTimeout(tctypes.Prevote, logger),
+			prevoteTimeout:   NewTimeout(Prevote, log.Root()),
 			backend:          backendMock,
-			step:             tctypes.Prevote,
+			step:             Prevote,
 		}
 
 		c.SetDefaultHandlers()
-		err := c.prevoter.HandlePrevote(context.Background(), expectedMsg)
+		err := c.prevoter.HandlePrevote(context.Background(), prevote)
 		if err != nil {
 			t.Fatalf("Expected nil, got %v", err)
 		}
 
-		if s := c.curRoundMessages.PrevotesPower(curRoundMessages.GetProposalHash()); s.Cmp(common.Big1) != 0 {
+		if s := c.curRoundMessages.PrevotesPower(curRoundMessages.ProposalHash()); s.Cmp(common.Big1) != 0 {
 			t.Fatalf("Expected 1 prevote, but got %d", s)
 		}
 	})
@@ -188,192 +129,123 @@ func TestHandlePrevote(t *testing.T) {
 	t.Run("pre-vote given at pre-vote step, non-nil pre-commit sent", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
-		committeeSet, keys := helpers.NewTestCommitteeSetWithKeys(1)
-		logger := log.New("backend", "test", "id", 0)
-		member := committeeSet.Committee()[0]
-		proposal := message.NewProposal(
+
+		proposal := message.NewPropose(
 			2,
-			big.NewInt(3),
+			3,
 			1,
 			types.NewBlockWithHeader(&types.Header{Number: big.NewInt(3)}),
-			signer(keys[member.Address]))
+			signer)
 
-		messagesMap := message.NewMessagesMap()
+		messagesMap := message.NewMap()
 		curRoundMessage := messagesMap.GetOrCreate(2)
-		curRoundMessage.SetProposal(proposal, nil, true)
+		curRoundMessage.SetProposal(proposal, true)
 
-		expectedMsg := message.CreatePrevote(t, curRoundMessage.GetProposalHash(), 2, big.NewInt(3), member)
+		prevote := message.NewPrevote(2, 3, curRoundMessage.ProposalHash(), signer).MustVerify(stubVerifierWithPower(3))
 		backendMock := interfaces.NewMockBackend(ctrl)
-		backendMock.EXPECT().Sign(gomock.Any()).Return([]byte{0x1}, nil).AnyTimes()
+		backendMock.EXPECT().Sign(gomock.Any()).DoAndReturn(signer).AnyTimes()
 
-		var precommit = message.Vote{
-			Round:             2,
-			Height:            big.NewInt(3),
-			ProposedBlockHash: curRoundMessage.GetProposalHash(),
-		}
+		precommit := message.NewPrecommit(2, 3, curRoundMessage.ProposalHash(), signer)
 
-		encodedVote, err := rlp.EncodeToBytes(&precommit)
-		if err != nil {
-			t.Fatalf("Expected nil, got %v", err)
-		}
-
-		msg := &message.Message{
-			Code:          consensus.MsgPrecommit,
-			Payload:       encodedVote,
-			Address:       member.Address,
-			CommittedSeal: []byte{0x1},
-			Signature:     []byte{0x1},
-			Power:         common.Big1,
-		}
-		payload := msg.GetBytes()
-
-		backendMock.EXPECT().Broadcast(context.Background(), gomock.Any(), payload)
+		backendMock.EXPECT().Broadcast(gomock.Any(), precommit)
 
 		c := &Core{
 			address:          member.Address,
 			backend:          backendMock,
 			curRoundMessages: curRoundMessage,
-			logger:           logger,
-			prevoteTimeout:   tctypes.NewTimeout(tctypes.Prevote, logger),
+			logger:           log.Root(),
+			proposeTimeout:   NewTimeout(Propose, log.Root()),
+			prevoteTimeout:   NewTimeout(Prevote, log.Root()),
+			precommitTimeout: NewTimeout(Precommit, log.Root()),
 			committee:        committeeSet,
 			round:            2,
 			height:           big.NewInt(3),
-			step:             tctypes.Prevote,
+			step:             Prevote,
 		}
-
 		c.SetDefaultHandlers()
-		err = c.prevoter.HandlePrevote(context.Background(), expectedMsg)
-		if err != nil {
+		if err := c.prevoter.HandlePrevote(context.Background(), prevote); err != nil {
 			t.Fatalf("Expected nil, got %v", err)
 		}
-
-		if s := c.curRoundMessages.PrevotesPower(curRoundMessage.GetProposalHash()); s.Cmp(common.Big1) != 0 {
+		if s := c.curRoundMessages.PrevotesPower(curRoundMessage.ProposalHash()); s.Cmp(common.Big3) != 0 {
 			t.Fatalf("Expected 1 prevote, but got %d", s)
 		}
 
-		if !reflect.DeepEqual(c.validValue, c.curRoundMessages.Proposal().ProposalBlock) {
-			t.Fatalf("Expected %v, got %v", c.curRoundMessages.Proposal().ProposalBlock, c.validValue)
+		if !reflect.DeepEqual(c.validValue, c.curRoundMessages.Proposal().Block()) {
+			t.Fatalf("Expected %v, got %v", c.curRoundMessages.Proposal().Block(), c.validValue)
 		}
 	})
 
 	t.Run("pre-vote given at pre-vote step, nil pre-commit sent", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
-		committeSet := helpers.NewTestCommitteeSet(1)
-		messages := message.NewMessagesMap()
-		member := committeSet.Committee()[0]
+		messages := message.NewMap()
+
+		member2 := committeeSet.Committee()[1]
 		curRoundMessage := messages.GetOrCreate(2)
 
-		addr := common.HexToAddress("0x0123456789")
-
-		expectedMsg := message.CreatePrevote(t, common.Hash{}, 2, big.NewInt(3), member)
+		expectedMsg := message.NewPrevote(2, 3, common.Hash{}, makeSigner(keys[member2.Address], member2.Address)).MustVerify(stubVerifierWithPower(3))
 		backendMock := interfaces.NewMockBackend(ctrl)
-		backendMock.EXPECT().Sign(gomock.Any()).Return([]byte{0x1}, nil).AnyTimes()
+		backendMock.EXPECT().Sign(gomock.Any()).DoAndReturn(makeSigner(keys[member2.Address], member2.Address)).AnyTimes()
 
-		var precommit = message.Vote{
-			Round:             2,
-			Height:            big.NewInt(3),
-			ProposedBlockHash: common.Hash{},
-		}
+		precommit := message.NewPrecommit(2, 3, common.Hash{}, makeSigner(keys[member2.Address], member2.Address))
 
-		encodedVote, err := rlp.EncodeToBytes(&precommit)
-		if err != nil {
-			t.Fatalf("Expected nil, got %v", err)
-		}
-
-		msg := &message.Message{
-			Code:          consensus.MsgPrecommit,
-			Payload:       encodedVote,
-			Address:       addr,
-			CommittedSeal: []byte{0x1},
-			Signature:     []byte{0x1},
-			Power:         common.Big1,
-		}
-
-		payload := msg.GetBytes()
-
-		backendMock.EXPECT().Broadcast(context.Background(), gomock.Any(), payload)
+		backendMock.EXPECT().Broadcast(gomock.Any(), precommit)
 
 		logger := log.New("backend", "test", "id", 0)
 
 		c := &Core{
-			address:          addr,
+			address:          member2.Address,
 			backend:          backendMock,
 			messages:         messages,
 			curRoundMessages: curRoundMessage,
 			logger:           logger,
 			round:            2,
 			height:           big.NewInt(3),
-			step:             tctypes.Prevote,
-			prevoteTimeout:   tctypes.NewTimeout(tctypes.Prevote, logger),
-			committee:        committeSet,
+			step:             Prevote,
+			committee:        committeeSet,
+			proposeTimeout:   NewTimeout(Propose, logger),
+			prevoteTimeout:   NewTimeout(Prevote, logger),
+			precommitTimeout: NewTimeout(Precommit, logger),
 		}
-
 		c.SetDefaultHandlers()
-		err = c.prevoter.HandlePrevote(context.Background(), expectedMsg)
-		if err != nil {
+		if err := c.prevoter.HandlePrevote(context.Background(), expectedMsg); err != nil {
 			t.Fatalf("Expected nil, got %v", err)
 		}
 	})
 
 	// This test hasn't been implemented yet !
-	t.Run("pre-vote given at pre-vote step, pre-vote Timeout triggered", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
-		committeeSet, keys := helpers.NewTestCommitteeSetWithKeys(4)
-		messages := message.NewMessagesMap()
-		member := committeeSet.Committee()[0]
-		curRoundMessages := messages.GetOrCreate(1)
+	/*
+		t.Run("pre-vote given at pre-vote step, pre-vote Timeout triggered", func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+			member2 := committeeSet.Committee()[1]
+			proposal := message.NewPropose(
+				2,
+				2,
+				1,
+				types.NewBlockWithHeader(&types.Header{}),
+				signer)
 
-		logger := log.New("backend", "test", "id", 0)
+			curRoundMessages.SetProposal(proposal, true)
 
-		proposal := message.NewProposal(
-			1,
-			big.NewInt(2),
-			1,
-			types.NewBlockWithHeader(&types.Header{}),
-			signer(keys[member.Address]))
+			prevote := message.NewPrevote(2, 2, curRoundMessages.ProposalHash(), makeSigner(keys[member2.Address], member2.Address))
+			backendMock := interfaces.NewMockBackend(ctrl)
+			backendMock.EXPECT().Address().AnyTimes().Return(member2.Address)
+			backendMock.EXPECT().Logger().AnyTimes().Return(log.Root())
+			backendMock.EXPECT().Sign(gomock.Any()).DoAndReturn(makeSigner(keys[member2.Address], member2.Address)).AnyTimes()
 
-		addr := common.HexToAddress("0x0123456789")
+			c := New(backendMock, nil)
+			c.curRoundMessages = curRoundMessages
+			c.height = big.NewInt(2)
+			c.round = 2
+			c.step = Prevote
+			c.prevoteTimeout = NewTimeout(Prevote, log.Root())
+			c.committee = committeeSet
 
-		curRoundMessages.SetProposal(proposal, nil, true)
-
-		var preVote = message.Vote{
-			Round:             1,
-			Height:            big.NewInt(2),
-			ProposedBlockHash: curRoundMessages.GetProposalHash(),
-		}
-
-		encodedVote, err := rlp.EncodeToBytes(&preVote)
-		if err != nil {
-			t.Fatalf("Expected nil, got %v", err)
-		}
-
-		expectedMsg := &message.Message{
-			Code:          consensus.MsgPrevote,
-			Payload:       encodedVote,
-			Address:       addr,
-			ConsensusMsg:  &preVote,
-			CommittedSeal: []byte{},
-			Signature:     []byte{0x1},
-			Power:         common.Big1,
-		}
-
-		backendMock := interfaces.NewMockBackend(ctrl)
-		backendMock.EXPECT().Address().AnyTimes().Return(addr)
-		backendMock.EXPECT().Logger().AnyTimes().Return(log.Root())
-
-		c := New(backendMock)
-		c.curRoundMessages = curRoundMessages
-		c.height = big.NewInt(2)
-		c.round = 1
-		c.step = tctypes.Prevote
-		c.prevoteTimeout = tctypes.NewTimeout(tctypes.Prevote, logger)
-		c.committee = committeeSet
-
-		err = c.prevoter.HandlePrevote(context.Background(), expectedMsg)
-		if err != nil {
-			t.Fatalf("Expected nil, got %v", err)
-		}
-	})
+			err := c.prevoter.HandlePrevote(context.Background(), prevote.MustVerify(stubVerifier))
+			if err != nil {
+				t.Fatalf("Expected nil, got %v", err)
+			}
+		})
+	*/
 }

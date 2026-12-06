@@ -6,7 +6,7 @@ package accountability
 
 import (
 	consensus "go-smilo/src/blockchain/smilobft/consensus"
-	autonity_tendermint_0120 "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0120"
+	autonity_tendermint_0130 "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	core "go-smilo/src/blockchain/smilobft/core"
 	state "go-smilo/src/blockchain/smilobft/core/state"
 	types "go-smilo/src/blockchain/smilobft/core/types"
@@ -168,10 +168,10 @@ func (mr *MockChainContextMockRecorder) HasBadBlock(hash interface{}) *gomock.Ca
 }
 
 // ProtocolContracts mocks base method.
-func (m *MockChainContext) ProtocolContracts() *autonity_tendermint_0120.ProtocolContracts {
+func (m *MockChainContext) ProtocolContracts() *autonity_tendermint_0130.ProtocolContracts {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ProtocolContracts")
-	ret0, _ := ret[0].(*autonity_tendermint_0120.ProtocolContracts)
+	ret0, _ := ret[0].(*autonity_tendermint_0130.ProtocolContracts)
 	return ret0
 }
 

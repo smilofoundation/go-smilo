@@ -12,20 +12,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/davecgh/go-spew/spew"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/fdlimit"
-	"go-smilo/src/blockchain/smilobft/consensus"
-	tendermintBackend "go-smilo/src/blockchain/smilobft/consensus/tendermint/backend"
-	"go-smilo/src/blockchain/smilobft/cmn/graph"
-	"go-smilo/src/blockchain/smilobft/cmn/keygenerator"
-	"go-smilo/src/blockchain/smilobft/core"
-	"go-smilo/src/blockchain/smilobft/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/metrics"
+	"go-smilo/src/blockchain/smilobft/cmn/graph"
+	"go-smilo/src/blockchain/smilobft/cmn/keygenerator"
+	"go-smilo/src/blockchain/smilobft/consensus"
+	tendermintBackend "go-smilo/src/blockchain/smilobft/consensus/tendermint/backend"
+	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/p2p"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
-	"github.com/davecgh/go-spew/spew"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -142,7 +143,7 @@ func runTest(t *testing.T, test *testCase) {
 	nodesNum := len(nodeNames)
 	// Generate a batch of accounts to seal and fund with
 	nodes := make(map[string]*testNode, nodesNum)
-	generateNodesPrivateKey(t, nodes, nodeNames, nodesNum)
+	generateNodesPrivateKeys(t, nodes, nodeNames, nodesNum)
 
 	// Replace normal DNS resolver with the resolver for this test framework.
 	enode.SetResolveFunc(func(host string) (ips []net.IP, e error) {
@@ -173,14 +174,17 @@ func runTest(t *testing.T, test *testCase) {
 		}
 		peer.listener[0].Close()
 		peer.listener[1].Close()
+		peer.listener[2].Close()
 
 		rates := test.networkRates[i]
-		peer.nodeConfig, peer.ethConfig = makeNodeConfig(t, genesis, peer.privateKey,
+		peer.nodeConfig, peer.ethConfig = makeNodeConfig(t, genesis, peer.nodeKey, peer.consensusKey,
 			fmt.Sprintf("127.0.0.1:%d", peer.port),
+			fmt.Sprintf("127.0.0.1:%d", peer.acnPort),
 			peer.rpcPort, rates.in, rates.out)
 
 		wg.Go(func() error {
-			return peer.startNode()
+			// if we have only a single validator, force mining start to bypass sync check
+			return peer.startNode(nodesNum == 1)
 		})
 	}
 
@@ -190,7 +194,7 @@ func runTest(t *testing.T, test *testCase) {
 	}
 
 	for nodeName, node := range nodes {
-		fmt.Printf("%s === %s  -- %s\n", nodeName, node.enode.URLv4(), crypto.PubkeyToAddress(node.privateKey.PublicKey).String())
+		fmt.Printf("%s === %s  -- %s\n", nodeName, node.enode.URLv4(), crypto.PubkeyToAddress(node.nodeKey.PublicKey).String())
 	}
 
 	// apply topology changes over test network.
@@ -320,12 +324,14 @@ func (t *Topology) ConnectNodes(nodes map[string]*testNode) error {
 				continue
 			}
 			nodes[nodeKey].node.Server().AddPeer(nodes[k].node.Server().Self())
+			nodes[nodeKey].node.ConsensusServer().AddPeer(nodes[k].node.ConsensusServer().Self())
 		}
 		for k := range m {
 			if _, ok := connectionsList[k]; ok {
 				continue
 			}
 			nodes[nodeKey].node.Server().RemovePeer(nodes[k].node.Server().Self())
+			nodes[nodeKey].node.ConsensusServer().RemovePeer(nodes[k].node.ConsensusServer().Self())
 		}
 	}
 
@@ -515,6 +521,8 @@ func (t *Topology) ConnectNodesForIndex(index string, nodes map[string]*testNode
 		fmt.Println("node", index, "removes to", k)
 		nodes[index].node.Server().RemovePeer(nodes[k].node.Server().Self())
 		nodes[index].node.Server().RemoveTrustedPeer(nodes[k].node.Server().Self())
+		nodes[index].node.ConsensusServer().RemovePeer(nodes[k].node.ConsensusServer().Self())
+		nodes[index].node.ConsensusServer().RemoveTrustedPeer(nodes[k].node.ConsensusServer().Self())
 	}
 
 	for k := range graphConnections {
@@ -524,6 +532,8 @@ func (t *Topology) ConnectNodesForIndex(index string, nodes map[string]*testNode
 		fmt.Println("node", index, "connects to", k)
 		nodes[index].node.Server().AddPeer(nodes[k].node.Server().Self())
 		nodes[index].node.Server().AddTrustedPeer(nodes[k].node.Server().Self())
+		nodes[index].node.ConsensusServer().AddPeer(nodes[k].node.ConsensusServer().Self())
+		nodes[index].node.ConsensusServer().AddTrustedPeer(nodes[k].node.ConsensusServer().Self())
 	}
 
 	return nil
@@ -536,20 +546,28 @@ func getNodeNames(max int) []string {
 	return res
 }
 
-func generateNodesPrivateKey(t *testing.T, nodes map[string]*testNode, nodeNames []string, nodesNum int) {
+func generateNodesPrivateKeys(t *testing.T, nodes map[string]*testNode, nodeNames []string, nodesNum int) {
 	var err error
 	for i := 0; i < nodesNum; i++ {
 		nodes[nodeNames[i]] = new(testNode)
-		nodes[nodeNames[i]].privateKey, err = keygenerator.Next()
+		nodes[nodeNames[i]].consensusKey, err = blst.RandKey()
 		if err != nil {
-			t.Fatal("cant make pk", err)
+			t.Fatal("cannot make consensus key")
+		}
+		nodes[nodeNames[i]].nodeKey, err = keygenerator.Next()
+		if err != nil {
+			t.Fatal("cant make node pk", err)
+		}
+		nodes[nodeNames[i]].oracleKey, err = keygenerator.Next()
+		if err != nil {
+			t.Fatal("cant make oracle pk", err)
 		}
 	}
 }
 
 func setNodesPortAndEnode(t *testing.T, nodes map[string]*testNode) {
 	for addr, node := range nodes {
-		if n, err := newNode(node.privateKey, addr); err != nil {
+		if n, err := newNode(node.nodeKey, addr); err != nil {
 			t.Fatal(err)
 		} else {
 			node.netNode = n
@@ -559,12 +577,19 @@ func setNodesPortAndEnode(t *testing.T, nodes map[string]*testNode) {
 
 func newNode(privateKey *ecdsa.PrivateKey, addr string) (netNode, error) {
 	n := netNode{
-		privateKey: privateKey,
-		address:    crypto.PubkeyToAddress(privateKey.PublicKey),
+		nodeKey: privateKey,
+		address: crypto.PubkeyToAddress(privateKey.PublicKey),
 	}
 
-	//port
+	// atc listener
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return netNode{}, err
+	}
+	n.listener = append(n.listener, listener)
+
+	// eth listener
+	listener, err = net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return netNode{}, err
 	}
@@ -577,11 +602,15 @@ func newNode(privateKey *ecdsa.PrivateKey, addr string) (netNode, error) {
 	}
 	n.listener = append(n.listener, listener)
 
-	port := strings.Split(n.listener[0].Addr().String(), ":")[1]
+	acnPort := strings.Split(n.listener[0].Addr().String(), ":")[1]
+	n.acnhost = fmt.Sprintf("%s:%s", addr, acnPort)
+	n.acnPort, _ = strconv.Atoi(acnPort)
+
+	port := strings.Split(n.listener[1].Addr().String(), ":")[1]
 	n.host = fmt.Sprintf("%s:%s", addr, port)
 	n.port, _ = strconv.Atoi(port)
 
-	rpcListener := n.listener[1]
+	rpcListener := n.listener[2]
 	rpcPort, innerErr := strconv.Atoi(strings.Split(rpcListener.Addr().String(), ":")[1])
 	if innerErr != nil {
 		return netNode{}, fmt.Errorf("incorrect rpc port %w", innerErr)
@@ -589,16 +618,17 @@ func newNode(privateKey *ecdsa.PrivateKey, addr string) (netNode, error) {
 
 	n.rpcPort = rpcPort
 
-	if n.port == 0 || n.rpcPort == 0 {
+	if n.port == 0 || n.rpcPort == 0 || n.acnPort == 0 {
 		return netNode{}, fmt.Errorf("on node %s port equals 0", addr)
 	}
 
 	n.url = enode.V4DNSUrl(
-		n.privateKey.PublicKey,
+		n.nodeKey.PublicKey,
 		n.host,
 		n.port,
 		n.port,
 	)
+	n.url = enode.AppendConsensusEndpoint(addr, strconv.Itoa(n.acnPort), n.url)
 
 	return n, nil
 }
