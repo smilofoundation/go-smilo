@@ -106,3 +106,22 @@ func TestGenesisRequiresIstanbulForAutonity(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "istanbulBlock")
 }
+
+// The chain config of a Tendermint genesis is stored with the genesis block and read when the node starts: if it can not
+// be read the node does not know its chain (it started as another one, and its genesis of 0.14.0 had a negative number
+// which the config could not read back).
+func TestChainConfigOfATendermintGenesisIsReadBack(t *testing.T) {
+	genesis := tendermintGenesis(t, validator(t))
+	require.NoError(t, genesis.Config.AutonityContractConfig.Prepare(params.AutonityVersionTendermint))
+	require.NoError(t, genesis.SetBFT())
+
+	db := rawdb.NewMemoryDatabase()
+	block, err := genesis.Commit(db)
+	require.NoError(t, err)
+
+	stored := rawdb.ReadChainConfig(db, block.Hash())
+	require.NotNil(t, stored, "the stored chain config does not parse")
+	require.NotNil(t, stored.Tendermint)
+	require.NotNil(t, stored.InflationContractConfig)
+	require.Equal(t, 0, (*big.Int)(params.DefaultInflationControllerGenesis.InflationCurveConvexity).Cmp((*big.Int)(stored.InflationContractConfig.InflationCurveConvexity)))
+}

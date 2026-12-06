@@ -155,6 +155,13 @@ func (c *AutonityContract) MinimumBaseFee(block *types.Header, db vm.StateDB) (u
 	return c.callGetMinimumBaseFee(db, block)
 }
 
+func (c *AutonityContract) EpochPeriod(block *types.Header, db vm.StateDB) (*big.Int, error) {
+	if block.Number.Uint64() <= 1 {
+		return new(big.Int).SetUint64(c.chainConfig.AutonityContractConfig.EpochPeriod), nil
+	}
+	return c.callGetEpochPeriod(db, block)
+}
+
 func (c *AutonityContract) Proposer(header *types.Header, _ vm.StateDB, height uint64, round int64) (proposer common.Address) {
 	c.Lock()
 	defer c.Unlock()
@@ -318,6 +325,14 @@ func (c *AutonityContract) CallContractFuncAs(statedb vm.StateDB, header *types.
 	return c.EVMContract.CallContractFuncAs(statedb, header, params.AutonityContractAddress, origin, packedArgs)
 }
 
+func (c *NonStakableVestingContract) CallContractFuncAs(statedb vm.StateDB, header *types.Header, origin common.Address, packedArgs []byte) ([]byte, error) {
+	return c.EVMContract.CallContractFuncAs(statedb, header, params.NonStakableVestingContractAddress, origin, packedArgs)
+}
+
+func (c *StakableVestingContract) CallContractFuncAs(statedb vm.StateDB, header *types.Header, origin common.Address, packedArgs []byte) ([]byte, error) {
+	return c.EVMContract.CallContractFuncAs(statedb, header, params.StakableVestingContractAddress, origin, packedArgs)
+}
+
 func (c *EVMContract) upgradeAbiCache(newAbi string) error {
 	c.Lock()
 	defer c.Unlock()
@@ -380,6 +395,18 @@ type StabilizationContract struct {
 }
 
 type UpgradeManagerContract struct {
+	EVMContract
+}
+
+type InflationControllerContract struct {
+	EVMContract
+}
+
+type StakableVestingContract struct {
+	EVMContract
+}
+
+type NonStakableVestingContract struct {
 	EVMContract
 }
 
@@ -451,6 +478,30 @@ func NewGenesisEVMContract(genesisEvmProvider GenesisEVMProvider, statedb vm.Sta
 				chainConfig: chainConfig,
 			},
 		},
+		InflationControllerContract: InflationControllerContract{
+			EVMContract{
+				evmProvider: evmProvider,
+				contractABI: &generated.InflationControllerAbi,
+				db:          db,
+				chainConfig: chainConfig,
+			},
+		},
+		StakableVestingContract: StakableVestingContract{
+			EVMContract{
+				evmProvider: evmProvider,
+				contractABI: &generated.StakableVestingAbi,
+				db:          db,
+				chainConfig: chainConfig,
+			},
+		},
+		NonStakableVestingContract: NonStakableVestingContract{
+			EVMContract{
+				evmProvider: evmProvider,
+				contractABI: &generated.NonStakableVestingAbi,
+				db:          db,
+				chainConfig: chainConfig,
+			},
+		},
 		statedb: statedb,
 	}, nil
 }
@@ -463,6 +514,9 @@ type GenesisEVMContracts struct {
 	SupplyControlContract
 	StabilizationContract
 	UpgradeManagerContract
+	InflationControllerContract
+	StakableVestingContract
+	NonStakableVestingContract
 
 	statedb vm.StateDB
 }
@@ -532,4 +586,40 @@ func (c *GenesisEVMContracts) DeployStabilizationContract(
 
 func (c *GenesisEVMContracts) DeployUpgradeManagerContract(autonityAddress common.Address, operatorAddress common.Address, bytecode []byte) error {
 	return c.UpgradeManagerContract.DeployContract(nil, params.DeployerAddress, c.statedb, bytecode, autonityAddress, operatorAddress)
+}
+
+func (c *GenesisEVMContracts) DeployInflationControllerContract(bytecode []byte, param InflationControllerParams) error {
+	return c.InflationControllerContract.DeployContract(nil, params.DeployerAddress, c.statedb, bytecode, param)
+}
+
+func (c *GenesisEVMContracts) DeployStakableVestingContract(bytecode []byte, autonityContract, operator common.Address) error {
+	return c.StakableVestingContract.DeployContract(nil, params.DeployerAddress, c.statedb, bytecode, autonityContract, operator)
+}
+
+func (c *GenesisEVMContracts) SetStakableTotalNominal(totalNominal *big.Int) error {
+	return c.StakableVestingContract.SetTotalNominal(nil, c.statedb, totalNominal)
+}
+
+func (c *GenesisEVMContracts) NewStakableContract(contract params.StakableVestingData) error {
+	return c.StakableVestingContract.NewContract(nil, c.statedb, contract)
+}
+
+func (c *GenesisEVMContracts) DeployNonStakableVestingContract(bytecode []byte, autonityContract, operator common.Address) error {
+	return c.NonStakableVestingContract.DeployContract(nil, params.DeployerAddress, c.statedb, bytecode, autonityContract, operator)
+}
+
+func (c *GenesisEVMContracts) SetNonStakableTotalNominal(totalNominal *big.Int) error {
+	return c.NonStakableVestingContract.SetTotalNominal(nil, c.statedb, totalNominal)
+}
+
+func (c *GenesisEVMContracts) SetMaxAllowedDuration(maxAllowedDuration *big.Int) error {
+	return c.NonStakableVestingContract.SetMaxAllowedDuration(nil, c.statedb, maxAllowedDuration)
+}
+
+func (c *GenesisEVMContracts) CreateNonStakableSchedule(schedule params.NonStakableSchedule) error {
+	return c.NonStakableVestingContract.CreateSchedule(nil, c.statedb, schedule)
+}
+
+func (c *GenesisEVMContracts) NewNonStakableContract(contract params.NonStakableVestingData) error {
+	return c.NonStakableVestingContract.NewContract(nil, c.statedb, contract)
 }

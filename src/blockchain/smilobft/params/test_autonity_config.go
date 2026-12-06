@@ -1,6 +1,7 @@
 package params
 
 import (
+	"github.com/ethereum/go-ethereum/common/math"
 	"math/big"
 	"net"
 
@@ -38,6 +39,8 @@ var (
 		TreasuryFee:      1500000000000000, // 0.15%
 		MinBaseFee:       InitialBaseFee,
 		Operator:         common.Address{},
+		// 40 million NTN to inflate
+		InitialInflationReserve: (*math.HexOrDecimal256)(new(big.Int).Mul(big.NewInt(40_000_000), NTNDecimalFactor)),
 	}
 )
 

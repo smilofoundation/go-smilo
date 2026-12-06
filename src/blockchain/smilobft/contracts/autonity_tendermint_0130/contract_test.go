@@ -120,6 +120,9 @@ func TestDefaultContractBindings(t *testing.T) {
 		"autonity": params.AutonityContractAddress, "accountability": params.AccountabilityContractAddress,
 		"oracle": params.OracleContractAddress, "acu": params.ACUContractAddress,
 		"supply control": params.SupplyControlContractAddress, "stabilization": params.StabilizationContractAddress,
+		// 0.14.0: the inflation controller and the two vesting contracts (the upgrade manager came with 0.13.0)
+		"upgrade manager": params.UpgradeManagerContractAddress, "inflation controller": params.InflationControllerContractAddress,
+		"stakable vesting": params.StakableVestingContractAddress, "non stakable vesting": params.NonStakableVestingContractAddress,
 	} {
 		assert.NotEmpty(t, statedb.GetCode(address), "the %s contract is deployed at genesis", name)
 	}
