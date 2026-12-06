@@ -371,6 +371,12 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - A committee made by hand (the byzantine test engines add members with no key) has no decoded consensus key: `CopyHeader`, `Committee.String` and the committee comparison of `VerifyProposal` used `ConsensusKey` and panicked (`TestTendermintOneMalicious`); they use the key bytes, from which the key is made.
 - Not taken from 0.14.0: Piccadilly parameters and banners (`PiccadillyChainConfig`, `DefaultPiccadillyGenesisBlock`), the instant metrics (`BufferedGauge` again: the gauges are no-ops), `genesisCountdown` and `validatorController` of `eth/backend.go` (start mining at the genesis time: go-smilo's launch is the operator's), the changes of upstream's miner worker (ours is agent based), the generic helper packages (`go.uber.org/mock`, `min`, `max`, `any`, `atomic.Bool`).
 
+### Autonity 0.14.1
+
+- 0.14.1 descends from 0.14.0: 5 commits, 10 files. One commit is metrics for spikes in the message processing time (gauges which are no-ops here, except `aggregator/rounds/all` and `aggregator/height/all`, which are real gauges) and one is the version.
+- **What changes behaviour:** the aggregator removes a round from its map after it processed it, and the heights the core has passed on its tick (the maps grew for ever: `TestAggregatorDropsTheHeightsAndRoundsItProcessed`); the gossiper does not limit the sends in flight to 64 any more, because a slow peer stopped the whole gossip and the core which called it (`TestGossipDoesNotWaitForTheSendsOfThePeers`: with the limit put back, 100 peers which do not take the message make the gossip wait); the channel of the unverified messages holds 5000 (it held 1000) and the handlers post to it directly instead of in a goroutine each (`TestUnverifiedMessagesPostDoesNotBlockWhileTheChannelHasRoom`), and the size cache has 4999 buckets.
+- A test which runs the aggregator loop by hand needs what `start` sets: the subscription to the events of the core (`coreSub`) and the wait group, or it dereferences nil.
+
 ## Merging and releasing
 
 **TLDR:** one pull request at a time, and claim only what the tagged commit does.
