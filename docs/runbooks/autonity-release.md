@@ -82,6 +82,10 @@ In `params/version.go`: `AutonityVersion*` and `SmiloMinorPatch`. See `CLAUDE.md
 - Ask what an old node and a new one share: a change of the header encoding or of the contract means an old network cannot be upgraded in place, and a mixed network of old and new binaries is not a test (say so in the pull request).
 - Add tests for what the release changes, including a Docker spec in the regression repository for new behaviour a user can see.
 - Make sure a new test fails without the change it covers.
+- After the replay, diff every non test file of the engine against the upstream file of the new tag (mapped to our imports and with `any` and generics taken out): each difference is a go-smilo difference you can name, or a bug of the merge. 0.13.0 had a safety branch dropped (`ErrAlreadyHaveBlock`) and a call duplicated (`RegisterEthService`) in files which merged without a conflict.
+- A new dependency with C sources (`blst`) is vendored by hand (`.github/scripts/vendor-blst.sh`), needs cgo in the Docker and CI builds, and its version must also be pinned in `build/regression.mod`.
+- Compare what the binary offers with the last release, not only what the tests say: `geth help`, `geth --help` (the flags of the earlier releases are kept for the engines which do not change: `--nodekey`), `geth dumpconfig` keys (`configkeys_test.go`).
+- Time `geth --dev` against the last release: a second network service started for every chain once added two seconds.
 - Check what a replayed test really runs: upstream skips some (`ok` after 0s is a skip) and a test with a hook which never fires passes. Make it count the events it is meant to see.
 - Run a network of two validators and one with a validator outside of the committee, not only five validators: peer permissioning and committee changes show there.
 - A new bug in one consensus engine: reproduce it in each of the others too.
