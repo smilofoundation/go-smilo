@@ -3,6 +3,7 @@ package miner
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -165,5 +166,34 @@ func TestMinerOfOtherChainsStartsAtOnce(t *testing.T) {
 	m.Start(testBankAddress)
 	if atomic.LoadInt32(&engine.starts) != 1 || !m.Mining() {
 		t.Fatalf("the engine was started %d times, mining: %v", atomic.LoadInt32(&engine.starts), m.Mining())
+	}
+}
+
+// The first sync event of a node can be posted the moment the miner exists: the node has its peers and nothing to
+// sync, and the eth handler posts downloader.SyncedEvent once. The miner has to be listening by then, or the validator
+// never starts its consensus engine (until a later sync, 35 seconds on: the live tests had one validator of three
+// starting late, and their hooks failed).
+func TestTendermintMinerSeesTheSyncEventPostedAtOnce(t *testing.T) {
+	// with one P the goroutine of a new miner does not run before the test goroutine blocks: the worst case of a
+	// busy machine, every time
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+
+	const miners = 30
+	lost := 0
+	for i := 0; i < miners; i++ {
+		m, engine, mux := newTendermintMiner(t)
+		mux.Post(downloader.SyncedEvent{})
+		m.Start(testBankAddress)
+
+		deadline := time.Now().Add(2 * time.Second)
+		for atomic.LoadInt32(&engine.starts) != 1 && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		if atomic.LoadInt32(&engine.starts) != 1 {
+			lost++
+		}
+	}
+	if lost > 0 {
+		t.Fatalf("%d of %d miners never started their engine after a sync event posted right after New", lost, miners)
 	}
 }

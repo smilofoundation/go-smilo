@@ -98,7 +98,9 @@ func New(eth Backend, config *Config, chainConfig *params.ChainConfig, mux *cmn.
 	}
 	log.Info("$$$$$$$ Going to register and update new miner instance")
 	miner.Register(NewCpuAgent(eth.BlockChain(), engine))
-	go miner.update()
+	// subscribe before the goroutine runs: the first sync event of a node (the eth handler posts the SyncedEvent once)
+	// can come the moment the miner exists, and an event posted to a mux nobody listens to yet is lost for good
+	go miner.update(mux.Subscribe(downloader.StartEvent{}, downloader.DoneEvent{}, downloader.SyncedEvent{}, downloader.FailedEvent{}))
 
 	return miner
 }
@@ -115,8 +117,7 @@ const maxSyncFailures = 100
 // The consensus engine of a Tendermint validator is started when it is reasonably sure to be at the head of the
 // chain: the first chain sync with its peers ended (Done), or it found that it has nothing to sync (Synced). It does
 // not start with the first chain sync failing (Failed): the node tries again.
-func (self *Miner) update() {
-	events := self.mux.Subscribe(downloader.StartEvent{}, downloader.DoneEvent{}, downloader.SyncedEvent{}, downloader.FailedEvent{})
+func (self *Miner) update(events *cmn.TypeMuxSubscription) {
 	syncFailures := 0
 out:
 	for ev := range events.Chan() {
