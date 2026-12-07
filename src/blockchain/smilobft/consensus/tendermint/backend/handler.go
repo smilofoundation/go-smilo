@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"time"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
@@ -12,6 +13,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/helpers"
 	"go-smilo/src/blockchain/smilobft/p2p"
+	"go-smilo/src/blockchain/smilobft/params"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
@@ -30,6 +32,8 @@ var (
 	// errJailed is returned when a consensus message is discarded because the signer is jailed
 	ErrJailed    = errors.New("signer is jailed")
 	ErrNotFuture = errors.New("message is not future height anymore")
+	// ErrTooFarInFuture is returned when a message is so far in the future that it is not relevant for this node
+	ErrTooFarInFuture = errors.New("message is too far in the future")
 
 	TotalMessageReceivedBg = metrics.NewRegisteredMeter("acn/handler/message/received", nil)  // total message received
 	MessageProcessedBg     = metrics.NewRegisteredMeter("acn/handler/message/processed", nil) // total message processed
@@ -155,7 +159,7 @@ func handleConsensusMsg(sb *Backend, sender common.Address, p2pMsg p2p.Msg, errC
 	currentHeight := sb.core.Height().Uint64()
 	if msg.H() > currentHeight {
 		sb.logger.Debug("Saving future height consensus message for later", "msgHeight", msg.H(), "coreHeight", currentHeight)
-		err := sb.saveFutureMsg(msg, errCh, sender)
+		err := sb.saveFutureMsg(currentHeight, msg, errCh, sender)
 		// if we receive `ErrNotFuture`, keep processing the message as it is now a current height message
 		if err == nil || !errors.Is(err, ErrNotFuture) {
 			return true, err
@@ -236,7 +240,7 @@ func (sb *Backend) handleDecodedMsg(msg message.Msg, errCh chan<- error, sender 
 	return true, nil
 }
 
-func (sb *Backend) saveFutureMsg(msg message.Msg, errCh chan<- error, sender common.Address) error {
+func (sb *Backend) saveFutureMsg(myHeight uint64, msg message.Msg, errCh chan<- error, sender common.Address) error {
 	// create event that will be re-injected in handleDecodedMsg when we reach the correct height
 	e := &events.UnverifiedMessageEvent{
 		Message: msg,
@@ -247,6 +251,10 @@ func (sb *Backend) saveFutureMsg(msg message.Msg, errCh chan<- error, sender com
 
 	sb.future.Lock()
 	defer sb.future.Unlock()
+
+	if sb.isFutureMsgTooFar(myHeight, h) {
+		return ErrTooFarInFuture
+	}
 
 	// this if deals with a possible race condition where a message is considered future, however core changes height and process the future messages
 	// before `msg` is stored into the future message buffer. Without this if `msg` would get stuck into the future message store until we change height again.
@@ -277,9 +285,20 @@ func (sb *Backend) saveFutureMsg(msg message.Msg, errCh chan<- error, sender com
 			}(maxHeightEvs)
 			delete(sb.future.messages, sb.future.maxHeight)
 		}
-		// This value might be different wrt the actual maximum in the map (because of holes in future msg heights)
-		// however it is always going to be >= actualMaximum, so it is fine
-		sb.future.maxHeight--
+		// The highest height left is searched in the map: counting down from the dropped one walks every height
+		// of a hole, which is as long as the distance between the heights of two messages (a message of the height
+		// 2^40 held the lock for that many steps).
+		if len(sb.future.messages) == 0 {
+			sb.future.minHeight = math.MaxUint64
+			sb.future.maxHeight = 0
+			break
+		}
+		sb.future.maxHeight = 0
+		for height := range sb.future.messages {
+			if height > sb.future.maxHeight {
+				sb.future.maxHeight = height
+			}
+		}
 
 		// TODO: might want to remove this once we are sure everything works as intended
 		if sb.future.maxHeight < sb.future.minHeight-1 {
@@ -287,6 +306,48 @@ func (sb *Backend) saveFutureMsg(msg message.Msg, errCh chan<- error, sender com
 		}
 	}
 	return nil
+}
+
+// futureHeightThreshold is the number of heights ahead of the core up to which every future message is buffered: the
+// node can be that many blocks behind after the time it needs to boot.
+func futureHeightThreshold(config *params.ChainConfig) uint64 {
+	blockPeriod := uint64(1)
+	if config != nil && config.AutonityContractConfig != nil && config.AutonityContractConfig.BlockPeriod > 0 {
+		blockPeriod = config.AutonityContractConfig.BlockPeriod
+	}
+	return uint64(params.BootingTime / (time.Duration(blockPeriod) * time.Second))
+}
+
+// isFutureMsgTooFar tells whether a message of height `msgHeight` is useless for a node whose core is at `myHeight`.
+// Messages up to `future.heightThreshold` heights ahead are always kept. Further ones are kept only if they belong to
+// the current epoch or to the next one: a validator which is in the committee of the next epoch cannot be in the one
+// after it, because of the omission accountability. The others are discarded: they would fill the buffer for nothing.
+// The caller holds the future lock, which guards the epoch info cached here.
+func (sb *Backend) isFutureMsgTooFar(myHeight, msgHeight uint64) bool {
+	if msgHeight <= myHeight+sb.future.heightThreshold {
+		return false
+	}
+	// the genesis block is committed before the consensus starts, so the core height is at least 1
+	if myHeight == 0 {
+		return false
+	}
+	// the epoch info is read at most once per epoch
+	if sb.future.nextEpochBlock == 0 || sb.future.nextEpochBlock < myHeight-1 {
+		epochInfo, err := sb.EpochByHeight(myHeight - 1)
+		if err != nil {
+			// not being able to tell is not a reason to stop the node nor to drop the message: the size of the buffer is bounded
+			sb.logger.Error("cannot read the epoch info to check a future message", "height", myHeight-1, "err", err)
+			return false
+		}
+		epochPeriod, err := sb.blockchain.EpochPeriodByHeight(myHeight - 1)
+		if err != nil {
+			sb.logger.Error("cannot read the epoch period to check a future message", "height", myHeight-1, "err", err)
+			return false
+		}
+		sb.future.nextEpochBlock = epochInfo.NextEpochBlock.Uint64()
+		sb.future.epochPeriod = epochPeriod.Uint64()
+	}
+	return msgHeight > sb.future.nextEpochBlock+sb.future.epochPeriod
 }
 
 // re-inject future height messages

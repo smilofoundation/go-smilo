@@ -41,7 +41,7 @@ const (
 	SmiloVersionMajor = 1
 	SmiloVersionMinor = 10
 	SmiloVersionPatch = 16
-	SmiloMinorPatch   = 10 // the last number of the go-smilo release tag
+	SmiloMinorPatch   = 11 // the last number of the go-smilo release tag
 )
 
 // Version holds the textual GETH version string.

@@ -626,6 +626,11 @@ func (sb *Backend) Start(ctx context.Context, chain consensus.ChainReader, curre
 	sb.UpdateStopChannel(sb.stopped)
 	// clear previous data
 	sb.proposedBlockHash = common.Hash{}
+	sb.future.Lock()
+	sb.future.heightThreshold = futureHeightThreshold(chain.(*core.BlockChain).Config())
+	sb.future.nextEpochBlock = 0
+	sb.future.epochPeriod = 0
+	sb.future.Unlock()
 	if sb.commitCh != nil {
 		close(sb.commitCh)
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"go-smilo/src/blockchain/smilobft/cmn"
 	"io"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/helpers"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/p2p"
+	"go-smilo/src/blockchain/smilobft/params"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
@@ -265,19 +267,37 @@ func TestFutureHeightMessage(t *testing.T) {
 		setupMocks(backend, ctrl, t)
 
 		member := chain.Genesis().Header().Epoch.Committee.Members[0]
-
-		for h := maxFutureMsgs + 100; h > 0; h-- {
-			data := message.NewPrevote(0, uint64(h), common.Hash{}, testSigner, &member, 1)
+		// a message is told from another one of the same height by its value
+		handleMsg := func(msgData int, msgHeight uint64) {
+			hash := make([]byte, 32)
+			for i := 31; i >= 0 && msgData > 0; i-- {
+				hash[i] = byte(msgData & 255)
+				msgData = msgData >> 8
+			}
+			data := message.NewPrevote(0, msgHeight, common.BytesToHash(hash), testSigner, &member, 1)
 			msg := p2p.Msg{Code: message.PrevoteNetworkMsg, Size: uint32(len(data.Payload())), Payload: bytes.NewReader(data.Payload())} // #nosec
 			errCh := make(chan error, 1)
 			_, err := backend.HandleMsg(testAddress, msg, errCh)
 			require.NoError(t, err)
 		}
 
+		myHeight := backend.core.Height().Uint64()
+		extraMsgs := 100
+		largerHeight := myHeight + 5
+		smallerHeight := largerHeight - 1
+		for i := 0; i < extraMsgs; i++ {
+			handleMsg(i, largerHeight)
+		}
+		// fill the buffer
+		for i := 0; i < maxFutureMsgs; i++ {
+			handleMsg(i, smallerHeight)
+		}
+
 		backend.future.RLock()
 		defer backend.future.RUnlock()
-		require.Equal(t, maxFutureMsgs, len(backend.future.messages))
-		require.Equal(t, uint64(maxFutureMsgs), backend.future.size) // works because we send only one message per height
+		require.Equal(t, 0, len(backend.future.messages[largerHeight]))
+		require.Equal(t, uint64(maxFutureMsgs), backend.future.size)
+		require.Equal(t, smallerHeight, backend.future.maxHeight)
 
 		require.NoError(t, backend.Close(), "failed to close backend")
 	})
@@ -292,10 +312,10 @@ func TestFutureHeightMessage(t *testing.T) {
 
 		vote := message.NewPrevote(0, 1, common.Hash{}, testSigner, &member, 1)
 		errCh := make(chan error, 1)
-		backend.saveFutureMsg(vote, errCh, common.Address{})
-		backend.saveFutureMsg(vote, errCh, common.Address{})
-		backend.saveFutureMsg(vote, errCh, common.Address{})
-		backend.saveFutureMsg(vote, errCh, common.Address{})
+		backend.saveFutureMsg(backend.core.Height().Uint64(), vote, errCh, common.Address{})
+		backend.saveFutureMsg(backend.core.Height().Uint64(), vote, errCh, common.Address{})
+		backend.saveFutureMsg(backend.core.Height().Uint64(), vote, errCh, common.Address{})
+		backend.saveFutureMsg(backend.core.Height().Uint64(), vote, errCh, common.Address{})
 
 		backend.future.RLock()
 		require.Equal(t, uint64(4), backend.future.size)
@@ -308,6 +328,172 @@ func TestFutureHeightMessage(t *testing.T) {
 		backend.future.RUnlock()
 
 		require.NoError(t, backend.Close(), "failed to close backend")
+	})
+
+	t.Run("messages too far in future are not buffered", func(t *testing.T) {
+		chain, backend := newBlockChainWithConfig(1, func(config *params.ChainConfig) {
+			config.AutonityContractConfig.EpochPeriod = 200
+		})
+		member := chain.Genesis().Header().Epoch.Committee.Members[0]
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		setupMocks(backend, ctrl, t)
+
+		handleMsg := func(futureHeight uint64, tooFarInFuture bool) {
+			var (
+				heightMsgLen    = len(backend.future.messages[futureHeight])
+				size            = backend.future.size
+				maxFutureHeight = backend.future.maxHeight
+			)
+
+			data := message.NewPrevote(0, futureHeight, common.Hash{}, testSigner, &member, 1)
+			msg := p2p.Msg{Code: message.PrevoteNetworkMsg, Size: uint32(len(data.Payload())), Payload: bytes.NewReader(data.Payload())} // #nosec
+			errCh := make(chan error, 1)
+			_, err := backend.HandleMsg(testAddress, msg, errCh)
+			if tooFarInFuture {
+				require.Equal(t, ErrTooFarInFuture, err)
+			} else {
+				require.NoError(t, err)
+			}
+
+			backend.future.RLock()
+			defer backend.future.RUnlock()
+
+			if !tooFarInFuture {
+				size++
+				heightMsgLen++
+				if futureHeight > maxFutureHeight {
+					maxFutureHeight = futureHeight
+				}
+				require.Equal(t, data.Hash(), backend.future.messages[futureHeight][heightMsgLen-1].Message.Hash())
+			}
+
+			require.Equal(t, heightMsgLen, len(backend.future.messages[futureHeight]))
+			require.Equal(t, maxFutureHeight, backend.future.maxHeight)
+			require.Equal(t, size, backend.future.size)
+		}
+
+		myHeight := backend.core.Height().Uint64()
+		require.Equal(t, uint64(params.BootingTime/time.Second), backend.future.heightThreshold, "the test chain has a block period of one second")
+		// a message beyond the threshold is read against the epoch: it creates the cache of the epoch info
+		handleMsg(myHeight+backend.future.heightThreshold+1, false)
+		// the epoch of the genesis ends at the epoch period, and the next one 200 blocks later
+		require.Equal(t, uint64(200), backend.future.nextEpochBlock)
+		require.Equal(t, uint64(200), backend.future.epochPeriod)
+		maxMsgHeight := backend.future.nextEpochBlock + backend.future.epochPeriod
+		handleMsg(maxMsgHeight+1, true)
+		handleMsg(maxMsgHeight, false)
+		// the closest messages are not checked against the epoch
+		handleMsg(myHeight+1, false)
+		handleMsg(myHeight+backend.future.heightThreshold, false)
+		require.NoError(t, backend.Close(), "failed to close backend")
+	})
+	t.Run("a message too far in the future which the buffer would drop later does not stall the node", func(t *testing.T) {
+		// before the check of the height, a message of height 2^40 followed by a message which overflowed the buffer
+		// left maxHeight at 2^40-1 and the next overflow counted it down one by one, holding the lock of the buffer
+		chain, backend := newBlockChain(1)
+		member := chain.Genesis().Header().Epoch.Committee.Members[0]
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		setupMocks(backend, ctrl, t)
+
+		myHeight := backend.core.Height().Uint64()
+		save := func(h uint64, expected error) {
+			vote := message.NewPrevote(0, h, common.Hash{}, testSigner, &member, 1)
+			require.Equal(t, expected, backend.saveFutureMsg(myHeight, vote, make(chan error, 1), common.Address{}))
+		}
+		for i := uint64(1); i < maxFutureMsgs; i++ {
+			save(myHeight+1+i%uint64(backend.future.heightThreshold), nil)
+		}
+		// an attacker message, much farther than the epoch after the current one
+		save(1<<40, ErrTooFarInFuture)
+
+		// the same without the check of the epoch, to test the buffer on its own
+		backend.future.Lock()
+		backend.future.heightThreshold = 1 << 41
+		backend.future.Unlock()
+		save(1<<40, nil)
+		save(myHeight+2, nil) // overflow: the message of 2^40 is dropped
+		done := make(chan struct{})
+		go func() {
+			save(myHeight+3, nil) // overflow again
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the future buffer is still looking for its highest height")
+		}
+		backend.future.RLock()
+		// a whole height is dropped at once: the buffer is back under its limit and holds no height beyond the threshold
+		require.LessOrEqual(t, backend.future.size, uint64(maxFutureMsgs))
+		require.Greater(t, backend.future.size, uint64(maxFutureMsgs)/2)
+		require.LessOrEqual(t, backend.future.maxHeight, myHeight+backend.future.heightThreshold)
+		backend.future.RUnlock()
+		require.NoError(t, backend.Close(), "failed to close backend")
+	})
+	t.Run("a buffer filled with one height is emptied without a crash", func(t *testing.T) {
+		chain, backend := newBlockChain(1)
+		member := chain.Genesis().Header().Epoch.Committee.Members[0]
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		setupMocks(backend, ctrl, t)
+		myHeight := backend.core.Height().Uint64()
+		for i := 0; i <= maxFutureMsgs; i++ {
+			vote := message.NewPrevote(0, myHeight+1, common.Hash{}, testSigner, &member, 1)
+			require.NoError(t, backend.saveFutureMsg(myHeight, vote, make(chan error, 1), common.Address{}))
+		}
+		backend.future.RLock()
+		require.Equal(t, uint64(0), backend.future.size)
+		require.Equal(t, 0, len(backend.future.messages))
+		backend.future.RUnlock()
+		// and the buffer keeps working after that
+		vote := message.NewPrevote(0, myHeight+2, common.Hash{}, testSigner, &member, 1)
+		require.NoError(t, backend.saveFutureMsg(myHeight, vote, make(chan error, 1), common.Address{}))
+		backend.future.RLock()
+		require.Equal(t, uint64(1), backend.future.size)
+		require.Equal(t, myHeight+2, backend.future.maxHeight)
+		require.Equal(t, myHeight+2, backend.future.minHeight)
+		backend.future.RUnlock()
+		require.NoError(t, backend.Close(), "failed to close backend")
+	})
+	t.Run("messages are checked against the epoch from many peers at once", func(t *testing.T) {
+		// the epoch info cache is written by the first message which needs it: run with -race
+		chain, backend := newBlockChainWithConfig(1, func(config *params.ChainConfig) {
+			config.AutonityContractConfig.EpochPeriod = 200
+		})
+		member := chain.Genesis().Header().Epoch.Committee.Members[0]
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		setupMocks(backend, ctrl, t)
+		myHeight := backend.core.Height().Uint64()
+		var wg sync.WaitGroup
+		for g := 0; g < 8; g++ {
+			wg.Add(1)
+			go func(g int) {
+				defer wg.Done()
+				for i := 0; i < 50; i++ {
+					h := myHeight + backend.future.heightThreshold + 1 + uint64(i)
+					vote := message.NewPrevote(int64(g), h, common.Hash{}, testSigner, &member, 1)
+					_ = backend.saveFutureMsg(myHeight, vote, make(chan error, 1), common.Address{})
+				}
+			}(g)
+		}
+		wg.Wait()
+		require.NoError(t, backend.Close(), "failed to close backend")
+	})
+	t.Run("the height threshold follows the block period", func(t *testing.T) {
+		config := func(period uint64) *params.ChainConfig {
+			return &params.ChainConfig{AutonityContractConfig: &params.AutonityContractGenesis{BlockPeriod: period}}
+		}
+		require.Equal(t, uint64(120), futureHeightThreshold(config(1)))
+		require.Equal(t, uint64(60), futureHeightThreshold(config(2)))
+		require.Equal(t, uint64(1), futureHeightThreshold(config(120)))
+		require.Equal(t, uint64(0), futureHeightThreshold(config(121)))
+		// a block period which is not set does not divide by zero
+		require.Equal(t, uint64(120), futureHeightThreshold(config(0)))
+		require.Equal(t, uint64(120), futureHeightThreshold(&params.ChainConfig{}))
+		require.Equal(t, uint64(120), futureHeightThreshold(nil))
 	})
 }
 
