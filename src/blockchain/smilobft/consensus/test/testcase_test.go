@@ -117,7 +117,14 @@ func runTest(t *testing.T, test *testCase) {
 
 	// needed to prevent go-routine leak at github.com/autonity/autonity/metrics.(*meterArbiter).tick
 	// see: metrics/meter.go:55
-	defer metrics.DefaultRegistry.UnregisterAll()
+	// UnregisterAll of the registry is gone since go-ethereum 1.12.2
+	defer func() {
+		var names []string
+		metrics.DefaultRegistry.Each(func(name string, _ interface{}) { names = append(names, name) })
+		for _, name := range names {
+			metrics.DefaultRegistry.Unregister(name)
+		}
+	}()
 
 	log.Root().SetHandler(log.LvlFilterHandler(log.LvlInfo, log.StreamHandler(os.Stderr, log.TerminalFormat(true))))
 	_, err := fdlimit.Raise(512 * uint64(test.numValidators))
