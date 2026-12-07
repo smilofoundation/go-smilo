@@ -27,7 +27,7 @@ import (
 	"io"
 	"math/big"
 
-	"github.com/ethereum/go-ethereum/accounts/usbwallet/trezor"
+	"go-smilo/src/blockchain/smilobft/accounts/usbwallet/trezor"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"

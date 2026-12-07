@@ -81,7 +81,6 @@ github.com/dop251/goja/unistring
 github.com/edsrzf/mmap-go
 # github.com/ethereum/go-ethereum v1.14.7
 ## explicit; go 1.21
-github.com/ethereum/go-ethereum/accounts/usbwallet/trezor
 github.com/ethereum/go-ethereum/common
 github.com/ethereum/go-ethereum/common/bitutil
 github.com/ethereum/go-ethereum/common/compiler
