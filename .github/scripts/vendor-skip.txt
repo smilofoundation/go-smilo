@@ -4,3 +4,20 @@
 # not taken either, so the config file has no new key.
 vendor/github.com/ethereum/go-ethereum/metrics/influxdb/influxdbv2.go
 vendor/github.com/ethereum/go-ethereum/metrics/config.go
+# The logger of go-ethereum 1.13.6 is built on log/slog (log.Lvl, log.Handler, log.TerminalFormat, log.Lazy, SetHandler and
+# the glog handler are replaced): the log package stays as in 1.13.5 until go-smilo's callers (internal/debug, the tests
+# which make a logger, the tendermint code which uses log.Lazy) are ported. Its files are not taken from the module.
+vendor/github.com/ethereum/go-ethereum/log/CONTRIBUTORS
+vendor/github.com/ethereum/go-ethereum/log/LICENSE
+vendor/github.com/ethereum/go-ethereum/log/README.md
+vendor/github.com/ethereum/go-ethereum/log/README_ETHEREUM.md
+vendor/github.com/ethereum/go-ethereum/log/doc.go
+vendor/github.com/ethereum/go-ethereum/log/format.go
+vendor/github.com/ethereum/go-ethereum/log/format_test.go
+vendor/github.com/ethereum/go-ethereum/log/handler.go
+vendor/github.com/ethereum/go-ethereum/log/handler_glog.go
+vendor/github.com/ethereum/go-ethereum/log/logger.go
+vendor/github.com/ethereum/go-ethereum/log/logger_test.go
+vendor/github.com/ethereum/go-ethereum/log/root.go
+vendor/github.com/ethereum/go-ethereum/log/syslog.go
+vendor/github.com/ethereum/go-ethereum/log/root_test.go
