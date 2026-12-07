@@ -131,11 +131,11 @@ func TestRPCTxFeeCapOfSignAndResend(t *testing.T) {
 	price := (*hexutil.Big)(big.NewInt(1e12))
 	args := ethapi.SendTxArgs{From: &holder, To: &to, Gas: &gas, GasPrice: price, Nonce: &nonce, Value: (*hexutil.Big)(big.NewInt(1))}
 
-	_, err := ethapi.NewPublicTransactionPoolAPI(backend, new(ethapi.AddrLocker)).SignTransaction(context.Background(), args)
+	_, err := ethapi.NewTransactionAPI(backend, new(ethapi.AddrLocker)).SignTransaction(context.Background(), args)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "exceeds the configured cap")
 
-	_, err = ethapi.NewPublicTransactionPoolAPI(backend, new(ethapi.AddrLocker)).Resend(context.Background(), args, price, nil)
+	_, err = ethapi.NewTransactionAPI(backend, new(ethapi.AddrLocker)).Resend(context.Background(), args, price, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "exceeds the configured cap")
 }

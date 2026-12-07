@@ -28,7 +28,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"gopkg.in/urfave/cli.v1"
+	"github.com/urfave/cli/v2"
 )
 
 func TestSetPlugins_whenPluginsNotEnabled(t *testing.T) {
@@ -48,13 +48,13 @@ func TestSetPlugins_whenInvalidFlagsCombination(t *testing.T) {
 	fs.Bool(PluginLocalVerifyFlag.Name, true, "")
 	fs.String(PluginPublicKeyFlag.Name, "", "")
 	arbitraryCLIContext := cli.NewContext(nil, fs, nil)
-	assert.NoError(t, arbitraryCLIContext.GlobalSet(PluginSettingsFlag.Name, "arbitrary value"))
+	assert.NoError(t, arbitraryCLIContext.Set(PluginSettingsFlag.Name, "arbitrary value"))
 
 	verifyErrorMessage(t, arbitraryCLIContext, arbitraryNodeConfig, "only --plugins.skipverify or --plugins.localverify must be set")
 
-	assert.NoError(t, arbitraryCLIContext.GlobalSet(PluginSkipVerifyFlag.Name, "false"))
-	assert.NoError(t, arbitraryCLIContext.GlobalSet(PluginLocalVerifyFlag.Name, "false"))
-	assert.NoError(t, arbitraryCLIContext.GlobalSet(PluginPublicKeyFlag.Name, "arbitry value"))
+	assert.NoError(t, arbitraryCLIContext.Set(PluginSkipVerifyFlag.Name, "false"))
+	assert.NoError(t, arbitraryCLIContext.Set(PluginLocalVerifyFlag.Name, "false"))
+	assert.NoError(t, arbitraryCLIContext.Set(PluginPublicKeyFlag.Name, "arbitry value"))
 
 	verifyErrorMessage(t, arbitraryCLIContext, arbitraryNodeConfig, "--plugins.localverify is required for setting --plugins.publickey")
 }
@@ -64,7 +64,7 @@ func TestSetPlugins_whenInvalidPluginSettingsURL(t *testing.T) {
 	fs := &flag.FlagSet{}
 	fs.String(PluginSettingsFlag.Name, "", "")
 	arbitraryCLIContext := cli.NewContext(nil, fs, nil)
-	assert.NoError(t, arbitraryCLIContext.GlobalSet(PluginSettingsFlag.Name, "arbitrary value"))
+	assert.NoError(t, arbitraryCLIContext.Set(PluginSettingsFlag.Name, "arbitrary value"))
 
 	verifyErrorMessage(t, arbitraryCLIContext, arbitraryNodeConfig, "plugins: unable to create reader due to unsupported scheme ")
 }
@@ -73,9 +73,9 @@ func TestSetImmutabilityThreshold(t *testing.T) {
 	fs := &flag.FlagSet{}
 	fs.Int(QuorumImmutabilityThreshold.Name, 0, "")
 	arbitraryCLIContext := cli.NewContext(nil, fs, nil)
-	assert.NoError(t, arbitraryCLIContext.GlobalSet(QuorumImmutabilityThreshold.Name, strconv.Itoa(100000)))
-	assert.True(t, arbitraryCLIContext.GlobalIsSet(QuorumImmutabilityThreshold.Name) == true, "immutability threshold flag not set")
-	assert.True(t, arbitraryCLIContext.GlobalInt(QuorumImmutabilityThreshold.Name) == 100000, "immutability threshold value not set")
+	assert.NoError(t, arbitraryCLIContext.Set(QuorumImmutabilityThreshold.Name, strconv.Itoa(100000)))
+	assert.True(t, arbitraryCLIContext.IsSet(QuorumImmutabilityThreshold.Name) == true, "immutability threshold flag not set")
+	assert.True(t, arbitraryCLIContext.Int(QuorumImmutabilityThreshold.Name) == 100000, "immutability threshold value not set")
 }
 
 func TestSetPlugins_whenTypical(t *testing.T) {
@@ -94,7 +94,7 @@ func TestSetPlugins_whenTypical(t *testing.T) {
 	fs := &flag.FlagSet{}
 	fs.String(PluginSettingsFlag.Name, "", "")
 	arbitraryCLIContext := cli.NewContext(nil, fs, nil)
-	assert.NoError(t, arbitraryCLIContext.GlobalSet(PluginSettingsFlag.Name, "file://"+arbitraryJSONFile))
+	assert.NoError(t, arbitraryCLIContext.Set(PluginSettingsFlag.Name, "file://"+arbitraryJSONFile))
 
 	assert.NoError(t, setPlugins(arbitraryCLIContext, arbitraryNodeConfig))
 

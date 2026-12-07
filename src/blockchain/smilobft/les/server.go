@@ -124,7 +124,7 @@ func (s *LesServer) APIs() []rpc.API {
 		{
 			Namespace: "les",
 			Version:   "1.0",
-			Service:   NewPrivateLightAPI(&s.lesCommons, s.protocolManager.reg),
+			Service:   NewLightAPI(&s.lesCommons, s.protocolManager.reg),
 			Public:    false,
 		},
 	}

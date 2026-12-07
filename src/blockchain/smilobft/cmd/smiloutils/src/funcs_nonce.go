@@ -23,7 +23,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
-//GetNextNonce Will get the next nonce for the account
+// GetNextNonce Will get the next nonce for the account
 func GetNextNonce(address common.Address) (nextNonce uint64, err error) {
 	if nonce == -1 {
 		_, err = PendingNonceAt(address)
@@ -36,7 +36,7 @@ func GetNextNonce(address common.Address) (nextNonce uint64, err error) {
 	return nextNonce, err
 }
 
-//PendingNonceAt will get the next pending nonce
+// PendingNonceAt will get the next pending nonce
 func PendingNonceAt(address common.Address) (currentNonce uint64, err error) {
 	if nonce == -1 {
 		var tmpNonce uint64

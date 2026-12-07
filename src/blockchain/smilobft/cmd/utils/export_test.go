@@ -23,8 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"github.com/ethereum/go-ethereum/rlp"
+	"go-smilo/src/blockchain/smilobft/core/rawdb"
 )
 
 // TestExport does basic sanity checks on the export/import functionality

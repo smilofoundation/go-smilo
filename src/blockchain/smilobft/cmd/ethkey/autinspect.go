@@ -1,15 +1,15 @@
 package main
 
 import (
-	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 	"encoding/hex"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 
-	"gopkg.in/urfave/cli.v1"
+	"github.com/urfave/cli/v2"
 
-	"go-smilo/src/blockchain/smilobft/cmd/utils"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
+	"go-smilo/src/blockchain/smilobft/cmd/utils"
 )
 
 type outputAutInspect struct {
@@ -20,7 +20,7 @@ type outputAutInspect struct {
 	ConsensusPrivateKey string `json:",omitempty"`
 }
 
-var commandAutInspect = cli.Command{
+var commandAutInspect = &cli.Command{
 	Name:      "autinspect",
 	Usage:     "inspect autonity keys file",
 	ArgsUsage: "<keyfile>",
@@ -31,7 +31,7 @@ Private key information can be printed by using the --private flag;
 make sure to use this feature with great caution!`,
 	Flags: []cli.Flag{
 		jsonFlag,
-		cli.BoolFlag{
+		&cli.BoolFlag{
 			Name:  "private",
 			Usage: "include the private keys in the output",
 		},

@@ -25,8 +25,8 @@ import (
 
 	"github.com/davecgh/go-spew/spew"
 	"github.com/ethereum/go-ethereum/common"
-	"go-smilo/src/blockchain/smilobft/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/eth/protocols/eth"
 	"go-smilo/src/blockchain/smilobft/internal/utesting"
 	"go-smilo/src/blockchain/smilobft/p2p"

@@ -53,7 +53,7 @@ func TestCallWithoutSender(t *testing.T) {
 	manager := accounts.NewManager(&accounts.Config{}, ks)
 	defer manager.Close()
 
-	api := ethapi.NewPublicBlockChainAPI(&EthAPIBackend{eth: &Smilo{
+	api := ethapi.NewBlockChainAPI(&EthAPIBackend{eth: &Smilo{
 		blockchain:     chain,
 		chainConfig:    gspec.Config,
 		chainDb:        db,

@@ -16,7 +16,7 @@ import (
 // keystore of the manager and crashed the node before go-ethereum 1.9.16.
 func TestKeystoreCallsWithoutKeystore(t *testing.T) {
 	am := accounts.NewManager(&accounts.Config{})
-	api := &PrivateAccountAPI{am: am, b: &noKeystoreBackend{am: am}}
+	api := &PersonalAccountAPI{am: am, b: &noKeystoreBackend{am: am}}
 
 	_, err := api.NewAccount("password")
 	require.Error(t, err)

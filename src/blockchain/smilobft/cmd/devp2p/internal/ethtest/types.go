@@ -21,10 +21,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ethereum/go-ethereum/rlp"
 	"go-smilo/src/blockchain/smilobft/eth/protocols/eth"
 	"go-smilo/src/blockchain/smilobft/p2p"
 	"go-smilo/src/blockchain/smilobft/p2p/rlpx"
-	"github.com/ethereum/go-ethereum/rlp"
 )
 
 type Message interface {

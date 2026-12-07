@@ -57,13 +57,13 @@ func TestValueToNewAccount(t *testing.T) {
 	nobody := common.HexToAddress("0x0b0d")
 	args := ethapi.CallArgs{From: &sender, To: &nobody, Value: (*hexutil.Big)(big.NewInt(1))}
 
-	_, err = ethapi.NewPublicBlockChainAPI(backend).Call(context.Background(), args, latest, nil)
+	_, err = ethapi.NewBlockChainAPI(backend).Call(context.Background(), args, latest, nil)
 	assert.NoError(t, err, "eth_call")
 	gas, err := ethapi.DoEstimateGas(context.Background(), backend, args, latest, 0)
 	assert.NoError(t, err, "eth_estimateGas")
 	assert.Equal(t, hexutil.Uint64(params.TxGas), gas)
 
-	debug := NewPrivateDebugAPI(gspec.Config, smilo)
+	debug := NewDebugAPI(gspec.Config, smilo)
 	results, err := debug.TraceBlockByNumber(context.Background(), rpc.BlockNumber(1), nil)
 	require.NoError(t, err, "debug_traceBlockByNumber")
 	require.Len(t, results, 2)

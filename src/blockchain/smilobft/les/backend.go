@@ -79,7 +79,7 @@ type LightEthereum struct {
 	accountManager *accounts.Manager
 
 	networkId     uint64
-	netRPCService *ethapi.PublicNetAPI
+	netRPCService *ethapi.NetAPI
 	p2pServer     *p2p.Server
 
 	wg sync.WaitGroup
@@ -173,7 +173,7 @@ func New(stack *node.Node, config *eth.Config) (*LightEthereum, error) {
 	} else {
 		log.Debug("$$$ LES, Ultra light client NOT enabled")
 	}
-	leth.netRPCService = ethapi.NewPublicNetAPI(leth.p2pServer, leth.networkId)
+	leth.netRPCService = ethapi.NewNetAPI(leth.p2pServer, leth.networkId)
 
 	// Register the backend on the node
 	stack.RegisterAPIs(leth.APIs())
@@ -227,12 +227,12 @@ func (s *LightEthereum) APIs() []rpc.API {
 		}, {
 			Namespace: "eth",
 			Version:   "1.0",
-			Service:   downloader.NewPublicDownloaderAPI(s.protocolManager.downloader, s.eventMux),
+			Service:   downloader.NewDownloaderAPI(s.protocolManager.downloader, s.eventMux),
 			Public:    true,
 		}, {
 			Namespace: "eth",
 			Version:   "1.0",
-			Service:   filters.NewPublicFilterAPI(s.ApiBackend, true, 5*time.Minute),
+			Service:   filters.NewFilterAPI(s.ApiBackend, true, 5*time.Minute),
 			Public:    true,
 		}, {
 			Namespace: "net",
@@ -242,7 +242,7 @@ func (s *LightEthereum) APIs() []rpc.API {
 		}, {
 			Namespace: "les",
 			Version:   "1.0",
-			Service:   NewPrivateLightAPI(&s.lesCommons, s.protocolManager.reg),
+			Service:   NewLightAPI(&s.lesCommons, s.protocolManager.reg),
 			Public:    false,
 		},
 	}...)

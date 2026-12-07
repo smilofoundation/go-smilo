@@ -40,7 +40,7 @@ type PrivateTxArgs struct {
 
 // SendRawTransactionVault will add the signed transaction to the Vault and to the transaction pool.
 // The sender is responsible for signing the transaction and using the correct nonce.
-func (s *PublicTransactionPoolAPI) SendRawPrivateTransaction(ctx context.Context, encodedTx hexutil.Bytes, args PrivateTxArgs) (common.Hash, error) {
+func (s *TransactionAPI) SendRawPrivateTransaction(ctx context.Context, encodedTx hexutil.Bytes, args PrivateTxArgs) (common.Hash, error) {
 	if private.VaultInstance == nil {
 		return common.Hash{}, fmt.Errorf("vault is not enabled")
 	}
@@ -71,7 +71,7 @@ func (s *PublicTransactionPoolAPI) SendRawPrivateTransaction(ctx context.Context
 }
 
 // Get the Vault Transaction content
-func (s *PublicBlockChainAPI) GetVaultTransaction(digestHex string) (data string, err error) {
+func (s *BlockChainAPI) GetVaultTransaction(digestHex string) (data string, err error) {
 	if private.VaultInstance == nil {
 		err = fmt.Errorf("vault is not enabled")
 		return data, err

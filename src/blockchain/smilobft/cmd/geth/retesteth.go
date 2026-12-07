@@ -46,17 +46,17 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
 
-	"gopkg.in/urfave/cli.v1"
+	"github.com/urfave/cli/v2"
 )
 
 var (
-	rpcPortFlag = cli.IntFlag{
+	rpcPortFlag = &cli.IntFlag{
 		Name:  "rpcport",
 		Usage: "HTTP-RPC server listening port",
 		Value: node.DefaultHTTPPort,
 	}
-	retestethCommand = cli.Command{
-		Action:      utils.MigrateFlags(retesteth),
+	retestethCommand = &cli.Command{
+		Action:      retesteth,
 		Name:        "retesteth",
 		Usage:       "Launches geth in retesteth mode",
 		ArgsUsage:   "",
@@ -880,12 +880,12 @@ func retesteth(ctx *cli.Context) error {
 			Version:   "1.0",
 		},
 	}
-	vhosts := utils.SplitAndTrim(ctx.GlobalString(utils.HTTPVirtualHostsFlag.Name))
-	cors := utils.SplitAndTrim(ctx.GlobalString(utils.HTTPCORSDomainFlag.Name))
+	vhosts := utils.SplitAndTrim(ctx.String(utils.HTTPVirtualHostsFlag.Name))
+	cors := utils.SplitAndTrim(ctx.String(utils.HTTPCORSDomainFlag.Name))
 
 	// register apis and create handler stack
 	srv := rpc.NewServer()
-	err := node.RegisterApis(rpcAPI, []string{"test", "eth", "debug", "web3"}, srv, false)
+	err := node.RegisterApis(rpcAPI, []string{"test", "eth", "debug", "web3"}, srv)
 	if err != nil {
 		utils.Fatalf("Could not register RPC apis: %w", err)
 	}
@@ -897,7 +897,7 @@ func retesteth(ctx *cli.Context) error {
 		WriteTimeout: 120 * time.Second,
 		IdleTimeout:  120 * time.Second,
 	}
-	httpEndpoint := fmt.Sprintf("%s:%d", ctx.GlobalString(utils.HTTPListenAddrFlag.Name), ctx.Int(rpcPortFlag.Name))
+	httpEndpoint := fmt.Sprintf("%s:%d", ctx.String(utils.HTTPListenAddrFlag.Name), ctx.Int(rpcPortFlag.Name))
 	httpServer, _, err := node.StartHTTPEndpoint(httpEndpoint, RetestethHTTPTimeouts, handler)
 	if err != nil {
 		utils.Fatalf("Could not start RPC api: %v", err)
