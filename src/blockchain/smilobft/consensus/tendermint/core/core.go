@@ -325,7 +325,7 @@ func (c *Core) Commit(ctx context.Context, round int64, messages *message.RoundM
 		c.logger.Error("failed to commit a block", "err", err)
 		return
 	}
-	if metrics.Enabled {
+	if metrics.Enabled() {
 		now := time.Now()
 		CommitTimer.Update(now.Sub(start))
 	}
@@ -447,7 +447,7 @@ func (c *Core) setInitialState(r int64) {
 		c.futurePower = make(map[int64]*message.AggregatedPower)
 		c.futureRoundLock.Unlock()
 		// update height duration timer
-		if metrics.Enabled {
+		if metrics.Enabled() {
 			now := time.Now()
 			HeightTimer.Update(now.Sub(c.newHeight))
 			c.newHeight = now
@@ -465,7 +465,7 @@ func (c *Core) setInitialState(r int64) {
 	c.setRound(r)
 
 	// update round duration timer
-	if metrics.Enabled {
+	if metrics.Enabled() {
 		now := time.Now()
 		RoundTimer.Update(now.Sub(c.newRound))
 		c.newRound = now
@@ -474,7 +474,7 @@ func (c *Core) setInitialState(r int64) {
 
 func (c *Core) SetStep(ctx context.Context, step Step) {
 	now := time.Now()
-	if metrics.Enabled {
+	if metrics.Enabled() {
 		switch {
 		// "standard" tendermint transitions
 		case c.step == PrecommitDone && step == Propose: // precommitdone --> propose

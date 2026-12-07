@@ -78,7 +78,7 @@ func (t *Timeout) StopTimer() error {
 				return constants.ErrMovedToNewRound
 			}
 		}
-		if metrics.Enabled {
+		if metrics.Enabled() {
 			t.MeasureMetricsOnStopTimer()
 		}
 	}
@@ -137,7 +137,7 @@ func (c *Core) onTimeoutPropose(r int64, h *big.Int) {
 	}
 	// It's unsafe to call logTimeoutEvent here !
 	c.logger.Debug("TimeoutEvent(Propose): Sent", "round", r, "height", h)
-	if metrics.Enabled {
+	if metrics.Enabled() {
 		c.measureMetricsOnTimeOut(msg.Step, r)
 	}
 	c.SendEvent(msg)
@@ -150,7 +150,7 @@ func (c *Core) onTimeoutPrevote(r int64, h *big.Int) {
 		Step:             Prevote,
 	}
 	c.logger.Debug("TimeoutEvent(Prevote): Sent", "round", r, "height", h)
-	if metrics.Enabled {
+	if metrics.Enabled() {
 		c.measureMetricsOnTimeOut(msg.Step, r)
 	}
 	c.SendEvent(msg)
@@ -163,7 +163,7 @@ func (c *Core) onTimeoutPrecommit(r int64, h *big.Int) {
 		Step:             Precommit,
 	}
 	c.logger.Debug("TimeoutEvent(Precommit): Sent", "round", r, "height", h)
-	if metrics.Enabled {
+	if metrics.Enabled() {
 		c.measureMetricsOnTimeOut(msg.Step, r)
 	}
 	c.SendEvent(msg)

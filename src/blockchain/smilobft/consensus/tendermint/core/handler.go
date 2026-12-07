@@ -111,7 +111,7 @@ func shouldJailSigner(err error) bool {
 }
 
 func recordMessageProcessingTime(code uint8, start time.Time) {
-	if !metrics.Enabled {
+	if !metrics.Enabled() {
 		return
 	}
 	switch code {
@@ -175,7 +175,7 @@ func (c *Core) handleTimeout(ctx context.Context, timeoutE TimeoutEvent) {
 
 // abstracts away the check for whether metrics are enabled
 func addValue(bg bufferedGauge, value int64) {
-	if !metrics.Enabled {
+	if !metrics.Enabled() {
 		return
 	}
 	bg.Add(value)

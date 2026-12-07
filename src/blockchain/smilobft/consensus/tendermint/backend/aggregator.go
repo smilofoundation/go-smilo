@@ -43,7 +43,7 @@ var (
 )
 
 func recordMessageProcessingTime(code uint8, start time.Time) {
-	if !metrics.Enabled {
+	if !metrics.Enabled() {
 		return
 	}
 	switch code {
@@ -467,7 +467,7 @@ func (a *aggregator) processBatches(batches [][]events.UnverifiedMessageEvent, e
 		if len(batch) == 0 {
 			continue
 		}
-		if metrics.Enabled {
+		if metrics.Enabled() {
 			BatchesBg.Add(int64(len(batch)))
 		}
 		processed += len(batch)
@@ -499,7 +499,7 @@ func (a *aggregator) processBatches(batches [][]events.UnverifiedMessageEvent, e
 		}
 
 		// disconnect validators who sent us invalid votes at p2p layer and ignore the msgs coming from them
-		if metrics.Enabled {
+		if metrics.Enabled() {
 			InvalidBg.Add(int64(len(invalids)))
 		}
 		for _, index := range invalids {
@@ -689,7 +689,7 @@ loop:
 			if !ok {
 				break loop
 			}
-			if metrics.Enabled {
+			if metrics.Enabled() {
 				BackendAggregatorTransitBg.Add(time.Since(event.Posted).Nanoseconds())
 			}
 			a.handleEvent(event)
