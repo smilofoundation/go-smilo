@@ -496,7 +496,7 @@ func writeCommittee(committee *types.Committee, stateDB *state.StateDB, caller c
 	committeeOffset := crypto.Keccak256Hash(committeeSlot).Big()
 	for i := 0; i < committeeSize; i++ {
 		// write node address
-		stateDB.SetState(caller, common.BigToHash(committeeOffset), committee.Members[i].Address.Hash())
+		stateDB.SetState(caller, common.BigToHash(committeeOffset), common.BytesToHash(committee.Members[i].Address[:]))
 		committeeOffset.Add(committeeOffset, common.Big1)
 		// write power
 		stateDB.SetState(caller, common.BigToHash(committeeOffset), common.BytesToHash(committee.Members[i].VotingPower.Bytes()))
