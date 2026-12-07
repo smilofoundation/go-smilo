@@ -171,6 +171,7 @@ var (
 		utils.GpoIgnoreGasPriceFlag,
 		utils.EWASMInterpreterFlag,
 		utils.EVMInterpreterFlag,
+		utils.IgnoreLegacyReceiptsFlag,
 		configFileFlag,
 		// Quorum
 		utils.QuorumImmutabilityThreshold,
