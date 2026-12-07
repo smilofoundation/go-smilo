@@ -1,13 +1,15 @@
 # Sync with go-ethereum
 
-**TLDR:** go-smilo's node code is based on go-ethereum 1.10.16, synced from 1.9.7 so far. Autonity 0.10.1 and later are based on 1.10.16: the sync is done up to there and the ports of Autonity 0.10.1 and later come next. Take go-ethereum one patch release at a time.
+**TLDR:** go-smilo's node code is based on go-ethereum 1.10.18 (1.10.17 and 1.10.18 are `v1.10.17.0` and `v1.10.18.0`), synced from 1.9.7 so far. The Autonity releases up to 1.1.2 are ported (they are based on 1.10.16). Take go-ethereum one release at a time, and read the Merge parts of each (the engine API, Kiln, the authenticated RPC) as left out.
+
+Go-ethereum's `go` directive moves with its releases (1.16 at 1.10.18, 1.17 at 1.10.19, 1.18 at 1.11.0, 1.19 at 1.12.0, 1.20 at 1.13.0, 1.21 at 1.14.0, 1.22 at 1.15.0, 1.23 at 1.16.0, 1.24 at 1.17.0): so does go-smilo's `go.mod`, one step at a time. Release 1.10.20 moves the command line of go-ethereum to `urfave/cli` v2, which touches every flag and command of `cmd/`.
 
 Read the [upgrade gotchas](../upgrade-gotchas.md) first.
 
 ## Where things stand (checked 2026-12-04)
 
-- go-smilo node code: geth 1.10.16, Quorum 2.6.0 (`params/version.go`). Steps 1.9.8 to 1.10.16 are done.
-- Vendored go-ethereum packages (`common`, `crypto`, `rlp` and so on): 1.10.16 (`vendor/modules.txt`).
+- go-smilo node code: geth 1.10.18, Quorum 2.6.0 (`params/version.go`). Steps 1.9.8 to 1.10.18 are done.
+- Vendored go-ethereum packages (`common`, `crypto`, `rlp` and so on): 1.10.18 (`vendor/modules.txt`).
 - Autonity releases, by the newest geth release in their history:
   - 0.6.0: 1.9.15
   - 0.7.0 and 0.7.1: 1.9.23

@@ -25,6 +25,7 @@
   - `v1.10.16.10`: Autonity 1.1.2 (mainnet configuration of Autonity only: no change of the node)
   - `v1.10.16.11`: Autonity 1.1.2 and the pull request #1091 of Autonity (future messages too far ahead are discarded)
   - `v1.10.17.0`: go-ethereum 1.10.17 (Autonity stays 1.1.2)
+  - `v1.10.18.0`: go-ethereum 1.10.18 (Autonity stays 1.1.2)
 - Tags are annotated, with a message naming the Autonity version and the geth base.
 - Every tag gets a GitHub release, titled `Smilodon PoS - Autonity <version> (GETH <base>)`.
 - `params/version.go` holds the numbers:
