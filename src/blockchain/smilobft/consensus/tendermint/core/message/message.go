@@ -484,7 +484,7 @@ func (v *vote) PreValidate(committee *types.Committee, shouldRespectCap bool) er
 		return types.ErrInvalidCoefficient
 	}
 
-	if metrics.Enabled {
+	if metrics.Enabled() {
 		maxCoefficientBg.Add(maxCoefficient.Int64())
 	}
 	v.signers.AssignPower(powers, power)
@@ -731,7 +731,7 @@ func aggregateVotes(votes []Vote, ignoreBoundaries bool) (common.Hash, []vote) {
 		}
 	}
 	// aggregation metrics
-	if metrics.Enabled {
+	if metrics.Enabled() {
 		votesIn.Inc(int64(len(votes)))
 		votesOut.Inc(int64(len(aggregates)))
 	}

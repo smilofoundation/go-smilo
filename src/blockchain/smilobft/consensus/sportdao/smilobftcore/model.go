@@ -65,11 +65,11 @@ type core struct {
 
 	consensusTimestamp time.Time
 	// the meter to record the round change rate
-	roundMeter metrics.Meter
+	roundMeter *metrics.Meter
 	// the meter to record the sequence update rate
-	sequenceMeter metrics.Meter
+	sequenceMeter *metrics.Meter
 	// the timer to record consensus duration (from accepting a preprepare to final committed stage)
-	consensusTimer metrics.Timer
+	consensusTimer *metrics.Timer
 
 	sentPreprepare bool
 }

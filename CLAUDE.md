@@ -73,6 +73,18 @@
   - `v1.14.11.0`: go-ethereum 1.14.11, the independent parts (Autonity stays 1.1.2)
   - `v1.14.12.0`: go-ethereum 1.14.12, the independent parts (Autonity stays 1.1.2)
   - `v1.14.13.0`: go-ethereum 1.14.13, the independent parts (Autonity stays 1.1.2)
+  - `v1.15.0.0`: go-ethereum 1.15.0, the independent parts (Autonity stays 1.1.2)
+  - `v1.15.1.0`: go-ethereum 1.15.1, the independent parts (Autonity stays 1.1.2)
+  - `v1.15.2.0`: go-ethereum 1.15.2, the independent parts (Autonity stays 1.1.2)
+  - `v1.15.3.0`: go-ethereum 1.15.3, the independent parts (Autonity stays 1.1.2)
+  - `v1.15.4.0`: go-ethereum 1.15.4, the independent parts (Autonity stays 1.1.2)
+  - `v1.15.5.0`: go-ethereum 1.15.5, the independent parts (Autonity stays 1.1.2)
+  - `v1.15.6.0`: go-ethereum 1.15.6, the independent parts (Autonity stays 1.1.2)
+  - `v1.15.7.0`: go-ethereum 1.15.7, the independent parts (Autonity stays 1.1.2)
+  - `v1.15.8.0`: go-ethereum 1.15.8, the independent parts (Autonity stays 1.1.2)
+  - `v1.15.9.0`: go-ethereum 1.15.9, the independent parts (Autonity stays 1.1.2)
+  - `v1.15.10.0`: go-ethereum 1.15.10, the independent parts (Autonity stays 1.1.2)
+  - `v1.15.11.0`: go-ethereum 1.15.11, the independent parts (Autonity stays 1.1.2)
 - Tags are annotated, with a message naming the Autonity version and the geth base.
 - Every tag gets a GitHub release, titled `Smilodon PoS - Autonity <version> (GETH <base>)`.
 - `params/version.go` holds the numbers:

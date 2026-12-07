@@ -79,7 +79,7 @@ func (c *Core) quorumPrevotesCheck(ctx context.Context, proposal *message.Propos
 	}
 	// we are at prevote or precommit step
 	if c.curRoundMessages.PrevotesPower(proposal.Block().Hash()).Cmp(c.CommitteeSet().Quorum()) >= 0 && !c.setValidRoundAndValue {
-		if metrics.Enabled {
+		if metrics.Enabled() {
 			PrevoteQuorumBlockTSDeltaBg.Add(time.Since(c.currBlockTimeStamp).Nanoseconds())
 		}
 		if c.step == Prevote {
@@ -101,7 +101,7 @@ func (c *Core) quorumPrevotesNilCheck(ctx context.Context) {
 		return
 	}
 	if c.curRoundMessages.PrevotesPower(common.Hash{}).Cmp(c.CommitteeSet().Quorum()) >= 0 {
-		if metrics.Enabled {
+		if metrics.Enabled() {
 			PrevoteQuorumBlockTSDeltaBg.Add(time.Since(c.currBlockTimeStamp).Nanoseconds())
 		}
 		c.precommiter.SendPrecommit(ctx, true)
@@ -133,7 +133,7 @@ func (c *Core) quorumPrecommitsCheck(ctx context.Context, proposal *message.Prop
 	if rm.PrecommitsPower(hash).Cmp(c.CommitteeSet().Quorum()) < 0 {
 		return false
 	}
-	if metrics.Enabled {
+	if metrics.Enabled() {
 		PrecommitQuorumBlockTSDeltaBg.Add(time.Since(c.currBlockTimeStamp).Nanoseconds())
 	}
 

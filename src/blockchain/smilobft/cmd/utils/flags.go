@@ -2299,7 +2299,7 @@ func RegisterFilterAPI(stack *node.Node, backend ethapi.Backend, ethcfg *ethconf
 }
 
 func SetupMetrics(ctx *cli.Context) {
-	if metrics.Enabled {
+	if metrics.Enabled() {
 		log.Info("Enabling metrics collection")
 
 		var (
