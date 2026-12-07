@@ -81,7 +81,6 @@ github.com/dop251/goja/unistring
 github.com/edsrzf/mmap-go
 # github.com/ethereum/go-ethereum v1.12.2
 ## explicit; go 1.18
-github.com/ethereum/go-ethereum
 github.com/ethereum/go-ethereum/accounts/usbwallet/trezor
 github.com/ethereum/go-ethereum/common
 github.com/ethereum/go-ethereum/common/bitutil
@@ -92,7 +91,6 @@ github.com/ethereum/go-ethereum/common/math
 github.com/ethereum/go-ethereum/common/mclock
 github.com/ethereum/go-ethereum/common/lru
 github.com/ethereum/go-ethereum/common/prque
-github.com/ethereum/go-ethereum/core/types
 github.com/ethereum/go-ethereum/crypto
 github.com/ethereum/go-ethereum/crypto/blake2b
 github.com/ethereum/go-ethereum/crypto/bls12381
@@ -106,13 +104,8 @@ github.com/ethereum/go-ethereum/metrics
 github.com/ethereum/go-ethereum/metrics/exp
 github.com/ethereum/go-ethereum/metrics/influxdb
 github.com/ethereum/go-ethereum/metrics/prometheus
-github.com/ethereum/go-ethereum/p2p/enode
-github.com/ethereum/go-ethereum/p2p/enr
-github.com/ethereum/go-ethereum/p2p/netutil
-github.com/ethereum/go-ethereum/params
 github.com/ethereum/go-ethereum/rlp
 github.com/ethereum/go-ethereum/rlp/internal/rlpstruct
-github.com/ethereum/go-ethereum/rpc
 # github.com/fatih/color v1.7.0
 ## explicit
 github.com/fatih/color
