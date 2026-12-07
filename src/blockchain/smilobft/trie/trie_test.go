@@ -17,6 +17,7 @@
 package trie
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/types"
 	"bytes"
 	crand "crypto/rand"
 	"encoding/binary"
@@ -33,10 +34,10 @@ import (
 
 	"github.com/davecgh/go-spew/spew"
 	"github.com/ethereum/go-ethereum/common"
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"github.com/ethereum/go-ethereum/crypto"
-	"go-smilo/src/blockchain/smilobft/ethdb"
 	"github.com/ethereum/go-ethereum/rlp"
+	"go-smilo/src/blockchain/smilobft/core/rawdb"
+	"go-smilo/src/blockchain/smilobft/ethdb"
 	"golang.org/x/crypto/sha3"
 )
 
@@ -48,7 +49,7 @@ func init() {
 func TestEmptyTrie(t *testing.T) {
 	trie := NewEmpty(NewDatabase(rawdb.NewMemoryDatabase()))
 	res := trie.Hash()
-	exp := emptyRoot
+	exp := types.EmptyRootHash
 	if res != exp {
 		t.Errorf("expected %x got %x", exp, res)
 	}
@@ -703,7 +704,7 @@ func makeAccounts(size int) (addresses [][20]byte, accounts [][]byte) {
 	for i := 0; i < len(accounts); i++ {
 		var (
 			nonce = uint64(random.Int63())
-			root  = emptyRoot
+			root  = types.EmptyRootHash
 			code  = crypto.Keccak256(nil)
 		)
 		// The big.Rand function is not deterministic with regards to 64 vs 32 bit systems,
@@ -727,10 +728,10 @@ type spongeDb struct {
 	journal []string
 }
 
-func (s *spongeDb) Has(key []byte) (bool, error)             { panic("implement me") }
-func (s *spongeDb) Get(key []byte) ([]byte, error)           { return nil, errors.New("no such elem") }
-func (s *spongeDb) Delete(key []byte) error                  { panic("implement me") }
-func (s *spongeDb) NewBatch() ethdb.Batch                    { return &spongeBatch{s} }
+func (s *spongeDb) Has(key []byte) (bool, error)   { panic("implement me") }
+func (s *spongeDb) Get(key []byte) ([]byte, error) { return nil, errors.New("no such elem") }
+func (s *spongeDb) Delete(key []byte) error        { panic("implement me") }
+func (s *spongeDb) NewBatch() ethdb.Batch          { return &spongeBatch{s} }
 func (s *spongeDb) NewBatchWithReader() ethdb.BatchWithReader {
 	return &spongeBatchWithReader{spongeBatch{s}}
 }
