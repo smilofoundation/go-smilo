@@ -79,7 +79,7 @@ github.com/dop251/goja/unistring
 # github.com/edsrzf/mmap-go v0.0.0-20170320065105-0bce6a688712
 ## explicit
 github.com/edsrzf/mmap-go
-# github.com/ethereum/go-ethereum v1.11.3
+# github.com/ethereum/go-ethereum v1.11.4
 ## explicit; go 1.18
 github.com/ethereum/go-ethereum
 github.com/ethereum/go-ethereum/accounts
