@@ -1,4 +1,5 @@
 # github.com/Azure/azure-pipeline-go v0.2.2
+## explicit
 github.com/Azure/azure-pipeline-go/pipeline
 # github.com/Azure/azure-storage-blob-go v0.7.0
 ## explicit
@@ -15,6 +16,7 @@ github.com/JekaMas/notify
 ## explicit
 github.com/JekaMas/pretty
 # github.com/StackExchange/wmi v0.0.0-20180116203802-5d049714c4a6
+## explicit
 github.com/StackExchange/wmi
 # github.com/VictoriaMetrics/fastcache v1.6.0
 ## explicit
@@ -40,6 +42,7 @@ github.com/btcsuite/btcd/btcec
 ## explicit
 github.com/cespare/cp
 # github.com/cespare/xxhash/v2 v2.1.1
+## explicit
 github.com/cespare/xxhash/v2
 # github.com/cloudflare/cloudflare-go v0.13.0
 ## explicit
@@ -70,7 +73,7 @@ github.com/dop251/goja/unistring
 # github.com/edsrzf/mmap-go v0.0.0-20170320065105-0bce6a688712
 ## explicit
 github.com/edsrzf/mmap-go
-# github.com/ethereum/go-ethereum v1.10.18
+# github.com/ethereum/go-ethereum v1.10.19
 ## explicit
 github.com/ethereum/go-ethereum
 github.com/ethereum/go-ethereum/accounts
@@ -151,6 +154,7 @@ github.com/fjl/memsize/memsizeui
 ## explicit
 github.com/gballet/go-libpcsclite
 # github.com/go-ole/go-ole v1.2.1
+## explicit
 github.com/go-ole/go-ole
 github.com/go-ole/go-ole/oleutil
 # github.com/go-sourcemap/sourcemap v2.1.3+incompatible
@@ -158,6 +162,7 @@ github.com/go-ole/go-ole/oleutil
 github.com/go-sourcemap/sourcemap
 github.com/go-sourcemap/sourcemap/internal/base64vlq
 # github.com/go-stack/stack v1.8.0
+## explicit
 github.com/go-stack/stack
 # github.com/golang/mock v1.3.1
 ## explicit
@@ -252,8 +257,10 @@ github.com/julienschmidt/httprouter
 ## explicit
 github.com/karalabe/usb
 # github.com/kr/pretty v0.1.0
+## explicit
 github.com/kr/pretty
 # github.com/kr/text v0.1.0
+## explicit
 github.com/kr/text
 # github.com/mattn/go-colorable v0.1.4
 ## explicit
@@ -265,6 +272,7 @@ github.com/mattn/go-ieproxy
 ## explicit
 github.com/mattn/go-isatty
 # github.com/mattn/go-runewidth v0.0.7
+## explicit
 github.com/mattn/go-runewidth
 # github.com/mitchellh/go-testing-interface v1.14.1
 ## explicit
@@ -273,6 +281,7 @@ github.com/mitchellh/go-testing-interface
 ## explicit
 github.com/mohae/deepcopy
 # github.com/naoina/go-stringutil v0.1.0
+## explicit
 github.com/naoina/go-stringutil
 # github.com/naoina/toml v0.1.2-0.20170918210437-9fafd6967416
 ## explicit
@@ -285,6 +294,7 @@ github.com/oklog/run
 ## explicit
 github.com/olekukonko/tablewriter
 # github.com/opentracing/opentracing-go v1.1.0
+## explicit
 github.com/opentracing/opentracing-go
 github.com/opentracing/opentracing-go/ext
 github.com/opentracing/opentracing-go/log
@@ -304,6 +314,7 @@ github.com/peterh/liner
 ## explicit
 github.com/pkg/errors
 # github.com/pmezard/go-difflib v1.0.0
+## explicit
 github.com/pmezard/go-difflib/difflib
 # github.com/prometheus/tsdb v0.9.1
 ## explicit
@@ -326,6 +337,7 @@ github.com/status-im/keycard-go/derivationpath
 ## explicit
 github.com/steakknife/bloomfilter
 # github.com/steakknife/hamming v0.0.0-20180906055917-c99c65617cd3
+## explicit
 github.com/steakknife/hamming
 # github.com/stretchr/testify v1.6.1
 ## explicit
@@ -559,4 +571,5 @@ gopkg.in/olebedev/go-duktape.v3
 ## explicit
 gopkg.in/urfave/cli.v1
 # gopkg.in/yaml.v3 v3.0.0-20200313102051-9f266ea9e77c
+## explicit
 gopkg.in/yaml.v3
