@@ -398,6 +398,11 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - `--nogossip` is gone upstream (the messages are routed by the clusters of the committee): the flag and the key of the config files stay, with no effect and a warning, so that the files of 1.10.16.6 to .8 load.
 - Not taken: Bakerloo, Piccadilly and mainnet parameters (the `-bakerloo` flag), `internal/monitor` (needs gopsutil v4: we vendor v2), the new `BLOCKHASH` through `GetHeaderByNumber` (the same result on a chain with instant finality), the rewrite of upstream's miner (ours is agent based: a node of the committee builds a block when it is the proposer, as before), upstream's `accounts/abi` (ours is older; the bindings of the `bindings` package are upstream's and unpack with it, the contract tests run them), Autonity's own Solidity, Python and Go contract tests (they need Truffle, Ape, or their `e2e_test` framework).
 
+### Autonity 1.1.2
+
+- 1.1.2 (two commits: "Mainnet configuration" and a Makefile fix for the imports of the generated contracts) is Autonity's own mainnet and nothing else: `DefaultMainnetGenesisBlock` with the allocations of that network, its bootnodes (`MainnetBootnodes`), its network id, and a start with no network id which becomes that mainnet. go-smilo does not take them: `params.MainnetBootnodes` stays empty and a node without a genesis keeps writing `DefaultGenesisBlock` (`core/genesis.go`), so a go-smilo node is never pointed at Autonity's bootnodes and never writes Autonity's genesis. The Makefile fix does not apply (there is no `gen-contract` target; the bindings come from `abigen`, see "Autonity 1.1.1"). The log lines of `eth/backend.go` (genesis countdown, "MAINNET GENESIS VALIDATOR") are in code go-smilo did not take (`genesisCountdown`). The release moves the version numbers only, as 0.12.2 did.
+- `params.TestVersionNumbersAreTheLastRelease` reads the last release line of `CLAUDE.md` and compares it with `params/version.go`: a release which forgets to move one of them fails it.
+
 ## Merging and releasing
 
 **TLDR:** one pull request at a time, and claim only what the tagged commit does.
