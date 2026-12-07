@@ -35,7 +35,7 @@ import (
 )
 
 // GetSmiloPayload returns the contents of a private transaction
-func (s *PublicBlockChainAPI) GetSmiloPayload(digestHex string) (string, error) {
+func (s *BlockChainAPI) GetSmiloPayload(digestHex string) (string, error) {
 	if private.VaultInstance == nil {
 		return "", fmt.Errorf("vault is not enabled")
 	}
@@ -60,21 +60,21 @@ func (s *PublicBlockChainAPI) GetSmiloPayload(digestHex string) (string, error) 
 }
 
 // GetSmiloPay returns the smiloPay from the given address and blockNum
-func (s *PublicBlockChainAPI) GetSmiloPay(ctx context.Context, address common.Address, blockNum rpc.BlockNumber) (*big.Int, error) {
+func (s *BlockChainAPI) GetSmiloPay(ctx context.Context, address common.Address, blockNum rpc.BlockNumber) (*big.Int, error) {
 	state, _, err := s.b.StateAndHeaderByNumber(ctx, blockNum)
 	if state == nil || err != nil {
 		return nil, err
 	}
 	header, err := s.b.HeaderByNumber(context.Background(), rpc.LatestBlockNumber)
 	if err != nil {
-		log.Error("PublicBlockChainAPI.GetSmiloPay, ", address, blockNum, err)
+		log.Error("BlockChainAPI.GetSmiloPay, ", address, blockNum, err)
 		return nil, err
 	}
 	b := state.GetSmiloPay(address, header.Number)
 	return b, nil
 }
 
-// SendVaultTransaction will POST data to local blackbox node if data is valid; used by PublicTransactionPoolAPI.SendTransaction
+// SendVaultTransaction will POST data to local blackbox node if data is valid; used by TransactionAPI.SendTransaction
 func SendVaultTransactionWithExtraCheck(args SendTxArgs) (d hexutil.Bytes, err error) {
 	if private.VaultInstance == nil {
 		return d, fmt.Errorf("failed to get VaultInstance, is Vault node running ?? ")
@@ -103,7 +103,7 @@ func SendVaultTransactionWithExtraCheck(args SendTxArgs) (d hexutil.Bytes, err e
 	return d, nil
 }
 
-// SendVaultTransaction will POST data to local blackbox node if data is valid; used by PublicTransactionPoolAPI.SendTransaction
+// SendVaultTransaction will POST data to local blackbox node if data is valid; used by TransactionAPI.SendTransaction
 func SendVaultTransaction(args SendTxArgs) (d hexutil.Bytes, err error) {
 	if args.Value != nil && args.Value.ToInt().Sign() != 0 {
 		return d, vm.ErrReadOnlyValueTransfer

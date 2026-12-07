@@ -6,7 +6,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/miner"
 
-	"gopkg.in/urfave/cli.v1"
+	"github.com/urfave/cli/v2"
 )
 
 // go-ethereum 1.10.7 deprecates --miner.gastarget and drops the gas floor of the miner. go-smilo keeps

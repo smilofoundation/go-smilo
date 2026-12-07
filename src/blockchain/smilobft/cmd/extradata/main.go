@@ -29,38 +29,38 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/core/types"
 
-	"gopkg.in/urfave/cli.v1"
+	"github.com/urfave/cli/v2"
 
 	"go-smilo/src/blockchain/smilobft/cmn"
 )
 
 var (
-	extraDataFlag = cli.StringFlag{
+	extraDataFlag = &cli.StringFlag{
 		Name:  "extradata",
 		Usage: "Hex string for Sport extraData",
 	}
 
-	fullnodesFlag = cli.StringFlag{
+	fullnodesFlag = &cli.StringFlag{
 		Name:  "fullnodes",
 		Usage: "Fullnodes for Sport extraData",
 	}
 
-	vanityFlag = cli.StringFlag{
+	vanityFlag = &cli.StringFlag{
 		Name:  "vanity",
 		Usage: "Vanity for Sport extraData",
 		Value: "0x00",
 	}
 
-	stringToHashFlag = cli.StringFlag{
+	stringToHashFlag = &cli.StringFlag{
 		Name:  "string",
 		Usage: "string to be hashed",
 		Value: "Smilo, The hybrid blockchain platform with a conscience",
 	}
 
-	ExtraCommand = cli.Command{
+	ExtraCommand = &cli.Command{
 		Name:  "extra",
 		Usage: "Sport extraData",
-		Subcommands: []cli.Command{
+		Subcommands: []*cli.Command{
 			{
 				Action:    Decode,
 				Name:      "decode",
@@ -202,7 +202,7 @@ func main() {
 	app.Name = "extradata"
 	app.Usage = "The Smilo ExtraData command line interface"
 
-	app.Commands = []cli.Command{
+	app.Commands = []*cli.Command{
 		ExtraCommand,
 	}
 

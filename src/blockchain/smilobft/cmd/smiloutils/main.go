@@ -20,7 +20,7 @@ import (
 	"fmt"
 	"os"
 
-	"gopkg.in/urfave/cli.v1"
+	"github.com/urfave/cli/v2"
 
 	"go-smilo/src/blockchain/smilobft/cmd/smiloutils/src"
 )
@@ -30,7 +30,7 @@ func main() {
 	app.Name = "Smilo Utils CMD"
 	app.Usage = "The Smilo Utils command line interface"
 
-	app.Commands = []cli.Command{
+	app.Commands = []*cli.Command{
 		src.TransactionCommand,
 	}
 

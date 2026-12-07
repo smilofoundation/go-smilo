@@ -6,7 +6,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/node"
 
-	"gopkg.in/urfave/cli.v1"
+	"github.com/urfave/cli/v2"
 )
 
 // go-ethereum 1.10.9 removes --rpc, --rpcaddr, --rpcport, --rpccorsdomain, --rpcapi and --rpcvhosts. go-smilo

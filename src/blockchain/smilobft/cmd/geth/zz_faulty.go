@@ -7,12 +7,12 @@
 package main
 
 import (
-	"gopkg.in/urfave/cli.v1"
+	"github.com/urfave/cli/v2"
 
 	"go-smilo/src/blockchain/smilobft/consensus/sport/smilobftcore"
 )
 
-var smilobftFaultyModeFlag = cli.Uint64Flag{
+var smilobftFaultyModeFlag = &cli.Uint64Flag{
 	Name:  "smilobft.faultymode",
 	Usage: "TEST BUILDS ONLY: byzantine behaviour (0=off, 1=random, 2=no broadcast, 3=wrong message, 4=bad signature, 5=always propose, 6=always round change, 7=bad block)",
 }
@@ -22,7 +22,7 @@ func init() {
 
 	before := app.Before
 	app.Before = func(ctx *cli.Context) error {
-		if err := smilobftcore.SetFaultyMode(ctx.GlobalUint64(smilobftFaultyModeFlag.Name)); err != nil {
+		if err := smilobftcore.SetFaultyMode(ctx.Uint64(smilobftFaultyModeFlag.Name)); err != nil {
 			return err
 		}
 		return before(ctx)

@@ -23,7 +23,7 @@ func TestConfigWithRemovedInterpreterFields(t *testing.T) {
 func TestInterpreterFlagsStayAsDeprecated(t *testing.T) {
 	have := map[string]bool{}
 	for _, flag := range app.Flags {
-		have[flag.GetName()] = true
+		have[flag.Names()[0]] = true
 	}
 	assert.True(t, have["vm.evm"], "--vm.evm is not a flag of the app")
 	assert.True(t, have["vm.ewasm"], "--vm.ewasm is not a flag of the app")

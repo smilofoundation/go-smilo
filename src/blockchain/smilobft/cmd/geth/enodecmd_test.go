@@ -202,7 +202,7 @@ func genAutonityKeysWithExpect(t *testing.T, fileName string, writeAddr bool) {
 	var expected string
 	keyfile := filepath.Join(dir, fileName)
 	if writeAddr {
-		geth = runGeth(t, "genAutonityKeys", keyfile, "--writeaddress")
+		geth = runGeth(t, "genAutonityKeys", "--writeaddress", keyfile)
 	} else {
 		geth = runGeth(t, "genAutonityKeys", keyfile)
 	}
@@ -237,10 +237,11 @@ func TestGenNodeKey(t *testing.T) {
 		t.Run(fmt.Sprintf("writeaddress=%v", writeAddr), func(t *testing.T) {
 			t.Parallel()
 			keyfile := filepath.Join(tmpdir(t), "test.key")
-			args := []string{"genNodeKey", keyfile}
+			args := []string{"genNodeKey"}
 			if writeAddr {
-				args = append(args, "--writeaddress")
+				args = append(args, "--writeaddress") // urfave/cli v2 reads no flag after the first argument
 			}
+			args = append(args, keyfile)
 			geth := runGeth(t, args...)
 			output := string(geth.Output())
 			geth.ExpectExit()

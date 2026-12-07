@@ -5,7 +5,7 @@ import (
 	"runtime"
 	"testing"
 
-	"gopkg.in/urfave/cli.v1"
+	"github.com/urfave/cli/v2"
 )
 
 // The old name of a profiling flag still sets its value, and the new name wins.

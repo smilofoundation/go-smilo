@@ -214,7 +214,7 @@ func TestSignQuorumEIP155FailPublicChain1(t *testing.T) {
 *  Use Homestead to sign and EIPSigner to recover.
 *
 *  SendTransaction creates a transaction for the given argument, signs it and submit it to the transaction pool.
-*  func (s *PublicTransactionPoolAPI) SendTransaction(ctx context.Context, args SendTxArgs) (common.Hash, error) {
+*  func (s *TransactionAPI) SendTransaction(ctx context.Context, args SendTxArgs) (common.Hash, error) {
 *  Current implementation in `internal/ethapi/api.go`
 *
 *  accounts/keystore/keystore.SignTx(): would hash and sign with homestead

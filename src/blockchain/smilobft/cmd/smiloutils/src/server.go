@@ -21,50 +21,50 @@ import (
 	"math/big"
 	"time"
 
-	"gopkg.in/urfave/cli.v1"
+	"github.com/urfave/cli/v2"
 
 	"go-smilo/src/blockchain/smilobft/ethclient"
 )
 
 var (
-	transactionFlag = cli.StringFlag{
+	transactionFlag = &cli.StringFlag{
 		Name:  "transaction",
 		Usage: "Hex string for Sport extraData",
 	}
 
-	connectionFlag = cli.StringFlag{
+	connectionFlag = &cli.StringFlag{
 		Name:  "connection",
 		Usage: "Fullnodes connection, eg: --connection=http://localhost:22000 ",
 	}
 
-	timeoutFlag = cli.IntFlag{
+	timeoutFlag = &cli.IntFlag{
 		Name:  "timeout",
 		Usage: "timeout in secs",
 		Value: 30,
 	}
 
-	passphraseFlag = cli.StringFlag{
+	passphraseFlag = &cli.StringFlag{
 		Name:  "passphrase",
 		Usage: "passphrase",
 		Value: "",
 	}
 
-	privatekeyFlag = cli.StringFlag{
+	privatekeyFlag = &cli.StringFlag{
 		Name:  "privatekey",
 		Usage: "privatekey",
 		Value: "",
 	}
 
-	gaspriceFlag = cli.Uint64Flag{
+	gaspriceFlag = &cli.Uint64Flag{
 		Name:  "gasprice",
 		Usage: "gasprice",
 		Value: 0x00,
 	}
 
-	TransactionCommand = cli.Command{
+	TransactionCommand = &cli.Command{
 		Name:  "transaction",
 		Usage: "do things with a transaction",
-		Subcommands: []cli.Command{
+		Subcommands: []*cli.Command{
 			{
 				Action:    CancelTransaction,
 				Name:      "cancel",

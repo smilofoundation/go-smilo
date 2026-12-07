@@ -86,6 +86,7 @@
 [Node.P2P] StaticNodes
 [Node.P2P] TrustedNodes
 [Node.P2P] ListenAddr
+[Node.P2P] DiscAddr
 [Node.P2P] EnableMsgEvents
 [Node.HTTPTimeouts] ReadTimeout
 [Node.HTTPTimeouts] WriteTimeout
@@ -104,4 +105,5 @@
 [Node.ConsensusP2P] StaticNodes
 [Node.ConsensusP2P] TrustedNodes
 [Node.ConsensusP2P] ListenAddr
+[Node.ConsensusP2P] DiscAddr
 [Node.ConsensusP2P] EnableMsgEvents

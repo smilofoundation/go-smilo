@@ -1,16 +1,16 @@
 package main
 
 import (
-	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 
-	"gopkg.in/urfave/cli.v1"
+	"github.com/urfave/cli/v2"
 
-	"go-smilo/src/blockchain/smilobft/accounts"
-	"go-smilo/src/blockchain/smilobft/cmd/utils"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
+	"go-smilo/src/blockchain/smilobft/accounts"
+	"go-smilo/src/blockchain/smilobft/cmd/utils"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	enodes "go-smilo/src/blockchain/smilobft/p2p/enode"
 )
@@ -21,7 +21,7 @@ type outputVerifyPOP struct {
 	ConsensusKeyPOP bool
 }
 
-var commandVerifyPOP = cli.Command{
+var commandVerifyPOP = &cli.Command{
 	Name:      "verifypop",
 	Usage:     "verify proof of possessions",
 	ArgsUsage: "<treasury> <enode> <oracle> <consensusKey> <proof>",
