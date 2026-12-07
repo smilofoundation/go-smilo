@@ -79,9 +79,8 @@ github.com/dop251/goja/unistring
 # github.com/edsrzf/mmap-go v0.0.0-20170320065105-0bce6a688712
 ## explicit
 github.com/edsrzf/mmap-go
-# github.com/ethereum/go-ethereum v1.13.15
-## explicit; go 1.18
-github.com/ethereum/go-ethereum/accounts/usbwallet/trezor
+# github.com/ethereum/go-ethereum v1.14.13
+## explicit; go 1.22
 github.com/ethereum/go-ethereum/common
 github.com/ethereum/go-ethereum/common/bitutil
 github.com/ethereum/go-ethereum/common/compiler
@@ -93,7 +92,6 @@ github.com/ethereum/go-ethereum/common/lru
 github.com/ethereum/go-ethereum/common/prque
 github.com/ethereum/go-ethereum/crypto
 github.com/ethereum/go-ethereum/crypto/blake2b
-github.com/ethereum/go-ethereum/crypto/bls12381
 github.com/ethereum/go-ethereum/crypto/bn256
 github.com/ethereum/go-ethereum/crypto/bn256/cloudflare
 github.com/ethereum/go-ethereum/crypto/ecies

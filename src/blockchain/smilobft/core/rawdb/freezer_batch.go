@@ -18,9 +18,9 @@ package rawdb
 
 import (
 	"fmt"
+	stdmath "math"
 	"sync/atomic"
 
-	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/golang/snappy"
 )
@@ -63,9 +63,9 @@ func (batch *freezerBatch) reset() {
 // writes all remaining data to tables.
 func (batch *freezerBatch) commit() (item uint64, writeSize int64, err error) {
 	// Check that count agrees on all batches.
-	item = uint64(math.MaxUint64)
+	item = uint64(stdmath.MaxUint64)
 	for name, tb := range batch.tables {
-		if item < math.MaxUint64 && tb.curItem != item {
+		if item < stdmath.MaxUint64 && tb.curItem != item {
 			return 0, 0, fmt.Errorf("table %s is at item %d, want %d", name, tb.curItem, item)
 		}
 		item = tb.curItem

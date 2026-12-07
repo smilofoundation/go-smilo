@@ -20,13 +20,13 @@ import (
 	"bytes"
 	"go-smilo/src/blockchain/smilobft/cmn"
 	"hash"
+	stdmath "math"
 	"math/big"
 	"reflect"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/stretchr/testify/require"
@@ -759,15 +759,15 @@ func makeBenchBlock() *Block {
 		uncles   = make([]*Header, 3)
 	)
 	header := &Header{
-		Difficulty: math.BigPow(11, 11),
-		Number:     math.BigPow(2, 9),
+		Difficulty: bigPow(11, 11),
+		Number:     bigPow(2, 9),
 		GasLimit:   12345678,
 		GasUsed:    1476322,
 		Time:       9876543,
 		Extra:      []byte("coolest block on chain"),
 	}
 	for i := range txs {
-		amount := math.BigPow(2, int64(i))
+		amount := bigPow(2, int64(i))
 		price := big.NewInt(300000)
 		data := make([]byte, 100)
 		tx := NewTransaction(uint64(i), common.Address{}, amount, 123457, price, data)
@@ -780,8 +780,8 @@ func makeBenchBlock() *Block {
 	}
 	for i := range uncles {
 		uncles[i] = &Header{
-			Difficulty: math.BigPow(11, 11),
-			Number:     math.BigPow(2, 9),
+			Difficulty: bigPow(11, 11),
+			Number:     bigPow(2, 9),
 			GasLimit:   12345678,
 			GasUsed:    1476322,
 			Time:       9876543,
@@ -811,9 +811,9 @@ func TestRlpDecodeParentHash(t *testing.T) {
 	if rlpData, err := rlp.EncodeToBytes(&Header{
 		ParentHash: want,
 		Difficulty: mainnetTd,
-		Number:     new(big.Int).SetUint64(math.MaxUint64),
+		Number:     new(big.Int).SetUint64(stdmath.MaxUint64),
 		Extra:      make([]byte, 65+32),
-		BaseFee:    new(big.Int).SetUint64(math.MaxUint64),
+		BaseFee:    new(big.Int).SetUint64(stdmath.MaxUint64),
 	}); err != nil {
 		t.Fatal(err)
 	} else {
@@ -850,4 +850,9 @@ func TestRlpDecodeParentHash(t *testing.T) {
 			}
 		}
 	}
+}
+
+// bigPow returns a ** b as a big integer (math.BigPow of go-ethereum, which 1.14.12 removes).
+func bigPow(a, b int64) *big.Int {
+	return new(big.Int).Exp(big.NewInt(a), big.NewInt(b), nil)
 }

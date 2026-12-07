@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	stdmath "math"
 	"math/big"
 	"testing"
 	"time"
@@ -199,7 +200,7 @@ func odrContractCall(ctx context.Context, db ethdb.Database, bc *core.BlockChain
 		txContext := core.NewEVMTxContext(msg)
 		context := core.NewEVMBlockContext(header, chain, nil)
 		vmenv := vm.NewEVM(context, txContext, st, st, config, vm.Config{})
-		gp := new(core.GasPool).AddGas(math.MaxUint64)
+		gp := new(core.GasPool).AddGas(stdmath.MaxUint64)
 		result, _ := core.ApplyMessage(vmenv, msg, gp)
 		res = append(res, result.Return()...)
 		if st.Error() != nil {

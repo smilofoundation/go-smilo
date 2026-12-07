@@ -3,6 +3,7 @@ package autonity_tendermint_0130
 import (
 	"errors"
 	"fmt"
+	stdmath "math"
 	"math/big"
 	"reflect"
 	"runtime"
@@ -10,7 +11,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130/bindings"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/log"
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -97,7 +97,7 @@ func executeGenesisSequence(genesisConfig *params.ChainConfig, genesisBonds Gene
 			evm.StateDB.AddBalance(params.DeployerAddress, value, big.NewInt(0))
 		}
 		data := append(bytecode, constructorParams...)
-		gas := uint64(math.MaxUint64)
+		gas := uint64(stdmath.MaxUint64)
 		ret, addr, _, err := evm.Create(vm.AccountRef(params.DeployerAddress), data, gas, value, false)
 		if err != nil {
 			// a constructor which reverts says why
@@ -120,7 +120,7 @@ func executeGenesisSequence(genesisConfig *params.ChainConfig, genesisBonds Gene
 		if err != nil {
 			return nil, fmt.Errorf("failed to pack parameters for method: %s %w", method, err)
 		}
-		gas := uint64(math.MaxUint64)
+		gas := uint64(stdmath.MaxUint64)
 		packedResult, _, err := evm.Call(vm.AccountRef(origin), contractAddress, packedArgs, gas, common.Big0, false)
 		return packedResult, err
 	}

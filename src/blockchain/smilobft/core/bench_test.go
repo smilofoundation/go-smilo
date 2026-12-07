@@ -26,7 +26,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/params"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/crypto"
 
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
@@ -75,7 +74,7 @@ var (
 	// This is the content of the genesis block used by the benchmarks.
 	benchRootKey, _ = crypto.HexToECDSA("b71c71a67e1177ad4e901695e1b4b9ee17ae16c6668d313eac2f96dbcda3f291")
 	benchRootAddr   = crypto.PubkeyToAddress(benchRootKey.PublicKey)
-	benchRootFunds  = math.BigPow(2, 200)
+	benchRootFunds  = bigPow(2, 200)
 )
 
 // genValueTx returns a block generator that includes a single
@@ -322,4 +321,9 @@ func benchReadChain(b *testing.B, full bool, count uint64) {
 		chain.Stop()
 		db.Close()
 	}
+}
+
+// bigPow returns a ** b as a big integer (math.BigPow of go-ethereum, which 1.14.12 removes).
+func bigPow(a, b int64) *big.Int {
+	return new(big.Int).Exp(big.NewInt(a), big.NewInt(b), nil)
 }
