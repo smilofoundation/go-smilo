@@ -31,21 +31,22 @@ import (
 	"io/ioutil"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	"go-smilo/src/blockchain/smilobft/console/prompt"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
+	"go-smilo/src/blockchain/smilobft/console/prompt"
 	"golang.org/x/crypto/pbkdf2"
 
 	"go-smilo/src/blockchain/smilobft/whisper/mailserver"
 	whisper "go-smilo/src/blockchain/smilobft/whisper/whisperv6"
 
-	"go-smilo/src/blockchain/smilobft/cmd/utils"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"go-smilo/src/blockchain/smilobft/cmd/utils"
 	"go-smilo/src/blockchain/smilobft/p2p"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
 	"go-smilo/src/blockchain/smilobft/p2p/nat"
@@ -282,7 +283,7 @@ func initialize() {
 		Config: p2p.Config{
 			PrivateKey:     nodeid,
 			MaxPeers:       maxPeers,
-			Name:           common.MakeName("wnode", "6.0"),
+			Name:           makeName("wnode", "6.0"),
 			Protocols:      shh.Protocols(),
 			ListenAddr:     *argIP,
 			NAT:            nat.Any(),
@@ -772,4 +773,10 @@ func obfuscateBloom(bloom []byte) {
 
 		bloom[x/8] = 1 << uint(x%8) // set the bit number X
 	}
+}
+
+// makeName makes a node name which follows the specification of the devp2p protocol (common.MakeName of
+// go-ethereum, which 1.11.6 removed).
+func makeName(name, version string) string {
+	return fmt.Sprintf("%s/v%s/%s/%s", name, version, runtime.GOOS, runtime.Version())
 }

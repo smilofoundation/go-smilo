@@ -40,7 +40,7 @@ const (
 	//Smilo
 	SmiloVersionMajor = 1
 	SmiloVersionMinor = 11
-	SmiloVersionPatch = 5
+	SmiloVersionPatch = 6
 	SmiloMinorPatch   = 0 // the last number of the go-smilo release tag
 )
 

@@ -22,13 +22,13 @@ import (
 	"fmt"
 	smilonode "go-smilo/src/blockchain/smilobft/node"
 	mrand "math/rand"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
 
 	"net"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 
@@ -205,7 +205,7 @@ func initialize(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed convert the key: %s.", keys[i])
 		}
-		name := common.MakeName("whisper-go", "2.0")
+		name := makeName("whisper-go", "2.0")
 
 		node.server = &p2p.Server{
 			Config: p2p.Config{
@@ -553,4 +553,10 @@ func (stub *rwStub) ReadMsg() (p2p.Msg, error) {
 
 func (stub *rwStub) WriteMsg(m p2p.Msg) error {
 	return nil
+}
+
+// makeName makes a node name which follows the specification of the devp2p protocol (common.MakeName of
+// go-ethereum, which 1.11.6 removed).
+func makeName(name, version string) string {
+	return fmt.Sprintf("%s/v%s/%s/%s", name, version, runtime.GOOS, runtime.Version())
 }

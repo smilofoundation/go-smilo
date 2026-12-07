@@ -16,16 +16,22 @@ var (
 	int32Samples    [numSamples]Int
 	int32SamplesLt  [numSamples]Int
 	int64Samples    [numSamples]Int
+	int64SamplesLt  [numSamples]Int
 	int128Samples   [numSamples]Int
+	int128SamplesLt [numSamples]Int
 	int192Samples   [numSamples]Int
+	int192SamplesLt [numSamples]Int
 	int256Samples   [numSamples]Int
 	int256SamplesLt [numSamples]Int // int256SamplesLt[i] <= int256Samples[i]
 
 	big32Samples    [numSamples]big.Int
 	big32SamplesLt  [numSamples]big.Int
 	big64Samples    [numSamples]big.Int
+	big64SamplesLt  [numSamples]big.Int
 	big128Samples   [numSamples]big.Int
+	big128SamplesLt [numSamples]big.Int
 	big192Samples   [numSamples]big.Int
+	big192SamplesLt [numSamples]big.Int
 	big256Samples   [numSamples]big.Int
 	big256SamplesLt [numSamples]big.Int // big256SamplesLt[i] <= big256Samples[i]
 
@@ -55,21 +61,56 @@ func initSamples() bool {
 		int32SamplesLt[i].SetUint64(uint64(x32l))
 		big32SamplesLt[i] = *int32SamplesLt[i].ToBig()
 
-		int64Samples[i] = newRandInt(1)
-		big64Samples[i] = *int64Samples[i].ToBig()
-
-		int128Samples[i] = newRandInt(2)
-		big128Samples[i] = *int128Samples[i].ToBig()
-
-		int192Samples[i] = newRandInt(3)
-		big192Samples[i] = *int192Samples[i].ToBig()
-
-		int256Samples[i] = newRandInt(4)
-		int256SamplesLt[i] = newRandInt(4)
-		if int256Samples[i].Lt(&int256SamplesLt[i]) {
-			int256Samples[i], int256SamplesLt[i] = int256SamplesLt[i], int256Samples[i]
+		l := newRandInt(1)
+		g := newRandInt(1)
+		if g.Lt(&l) {
+			g, l = l, g
 		}
+		if g[0] == 0 {
+			g[0]++
+		}
+		int64Samples[i] = g
+		big64Samples[i] = *int64Samples[i].ToBig()
+		int64SamplesLt[i] = l
+		big64SamplesLt[i] = *int64SamplesLt[i].ToBig()
+
+		l = newRandInt(2)
+		g = newRandInt(2)
+		if g.Lt(&l) {
+			g, l = l, g
+		}
+		if g[1] == 0 {
+			g[1]++
+		}
+		int128Samples[i] = g
+		big128Samples[i] = *int128Samples[i].ToBig()
+		int128SamplesLt[i] = l
+		big128SamplesLt[i] = *int128SamplesLt[i].ToBig()
+
+		l = newRandInt(3)
+		g = newRandInt(3)
+		if g.Lt(&l) {
+			g, l = l, g
+		}
+		if g[2] == 0 {
+			g[2]++
+		}
+		int192Samples[i] = g
+		big192Samples[i] = *int192Samples[i].ToBig()
+		int192SamplesLt[i] = l
+		big192SamplesLt[i] = *int192SamplesLt[i].ToBig()
+
+		l = newRandInt(4)
+		g = newRandInt(4)
+		if g.Lt(&l) {
+			g, l = l, g
+		}
+		if g[3] == 0 {
+			g[3]++
+		}
+		int256Samples[i] = g
 		big256Samples[i] = *int256Samples[i].ToBig()
+		int256SamplesLt[i] = l
 		big256SamplesLt[i] = *int256SamplesLt[i].ToBig()
 	}
 
@@ -157,7 +198,7 @@ func BenchmarkMul(bench *testing.B) {
 		result := new(big.Int)
 		bench.ResetTimer()
 		for i := 0; i < bench.N; i++ {
-			U256(result.Mul(a, b))
+			u256(result.Mul(a, b))
 		}
 	}
 
@@ -185,7 +226,7 @@ func BenchmarkMulOverflow(bench *testing.B) {
 		result := new(big.Int)
 		bench.ResetTimer()
 		for i := 0; i < bench.N; i++ {
-			U256(result.Mul(a, b))
+			u256(result.Mul(a, b))
 		}
 	}
 
@@ -210,10 +251,35 @@ func BenchmarkSquare(bench *testing.B) {
 		result := new(big.Int)
 		bench.ResetTimer()
 		for i := 0; i < bench.N; i++ {
-			U256(result.Mul(a, a))
+			u256(result.Mul(a, a))
 		}
 	}
 
+	bench.Run("single/uint256", benchmarkUint256)
+	bench.Run("single/big", benchmarkBig)
+}
+
+func BenchmarkSqrt(bench *testing.B) {
+	benchmarkUint256 := func(bench *testing.B) {
+		bench.ReportAllocs()
+		a := new(Int).SetBytes(hex2Bytes("f123456789abcdeffedcba9876543210f2f3f4f5f6f7f8f9fff3f4f5f6f7f8f9"))
+
+		result := new(Int)
+		bench.ResetTimer()
+		for i := 0; i < bench.N; i++ {
+			result.Sqrt(a)
+		}
+	}
+	benchmarkBig := func(bench *testing.B) {
+		bench.ReportAllocs()
+		a := new(big.Int).SetBytes(hex2Bytes("f123456789abcdeffedcba9876543210f2f3f4f5f6f7f8f9fff3f4f5f6f7f8f9"))
+
+		result := new(big.Int)
+		bench.ResetTimer()
+		for i := 0; i < bench.N; i++ {
+			result.Sqrt(a)
+		}
+	}
 	bench.Run("single/uint256", benchmarkUint256)
 	bench.Run("single/big", benchmarkBig)
 }
@@ -294,6 +360,7 @@ func benchmark_Cmp_Big(bench *testing.B) {
 	bench.ResetTimer()
 	for i := 0; i < bench.N; i++ {
 		b1.Cmp(b2)
+		b2.Cmp(b1)
 	}
 }
 func benchmark_Cmp_Bit(bench *testing.B) {
@@ -305,6 +372,7 @@ func benchmark_Cmp_Bit(bench *testing.B) {
 	bench.ResetTimer()
 	for i := 0; i < bench.N; i++ {
 		f.Cmp(f2)
+		f2.Cmp(f)
 	}
 }
 func Benchmark_Cmp(bench *testing.B) {
@@ -475,7 +543,7 @@ func benchmark_Exp_Big(bench *testing.B) {
 	result := new(big.Int)
 	bench.ResetTimer()
 	for i := 0; i < bench.N; i++ {
-		Exp(result, base, exp)
+		bigExp(result, base, exp)
 		base.Set(orig)
 	}
 }
@@ -508,7 +576,7 @@ func benchmark_ExpSmall_Big(bench *testing.B) {
 	result := new(big.Int)
 	bench.ResetTimer()
 	for i := 0; i < bench.N; i++ {
-		Exp(result, base, exp)
+		bigExp(result, base, exp)
 		base.Set(orig)
 	}
 }
@@ -556,14 +624,14 @@ func BenchmarkDiv(b *testing.B) {
 	}
 
 	b.Run("small/uint256", func(b *testing.B) { benchmarkDivUint256(b, &int32Samples, &int32SamplesLt) })
-	b.Run("small/big", func(b *testing.B) { benchmarkDivBig(b, &big32Samples, &big32SamplesLt) })
 	b.Run("mod64/uint256", func(b *testing.B) { benchmarkDivUint256(b, &int256Samples, &int64Samples) })
-	b.Run("mod64/big", func(b *testing.B) { benchmarkDivBig(b, &big256Samples, &big64Samples) })
 	b.Run("mod128/uint256", func(b *testing.B) { benchmarkDivUint256(b, &int256Samples, &int128Samples) })
-	b.Run("mod128/big", func(b *testing.B) { benchmarkDivBig(b, &big256Samples, &big128Samples) })
 	b.Run("mod192/uint256", func(b *testing.B) { benchmarkDivUint256(b, &int256Samples, &int192Samples) })
-	b.Run("mod192/big", func(b *testing.B) { benchmarkDivBig(b, &big256Samples, &big192Samples) })
 	b.Run("mod256/uint256", func(b *testing.B) { benchmarkDivUint256(b, &int256Samples, &int256SamplesLt) })
+	b.Run("small/big", func(b *testing.B) { benchmarkDivBig(b, &big32Samples, &big32SamplesLt) })
+	b.Run("mod64/big", func(b *testing.B) { benchmarkDivBig(b, &big256Samples, &big64Samples) })
+	b.Run("mod128/big", func(b *testing.B) { benchmarkDivBig(b, &big256Samples, &big128Samples) })
+	b.Run("mod192/big", func(b *testing.B) { benchmarkDivBig(b, &big256Samples, &big192Samples) })
 	b.Run("mod256/big", func(b *testing.B) { benchmarkDivBig(b, &big256Samples, &big256SamplesLt) })
 }
 
@@ -586,85 +654,111 @@ func BenchmarkMod(b *testing.B) {
 	}
 
 	b.Run("small/uint256", func(b *testing.B) { benchmarkModUint256(b, &int32Samples, &int32SamplesLt) })
-	b.Run("small/big", func(b *testing.B) { benchmarkModBig(b, &big32Samples, &big32SamplesLt) })
 	b.Run("mod64/uint256", func(b *testing.B) { benchmarkModUint256(b, &int256Samples, &int64Samples) })
-	b.Run("mod64/big", func(b *testing.B) { benchmarkModBig(b, &big256Samples, &big64Samples) })
 	b.Run("mod128/uint256", func(b *testing.B) { benchmarkModUint256(b, &int256Samples, &int128Samples) })
-	b.Run("mod128/big", func(b *testing.B) { benchmarkModBig(b, &big256Samples, &big128Samples) })
 	b.Run("mod192/uint256", func(b *testing.B) { benchmarkModUint256(b, &int256Samples, &int192Samples) })
-	b.Run("mod192/big", func(b *testing.B) { benchmarkModBig(b, &big256Samples, &big192Samples) })
 	b.Run("mod256/uint256", func(b *testing.B) { benchmarkModUint256(b, &int256Samples, &int256SamplesLt) })
+	b.Run("small/big", func(b *testing.B) { benchmarkModBig(b, &big32Samples, &big32SamplesLt) })
+	b.Run("mod64/big", func(b *testing.B) { benchmarkModBig(b, &big256Samples, &big64Samples) })
+	b.Run("mod128/big", func(b *testing.B) { benchmarkModBig(b, &big256Samples, &big128Samples) })
+	b.Run("mod192/big", func(b *testing.B) { benchmarkModBig(b, &big256Samples, &big192Samples) })
 	b.Run("mod256/big", func(b *testing.B) { benchmarkModBig(b, &big256Samples, &big256SamplesLt) })
 }
 
 func BenchmarkAddMod(b *testing.B) {
 	benchmarkAddModUint256 := func(b *testing.B, factorsSamples, modSamples *[numSamples]Int) {
-		var sink, x Int
-		for j := 0; j < b.N; j += numSamples {
-			for i := 0; i < numSamples; i++ {
-				y := factorsSamples[i]
-				sink.AddMod(&x, &y, &modSamples[i])
-				x = y
+		iter := (b.N + numSamples - 1) / numSamples
+
+		for j := 0; j < numSamples; j++ {
+			var x Int
+			y := factorsSamples[j]
+
+			for i := 0; i < iter; i++ {
+				x.AddMod(&x, &y, &modSamples[j])
 			}
 		}
 	}
 	benchmarkAddModBig := func(b *testing.B, factorsSamples, modSamples *[numSamples]big.Int) {
-		var sink, x big.Int
-		for j := 0; j < b.N; j += numSamples {
-			for i := 0; i < numSamples; i++ {
-				y := factorsSamples[i]
-				sink.Add(&x, &y)
-				sink.Mod(&sink, &modSamples[i])
-				x = y
+		iter := (b.N + numSamples - 1) / numSamples
+
+		for j := 0; j < numSamples; j++ {
+			var x big.Int
+			y := factorsSamples[j]
+
+			for i := 0; i < iter; i++ {
+				x.Add(&x, &y)
+				x.Mod(&x, &modSamples[j])
 			}
 		}
 	}
 
-	b.Run("small/uint256", func(b *testing.B) { benchmarkAddModUint256(b, &int32Samples, &int32SamplesLt) })
-	b.Run("small/big", func(b *testing.B) { benchmarkAddModBig(b, &big32Samples, &big32SamplesLt) })
-	b.Run("mod64/uint256", func(b *testing.B) { benchmarkAddModUint256(b, &int256Samples, &int64Samples) })
-	b.Run("mod64/big", func(b *testing.B) { benchmarkAddModBig(b, &big256Samples, &big64Samples) })
-	b.Run("mod128/uint256", func(b *testing.B) { benchmarkAddModUint256(b, &int256Samples, &int128Samples) })
-	b.Run("mod128/big", func(b *testing.B) { benchmarkAddModBig(b, &big256Samples, &big128Samples) })
-	b.Run("mod192/uint256", func(b *testing.B) { benchmarkAddModUint256(b, &int256Samples, &int192Samples) })
-	b.Run("mod192/big", func(b *testing.B) { benchmarkAddModBig(b, &big256Samples, &big192Samples) })
-	b.Run("mod256/uint256", func(b *testing.B) { benchmarkAddModUint256(b, &int256Samples, &int256SamplesLt) })
-	b.Run("mod256/big", func(b *testing.B) { benchmarkAddModBig(b, &big256Samples, &big256SamplesLt) })
+	b.Run("small/uint256", func(b *testing.B) { benchmarkAddModUint256(b, &int32SamplesLt, &int32Samples) })
+	b.Run("mod64/uint256", func(b *testing.B) { benchmarkAddModUint256(b, &int64SamplesLt, &int64Samples) })
+	b.Run("mod128/uint256", func(b *testing.B) { benchmarkAddModUint256(b, &int128SamplesLt, &int128Samples) })
+	b.Run("mod192/uint256", func(b *testing.B) { benchmarkAddModUint256(b, &int192SamplesLt, &int192Samples) })
+	b.Run("mod256/uint256", func(b *testing.B) { benchmarkAddModUint256(b, &int256SamplesLt, &int256Samples) })
+	b.Run("small/big", func(b *testing.B) { benchmarkAddModBig(b, &big32SamplesLt, &big32Samples) })
+	b.Run("mod64/big", func(b *testing.B) { benchmarkAddModBig(b, &big64SamplesLt, &big64Samples) })
+	b.Run("mod128/big", func(b *testing.B) { benchmarkAddModBig(b, &big128SamplesLt, &big128Samples) })
+	b.Run("mod192/big", func(b *testing.B) { benchmarkAddModBig(b, &big192SamplesLt, &big192Samples) })
+	b.Run("mod256/big", func(b *testing.B) { benchmarkAddModBig(b, &big256SamplesLt, &big256Samples) })
 }
 
 func BenchmarkMulMod(b *testing.B) {
+	benchmarkMulModUint256R := func(b *testing.B, factorsSamples, modSamples *[numSamples]Int) {
+		iter := (b.N + numSamples - 1) / numSamples
+
+		var mu [numSamples][5]uint64
+
+		for i := 0; i < numSamples; i++ {
+			mu[i] = Reciprocal(&modSamples[i])
+		}
+
+		b.ResetTimer()
+
+		for j := 0; j < numSamples; j++ {
+			x := factorsSamples[j]
+
+			for i := 0; i < iter; i++ {
+				x.MulModWithReciprocal(&x, &factorsSamples[j], &modSamples[j], &mu[j])
+			}
+		}
+	}
 	benchmarkMulModUint256 := func(b *testing.B, factorsSamples, modSamples *[numSamples]Int) {
-		var sink, x Int
-		for j := 0; j < b.N; j += numSamples {
-			for i := 0; i < numSamples; i++ {
-				y := factorsSamples[i]
-				sink.MulMod(&x, &y, &modSamples[i])
-				x = y
+		iter := (b.N + numSamples - 1) / numSamples
+
+		for j := 0; j < numSamples; j++ {
+			x := factorsSamples[j]
+
+			for i := 0; i < iter; i++ {
+				x.MulMod(&x, &factorsSamples[j], &modSamples[j])
 			}
 		}
 	}
 	benchmarkMulModBig := func(b *testing.B, factorsSamples, modSamples *[numSamples]big.Int) {
-		var sink, x big.Int
-		for j := 0; j < b.N; j += numSamples {
-			for i := 0; i < numSamples; i++ {
-				y := factorsSamples[i]
-				sink.Mul(&x, &y)
-				sink.Mod(&sink, &modSamples[i])
-				x = y
+		iter := (b.N + numSamples - 1) / numSamples
+
+		for j := 0; j < numSamples; j++ {
+			x := factorsSamples[j]
+
+			for i := 0; i < iter; i++ {
+				x.Mul(&x, &factorsSamples[j])
+				x.Mod(&x, &modSamples[j])
 			}
 		}
 	}
 
-	b.Run("small/uint256", func(b *testing.B) { benchmarkMulModUint256(b, &int32Samples, &int32SamplesLt) })
-	b.Run("small/big", func(b *testing.B) { benchmarkMulModBig(b, &big32Samples, &big32SamplesLt) })
-	b.Run("mod64/uint256", func(b *testing.B) { benchmarkMulModUint256(b, &int256Samples, &int64Samples) })
-	b.Run("mod64/big", func(b *testing.B) { benchmarkMulModBig(b, &big256Samples, &big64Samples) })
-	b.Run("mod128/uint256", func(b *testing.B) { benchmarkMulModUint256(b, &int256Samples, &int128Samples) })
-	b.Run("mod128/big", func(b *testing.B) { benchmarkMulModBig(b, &big256Samples, &big128Samples) })
-	b.Run("mod192/uint256", func(b *testing.B) { benchmarkMulModUint256(b, &int256Samples, &int192Samples) })
-	b.Run("mod192/big", func(b *testing.B) { benchmarkMulModBig(b, &big256Samples, &big192Samples) })
-	b.Run("mod256/uint256", func(b *testing.B) { benchmarkMulModUint256(b, &int256Samples, &int256SamplesLt) })
-	b.Run("mod256/big", func(b *testing.B) { benchmarkMulModBig(b, &big256Samples, &big256SamplesLt) })
+	b.Run("small/uint256", func(b *testing.B) { benchmarkMulModUint256(b, &int32SamplesLt, &int32Samples) })
+	b.Run("mod64/uint256", func(b *testing.B) { benchmarkMulModUint256(b, &int64SamplesLt, &int64Samples) })
+	b.Run("mod128/uint256", func(b *testing.B) { benchmarkMulModUint256(b, &int128SamplesLt, &int128Samples) })
+	b.Run("mod192/uint256", func(b *testing.B) { benchmarkMulModUint256(b, &int192SamplesLt, &int192Samples) })
+	b.Run("mod256/uint256", func(b *testing.B) { benchmarkMulModUint256(b, &int256SamplesLt, &int256Samples) })
+	b.Run("mod256/uint256r", func(b *testing.B) { benchmarkMulModUint256R(b, &int256SamplesLt, &int256Samples) })
+	b.Run("small/big", func(b *testing.B) { benchmarkMulModBig(b, &big32SamplesLt, &big32Samples) })
+	b.Run("mod64/big", func(b *testing.B) { benchmarkMulModBig(b, &big64SamplesLt, &big64Samples) })
+	b.Run("mod128/big", func(b *testing.B) { benchmarkMulModBig(b, &big128SamplesLt, &big128Samples) })
+	b.Run("mod192/big", func(b *testing.B) { benchmarkMulModBig(b, &big192SamplesLt, &big192Samples) })
+	b.Run("mod256/big", func(b *testing.B) { benchmarkMulModBig(b, &big256SamplesLt, &big256Samples) })
 }
 
 func benchmark_SdivLarge_Big(bench *testing.B) {
@@ -674,7 +768,7 @@ func benchmark_SdivLarge_Big(bench *testing.B) {
 	bench.ResetTimer()
 
 	for i := 0; i < bench.N; i++ {
-		U256(SDiv(new(big.Int), a, b))
+		u256(bigSDiv(new(big.Int), a, b))
 	}
 }
 
@@ -723,7 +817,7 @@ func Benchmark_EncodeHex(b *testing.B) {
 func Benchmark_DecodeHex(b *testing.B) {
 
 	var hexStrings []string
-	for _, z := range int256Samples {
+	for _, z := range &int256Samples {
 		hexStrings = append(hexStrings, (&z).Hex())
 	}
 
@@ -747,4 +841,60 @@ func Benchmark_DecodeHex(b *testing.B) {
 	}
 	b.Run("large/uint256", func(b *testing.B) { hexDecodeU256(b, &int256Samples) })
 	b.Run("large/big", func(b *testing.B) { hexDecodeBig(b, &big256Samples) })
+}
+
+func BenchmarkMulDivOverflow(b *testing.B) {
+	benchmarkUint256 := func(b *testing.B, factorsSamples, muldivSamples *[numSamples]Int) {
+		iter := (b.N + numSamples - 1) / numSamples
+
+		for j := 0; j < numSamples; j++ {
+			x := factorsSamples[j]
+
+			for i := 0; i < iter; i++ {
+				x.MulDivOverflow(&x, &factorsSamples[j], &muldivSamples[j])
+			}
+		}
+	}
+
+	benchmarkBig := func(b *testing.B, factorsSamples, muldivSamples *[numSamples]big.Int) {
+		iter := (b.N + numSamples - 1) / numSamples
+
+		for j := 0; j < numSamples; j++ {
+			x := factorsSamples[j]
+
+			for i := 0; i < iter; i++ {
+				x.Mul(&x, &factorsSamples[j])
+				x.Div(&x, &muldivSamples[j])
+			}
+		}
+	}
+
+	b.Run("small/uint256", func(b *testing.B) { benchmarkUint256(b, &int32SamplesLt, &int32Samples) })
+	b.Run("div64/uint256", func(b *testing.B) { benchmarkUint256(b, &int64SamplesLt, &int64Samples) })
+	b.Run("div128/uint256", func(b *testing.B) { benchmarkUint256(b, &int128SamplesLt, &int128Samples) })
+	b.Run("div192/uint256", func(b *testing.B) { benchmarkUint256(b, &int192SamplesLt, &int192Samples) })
+	b.Run("div256/uint256", func(b *testing.B) { benchmarkUint256(b, &int256SamplesLt, &int256Samples) })
+	b.Run("small/big", func(b *testing.B) { benchmarkBig(b, &big32SamplesLt, &big32Samples) })
+	b.Run("div64/big", func(b *testing.B) { benchmarkBig(b, &big64SamplesLt, &big64Samples) })
+	b.Run("div128/big", func(b *testing.B) { benchmarkBig(b, &big128SamplesLt, &big128Samples) })
+	b.Run("div192/big", func(b *testing.B) { benchmarkBig(b, &big192SamplesLt, &big192Samples) })
+	b.Run("div256/big", func(b *testing.B) { benchmarkBig(b, &big256SamplesLt, &big256Samples) })
+
+}
+
+func BenchmarkHashTreeRoot(b *testing.B) {
+	var (
+		z   = &Int{1, 2, 3, 4}
+		exp = [32]byte{1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0}
+	)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		r, err := z.HashTreeRoot()
+		if err != nil {
+			b.Fatal(err)
+		}
+		if r != exp {
+			b.Fatalf("have %v want %v", r, exp)
+		}
+	}
 }
