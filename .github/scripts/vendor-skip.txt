@@ -21,3 +21,15 @@ vendor/github.com/ethereum/go-ethereum/log/logger_test.go
 vendor/github.com/ethereum/go-ethereum/log/root.go
 vendor/github.com/ethereum/go-ethereum/log/syslog.go
 vendor/github.com/ethereum/go-ethereum/log/root_test.go
+# go-ethereum 1.15.6 updates libsecp256k1 (191 files, a new layout): the cgo package stays as in 1.15.5 (vendor-sync does not
+# copy the C sources below the package directory).
+vendor/github.com/ethereum/go-ethereum/crypto/secp256k1/.gitignore
+vendor/github.com/ethereum/go-ethereum/crypto/secp256k1/LICENSE
+vendor/github.com/ethereum/go-ethereum/crypto/secp256k1/curve.go
+vendor/github.com/ethereum/go-ethereum/crypto/secp256k1/dummy.go
+vendor/github.com/ethereum/go-ethereum/crypto/secp256k1/ext.h
+vendor/github.com/ethereum/go-ethereum/crypto/secp256k1/panic_cb.go
+vendor/github.com/ethereum/go-ethereum/crypto/secp256k1/scalar_mult_cgo.go
+vendor/github.com/ethereum/go-ethereum/crypto/secp256k1/scalar_mult_nocgo.go
+vendor/github.com/ethereum/go-ethereum/crypto/secp256k1/secp256.go
+vendor/github.com/ethereum/go-ethereum/crypto/secp256k1/secp256_test.go
