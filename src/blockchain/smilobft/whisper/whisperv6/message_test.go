@@ -195,13 +195,22 @@ func TestMessageSeal(t *testing.T) {
 		t.Fatalf("failed Wrap with seed %d: pow < target (%f vs. %f).", seed, pow, target)
 	}
 
-	params.WorkTime = 1
+	// The work time bounds the search for a nonce: a machine which hashes less in a second (a loaded one) needs more
+	// time for the same envelope and seed, the best nonce of the search being a deterministic function of the number
+	// of nonces tried. A fixed second failed with "pow too small 17.65" on a loaded machine: give the search the time it
+	// needs, a second first and up to 16 seconds at most.
 	params.PoW = 1000000000.0
-	env.Seal(params)
-	env.calculatePoW(0)
-	pow = env.PoW()
-	if pow < 2*target {
-		t.Fatalf("failed Wrap with seed %d: pow too small %f.", seed, pow)
+	for workTime := 1; ; workTime *= 2 {
+		params.WorkTime = uint32(workTime)
+		env.Seal(params)
+		env.calculatePoW(0)
+		pow = env.PoW()
+		if pow >= 2*target {
+			break
+		}
+		if workTime >= 16 {
+			t.Fatalf("failed Wrap with seed %d: pow too small %f after a work time of %d seconds.", seed, pow, workTime)
+		}
 	}
 }
 

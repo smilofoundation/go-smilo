@@ -153,24 +153,10 @@ func GetAPIs(apiBackend Backend) []rpc.API {
 		},
 	}
 
-	//reverted EIP-209, made it optional
-	solcpath := apiBackend.GetSolcPath()
-	if solcpath != "" {
-		log.Warn("Solc compiler is enabled, will add endpoints ... ")
-		c := &compilerAPI{solc: solcpath}
-
-		endpoints = append(endpoints, rpc.API{
-			Namespace: "eth",
-			Version:   "1.0",
-			Service:   (*PublicCompilerAPI)(c),
-			Public:    true,
-		})
-		endpoints = append(endpoints, rpc.API{
-			Namespace: "admin",
-			Version:   "1.0",
-			Service:   (*CompilerAdminAPI)(c),
-			Public:    true,
-		})
+	// go-ethereum 1.10.18 removed the solc and vyper integration (eth_compileSolidity, eth_getCompilers,
+	// admin_setSolc): the flag stays so that the command lines and config files of the earlier releases start.
+	if apiBackend.GetSolcPath() != "" {
+		log.Warn("--solc has no effect any more: the Solidity compiler integration of the node is gone (go-ethereum 1.10.18), compile outside of the node")
 	}
 
 	codeanalysisPath := apiBackend.GetSmiloCodeAnalysisPath()

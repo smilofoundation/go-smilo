@@ -22,7 +22,6 @@ import (
 	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
-	"io/ioutil"
 	"math/big"
 	"math/rand"
 	"os"
@@ -2429,7 +2428,7 @@ func testTransactionJournaling(t *testing.T, nolocals bool) {
 	//t.Parallel()
 
 	// Create a temporary file for the journal
-	file, err := ioutil.TempFile("", "")
+	file, err := os.CreateTemp("", "")
 	if err != nil {
 		t.Fatalf("failed to create temporary journal: %v", err)
 	}

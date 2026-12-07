@@ -2,8 +2,17 @@ package goja
 
 import (
 	"github.com/dop251/goja/parser"
+	"github.com/dop251/goja/unistring"
 	"testing"
 )
+
+func TestTaggedTemplateArgExport(t *testing.T) {
+	vm := New()
+	vm.Set("f", func(v Value) {
+		v.Export()
+	})
+	vm.RunString("f`test`")
+}
 
 func TestVM1(t *testing.T) {
 	r := &Runtime{}
@@ -14,7 +23,7 @@ func TestVM1(t *testing.T) {
 	vm.prg = &Program{
 		values: []Value{valueInt(2), valueInt(3), asciiString("test")},
 		code: []instruction{
-			bindName("v"),
+			&bindGlobal{vars: []unistring.String{"v"}},
 			newObject,
 			setGlobal("v"),
 			loadVal(2),
@@ -23,7 +32,7 @@ func TestVM1(t *testing.T) {
 			add,
 			setElem,
 			pop,
-			getVar1("v"),
+			loadDynamic("v"),
 			halt,
 		},
 	}
@@ -33,7 +42,7 @@ func TestVM1(t *testing.T) {
 	rv := vm.pop()
 
 	if obj, ok := rv.(*Object); ok {
-		if v := obj.self.getStr("test").ToInteger(); v != 5 {
+		if v := obj.self.getStr("test", nil).ToInteger(); v != 5 {
 			t.Fatalf("Unexpected property value: %v", v)
 		}
 	} else {
@@ -51,78 +60,34 @@ func TestEvalVar(t *testing.T) {
 	test();
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
-var jumptable = []func(*vm, *instr){
-	f_jump,
-	f_halt,
-}
-
-func f_jump(vm *vm, i *instr) {
-	vm.pc += i.prim
-}
-
-func f_halt(vm *vm, i *instr) {
-	vm.halt = true
-}
-
-func f_loadVal(vm *vm, i *instr) {
-	vm.push(vm.prg.values[i.prim])
-	vm.pc++
-}
-
-func f_add(vm *vm) {
-	right := vm.stack[vm.sp-1]
-	left := vm.stack[vm.sp-2]
-
-	if o, ok := left.(*Object); ok {
-		left = o.self.toPrimitive()
-	}
-
-	if o, ok := right.(*Object); ok {
-		right = o.self.toPrimitive()
-	}
-
-	var ret Value
-
-	leftString, isLeftString := left.assertString()
-	rightString, isRightString := right.assertString()
-
-	if isLeftString || isRightString {
-		if !isLeftString {
-			leftString = left.ToString()
-		}
-		if !isRightString {
-			rightString = right.ToString()
-		}
-		ret = leftString.concat(rightString)
-	} else {
-		if leftInt, ok := left.assertInt(); ok {
-			if rightInt, ok := right.assertInt(); ok {
-				ret = intToValue(int64(leftInt) + int64(rightInt))
-			} else {
-				ret = floatToValue(float64(leftInt) + right.ToFloat())
-			}
-		} else {
-			ret = floatToValue(left.ToFloat() + right.ToFloat())
+func TestResolveMixedStack1(t *testing.T) {
+	const SCRIPT = `
+	function test(arg) {
+		var a = 1;
+		var scope = {};
+		(function() {return arg})(); // move arguments to stash
+		with (scope) {
+			a++; // resolveMixedStack1 here
+			return a + arg;
 		}
 	}
+	test(40);
+	`
 
-	vm.stack[vm.sp-2] = ret
-	vm.sp--
-	vm.pc++
+	testScript(SCRIPT, valueInt(42), t)
 }
 
-type instr struct {
-	code int
-	prim int
-	arg  interface{}
-}
-
-type jumparg struct {
-	offset int
-	other  string
+func TestNewArrayFromIterClosed(t *testing.T) {
+	const SCRIPT = `
+	const [a, ...other] = [];
+	assert.sameValue(a, undefined);
+	assert(Array.isArray(other));
+	assert.sameValue(other.length, 0);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
 func BenchmarkVmNOP2(b *testing.B) {
@@ -156,87 +121,6 @@ func BenchmarkVmNOP2(b *testing.B) {
 		if vm.sp != 0 {
 			b.Fatalf("Unexpected sp: %d", vm.sp)
 		}*/
-	}
-}
-
-func BenchmarkVmNOP1(b *testing.B) {
-	prg := []instr{
-		{code: 2, prim: 0},
-		{code: 2, prim: 1},
-		{code: 3},
-		{code: 1},
-	}
-
-	r := &Runtime{}
-	r.init()
-
-	vm := r.vm
-	vm.prg = &Program{
-		values: []Value{intToValue(2), intToValue(3)},
-	}
-	for i := 0; i < b.N; i++ {
-		vm.halt = false
-		vm.pc = 0
-	L:
-		for {
-			instr := &prg[vm.pc]
-			//jumptable[instr.code](vm, instr)
-			switch instr.code {
-			case 10:
-				vm.pc += 1
-			case 11:
-				vm.pc += 2
-			case 12:
-				vm.pc += 3
-			case 13:
-				vm.pc += 4
-			case 14:
-				vm.pc += 5
-			case 15:
-				vm.pc += 6
-			case 16:
-				vm.pc += 7
-			case 17:
-				vm.pc += 8
-			case 18:
-				vm.pc += 9
-			case 19:
-				vm.pc += 10
-			case 20:
-				vm.pc += 11
-			case 21:
-				vm.pc += 12
-			case 22:
-				vm.pc += 13
-			case 23:
-				vm.pc += 14
-			case 24:
-				vm.pc += 15
-			case 25:
-				vm.pc += 16
-			case 0:
-				//vm.pc += instr.prim
-				f_jump(vm, instr)
-			case 1:
-				break L
-			case 2:
-				f_loadVal(vm, instr)
-			case 3:
-				f_add(vm)
-			default:
-				jumptable[instr.code](vm, instr)
-			}
-
-		}
-		r := vm.pop()
-		if r.ToInteger() != 5 {
-			b.Fatalf("Unexpected result: %+v", r)
-		}
-		if vm.sp != 0 {
-			b.Fatalf("Unexpected sp: %d", vm.sp)
-		}
-
-		//vm.sp -= 1
 	}
 }
 
@@ -308,7 +192,7 @@ fib(35);
 	}
 
 	c := newCompiler()
-	c.compile(prg)
+	c.compile(prg, false, false, true)
 	c.p.dumpCode(b.Logf)
 
 	r := &Runtime{}
@@ -322,7 +206,7 @@ fib(35);
 
 	vm.prg = c.p
 	vm.run()
-	v := vm.pop()
+	v := vm.result
 
 	b.Logf("stack size: %d", len(vm.stack))
 	b.Logf("stashAllocs: %d", vm.stashAllocs)
@@ -386,5 +270,14 @@ func BenchmarkFuncCall(b *testing.B) {
 		}
 	} else {
 		b.Fatal("f is not a function")
+	}
+}
+
+func BenchmarkAssertInt(b *testing.B) {
+	v := intToValue(42)
+	for i := 0; i < b.N; i++ {
+		if i, ok := v.(valueInt); !ok || int64(i) != 42 {
+			b.Fatal()
+		}
 	}
 }
