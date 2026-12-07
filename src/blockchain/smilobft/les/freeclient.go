@@ -56,7 +56,7 @@ type freeClientPool struct {
 	connectedCap               uint64
 
 	addressMap            map[string]*freeClientPoolEntry
-	connPool, disconnPool *prque.Prque
+	connPool, disconnPool *prque.Prque[int64, any]
 	startupTime           mclock.AbsTime
 	logOffsetAtStartup    int64
 }
@@ -71,8 +71,8 @@ func newFreeClientPool(db ethdb.Database, freeClientCap uint64, totalLimit int, 
 		db:            db,
 		clock:         clock,
 		addressMap:    make(map[string]*freeClientPoolEntry),
-		connPool:      prque.New(poolSetIndex),
-		disconnPool:   prque.New(poolSetIndex),
+		connPool:      prque.New[int64, any](poolSetIndex),
+		disconnPool:   prque.New[int64, any](poolSetIndex),
 		freeClientCap: freeClientCap,
 		totalLimit:    totalLimit,
 		removePeer:    removePeer,

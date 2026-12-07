@@ -56,6 +56,9 @@ github.com/davecgh/go-spew/spew
 # github.com/deckarep/golang-set v1.7.1
 ## explicit
 github.com/deckarep/golang-set
+# github.com/deckarep/golang-set/v2 v2.1.0
+## explicit; go 1.18
+github.com/deckarep/golang-set/v2
 # github.com/dlclark/regexp2 v1.4.1-0.20201116162257-a2a8dda75c91
 ## explicit
 github.com/dlclark/regexp2
@@ -76,8 +79,8 @@ github.com/dop251/goja/unistring
 # github.com/edsrzf/mmap-go v0.0.0-20170320065105-0bce6a688712
 ## explicit
 github.com/edsrzf/mmap-go
-# github.com/ethereum/go-ethereum v1.10.26
-## explicit
+# github.com/ethereum/go-ethereum v1.11.0
+## explicit; go 1.18
 github.com/ethereum/go-ethereum
 github.com/ethereum/go-ethereum/accounts
 github.com/ethereum/go-ethereum/accounts/abi
@@ -94,6 +97,7 @@ github.com/ethereum/go-ethereum/common/fdlimit
 github.com/ethereum/go-ethereum/common/hexutil
 github.com/ethereum/go-ethereum/common/math
 github.com/ethereum/go-ethereum/common/mclock
+github.com/ethereum/go-ethereum/common/lru
 github.com/ethereum/go-ethereum/common/prque
 github.com/ethereum/go-ethereum/consensus
 github.com/ethereum/go-ethereum/consensus/clique
@@ -412,6 +416,9 @@ golang.org/x/crypto/sha3
 golang.org/x/crypto/ssh
 golang.org/x/crypto/ssh/internal/bcrypt_pbkdf
 golang.org/x/crypto/ssh/terminal
+# golang.org/x/exp v0.0.0-20230206171751-46f607a40771
+## explicit; go 1.18
+golang.org/x/exp/constraints
 # golang.org/x/net v0.0.0-20200822124328-c89045814202
 ## explicit
 golang.org/x/net/context

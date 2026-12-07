@@ -73,8 +73,8 @@ type clientPool struct {
 	connectedMap                     map[enode.ID]*clientInfo
 	posBalanceMap                    map[enode.ID]*posBalance
 	negBalanceMap                    map[string]*negBalance
-	connectedQueue                   *prque.LazyQueue
-	posBalanceQueue, negBalanceQueue *prque.Prque
+	connectedQueue                   *prque.LazyQueue[int64, any]
+	posBalanceQueue, negBalanceQueue *prque.Prque[int64, any]
 	posFactors, negFactors           priceFactors
 	posBalanceAccessCounter          int64
 	startupTime                      mclock.AbsTime
@@ -146,9 +146,9 @@ func newClientPool(db ethdb.Database, freeClientCap uint64, queueLimit int, cloc
 		connectedMap:    make(map[enode.ID]*clientInfo),
 		posBalanceMap:   make(map[enode.ID]*posBalance),
 		negBalanceMap:   make(map[string]*negBalance),
-		connectedQueue:  prque.NewLazyQueue(connSetIndex, func(a interface{}) int64 { return connPriority(a, clock.Now()) }, connMaxPriority, clock, lazyQueueRefresh),
-		negBalanceQueue: prque.New(negSetIndex),
-		posBalanceQueue: prque.New(posSetIndex),
+		connectedQueue:  prque.NewLazyQueue[int64, any](connSetIndex, func(a interface{}) int64 { return connPriority(a, clock.Now()) }, connMaxPriority, clock, lazyQueueRefresh),
+		negBalanceQueue: prque.New[int64, any](negSetIndex),
+		posBalanceQueue: prque.New[int64, any](posSetIndex),
 		freeClientCap:   freeClientCap,
 		queueLimit:      queueLimit,
 		removePeer:      removePeer,

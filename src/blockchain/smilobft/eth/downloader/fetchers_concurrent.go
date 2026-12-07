@@ -92,8 +92,8 @@ func (d *Downloader) concurrentFetch(queue typedQueue, beaconMode bool) error {
 		}
 	}()
 	ordering := make(map[*eth.Request]int)
-	timeouts := prque.New(func(data interface{}, index int) {
-		ordering[data.(*eth.Request)] = index
+	timeouts := prque.New[int64, *eth.Request](func(data *eth.Request, index int) {
+		ordering[data] = index
 	})
 
 	timeout := time.NewTimer(0)
@@ -275,7 +275,7 @@ func (d *Downloader) concurrentFetch(queue typedQueue, beaconMode bool) error {
 				timeout.Reset(at.Sub(now))
 				continue
 			}
-			req := item.(*eth.Request)
+			req := item
 
 			// Stop tracking the timed out request from a timing perspective,
 			// cancel it, so it's not considered in-flight anymore, but keep
