@@ -51,6 +51,10 @@ type ChainHeaderReader interface {
 
 	// GetHeaderByHash retrieves a block header from the database by its hash.
 	GetHeaderByHash(hash common.Hash) *types.Header
+
+	// EpochByHeight retrieves the epoch (committee, epoch boundaries, eip1559 parameters) of a block height
+	// (Autonity 1.1.1: the headers have the epoch only at the epoch blocks).
+	EpochByHeight(height uint64) (*types.EpochInfo, error)
 }
 
 // ChainReader defines a small collection of methods needed to access the local
@@ -133,6 +137,20 @@ type Engine interface {
 
 	// Close terminates any background threads maintained by the consensus engine.
 	Close() error
+}
+
+// EpochEngine is implemented by the engines of the chains whose blocks end epochs (Tendermint, Autonity 1.1.1).
+type EpochEngine interface {
+	// FinalizeEpoch runs the post-transaction state modifications of a block: the finalization of the protocol
+	// contracts. It returns the receipt of the finalization, which is the last of the block, the epoch which the
+	// block ends (nil when it ends none) and the configuration of the contracts.
+	FinalizeEpoch(chain ChainReader, header *types.Header, state *state.StateDB, txs []*types.Transaction,
+		uncles []*types.Header, receipts []*types.Receipt) (*types.Receipt, *types.Epoch, *types.ContractsConfig, error)
+
+	// FinalizeAndAssemble is Finalize of the engine which also gives the contracts config. The receipt of the
+	// finalization is appended to the receipts, which the caller has to keep: they are the receipts of the block.
+	FinalizeAndAssemble(chain ChainReader, header *types.Header, state *state.StateDB, txs []*types.Transaction,
+		uncles []*types.Header, receipts *[]*types.Receipt) (*types.Block, *types.ContractsConfig, error)
 }
 
 // Handler should be implemented is the consensus needs to handle and send peer's message

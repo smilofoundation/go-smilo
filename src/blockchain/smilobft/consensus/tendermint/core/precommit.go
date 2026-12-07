@@ -2,24 +2,24 @@ package core
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
+	"go-smilo/src/blockchain/smilobft/core/types"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/metrics"
-	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
 type Precommiter struct {
 	*Core
 }
 
-func (c *Precommiter) SendPrecommit(ctx context.Context, isNil bool) {
+func (c *Precommiter) SendPrecommit(_ context.Context, isNil bool) {
 	value := common.Hash{}
 	if !isNil {
 		proposal := c.curRoundMessages.Proposal()
@@ -32,8 +32,14 @@ func (c *Precommiter) SendPrecommit(ctx context.Context, isNil bool) {
 	} else {
 		c.logger.Info("Precommiting on nil", "round", c.Round(), "height", c.Height().Uint64())
 	}
-	self := c.LastHeader().CommitteeMember(c.address)
-	precommit := message.NewPrecommit(c.Round(), c.Height().Uint64(), value, c.backend.Sign, self, len(c.CommitteeSet().Committee()))
+	self, err := c.CommitteeSet().MemberByAddress(c.address)
+	if err != nil {
+		// it can happen in edge case addressed by docker e2e test, that is a validator resets at the epoch boundary,
+		// after which it leaves the committee, we cannot panic it in that case.
+		c.logger.Error("Validator is no longer in current committee", "err", err, "validator", c.address.String())
+		return
+	}
+	precommit := message.NewPrecommit(c.Round(), c.Height().Uint64(), value, c.backend.Sign, self, c.CommitteeSet().Committee().Len())
 	c.LogPrecommitMessageEvent("Precommit sent", precommit)
 	c.sentPrecommit = true
 	c.Broadcaster().Broadcast(precommit)
@@ -54,32 +60,26 @@ func (c *Precommiter) HandlePrecommit(ctx context.Context, precommit *message.Pr
 		// We are receiving a precommit for an old round. We need to check if we have now a quorum
 		// in this old round.
 		roundMessages := c.messages.GetOrCreate(precommit.R())
-		roundMessages.AddPrecommit(precommit)
-		start := time.Now()
-		c.backend.Post(events.PowerChangeEvent{Height: c.Height().Uint64(), Round: c.Round(), Code: message.PrecommitCode, Value: precommit.Value()})
-		BackendPostBg.Add(time.Since(start).Nanoseconds())
+		precommitContributed := roundMessages.AddPrecommit(precommit)
 
 		oldRoundProposal := roundMessages.Proposal()
 		if oldRoundProposal == nil {
-			return constants.ErrOldRoundMessage
+			return errors.Join(constants.ErrOldRoundMessage, redundancyError(precommitContributed))
 		}
 
 		// Line 49 in Algorithm 1 of The latest gossip on BFT consensus
 		_ = c.quorumPrecommitsCheck(ctx, oldRoundProposal, roundMessages.IsProposalVerified())
-		return constants.ErrOldRoundMessage
+		return errors.Join(constants.ErrOldRoundMessage, redundancyError(precommitContributed))
 	}
 
 	// Precommit if for current round from here
 	// We don't care about which step we are in to accept a precommit, since it has the highest importance
 
-	c.curRoundMessages.AddPrecommit(precommit)
-	start := time.Now()
-	c.backend.Post(events.PowerChangeEvent{Height: c.Height().Uint64(), Round: c.Round(), Code: message.PrecommitCode, Value: precommit.Value()})
-	BackendPostBg.Add(time.Since(start).Nanoseconds())
+	precommitContributed := c.curRoundMessages.AddPrecommit(precommit)
 	c.LogPrecommitMessageEvent("MessageEvent(Precommit): Received", precommit)
 
 	c.currentPrecommitChecks(ctx)
-	return nil
+	return redundancyError(precommitContributed)
 }
 
 func (c *Precommiter) HandleCommit(ctx context.Context) {
@@ -104,7 +104,7 @@ func (c *Precommiter) LogPrecommitMessageEvent(message string, precommit *messag
 		"msgRound", precommit.R(),
 		"currentStep", c.step,
 		"isProposer", log.Lazy{Fn: c.IsProposer},
-		"currentProposer", log.Lazy{Fn: func() types.CommitteeMember { return c.CommitteeSet().GetProposer(c.Round()) }},
+		"currentProposer", log.Lazy{Fn: func() *types.CommitteeMember { return c.CommitteeSet().GetProposer(c.Round()) }},
 		"isNilMsg", precommit.Value() == common.Hash{},
 		"value", precommit.Value(),
 		"totalVotes", log.Lazy{Fn: c.curRoundMessages.PrecommitsTotalPower},

@@ -126,6 +126,7 @@ var (
 		utils.ListenPortFlag,
 		utils.ConsensusListenPortFlag,
 		utils.ConsensusNATFlag,
+		utils.NoGossip,
 		utils.MaxPeersFlag,
 		utils.MaxPendingPeersFlag,
 		utils.MiningEnabledFlag,
@@ -173,7 +174,6 @@ var (
 		utils.GpoIgnoreGasPriceFlag,
 		utils.EWASMInterpreterFlag,
 		utils.EVMInterpreterFlag,
-		utils.NoGossip,
 		configFileFlag,
 		// Quorum
 		utils.QuorumImmutabilityThreshold,

@@ -4,7 +4,7 @@
 // The go-ethereum library is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Lesser General Public License as published by
 // the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
+// (at your option) interface{} later version.
 //
 // The go-ethereum library is distributed in the hope that it will be useful,
 // but WITHOUT ANY WARRANTY; without even the implied warranty of
@@ -17,46 +17,47 @@
 package backend
 
 import (
-	"github.com/ethereum/go-ethereum/common"
+	"fmt"
+
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/rpc"
+
+	"github.com/ethereum/go-ethereum/common"
 )
 
 // API is a user facing RPC API to dump BFT state
 type API struct {
-	chain        consensus.ChainReader
-	tendermint   *Backend
-	getCommittee func(header *types.Header, chain consensus.ChainReader) (types.Committee, error)
+	chain      consensus.ChainReader
+	tendermint *Backend
 }
 
 // GetCommittee retrieves the list of authorized committee at the specified block.
-func (api *API) GetCommittee(number *rpc.BlockNumber) (types.Committee, error) {
-	header := api.chain.GetHeaderByNumber(uint64(*number))
-	if header == nil {
-		return nil, errUnknownBlock
+func (api *API) GetCommittee(number *rpc.BlockNumber) (*types.Committee, error) {
+	if number == nil {
+		return nil, fmt.Errorf("block number cannot be nil")
 	}
-	committee, err := api.getCommittee(header, api.chain)
+	epoch, err := api.tendermint.EpochByHeight(uint64(*number))
 	if err != nil {
 		return nil, err
 	}
-	return committee, nil
+	return epoch.Committee, nil
 }
 
 // GetCommitteeAtHash retrieves the state snapshot at a given block.
-func (api *API) GetCommitteeAtHash(hash common.Hash) (types.Committee, error) {
+func (api *API) GetCommitteeAtHash(hash common.Hash) (*types.Committee, error) {
 	header := api.chain.GetHeaderByHash(hash)
 	if header == nil {
 		return nil, errUnknownBlock
 	}
-	committee, err := api.getCommittee(header, api.chain)
+	epoch, err := api.tendermint.EpochByHeight(header.Number.Uint64())
 	if err != nil {
 		return nil, err
 	}
-	return committee, nil
+	return epoch.Committee, nil
 }
 
 // Get Autonity contract address

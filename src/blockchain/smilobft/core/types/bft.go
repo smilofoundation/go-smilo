@@ -20,10 +20,8 @@ import (
 	"bytes"
 	"errors"
 	"io"
-	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
@@ -124,7 +122,7 @@ func BFTFilteredHeader(h *Header, keepSeal bool) *Header {
 		if !keepSeal {
 			newHeader.ProposerSeal = []byte{}
 		}
-		newHeader.QuorumCertificate = AggregateSignature{}
+		newHeader.QuorumCertificate = nil
 		newHeader.Round = 0
 		newHeader.Extra = []byte{}
 	} else {
@@ -310,8 +308,8 @@ func WriteCommittedSeals(h *Header, committedSeals [][]byte) error {
 }
 
 // WriteQuorumCertificate writes the quorum certificate (the aggregate of the precommits) into a Tendermint header.
-func WriteQuorumCertificate(h *Header, quorumCertificate AggregateSignature) error {
-	if quorumCertificate.Signature == nil || quorumCertificate.Signers == nil || quorumCertificate.Signers.Len() == 0 {
+func WriteQuorumCertificate(h *Header, quorumCertificate *AggregateSignature) error {
+	if quorumCertificate == nil || quorumCertificate.Signature == nil || quorumCertificate.Signers == nil || quorumCertificate.Signers.Len() == 0 {
 		return ErrInvalidQuorumCertificate
 	}
 	h.QuorumCertificate = quorumCertificate.Copy()
@@ -336,30 +334,4 @@ func GetSignatureAddress(data []byte, sig []byte) (common.Address, error) {
 		return common.Address{}, err
 	}
 	return crypto.PubkeyToAddress(*pubkey), nil
-}
-
-// String lists the members with the bytes of their consensus keys (the decoded key of a member which was made by
-// hand may be missing).
-func (c Committee) String() string {
-	var ret string
-	for _, val := range c {
-		ret += "[" + val.Address.String() + " - " + val.VotingPower.String() + " - " + hexutil.Encode(val.ConsensusKeyBytes) + "] " //nolint
-	}
-	return ret
-}
-
-func (c Committee) Len() int {
-	return len(c)
-}
-
-func (c Committee) Less(i, j int) bool {
-	return strings.Compare(c[i].String(), c[j].String()) < 0
-}
-
-func (c Committee) Swap(i, j int) {
-	c[i], c[j] = c[j], c[i]
-}
-
-func (m CommitteeMember) String() string {
-	return m.Address.String()
 }

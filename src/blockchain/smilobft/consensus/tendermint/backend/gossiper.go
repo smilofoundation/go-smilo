@@ -1,17 +1,30 @@
 package backend
 
 import (
-	"math/big"
-	"time"
+	"fmt"
+	"math"
+	"math/rand"
+
+	"go-smilo/src/blockchain/smilobft/cmn/fixsizecache"
+	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/router/interfaces"
+	"go-smilo/src/blockchain/smilobft/core/types"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
-	"go-smilo/src/blockchain/smilobft/cmn/fixsizecache"
-	"go-smilo/src/blockchain/smilobft/consensus"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
-	"go-smilo/src/blockchain/smilobft/core/types"
+	"github.com/ethereum/go-ethereum/metrics"
+	"github.com/ethereum/go-ethereum/rlp"
+)
+
+type msgRouter interface {
+	SetBroadcaster(broadcaster interfaces.PeerFinder)
+	Forward(committee *types.Committee, m message.Msg, sender common.Address, recipients []common.Address)
+}
+
+var (
+	slowGossipCounter = metrics.GetOrRegisterCounter("gossiper/slowGossip", nil) //nolint:goconst
+	gossipCounter     = metrics.GetOrRegisterCounter("gossiper/Gossip", nil)     //nolint:goconst
 )
 
 type Gossiper struct {
@@ -20,19 +33,28 @@ type Gossiper struct {
 	broadcaster   consensus.Broadcaster
 	logger        log.Logger
 	stopped       chan struct{}
+	router        msgRouter
 }
 
-func NewGossiper(knownMessages *fixsizecache.Cache, address common.Address, logger log.Logger, stopped chan struct{}) *Gossiper {
+func NewGossiper(
+	knownMessages *fixsizecache.Cache,
+	address common.Address,
+	logger log.Logger,
+	stopped chan struct{},
+	router msgRouter,
+) *Gossiper {
 	return &Gossiper{
 		knownMessages: knownMessages,
 		address:       address,
 		logger:        logger,
 		stopped:       stopped,
+		router:        router,
 	}
 }
 
 func (g *Gossiper) SetBroadcaster(broadcaster consensus.Broadcaster) {
 	g.broadcaster = broadcaster
+	g.router.SetBroadcaster(broadcaster)
 }
 
 func (g *Gossiper) Broadcaster() consensus.Broadcaster {
@@ -51,75 +73,84 @@ func (g *Gossiper) UpdateStopChannel(stopCh chan struct{}) {
 	g.stopped = stopCh
 }
 
-func (g *Gossiper) Gossip(committee types.Committee, message message.Msg) {
-	now := time.Now()
-	defer func() {
-		core.GossipBg.Add(time.Since(now).Nanoseconds())
-	}()
-	hash := message.Hash()
-	if !g.knownMessages.Contains(hash) {
-		g.knownMessages.Add(hash, true)
+func (g *Gossiper) SlowGossip(committee *types.Committee, msg message.Msg, sender common.Address, clusteringThreshold int64) {
+	// only gossip to very small committee
+	numTargets := len(committee.Members)
+	targetIndices := rand.Perm(numTargets) // target indices to select from the full committee
+	if int64(numTargets) > clusteringThreshold {
+		numTargets = int(math.Sqrt(float64(numTargets)))
 	}
-	if g.broadcaster == nil {
-		return
+	recipients := make([]common.Address, numTargets)
+	for i := 0; i < numTargets; i++ {
+		recipients[i] = committee.Members[targetIndices[i]].Address
 	}
-	code := NetworkCodes[message.Code()]
-	payload := message.Payload()
-	for _, val := range committee {
-		if val.Address == g.address {
-			continue
-		}
-		if p, ok := g.broadcaster.FindPeer(val.Address); ok {
-			if p.Cache().Contains(hash) {
-				// This peer had this event, skip it
-				continue
-			}
-			p.Cache().Add(hash, true)
-			go p.SendRaw(code, payload) //nolint
-		}
+	// self message caching only if it is a message that has been locally created.
+	// this can happen for proposals and votes of the local validator + aggregates created locally
+	if sender == g.address {
+		g.knownMessages.Add(msg.Hash(), true)
 	}
+	if metrics.Enabled {
+		slowGossipCounter.Inc(1)
+	}
+	g.router.Forward(committee, msg, sender, recipients)
 }
 
-func (g *Gossiper) AskSync(header *types.Header) {
+func (g *Gossiper) Gossip(committee *types.Committee, msg message.Msg, sender common.Address) {
+	// self message caching only if it is a message that has been locally created.
+	// this can happen for proposals and votes of the local validator + aggregates created locally
+	if sender == g.address {
+		g.knownMessages.Add(msg.Hash(), true)
+	}
+	if metrics.Enabled {
+		gossipCounter.Inc(1) // increment gossip counter
+	}
+	g.router.Forward(committee, msg, sender, nil)
+}
 
-	targets := make([]common.Address, 0, len(header.Committee))
-	for _, val := range header.Committee {
+func (g *Gossiper) AskSync(committee *types.Committee, syncMsg *message.AskSyncMsg, clusteringThreshold int64) error {
+	// bail out early if we don't have a broadcaster
+	if g.broadcaster == nil {
+		return fmt.Errorf("broadcaster not initialized")
+	}
+
+	encoded, err := rlp.EncodeToBytes(syncMsg)
+	if err != nil {
+		log.Error("Error encoding sync msg", "err", err)
+		panic("cannot encode sync message")
+	}
+
+	var numTargets int
+	if int64(committee.Len()) > clusteringThreshold {
+		numTargets = int(math.Sqrt(float64(committee.Len())))
+	} else {
+		numTargets = committee.Len()
+	}
+	indexes := rand.Perm(committee.Len())
+	targets := make([]common.Address, 0, numTargets)
+	for index := range indexes {
+		val := committee.MemberByIndex(index)
 		if val.Address != g.address {
 			targets = append(targets, val.Address)
 		}
-	}
-
-	if g.broadcaster != nil && len(targets) > 0 {
-		for {
-			ps := g.broadcaster.FindPeers(targets)
-			// If we didn't find any peers try again in 10ms or exit if we have
-			// been stopped.
-			if len(ps) == 0 {
-				t := time.NewTimer(retryPeriod * time.Millisecond)
-				select {
-				case <-t.C:
-					continue
-				case <-g.stopped:
-					return
-				}
-			}
-			count := new(big.Int)
-			for addr, p := range ps {
-				//ask to a quorum nodes to sync, 1 must then be honest and updated
-				if count.Cmp(bft.Quorum(header.TotalVotingPower())) >= 0 {
-					break
-				}
-				g.logger.Debug("Asking sync to", "addr", addr)
-				go p.Send(SyncNetworkMsg, []byte{}) //nolint
-
-				member := header.CommitteeMember(addr)
-				if member == nil {
-					g.logger.Error("could not retrieve member from address")
-					continue
-				}
-				count.Add(count, member.VotingPower)
-			}
+		if len(targets) == numTargets {
 			break
 		}
 	}
+
+	// bail out if the local validator is the only one in the committee
+	if len(targets) == 0 {
+		return fmt.Errorf("no one to ask sync to")
+	}
+
+	ps := g.broadcaster.FindPeers(targets)
+	// bail out if we cannot find interface{} peers
+	if len(ps) == 0 {
+		return fmt.Errorf("cannot find interface{} peers")
+	}
+
+	for addr, p := range ps {
+		g.logger.Debug("Asking sync to", "addr", addr)
+		go p.Send(message.SyncNetworkMsg, encoded) //nolint
+	}
+	return nil
 }

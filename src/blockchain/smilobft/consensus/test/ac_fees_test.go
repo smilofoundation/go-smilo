@@ -99,19 +99,39 @@ func TestACGasFeesReachTheContract(t *testing.T) {
 			require.Equal(t, total, mined, "every transfer was mined")
 			require.True(t, paid.Sign() > 0)
 
-			// The contract keeps what was paid since the last epoch and hands the rest out at the end of an epoch: the
-			// self bonded part to the treasury of each validator, the rest to its liquid contract (0.12.0). The
-			// contract counts what it handed out (the stakes of this test are equal and the fees divide by them, so nothing is left over by the rounding).
+			// The contract keeps what was paid since the last epoch and hands it out at the end of an epoch (Autonity
+			// 1.1.1): to the treasury of the proposers and the liquid contracts of the validators, a part is withheld
+			// in the pool, a part goes to the oracle voters. The accounts of the validators (their treasuries) pay
+			// the gas, so the fees only move between the contract and these accounts and the sum of their balances
+			// changes by what the transfers moved out of them: if a fee went anywhere else (the coinbase, nowhere)
+			// the sum would not match.
 			st, _, err := chain.State()
 			require.NoError(t, err)
-			held := new(big.Int).Set(st.GetBalance(params.AutonityContractAddress))
-			reader := interact(validators["V2"].rpcPort)
-			defer reader.close()
-			redistributed, err := reader.call(head).totalRedistributed()
+			genesisState, _, err := chain.StateAt(chain.GetBlockByNumber(0).Root())
 			require.NoError(t, err)
-			held.Add(held, redistributed)
-			t.Logf("paid by the transactions %v, held by the contract %v, redistributed %v", paid, st.GetBalance(params.AutonityContractAddress), redistributed)
-			require.Equal(t, paid.String(), held.String(), "the gas paid reaches the contract, which hands it to the stake (what it holds and what it handed out)")
+			accounts := map[common.Address]struct{}{params.AutonityContractAddress: {}}
+			for _, v := range validators {
+				accounts[v.address] = struct{}{} // the treasury of a validator is its node address
+				accounts[crypto.PubkeyToAddress(v.oracleKey.PublicKey)] = struct{}{}
+				val, err := interact(validators["V2"].rpcPort).call(head).getValidator(v.address)
+				require.NoError(t, err)
+				accounts[val.LiquidStateContract] = struct{}{}
+			}
+			change := new(big.Int)
+			for address := range accounts {
+				change.Add(change, st.GetBalance(address))
+				change.Sub(change, genesisState.GetBalance(address))
+			}
+			moved := new(big.Int)
+			for number := uint64(1); number <= head; number++ {
+				for _, tx := range chain.GetBlockByNumber(number).Transactions() {
+					if tx.To() != nil && *tx.To() == recipient {
+						moved.Add(moved, tx.Value())
+					}
+				}
+			}
+			t.Logf("paid by the transactions %v, moved to the recipient %v, change of what the accounts hold %v", paid, moved, change)
+			require.Equal(t, new(big.Int).Neg(moved).String(), change.String(), "the gas paid stays with the contract and the stake")
 		},
 	}
 	runTest(t, testCase)

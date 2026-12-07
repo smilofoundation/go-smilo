@@ -10,11 +10,6 @@ var (
 	ErrAlreadyHaveProposal = errors.New("a proposal was already processed in the round")
 	// ErrAlreadyHaveBlock is returned when we are processing a proposal but we already included the proposed block in our local chain.
 	ErrAlreadyHaveBlock = errors.New("proposed block is already in our local chain")
-	// ErrHeightClosed is returned when we receive a message for current height, but we already committed a proposal for it.
-	ErrHeightClosed = errors.New("consensus instance already concluded")
-	// ErrOldHeightMessage is returned when the received message's view is earlier
-	// than curRoundMessages view.
-	ErrOldHeightMessage = errors.New("old height message")
 	// ErrOldRoundMessage message is returned when message is of the same Height but form a smaller round
 	ErrOldRoundMessage = errors.New("same height but old round message")
 	// ErrFutureRoundMessage message is returned when message is of the same Height but form a newer round
@@ -27,4 +22,7 @@ var (
 	ErrNilPrecommitSent = errors.New("timer expired and nil precommit sent")
 	// ErrMovedToNewRound is returned when timer could not be stopped in time
 	ErrMovedToNewRound = errors.New("timer expired and new round started")
+	// ErrRedundantVote is returned when we process a vote that doesn't bring interface{} voting power contribution to Core
+	// equivocated votes are not considered as redundant.
+	ErrRedundantVote = errors.New("vote did not bring interface{} meaningful power contribution to Core")
 )

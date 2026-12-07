@@ -1,6 +1,7 @@
 package message
 
 import (
+	"math/big"
 	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -29,9 +30,15 @@ func NewSet() *Set {
 	}
 }
 
-func (s *Set) Add(vote Vote) {
+// returns whether the new signers increased the power or the vote was redundant
+func (s *Set) Add(vote Vote) bool {
 	s.Lock()
 	defer s.Unlock()
+
+	// will be set to true if the vote brings an increase in voting power in Core.
+	// votes that contribute by equivocation (increasing power of a specific value, but
+	// not the total power for the votes set) are considered not redundant (as they should be gossiped)
+	voteContributed := false
 
 	value := vote.Value()
 	previousVotes, ok := s.votes[value]
@@ -42,26 +49,27 @@ func (s *Set) Add(vote Vote) {
 
 	// update total power and power for value
 	for index, power := range vote.Signers().Powers() {
-		s.totalPower.Set(index, power)
-		s.powers[value].Set(index, power)
+		signerContributed := s.totalPower.Set(index, power)
+		signerContributedToValue := s.powers[value].Set(index, power)
+		voteContributed = voteContributed || signerContributed || signerContributedToValue
 	}
 
 	// check if we are adding the first vote
 	if len(previousVotes) == 0 {
 		s.votes[value][0] = vote
-		return
+		return voteContributed
 	}
 
 	// if not first vote, aggregate previous votes and new vote
 	switch vote.(type) {
 	case *Prevote:
-		aggregatedVotes := AggregatePrevotesSimple(append(previousVotes, vote))
+		aggregatedVotes := AggregatePrevotes(append(previousVotes, vote))
 		s.votes[value] = make([]Vote, len(aggregatedVotes))
 		for i, aggregatedVote := range aggregatedVotes {
 			s.votes[value][i] = aggregatedVote
 		}
 	case *Precommit:
-		aggregatedVotes := AggregatePrecommitsSimple(append(previousVotes, vote))
+		aggregatedVotes := AggregatePrecommits(append(previousVotes, vote))
 		s.votes[value] = make([]Vote, len(aggregatedVotes))
 		for i, aggregatedVote := range aggregatedVotes {
 			s.votes[value][i] = aggregatedVote
@@ -69,6 +77,7 @@ func (s *Set) Add(vote Vote) {
 	default:
 		panic("Trying to add a vote that is not Prevote nor Precommit")
 	}
+	return voteContributed
 }
 
 func (s *Set) Messages() []Msg {
@@ -108,4 +117,18 @@ func (s *Set) VotesFor(blockHash common.Hash) []Vote {
 	defer s.RUnlock()
 
 	return s.votes[blockHash]
+}
+
+func (s *Set) DumpMsgView() ([]common.Hash, []*big.Int) {
+	s.RLock()         //nolint
+	defer s.RUnlock() //nolint
+
+	var values []common.Hash //nolint
+	var signers []*big.Int   //nolint
+	for v, votes := range s.powers {
+		values = append(values, v)
+		signers = append(signers, new(big.Int).Set(votes.Signers()))
+	}
+
+	return values, signers
 }

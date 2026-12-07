@@ -7,23 +7,16 @@ import (
 	"io"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/metrics"
-
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
-	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/helpers"
 	"go-smilo/src/blockchain/smilobft/p2p"
-)
 
-const (
-	ProposeNetworkMsg        uint64 = 0x11
-	PrevoteNetworkMsg        uint64 = 0x12
-	PrecommitNetworkMsg      uint64 = 0x13
-	SyncNetworkMsg           uint64 = 0x14
-	AccountabilityNetworkMsg uint64 = 0x15
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/metrics"
+	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 )
 
 type UnhandledMsg struct {
@@ -34,11 +27,10 @@ type UnhandledMsg struct {
 var (
 	// errDecodeFailed is returned when decode message fails
 	errDecodeFailed = errors.New("fail to decode tendermint message")
-	NetworkCodes    = map[uint8]uint64{
-		message.ProposalCode:  ProposeNetworkMsg,
-		message.PrevoteCode:   PrevoteNetworkMsg,
-		message.PrecommitCode: PrecommitNetworkMsg,
-	}
+	// errJailed is returned when a consensus message is discarded because the signer is jailed
+	ErrJailed    = errors.New("signer is jailed")
+	ErrNotFuture = errors.New("message is not future height anymore")
+
 	TotalMessageReceivedBg = metrics.NewRegisteredMeter("acn/handler/message/received", nil)  // total message received
 	MessageProcessedBg     = metrics.NewRegisteredMeter("acn/handler/message/processed", nil) // total message processed
 )
@@ -67,25 +59,35 @@ func (sb *Backend) HandleUnhandledMsgs(ctx context.Context) {
 
 // HandleMsg implements consensus.Handler.HandleMsg
 func (sb *Backend) HandleMsg(sender common.Address, msg p2p.Msg, errCh chan<- error) (bool, error) {
-	if msg.Code < ProposeNetworkMsg || msg.Code > AccountabilityNetworkMsg {
+	if msg.Code < message.ProposeNetworkMsg || msg.Code > message.AccountabilityNetworkMsg {
 		return false, nil
 	}
 
 	switch msg.Code {
-	case ProposeNetworkMsg:
+	case message.ProposeNetworkMsg:
 		return handleConsensusMsg(sb, sender, msg, errCh, new(message.Propose))
-	case PrevoteNetworkMsg:
+	case message.PrevoteNetworkMsg:
 		return handleConsensusMsg(sb, sender, msg, errCh, new(message.Prevote))
-	case PrecommitNetworkMsg:
+	case message.PrecommitNetworkMsg:
 		return handleConsensusMsg(sb, sender, msg, errCh, new(message.Precommit))
-	case SyncNetworkMsg:
+	case message.SyncNetworkMsg:
 		if !sb.coreRunning.Load() {
 			sb.logger.Debug("Sync message received but core not running")
 			return true, nil // we return nil as we don't want to shut down the connection if core is stopped
 		}
-		sb.logger.Debug("Received sync message", "from", sender)
-		go sb.Post(events.SyncEvent{Addr: sender})
-	case AccountabilityNetworkMsg:
+		if sb.IsJailed(sender) {
+			sb.logger.Debug("Ignoring sync message from jailed validator", "from", sender)
+			return true, ErrJailed
+		}
+		var data []byte
+		if err := msg.Decode(&data); err != nil {
+			// this error will freeze peer for 30 seconds by according to dev p2p protocol.
+			return true, errDecodeFailed
+		}
+		// handle the msg in an individual go routine, the rate limiter will handle DoS attack vectors.
+		go sb.syncPeer(data, sender, errCh)
+
+	case message.AccountabilityNetworkMsg:
 		if !sb.coreRunning.Load() {
 			sb.logger.Debug("Accountability Msg received but core not running")
 			return true, nil // we return nil as we don't want to shut down the connection if core is stopped
@@ -121,6 +123,7 @@ func handleConsensusMsg(sb *Backend, sender common.Address, p2pMsg p2p.Msg, errC
 	if sb.knownMessages.Contains(hash) {
 		return true, nil
 	}
+
 	MessageProcessedBg.Mark(1)
 	bReader.Seek(0, io.SeekStart)
 	p2pMsg.Payload = bReader
@@ -144,63 +147,96 @@ func handleConsensusMsg(sb *Backend, sender common.Address, p2pMsg p2p.Msg, errC
 		sb.logger.Error("Error decoding consensus message", "err", err)
 		return true, err
 	}
+
 	// if the message is for a future height wrt to consensus engine, buffer it
 	// it will be re-injected into the handleDecodedMsg function at the right height
-	if msg.H() > sb.core.Height().Uint64() {
-		sb.logger.Debug("Saving future height consensus message for later", "msgHeight", msg.H(), "coreHeight", sb.core.Height().Uint64())
-		sb.saveFutureMsg(msg, errCh, sender)
-		return true, nil
+	// TODO: Due to a race condition a message that is considered as future could become current,
+	// but remain stuck into the future message buffer forever (Lorenzo: I think this got addressed with the ErrNotFuture, verify)
+	currentHeight := sb.core.Height().Uint64()
+	if msg.H() > currentHeight {
+		sb.logger.Debug("Saving future height consensus message for later", "msgHeight", msg.H(), "coreHeight", currentHeight)
+		err := sb.saveFutureMsg(msg, errCh, sender)
+		// if we receive `ErrNotFuture`, keep processing the message as it is now a current height message
+		if err == nil || !errors.Is(err, ErrNotFuture) {
+			return true, err
+		}
 	}
+	// if the height is so old that it is not useful even for accountability, discard it right away. No need to waste resources on this.
+	accountabilityParams, err := sb.blockchain.AccountabilityParamsByHeight(currentHeight)
+	if err == nil {
+		if helpers.IsHeightExpired(currentHeight, msg.H(), accountabilityParams.Range.Uint64()) { //nolint:typecheck
+			return true, nil
+		}
+	} else {
+		// this should not happen unless the node has aggressive state pruning in place
+		sb.logger.Error("Failed to fetch accountability params", "height", currentHeight, "err", err)
+		// handle message anyways
+	}
+
 	return sb.handleDecodedMsg(msg, errCh, sender)
 }
 
 func (sb *Backend) handleDecodedMsg(msg message.Msg, errCh chan<- error, sender common.Address) (bool, error) {
-	header := sb.BlockChain().GetHeaderByNumber(msg.H() - 1)
-	if header == nil {
-		// since this is not a future message, we should always have the header of the parent block.
-		sb.logger.Crit("Missing parent header for non-future consensus message", "height", msg.H())
+	committee, err := sb.BlockChain().CommitteeByHeight(msg.H())
+	if err != nil {
+		// since this is not a future message, we should always have the committee of the height.
+		sb.logger.Crit("Missing committee for non-future consensus message", "height", msg.H())
 	}
 
 	// assign power and bls signer key
-	if err := msg.PreValidate(header); err != nil {
+	if err := msg.PreValidate(committee, true); err != nil {
 		return true, err
 	}
+
+	disseminated := false // unless proposal, messages are not early disseminated
 
 	// if the sender is jailed, discard its messages
 	switch m := msg.(type) {
 	case *message.Propose:
 		if sb.IsJailed(m.Signer()) {
 			sb.logger.Debug("Ignoring proposal from jailed validator", "address", m.Signer())
-			// this one is tricky. Ideally yes, we want to disconnect the sender but we can't
-			// really assume that all the other committee members have the same view on the
-			// jailed validator list before gossip, that is risking then to disconnect honest nodes.
-			// This needs to verified though. Returning nil for the time being.
-			return true, nil
+			return true, ErrJailed
+		}
+
+		// early Validation for proposals, so we can forward them to other peers
+		if err := msg.Validate(); err != nil {
+			return true, err
+		}
+
+		// current height proposals --> early dissemination
+		if sb.core.Height().Uint64() == msg.H() {
+			go sb.Gossip(committee, msg, sender)
+			disseminated = true
 		}
 	case *message.Prevote, *message.Precommit:
 		vote := m.(message.Vote)
-		for _, signerIndex := range vote.Signers().FlattenUniq() {
-			signer := header.Committee[signerIndex].Address
-			if sb.IsJailed(signer) {
-				sb.logger.Debug("Vote message contains signature from jailed validator, ignoring message", "address", signer)
-				// same
-				return true, nil
+		allJailed := true
+		vote.Signers().ForEachDistinctSigner(func(signerIndex int) {
+			signer := committee.Members[signerIndex].Address
+			if !sb.IsJailed(signer) {
+				allJailed = false
 			}
+		})
+		// unless all signers are jailed, we still process aggregates
+		if allJailed {
+			sb.logger.Debug("Vote message contains only signatures from jailed validators, ignoring message", "signers", vote.Signers().String())
+			return true, ErrJailed
 		}
 	default:
 		sb.logger.Crit("Tendermint backend processing unknown message")
 	}
 
 	sb.Post(events.UnverifiedMessageEvent{
-		Message: msg,
-		ErrCh:   errCh,
-		Sender:  sender,
-		Posted:  time.Now(),
+		Message:      msg,
+		ErrCh:        errCh,
+		Sender:       sender,
+		Posted:       time.Now(),
+		Disseminated: disseminated,
 	})
 	return true, nil
 }
 
-func (sb *Backend) saveFutureMsg(msg message.Msg, errCh chan<- error, sender common.Address) {
+func (sb *Backend) saveFutureMsg(msg message.Msg, errCh chan<- error, sender common.Address) error {
 	// create event that will be re-injected in handleDecodedMsg when we reach the correct height
 	e := &events.UnverifiedMessageEvent{
 		Message: msg,
@@ -209,73 +245,81 @@ func (sb *Backend) saveFutureMsg(msg message.Msg, errCh chan<- error, sender com
 	}
 	h := msg.H()
 
-	sb.futureLock.Lock()
-	defer sb.futureLock.Unlock()
+	sb.future.Lock()
+	defer sb.future.Unlock()
 
-	if h < sb.futureMinHeight {
-		sb.futureMinHeight = h
+	// this if deals with a possible race condition where a message is considered future, however core changes height and process the future messages
+	// before `msg` is stored into the future message buffer. Without this if `msg` would get stuck into the future message store until we change height again.
+	if h <= sb.future.lastProcessedHeight {
+		return ErrNotFuture
 	}
-	if h > sb.futureMaxHeight {
-		sb.futureMaxHeight = h
+
+	if h < sb.future.minHeight {
+		sb.future.minHeight = h
 	}
-	sb.future[h] = append(sb.future[h], e)
-	sb.futureSize++
+	if h > sb.future.maxHeight {
+		sb.future.maxHeight = h
+	}
+	sb.future.messages[h] = append(sb.future.messages[h], e)
+	sb.future.size++
 
 	// if needed, drop heights until we are back under the threshold
-	for sb.futureSize > maxFutureMsgs {
-		maxHeightEvs, ok := sb.future[sb.futureMaxHeight]
-		sb.logger.Debug("deleting excess future height messages", "height", sb.futureMaxHeight)
+	for sb.future.size > maxFutureMsgs {
+		maxHeightEvs, ok := sb.future.messages[sb.future.maxHeight]
+		sb.logger.Debug("deleting excess future height messages", "height", sb.future.maxHeight)
 		if ok {
-			sb.futureSize -= uint64(len(maxHeightEvs))
+			sb.future.size -= uint64(len(maxHeightEvs))
 			// remove messages from knowMessages cache so they can be received again
-			//TODO(lorenzo) refinements, not sure whether it is really worth it to do in a go routine
 			go func(evs []*events.UnverifiedMessageEvent) {
 				for _, e := range evs {
 					sb.knownMessages.Remove(e.Message.Hash())
 				}
 			}(maxHeightEvs)
-			delete(sb.future, sb.futureMaxHeight)
+			delete(sb.future.messages, sb.future.maxHeight)
 		}
 		// This value might be different wrt the actual maximum in the map (because of holes in future msg heights)
 		// however it is always going to be >= actualMaximum, so it is fine
-		sb.futureMaxHeight--
+		sb.future.maxHeight--
 
-		// TODO(lorenzo) refinements, might want to remove this once we are sure everything works as intended
-		if sb.futureMaxHeight < sb.futureMinHeight-1 {
+		// TODO: might want to remove this once we are sure everything works as intended
+		if sb.future.maxHeight < sb.future.minHeight-1 {
 			log.Crit("inconsistent state in future message buffer")
 		}
 	}
+	return nil
 }
 
 // re-inject future height messages
 func (sb *Backend) ProcessFutureMsgs(height uint64) {
-	sb.futureLock.Lock()
-	defer sb.futureLock.Unlock()
+	sb.future.Lock()
+	defer sb.future.Unlock()
 
 	// shortcircuit if:
 	// - we have no future messages
 	// - minimum future height is greater than height
-	if sb.futureSize == 0 || sb.futureMinHeight > height {
+	if sb.future.size == 0 || sb.future.minHeight > height {
 		return
 	}
 
 	// process future messages up to current height
-	for h := sb.futureMinHeight; h <= height; h++ {
-		evs, ok := sb.future[h]
+	for h := sb.future.minHeight; h <= height; h++ {
+		evs, ok := sb.future.messages[h]
 		// there might be holes in heights in the future messages
 		if ok {
-			sb.logger.Debug("processing future height messages", "height", h, "n", len(sb.future[h]))
+			sb.logger.Debug("processing future height messages", "height", h, "n", len(sb.future.messages[h]))
 			for _, e := range evs {
+				// TODO: consider sending the err to ErrCh for future height messages as well
 				sb.handleDecodedMsg(e.Message, e.ErrCh, e.Sender)
-				sb.futureSize--
+				sb.future.size--
 			}
-			delete(sb.future, h)
+			delete(sb.future.messages, h)
 		}
 	}
 
 	// This value might be different wrt the actual minimum in the map (because of holes in future msg heights)
 	// however it is always going to be <= actualMinimum, so it is fine (even though not optimal)
-	sb.futureMinHeight = height + 1
+	sb.future.minHeight = height + 1
+	sb.future.lastProcessedHeight = height
 }
 
 // SetBroadcaster implements consensus.Handler.SetBroadcaster

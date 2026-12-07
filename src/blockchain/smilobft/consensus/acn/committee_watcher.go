@@ -5,9 +5,10 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
+
+	"github.com/ethereum/go-ethereum/log"
 )
 
-// TODO: watch for epoch rotation event instead
 func (acn *ACN) watchCommittee(ctx context.Context) {
 	if !acn.startRunner() {
 		return
@@ -16,13 +17,16 @@ func (acn *ACN) watchCommittee(ctx context.Context) {
 	chainHeadCh := make(chan core.ChainHeadEvent)
 	chainHeadSub := acn.chain.SubscribeChainHeadEvent(chainHeadCh)
 
-	updateConsensusEnodes := func(block *types.Block) {
-		state, _, err := acn.chain.StateAt(block.Header().Root)
+	epochHeadCh := make(chan core.EpochHeadEvent)
+	epochHeadSub := acn.chain.SubscribeEpochHeadEvent(epochHeadCh)
+
+	updateConsensusEnodes := func(header *types.Header) {
+		state, _, err := acn.chain.StateAt(header.Root)
 		if err != nil {
 			acn.log.Error("Could not retrieve state at head block", "err", err)
 			return
 		}
-		enodesList, err := acn.chain.ProtocolContracts().CommitteeEnodes(block, state, true)
+		enodesList, err := acn.chain.ProtocolContracts().CallGetCommitteeEnodes(state, header, true)
 		if err != nil {
 			acn.log.Error("Could not retrieve consensus whitelist at head block", "err", err)
 			return
@@ -31,34 +35,51 @@ func (acn *ACN) watchCommittee(ctx context.Context) {
 	}
 
 	wasValidating := false
-	currentBlock := acn.chain.CurrentBlock()
-	if currentBlock.Header().CommitteeMember(acn.address) != nil {
-		updateConsensusEnodes(currentBlock)
+
+	// read the committee base on latest state.
+	currentHead := acn.chain.CurrentBlock().Header()
+	currentState, _, err := acn.chain.StateAt(currentHead.Root)
+	if err != nil {
+		panic(err)
+	}
+	epoch, err := acn.chain.ProtocolContracts().CallEpochByHeight(currentState, currentHead, currentHead.Number)
+	if err != nil {
+		panic(err)
+	}
+
+	committee := epoch.Committee
+	if committee.MemberByAddress(acn.address) != nil { //nolint
+		updateConsensusEnodes(currentHead)
 		wasValidating = true
 	}
 
 	go func() {
 		defer acn.wg.Done()
+		defer epochHeadSub.Unsubscribe()
 		defer chainHeadSub.Unsubscribe()
 		for {
 			select {
 			case ev := <-chainHeadCh:
 				acn.server.SetCurrentBlockNumber(ev.Block.NumberU64())
-				header := ev.Block.Header()
+			case ev := <-epochHeadCh:
+				committee = ev.Header.Epoch.Committee
 				// check if the local node belongs to the consensus committee.
-				if header.CommitteeMember(acn.address) == nil {
+				if committee.MemberByAddress(acn.address) == nil {
 					// if the local node was part of the committee set for the previous block
 					// there is no longer the need to retain the full connections and the
 					// consensus engine enabled.
 					if wasValidating {
+						log.Info("Node is no longer part of the committee, disconnecting from consensus network")
 						acn.server.UpdateConsensusEnodes(nil, nil)
 						wasValidating = false
 					}
 					continue
 				}
-				updateConsensusEnodes(ev.Block)
+				updateConsensusEnodes(ev.Header)
 				wasValidating = true
 			// Err() channel will be closed when unsubscribing.
+			case <-epochHeadSub.Err():
+				return
 			case <-chainHeadSub.Err():
 				return
 			case <-ctx.Done():

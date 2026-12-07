@@ -1,6 +1,7 @@
 package core
 
 import (
+	"github.com/ethereum/go-ethereum/common/math"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"math/big"
 	"net"
@@ -124,4 +125,28 @@ func TestChainConfigOfATendermintGenesisIsReadBack(t *testing.T) {
 	require.NotNil(t, stored.Tendermint)
 	require.NotNil(t, stored.InflationContractConfig)
 	require.Equal(t, 0, (*big.Int)(params.DefaultInflationControllerGenesis.InflationCurveConvexity).Cmp((*big.Int)(stored.InflationContractConfig.InflationCurveConvexity)))
+}
+
+// The genesis sequence compares what the contract minted and bonded with `tokenMint` and `tokenBond` when the genesis
+// gives them (Autonity 1.1.1), and with nothing when it does not: a genesis of an earlier release has neither.
+func TestGenesisChecksTheTokenAllocationWhenItIsGiven(t *testing.T) {
+	commit := func(mint, bond *big.Int) error {
+		genesis := tendermintGenesis(t, validator(t))
+		config := genesis.Config.AutonityContractConfig
+		if mint != nil {
+			config.TokenMint = (*math.HexOrDecimal256)(mint)
+		}
+		if bond != nil {
+			config.TokenBond = (*math.HexOrDecimal256)(bond)
+		}
+		require.NoError(t, config.Prepare(params.AutonityVersionTendermint))
+		require.NoError(t, genesis.SetBFT())
+		_, err := genesis.Commit(rawdb.NewMemoryDatabase())
+		return err
+	}
+	require.NoError(t, commit(nil, nil), "nothing is checked when the genesis gives nothing")
+	require.NoError(t, commit(big.NewInt(100), big.NewInt(100)), "the amounts of the validator")
+	require.Error(t, commit(big.NewInt(99), nil), "a wrong amount minted")
+	require.Error(t, commit(nil, big.NewInt(101)), "a wrong amount bonded")
+	require.Error(t, commit(big.NewInt(0), big.NewInt(0)), "zero is a value which is checked")
 }

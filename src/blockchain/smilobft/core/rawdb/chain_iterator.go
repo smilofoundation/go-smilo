@@ -21,12 +21,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/ethdb"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/prque"
-	"go-smilo/src/blockchain/smilobft/core/types"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
-	"go-smilo/src/blockchain/smilobft/ethdb"
 )
 
 // InitDatabaseFromFreezer reinitializes an empty database from a previous batch
@@ -77,7 +78,6 @@ func InitDatabaseFromFreezer(db ethdb.Database) {
 		log.Crit("Failed to write data to db", "err", err)
 	}
 	batch.Reset()
-
 	WriteHeadHeaderHash(db, hash)
 	WriteHeadFastBlockHash(db, hash)
 	log.Info("Initialized database from freezer", "blocks", frozen, "elapsed", common.PrettyDuration(time.Since(start)))

@@ -4,7 +4,6 @@ import (
 	"context"
 	"math/big"
 	"testing"
-	"time"
 
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
@@ -22,7 +21,8 @@ import (
 
 func TestGetLockedValueAndValidValue(t *testing.T) {
 	c := &Core{}
-	b := generateBlock(new(big.Int).SetUint64(1))
+	lastHeader := &types.Header{Number: big.NewInt(0)}
+	b := generateBlock(new(big.Int).SetUint64(1), lastHeader)
 	c.lockedValue = b
 	c.validValue = b
 
@@ -36,7 +36,7 @@ func TestGetProposal(t *testing.T) {
 
 	nodeAddr := common.BytesToAddress([]byte("node"))
 	backendMock := interfaces.NewMockBackend(ctrl)
-	core := New(backendMock, nil, nodeAddr, log.Root(), false)
+	core := New(backendMock, nil, nodeAddr, log.Root())
 
 	proposal := randomProposal(t)
 	core.messages.GetOrCreate(proposal.R()).SetProposal(proposal, true)
@@ -51,7 +51,7 @@ func TestGetRoundState(t *testing.T) {
 	defer ctrl.Finish()
 
 	backendMock := interfaces.NewMockBackend(ctrl)
-	c := New(backendMock, nil, sender, log.Root(), false)
+	c := New(backendMock, nil, sender, log.Root())
 	rounds := []int64{0, 1}
 	height := big.NewInt(int64(100) + 1)
 
@@ -74,7 +74,8 @@ func TestGetRoundState(t *testing.T) {
 func TestGetCoreState(t *testing.T) {
 	height := big.NewInt(int64(100) + 1)
 	prevHeight := height.Sub(height, big.NewInt(1))
-	prevBlock := generateBlock(prevHeight)
+	lastHeader := &types.Header{Number: big.NewInt(0)}
+	prevBlock := generateBlock(prevHeight, lastHeader)
 	knownMsgHash := []common.Hash{{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5}, {0, 0, 1, 3, 6}}
 	sender := common.BytesToAddress([]byte("sender"))
 
@@ -84,7 +85,7 @@ func TestGetCoreState(t *testing.T) {
 	backendMock := interfaces.NewMockBackend(ctrl)
 	backendMock.EXPECT().KnownMsgHash().Return(knownMsgHash)
 	backendMock.EXPECT().FutureMsgs().Return(nil)
-	c := New(backendMock, nil, sender, log.Root(), false)
+	c := New(backendMock, nil, sender, log.Root())
 
 	var rounds = []int64{0, 1}
 
@@ -103,11 +104,12 @@ func TestGetCoreState(t *testing.T) {
 	blsKeys[1] = blsKey.PublicKey()
 
 	one := common.Big1
-	members := []types.CommitteeMember{
+	committee := new(types.Committee)
+	committee.Members = []types.CommitteeMember{
 		{Address: proposers[0], VotingPower: one, ConsensusKey: blsKeys[1], ConsensusKeyBytes: blsKeys[1].Marshal(), Index: 0},
 		{Address: proposers[1], VotingPower: one, ConsensusKey: blsKeys[0], ConsensusKeyBytes: blsKeys[0].Marshal(), Index: 1},
 	}
-	committeeSet, err := tdmcommittee.NewRoundRobinSet(members, proposers[1]) // todo construct set here
+	committeeSet, err := tdmcommittee.NewRoundRobinSet(committee, proposers[1]) // todo construct set here
 	require.NoError(t, err)
 	setCoreState(c, height, rounds[1], Propose, proposals[0].Block(), rounds[0], proposals[0].Block(), rounds[0], committeeSet,
 		prevBlock.Header())
@@ -163,7 +165,9 @@ func checkRoundState(t *testing.T, s interfaces.RoundState, wantRound int64, wan
 }
 
 func prepareRoundMsgs(c *Core, r int64, h *big.Int) (*message.Propose, common.Address) {
-	proposal := generateBlockProposal(r, h, 0, false, makeSigner(testConsensusKey), testCommitteeMember)
+
+	lastHeader := &types.Header{Number: big.NewInt(h.Int64()).Sub(h, common.Big1)}
+	proposal := generateBlockProposal(r, h, 0, false, makeSigner(testConsensusKey), testCommitteeMember, lastHeader)
 	prevoteMsg := message.NewPrevote(r, h.Uint64(), proposal.Block().Hash(), makeSigner(testConsensusKey), testCommitteeMember, 1)
 	precommitMsg := message.NewPrecommit(r, h.Uint64(), proposal.Block().Hash(), makeSigner(testConsensusKey), testCommitteeMember, 1)
 	c.messages.GetOrCreate(r).SetProposal(proposal, true)
@@ -181,33 +185,8 @@ func setCoreState(c *Core, h *big.Int, r int64, s Step, lv *types.Block, lr int6
 	c.validValue = vv
 	c.validRound = vr
 	c.setCommitteeSet(committee)
-	c.setLastHeader(header)
 	c.sentProposal = true
 	c.sentPrevote = true
 	c.sentPrecommit = true
 	c.setValidRoundAndValue = true
-}
-
-// The state of an engine which is not running is asked for with a request nothing answers: the call returns an
-// empty state after a timeout (it blocked forever, and the RPC call with it).
-func TestCoreStateWhenStopped(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	backendMock := interfaces.NewMockBackend(ctrl)
-	posted := make(chan struct{})
-	// nothing subscribes to the request, as when the engine is stopped
-	backendMock.EXPECT().Post(gomock.Any()).Do(func(interface{}) { close(posted) })
-	c := &Core{backend: backendMock}
-
-	done := make(chan interfaces.CoreState)
-	go func() { done <- c.CoreState() }()
-
-	select {
-	case state := <-done:
-		assert.Nil(t, state.Height)
-	case <-time.After(2 * coreStateTimeout):
-		t.Fatal("CoreState did not return")
-	}
-	<-posted
 }

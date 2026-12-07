@@ -8,6 +8,13 @@ import (
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
 )
 
+var (
+	ProposalWriteBg  = bufferedGauge{} // time to write proposal to wire
+	PrevoteWriteBg   = bufferedGauge{} // time to write prevote to wire
+	PrecommitWriteBg = bufferedGauge{} // time to write precommit to wire
+	DefaultWriteBg   = bufferedGauge{}
+)
+
 const (
 	buckets = 199
 	entries = 10
@@ -81,3 +88,8 @@ func (p *Peer) ConsensusPeerInfo() *peerInfo {
 		Version: p.Version(),
 	}
 }
+
+// bufferedGauge is Autonity's instant gauge, which go-smilo does not have: these are no-ops.
+type bufferedGauge struct{}
+
+func (bufferedGauge) Add(int64) {}

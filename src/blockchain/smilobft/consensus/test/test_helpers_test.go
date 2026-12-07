@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"fmt"
+	ethmath "github.com/ethereum/go-ethereum/common/math"
 	"math"
 	"math/big"
 	"os"
@@ -58,6 +59,19 @@ func makeGenesis(t *testing.T, nodes map[string]*testNode, names []string) *core
 		MaxCommitteeSize: 21,
 	}
 
+	// the epochs of the tests are short: the omission accountability needs an epoch longer than
+	// delta + lookbackWindow - 1 (Autonity 1.1.1), its defaults (5 and 40) are made for epochs of hundreds of blocks
+	omission := *params.DefaultOmissionAccountabilityConfig
+	omission.Delta = 2
+	omission.LookbackWindow = 2
+	// The tests start few validators, one of them with a stake which is no part of the quorum: its precommits are
+	// not always in the activity proof of a block, and a validator which was inactive in all of a (short) epoch is
+	// jailed: the committee loses it. The tests of the omission accountability are not these ones.
+	omission.InactivityThreshold = 10000
+	genesis.Config.OmissionAccountabilityConfig = &omission
+	// the oracle checks that two vote periods fit in an epoch
+	genesis.Config.OracleContractConfig = &params.OracleContractGenesis{VotePeriod: 2}
+
 	genesis.Alloc = core.GenesisAlloc{}
 	for _, validator := range nodes {
 		genesis.Alloc[crypto.PubkeyToAddress(validator.nodeKey.PublicKey)] = core.GenesisAccount{
@@ -84,6 +98,7 @@ func makeGenesis(t *testing.T, nodes map[string]*testNode, names []string) *core
 	}
 
 	genesis.Config.AutonityContractConfig.Validators = validators
+	setTokenTotals(genesis)
 	err := genesis.Config.AutonityContractConfig.Prepare(params.AutonityVersionTendermint)
 	require.NoError(t, err)
 	return genesis
@@ -422,4 +437,16 @@ func maliciousTest(t *testing.T, test *testCase, validators map[string]*testNode
 			}
 		}
 	}
+}
+
+// setTokenTotals sets what the genesis sequence checks the contract against (Autonity 1.1.1): the validators are
+// minted and bonded their stake, nothing else is. It is called again after the genesis hook of a test, which may
+// change the stakes.
+func setTokenTotals(genesis *core.Genesis) {
+	total := new(big.Int)
+	for _, v := range genesis.Config.AutonityContractConfig.Validators {
+		total.Add(total, v.BondedStake)
+	}
+	genesis.Config.AutonityContractConfig.TokenMint = (*ethmath.HexOrDecimal256)(new(big.Int).Set(total))
+	genesis.Config.AutonityContractConfig.TokenBond = (*ethmath.HexOrDecimal256)(new(big.Int).Set(total))
 }

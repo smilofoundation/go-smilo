@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -16,7 +17,7 @@ func TestStoppedDrainKeepsUnhandledMessages(t *testing.T) {
 	require.NoError(t, backend.Close())
 
 	for i := byte(0); i < 3; i++ {
-		handled, err := backend.HandleMsg(common.Address{i}, makeMsg(PrevoteNetworkMsg, []byte{i}), nil)
+		handled, err := backend.HandleMsg(common.Address{i}, makeMsg(message.PrevoteNetworkMsg, []byte{i}), nil)
 		require.True(t, handled)
 		require.NoError(t, err)
 	}

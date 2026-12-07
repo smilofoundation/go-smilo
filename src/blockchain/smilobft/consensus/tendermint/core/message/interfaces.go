@@ -3,9 +3,10 @@ package message
 import (
 	"math/big"
 
-	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
+
+	"github.com/ethereum/go-ethereum/common"
 )
 
 // Msg can represent both:
@@ -42,7 +43,7 @@ type Msg interface {
 
 	// PreValidate attaches auxiliary information to the message (e.g. aggregated key and power)
 	// as the name suggests, it needs to be executed before validating the message
-	PreValidate(header *types.Header) error
+	PreValidate(committee *types.Committee, shouldRespectCap bool) error
 
 	// Validate verifies the signature of this message
 	Validate() error
@@ -57,6 +58,7 @@ type Msg interface {
 
 	// getters for validity flags
 	Verified() bool
+
 	PreVerified() bool
 }
 

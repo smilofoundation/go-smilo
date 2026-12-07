@@ -4,8 +4,9 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
+
+	"github.com/ethereum/go-ethereum/common"
 )
 
 type base struct {
@@ -76,7 +77,7 @@ func (b *base) Validate() error {
 		return nil
 	}
 
-	if valid := b.signature.Verify(b.signerKey, b.signatureInput[:]); !valid {
+	if valid := b.signature.Verify(b.signerKey, b.signatureInput[:], blst.DefaultAssumeZeroValid); !valid {
 		return ErrBadSignature
 	}
 

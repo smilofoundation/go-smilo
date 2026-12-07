@@ -43,6 +43,9 @@ import (
 	"go-smilo/src/blockchain/smilobft/ethdb"
 )
 
+// ErrMissingEpochHeader is returned when the header chain has no head epoch header.
+var ErrMissingEpochHeader = errors.New("missing epoch header")
+
 const (
 	headerCacheLimit = 512
 	tdCacheLimit     = 1024
@@ -70,6 +73,10 @@ type HeaderChain struct {
 
 	currentHeader     atomic.Value // Current head of the header chain (may be above the block chain!)
 	currentHeaderHash common.Hash  // Hash of the current head of the header chain (prevent recomputing all the time)
+
+	// Current head epoch header of the header chain: the latest epoch header inserted to the header chain. In some
+	// sync modes it grows faster than the epoch head of the blockchain (Autonity 1.1.1).
+	currentEpochHeader atomic.Value
 
 	headerCache *lru.Cache // Cache for the most recent block headers
 	tdCache     *lru.Cache // Cache for the most recent block total difficulties
@@ -118,6 +125,17 @@ func NewHeaderChain(chainDb ethdb.Database, config *params.ChainConfig, engine c
 	}
 	hc.currentHeaderHash = hc.CurrentHeader().Hash()
 	headHeaderGauge.Update(hc.CurrentHeader().Number.Int64())
+
+	// load the head epoch header from the db on start up.
+	hc.currentEpochHeader.Store(hc.genesisHeader)
+	if hash := rawdb.ReadEpochHeaderHash(chainDb); hash != (common.Hash{}) {
+		if curEpochHead := hc.GetHeaderByHash(hash); curEpochHead != nil {
+			hc.currentEpochHeader.Store(curEpochHead)
+		}
+	}
+	if epochHead := hc.CurrentHeadEpochHeader(); epochHead != nil {
+		headEpochHeaderGauge.Update(epochHead.Number.Int64())
+	}
 
 	return hc, nil
 }
@@ -276,10 +294,28 @@ func (hc *HeaderChain) writeHeaders(headers []*types.Header) (result *headerWrit
 				rawdb.WriteHeadHeaderHash(markerBatch, hash)
 			}
 		}
+		// The newest epoch header which becomes canonical with this batch.
+		var newEpochHeader *types.Header
+		for i := 0; i < firstInserted; i++ {
+			if headers[i].IsEpochHeader() {
+				newEpochHeader = headers[i]
+			}
+		}
 		// Extend the canonical chain with the new headers
 		for _, hn := range inserted {
 			rawdb.WriteCanonicalHash(markerBatch, hn.hash, hn.number)
 			rawdb.WriteHeadHeaderHash(markerBatch, hn.hash)
+		}
+		if firstInserted >= 0 {
+			for _, header := range headers[firstInserted:] {
+				if header.IsEpochHeader() {
+					newEpochHeader = header
+				}
+			}
+		}
+		// update in database the hash of the head epoch header.
+		if newEpochHeader != nil {
+			rawdb.WriteEpochHeaderHash(markerBatch, newEpochHeader.Hash())
 		}
 		if err := markerBatch.Write(); err != nil {
 			log.Crit("Failed to write header markers into disk", "err", err)
@@ -289,6 +325,10 @@ func (hc *HeaderChain) writeHeaders(headers []*types.Header) (result *headerWrit
 		hc.currentHeaderHash = lastHash
 		hc.currentHeader.Store(types.CopyHeader(lastHeader))
 		headHeaderGauge.Update(lastHeader.Number.Int64())
+		if newEpochHeader != nil {
+			hc.currentEpochHeader.Store(types.CopyHeader(newEpochHeader))
+			headEpochHeaderGauge.Update(newEpochHeader.Number.Int64())
+		}
 
 		// Chain status is canonical since this insert was a reorg.
 		// Note that all inserts which have higher TD than existing are 'reorg'.
@@ -608,6 +648,17 @@ func (hc *HeaderChain) SetHead(head uint64, updateFn UpdateHeadBlocksCallback, d
 		hc.currentHeaderHash = parentHash
 		headHeaderGauge.Update(parent.Number.Int64())
 
+		// if the rolled back header is an epoch header, the head epoch header is its parent epoch header.
+		if hdr.IsEpochHeader() {
+			newHeadEpochHeader := hc.GetHeaderByNumber(hdr.Epoch.PreviousEpochBlock.Uint64())
+			if newHeadEpochHeader == nil {
+				log.Crit("cannot find parent epoch header from header chain", "num", hdr.Epoch.PreviousEpochBlock.Uint64())
+			}
+			rawdb.WriteEpochHeaderHash(batch, newHeadEpochHeader.Hash())
+			hc.currentEpochHeader.Store(newHeadEpochHeader)
+			headEpochHeaderGauge.Update(newHeadEpochHeader.Number.Int64())
+		}
+
 		// If this is the first iteration, wipe any leftover data upwards too so
 		// we don't end up with dangling daps in the database
 		var nums []uint64
@@ -645,6 +696,61 @@ func (hc *HeaderChain) SetHead(head uint64, updateFn UpdateHeadBlocksCallback, d
 	hc.headerCache.Purge()
 	hc.tdCache.Purge()
 	hc.numberCache.Purge()
+}
+
+// CurrentHeadEpochHeader retrieves the current head epoch header of the canonical chain.
+func (hc *HeaderChain) CurrentHeadEpochHeader() *types.Header {
+	header, ok := hc.currentEpochHeader.Load().(*types.Header)
+	if !ok {
+		return nil
+	}
+	return header
+}
+
+// SetCurrentHeadEpochHeader sets the in-memory head epoch header marker of the canonical chain.
+func (hc *HeaderChain) SetCurrentHeadEpochHeader(head *types.Header) {
+	hc.currentEpochHeader.Store(head)
+}
+
+// EpochByHeight returns the epoch (committee and boundaries) which holds a block height. The header chain has no
+// state to read it from: the epochs are in the epoch headers.
+func (hc *HeaderChain) EpochByHeight(height uint64) (*types.EpochInfo, error) {
+	epochHead := hc.CurrentHeadEpochHeader()
+	if epochHead == nil || epochHead.Epoch == nil {
+		return nil, ErrMissingEpochHeader
+	}
+	// Without the state, a height beyond the epoch is an error: the caller discards the batch of headers and the
+	// protocol starts another batch of the sync with the correct head.
+	if height > epochHead.Epoch.NextEpochBlock.Uint64() {
+		return nil, consensus.ErrOutOfEpochRange
+	}
+	for {
+		if epochHead.Number.Uint64() == 0 {
+			break
+		}
+		if height > epochHead.Number.Uint64() && height <= epochHead.Epoch.NextEpochBlock.Uint64() {
+			break
+		}
+		epochHeadNum := epochHead.Epoch.PreviousEpochBlock.Uint64()
+		epochHead = hc.GetHeaderByNumber(epochHeadNum)
+		if epochHead == nil || epochHead.Epoch == nil {
+			log.Error("EpochByHeight", "epoch head", "nil")
+			return nil, consensus.ErrOutOfEpochRange
+		}
+	}
+	return &types.EpochInfo{
+		EpochBlock: new(big.Int).Set(epochHead.Number),
+		Epoch:      *epochHead.Epoch.Copy(),
+	}, nil
+}
+
+// Eip1559ParamsByHeight returns the eip1559 parameters of the epoch of a block height.
+func (hc *HeaderChain) Eip1559ParamsByHeight(height uint64) (*types.Eip1559Params, error) {
+	epochInfo, err := hc.EpochByHeight(height)
+	if err != nil {
+		return nil, err
+	}
+	return epochInfo.Epoch.Eip1559, nil
 }
 
 // SetGenesis sets a new genesis block header for the chain

@@ -282,18 +282,26 @@ func (st *StateTransition) preCheck() error {
 	return st.buyGas()
 }
 
-// isOracleVote tells if the message is a call of the vote function of the oracle contract. Upstream
-// (Autonity 0.12.0) lets a contract creation whose code starts with the selector of the vote function
-// pass this test (the check of the recipient is skipped when there is none): here a creation is never a vote.
-func isOracleVote(msg Message) bool {
-	if msg.To() == nil || *msg.To() != params.OracleContractAddress {
+// isReimbursable tells if the message is a call whose fee a successful execution gives back: the vote function of the
+// oracle contract, and the functions of the accountability contract which report a fault (Autonity 1.1.1 added the
+// latter to the votes of the oracle). Upstream lets a contract creation pass the test of the recipient (a creation
+// whose code starts with a selector counts); here a creation is never reimbursable.
+func isReimbursable(msg Message) bool {
+	if msg.To() == nil {
 		return false
 	}
-	method, err := generated.OracleAbi.MethodById(msg.Data())
-	if err != nil {
-		return false
+	switch *msg.To() {
+	case params.OracleContractAddress:
+		method, err := generated.OracleAbi.MethodById(msg.Data())
+		return err == nil && method.Name == "vote"
+	case params.AccountabilityContractAddress:
+		method, err := generated.AccountabilityAbi.MethodById(msg.Data())
+		if err != nil {
+			return false
+		}
+		return method.Name == "handleMisbehaviour" || method.Name == "handleInnocenceProof" || method.Name == "handleAccusation"
 	}
-	return method.Name == "vote"
+	return false
 }
 
 // TransitionDb will transition the state by applying the current message and
@@ -454,8 +462,8 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 			}
 		}
 		fee := new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.gasPrice)
-		if st.evm.ChainConfig().Tendermint != nil && vmerr == nil && isOracleVote(st.msg) {
-			// A successful vote of a validator to the oracle contract is free: what it paid for the gas
+		if st.evm.ChainConfig().Tendermint != nil && vmerr == nil && isReimbursable(st.msg) {
+			// A successful vote of a validator to the oracle contract, or a report of a fault to the accountability contract, is free: what it paid for the gas
 			// it used, in coin and in SmiloPay, goes back to the sender and not to the Autonity contract.
 			st.state.AddBalance(st.msg.From(), fee, st.evm.Context.BlockNumber)
 			if fee.Sign() > 0 {

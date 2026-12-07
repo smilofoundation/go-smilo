@@ -685,6 +685,9 @@ func (s *spongeDb) Has(key []byte) (bool, error)             { panic("implement 
 func (s *spongeDb) Get(key []byte) ([]byte, error)           { return nil, errors.New("no such elem") }
 func (s *spongeDb) Delete(key []byte) error                  { panic("implement me") }
 func (s *spongeDb) NewBatch() ethdb.Batch                    { return &spongeBatch{s} }
+func (s *spongeDb) NewBatchWithReader() ethdb.BatchWithReader {
+	return &spongeBatchWithReader{spongeBatch{s}}
+}
 func (s *spongeDb) Stat(property string) (string, error)     { panic("implement me") }
 func (s *spongeDb) Compact(start []byte, limit []byte) error { panic("implement me") }
 func (s *spongeDb) Close() error                             { return nil }
@@ -699,6 +702,18 @@ func (s *spongeDb) Put(key []byte, value []byte) error {
 	return nil
 }
 func (s *spongeDb) NewIterator(prefix []byte, start []byte) ethdb.Iterator { panic("implement me") }
+
+type spongeBatchWithReader struct {
+	spongeBatch
+}
+
+func (b *spongeBatchWithReader) Has(key []byte) (bool, error) {
+	return b.db.Has(key)
+}
+
+func (b *spongeBatchWithReader) Get(key []byte) ([]byte, error) {
+	return b.db.Get(key)
+}
 
 // spongeBatch is a dummy batch which immediately writes to the underlying spongedb
 type spongeBatch struct {

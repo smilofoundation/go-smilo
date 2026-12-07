@@ -160,6 +160,25 @@ func (lc *LightChain) loadLastState() error {
 			lc.hc.SetCurrentHeader(header)
 		}
 	}
+	// load the last epoch header from the db on startup, if it is missing, reset the light chain. Only the chains
+	// whose genesis block is an epoch block (Tendermint) have epoch headers.
+	if !lc.genesisBlock.Header().IsEpochHeader() {
+		// nothing to load
+	} else if eHead := rawdb.ReadEpochHeaderHash(lc.chainDb); eHead == (common.Hash{}) {
+		// Corrupt or empty database, init from scratch
+		lc.Reset()
+	} else {
+		eHeader := lc.GetHeaderByHash(eHead)
+		if eHeader == nil {
+			// Corrupt or empty database, init from scratch
+			lc.Reset()
+		} else {
+			lc.hc.SetCurrentHeadEpochHeader(eHeader)
+		}
+	}
+	if lc.genesisBlock.Header().IsEpochHeader() && lc.hc.CurrentHeadEpochHeader() == nil {
+		panic("your chain database might be corrupted")
+	}
 	// Issue a status log and return
 	header := lc.hc.CurrentHeader()
 	headerTd := lc.GetTd(header.Hash(), header.Number.Uint64())
@@ -202,12 +221,17 @@ func (lc *LightChain) ResetWithGenesisBlock(genesis *types.Block) {
 	rawdb.WriteTd(batch, genesis.Hash(), genesis.NumberU64(), genesis.Difficulty())
 	rawdb.WriteBlock(batch, genesis)
 	rawdb.WriteHeadHeaderHash(batch, genesis.Hash())
+	// as the genesis block of a Tendermint chain is an epoch block, we mark it for the header chain.
+	if genesis.Header().IsEpochHeader() {
+		rawdb.WriteEpochHeaderHash(batch, genesis.Hash())
+	}
 	if err := batch.Write(); err != nil {
 		log.Crit("Failed to reset genesis block", "err", err)
 	}
 	lc.genesisBlock = genesis
 	lc.hc.SetGenesis(lc.genesisBlock.Header())
 	lc.hc.SetCurrentHeader(lc.genesisBlock.Header())
+	lc.hc.SetCurrentHeadEpochHeader(lc.genesisBlock.Header())
 }
 
 // Accessors
@@ -348,7 +372,24 @@ func (lc *LightChain) Rollback(chain []common.Hash) {
 		// to low, so it's safe the update in-memory markers directly.
 		if head := lc.hc.CurrentHeader(); head.Hash() == hash {
 			rawdb.WriteHeadHeaderHash(batch, head.ParentHash)
-			lc.hc.SetCurrentHeader(lc.GetHeader(head.ParentHash, head.Number.Uint64()-1))
+			newHeadHeader := lc.GetHeader(head.ParentHash, head.Number.Uint64()-1)
+			lc.hc.SetCurrentHeader(newHeadHeader)
+
+			// if the rolled back header is the epoch header, the epoch head is its parent epoch header.
+			epochHead := lc.hc.CurrentHeadEpochHeader()
+			if epochHead == nil {
+				panic("your chain database might be corrupted")
+			}
+			if epochHead.IsEpochHeader() && epochHead.Hash() == hash {
+				num := epochHead.Epoch.PreviousEpochBlock.Uint64()
+				newEpochHeader := lc.GetHeaderByNumber(num)
+				if newEpochHeader == nil || !newEpochHeader.IsEpochHeader() {
+					log.Error("cannot find parent epoch header from header chain", "number", num)
+					panic("cannot find parent epoch header from header chain")
+				}
+				rawdb.WriteEpochHeaderHash(batch, newEpochHeader.Hash())
+				lc.hc.SetCurrentHeadEpochHeader(newEpochHeader)
+			}
 		}
 	}
 	if err := batch.Write(); err != nil {
@@ -432,6 +473,11 @@ func (lc *LightChain) CurrentHeader() *types.Header {
 // database by hash and number, caching it if found.
 func (lc *LightChain) GetTd(hash common.Hash, number uint64) *big.Int {
 	return lc.hc.GetTd(hash, number)
+}
+
+// EpochByHeight retrieves the epoch which holds a block height from the header chain.
+func (lc *LightChain) EpochByHeight(h uint64) (*types.EpochInfo, error) {
+	return lc.hc.EpochByHeight(h)
 }
 
 // GetTdByHash retrieves a block's total difficulty in the canonical chain from the
@@ -520,6 +566,10 @@ func (lc *LightChain) SyncCheckpoint(ctx context.Context, checkpoint *params.Tru
 			log.Info("Updated latest header based on CHT", "number", header.Number, "hash", header.Hash(), "age", common.PrettyAge(time.Unix(int64(header.Time), 0)))
 			rawdb.WriteHeadHeaderHash(lc.chainDb, header.Hash())
 			lc.hc.SetCurrentHeader(header)
+			if header.IsEpochHeader() {
+				rawdb.WriteEpochHeaderHash(lc.chainDb, header.Hash())
+				lc.hc.SetCurrentHeadEpochHeader(header)
+			}
 		}
 		return true
 	}

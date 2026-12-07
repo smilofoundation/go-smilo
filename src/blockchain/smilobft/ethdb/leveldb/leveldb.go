@@ -197,6 +197,33 @@ func (db *Database) Delete(key []byte) error {
 	return db.db.Delete(key, nil)
 }
 
+type batchWithReader struct {
+	batch
+}
+
+func (b *batchWithReader) Has(key []byte) (bool, error) {
+	return b.db.Has(key, nil)
+}
+
+func (b *batchWithReader) Get(key []byte) ([]byte, error) {
+	dat, err := b.db.Get(key, nil)
+	if err != nil {
+		return nil, err
+	}
+	return dat, nil
+}
+
+// NewBatch creates a write-only key-value store that buffers changes to its host
+// database until a final write is called.
+func (db *Database) NewBatchWithReader() ethdb.BatchWithReader {
+	return &batchWithReader{
+		batch{
+			db: db.db,
+			b:  new(leveldb.Batch),
+		},
+	}
+}
+
 // NewBatch creates a write-only key-value store that buffers changes to its host
 // database until a final write is called.
 func (db *Database) NewBatch() ethdb.Batch {

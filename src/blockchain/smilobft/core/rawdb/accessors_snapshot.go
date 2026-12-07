@@ -19,9 +19,10 @@ package rawdb
 import (
 	"encoding/binary"
 
+	"go-smilo/src/blockchain/smilobft/ethdb"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
-	"go-smilo/src/blockchain/smilobft/ethdb"
 )
 
 // ReadSnapshotDisabled retrieves if the snapshot maintenance is disabled.

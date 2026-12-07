@@ -71,7 +71,7 @@ func (p *StateProcessor) SetProtocolContracts(contract *autonity_tendermint_0130
 // Process returns the receipts and logs accumulated during the process and
 // returns the amount of gas that was used in the process. If any of the
 // transactions failed to execute due to insufficient gas it will return an error.
-func (p *StateProcessor) Process(block *types.Block, statedb, privateState *state.StateDB, cfg vm.Config) (types.Receipts, types.Receipts, []*types.Log, uint64, error) {
+func (p *StateProcessor) Process(block *types.Block, statedb, privateState *state.StateDB, cfg vm.Config) (types.Receipts, types.Receipts, []*types.Log, uint64, *types.Epoch, *types.ContractsConfig, error) {
 
 	var (
 		receipts types.Receipts
@@ -94,9 +94,9 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 			contractMinGasPrice.SetUint64(minGasPrice)
 		}
 	} else if p.bc.Config().Tendermint != nil && p.protocolContracts != nil {
-		minGasPrice, err := p.protocolContracts.MinimumBaseFee(block.Header(), statedb)
-		if err == nil {
-			contractMinGasPrice.SetUint64(minGasPrice)
+		// the minimum base fee of the contracts config of the previous block (Autonity 1.1.1)
+		if eip1559, err := p.bc.Eip1559ParamsByHeight(block.NumberU64()); err == nil && eip1559.MinBaseFee != nil {
+			contractMinGasPrice.Set(eip1559.MinBaseFee)
 		}
 	} else {
 		msg := "Wont set Istanbul Tendermint SportDAO GetMinimumGasPrice, is this correct ? "
@@ -110,13 +110,13 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 		if (p.bc.Config().Istanbul != nil || p.bc.Config().SportDAO != nil) && p.autonityContract != nil {
 			if contractMinGasPrice.Uint64() != 0 {
 				if tx.GasPrice().Cmp(contractMinGasPrice) == -1 {
-					return nil, nil, nil, 0, errors.New("autonityContract, gas price must be greater minGasPrice")
+					return nil, nil, nil, 0, nil, nil, errors.New("autonityContract, gas price must be greater minGasPrice")
 				}
 			}
 		} else if p.bc.Config().Tendermint != nil && p.protocolContracts != nil {
 			if contractMinGasPrice.Uint64() != 0 {
 				if tx.GasPrice().Cmp(contractMinGasPrice) == -1 {
-					return nil, nil, nil, 0, errors.New("protocolContracts, gas price must be greater minGasPrice")
+					return nil, nil, nil, 0, nil, nil, errors.New("protocolContracts, gas price must be greater minGasPrice")
 				}
 			}
 		} else {
@@ -129,7 +129,7 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 
 		receipt, privateReceipt, err := ApplyTransaction(p.config, p.bc, nil, gp, statedb, privateState, header, tx, usedGas, cfg)
 		if err != nil {
-			return nil, nil, nil, 0, fmt.Errorf("could not apply tx %d [%v]: %w", i, tx.Hash().Hex(), err)
+			return nil, nil, nil, 0, nil, nil, fmt.Errorf("could not apply tx %d [%v]: %w", i, tx.Hash().Hex(), err)
 		}
 		receipts = append(receipts, receipt)
 		allLogs = append(allLogs, receipt.Logs...)
@@ -145,19 +145,31 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 		err := p.autonityContract.ApplyPerformRedistribution(block.Transactions(), receipts, block.Header(), statedb)
 		if err != nil {
 			log.Error("Could not ApplyPerformRedistribution on smart contract, ", "err", err)
-			return nil, nil, nil, 0, err
+			return nil, nil, nil, 0, nil, nil, err
 		}
 	} else if p.bc.chainConfig.Tendermint != nil && p.protocolContracts != nil {
-		// what to do here ?
+		// the Tendermint chains finalize below
 	} else {
 		msg := "Wont set Istanbul Tendermint SportDAO ApplyPerformRedistribution, is this correct ? "
 		log.Warn(msg)
 		//panic(msg)
 	}
 	// Finalize the block, applying any consensus engine specific extras (e.g. block rewards)
+	if epochEngine, ok := p.engine.(consensus.EpochEngine); ok && p.bc.chainConfig.Tendermint != nil {
+		// The finalization of the protocol contracts of a Tendermint chain has a receipt, the last of the block,
+		// and gives the epoch the block ends (nil if none) and the contracts config (Autonity 1.1.1).
+		receipt, epoch, contractsConfig, err := epochEngine.FinalizeEpoch(p.bc, header, statedb, block.Transactions(), block.Uncles(), receipts)
+		if err != nil {
+			log.Error("could not finalize block", "err", err)
+			return nil, nil, nil, 0, nil, nil, err
+		}
+		receipts = append(receipts, receipt)
+		allLogs = append(allLogs, receipt.Logs...)
+		return receipts, privateReceipts, allLogs, *usedGas, epoch, contractsConfig, nil
+	}
 	p.engine.Finalize(p.bc, header, statedb, block.Transactions(), block.Uncles(), receipts)
 
-	return receipts, privateReceipts, allLogs, *usedGas, nil
+	return receipts, privateReceipts, allLogs, *usedGas, nil, nil, nil
 }
 
 // ApplyTransaction attempts to apply a transaction to the given state database

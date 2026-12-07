@@ -3,28 +3,38 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/metrics"
 	"go-smilo/src/blockchain/smilobft/consensus"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/committee"
+	com "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/committee"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/metrics"
 )
 
-// todo: resolve proper tendermint state synchronization timeout from block period.
-const syncTimeOut = 30 * time.Second
+const (
+	initialAskSyncRetries             = 10
+	futureRoundDisseminationThreshold = 3 // how many rounds in the future we disseminate messages for
+)
 
 // Start implements core.Tendermint.Start
 func (c *Core) Start(ctx context.Context, contract *autonity.ProtocolContracts) {
+	chainHead := c.backend.HeadBlock().Header()
+	epoch, err := c.Backend().EpochByHeight(chainHead.Number.Uint64() + 1)
+	if err != nil {
+		panic(fmt.Sprintf("failed to fetch epoch information for height: %d, err: %s", chainHead.Number.Uint64()+1, err.Error()))
+	}
+
+	c.epoch = epoch
 	c.protocolContracts = contract
-	committeeSet := committee.NewWeightedRandomSamplingCommittee(c.backend.BlockChain().CurrentBlock(),
-		c.protocolContracts,
-		c.backend.BlockChain())
+	committeeSet := com.NewWeightedRandomSamplingCommittee(chainHead, epoch.Committee, c.protocolContracts)
 	c.setCommitteeSet(committeeSet)
+
 	ctx, c.cancel = context.WithCancel(ctx)
 	c.subscribeEvents()
 
@@ -59,34 +69,26 @@ func (c *Core) Stop() {
 }
 
 func (c *Core) subscribeEvents() {
-	c.messageSub = c.backend.Subscribe(
-		events.MessageEvent{},
-		backlogMessageEvent{},
-		StateRequestEvent{})
+	c.stateEventSub = c.backend.Subscribe(StateRequestEvent{})
 	c.candidateBlockCh = make(chan events.NewCandidateBlockEvent, 1)
 	c.committedCh = make(chan events.CommitEvent, 1)
+	c.messageEventCh = make(chan events.MessageEvent, 1000)
 	c.timeoutEventSub = c.backend.Subscribe(TimeoutEvent{})
-	c.syncEventSub = c.backend.Subscribe(events.SyncEvent{})
 }
 
 // Unsubscribe all
 func (c *Core) unsubscribeEvents() {
-	c.messageSub.Unsubscribe()
+	c.stateEventSub.Unsubscribe()
 	c.timeoutEventSub.Unsubscribe()
-	c.syncEventSub.Unsubscribe()
 }
 
-func shouldDisconnectSender(err error) bool {
+func shouldJailSigner(err error) bool {
 	switch {
-	/* //TODO(lorenzo) refinements2, double check. Also this is kinda broken due to aggregator not sending an ErrCh
-	case errors.Is(err, constants.ErrFutureHeightMessage):
-		fallthrough
-	*/
-	case errors.Is(err, constants.ErrOldHeightMessage):
-		fallthrough
 	case errors.Is(err, constants.ErrOldRoundMessage):
 		fallthrough
 	case errors.Is(err, constants.ErrFutureRoundMessage):
+		fallthrough
+	case errors.Is(err, constants.ErrRedundantVote):
 		fallthrough
 	case errors.Is(err, constants.ErrNilPrevoteSent):
 		fallthrough
@@ -94,15 +96,16 @@ func shouldDisconnectSender(err error) bool {
 		fallthrough
 	case errors.Is(err, constants.ErrMovedToNewRound):
 		fallthrough
-	case errors.Is(err, constants.ErrHeightClosed):
-		fallthrough
 	case errors.Is(err, constants.ErrAlreadyHaveBlock):
+		fallthrough
+	case errors.Is(err, consensus.ErrFutureBlock):
 		fallthrough
 	case errors.Is(err, consensus.ErrPrunedAncestor):
 		fallthrough
 	case errors.Is(err, constants.ErrAlreadyHaveProposal):
 		return false
 	default:
+		// only proposal validation errors (e.g. invalid tx) should end up here
 		return true
 	}
 }
@@ -130,31 +133,229 @@ func (c *Core) quorumFor(code uint8, round int64, value common.Hash) bool {
 	case message.ProposalCode:
 		break
 	case message.PrevoteCode:
-		quorum = (c.messages.GetOrCreate(round).PrevotesPower(value).Cmp(c.CommitteeSet().Quorum()) >= 0)
+		quorum = c.messages.GetOrCreate(round).PrevotesPower(value).Cmp(c.CommitteeSet().Quorum()) >= 0
 	case message.PrecommitCode:
-		quorum = (c.messages.GetOrCreate(round).PrecommitsPower(value).Cmp(c.CommitteeSet().Quorum()) >= 0)
+		quorum = c.messages.GetOrCreate(round).PrecommitsPower(value).Cmp(c.CommitteeSet().Quorum()) >= 0
 	}
 	return quorum
 }
 
-// TODO(lorenzo) Can I just substitute all the msgs in the c.messages with the complex aggregate?
-//
-//	I think it might cause message loss if we have multiple complex aggregates (see logic of AggregateVotes). To double check.
-func (c *Core) GossipComplexAggregate(code uint8, round int64, value common.Hash) {
+func (c *Core) GossipQuorum(code uint8, round int64, value common.Hash) {
+	var votes []message.Vote
+
 	switch code {
 	case message.PrevoteCode:
-		aggregatePrevote := c.messages.GetOrCreate(round).PrevoteFor(value)
-		c.messages.GetOrCreate(round).AddPrevote(aggregatePrevote)
-		go c.backend.Gossip(c.CommitteeSet().Committee(), aggregatePrevote)
+		votes = c.messages.GetOrCreate(round).PrevotesFor(value)
 	case message.PrecommitCode:
-		aggregatePrecommit := c.messages.GetOrCreate(round).PrecommitFor(value)
-		c.messages.GetOrCreate(round).AddPrecommit(aggregatePrecommit)
-		go c.backend.Gossip(c.CommitteeSet().Committee(), aggregatePrecommit)
+		votes = c.messages.GetOrCreate(round).PrecommitsFor(value)
+	default:
+		panic(fmt.Sprintf("Unknown code: %d", code))
+	}
+
+	for _, vote := range votes {
+		go c.backend.Gossip(c.CommitteeSet().Committee(), vote, c.Address())
+	}
+}
+
+func (c *Core) handleTimeout(ctx context.Context, timeoutE TimeoutEvent) {
+	// if we already decided on this height block, ignore the timeout. It is useless by now.
+	if c.step == PrecommitDone {
+		c.logTimeoutEvent("Timer expired while at PrecommitDone step, ignoring", "", timeoutE)
+		return
+	}
+	switch timeoutE.Step {
+	case Propose:
+		c.handleTimeoutPropose(ctx, timeoutE)
+	case Prevote:
+		c.handleTimeoutPrevote(ctx, timeoutE)
+	case Precommit:
+		c.handleTimeoutPrecommit(ctx, timeoutE)
+	}
+}
+
+// abstracts away the check for whether metrics are enabled
+func addValue(bg bufferedGauge, value int64) {
+	if !metrics.Enabled {
+		return
+	}
+	bg.Add(value)
+}
+
+type disseminationStrategy uint8
+
+const (
+	noDissemination disseminationStrategy = iota
+	slowGossip
+	gossip
+)
+
+// canDisseminate makes sure that we are not disseminating future round messages that are too much in the future
+func canDisseminate(msgRound int64, coreRound int64) bool {
+	if msgRound <= coreRound {
+		return true // not a future round message
+	}
+	roundDiff := msgRound - coreRound
+	return roundDiff <= futureRoundDisseminationThreshold
+}
+
+func determineDisseminationStrategy(err error, alreadyDisseminated bool, msgRound int64, coreRound int64) disseminationStrategy {
+	if alreadyDisseminated {
+		return noDissemination
+	}
+	if err == nil {
+		return gossip
+	}
+	switch {
+	case errors.Is(err, constants.ErrFutureRoundMessage):
+		if canDisseminate(msgRound, coreRound) {
+			return gossip
+		}
+		// message is too far in the future rounds
+		return noDissemination
+	case errors.Is(err, constants.ErrOldRoundMessage):
+		//TODO: instead of slow gossip we could use a priority based logic when processing messages
+		return slowGossip
+	default:
+		panic("cannot determine strategy for err: " + err.Error())
+	}
+}
+
+// handleError takes the appropriate actions based on the error (e.g. backlog the event)
+// assumes err != nil
+func (c *Core) handleError(ctx context.Context, e events.MessageEvent, err error) {
+	delayErr := &consensus.ErrDelayedProposal{}
+	switch {
+	case errors.As(err, delayErr):
+		// TODO: implement wiggle time / median time
+		delay := delayErr.Delay()
+		c.logger.Debug("delaying processing of proposal due to future timestamp", "delay", delay)
+		c.proposer.StopFutureProposalTimer()
+		c.futureProposalTimer = time.AfterFunc(delay, func() {
+			go c.Post(e)
+		})
+	case errors.Is(err, constants.ErrFutureRoundMessage):
+		// Store the message if it is a future round message
+		c.logger.Debug("Storing future round message")
+
+		msg := e.Message()
+
+		// gossip only "close" future rounds to avoid clogging the network
+		if canDisseminate(msg.R(), c.Round()) {
+			// will be disseminated right away in handleEvent, no need to re-disseminate on reprocessing
+			// note that disseminated will be set to true only on the backlogged copy of the event
+			e.SetDisseminated(true)
+		}
+
+		r := msg.R()
+		c.futureRoundLock.Lock()
+		c.futureRound[r] = append(c.futureRound[r], e)
+
+		// update future power
+		_, ok := c.futurePower[r]
+		if !ok {
+			c.futurePower[r] = message.NewAggregatedPower()
+		}
+		switch m := msg.(type) {
+		case *message.Propose:
+			c.futurePower[r].Set(m.SignerIndex(), m.Power())
+		case *message.Prevote, *message.Precommit:
+			for index, power := range m.(message.Vote).Signers().Powers() {
+				c.futurePower[r].Set(index, power)
+			}
+		}
+		c.futureRoundLock.Unlock()
+
+		// TODO: there is an unhandled edge case which can cause disseminating the same message twice.
+		// Specifically, if we receive a message for a "far" future round (so CanDisseminate() will return false)
+		// but then that message make the node skip that "far" future round, we will actually disseminate it (as it will
+		// become a current round message). Then when reprocessed as part of the future messages backlog, it will be re-disseminated again
+		c.roundSkipCheck(ctx, r)
+	default:
+		// do nothing
+	}
+
+}
+
+// filters out messages that we don't consider for liveness tracking and p2p dissemination
+func shouldQuit(err error) bool {
+	if err == nil {
+		return false
+	}
+	switch {
+	case errors.Is(err, constants.ErrOldRoundMessage):
+		fallthrough
+	case errors.Is(err, constants.ErrFutureRoundMessage):
+		return false
+	default:
+		// note: redundant votes are not disseminated
+		return true
+	}
+}
+
+func (c *Core) handleEvent(ctx context.Context, e events.MessageEvent) {
+	start := time.Now()
+	addValue(AggregatorCoreTransitBg, time.Since(e.Posted()).Nanoseconds())
+
+	// if we already decided on this height block, discard the message.
+	// It is useless by now and the other nodes will receive the finalized block.
+	if c.step == PrecommitDone {
+		c.logger.Debug("core.handleEvent: ignoring late consensus message")
+		return
+	}
+
+	msg := e.Message()
+
+	// check if the message is for an old height
+	// Note that the aggregator sends old height messages directly and solely to the FD,
+	// but this check is still needed due to potential TOCTOU race conditions.
+	if c.Height().Uint64() > msg.H() {
+		c.logger.Debug("core.handleEvent: ignoring stale consensus message", "msg type", msg.Code(), "core height", c.Height().Uint64(), "msgHeight", msg.H(), "msgRound", msg.R())
+		return
+	}
+
+	// check if we have quorum for message type for this round
+	hadQuorum := c.quorumFor(msg.Code(), msg.R(), msg.Value())
+
+	defer recordMessageProcessingTime(msg.Code(), start)
+	err := c.handleMsg(ctx, msg)
+	if err != nil {
+		c.logger.Debug("core.Handler: consensus message handling returned error", "err", err, "core height", c.Height().Uint64(), "msg", msg.String())
+		c.handleError(ctx, e, err)
+		// filter errors which needs signer jailing
+		if msg.Code() == message.ProposalCode && shouldJailSigner(err) {
+			c.backend.Jail(msg.(*message.Propose).Signer())
+		}
+		// note: we continue the execution here
+	}
+
+	if shouldQuit(err) {
+		return
+	}
+
+	// valid message, mark liveness time
+	c.syncState.setLastLivenessTime(time.Now())
+
+	// if we did not have quorum and we reached it now
+	// gossip the (complex) aggregate with quorum to everyone instead of the current message
+	if !errors.Is(err, constants.ErrFutureRoundMessage) && !hadQuorum && c.quorumFor(msg.Code(), msg.R(), msg.Value()) {
+		c.GossipQuorum(msg.Code(), msg.R(), msg.Value())
+		return // do not gossip single message, only complex aggregate
+	}
+
+	switch determineDisseminationStrategy(err, e.Disseminated(), msg.R(), c.Round()) {
+	case noDissemination:
+		// do nothing
+	case slowGossip:
+		go c.backend.SlowGossip(c.CommitteeSet().Committee(), msg, e.Sender())
+	case gossip:
+		go c.backend.Gossip(c.CommitteeSet().Committee(), msg, e.Sender())
+	default:
+		panic("unknown dissemination strategy")
 	}
 }
 
 func (c *Core) mainEventLoop(ctx context.Context) {
-	go c.syncLoop(ctx)
+	go c.livenessTrackerLoop(ctx)
 
 eventLoop:
 	for {
@@ -164,112 +365,25 @@ eventLoop:
 				break eventLoop
 			}
 			newCandidateBlockEvent := ev
-			pb := &newCandidateBlockEvent.NewCandidateBlock
-			c.proposer.HandleNewCandidateBlockMsg(ctx, pb)
-			if metrics.Enabled && c.IsProposer() {
-				CandidateBlockDelayBg.Add(time.Since(newCandidateBlockEvent.CreatedAt).Nanoseconds())
+			c.proposer.HandleNewCandidateBlockMsg(ctx, &newCandidateBlockEvent.NewCandidateBlock)
+			if c.IsProposer() {
+				addValue(CandidateBlockDelayBg, time.Since(ev.CreatedAt).Nanoseconds())
 			}
-		case ev, ok := <-c.messageSub.Chan():
+		case ev, ok := <-c.messageEventCh:
 			if !ok {
 				break eventLoop
 			}
-			start := time.Now()
-			// An event arrived, process content
-			switch e := ev.Data.(type) {
-			case events.MessageEvent:
-				if metrics.Enabled {
-					AggregatorCoreTransitBg.Add(time.Since(e.Posted).Nanoseconds())
-				}
-				msg := e.Message
-
-				var hadQuorum bool
-				if !c.noGossip {
-					// check if we have quorum for message type for this round
-					hadQuorum = c.quorumFor(msg.Code(), msg.R(), msg.Value())
-				}
-
-				if err := c.handleMsg(ctx, msg); err != nil {
-					c.logger.Debug("MessageEvent payload failed", "err", err)
-					// filter errors which needs remote peer disconnection
-					if shouldDisconnectSender(err) {
-						tryDisconnect(e.ErrCh, err)
-					}
-					break
-				}
-
-				if !c.noGossip {
-					if !hadQuorum {
-						// if we did not have quorum and we reached it now
-						// gossip the (complex) aggregate with quorum to everyone instead of the current message
-						hasQuorum := c.quorumFor(msg.Code(), msg.R(), msg.Value())
-						if hasQuorum {
-							c.GossipComplexAggregate(msg.Code(), msg.R(), msg.Value())
-							recordMessageProcessingTime(msg.Code(), start)
-							break // do not gossip single message, only complex aggregate
-						}
-					}
-
-					// gossip message. We should arrive here only if we did not already gossip a complex aggregate
-					go c.backend.Gossip(c.CommitteeSet().Committee(), msg)
-					recordMessageProcessingTime(msg.Code(), start)
-				}
-			case backlogMessageEvent:
-				// TODO(lorenzo) refinements, should we check for disconnection also here?
-				// I am not sure we can get the error ch though
-
-				msg := e.msg
-
-				var hadQuorum bool
-				if !c.noGossip {
-					// check if we have quorum for message type for this round
-					hadQuorum = c.quorumFor(msg.Code(), msg.R(), msg.Value())
-				}
-
-				c.logger.Debug("Handling consensus backlog event")
-				if err := c.handleMsg(ctx, msg); err != nil {
-					c.logger.Debug("BacklogEvent message handling failed", "err", err)
-					continue
-				}
-
-				if !c.noGossip {
-					if !hadQuorum {
-						// if we did not have quorum and we reached it now
-						// gossip the (complex) aggregate with quorum to everyone instead of the current message
-						hasQuorum := c.quorumFor(msg.Code(), msg.R(), msg.Value())
-						if hasQuorum {
-							c.GossipComplexAggregate(msg.Code(), msg.R(), msg.Value())
-							recordMessageProcessingTime(msg.Code(), start)
-							break // do not gossip single message, only complex aggregate
-						}
-					}
-
-					// gossip message. We should arrive here only if we did not already gossip a complex aggregate
-					go c.backend.Gossip(c.CommitteeSet().Committee(), msg)
-					recordMessageProcessingTime(msg.Code(), start)
-				}
-			case StateRequestEvent:
-				// Process Tendermint state dump request.
-				c.handleStateDump(e)
+			c.handleEvent(ctx, ev)
+		case ev, ok := <-c.stateEventSub.Chan():
+			if !ok {
+				break eventLoop
 			}
+			c.handleStateDump(ev.Data.(StateRequestEvent))
 		case ev, ok := <-c.timeoutEventSub.Chan():
 			if !ok {
 				break eventLoop
 			}
-			if timeoutE, ok := ev.Data.(TimeoutEvent); ok {
-				// if we already decided on this height block, ignore the timeout. It is useless by now.
-				if c.step == PrecommitDone {
-					c.logTimeoutEvent("Timer expired while at PrecommitDone step, ignoring", "", timeoutE)
-					continue
-				}
-				switch timeoutE.Step {
-				case Propose:
-					c.handleTimeoutPropose(ctx, timeoutE)
-				case Prevote:
-					c.handleTimeoutPrevote(ctx, timeoutE)
-				case Precommit:
-					c.handleTimeoutPrecommit(ctx, timeoutE)
-				}
-			}
+			c.handleTimeout(ctx, ev.Data.(TimeoutEvent))
 		case _, ok := <-c.committedCh:
 			if !ok {
 				break eventLoop
@@ -283,51 +397,68 @@ eventLoop:
 	c.stopped <- struct{}{}
 }
 
-func (c *Core) syncLoop(ctx context.Context) {
-	/*
-		this method is responsible for asking the network to send us the current consensus state
-		and to process sync queries events.
-	*/
-	timer := time.NewTimer(syncTimeOut)
+// this method is responsible for:
+// - tracking whether we are out of consensus sync
+// - asking the network to send us the current consensus state if so
+func (c *Core) livenessTrackerLoop(ctx context.Context) {
+	defer func() {
+		c.stopped <- struct{}{}
+	}()
 
-	round := c.Round()
-	height := c.Height()
+	// Ask for sync when the engine starts. Retry few times post which the sync tracker loop will take over
+	for i := 0; i < initialAskSyncRetries; i++ {
+		c.roundChangeMu.Lock()
+		committee := c.CommitteeSet().Committee()
+		syncMsg := c.createSyncMsg()
+		c.roundChangeMu.Unlock()
+		err := c.backend.AskSync(committee, syncMsg)
+		if err == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			c.logger.Debug("livenessTrackerLoop has been stopped before initial sync", "event", ctx.Err())
+			return
+		default:
+			c.logger.Trace("Failed to ask initial consensus sync, retrying...", "err", err)
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
 
-	// Ask for sync when the engine starts
-	c.backend.AskSync(c.LastHeader())
+	ticker := time.NewTicker(constants.AskSyncInterval)
+	defer ticker.Stop()
+
+	// TODO: evaluate dissemination strategy of messages received due to asking sync
+	// 		- no dissemination? or partial dissemination (only local cluster)? or standard forward (current approach)
 
 eventLoop:
 	for {
 		select {
-		case <-timer.C:
-			currentRound := c.Round()
-			currentHeight := c.Height()
+		case <-ticker.C:
 
-			// we only ask for sync if the current view stayed the same for the past 10 seconds
-			if currentHeight.Cmp(height) == 0 && currentRound == round {
-				c.logger.Warn("⚠️ Consensus liveliness lost")
-				c.logger.Warn("Broadcasting sync request..")
-				c.backend.AskSync(c.LastHeader())
+			elapsedTime := time.Since(c.syncState.getLastLivenessTime())
+			currentSyncTimeout := c.syncState.getSyncTimeout()
+			if elapsedTime < currentSyncTimeout {
+				c.logger.Debug("Sync timeout not reached yet", "elapsed time", elapsedTime, "current timeout", currentSyncTimeout)
+				continue
 			}
-			round = currentRound
-			height = currentHeight
-			timer = time.NewTimer(syncTimeOut)
 
-		case ev, ok := <-c.syncEventSub.Chan():
-			if !ok {
-				break eventLoop
+			// no liveness for more than currentSyncTimeout --> askSync to the other nodes
+			c.logger.Warn("⚠️ Consensus liveliness lost", "node", c.Address(), "height", c.Height(), "round", c.Round(), "step", c.Step())
+			c.roundChangeMu.Lock()
+			committee := c.CommitteeSet().Committee()
+			syncMsg := c.createSyncMsg()
+			c.roundChangeMu.Unlock()
+			err := c.backend.AskSync(committee, syncMsg)
+			if err != nil {
+				c.logger.Warn("Failed to ask consensus sync", "err", err)
+				// will automatically retry at next iteration
 			}
-			event := ev.Data.(events.SyncEvent)
-			c.logger.Debug("Processing sync message", "from", event.Addr)
-			c.backend.SyncPeer(event.Addr)
 		case <-ctx.Done():
-			c.logger.Debug("syncLoop is stopped", "event", ctx.Err())
+			c.logger.Debug("livenessTrackerLoop is stopped", "event", ctx.Err())
 			break eventLoop
-
 		}
 	}
-
-	c.stopped <- struct{}{}
 }
 
 // SendEvent sends event to mux
@@ -336,20 +467,8 @@ func (c *Core) SendEvent(ev interface{}) {
 }
 
 func (c *Core) handleMsg(ctx context.Context, msg message.Msg) error {
-	// These checks need to be repeated here due to backlogged messages being re-injected
-	if c.Height().Uint64() > msg.H() {
-		// TODO(lorenzo) should we gossip old height messages?
-		c.logger.Debug("ignoring stale consensus message", "msg", msg.String(), "height", c.Height().Uint64())
-		return constants.ErrOldHeightMessage
-	}
-
 	if c.Height().Uint64() < msg.H() {
 		panic("Processing future height message")
-	}
-
-	// if we already decided on this height block, discard the message. It is useless by now.
-	if c.step == PrecommitDone {
-		return constants.ErrHeightClosed
 	}
 
 	var err error
@@ -368,50 +487,12 @@ func (c *Core) handleMsg(ctx context.Context, msg message.Msg) error {
 		panic("handled message that is not propose, prevote or precommit. Msg: " + msg.String())
 	}
 
-	// Store the message if it is a future round message
-	if errors.Is(err, constants.ErrFutureRoundMessage) {
-		c.logger.Debug("Storing future round message")
-
-		r := msg.R()
-		start := time.Now()
-		c.futureRoundLock.Lock()
-		FutureRoundLockBg.Add(time.Since(start).Nanoseconds())
-		c.futureRound[r] = append(c.futureRound[r], msg)
-
-		// update future power
-		_, ok := c.futurePower[r]
-		if !ok {
-			c.futurePower[r] = message.NewAggregatedPower()
-		}
-		switch m := msg.(type) {
-		case *message.Propose:
-			c.futurePower[r].Set(m.SignerIndex(), m.Power())
-		case *message.Prevote, *message.Precommit:
-			for index, power := range m.(message.Vote).Signers().Powers() {
-				c.futurePower[r].Set(index, power)
-			}
-		}
-		c.futureRoundLock.Unlock()
-
-		start = time.Now()
-		c.backend.Post(events.FuturePowerChangeEvent{Height: c.Height().Uint64(), Round: r})
-		BackendPostBg.Add(time.Since(start).Nanoseconds())
-
-		c.roundSkipCheck(ctx, r)
-	}
-
 	return err
 }
 
-func tryDisconnect(errorCh chan<- error, err error) {
-	//TODO(lorenzo) refinements2, if aggregated vote or local message, we will have no error channel.
-	// maybe I can send back the error to the aggregator so the he can do the disconnection and the removal of messages
-	if errorCh == nil {
-		return
+func redundancyError(didContribute bool) error {
+	if didContribute {
+		return nil
 	}
-
-	select {
-	case errorCh <- err:
-	default: // do nothing
-	}
+	return constants.ErrRedundantVote
 }

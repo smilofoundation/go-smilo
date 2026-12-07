@@ -1306,7 +1306,12 @@ func RPCMarshalHeader(head *types.Header) map[string]interface{} {
 
 	if head.MixDigest == types.TendermintDigest {
 		// the same fields and the same form as types.Header.MarshalJSON, which a client reads them with
-		result["committee"] = head.Committee.Marshalled()
+		if head.Epoch != nil {
+			// the epoch is in the header of the blocks which end one: the committee of the next epoch
+			result["epoch"] = head.Epoch
+		}
+		result["activityProof"] = head.ActivityProof
+		result["activityProofRound"] = hexutil.Uint64(head.ActivityProofRound)
 		result["quorumCertificate"] = head.QuorumCertificate
 		result["round"] = hexutil.Uint64(head.Round)
 		result["proposerSeal"] = hexutil.Bytes(head.ProposerSeal)

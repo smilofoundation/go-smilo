@@ -1,17 +1,22 @@
 package accountability
 
 import (
+	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 	"math/big"
 	"testing"
 	"time"
+
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/helpers"
+
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130/bindings"
 
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
 	"go-smilo/src/blockchain/smilobft/consensus"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/backend"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
@@ -25,67 +30,12 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 )
 
-func TestNewOffChainAccusationRateLimiter(t *testing.T) {
-	msgSender := common.Address{}
-	msgHash1 := common.Hash{0x1}
-	msgHash2 := common.Hash{0x2}
-	t.Run("test rate limit with a 1st accusation", func(t *testing.T) {
-		rl := NewAccusationRateLimiter()
-		err := rl.validAccusationRate(msgSender)
-		require.NoError(t, err)
-		require.Equal(t, 1, rl.accusationRates[msgSender])
-
-		rl.resetRateLimiter()
-		require.Equal(t, 0, len(rl.accusationRates))
-	})
-
-	t.Run("test rate limit with limited rate", func(t *testing.T) {
-		rl := NewAccusationRateLimiter()
-		for i := 0; i < maxAccusationPerHeight*2; i++ {
-			err := rl.validAccusationRate(msgSender)
-			require.NoError(t, err)
-		}
-		err := rl.validAccusationRate(msgSender)
-		require.Error(t, errAccusationRateMalicious, err)
-
-		rl.resetRateLimiter()
-		require.Equal(t, 0, len(rl.accusationRates))
-	})
-
-	t.Run("test duplicated accusation", func(t *testing.T) {
-		rl := NewAccusationRateLimiter()
-		err := rl.checkPeerDuplicatedAccusation(msgSender, msgHash1)
-		require.NoError(t, err)
-		_, ok := rl.peerProcessedAccusations[msgSender][msgHash1]
-		require.Equal(t, true, ok)
-		err = rl.checkPeerDuplicatedAccusation(msgSender, msgHash1)
-		require.Error(t, errPeerDuplicatedAccusation, err)
-		err = rl.checkPeerDuplicatedAccusation(msgSender, msgHash2)
-		require.NoError(t, err)
-
-		rl.resetPeerJustifiedAccusations()
-		_, ok = rl.peerProcessedAccusations[msgSender][msgHash1]
-		require.Equal(t, false, ok)
-		_, ok = rl.peerProcessedAccusations[msgSender][msgHash2]
-		require.Equal(t, false, ok)
-	})
-
-	t.Run("test accusation rate limit over a height", func(t *testing.T) {
-		rl := NewAccusationRateLimiter()
-
-		for h := uint64(0); h < uint64(99); h++ {
-			for i := 0; i < maxAccusationPerHeight; i++ {
-				err := rl.checkHeightAccusationRate(msgSender, h)
-				require.NoError(t, err)
-			}
-			err := rl.checkHeightAccusationRate(msgSender, h)
-			require.Error(t, errAccusationRateMalicious, err)
-
-			rl.resetHeightRateLimiter()
-			err = rl.checkHeightAccusationRate(msgSender, h)
-			require.NoError(t, err)
-		}
-	})
+func testAccountabilityParams() *types.AccountabilityParams {
+	return &types.AccountabilityParams{
+		Range:       new(big.Int).SetUint64(params.TestAccountabilityConfig.Range),
+		Delta:       new(big.Int).SetUint64(params.TestAccountabilityConfig.Delta),
+		GracePeriod: new(big.Int),
+	}
 }
 
 func TestNewInnocenceProofBuffer(t *testing.T) {
@@ -130,16 +80,17 @@ func TestFaultDetector_sendOffChainInnocenceProof(t *testing.T) {
 	var blockSub event.Subscription
 	chainMock.EXPECT().SubscribeChainEvent(gomock.Any()).AnyTimes().Return(blockSub)
 	chainMock.EXPECT().Config().AnyTimes().Return(&params.ChainConfig{ChainID: common.Big1})
-	accountability, _ := autonity.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: {Balance: big.NewInt(params.Ether)}}, 10000000))
+	accountability, _ := bindings.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: ccore.GenesisAccount{Balance: big.NewInt(params.Ether)}}, 10000000))
 
-	fd := NewFaultDetector(chainMock, proposer, nil, nil, nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, log.Root())
+	afdDispatchCh := make(chan events.MessageEventer, 100)
+	fd := NewFaultDetector(chainMock, proposer, nil, nil, nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, afdDispatchCh, log.Root())
 	broadcasterMock := consensus.NewMockBroadcaster(ctrl)
 	fd.SetBroadcaster(broadcasterMock)
 
 	payload := make([]byte, 128)
 
 	mockedPeer := consensus.NewMockPeer(ctrl)
-	mockedPeer.EXPECT().Send(backend.AccountabilityNetworkMsg, payload).MaxTimes(1)
+	mockedPeer.EXPECT().Send(message.AccountabilityNetworkMsg, payload).MaxTimes(1)
 	peers := make(map[common.Address]consensus.Peer)
 	peers[remotePeer] = mockedPeer
 	broadcasterMock.EXPECT().FindPeer(remotePeer).Return(mockedPeer, true)
@@ -156,9 +107,10 @@ func TestFaultDetector_sendOffChainAccusationMsg(t *testing.T) {
 	var blockSub event.Subscription
 	chainMock.EXPECT().SubscribeChainEvent(gomock.Any()).AnyTimes().Return(blockSub)
 	chainMock.EXPECT().Config().AnyTimes().Return(&params.ChainConfig{ChainID: common.Big1})
-	accountability, _ := autonity.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: {Balance: big.NewInt(params.Ether)}}, 10000000))
+	accountability, _ := bindings.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: ccore.GenesisAccount{Balance: big.NewInt(params.Ether)}}, 10000000))
 
-	fd := NewFaultDetector(chainMock, proposer, nil, nil, nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, log.Root())
+	afdDispatchCh := make(chan events.MessageEventer, 100)
+	fd := NewFaultDetector(chainMock, proposer, nil, nil, nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, afdDispatchCh, log.Root())
 
 	broadcasterMock := consensus.NewMockBroadcaster(ctrl)
 	fd.SetBroadcaster(broadcasterMock)
@@ -176,7 +128,7 @@ func TestFaultDetector_sendOffChainAccusationMsg(t *testing.T) {
 	require.NoError(t, err)
 
 	mockedPeer := consensus.NewMockPeer(ctrl)
-	mockedPeer.EXPECT().Send(backend.AccountabilityNetworkMsg, payload).MaxTimes(1)
+	mockedPeer.EXPECT().Send(message.AccountabilityNetworkMsg, payload).MaxTimes(1)
 	peers := make(map[common.Address]consensus.Peer)
 	peers[remotePeer] = mockedPeer
 	broadcasterMock.EXPECT().FindPeer(remotePeer).Return(mockedPeer, true)
@@ -204,9 +156,10 @@ func TestOffChainAccusationManagement(t *testing.T) {
 		var blockSub event.Subscription
 		chainMock.EXPECT().SubscribeChainEvent(gomock.Any()).AnyTimes().Return(blockSub)
 		chainMock.EXPECT().Config().AnyTimes().Return(&params.ChainConfig{ChainID: common.Big1})
-		accountability, _ := autonity.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: {Balance: big.NewInt(params.Ether)}}, 10000000))
+		accountability, _ := bindings.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: ccore.GenesisAccount{Balance: big.NewInt(params.Ether)}}, 10000000))
 
-		fd := NewFaultDetector(chainMock, proposer, nil, nil, nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, log.Root())
+		afdDispatchCh := make(chan events.MessageEventer, 100)
+		fd := NewFaultDetector(chainMock, proposer, nil, nil, nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, afdDispatchCh, log.Root())
 
 		fd.addOffChainAccusation(&accusation)
 		require.Equal(t, 1, len(fd.offChainAccusations))
@@ -239,9 +192,10 @@ func TestOffChainAccusationManagement(t *testing.T) {
 		var blockSub event.Subscription
 		chainMock.EXPECT().SubscribeChainEvent(gomock.Any()).AnyTimes().Return(blockSub)
 		chainMock.EXPECT().Config().AnyTimes().Return(&params.ChainConfig{ChainID: common.Big1})
-		accountability, _ := autonity.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: {Balance: big.NewInt(params.Ether)}}, 10000000))
+		accountability, _ := bindings.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: ccore.GenesisAccount{Balance: big.NewInt(params.Ether)}}, 10000000))
 
-		fd := NewFaultDetector(chainMock, proposer, nil, nil, nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, log.Root())
+		afdDispatchCh := make(chan events.MessageEventer, 100)
+		fd := NewFaultDetector(chainMock, proposer, nil, nil, nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, afdDispatchCh, log.Root())
 
 		fd.addOffChainAccusation(&accusationPO)
 		fd.addOffChainAccusation(&accusationC1)
@@ -262,7 +216,7 @@ func TestOffChainAccusationManagement(t *testing.T) {
 		msgHeight := uint64(10)
 		msgRound := int64(1)
 		validRound := int64(0)
-		currentHeight := msgHeight + DeltaBlocks + offChainAccusationProofWindow + 1
+		currentHeight := msgHeight + params.TestAccountabilityConfig.Delta + offChainAccusationProofWindow + 1
 		proposal := newValidatedProposalMessage(msgHeight, msgRound, validRound, signer, committee, nil, proposerIdx)
 		var accusationPO = Proof{
 			OffenderIndex: proposerIdx,
@@ -272,7 +226,7 @@ func TestOffChainAccusationManagement(t *testing.T) {
 			Evidences:     nil,
 		}
 
-		preCommit := newValidatedPrecommit(msgRound, msgHeight, nilValue, signer, self, cSize)
+		preCommit := newValidatedPrecommit(msgRound, msgHeight, cmn.NilValue, signer, self, cSize)
 		var accusationC1 = Proof{
 			OffenderIndex: proposerIdx,
 			Type:          autonity.Accusation,
@@ -288,9 +242,11 @@ func TestOffChainAccusationManagement(t *testing.T) {
 		var blockSub event.Subscription
 		chainMock.EXPECT().SubscribeChainEvent(gomock.Any()).AnyTimes().Return(blockSub)
 		chainMock.EXPECT().Config().AnyTimes().Return(&params.ChainConfig{ChainID: common.Big1})
-		accountability, _ := autonity.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: {Balance: big.NewInt(params.Ether)}}, 10000000))
+		chainMock.EXPECT().AccountabilityParamsByHeight(gomock.Any()).Times(1).Return(testAccountabilityParams(), nil)
+		accountability, _ := bindings.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: ccore.GenesisAccount{Balance: big.NewInt(params.Ether)}}, 10000000))
 
-		fd := NewFaultDetector(chainMock, proposer, nil, nil, nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, log.Root())
+		afdDispatchCh := make(chan events.MessageEventer, 100)
+		fd := NewFaultDetector(chainMock, proposer, nil, nil, nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, afdDispatchCh, log.Root())
 
 		fd.addOffChainAccusation(&accusationPO)
 		fd.addOffChainAccusation(&accusationC1)
@@ -303,8 +259,7 @@ func TestOffChainAccusationManagement(t *testing.T) {
 		msgHeight := uint64(10)
 		msgRound := int64(1)
 		validRound := int64(0)
-		currentHeight := msgHeight + DeltaBlocks + offChainAccusationProofWindow + 1
-		lastHeader := newBlockHeader(msgHeight-1, committee)
+		currentHeight := msgHeight + params.TestAccountabilityConfig.Delta + offChainAccusationProofWindow + 1
 		proposal := newValidatedProposalMessage(msgHeight, msgRound, validRound, signer, committee, nil, proposerIdx)
 		var accusationPO = Proof{
 			OffenderIndex: proposerIdx,
@@ -314,7 +269,7 @@ func TestOffChainAccusationManagement(t *testing.T) {
 			Evidences:     nil,
 		}
 
-		preCommit := newValidatedPrecommit(msgRound, msgHeight, nilValue, signer, self, cSize)
+		preCommit := newValidatedPrecommit(msgRound, msgHeight, cmn.NilValue, signer, self, cSize)
 		var accusationC1 = Proof{
 			OffenderIndex: proposerIdx,
 			Type:          autonity.Accusation,
@@ -330,10 +285,12 @@ func TestOffChainAccusationManagement(t *testing.T) {
 		var blockSub event.Subscription
 		chainMock.EXPECT().SubscribeChainEvent(gomock.Any()).AnyTimes().Return(blockSub)
 		chainMock.EXPECT().Config().AnyTimes().Return(&params.ChainConfig{ChainID: common.Big1})
-		chainMock.EXPECT().GetHeaderByNumber(msgHeight - 1).AnyTimes().Return(lastHeader)
-		accountability, _ := autonity.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: {Balance: big.NewInt(params.Ether)}}, 10000000))
+		chainMock.EXPECT().CommitteeByHeight(msgHeight).AnyTimes().Return(committee, nil)
+		chainMock.EXPECT().AccountabilityParamsByHeight(gomock.Any()).Times(1).Return(testAccountabilityParams(), nil)
+		accountability, _ := bindings.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: ccore.GenesisAccount{Balance: big.NewInt(params.Ether)}}, 10000000))
 
-		fd := NewFaultDetector(chainMock, proposer, nil, nil, nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, log.Root())
+		afdDispatchCh := make(chan events.MessageEventer, 100)
+		fd := NewFaultDetector(chainMock, proposer, nil, nil, nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, afdDispatchCh, log.Root())
 
 		fd.addOffChainAccusation(&accusationPO)
 		fd.addOffChainAccusation(&accusationC1)
@@ -345,9 +302,9 @@ func TestOffChainAccusationManagement(t *testing.T) {
 }
 
 func TestHandleOffChainAccountabilityEvent(t *testing.T) {
-	sender := committee[1].Address
+	sender := committee.Members[1].Address
 	height := uint64(100)
-	accusationHeight := height - DeltaBlocks
+	accusationHeight := height - params.TestAccountabilityConfig.Delta
 	round := int64(1)
 	validRound := int64(0)
 
@@ -358,13 +315,14 @@ func TestHandleOffChainAccountabilityEvent(t *testing.T) {
 	var blockSub event.Subscription
 	chainMock.EXPECT().SubscribeChainEvent(gomock.Any()).AnyTimes().Return(blockSub)
 	chainMock.EXPECT().Config().AnyTimes().Return(&params.ChainConfig{ChainID: common.Big1})
-	header := newBlockHeader(accusationHeight-1, committee)
-	chainMock.EXPECT().GetHeaderByNumber(accusationHeight - 1).Return(header).AnyTimes()
+	chainMock.EXPECT().CommitteeByHeight(accusationHeight).AnyTimes().Return(committee, nil)
+	chainMock.EXPECT().AccountabilityParamsByHeight(gomock.Any()).Times(1).Return(testAccountabilityParams(), nil)
 	t.Run("malicious accusation with duplicated msg", func(t *testing.T) {
 		ms := core.NewMsgStore()
-		accountability, _ := autonity.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: {Balance: big.NewInt(params.Ether)}}, 10000000))
+		accountability, _ := bindings.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: ccore.GenesisAccount{Balance: big.NewInt(params.Ether)}}, 10000000))
 
-		fd := NewFaultDetector(chainMock, proposer, nil, ms, nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, log.Root())
+		afdDispatchCh := make(chan events.MessageEventer, 100)
+		fd := NewFaultDetector(chainMock, proposer, nil, ms, nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, afdDispatchCh, log.Root())
 		proposal := newValidatedProposalMessage(accusationHeight, round, validRound, signer, committee, nil, proposerIdx)
 		var accusationPO = Proof{
 			OffenderIndex: proposerIdx,
@@ -379,10 +337,10 @@ func TestHandleOffChainAccountabilityEvent(t *testing.T) {
 
 		currentHeader := newBlockHeader(height, committee)
 		chainMock.EXPECT().CurrentBlock().Return(types.NewBlockWithHeader(currentHeader))
-		chainMock.EXPECT().GetBlock(proposal.Value(), proposal.H()).Return(nil)
+		chainMock.EXPECT().GetBlock(accusationPO.Message.Value(), accusationPO.Message.H()).Return(nil)
 
-		for i := range committee {
-			preVote := newValidatedPrevote(validRound, accusationHeight, proposal.Value(), makeSigner(keys[i]), &committee[i], cSize)
+		for i := range committee.Members {
+			preVote := newValidatedPrevote(validRound, accusationHeight, proposal.Value(), makeSigner(keys[i]), &committee.Members[i], cSize)
 			ms.Save(preVote)
 		}
 
@@ -393,12 +351,13 @@ func TestHandleOffChainAccountabilityEvent(t *testing.T) {
 			}
 		}
 		require.Equal(t, 1, len(fd.innocenceProofBuff.accusationList))
-		require.Equal(t, errPeerDuplicatedAccusation, err)
+		require.Equal(t, helpers.ErrDuplicateMessage, err)
 	})
 
 	t.Run("accusation is not from committee member", func(t *testing.T) {
-		accountability, _ := autonity.NewAccountability(sender, backends.NewSimulatedBackend(ccore.GenesisAlloc{sender: {Balance: big.NewInt(params.Ether)}}, 10000000))
-		fd := NewFaultDetector(chainMock, sender, nil, core.NewMsgStore(), nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, log.Root())
+		accountability, _ := bindings.NewAccountability(sender, backends.NewSimulatedBackend(ccore.GenesisAlloc{sender: ccore.GenesisAccount{Balance: big.NewInt(params.Ether)}}, 10000000))
+		afdDispatchCh := make(chan events.MessageEventer, 100)
+		fd := NewFaultDetector(chainMock, sender, nil, core.NewMsgStore(), nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, afdDispatchCh, log.Root())
 
 		proposal := newValidatedProposalMessage(accusationHeight, round, validRound, signer, committee, nil, proposerIdx)
 		var accusationPO = Proof{
@@ -419,7 +378,7 @@ func TestHandleOffChainAccountabilityEvent(t *testing.T) {
 
 func TestHandleOffChainAccusation(t *testing.T) {
 	height := uint64(100)
-	accusationHeight := height - DeltaBlocks
+	accusationHeight := height - params.TestAccountabilityConfig.Delta
 	round := int64(1)
 	validRound := int64(0)
 	currentHeader := newBlockHeader(height, committee)
@@ -432,9 +391,12 @@ func TestHandleOffChainAccusation(t *testing.T) {
 		chainMock.EXPECT().SubscribeChainEvent(gomock.Any()).AnyTimes().Return(blockSub)
 		chainMock.EXPECT().Config().AnyTimes().Return(&params.ChainConfig{ChainID: common.Big1})
 		chainMock.EXPECT().CurrentBlock().AnyTimes().Return(types.NewBlockWithHeader(currentHeader))
-		accountability, _ := autonity.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: {Balance: big.NewInt(params.Ether)}}, 10000000))
+		chainMock.EXPECT().AccountabilityParamsByHeight(gomock.Any()).Times(1).Return(testAccountabilityParams(), nil)
 
-		fd := NewFaultDetector(chainMock, proposer, nil, core.NewMsgStore(), nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, log.Root())
+		accountability, _ := bindings.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: ccore.GenesisAccount{Balance: big.NewInt(params.Ether)}}, 10000000))
+
+		afdDispatchCh := make(chan events.MessageEventer, 100)
+		fd := NewFaultDetector(chainMock, proposer, nil, core.NewMsgStore(), nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, afdDispatchCh, log.Root())
 		var p Proof
 		p.Rule = autonity.PO
 		p.OffenderIndex = proposerIdx
@@ -445,7 +407,7 @@ func TestHandleOffChainAccusation(t *testing.T) {
 		payload, err := rlp.EncodeToBytes(&p)
 		require.NoError(t, err)
 		hash := autcrypto.Hash(payload)
-		chainMock.EXPECT().GetBlock(invalidProposal.Value(), invalidProposal.H()).Return(nil)
+		chainMock.EXPECT().GetBlock(p.Message.Value(), p.Message.H()).Return(nil)
 
 		err = fd.handleOffChainAccusation(&p, common.Address{}, hash, committee)
 		require.Equal(t, errInvalidAccusation, err)
@@ -460,7 +422,8 @@ func TestHandleOffChainAccusation(t *testing.T) {
 		chainMock.EXPECT().SubscribeChainEvent(gomock.Any()).AnyTimes().Return(blockSub)
 		chainMock.EXPECT().Config().AnyTimes().Return(&params.ChainConfig{ChainID: common.Big1})
 		chainMock.EXPECT().CurrentBlock().AnyTimes().Return(types.NewBlockWithHeader(currentHeader))
-		accountability, _ := autonity.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: {Balance: big.NewInt(params.Ether)}}, 10000000))
+		chainMock.EXPECT().AccountabilityParamsByHeight(gomock.Any()).Times(1).Return(testAccountabilityParams(), nil)
+		accountability, _ := bindings.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: ccore.GenesisAccount{Balance: big.NewInt(params.Ether)}}, 10000000))
 
 		proposal := newValidatedProposalMessage(accusationHeight, round, validRound, signer, committee, nil, proposerIdx)
 		var accusationPO = Proof{
@@ -475,16 +438,15 @@ func TestHandleOffChainAccusation(t *testing.T) {
 		require.NoError(t, err)
 		hash := autcrypto.Hash(payLoad)
 		mStore := core.NewMsgStore()
-		fd := NewFaultDetector(chainMock, proposer, nil, mStore, nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, log.Root())
+		afdDispatchCh := make(chan events.MessageEventer, 100)
+		fd := NewFaultDetector(chainMock, proposer, nil, mStore, nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, afdDispatchCh, log.Root())
 
-		header := newBlockHeader(accusationHeight-1, committee)
 		// save corresponding prevotes in msg store.
-		for i := range committee {
-			preVote := newValidatedPrevote(validRound, accusationHeight, proposal.Value(), makeSigner(keys[i]), &committee[i], cSize)
+		for i := range committee.Members {
+			preVote := newValidatedPrevote(validRound, accusationHeight, proposal.Value(), makeSigner(keys[i]), &committee.Members[i], cSize)
 			mStore.Save(preVote)
 		}
-		chainMock.EXPECT().GetBlock(proposal.Value(), proposal.H()).Return(nil)
-		chainMock.EXPECT().GetHeaderByNumber(accusationHeight - 1).Return(header)
+		chainMock.EXPECT().GetBlock(accusationPO.Message.Value(), accusationPO.Message.H()).Return(nil)
 		err = fd.handleOffChainAccusation(&accusationPO, remotePeer, hash, committee)
 		require.NoError(t, err)
 		require.Equal(t, 1, len(fd.innocenceProofBuff.accusationList))
@@ -504,8 +466,9 @@ func TestHandleOffChainProofOfInnocence(t *testing.T) {
 	var blockSub event.Subscription
 	chainMock.EXPECT().SubscribeChainEvent(gomock.Any()).AnyTimes().Return(blockSub)
 	chainMock.EXPECT().Config().AnyTimes().Return(&params.ChainConfig{ChainID: common.Big1})
-	accountability, _ := autonity.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: {Balance: big.NewInt(params.Ether)}}, 10000000))
-	fd := NewFaultDetector(chainMock, proposer, nil, core.NewMsgStore(), nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, log.Root())
+	accountability, _ := bindings.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: ccore.GenesisAccount{Balance: big.NewInt(params.Ether)}}, 10000000))
+	afdDispatchCh := make(chan events.MessageEventer, 100)
+	fd := NewFaultDetector(chainMock, proposer, nil, core.NewMsgStore(), nil, nil, proposerNodeKey, &autonity.ProtocolContracts{Accountability: accountability}, afdDispatchCh, log.Root())
 
 	t.Run("innocence proof is invalid without any evidence", func(t *testing.T) {
 		var p Proof
@@ -516,7 +479,7 @@ func TestHandleOffChainProofOfInnocence(t *testing.T) {
 		p.Message = invalidProposal
 		p.OffenderIndex = 0
 
-		err := fd.handleOffChainProofOfInnocence(&p, invalidCommittee[0].Address, committee)
+		err := fd.handleOffChainProofOfInnocence(&p, invalidCommittee.Members[0].Address, committee)
 		require.Equal(t, errInvalidInnocenceProof, err)
 	})
 
@@ -540,8 +503,8 @@ func TestHandleOffChainProofOfInnocence(t *testing.T) {
 			Message:       message.NewLightProposal(proposal),
 		}
 		lastHeader := newBlockHeader(lastHeight, committee)
-		for i := range committee {
-			preVote := newValidatedPrevote(validRound, height, proposal.Value(), makeSigner(keys[i]), &committee[i], cSize)
+		for i := range committee.Members {
+			preVote := newValidatedPrevote(validRound, height, proposal.Value(), makeSigner(keys[i]), &committee.Members[i], cSize)
 			proofPO.Evidences = append(proofPO.Evidences, preVote)
 		}
 

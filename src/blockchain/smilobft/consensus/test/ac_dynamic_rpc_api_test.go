@@ -15,7 +15,6 @@ var (
 	dynamicRpcs = []string{
 		"aut_getOperator",
 		"aut_getMaxCommitteeSize",
-		"aut_deployer",
 		"aut_allowance",
 		"aut_name",
 		"aut_symbol",

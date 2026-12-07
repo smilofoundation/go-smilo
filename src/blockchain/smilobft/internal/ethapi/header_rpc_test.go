@@ -39,8 +39,8 @@ func TestTendermintRPCHeaderIsReadBackByAClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	certificate := types.AggregateSignature{Signature: key.Sign([]byte("0xcafe")).(*blst.BlsSignature), Signers: types.NewSigners(2)}
-	certificate.Signers.Increment(&types.CommitteeMember{Index: 0, VotingPower: big.NewInt(1)})
+	certificate := &types.AggregateSignature{Signature: key.Sign([]byte("0xcafe")).(*blst.BlsSignature), Signers: types.NewSigners(2)}
+	certificate.Signers.AddSigner(&types.CommitteeMember{Index: 0, VotingPower: big.NewInt(1)})
 	header := &types.Header{
 		ParentHash: common.HexToHash("0x01"),
 		UncleHash:  types.EmptyUncleHash,
@@ -50,13 +50,26 @@ func TestTendermintRPCHeaderIsReadBackByAClient(t *testing.T) {
 		GasLimit:   30000000,
 		Extra:      []byte{},
 		MixDigest:  types.TendermintDigest,
-		Committee: types.Committee{
-			{Address: common.HexToAddress("0xaa"), VotingPower: power, ConsensusKeyBytes: key.PublicKey().Marshal(), ConsensusKey: key.PublicKey()},
-			{Address: common.HexToAddress("0xbb"), VotingPower: big.NewInt(5), ConsensusKeyBytes: key.PublicKey().Marshal(), ConsensusKey: key.PublicKey(), Index: 1},
+		Epoch: &types.Epoch{
+			PreviousEpochBlock: big.NewInt(0),
+			NextEpochBlock:     big.NewInt(30),
+			OmissionDelta:      big.NewInt(5),
+			Committee: &types.Committee{Members: []types.CommitteeMember{
+				{Address: common.HexToAddress("0xaa"), VotingPower: power, ConsensusKeyBytes: key.PublicKey().Marshal(), ConsensusKey: key.PublicKey()},
+				{Address: common.HexToAddress("0xbb"), VotingPower: big.NewInt(5), ConsensusKeyBytes: key.PublicKey().Marshal(), ConsensusKey: key.PublicKey(), Index: 1},
+			}},
+			Eip1559: &types.Eip1559Params{
+				MinBaseFee:               big.NewInt(1000),
+				BaseFeeChangeDenominator: big.NewInt(8),
+				ElasticityMultiplier:     big.NewInt(2),
+				GasLimitBoundDivisor:     big.NewInt(1024),
+			},
 		},
-		ProposerSeal:      []byte{1, 2, 3},
-		Round:             3,
-		QuorumCertificate: certificate,
+		ProposerSeal:       []byte{1, 2, 3},
+		Round:              3,
+		QuorumCertificate:  certificate,
+		ActivityProof:      certificate.Copy(),
+		ActivityProofRound: 2,
 	}
 
 	data, err := json.Marshal(RPCMarshalHeader(header))
@@ -75,8 +88,12 @@ func TestTendermintRPCHeaderIsReadBackByAClient(t *testing.T) {
 	if got.Round != 3 || !bytes.Equal(have, want) || !reflect.DeepEqual(got.ProposerSeal, header.ProposerSeal) {
 		t.Errorf("seals and round: have %x %x %d", have, got.ProposerSeal, got.Round)
 	}
-	if len(got.Committee) != 2 || got.Committee[0].VotingPower.Cmp(power) != 0 || got.Committee[1].Address != header.Committee[1].Address {
-		t.Errorf("committee: have %v", got.Committee)
+	if got.Epoch == nil || got.Epoch.Committee.Len() != 2 || got.Epoch.Committee.Members[0].VotingPower.Cmp(power) != 0 ||
+		got.Epoch.Committee.Members[1].Address != header.Epoch.Committee.Members[1].Address {
+		t.Errorf("epoch: have %v", got.Epoch)
+	}
+	if got.ActivityProofRound != 2 || got.ActivityProof == nil {
+		t.Errorf("activity proof: have round %d, proof %v", got.ActivityProofRound, got.ActivityProof)
 	}
 }
 
@@ -90,7 +107,7 @@ func TestOtherRPCHeadersHaveNoTendermintFields(t *testing.T) {
 		MixDigest:  types.SportDigest,
 	}
 	result := RPCMarshalHeader(header)
-	for _, name := range []string{"committee", "committedSeals", "round", "proposerSeal"} {
+	for _, name := range []string{"epoch", "committee", "committedSeals", "round", "proposerSeal", "activityProof", "activityProofRound"} {
 		if _, ok := result[name]; ok {
 			t.Errorf("header of another engine has %q", name)
 		}

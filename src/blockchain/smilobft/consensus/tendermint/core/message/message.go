@@ -19,30 +19,49 @@ package message
 import (
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 	"math/big"
 	"sort"
 
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/rlp"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/metrics"
+	"github.com/ethereum/go-ethereum/rlp"
 )
 
 var (
-	ErrBadSignature            = errors.New("bad signature")
-	ErrUnauthorizedAddress     = errors.New("unauthorized address")
-	ErrInvalidComplexAggregate = errors.New("complex aggregate does not carry quorum")
+	ErrBadSignature          = errors.New("bad signature")
+	ErrUnauthorizedAddress   = errors.New("unauthorized address")
+	ErrInvalidIndividualVote = errors.New("individual vote has 0 signature")
 )
 
+// Internal message codes used by tendermint consensus engine and its accountability module.
 const (
 	ProposalCode uint8 = iota
 	PrevoteCode
 	PrecommitCode
 	LightProposalCode
 )
+
+// Message IDs used by the ACN p2p network layer to deliver raw messages of the upper layer.
+const (
+	ProposeNetworkMsg        uint64 = 0x11
+	PrevoteNetworkMsg        uint64 = 0x12
+	PrecommitNetworkMsg      uint64 = 0x13
+	SyncNetworkMsg           uint64 = 0x14
+	AccountabilityNetworkMsg uint64 = 0x15
+)
+
+// NetworkCodes maps msg code to its raw msg ID for msg relaying in ACN network.
+var NetworkCodes = map[uint8]uint64{
+	ProposalCode:  ProposeNetworkMsg,
+	PrevoteCode:   PrevoteNetworkMsg,
+	PrecommitCode: PrecommitNetworkMsg,
+}
 
 type Signer func(hash common.Hash) blst.Signature
 
@@ -170,6 +189,10 @@ func (p *Propose) DecodeRLP(s *rlp.Stream) error {
 	if ext.Signature == nil {
 		return constants.ErrInvalidMessage
 	}
+	// proposals are signed by only one validator, signature cannot be 0
+	if ext.Signature.IsZero() {
+		return constants.ErrInvalidMessage
+	}
 	if ext.Round > constants.MaxRound || ext.ValidRound > constants.MaxRound {
 		return constants.ErrInvalidMessage
 	}
@@ -177,6 +200,10 @@ func (p *Propose) DecodeRLP(s *rlp.Stream) error {
 		return constants.ErrInvalidMessage
 	}
 	if ext.Height != ext.ProposalBlock.NumberU64() {
+		return constants.ErrInvalidMessage
+	}
+	// quorum certificate and commit round of a proposal should always be set to the default value
+	if ext.ProposalBlock.HasCommitInformation() {
 		return constants.ErrInvalidMessage
 	}
 	if ext.IsValidRoundNil {
@@ -217,12 +244,12 @@ func (p *Propose) SignerIndex() int {
 	return p.signerIndex
 }
 
-func (p *Propose) PreValidate(header *types.Header) error {
+func (p *Propose) PreValidate(committee *types.Committee, _ bool) error {
 	if p.preverified {
 		return nil
 	}
 
-	validator := header.CommitteeMember(p.signer)
+	validator := committee.MemberByAddress(p.signer)
 	if validator == nil {
 		return ErrUnauthorizedAddress
 	}
@@ -336,6 +363,10 @@ func (p *LightProposal) DecodeRLP(s *rlp.Stream) error {
 	if ext.Signature == nil {
 		return constants.ErrInvalidMessage
 	}
+	// proposals are signed by only one validator, signature cannot be 0
+	if ext.Signature.IsZero() {
+		return constants.ErrInvalidMessage
+	}
 	if ext.Round > constants.MaxRound || ext.ValidRound > constants.MaxRound {
 		return constants.ErrInvalidMessage
 	}
@@ -376,12 +407,12 @@ func (p *LightProposal) SignerIndex() int {
 	return p.signerIndex
 }
 
-func (p *LightProposal) PreValidate(header *types.Header) error {
+func (p *LightProposal) PreValidate(committee *types.Committee, _ bool) error {
 	if p.preverified {
 		return nil
 	}
 
-	validator := header.CommitteeMember(p.signer)
+	validator := committee.MemberByAddress(p.signer)
 	if validator == nil {
 		return ErrUnauthorizedAddress
 	}
@@ -420,43 +451,44 @@ func (v *vote) Power() *big.Int {
 	return v.signers.Power()
 }
 
-func (v *vote) PreValidate(header *types.Header) error {
+var maxCoefficientBg = bufferedGauge{} // Autonity's instant gauge: a no-op here
+
+func (v *vote) PreValidate(committee *types.Committee, shouldRespectCap bool) error {
 	if v.preverified {
 		return nil
 	}
 
-	if err := v.signers.Validate(len(header.Committee)); err != nil {
-		return fmt.Errorf("Invalid signers information: %w", err)
+	if err := v.signers.Validate(committee.Len()); err != nil {
+		return fmt.Errorf("invalid signers information: %w", err)
+	}
+
+	// if it is an individual signature, it cannot be 0
+	if v.signers.Len() == 1 && v.signature.IsZero() {
+		return ErrInvalidIndividualVote
 	}
 
 	// compute aggregated key and auxiliary data structures
-	indexes := v.signers.Flatten()
-	keys := make([][]byte, len(indexes))
+	keys := make([]blst.PublicKey, 0, v.signers.Len())
 	powers := make(map[int]*big.Int)
 	power := new(big.Int)
 
-	for i, index := range indexes {
-		member := header.Committee[index]
+	v.signers.ForEachDistinctSigner(func(signerIndex int) {
+		member := committee.Members[signerIndex]
+		keys = append(keys, member.ConsensusKey)
+		powers[signerIndex] = member.VotingPower
+		power.Add(power, member.VotingPower)
+	})
 
-		keys[i] = member.ConsensusKeyBytes
-		_, alreadyPresent := powers[index]
-		if !alreadyPresent {
-			powers[index] = member.VotingPower
-			power.Add(power, member.VotingPower)
-		}
+	maxCoefficient := v.signers.MaxCoefficient()
+	if shouldRespectCap && maxCoefficient.BitLen() > cmn.VoteCap {
+		return types.ErrInvalidCoefficient
 	}
 
-	// if the aggregate is a complex aggregate, it needs to carry quorum
-	if v.signers.IsComplex() && power.Cmp(bft.Quorum(header.TotalVotingPower())) < 0 {
-		return ErrInvalidComplexAggregate
+	if metrics.Enabled {
+		maxCoefficientBg.Add(maxCoefficient.Int64())
 	}
-
 	v.signers.AssignPower(powers, power)
-	aggregatedKey, err := blst.AggregatePublicKeys(keys)
-	if err != nil {
-		panic("Error while aggregating keys from committee: " + err.Error())
-	}
-	v.signerKey = aggregatedKey
+	v.signerKey = v.signers.AggregatePublicKey(keys)
 	v.preverified = true
 	return nil
 }
@@ -511,11 +543,11 @@ func newVote(code uint8, r int64, h uint64, value common.Hash, signer Signer, se
 	signature := signer(signatureInput)
 
 	signers := types.NewSigners(csize)
-	signers.Increment(self)
+	signers.AddSigner(self)
 
 	payload, _ := rlp.EncodeToBytes(extVote{
 		Code:      code,
-		Round:     uint64(r),
+		Round:     uint64(r), // #nosec
 		Height:    h,
 		Value:     value,
 		Signers:   signers,
@@ -545,94 +577,11 @@ func NewPrecommit(r int64, h uint64, value common.Hash, signer Signer, self *typ
 	return &Precommit{value: value, vote: newVote(PrecommitCode, r, h, value, signer, self, csize)}
 }
 
-// NOTE: these functions allow for the creation of complex aggregates
-func AggregatePrevotes(votes []Vote) *Prevote {
-	value, v := aggregateVotes(votes)
-	return &Prevote{value: value, vote: v}
-}
-func AggregatePrecommits(votes []Vote) *Precommit {
-	value, v := aggregateVotes(votes)
-	return &Precommit{value: value, vote: v}
-}
-
 // NOTE: this function assumes that:
 // 1. all votes are for the same signature input (code,h,r,value)
 // 2. all votes have previously been preverified and cryptographically verified
-//
-// Upstream types it with generics (AggregateVotes[E Prevote | Precommit]); go-smilo's language level has none, so the
-// vote is built here and the callers wrap it in the type they want.
-func aggregateVotes(votes []Vote) (common.Hash, vote) {
-	// length safety checks
-	if len(votes) == 0 {
-		panic("Trying to aggregate empty set of votes")
-	}
-
-	// use votes[0] as a set representative
-	representative := votes[0]
-
-	// signers of the aggregate
-	signers := types.NewSigners(representative.Signers().CommitteeSize())
-
-	// we want to privilege vote with higher voting power, since we are creating a complex aggregate carrying quorum
-	sort.Slice(votes, func(i, j int) bool {
-		return votes[i].Signers().Power().Cmp(votes[j].Signers().Power()) > 0
-	})
-
-	// compute new aggregated signature and related signers information
-	var signatures []blst.Signature
-	var publicKeys [][]byte
-	for _, vote := range votes {
-		// do not aggregate votes if they do not add any useful information
-		// e.g. signers contains already at least 1 signature for all signers of vote.Signers()
-		// we would just create and gossip new aggregates that would uselessly flood the network
-		// additionally, we also check if the resulting aggregate respects the coefficient boundaries.
-		// this avoids that we aggregate two complex aggregates together, which can lead to coefficient breaching.
-		if signers.AddsInformation(vote.Signers()) && signers.RespectsBoundaries(vote.Signers()) {
-			signers.Merge(vote.Signers())
-			signatures = append(signatures, vote.Signature())
-			publicKeys = append(publicKeys, vote.SignerKey().Marshal())
-		}
-	}
-	aggregatedSignature := blst.Aggregate(signatures)
-	aggregatedPublicKey, err := blst.AggregatePublicKeys(publicKeys)
-	if err != nil {
-		panic("Cannot generate aggregate public key from valid votes: " + err.Error()) //nolint
-	}
-
-	c := representative.Code()
-	h := representative.H()
-	r := representative.R()
-	value := representative.Value()
-	signatureInput := representative.SignatureInput()
-
-	payload, _ := rlp.EncodeToBytes(extVote{
-		Code:      c,
-		Round:     uint64(r),
-		Height:    h,
-		Value:     value,
-		Signers:   signers,
-		Signature: aggregatedSignature.(*blst.BlsSignature),
-	})
-
-	return value, vote{
-		signers: signers,
-		base: base{
-			height:         h,
-			round:          r,
-			signatureInput: signatureInput,
-			signature:      aggregatedSignature,
-			payload:        payload,
-			hash:           autcrypto.Hash(payload),
-			verified:       true, // verified due to all votes being verified
-			preverified:    true,
-			signerKey:      aggregatedPublicKey, // this is not strictly necessary since the vote is already verified
-		},
-	}
-}
-
-// NOTE: these functions will aggregate votes as much as possible without creating complex aggregates
-func AggregatePrevotesSimple(votes []Vote) []*Prevote {
-	value, aggregates := aggregateVotesSimple(votes)
+func AggregatePrevotes(votes []Vote) []*Prevote {
+	value, aggregates := aggregateVotes(votes, false)
 	prevotes := make([]*Prevote, len(aggregates))
 	for i := range aggregates {
 		prevotes[i] = &Prevote{value: value, vote: aggregates[i]}
@@ -640,8 +589,11 @@ func AggregatePrevotesSimple(votes []Vote) []*Prevote {
 	return prevotes
 }
 
-func AggregatePrecommitsSimple(votes []Vote) []*Precommit {
-	value, aggregates := aggregateVotesSimple(votes)
+// NOTE: this function assumes that:
+// 1. all votes are for the same signature input (code,h,r,value)
+// 2. all votes have previously been preverified and cryptographically verified
+func AggregatePrecommits(votes []Vote) []*Precommit {
+	value, aggregates := aggregateVotes(votes, false)
 	precommits := make([]*Precommit, len(aggregates))
 	for i := range aggregates {
 		precommits[i] = &Precommit{value: value, vote: aggregates[i]}
@@ -649,16 +601,39 @@ func AggregatePrecommitsSimple(votes []Vote) []*Precommit {
 	return precommits
 }
 
+func AggregatePrevotesSingle(votes []Vote) *Prevote {
+	value, aggregates := aggregateVotes(votes, true)
+	if len(aggregates) != 1 {
+		panic(fmt.Sprintf("aggregation without boundary checking produced %d votes instead of 1", len(aggregates)))
+	}
+	return &Prevote{value: value, vote: aggregates[0]}
+}
+
+func AggregatePrecommitsSingle(votes []Vote) *Precommit {
+	value, aggregates := aggregateVotes(votes, true)
+	if len(aggregates) != 1 {
+		panic(fmt.Sprintf("aggregation without boundary checking produced %d votes instead of 1", len(aggregates)))
+	}
+	return &Precommit{value: value, vote: aggregates[0]}
+}
+
+var (
+	votesIn  = metrics.GetOrRegisterCounter("aggregator/votesin", nil)
+	votesOut = metrics.GetOrRegisterCounter("aggregator/votesout", nil)
+)
+
 // NOTE: this function assumes that:
 // 1. all votes are for the same signature input (code,h,r,value)
 // 2. all votes have previously been cryptographically verified
 //
-// Not generic, see aggregateVotes: it gives the value the votes are for and the aggregates.
-func aggregateVotesSimple(votes []Vote) (common.Hash, []vote) {
+// Upstream types it with generics (AggregateVotes[E Prevote | Precommit]); go-smilo's language level has none, so the
+// votes are built here and the callers wrap them in the type they want.
+func aggregateVotes(votes []Vote, ignoreBoundaries bool) (common.Hash, []vote) {
 	// length safety checks
 	if len(votes) == 0 {
 		panic("Trying to aggregate empty set of votes")
 	}
+
 	code := votes[0].Code()
 
 	csize := votes[0].Signers().CommitteeSize()
@@ -666,7 +641,7 @@ func aggregateVotesSimple(votes []Vote) (common.Hash, []vote) {
 	skip := make([]bool, len(votes))
 	var signersList []*types.Signers      //nolint
 	var signaturesList [][]blst.Signature //nolint
-	var publicKeysList [][][]byte         //nolint
+	var publicKeysList [][]blst.PublicKey //nolint
 
 	// order votes by decreasing number of distinct signers.
 	// This ensures that we reduce as much as possible the number of duplicated signatures for the same validator
@@ -682,7 +657,7 @@ func aggregateVotesSimple(votes []Vote) (common.Hash, []vote) {
 		signers := types.NewSigners(csize)
 		signers.Merge(vote.Signers())
 		signatures := []blst.Signature{vote.Signature()}
-		publicKeys := [][]byte{vote.SignerKey().Marshal()}
+		publicKeys := []blst.PublicKey{vote.SignerKey()}
 		for j := i + 1; j < len(votes); j++ {
 			if skip[j] {
 				continue
@@ -694,12 +669,12 @@ func aggregateVotesSimple(votes []Vote) (common.Hash, []vote) {
 				skip[j] = true
 				continue
 			}
-			if !signers.CanMergeSimple(other.Signers()) {
+			if !ignoreBoundaries && !signers.RespectsBoundaries(other.Signers()) {
 				continue
 			}
 			signers.Merge(other.Signers())
 			signatures = append(signatures, other.Signature())
-			publicKeys = append(publicKeys, other.SignerKey().Marshal())
+			publicKeys = append(publicKeys, other.SignerKey())
 			skip[j] = true
 		}
 		signersList = append(signersList, signers)
@@ -715,16 +690,16 @@ func aggregateVotesSimple(votes []Vote) (common.Hash, []vote) {
 	signatureInput := representative.SignatureInput()
 
 	n := len(signersList)
-	aggregateVotes := make([]vote, n)
+	aggregates := make([]vote, n)
 	for i := 0; i < n; i++ {
 		var aggregatedSignature blst.Signature
 		var aggregatedPublicKey blst.PublicKey
 		var err error
 		if len(signaturesList[i]) == 1 {
 			aggregatedSignature = signaturesList[i][0]
-			aggregatedPublicKey, _ = blst.PublicKeyFromBytes(publicKeysList[i][0])
+			aggregatedPublicKey = publicKeysList[i][0]
 		} else {
-			aggregatedSignature = blst.Aggregate(signaturesList[i])
+			aggregatedSignature = blst.AggregateSignatures(signaturesList[i])
 			aggregatedPublicKey, err = blst.AggregatePublicKeys(publicKeysList[i])
 			if err != nil {
 				panic("Cannot generate aggregate public key from valid votes: " + err.Error()) //nolint
@@ -733,14 +708,14 @@ func aggregateVotesSimple(votes []Vote) (common.Hash, []vote) {
 
 		payload, _ := rlp.EncodeToBytes(extVote{
 			Code:      code,
-			Round:     uint64(r),
+			Round:     uint64(r), // #nosec
 			Height:    h,
 			Value:     value,
 			Signers:   signersList[i],
 			Signature: aggregatedSignature.(*blst.BlsSignature),
 		})
 
-		aggregateVotes[i] = vote{
+		aggregates[i] = vote{
 			signers: signersList[i],
 			base: base{
 				height:         h,
@@ -755,7 +730,13 @@ func aggregateVotesSimple(votes []Vote) (common.Hash, []vote) {
 			},
 		}
 	}
-	return value, aggregateVotes
+	// aggregation metrics
+	if metrics.Enabled {
+		votesIn.Inc(int64(len(votes)))
+		votesOut.Inc(int64(len(aggregates)))
+	}
+
+	return value, aggregates
 }
 
 func (p *Prevote) DecodeRLP(s *rlp.Stream) error {
@@ -780,7 +761,10 @@ func (p *Prevote) DecodeRLP(s *rlp.Stream) error {
 	if encoded.Round > constants.MaxRound {
 		return constants.ErrInvalidMessage
 	}
-	if encoded.Signers == nil || encoded.Signers.Bits == nil || len(encoded.Signers.Bits) == 0 || encoded.Signers.Coefficients == nil {
+	if encoded.Signers == nil || encoded.Signers.Bitmap == nil || encoded.Signers.Coefficients == nil {
+		return constants.ErrInvalidMessage
+	}
+	if encoded.Signers.SanityCheck() != nil {
 		return constants.ErrInvalidMessage
 	}
 	p.height = encoded.Height
@@ -790,8 +774,7 @@ func (p *Prevote) DecodeRLP(s *rlp.Stream) error {
 	p.signers = encoded.Signers
 	p.payload = payload
 	// precompute hash and signature hash
-	signaturePayload, _ := rlp.EncodeToBytes([]interface{}{PrevoteCode, encoded.Round, encoded.Height, encoded.Value})
-	p.signatureInput = autcrypto.Hash(signaturePayload)
+	p.signatureInput = VoteSignatureInput(encoded.Height, encoded.Round, PrevoteCode, encoded.Value)
 	p.hash = autcrypto.Hash(payload)
 	p.verified = false
 	p.preverified = false
@@ -819,7 +802,10 @@ func (p *Precommit) DecodeRLP(s *rlp.Stream) error {
 	if encoded.Round > constants.MaxRound {
 		return constants.ErrInvalidMessage
 	}
-	if encoded.Signers == nil || encoded.Signers.Bits == nil || len(encoded.Signers.Bits) == 0 {
+	if encoded.Signers == nil || encoded.Signers.Bitmap == nil || encoded.Signers.Coefficients == nil {
+		return constants.ErrInvalidMessage
+	}
+	if encoded.Signers.SanityCheck() != nil {
 		return constants.ErrInvalidMessage
 	}
 	p.height = encoded.Height
@@ -829,12 +815,16 @@ func (p *Precommit) DecodeRLP(s *rlp.Stream) error {
 	p.signers = encoded.Signers
 	p.payload = payload
 	// precompute hash and signature hash
-	signaturePayload, _ := rlp.EncodeToBytes([]interface{}{PrecommitCode, encoded.Round, encoded.Height, encoded.Value})
-	p.signatureInput = autcrypto.Hash(signaturePayload)
+	p.signatureInput = VoteSignatureInput(encoded.Height, encoded.Round, PrecommitCode, encoded.Value)
 	p.hash = autcrypto.Hash(payload)
 	p.verified = false
 	p.preverified = false
 	return nil
+}
+
+func VoteSignatureInput(h uint64, r uint64, code uint8, v common.Hash) common.Hash {
+	signaturePayload, _ := rlp.EncodeToBytes([]interface{}{code, r, h, v})
+	return autcrypto.Hash(signaturePayload)
 }
 
 // PrepareCommittedSeal returns the input data to compute the committed seal for a given block hash.
@@ -883,26 +873,61 @@ type Fake struct {
 	FakeHash           common.Hash
 	FakeSigners        *types.Signers
 	FakeSignature      blst.Signature
-	FakePower          *big.Int
 	FakeSignatureInput common.Hash
 	FakeSignerKey      blst.PublicKey
+
+	// used only for proposal
+	FakeBlock         *types.Block
+	FakeValidRound    uint64
+	FakeValidRoundNil bool
+	FakeSigner        common.Address
+	FakeSignerIndex   uint64
+	FakePower         *big.Int
+	FakeVerified      bool // for prevote and precommits this is set to true by default for now
 }
 
-func (f Fake) Code() uint8                       { return f.FakeCode }
-func (f Fake) R() int64                          { return int64(f.FakeRound) }
-func (f Fake) H() uint64                         { return f.FakeHeight }
-func (f Fake) Value() common.Hash                { return f.FakeValue }
-func (f Fake) Power() *big.Int                   { return f.FakePower }
-func (f Fake) String() string                    { return "{fake}" }
-func (f Fake) Hash() common.Hash                 { return f.FakeHash }
-func (f Fake) Payload() []byte                   { return f.FakePayload }
-func (f Fake) Signature() blst.Signature         { return f.FakeSignature }
-func (f Fake) PreValidate(_ *types.Header) error { return nil }
-func (f Fake) Validate() error                   { return nil }
-func (f Fake) SignatureInput() common.Hash       { return f.FakeSignatureInput }
-func (f Fake) SignerKey() blst.PublicKey         { return f.FakeSignerKey }
-func (f Fake) Verified() bool                    { return true }
-func (f Fake) PreVerified() bool                 { return true }
+func (f Fake) Code() uint8                                  { return f.FakeCode }
+func (f Fake) R() int64                                     { return int64(f.FakeRound) } //nolint:gosec
+func (f Fake) H() uint64                                    { return f.FakeHeight }
+func (f Fake) Value() common.Hash                           { return f.FakeValue }
+func (f Fake) Power() *big.Int                              { return f.FakePower }
+func (f Fake) String() string                               { return "{fake}" }
+func (f Fake) Hash() common.Hash                            { return f.FakeHash }
+func (f Fake) Payload() []byte                              { return f.FakePayload }
+func (f Fake) Signature() blst.Signature                    { return f.FakeSignature }
+func (f Fake) PreValidate(_ *types.Committee, _ bool) error { return nil }
+func (f Fake) Validate() error                              { return nil }
+func (f Fake) SignatureInput() common.Hash                  { return f.FakeSignatureInput }
+func (f Fake) SignerKey() blst.PublicKey                    { return f.FakeSignerKey }
+func (f Fake) Verified() bool                               { return true }
+func (f Fake) PreVerified() bool                            { return true }
+
+func NewFakePropose(f Fake) *Propose {
+	var vr int64
+	if f.FakeValidRoundNil {
+		vr = -1
+	} else {
+		vr = int64(f.FakeValidRound)
+	}
+	return &Propose{
+		block:       f.FakeBlock,
+		validRound:  vr,
+		signer:      f.FakeSigner,
+		signerIndex: int(f.FakeSignerIndex),
+		power:       f.FakePower,
+		base: base{
+			round:          int64(f.FakeRound),
+			height:         f.FakeHeight,
+			signatureInput: f.FakeSignatureInput,
+			signature:      f.FakeSignature,
+			payload:        f.FakePayload,
+			hash:           f.FakeHash,
+			signerKey:      f.FakeSignerKey,
+			preverified:    true,
+			verified:       f.FakeVerified,
+		},
+	}
+}
 
 func NewFakePrevote(f Fake) *Prevote {
 	return &Prevote{
@@ -943,3 +968,10 @@ func NewFakePrecommit(f Fake) *Precommit {
 		},
 	}
 }
+
+// bufferedGauge is the instant metric of Autonity (metrics.BufferedGauge), which go-smilo's metrics package does not
+// have: nothing is kept.
+type bufferedGauge struct{}
+
+// Add records a value (nothing here).
+func (bufferedGauge) Add(int64) {}

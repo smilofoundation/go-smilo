@@ -348,3 +348,4 @@ func (cr *fakeChainReader) GetHeader(hash common.Hash, number uint64) *types.Hea
 func (cr *fakeChainReader) GetBlock(hash common.Hash, number uint64) *types.Block   { return nil }
 func (cr *fakeChainReader) State() (*state.StateDB, *state.StateDB, error)          { return nil, nil, nil }
 func (cr *fakeChainReader) Engine() consensus.Engine                                { return nil }
+func (cr *fakeChainReader) EpochByHeight(_ uint64) (*types.EpochInfo, error)        { return nil, nil }

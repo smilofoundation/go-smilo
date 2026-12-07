@@ -4,13 +4,14 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"math/big"
 	"net"
-	"sort"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
@@ -25,6 +26,7 @@ var checkEnodeAddress = common.BytesToAddress([]byte{255})
 // The protocol only precompiled contracts of Autonity 0.13.0 (see Precompiled.sol): the upgrade of a contract,
 // the selection of the committee, and the verifier of the proof of possession of a consensus key.
 var (
+	absenteesComputerAddress = common.BytesToAddress([]byte{248})
 	upgraderAddress          = common.BytesToAddress([]byte{249})
 	committeeSelectorAddress = common.BytesToAddress([]byte{250})
 	popVerifierAddress       = common.BytesToAddress([]byte{251})
@@ -135,6 +137,8 @@ func (evm *EVM) precompile(addr common.Address) (PrecompiledContract, bool) {
 		switch addr {
 		case checkEnodeAddress:
 			return &checkEnode{}, true
+		case absenteesComputerAddress:
+			return &absenteesComputer{}, true
 		case upgraderAddress:
 			return &Upgrader{}, true
 		case committeeSelectorAddress:
@@ -155,10 +159,9 @@ func (evm *EVM) precompile(addr common.Address) (PrecompiledContract, bool) {
 
 const (
 	// offset constants of Validator struct from Autonity.sol
-	OracleOffset       = 2
 	BondedStakeOffset  = 5
-	ConsensusKeyOffset = 18
-	StateOffset        = 19
+	ConsensusKeyOffset = 17
+	StateOffset        = 18
 	// Constant Threshold used in CommitteeSelector
 	StakeThreshold = 0
 	ActiveState    = 0
@@ -166,14 +169,16 @@ const (
 	DataLen = common.HashLength
 )
 
-// error variables for committee selector
 var (
-	errUnauthorized       = errors.New("caller address not authorize")
-	errBadInput           = errors.New("not enough input")
+	errUnauthorized       = errors.New("caller address not authorized")
+	errBadUpgradeTarget   = errors.New("target address not authorized")
+	errBadInput           = errors.New("input is invalid")
 	errBadCommitteeSize   = errors.New("invalid max committee size")
 	errBadValidatorSize   = errors.New("invalid size of validator list")
 	errNoActiveValidator  = errors.New("no active validators with positive stake")
 	errBadConsensusKeyLen = errors.New("invalid consensus key length")
+	errExcludedValidator  = errors.New("excluding validator")
+	errNonEmptyProof      = errors.New("activity proof should be empty")
 )
 
 type Upgrader struct{}
@@ -190,8 +195,20 @@ func (u *Upgrader) Run(input []byte, _ uint64, evm *EVM, caller common.Address) 
 		return nil, errBadInput
 	}
 	targetContract := common.BytesToAddress(input[:common.AddressLength])
+	code := input[common.AddressLength:]
+	// only the protocol contracts can be upgraded (Autonity 1.1.1)
+	allowed := false
+	for _, protocolContract := range params.ProtocolContracts {
+		if protocolContract == targetContract {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return nil, errBadUpgradeTarget
+	}
 	// input is TARGET_ADDRESS + DEPLOY_CALLDATA
-	_, _, _, err := evm.Replace(AccountRef(params.DeployerAddress), input[common.AddressLength:], targetContract)
+	_, _, _, err := evm.Replace(AccountRef(params.DeployerAddress), code, targetContract)
 	return nil, err
 }
 
@@ -249,12 +266,11 @@ func (a *CommitteeSelector) Run(input []byte, _ uint64, evm *EVM, caller common.
 	// get validators from DB
 	// scope to improve: read validators from DB concurrently
 	// NOTE: (if read concurrently) the order of the validators in the array after reading is done should not be depenedent on concurrent thread completion (ideally)
-	validators := make([]*types.CommitteeMember, 0, validatorListSize)
+	validators := make([]types.CommitteeMember, 0, validatorListSize)
 	mapKey := make([]byte, DataLen*2)
 	copy(mapKey[DataLen:], inputs.validatorsSlot)
 	for i := 0; i < validatorListSize; i++ {
-		user := a.getValidatorInfo(mapKey, addressOffset.Bytes(), stakeThreshold, activeState, caller, stateDB)
-		if user != nil {
+		if user, err := a.getValidatorInfo(mapKey, addressOffset.Bytes(), stakeThreshold, activeState, caller, stateDB); err == nil {
 			validators = append(validators, user)
 		}
 		// goto next slot
@@ -271,16 +287,14 @@ func (a *CommitteeSelector) Run(input []byte, _ uint64, evm *EVM, caller common.
 	}
 	// sort validators according to their voting power in descending order
 	// stable sort keeps the original order of equal elements
-	sort.SliceStable(validators, func(i, j int) bool {
-		return validators[i].VotingPower.Cmp(validators[j].VotingPower) > 0
-	})
+	types.SortCommitteeMembers(validators)
 
 	err := a.updateCommittee(inputs, validators, committeeSize, caller, stateDB)
 	return nil, err
 }
 
 func (a *CommitteeSelector) updateCommittee(
-	inputs *CommitteeInput, validators []*types.CommitteeMember, committeeSize int, caller common.Address, stateDB StateDB,
+	inputs *CommitteeInput, validators []types.CommitteeMember, committeeSize int, caller common.Address, stateDB StateDB,
 ) error {
 	// write committee to persistent storage
 	oldCommitteeSize := int(stateDB.GetState(caller, common.BytesToHash(inputs.committeeSlot)).Big().Uint64())
@@ -378,10 +392,10 @@ func (a *CommitteeSelector) updateCommittee(
 // solidity storage layout: https://docs.soliditylang.org/en/latest/internals/layout_in_storage.html#storage-inplace-encoding
 func (a *CommitteeSelector) getValidatorInfo(
 	mapKey []byte, addressSlot []byte, stakeThreshold *big.Int, expectedState *big.Int, caller common.Address, stateDB StateDB,
-) *types.CommitteeMember {
+) (types.CommitteeMember, error) {
 
 	nodeAddress := common.BytesToAddress(stateDB.GetState(caller, common.BytesToHash(addressSlot)).Bytes())
-	// We need reference of validator mapping + relative offset of bondedStake + relavtive offset of state
+	// We need reference of validator mapping + relative offset of bondedStake + relative offset of state
 	copy(mapKey[DataLen-common.AddressLength:DataLen], nodeAddress.Bytes())
 	mapItemSlot := crypto.Keccak256Hash(mapKey).Big()
 	stakeSlot := new(big.Int).Add(mapItemSlot, big.NewInt(BondedStakeOffset)).Bytes()
@@ -390,12 +404,12 @@ func (a *CommitteeSelector) getValidatorInfo(
 	state := stateDB.GetState(caller, common.BytesToHash(stateSlot)).Big()
 	// take validator if the stake is greater than threshold, for now threshold = 0
 	if bondedStake.Cmp(stakeThreshold) == 1 && state.Cmp(expectedState) == 0 {
-		return &types.CommitteeMember{
+		return types.CommitteeMember{
 			Address:     nodeAddress,
 			VotingPower: bondedStake,
-		}
+		}, nil
 	}
-	return nil
+	return types.CommitteeMember{}, errExcludedValidator
 }
 
 // POPVerifier verifies the proof of possession of consensus key.
@@ -436,3 +450,138 @@ func (b *POPVerifier) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([]b
 	}
 	return successResult, nil
 }
+
+// ---- the activity proof of Autonity 1.1.1: the absentees of a block, for the omission accountability ----
+
+func readCommittee(db StateDB, caller common.Address, committeeSlot common.Hash) *types.Committee {
+	committeeSize := int(db.GetState(caller, committeeSlot).Big().Uint64())
+	members := make([]types.CommitteeMember, committeeSize)
+
+	committeeOffset := crypto.Keccak256Hash(committeeSlot.Bytes())
+	for i := 0; i < committeeSize; i++ {
+		nodeAddress := common.BytesToAddress(db.GetState(caller, committeeOffset).Bytes())
+		committeeOffset = common.BytesToHash(new(big.Int).Add(committeeOffset.Big(), common.Big1).Bytes())
+		votingPower := db.GetState(caller, committeeOffset).Big()
+		committeeOffset = common.BytesToHash(new(big.Int).Add(committeeOffset.Big(), common.Big1).Bytes())
+		// the reading of the consensus key assumes that the key is 48 bytes long. This will break if the consensus key changes length.
+		consensusKeySlot := crypto.Keccak256Hash(committeeOffset.Bytes())
+		consensusKeyBytes1 := db.GetState(caller, consensusKeySlot).Bytes()
+		consensusKeySlot = common.BytesToHash(new(big.Int).Add(consensusKeySlot.Big(), common.Big1).Bytes())
+		consensusKeyBytes2 := db.GetState(caller, consensusKeySlot).Bytes()
+		consensusKeyBytes := append(consensusKeyBytes1, consensusKeyBytes2[:blst.BLSPubkeyLength-DataLen]...)
+		committeeOffset = common.BytesToHash(new(big.Int).Add(committeeOffset.Big(), common.Big1).Bytes())
+
+		members[i] = types.CommitteeMember{
+			Address:           nodeAddress,
+			VotingPower:       votingPower,
+			ConsensusKeyBytes: consensusKeyBytes,
+		}
+	}
+
+	committee := &types.Committee{Members: members}
+	err := committee.Enrich()
+	if err != nil {
+		panic("cannot unmarshal bls public keys from committee members: " + err.Error())
+	}
+	return committee
+}
+
+type absenteesComputer struct{}
+
+func (c absenteesComputer) RequiredGas(_ []byte) uint64 {
+	return params.AbsenteesComputerGas
+}
+
+func (c absenteesComputer) Run(input []byte, blockNumber uint64, evm *EVM, caller common.Address) ([]byte, error) {
+	// if we are in testMode (used by truffle tests) just return no absents and zero effort
+	if evm.chainConfig.TestMode {
+		return makeReturnData(false, common.Big0, []common.Address{}), nil
+	}
+
+	if caller != params.OmissionAccountabilityContractAddress {
+		return nil, errUnauthorized
+	}
+
+	// input is always one packed boolean (1 byte) + 2 uint256 (32 bytes each)
+	if len(input) != 1+DataLen+DataLen {
+		// TODO(lorenzo): should we panic here? incorrect input --> we have a programming error. However other precompiles deal with it this way
+		return nil, errBadInput
+	}
+	if !(input[0] == byte(0) || input[0] == byte(1)) {
+		return nil, errBadInput
+	}
+	mustBeEmpty := input[0] == byte(1)
+	delta := new(big.Int).SetBytes(input[1:33])
+	committeeSlot := common.BytesToHash(input[33:])
+
+	proof := evm.Context.ActivityProof
+	targetRound := evm.Context.ActivityProofRound
+
+	// during the first delta blocks of the epoch, the proof should be empty. If not, reject proposal
+	if mustBeEmpty {
+		if proof != nil {
+			return nil, errNonEmptyProof
+		}
+		return makeReturnData(false, new(big.Int), []common.Address{}), nil
+	}
+
+	// at this point the proof should not be empty and should contain at least quorum voting power, otherwise the proposer is faulty
+	if proof == nil {
+		return makeReturnData(true, new(big.Int), []common.Address{}), nil
+	}
+
+	targetHeight := blockNumber - delta.Uint64()
+	targetHash := evm.Context.GetHash(targetHeight)
+	headerSeal := message.PrepareCommittedSeal(targetHash, int64(targetRound), new(big.Int).SetUint64(targetHeight))
+
+	committee := readCommittee(evm.StateDB, caller, committeeSlot)
+	signers, power, err := proof.Validate(headerSeal, committee, true)
+	if err != nil {
+		// it should never happen that we cannot aggregate public keys fetched from state
+		if errors.Is(err, types.ErrNonAggregatablePublicKeys) {
+			panic("cannot aggregate keys fetched from state: " + err.Error())
+		}
+		return nil, fmt.Errorf("invalid activity proof: %w", err)
+	}
+
+	proposerEffort := new(big.Int).Set(power)
+	proposerEffort.Sub(proposerEffort, bft.Quorum(committee.TotalVotingPower()))
+
+	absentees := deriveAbsentees(signers, committee)
+	return makeReturnData(false, proposerEffort, absentees), nil
+}
+
+func makeReturnData(isProposerFaulty bool, proposerEffort *big.Int, absentees []common.Address) []byte {
+	// do not pack the bool to make decoding easier in precompiled.sol
+	length := DataLen + DataLen + DataLen + DataLen // 1 bool + 1 uint256 + the offset of the dynamic addresses array + the length of the dynamic addresses array
+
+	out := make([]byte, length)
+	if isProposerFaulty {
+		copy(out[0:DataLen], common.LeftPadBytes([]byte{1}, DataLen))
+	} else {
+		copy(out[0:DataLen], common.LeftPadBytes([]byte{0}, DataLen))
+	}
+	copy(out[DataLen:DataLen*2], common.LeftPadBytes(proposerEffort.Bytes(), DataLen))
+
+	copy(out[DataLen*2:DataLen*3], common.LeftPadBytes(new(big.Int).SetUint64(DataLen*3).Bytes(), DataLen))              // offset
+	copy(out[DataLen*3:DataLen*4], common.LeftPadBytes(new(big.Int).SetUint64(uint64(len(absentees))).Bytes(), DataLen)) // length
+
+	for _, absentee := range absentees {
+		out = append(out, common.LeftPadBytes(absentee.Bytes(), DataLen)...)
+	}
+
+	return out
+}
+
+func deriveAbsentees(signers map[common.Address]struct{}, committee *types.Committee) []common.Address {
+	var absentees []common.Address
+	for _, member := range committee.Members {
+		_, found := signers[member.Address]
+		if !found {
+			absentees = append(absentees, member.Address)
+		}
+	}
+	return absentees
+}
+
+// POPVerifier verifies the proof of possession of consensus key.

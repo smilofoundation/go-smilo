@@ -4,10 +4,11 @@ import (
 	"math/big"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/core/types"
+
+	"github.com/ethereum/go-ethereum/common"
 )
 
 type StateRequestEvent struct {
@@ -38,11 +39,12 @@ func (c *Core) CoreState() interfaces.CoreState {
 // State Dump is handled in the main loop triggered by an event rather than using RLOCK mutex.
 func (c *Core) handleStateDump(e StateRequestEvent) {
 	state := interfaces.CoreState{
-		Client:            c.address,
-		BlockPeriod:       c.blockPeriod,
-		CurHeightMessages: msgForDump(c.messages.All()),
-		BacklogMessages:   getBacklogMsgs(c),                  // TODO(lorenzo) rename, it is not called backlog anymore
-		FutureMsgs:        msgForDump(c.backend.FutureMsgs()), //TODO(lorenzo) refinements, still needed?
+		Client:              c.address,
+		BlockPeriod:         c.blockPeriod,
+		CurHeightMessages:   msgForDump(c.messages.All()),
+		FutureRoundMessages: getFutureRoundMsgs(c),
+		// future height msgs are not really a part of core anymore, but we include them in the state dump for completeness sake
+		FutureHeightMessages: msgForDump(c.backend.FutureMsgs()),
 		// tendermint Core state:
 		Height:      c.Height(),
 		Round:       c.Round(),
@@ -54,7 +56,7 @@ func (c *Core) handleStateDump(e StateRequestEvent) {
 		ValidRound:  c.validRound,
 
 		// committee state
-		Committee:       c.CommitteeSet().Committee(),
+		Committee:       *c.CommitteeSet().Committee().Copy(),
 		Proposer:        c.CommitteeSet().GetProposer(c.Round()).Address,
 		IsProposer:      c.IsProposer(),
 		QuorumVotePower: c.CommitteeSet().Quorum(),
@@ -78,15 +80,16 @@ func (c *Core) handleStateDump(e StateRequestEvent) {
 	e.StateChan <- state
 }
 
-// getBacklogUncheckedMsgs and getBacklogMsgs are kind of redundant code,
-// don't know how to write it via golang like template in C++, since the only
-// difference is the type of the data it operate on.
-func getBacklogMsgs(c *Core) []*interfaces.MsgForDump {
+func getFutureRoundMsgs(c *Core) []*interfaces.MsgForDump {
 	c.futureRoundLock.RLock()
 	defer c.futureRoundLock.RUnlock()
-	result := make([]*interfaces.MsgForDump, 0)
-	for _, msgs := range c.futureRound {
-		result = append(result, msgForDump(msgs)...)
+	result := make([]*interfaces.MsgForDump, 0, len(c.futureRound)) // estimated capacity, can have multiple messages for each round
+	for _, evs := range c.futureRound {
+		messages := make([]message.Msg, 0, len(evs))
+		for _, ev := range evs {
+			messages = append(messages, ev.Message())
+		}
+		result = append(result, msgForDump(messages)...)
 	}
 
 	return result

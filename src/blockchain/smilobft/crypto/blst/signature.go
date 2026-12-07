@@ -1,17 +1,15 @@
 package blst
 
 import (
+	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"io"
-	"sync"
-
-	"crypto/rand"
 
 	"github.com/pkg/errors"
-	blst "github.com/supranational/blst/bindings/go"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
 )
 
@@ -33,11 +31,29 @@ Compared to the spec API are modified
 to enforce usage of the proof-of-possession (as recommended)
 */
 
+/* Dealing with the 0 signature:
+*  - do not accept 0 signature and/or 0 public key when verifying an individual signature. This scenario
+*    can never happen since we do group check the public keys at validator registration.
+*  - accept 0 sig and 0 public key if verifying an aggregate signature. This can theoretically happen, even
+* 	 by chance. Moreover it is not possible to verify if a subset of the signatures being aggregated are 0.
+	 The important thing is that all nodes reach to the same result about signatures regardless of the order
+*    or method used for verification.
+*/
+
 var generalDST = []byte("BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_POP_")
 var popDST = []byte("BLS_POP_BLS12381G2_XMD:SHA-256_SSWU_RO_POP_")
 
 const scalarBytes = 32
 const randBitsEntropy = 64
+
+// Individual signatures MUST be checked for 0 value at decoding / preValidation phase.
+// Aggregate signatures are allowed to be 0.
+// Therefore, the default behavior in Autonity is to assume the (zero sig, zero key)
+// pairs valid during signature verification, since individual zero signatures are
+// pre-filtered at previous stages.
+// IMPORTANT: PLEASE do not use this constant blindly, carefully consider whether to
+// pass true or false based on the use case.
+const DefaultAssumeZeroValid = true
 
 // BlsSignature used in the BLS signature scheme.
 type BlsSignature struct {
@@ -45,6 +61,7 @@ type BlsSignature struct {
 }
 
 // SignatureFromBytes creates a BLS signature from a LittleEndian byte slice.
+// it does not check it for infinity.
 func SignatureFromBytes(sig []byte) (Signature, error) {
 	if len(sig) != BLSSignatureLength {
 		return nil, fmt.Errorf("signature must be %d bytes", BLSSignatureLength)
@@ -61,24 +78,44 @@ func SignatureFromBytes(sig []byte) (Signature, error) {
 	return &BlsSignature{s: signature}, nil
 }
 
+// IsZero groups check the signature AND verifies it is not the 0 signature
+func (s *BlsSignature) IsZero() bool {
+	return !s.s.SigValidate(true)
+}
+
+// AggregateSignatures converts a list of signatures into a single, aggregated sig.
+// does not group check or check for infinity the aggregate signature
+func AggregateSignatures(sigs []Signature) Signature {
+	if len(sigs) == 0 {
+		return nil
+	}
+
+	rawSigs := make([]*blstSignature, len(sigs))
+	for i := 0; i < len(sigs); i++ {
+		rawSigs[i] = sigs[i].(*BlsSignature).s
+	}
+
+	// Signature and PKs are assumed to have been validated upon decompression!
+	signature := new(blstAggregateSignature)
+	signature.Aggregate(rawSigs, false)
+	return &BlsSignature{s: signature.ToAffine()}
+}
+
 // POPVerify verify a proof of possession, it assumes that the zero public key was
 // checked, the group and zero signature were checked.
 func (s *BlsSignature) POPVerify(pubKey PublicKey, msg []byte) bool {
 	return s.s.Verify(false, pubKey.(*BlsPublicKey).p, false, msg, popDST)
 }
 
-func (s *BlsSignature) IsZero() bool {
-	return !s.s.SigValidate(true)
-}
-
 // Verify a blst signature given a public key, a message.
-//
-// In IETF draft BLS specification:
-// Verify(PK, message, signature) -> VALID or INVALID: a verification
-//
-//	algorithm that outputs VALID if signature is a valid signature of
-//	message under public key PK, and INVALID otherwise.
-func (s *BlsSignature) Verify(pubKey PublicKey, msg []byte) bool {
+// if the last parameter `assumeZeroValid` is:
+//   - true: zero signature and zero key pair will be considered as valid
+//   - false: zero signature and zero key pair will be considered as invalid
+func (s *BlsSignature) Verify(pubKey PublicKey, msg []byte, assumeZeroValid bool) bool {
+	// check for zero signature and zero key only if it is assumed valid in the first place
+	if assumeZeroValid && s.IsZero() && !pubKey.Validate() {
+		return true
+	}
 	// Signature and PKs are assumed to have been validated upon decompression!
 	return s.s.Verify(false, pubKey.(*BlsPublicKey).p, false, msg, generalDST)
 }
@@ -86,16 +123,9 @@ func (s *BlsSignature) Verify(pubKey PublicKey, msg []byte) bool {
 // AggregateVerify verifies each public key against its respective message. This is vulnerable to
 // rogue public-key attack. Each user must provide a proof-of-knowledge of the public key.
 //
-// Note: The msgs must be distinct. For maximum performance, this method does not ensure distinct
-// messages.
-//
-// In IETF draft BLS specification:
-// AggregateVerify((PK_1, message_1), ..., (PK_n, message_n),
-//
-//	signature) -> VALID or INVALID: an aggregate verification
-//	algorithm that outputs VALID if signature is a valid aggregated
-//	signature for a collection of public keys and messages, and
-//	outputs INVALID otherwise.
+// NOTE:
+// - The msgs MUST BE DISTINCT!. For maximum performance, this method does not ensure distinct messages.
+// - 0 signatures/public keys should be filtered out by the caller
 func (s *BlsSignature) AggregateVerify(pubKeys []PublicKey, msgs [][32]byte) bool {
 	size := len(pubKeys)
 	if size == 0 {
@@ -114,98 +144,71 @@ func (s *BlsSignature) AggregateVerify(pubKeys []PublicKey, msgs [][32]byte) boo
 	return s.s.AggregateVerify(false, rawKeys, false, msgSlices, generalDST)
 }
 
-// FastAggregateVerify verifies all the provided public keys with their aggregated signature.
-//
-// In IETF draft BLS specification:
-// FastAggregateVerify(PK_1, ..., PK_n, message, signature) -> VALID
-//
-//	or INVALID: a verification algorithm for the aggregate of multiple
-//	signatures on the same message.  This function is faster than
-//	AggregateVerify.
-func (s *BlsSignature) FastAggregateVerify(pubKeys []PublicKey, msg [32]byte) bool {
-	if len(pubKeys) == 0 {
+// Inspired from the logic of VerifyMultipleSignatures.
+// It ensures that all the individual signatures are valid if the aggregate is valid. It is a defence for the consensus attack (see TestBlsAttacks)
+// e(P1, S1 * r1 + S2 * r2 + ... + Sn * rn) = e(X1 * r1 + X2 * r2 + ... + Xn * rn, H(m))
+func FastAggregateVerifyBatch(sigs []Signature, pubkeys []PublicKey, msg [32]byte) bool {
+	n := len(sigs)
+
+	if n != len(pubkeys) || n == 0 {
 		return false
 	}
-	rawKeys := make([]*blstPublicKey, len(pubKeys))
-	for i := 0; i < len(pubKeys); i++ {
-		rawKeys[i] = pubKeys[i].(*BlsPublicKey).p
-	}
 
-	return s.s.FastAggregateVerify(true, rawKeys, msg[:], generalDST)
-}
-
-// AggregateSignatures converts a list of signatures into a single, aggregated sig.
-func AggregateSignatures(sigs []Signature) Signature {
-	if len(sigs) == 0 {
-		return nil
-	}
-
-	rawSigs := make([]*blstSignature, len(sigs))
-	for i := 0; i < len(sigs); i++ {
-		rawSigs[i] = sigs[i].(*BlsSignature).s
-	}
-
-	// Signature and PKs are assumed to have been validated upon decompression!
-	signature := new(blstAggregateSignature)
-	signature.Aggregate(rawSigs, false)
-	return &BlsSignature{s: signature.ToAffine()}
-}
-
-// Aggregate is an alias for AggregateSignatures, defined to conform to BLS specification.
-//
-// In IETF draft BLS specification:
-// Aggregate(signature_1, ..., signature_n) -> signature: an
-//
-//	aggregation algorithm that compresses a collection of signatures
-//	into a single signature.
-func Aggregate(sigs []Signature) Signature {
-	return AggregateSignatures(sigs)
-}
-
-// VerifyMultipleSignatures verifies a non-singular set of signatures and its respective pubkeys and messages.
-// This method provides a safe way to verify multiple signatures at once. We pick a number randomly from 1 to max
-// uint64 and then multiply the signature by it. We continue doing this for all signatures and its respective pubkeys.
-// S* = S_1 * r_1 + S_2 * r_2 + ... + S_n * r_n
-// P'_{i,j} = P_{i,j} * r_i
-// e(S*, G) = \prod_{i=1}^n \prod_{j=1}^{m_i} e(P'_{i,j}, M_{i,j})
-// Using this we can verify multiple signatures safely.
-func VerifyMultipleSignatures(sigs [][]byte, msgs [][32]byte, pubKeys []PublicKey) (bool, error) {
-	if len(sigs) == 0 || len(pubKeys) == 0 {
-		return false, nil
-	}
-	rawSigs := new(blstSignature).BatchUncompress(sigs)
-
-	length := len(sigs)
-	if length != len(pubKeys) || length != len(msgs) {
-		return false, errors.Errorf("provided signatures, pubkeys and messages have differing lengths. S: %d, P: %d,M %d",
-			length, len(pubKeys), len(msgs))
-	}
-	mulP1Aff := make([]*blstPublicKey, length)
-	rawMsgs := make([]blst.Message, length)
-
-	for i := 0; i < length; i++ {
-		mulP1Aff[i] = pubKeys[i].(*BlsPublicKey).p
-		rawMsgs[i] = msgs[i][:]
-	}
 	// Secure source of RNG
-	randLock := new(sync.Mutex)
-
-	randFunc := func(scalar *blst.Scalar) {
+	randomScalar := func() *blstScalar {
 		var rbytes [scalarBytes]byte
-		randLock.Lock()
-		// Ignore error as the error will always be nil in `read` in math/rand.
-		_, _ = rand.Read(rbytes[:])
-		randLock.Unlock()
+
+		_, err := rand.Read(rbytes[:])
+		if err != nil {
+			panic("Cannot source randomness")
+		}
+
 		// Protect against the generator returning 0. Since the scalar value is
 		// derived from a big endian byte slice, we take the last byte.
 		rbytes[len(rbytes)-1] |= 0x01
+		scalar := new(blstScalar)
 		scalar.FromBEndian(rbytes[:])
+		return scalar
 	}
-	dummySig := new(blstSignature)
 
-	// Validate signatures since we uncompress them here. Public keys should already be validated.
-	return dummySig.MultipleAggregateVerify(rawSigs, true, mulP1Aff, false, rawMsgs, generalDST, randFunc, randBitsEntropy), nil
+	// extract raw signatures and public keys (EC points) and generate random scalars
+	var rawKeys blstPublicKeySet
+	var rawSigs blstSignatureSet
+	var scalars []*blstScalar
+	for i := 0; i < n; i++ {
+		rawKeys = append(rawKeys, *pubkeys[i].(*BlsPublicKey).p)
+		rawSigs = append(rawSigs, *sigs[i].(*BlsSignature).s)
+		scalars = append(scalars, randomScalar())
+	}
+
+	// multiply keys and sigs with scalar using Pippenger Algorithm
+	// https://hackmd.io/@drouyang/SyYwhWIso
+	aggregatedKeyAffine := rawKeys.Mult(scalars, randBitsEntropy).ToAffine()
+	aggregatedSignatureAffine := rawSigs.Mult(scalars, randBitsEntropy).ToAffine()
+	aggregatedSignature := &BlsSignature{s: aggregatedSignatureAffine}
+	aggregatedKey := &BlsPublicKey{p: aggregatedKeyAffine}
+
+	// I believe this should never happen, but if it does print some debugging info and fail fast
+	if !aggregatedSignature.s.SigValidate(false) {
+		var serializedSigs [][]byte
+		var serializedKeys [][]byte
+		var serializedScalars [][]byte
+		for i := range rawSigs {
+			serializedSigs = append(serializedSigs, rawSigs[i].Serialize())
+			serializedKeys = append(serializedKeys, rawKeys[i].Serialize())
+			serializedScalars = append(serializedScalars, scalars[i].Serialize())
+		}
+		log.Error("Unexpected error: aggregate signature is not part of the group, please report it", "sigs", serializedSigs, "rawKeys", serializedKeys, "scalars", serializedScalars)
+		panic("unexpected error: aggregate signature is not part of the group")
+	}
+
+	return aggregatedSignature.Verify(aggregatedKey, msg[:], DefaultAssumeZeroValid)
 }
+
+/* ----------------
+*  utility funcs
+*  ----------------
+ */
 
 // Marshal a signature into a LittleEndian byte slice.
 func (s *BlsSignature) Marshal() []byte {
@@ -257,11 +260,4 @@ func (s *BlsSignature) Copy() *BlsSignature {
 
 func (s *BlsSignature) Hex() string {
 	return HexPrefix + hex.EncodeToString(s.Marshal())
-}
-
-// VerifyCompressed verifies that the compressed signature and pubkey
-// are valid from the message provided.
-func VerifyCompressed(signature, pub, msg []byte) bool {
-	// Validate signature and PKs since we will uncompress them here
-	return new(blstSignature).VerifyCompressed(signature, true, pub, true, msg, generalDST)
 }

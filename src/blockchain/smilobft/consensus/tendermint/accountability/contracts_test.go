@@ -2,6 +2,7 @@ package accountability
 
 import (
 	"bytes"
+	"go-smilo/src/blockchain/smilobft/cmn"
 	"math/rand"
 	"testing"
 
@@ -20,25 +21,10 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 )
 
-//TODO(lorenzo) add tests where we sent future height messages to the precompiled Run() methods. Maybe start from the following:
-/*
-t.Run("a future msg is received, expect an error of errFutureMsg", func(t *testing.T) {
-		futureHeight := height + 1
-		proposal := newValidatedProposalMessage(futureHeight, round, -1, signer, committee, nil, proposerIdx)
-		chainMock.EXPECT().GetHeaderByNumber(height).Return(nil)
-		_, err := verifyProofSignatures(chainMock, &Proof{Message: proposal})
-		require.Equal(t, errFutureMsg, err)
-	})
-
-	t.Run("chain cannot provide the last header of the height that msg votes on, expect an error of errFutureMsg", func(t *testing.T) {
-		proposal := newValidatedProposalMessage(height-5, round, -1, signer, committee, nil, proposerIdx)
-		chainMock.EXPECT().GetHeaderByNumber(height - 6).Return(nil)
-		_, err := verifyProofSignatures(chainMock, &Proof{Message: proposal})
-		require.Equal(t, errFutureMsg, err)
-	})*/
 var (
-	height              = uint64(100)
-	lastHeight          = height - 1
+	height = uint64(100)
+
+	futureHeight        = height + 10
 	defRound            = int64(0)
 	defValidRound       = int64(-1)
 	newRound            = int64(4)
@@ -52,32 +38,33 @@ var (
 	oldLightProposal2   = oldProposal2.ToLight()
 
 	prevoteForOldProposal1 = newValidatedPrevote(newRound, height, defOldProposal.Value(), signer, self, cSize)
-	prevoteForOldProposal2 = newValidatedPrevote(newRound, height, defOldProposal.Value(), makeSigner(keys[1]), &committee[1], cSize)
-	aggPrevoteForOld       = message.AggregatePrevotes([]message.Vote{prevoteForOldProposal1, prevoteForOldProposal2})
+	prevoteForOldProposal2 = newValidatedPrevote(newRound, height, defOldProposal.Value(), makeSigner(keys[1]), &committee.Members[1], cSize)
+	aggPrevoteForOld       = message.AggregatePrevotesSingle([]message.Vote{prevoteForOldProposal1, prevoteForOldProposal2})
 
-	nilPrevote1     = newValidatedPrevote(defRound, height, nilValue, signer, self, cSize)
-	nilPrevote2     = newValidatedPrevote(defRound, height, nilValue, makeSigner(keys[1]), &committee[1], cSize)
-	aggNilPrevote   = message.AggregatePrevotes([]message.Vote{nilPrevote1, nilPrevote2})
-	nilPrecommit1   = newValidatedPrecommit(defRound, height, nilValue, signer, self, cSize)
-	nilPrecommit2   = newValidatedPrecommit(defRound, height, nilValue, makeSigner(keys[1]), &committee[1], cSize)
-	aggNilPrecommit = message.AggregatePrecommits([]message.Vote{nilPrecommit1, nilPrecommit2})
+	nilPrevote1     = newValidatedPrevote(defRound, height, cmn.NilValue, signer, self, cSize)
+	nilPrevote2     = newValidatedPrevote(defRound, height, cmn.NilValue, makeSigner(keys[1]), &committee.Members[1], cSize)
+	aggNilPrevote   = message.AggregatePrevotesSingle([]message.Vote{nilPrevote1, nilPrevote2})
+	nilPrecommit1   = newValidatedPrecommit(defRound, height, cmn.NilValue, signer, self, cSize)
+	nilPrecommit2   = newValidatedPrecommit(defRound, height, cmn.NilValue, makeSigner(keys[1]), &committee.Members[1], cSize)
+	aggNilPrecommit = message.AggregatePrecommitsSingle([]message.Vote{nilPrecommit1, nilPrecommit2})
 
-	lastHeader   = newBlockHeader(lastHeight, committee)
 	prevote1     = newValidatedPrevote(defRound, height, defNewProposal.Value(), signer, self, cSize)
-	prevote2     = newValidatedPrevote(defRound, height, defNewProposal.Value(), makeSigner(keys[1]), &committee[1], cSize)
-	aggPrevote   = message.AggregatePrevotes([]message.Vote{prevote1, prevote2})
+	prevote2     = newValidatedPrevote(defRound, height, defNewProposal.Value(), makeSigner(keys[1]), &committee.Members[1], cSize)
+	aggPrevote   = message.AggregatePrevotesSingle([]message.Vote{prevote1, prevote2})
 	precommit1   = newValidatedPrecommit(defRound, height, defNewProposal.Value(), signer, self, cSize)
-	precommit2   = newValidatedPrecommit(defRound, height, defNewProposal.Value(), makeSigner(keys[1]), &committee[1], cSize)
-	aggPrecommit = message.AggregatePrecommits([]message.Vote{precommit1, precommit2})
+	precommit2   = newValidatedPrecommit(defRound, height, defNewProposal.Value(), makeSigner(keys[1]), &committee.Members[1], cSize)
+	aggPrecommit = message.AggregatePrecommitsSingle([]message.Vote{precommit1, precommit2})
+
+	futureVote = newValidatedPrecommit(defRound, futureHeight, defNewProposal.Value(), signer, self, cSize)
 
 	committee2, keys2, _ = generateCommittee()
 	proposal2            = newValidatedProposalMessage(height, defRound, defValidRound, makeSigner(keys2[0]), committee2, nil, proposerIdx)
-	invalidPrecommit     = newValidatedPrecommit(defRound, height, proposal2.Value(), makeSigner(keys2[0]), &committee2[0], len(committee2))
+	invalidPrecommit     = newValidatedPrecommit(defRound, height, proposal2.Value(), makeSigner(keys2[0]), &committee2.Members[0], committee2.Len())
 )
 
 func TestContractsManagement(t *testing.T) {
-	// register contracts into the evm package.
-	LoadPrecompiles(nil)
+	// register contracts into evm package.
+	LoadPrecompiles()
 	for _, address := range []common.Address{checkInnocenceAddress, checkMisbehaviourAddress, checkAccusationAddress} {
 		p, ok := vm.TendermintPrecompile(address)
 		assert.True(t, ok, "the Tendermint chains have the precompiled contract at %x", address)
@@ -100,17 +87,19 @@ func TestDecodeAndVerifyProofs(t *testing.T) {
 		outCome error
 	}
 	var validProof Proof
+	aggregatedPrecommit := randomHighlyAggregatedPrecommits(height, r)
 	validProof.Type = autonity.AccountabilityEventType(rand.Intn(3))
 	validProof.Rule = autonity.Rule(rand.Intn(10))
 	validProof.Message = defNewProposal.ToLight()
 	validProof.OffenderIndex = proposerIdx
+	validProof.DistinctPrecommits = aggregatedPrecommit
 	validProof.Evidences = append(validProof.Evidences, aggPrevote, aggPrecommit)
 
 	p2 := validProof
-	p2.OffenderIndex = len(committee)
+	p2.OffenderIndex = committee.Len()
 
 	p3 := validProof
-	p3.OffenderIndex = len(committee) - 1
+	p3.OffenderIndex = committee.Len() - 1
 
 	p4 := validProof
 	p4.Message = proposal2.ToLight()
@@ -121,6 +110,7 @@ func TestDecodeAndVerifyProofs(t *testing.T) {
 	proofWithInvalidSignature.Evidences = append(proofWithInvalidSignature.Evidences, invalidPrecommit)
 
 	cases := []testCase{
+
 		{
 			validProof,
 			nil,
@@ -146,16 +136,18 @@ func TestDecodeAndVerifyProofs(t *testing.T) {
 	for i, tc := range cases {
 		proof := tc.Proof
 		rp, err := rlp.EncodeToBytes(&proof)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		decodeProof, err := decodeRawProof(rp)
 		assert.NoError(t, err)
-		err = verifyProofSignatures(lastHeader, decodeProof)
+		err = verifyProofSignatures(committee, decodeProof)
 		t.Log("Running TestDecodeAndVerifyProofs case", "case id", i, "actual err", err, "expected", tc.outCome)
 		require.Equal(t, tc.outCome, err)
 		if tc.outCome == nil {
 			assert.Equal(t, tc.Proof.Rule, decodeProof.Rule)
 			assert.Equal(t, tc.Proof.Message.Signature(), decodeProof.Message.Signature())
 			assert.Equal(t, tc.Proof.Evidences, decodeProof.Evidences)
+			assert.Equal(t, tc.Proof.DistinctPrecommits.Len(), decodeProof.DistinctPrecommits.Len())
+			assert.Equal(t, true, decodeProof.DistinctPrecommits.validated)
 		}
 	}
 }
@@ -186,6 +178,18 @@ func TestAccusationVerifier(t *testing.T) {
 		ret, err := av.Run(wrongBytes, height, nil, common.Address{})
 		assert.Equal(t, failureReturn, ret)
 		assert.Nil(t, err)
+	})
+
+	t.Run("Test accusation verifier run with future height message", func(t *testing.T) {
+		av := AccusationVerifier{}
+		proof := Proof{Message: futureVote}
+
+		raw, err := rlp.EncodeToBytes(&proof)
+		require.NoError(t, err)
+
+		ret, err := av.Run(append(make([]byte, 32), raw...), height, nil, common.Address{})
+		require.Equal(t, failureReturn, ret)
+		require.Nil(t, err)
 	})
 
 	cases := []testCase{
@@ -396,37 +400,39 @@ func TestAccusationVerifier(t *testing.T) {
 
 func TestMisbehaviourVerifier(t *testing.T) {
 	type testCase struct {
+		index   int
 		proof   Proof
 		outCome []byte
 	}
-
+	parent := newBlockHeader(height-1, committee)
 	liteNewP := newValidatedLightProposal(height, 1, -1, signer, committee, nil, proposerIdx)
 	liteOldP := newValidatedLightProposal(height, 3, 0, signer, committee, nil, proposerIdx)
 
-	prevotes := make([]message.Vote, len(committee))
-	for i := range committee {
-		prevotes[i] = newValidatedPrevote(0, height, noneNilValue, makeSigner(keys[i]), &committee[i], cSize)
+	prevotes := make([]message.Vote, committee.Len())
+	for i := range committee.Members {
+		prevotes[i] = newValidatedPrevote(0, height, noneNilValue, makeSigner(keys[i]), &committee.Members[i], cSize)
 	}
-	aggVote := message.AggregatePrevotes(prevotes)
-	aggVoteNoQuorum := message.AggregatePrevotes(prevotes[1:2])
+	aggVote := message.AggregatePrevotesSingle(prevotes)
+	aggVoteNoQuorum := message.AggregatePrevotesSingle(prevotes[1:2])
 	fakedVote1 := newValidatedPrevote(1, height, noneNilValue, signer, self, cSize)
 	fakedVote2 := newValidatedPrevote(0, height, liteOldP.Value(), signer, self, cSize)
-	fakedVote3 := newValidatedPrevote(0, height, nilValue, signer, self, cSize)
+	fakedVote3 := newValidatedPrevote(0, height, cmn.NilValue, signer, self, cSize)
 	commit1 := newValidatedPrecommit(0, height, noneNilValue, signer, self, cSize)
-	commit2 := newValidatedPrecommit(0, height, noneNilValue, makeSigner(keys[1]), &committee[1], cSize)
-	commit3 := newValidatedPrecommit(0, height, noneNilValue, makeSigner(keys[2]), &committee[2], cSize)
-	commit4 := newValidatedPrecommit(0, height, nilValue, signer, self, cSize)
+	commit2 := newValidatedPrecommit(0, height, noneNilValue, makeSigner(keys[1]), &committee.Members[1], cSize)
+	commit3 := newValidatedPrecommit(0, height, noneNilValue, makeSigner(keys[2]), &committee.Members[2], cSize)
+	commit4 := newValidatedPrecommit(0, height, cmn.NilValue, signer, self, cSize)
 	commit5 := newValidatedPrecommit(2, height, noneNilValue, signer, self, cSize)
-	aggCommit := message.AggregatePrecommits([]message.Vote{commit1, commit2})
+	aggCommit := message.AggregatePrecommitsSingle([]message.Vote{commit1, commit2})
 
 	// node locked at V1 at round 0.
 	preCommitPVN := newValidatedPrecommit(0, height, noneNilValue, signer, self, cSize)
-	preCommitR1PVN := newValidatedPrecommit(1, height, nilValue, signer, self, cSize)
-	preCommitR1PVN2 := newValidatedPrecommit(1, height, nilValue, makeSigner(keys[1]), &committee[1], cSize)
-	aggPrecomitR1PVN := message.AggregatePrecommits([]message.Vote{preCommitR1PVN, preCommitR1PVN2})
+	preCommitR1PVN := newValidatedPrecommit(1, height, cmn.NilValue, signer, self, cSize)
+	preCommitR1PVN2 := newValidatedPrecommit(1, height, cmn.NilValue, makeSigner(keys[1]), &committee.Members[1], cSize)
+	aggPrecomitR1PVN := message.AggregatePrecommitsSingle([]message.Vote{preCommitR1PVN, preCommitR1PVN2})
 
-	preCommitR2PVN := newValidatedPrecommit(2, height, nilValue, signer, self, cSize)
+	preCommitR2PVN := newValidatedPrecommit(2, height, cmn.NilValue, signer, self, cSize)
 	proposalPVN := newValidatedLightProposal(height, 3, -1, signer, committee, nil, proposerIdx)
+	preCommitR2PVN1 := newValidatedPrecommit(2, height, noneNilValue, signer, self, cSize)
 	// node preVote for V2 at round 3
 	prevotePVN := newValidatedPrevote(3, height, proposalPVN.Value(), signer, self, cSize)
 
@@ -434,12 +440,12 @@ func TestMisbehaviourVerifier(t *testing.T) {
 	correspondingProposalPVO := newValidatedLightProposal(height, 3, 0, signer, committee, nil, proposerIdx)
 	maliciousPreVotePVO := newValidatedPrevote(3, height, correspondingProposalPVO.Value(), signer, self, cSize)
 	// simulate quorum prevote for not v at valid round.
-	votesPVO := make([]message.Vote, len(committee))
-	for i := range committee {
-		votesPVO[i] = newValidatedPrevote(0, height, noneNilValue, makeSigner(keys[i]), &committee[i], cSize)
+	votesPVO := make([]message.Vote, committee.Len())
+	for i := range committee.Members {
+		votesPVO[i] = newValidatedPrevote(0, height, noneNilValue, makeSigner(keys[i]), &committee.Members[i], cSize)
 	}
-	aggVotePVO := message.AggregatePrevotes(votesPVO)
-	aggVotePVONoQuorum := message.AggregatePrevotes(votesPVO[2:3])
+	aggVotePVO := message.AggregatePrevotesSingle(votesPVO)
+	aggVotePVONoQuorum := message.AggregatePrevotesSingle(votesPVO[2:3])
 
 	// PVO12 settings.
 	// a precommit at round 1, with value v.
@@ -449,15 +455,60 @@ func TestMisbehaviourVerifier(t *testing.T) {
 	// a prevote at round 3, with value v.
 	preVotePVO12 := newValidatedPrevote(3, height, correspondingProposalPVO.Value(), signer, self, cSize)
 
+	missingPrecommitPVO12 := HighlyAggregatedPrecommit{
+		Height: height,
+		MsgSigners: []*Signers{{
+			Round:        pcForVPVO12.R(),
+			Value:        pcForVPVO12.Value(),
+			SignersIndex: pcForVPVO12.Signers().FlattenUniq(),
+			SignersCoeff: pcForVPVO12.Signers().CopyCoefficients(),
+		}},
+		Signature: pcForVPVO12.Signature().Marshal(),
+	}
+	err := missingPrecommitPVO12.PreValidate(parent.Epoch.Committee, height)
+	require.NoError(t, err)
+	err = missingPrecommitPVO12.Validate()
+	require.NoError(t, err)
+
 	// Rule C settings.
 	preCommitC := newValidatedPrecommit(0, height, noneNilValue, signer, self, cSize)
-	preCommitNilC := newValidatedPrecommit(0, height, nilValue, signer, self, cSize)
-	votesC := make([]message.Vote, len(committee))
-	for i := range committee {
-		votesC[i] = newValidatedPrevote(0, height, common.Hash{0x2}, makeSigner(keys[i]), &committee[i], cSize)
+	preCommitNilC := newValidatedPrecommit(0, height, cmn.NilValue, signer, self, cSize)
+	votesC := make([]message.Vote, committee.Len())
+	for i := range committee.Members {
+		votesC[i] = newValidatedPrevote(0, height, common.Hash{0x2}, makeSigner(keys[i]), &committee.Members[i], cSize)
 	}
-	aggVoteC := message.AggregatePrevotes(votesC)
-	aggVoteCNoQuorum := message.AggregatePrevotes(votesC[2:3])
+	aggVoteC := message.AggregatePrevotesSingle(votesC)
+	aggVoteCNoQuorum := message.AggregatePrevotesSingle(votesC[2:3])
+
+	highlyAggPrecommitPVN := AggregateDistinctPrecommits([]*message.Precommit{preCommitPVN, aggPrecomitR1PVN, preCommitR2PVN})
+	err = highlyAggPrecommitPVN.PreValidate(parent.Epoch.Committee, height)
+	require.NoError(t, err)
+	err = highlyAggPrecommitPVN.Validate()
+	require.NoError(t, err)
+
+	validHighlyAggPrecommitPVN := AggregateDistinctPrecommits([]*message.Precommit{preCommitPVN, aggPrecomitR1PVN, preCommitR2PVN})
+	err = validHighlyAggPrecommitPVN.PreValidate(parent.Epoch.Committee, height)
+	require.NoError(t, err)
+	err = validHighlyAggPrecommitPVN.Validate()
+	require.NoError(t, err)
+
+	gappedHighlyAggPrecommitPVN := AggregateDistinctPrecommits([]*message.Precommit{preCommitPVN, aggPrecomitR1PVN})
+	err = gappedHighlyAggPrecommitPVN.PreValidate(parent.Epoch.Committee, height)
+	require.NoError(t, err)
+	err = gappedHighlyAggPrecommitPVN.Validate()
+	require.NoError(t, err)
+
+	highlyAggPrecommitPVO12 := AggregateDistinctPrecommits([]*message.Precommit{pcForVPVO12, pcForNotVPVO12})
+	err = highlyAggPrecommitPVO12.PreValidate(parent.Epoch.Committee, height)
+	require.NoError(t, err)
+	err = highlyAggPrecommitPVO12.Validate()
+	require.NoError(t, err)
+
+	invalidHighlyAggPrecommitPVO12 := AggregateDistinctPrecommits([]*message.Precommit{aggPrecommit, pcForVPVO12, pcForNotVPVO12})
+	err = invalidHighlyAggPrecommitPVO12.PreValidate(parent.Epoch.Committee, height)
+	require.NoError(t, err)
+	err = invalidHighlyAggPrecommitPVO12.Validate()
+	require.NoError(t, err)
 
 	t.Run("Test misbehaviour verifier required gas", func(t *testing.T) {
 		mv := MisbehaviourVerifier{}
@@ -479,9 +530,29 @@ func TestMisbehaviourVerifier(t *testing.T) {
 		assert.Nil(t, err)
 	})
 
+	// todo: (Jason) build evm context to query committee for below tests from state DB.
+	/*
+		t.Run("Test misbehaviour verifier run with future height message", func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+			chainMock := NewMockChainContext(ctrl)
+			chainMock.EXPECT().GetHeaderByNumber(futureHeight - 1).Times(1).Return(nil)
+
+			mv := MisbehaviourVerifier{}
+			proof := Proof{Message: futureVote}
+
+			raw, err := rlp.EncodeToBytes(&proof)
+			require.NoError(t, err)
+
+			ret, err := mv.Run(append(make([]byte, 32), raw...), height, nil, common.Address{})
+			require.Equal(t, failureReturn, ret)
+			require.Nil(t, err)
+		})*/
+
 	tests := []testCase{
-		// test proof of misbehaviour of PN handling comes here:
+		// test proof of misbehaviour of PN handling comes here: index: 0
 		{
+			index: 0,
 			proof: Proof{
 				Rule:          autonity.PN,
 				Message:       newValidatedLightProposal(height, 1, 0, signer, committee, nil, proposerIdx),
@@ -491,6 +562,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 1,
 			proof: Proof{
 				Rule:          autonity.PN,
 				Message:       liteNewP,
@@ -500,6 +572,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 2,
 			proof: Proof{
 				Rule:          autonity.PN,
 				Message:       liteNewP,
@@ -509,6 +582,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 3,
 			proof: Proof{
 				Rule:          autonity.PN,
 				Message:       liteNewP,
@@ -518,6 +592,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 4,
 			proof: Proof{
 				Rule:          autonity.PN,
 				Message:       liteNewP,
@@ -527,6 +602,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 5,
 			proof: Proof{
 				Rule:          autonity.PN,
 				Message:       liteNewP,
@@ -536,6 +612,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 6,
 			proof: Proof{
 				Rule:          autonity.PN,
 				Message:       liteNewP,
@@ -544,8 +621,9 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			},
 			outCome: validReturn(liteNewP, proposer, autonity.PN),
 		},
-		// test proof of misbehaviour of PO handling comes here:
+		// test proof of misbehaviour of PO handling comes here: index: 7
 		{
+			index: 7,
 			proof: Proof{
 				Rule:          autonity.PO,
 				Message:       aggCommit,
@@ -555,6 +633,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 8,
 			proof: Proof{
 				Rule:          autonity.PO,
 				Message:       liteNewP,
@@ -564,6 +643,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 9,
 			proof: Proof{
 				Rule:          autonity.PO,
 				Message:       liteOldP,
@@ -572,6 +652,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 10,
 			proof: Proof{
 				Rule:          autonity.PO,
 				Message:       liteOldP,
@@ -581,6 +662,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: validReturn(liteOldP, proposer, autonity.PO),
 		},
 		{
+			index: 11,
 			proof: Proof{
 				Rule:          autonity.PO,
 				Message:       liteOldP,
@@ -590,6 +672,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: validReturn(liteOldP, proposer, autonity.PO),
 		},
 		{
+			index: 12,
 			proof: Proof{
 				Rule:          autonity.PO,
 				Message:       liteOldP,
@@ -599,6 +682,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 13,
 			proof: Proof{
 				Rule:          autonity.PO,
 				Message:       liteOldP,
@@ -608,6 +692,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 14,
 			proof: Proof{
 				Rule:          autonity.PO,
 				Message:       liteOldP,
@@ -617,6 +702,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 15,
 			proof: Proof{
 				Rule:          autonity.PO,
 				Message:       liteOldP,
@@ -626,6 +712,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 16,
 			proof: Proof{
 				Rule:          autonity.PO,
 				Message:       liteOldP,
@@ -634,8 +721,9 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			},
 			outCome: validReturn(liteOldP, proposer, autonity.PO),
 		},
-		// Misbehaviour of PVN tests comes here:
+		// Misbehaviour of PVN tests comes here: index: 17
 		{
+			index: 17,
 			// no evidence
 			proof: Proof{
 				Rule:          autonity.PVN,
@@ -644,6 +732,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 18,
 			// wrong message
 			proof: Proof{
 				Rule:          autonity.PVN,
@@ -654,6 +743,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 19,
 			// vote signers does not contain offender idx.
 			proof: Proof{
 				Rule:          autonity.PVN,
@@ -664,6 +754,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 20,
 			// vote for nil value
 			proof: Proof{
 				Rule:          autonity.PVN,
@@ -674,66 +765,88 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
-			// vote for nil value
-			proof: Proof{
-				Rule:          autonity.PVN,
-				OffenderIndex: proposerIdx,
-				Message:       fakedVote3,
-				Evidences:     []message.Msg{aggVote},
-			},
-			outCome: failureReturn,
-		},
-		{
+			index: 21,
 			// no corresponding proposal provided in the proof.
 			proof: Proof{
 				Rule:          autonity.PVN,
 				OffenderIndex: proposerIdx,
 				Message:       prevotePVN,
-				Evidences:     []message.Msg{preCommitPVN, preCommitR1PVN, preCommitR2PVN},
+				Evidences:     []message.Msg{preCommitPVN},
 			},
 			outCome: failureReturn,
 		},
 		{
+			index: 22,
 			// invalid proposal provided in the proof.
 			proof: Proof{
 				Rule:          autonity.PVN,
 				OffenderIndex: proposerIdx,
 				Message:       prevotePVN,
-				Evidences:     []message.Msg{liteOldP, preCommitPVN, preCommitR1PVN, preCommitR2PVN},
+				Evidences:     []message.Msg{liteOldP},
 			},
 			outCome: failureReturn,
 		},
 		{
-			// evidence contains invalid precomit message.
+			index: 23,
+			// evidence contains valid precomit message.
 			proof: Proof{
-				Rule:          autonity.PVN,
-				OffenderIndex: proposerIdx,
-				Message:       prevotePVN,
-				Evidences:     []message.Msg{proposalPVN, preCommitPVN, aggPrecomitR1PVN, preCommitR2PVN, commit1},
+				Rule:               autonity.PVN,
+				OffenderIndex:      proposerIdx,
+				Message:            prevotePVN,
+				DistinctPrecommits: validHighlyAggPrecommitPVN,
+				Evidences:          []message.Msg{proposalPVN},
 			},
-			outCome: failureReturn,
+			outCome: validReturn(prevotePVN, proposer, autonity.PVN),
 		},
 		{
+			index: 24,
 			// proof contains round gaps in precommits
 			proof: Proof{
-				Rule:          autonity.PVN,
-				OffenderIndex: proposerIdx,
-				Message:       prevotePVN,
-				Evidences:     []message.Msg{proposalPVN, preCommitPVN, aggPrecomitR1PVN},
+				Rule:               autonity.PVN,
+				OffenderIndex:      proposerIdx,
+				Message:            prevotePVN,
+				DistinctPrecommits: gappedHighlyAggPrecommitPVN,
+				Evidences:          []message.Msg{proposalPVN},
 			},
 			outCome: failureReturn,
 		},
 		{
+			index: 25,
+			// the evidence just contain a proposal, there is no precomit message or aggregated precommit at all.
 			proof: Proof{
 				Rule:          autonity.PVN,
 				OffenderIndex: proposerIdx,
 				Message:       prevotePVN,
-				Evidences:     []message.Msg{proposalPVN, preCommitPVN, aggPrecomitR1PVN, preCommitR2PVN},
+				Evidences:     []message.Msg{proposalPVN},
+			},
+			outCome: failureReturn,
+		},
+		{
+			index: 26,
+			// there is a single valid precomit attached in the evidence field.
+			proof: Proof{
+				Rule:          autonity.PVN,
+				OffenderIndex: proposerIdx,
+				Message:       prevotePVN,
+				Evidences:     []message.Msg{proposalPVN, preCommitR2PVN1},
+			},
+			outCome: validReturn(prevotePVN, proposer, autonity.PVN),
+		},
+		{
+			index: 27,
+			// there is a aggregated valid precommit attached.
+			proof: Proof{
+				Rule:               autonity.PVN,
+				OffenderIndex:      proposerIdx,
+				Message:            prevotePVN,
+				DistinctPrecommits: highlyAggPrecommitPVN,
+				Evidences:          []message.Msg{proposalPVN},
 			},
 			outCome: validReturn(prevotePVN, proposer, autonity.PVN),
 		},
 		// PVO tests comes here:
 		{
+			index: 28,
 			// no message
 			proof: Proof{
 				Rule:          autonity.PVO,
@@ -742,6 +855,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 29,
 			// invalid message type.
 			proof: Proof{
 				Rule:          autonity.PVO,
@@ -752,6 +866,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 30,
 			// vote signers does not contain offender idx.
 			proof: Proof{
 				Rule:          autonity.PVO,
@@ -762,6 +877,8 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 31,
+			// vote signers does not contain offender idx.
 			// vote signers does not contain offender idx.
 			proof: Proof{
 				Rule:          autonity.PVO,
@@ -772,6 +889,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 32,
 			// vote for nil cannot be accountable
 			proof: Proof{
 				Rule:          autonity.PVO,
@@ -782,6 +900,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 33,
 			// there is no corresponding proposal in the proof.
 			proof: Proof{
 				Rule:          autonity.PVO,
@@ -792,6 +911,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 34,
 			// there is no corresponding proposal in the proof.
 			proof: Proof{
 				Rule:          autonity.PVO,
@@ -802,6 +922,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 35,
 			// there is invalid proposal in the proof.
 			proof: Proof{
 				Rule:          autonity.PVO,
@@ -812,7 +933,8 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
-			// there is invalid prvotes in the proof
+			index: 36,
+			// there is invalid prevotes in the proof
 			proof: Proof{
 				Rule:          autonity.PVO,
 				Message:       maliciousPreVotePVO,
@@ -822,6 +944,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 37,
 			// there is duplicated vote in the proof.
 			proof: Proof{
 				Rule:          autonity.PVO,
@@ -832,6 +955,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 38,
 			// there is less than quorum prevotes in the proof.
 			proof: Proof{
 				Rule:          autonity.PVO,
@@ -842,6 +966,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 39,
 			proof: Proof{
 				Rule:          autonity.PVO,
 				Message:       maliciousPreVotePVO,
@@ -852,6 +977,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 		},
 		// PVO12 tests comes here:
 		{
+			index: 40,
 			// no evidence.
 			proof: Proof{
 				Rule: autonity.PVO12,
@@ -859,95 +985,97 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 41,
 			// wrong msg type
 			proof: Proof{
 				Rule:      autonity.PVO12,
 				Message:   liteOldP,
-				Evidences: []message.Msg{correspondingProposalPVO, pcForVPVO12, pcForNotVPVO12},
+				Evidences: []message.Msg{correspondingProposalPVO},
 			},
 			outCome: failureReturn,
 		},
 		{
+			index: 42,
 			// wrong offender index
 			proof: Proof{
 				Rule:          autonity.PVO12,
 				Message:       preVotePVO12,
 				OffenderIndex: proposerIdx + 1,
-				Evidences:     []message.Msg{correspondingProposalPVO, pcForVPVO12, pcForNotVPVO12},
+				Evidences:     []message.Msg{correspondingProposalPVO},
 			},
 			outCome: failureReturn,
 		},
 		{
+			index: 43,
 			// prevote for nil is not accountable
 			proof: Proof{
 				Rule:          autonity.PVO12,
 				Message:       fakedVote3,
 				OffenderIndex: proposerIdx,
-				Evidences:     []message.Msg{correspondingProposalPVO, pcForVPVO12, pcForNotVPVO12},
+				Evidences:     []message.Msg{correspondingProposalPVO},
 			},
 			outCome: failureReturn,
 		},
 		{
 			// there is no corresponding proposal from the proof
+			index: 44,
 			proof: Proof{
 				Rule:          autonity.PVO12,
 				Message:       preVotePVO12,
 				OffenderIndex: proposerIdx,
-				Evidences:     []message.Msg{pcForVPVO12, pcForNotVPVO12},
+				Evidences:     []message.Msg{pcForVPVO12},
 			},
 			outCome: failureReturn,
 		},
 		{
+			index: 45,
 			// there is invalid proposal from the proof
 			proof: Proof{
 				Rule:          autonity.PVO12,
 				Message:       preVotePVO12,
 				OffenderIndex: proposerIdx,
-				Evidences:     []message.Msg{liteOldP, pcForVPVO12, pcForNotVPVO12},
+				Evidences:     []message.Msg{liteOldP},
 			},
 			outCome: failureReturn,
 		},
 		{
+			index: 46,
 			// there is invalid precommits from the proof
 			proof: Proof{
-				Rule:          autonity.PVO12,
-				Message:       preVotePVO12,
-				OffenderIndex: proposerIdx,
-				Evidences:     []message.Msg{correspondingProposalPVO, aggPrecommit, pcForVPVO12, pcForNotVPVO12},
+				Rule:               autonity.PVO12,
+				Message:            preVotePVO12,
+				OffenderIndex:      proposerIdx,
+				DistinctPrecommits: invalidHighlyAggPrecommitPVO12,
+				Evidences:          []message.Msg{correspondingProposalPVO},
 			},
 			outCome: failureReturn,
 		},
 		{
-			// there is invalid msg from the proof
-			proof: Proof{
-				Rule:          autonity.PVO12,
-				Message:       preVotePVO12,
-				OffenderIndex: proposerIdx,
-				Evidences:     []message.Msg{correspondingProposalPVO, aggPrevote, pcForVPVO12, pcForNotVPVO12},
-			},
-			outCome: failureReturn,
-		},
-		{
+			index: 47,
 			// there is missing round of precommits from the proof
 			proof: Proof{
-				Rule:          autonity.PVO12,
-				Message:       preVotePVO12,
-				OffenderIndex: proposerIdx,
-				Evidences:     []message.Msg{correspondingProposalPVO, pcForVPVO12},
+				Rule:               autonity.PVO12,
+				Message:            preVotePVO12,
+				OffenderIndex:      proposerIdx,
+				DistinctPrecommits: missingPrecommitPVO12,
+				Evidences:          []message.Msg{correspondingProposalPVO},
 			},
 			outCome: failureReturn,
 		},
 		{
+			index: 48,
 			proof: Proof{
-				Rule:          autonity.PVO12,
-				Message:       preVotePVO12,
-				OffenderIndex: proposerIdx,
-				Evidences:     []message.Msg{correspondingProposalPVO, pcForVPVO12, pcForNotVPVO12},
+				Rule:               autonity.PVO12,
+				Message:            preVotePVO12,
+				OffenderIndex:      proposerIdx,
+				DistinctPrecommits: highlyAggPrecommitPVO12,
+				Evidences:          []message.Msg{correspondingProposalPVO},
 			},
 			outCome: validReturn(preVotePVO12, proposer, autonity.PVO12),
 		},
 		// C1 misbehaviour proof handling starts from here:
 		{
+			index: 49,
 			// no evidence
 			proof: Proof{
 				Rule: autonity.C,
@@ -955,6 +1083,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 50,
 			// wrong message type.
 			proof: Proof{
 				Rule:      autonity.C,
@@ -963,6 +1092,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 51,
 			// msg signer does not contain offender.
 			proof: Proof{
 				Rule:          autonity.C,
@@ -973,6 +1103,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 52,
 			// precommit for nil is not accountable.
 			proof: Proof{
 				Rule:          autonity.C,
@@ -983,6 +1114,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 53,
 			// there is invalid msg in the evidence.
 			proof: Proof{
 				Rule:          autonity.C,
@@ -993,6 +1125,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 54,
 			// there is duplicated msg in the evidence.
 			proof: Proof{
 				Rule:          autonity.C,
@@ -1003,6 +1136,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 55,
 			// there is less quorum prevotes in the evidence.
 			proof: Proof{
 				Rule:          autonity.C,
@@ -1013,6 +1147,7 @@ func TestMisbehaviourVerifier(t *testing.T) {
 			outCome: failureReturn,
 		},
 		{
+			index: 56,
 			proof: Proof{
 				Rule:          autonity.C,
 				Message:       preCommitC,
@@ -1023,11 +1158,11 @@ func TestMisbehaviourVerifier(t *testing.T) {
 		},
 	}
 	mv := MisbehaviourVerifier{}
-	for i, tc := range tests {
+	for _, tc := range tests {
 		proof := tc.proof
 		ret := mv.validateFault(&proof, committee)
 		if !bytes.Equal(tc.outCome, ret) {
-			t.Log("TestMisbehaviourVerifier", "case", i, "config", tc, "expected", tc.outCome, "actual", ret)
+			t.Log("TestMisbehaviourVerifier", "case", tc.index, "config", tc, "expected", tc.outCome, "actual", ret)
 		}
 		assert.Equal(t, tc.outCome, ret)
 	}
@@ -1037,18 +1172,18 @@ func TestInnocenceVerifier(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	chainMock := NewMockChainContext(ctrl)
-	chainMock.EXPECT().GetHeaderByNumber(lastHeight).AnyTimes().Return(lastHeader)
+	chainMock.EXPECT().CommitteeByHeight(height).AnyTimes().Return(committee, nil)
 
 	proposalPO := newValidatedLightProposal(height, 1, 0, signer, committee, nil, proposerIdx)
-	votesPO := make([]message.Vote, len(committee))
-	for i := range committee {
-		votesPO[i] = newValidatedPrevote(0, height, proposalPO.Value(), makeSigner(keys[i]), &committee[i], cSize)
+	votesPO := make([]message.Vote, committee.Len())
+	for i := range committee.Members {
+		votesPO[i] = newValidatedPrevote(0, height, proposalPO.Value(), makeSigner(keys[i]), &committee.Members[i], cSize)
 	}
-	aggVotesPO := message.AggregatePrevotes(votesPO)
-	aggVotesPONoQuorum := message.AggregatePrevotes(votesPO[2:3])
+	aggVotesPO := message.AggregatePrevotesSingle(votesPO)
+	aggVotesPONoQuorum := message.AggregatePrevotesSingle(votesPO[2:3])
 	votesForOtherValue := newValidatedPrevote(0, height, noneNilValue, signer, self, cSize)
 
-	nilPrevote := newValidatedPrevote(1, height, nilValue, signer, self, cSize)
+	nilPrevote := newValidatedPrevote(1, height, cmn.NilValue, signer, self, cSize)
 
 	// PVN settings
 	lightProposalPVN := newValidatedLightProposal(height, 1, -1, signer, committee, nil, proposerIdx)
@@ -1056,72 +1191,93 @@ func TestInnocenceVerifier(t *testing.T) {
 	// PVO settings
 	proposalPVO := newValidatedLightProposal(height, 1, 0, signer, committee, nil, proposerIdx)
 	preVotePVO := newValidatedPrevote(1, height, proposalPVO.Value(), signer, self, cSize)
-	preVoteNilPVO := newValidatedPrevote(1, height, nilValue, signer, self, cSize)
+	preVoteNilPVO := newValidatedPrevote(1, height, cmn.NilValue, signer, self, cSize)
 	// prepare quorum prevotes at valid round.
-	votesPVO := make([]message.Vote, len(committee))
-	for i := range committee {
-		votesPVO[i] = newValidatedPrevote(0, height, proposalPVO.Value(), makeSigner(keys[i]), &committee[i], cSize)
+	votesPVO := make([]message.Vote, committee.Len())
+	for i := range committee.Members {
+		votesPVO[i] = newValidatedPrevote(0, height, proposalPVO.Value(), makeSigner(keys[i]), &committee.Members[i], cSize)
 	}
-	aggVotePVO := message.AggregatePrevotes(votesPVO)
-	aggVotePVONoQuorum := message.AggregatePrevotes(votesPVO[2:3])
+	aggVotePVO := message.AggregatePrevotesSingle(votesPVO)
+	aggVotePVONoQuorum := message.AggregatePrevotesSingle(votesPVO[2:3])
 
 	// C1 settings
 	preCommitC1 := newValidatedPrecommit(1, height, noneNilValue, signer, self, cSize)
-	preCommitC1Nil := newValidatedPrecommit(1, height, nilValue, signer, self, cSize)
-	votesC1 := make([]message.Vote, len(committee))
-	for i := range committee {
-		votesC1[i] = newValidatedPrevote(1, height, noneNilValue, makeSigner(keys[i]), &committee[i], cSize)
+	preCommitC1Nil := newValidatedPrecommit(1, height, cmn.NilValue, signer, self, cSize)
+	votesC1 := make([]message.Vote, committee.Len())
+	for i := range committee.Members {
+		votesC1[i] = newValidatedPrevote(1, height, noneNilValue, makeSigner(keys[i]), &committee.Members[i], cSize)
 	}
-	aggVoteC1 := message.AggregatePrevotes(votesC1)
+	aggVoteC1 := message.AggregatePrevotesSingle(votesC1)
 	preVoteC1ForOtherV := newValidatedPrevote(1, height, proposalPO.Value(), signer, self, cSize)
-	aggVoteC1NoQuorum := message.AggregatePrevotes(votesC1[2:3])
+	aggVoteC1NoQuorum := message.AggregatePrevotesSingle(votesC1[2:3])
 
 	t.Run("Test innocence verifier required gas", func(t *testing.T) {
-		iv := InnocenceVerifier{chain: nil}
+		iv := InnocenceVerifier{}
 		assert.Equal(t, params.AutonityAFDContractGasPerKB, iv.RequiredGas(nil))
 	})
 
 	t.Run("Test innocence verifier run with nil bytes", func(t *testing.T) {
-		iv := InnocenceVerifier{chain: nil}
+		iv := InnocenceVerifier{}
 		ret, err := iv.Run(nil, height, nil, common.Address{})
 		assert.Equal(t, failureReturn, ret)
 		assert.Nil(t, err)
 	})
 
-	t.Run("Test validate innocence Proof with invalid Signature() of message", func(t *testing.T) {
-		invalidCommittee, iKeys, _ := generateCommittee()
-		p := &Proof{
-			Rule:          autonity.PO,
-			OffenderIndex: proposerIdx,
-			Message:       newValidatedLightProposal(height, 1, 0, makeSigner(iKeys[0]), invalidCommittee, nil, 0),
-		}
-		iv := InnocenceVerifier{chain: chainMock}
-		raw, err := rlp.EncodeToBytes(&p)
-		require.NoError(t, err)
-		ret, err := iv.Run(append(make([]byte, 32), raw...), height, nil, common.Address{})
-		require.NoError(t, err)
-		assert.Equal(t, failureReturn, ret)
-	})
+	// todo:(Jason) build evm context for below tests to query committee from state DB.
+	/*
+		t.Run("Test innocence verifier run with future height message", func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+			blockchainMock := NewMockChainContext(ctrl)
+			blockchainMock.EXPECT().GetHeaderByNumber(futureHeight - 1).Times(1).Return(nil)
 
-	t.Run("Test validate innocence Proof, with invalid Signature() of evidence msgs", func(t *testing.T) {
+			iv := InnocenceVerifier{}
+			proof := Proof{Message: futureVote}
 
-		var p Proof
-		p.Rule = autonity.PO
-		p.OffenderIndex = proposerIdx
-		invalidCommittee, iKeys, _ := generateCommittee()
-		proposal := newValidatedLightProposal(height, 1, 0, signer, committee, nil, proposerIdx)
-		p.Message = proposal
-		invalidPreVote := newValidatedPrevote(1, height, proposal.Value(), makeSigner(iKeys[0]),
-			&invalidCommittee[0], len(invalidCommittee))
-		p.Evidences = append(p.Evidences, invalidPreVote)
+			raw, err := rlp.EncodeToBytes(&proof)
+			require.NoError(t, err)
 
-		iv := InnocenceVerifier{chain: chainMock}
-		raw, err := rlp.EncodeToBytes(&p)
-		require.NoError(t, err)
-		ret, err := iv.Run(append(make([]byte, 32), raw...), height, nil, common.Address{})
-		require.NoError(t, err)
-		assert.Equal(t, failureReturn, ret)
-	})
+			ret, err := iv.Run(append(make([]byte, 32), raw...), height, nil, common.Address{})
+			require.Equal(t, failureReturn, ret)
+			require.Nil(t, err)
+		})*/
+
+	/*
+		t.Run("Test validate innocence Proof with invalid Signature() of message", func(t *testing.T) {
+			invalidCommittee, iKeys, _ := generateCommittee()
+			p := &Proof{
+				Rule:          autonity.PO,
+				OffenderIndex: proposerIdx,
+				Message:       newValidatedLightProposal(height, 1, 0, makeSigner(iKeys[0]), invalidCommittee, nil, 0),
+			}
+			iv := InnocenceVerifier{}
+			raw, err := rlp.EncodeToBytes(&p)
+			require.NoError(t, err)
+			ret, err := iv.Run(append(make([]byte, 32), raw...), height, nil, common.Address{})
+			require.NoError(t, err)
+			assert.Equal(t, failureReturn, ret)
+		})*/
+
+	/*
+		t.Run("Test validate innocence Proof, with invalid Signature() of evidence msgs", func(t *testing.T) {
+
+			var p Proof
+			p.Rule = autonity.PO
+			p.OffenderIndex = proposerIdx
+			invalidCommittee, iKeys, _ := generateCommittee()
+			proposal := newValidatedLightProposal(height, 1, 0, signer, committee, nil, proposerIdx)
+			p.Message = proposal
+			invalidPreVote := newValidatedPrevote(1, height, proposal.Value(), makeSigner(iKeys[0]),
+				&invalidCommittee.Members[0], invalidCommittee.Len())
+			p.Evidences = append(p.Evidences, invalidPreVote)
+
+			iv := InnocenceVerifier{}
+			raw, err := rlp.EncodeToBytes(&p)
+			require.NoError(t, err)
+			ret, err := iv.Run(append(make([]byte, 32), raw...), height, nil, common.Address{})
+			require.NoError(t, err)
+			assert.Equal(t, failureReturn, ret)
+		})*/
 
 	tests := []testCase{
 		// Innocence proof of PO test comes here:
@@ -1382,7 +1538,7 @@ func TestCheckEquivocation(t *testing.T) {
 	})
 
 	t.Run("check equivocation with valid Proof of prevote equivocation", func(t *testing.T) {
-		vote1 := newValidatedPrevote(round, height, nilValue, signer, self, cSize)
+		vote1 := newValidatedPrevote(round, height, cmn.NilValue, signer, self, cSize)
 		vote2 := newValidatedPrevote(round, height, common.Hash{0x1}, signer, self, cSize)
 		var p Proof
 		p.Rule = autonity.Equivocation
@@ -1393,7 +1549,7 @@ func TestCheckEquivocation(t *testing.T) {
 	})
 
 	t.Run("check equivocation with valid Proof of precomit equivocation", func(t *testing.T) {
-		vote1 := newValidatedPrecommit(round, height, nilValue, signer, self, cSize)
+		vote1 := newValidatedPrecommit(round, height, cmn.NilValue, signer, self, cSize)
 		vote2 := newValidatedPrecommit(round, height, common.Hash{0x1}, signer, self, cSize)
 		var p Proof
 		p.Rule = autonity.Equivocation
@@ -1404,6 +1560,133 @@ func TestCheckEquivocation(t *testing.T) {
 	})
 }
 
+// mirrors what happens in Accountability.sol when range changes
+func computeGracePeriod(oldRange uint64, newRange uint64) uint64 {
+	gracePeriod := uint64(0)
+	if newRange > oldRange {
+		diff := newRange - oldRange
+		gracePeriod = diff - diff/4
+	}
+	return gracePeriod
+}
+
+func msgForHeight(height uint64) message.Msg {
+	return newValidatedPrecommit(0, height, cmn.NilValue, signer, self, cSize)
+}
+
+func effectiveRange(accountabilityRange uint64, gracePeriod uint64) uint64 {
+	return accountabilityRange - accountabilityRange/4 - gracePeriod
+}
+
+func TestPreverifyAccusationWithRangeChange(t *testing.T) {
+	lastMinedBlock := uint64(1000)
+	currentCoreHeight := lastMinedBlock + 1
+	accountabilityRange := uint64(256)
+	accountabilityDelta := uint64(10)
+	gracePeriod := uint64(0)
+	offset := uint64(100)
+
+	// standard case, accusation should be allowed in the window
+	// (lastMinedBlock - effectiveRange,lastMinedBlock-delta]
+	leftBoundary := lastMinedBlock - effectiveRange(accountabilityRange, gracePeriod)
+	rightBoundary := lastMinedBlock - accountabilityDelta
+	t.Logf("lastMinedBlock: %d, leftBoundary: %d, right boundary: %d", lastMinedBlock, leftBoundary, rightBoundary)
+	for accusationHeight := leftBoundary - offset; accusationHeight <= rightBoundary+offset; accusationHeight++ {
+		err := preVerifyAccusation(msgForHeight(accusationHeight), currentCoreHeight, accountabilityRange, accountabilityDelta, gracePeriod)
+		switch {
+		case accusationHeight <= leftBoundary:
+			t.Logf("height %d, before left boundary, expecting err: %v", accusationHeight, err)
+			require.Error(t, err)
+		case accusationHeight > leftBoundary && accusationHeight <= rightBoundary:
+			t.Logf("height %d, inside boundary, err should be nil: %v", accusationHeight, err)
+			require.NoError(t, err)
+		case accusationHeight > rightBoundary:
+			t.Logf("height %d, after right boundary, expecting err: %v", accusationHeight, err)
+			require.Error(t, err)
+		default:
+			t.Fatalf("should not happen")
+		}
+	}
+
+	// range decrease, shouldn't affect
+	newAccountabilityRange := accountabilityRange - 20
+	t.Logf("decreasing range from %d to %d", accountabilityRange, newAccountabilityRange)
+	gracePeriod = computeGracePeriod(accountabilityRange, newAccountabilityRange)
+	t.Logf("oldRange: %d, newRange: %d, gracePeriod: %d", accountabilityRange, newAccountabilityRange, gracePeriod)
+	// (lastMinedBlock - effectiveRange,lastMinedBlock-delta]
+	leftBoundary = lastMinedBlock - effectiveRange(newAccountabilityRange, gracePeriod)
+	rightBoundary = lastMinedBlock - accountabilityDelta
+	t.Logf("lastMinedBlock: %d, leftBoundary: %d, right boundary: %d", lastMinedBlock, leftBoundary, rightBoundary)
+	for accusationHeight := leftBoundary - offset; accusationHeight <= rightBoundary+offset; accusationHeight++ {
+		err := preVerifyAccusation(msgForHeight(accusationHeight), currentCoreHeight, newAccountabilityRange, accountabilityDelta, gracePeriod)
+		switch {
+		case accusationHeight <= leftBoundary:
+			t.Logf("height %d, before left boundary, expecting err: %v", accusationHeight, err)
+			require.Error(t, err)
+		case accusationHeight > leftBoundary && accusationHeight <= rightBoundary:
+			t.Logf("height %d, inside boundary, err should be nil: %v", accusationHeight, err)
+			require.NoError(t, err)
+		case accusationHeight > rightBoundary:
+			t.Logf("height %d, after right boundary, expecting err: %v", accusationHeight, err)
+			require.Error(t, err)
+		default:
+			t.Fatalf("should not happen")
+		}
+	}
+
+	// range increase, grace period should come into play
+	newAccountabilityRange = accountabilityRange + 20
+	t.Logf("increasing range from %d to %d", accountabilityRange, newAccountabilityRange)
+	gracePeriod = computeGracePeriod(accountabilityRange, newAccountabilityRange)
+	t.Logf("oldRange: %d, newRange: %d, gracePeriod: %d", accountabilityRange, newAccountabilityRange, gracePeriod)
+	// (lastMinedBlock - effectiveRange,lastMinedBlock-delta]
+	leftBoundary = lastMinedBlock - effectiveRange(newAccountabilityRange, gracePeriod)
+	rightBoundary = lastMinedBlock - accountabilityDelta
+	t.Logf("lastMinedBlock: %d, leftBoundary: %d, right boundary: %d", lastMinedBlock, leftBoundary, rightBoundary)
+	for accusationHeight := leftBoundary - offset; accusationHeight <= rightBoundary+offset; accusationHeight++ {
+		err := preVerifyAccusation(msgForHeight(accusationHeight), currentCoreHeight, newAccountabilityRange, accountabilityDelta, gracePeriod)
+		switch {
+		case accusationHeight <= leftBoundary:
+			t.Logf("height %d, before left boundary, expecting err: %v", accusationHeight, err)
+			require.Error(t, err)
+		case accusationHeight > leftBoundary && accusationHeight <= rightBoundary:
+			t.Logf("height %d, inside boundary, err should be nil: %v", accusationHeight, err)
+			require.NoError(t, err)
+		case accusationHeight > rightBoundary:
+			t.Logf("height %d, after right boundary, expecting err: %v", accusationHeight, err)
+			require.Error(t, err)
+		default:
+			t.Fatalf("should not happen")
+		}
+	}
+
+	// simulate the mining of 1 block, grace period decreases
+	lastMinedBlock++
+	currentCoreHeight = lastMinedBlock + 1
+	t.Logf("mining one block. last mined block %d, current core height %d", lastMinedBlock, currentCoreHeight)
+	gracePeriod--
+	// (lastMinedBlock - effectiveRange,lastMinedBlock-delta]
+	leftBoundary = lastMinedBlock - effectiveRange(newAccountabilityRange, gracePeriod)
+	rightBoundary = lastMinedBlock - accountabilityDelta
+	t.Logf("lastMinedBlock: %d, leftBoundary: %d, right boundary: %d", lastMinedBlock, leftBoundary, rightBoundary)
+	for accusationHeight := leftBoundary - offset; accusationHeight <= rightBoundary+offset; accusationHeight++ {
+		err := preVerifyAccusation(msgForHeight(accusationHeight), currentCoreHeight, newAccountabilityRange, accountabilityDelta, gracePeriod)
+		switch {
+		case accusationHeight <= leftBoundary:
+			t.Logf("height %d, before left boundary, expecting err: %v", accusationHeight, err)
+			require.Error(t, err)
+		case accusationHeight > leftBoundary && accusationHeight <= rightBoundary:
+			t.Logf("height %d, inside boundary, err should be nil: %v", accusationHeight, err)
+			require.NoError(t, err)
+		case accusationHeight > rightBoundary:
+			t.Logf("height %d, after right boundary, expecting err: %v", accusationHeight, err)
+			require.Error(t, err)
+		default:
+			t.Fatalf("should not happen")
+		}
+	}
+}
+
 func makeSigner(key blst.SecretKey) message.Signer {
 	return func(hash common.Hash) blst.Signature {
 		signature := key.Sign(hash[:])
@@ -1411,7 +1694,7 @@ func makeSigner(key blst.SecretKey) message.Signer {
 	}
 }
 
-func newValidatedLightProposal(height uint64, r int64, vr int64, signer message.Signer, committee types.Committee,
+func newValidatedLightProposal(height uint64, r int64, vr int64, signer message.Signer, committee *types.Committee,
 	block *types.Block, idx int) *message.LightProposal { //nolint
 	rawProposal := newValidatedProposalMessage(height, r, vr, signer, committee, block, idx)
 	return rawProposal.ToLight()

@@ -1,36 +1,39 @@
 package backend
 
 import (
-	"bytes"
 	"crypto/ecdsa"
 	"errors"
 	"math"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/log"
+	"go-smilo/src/blockchain/smilobft/cmn"
+	tendermintConfig "go-smilo/src/blockchain/smilobft/consensus/tendermint/config"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/helpers"
+
 	ring "github.com/zfjagann/golang-ring"
 
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
-	"go-smilo/src/blockchain/smilobft/cmn"
-	"go-smilo/src/blockchain/smilobft/cmn/fixsizecache"
 	"go-smilo/src/blockchain/smilobft/consensus"
-	tendermintConfig "go-smilo/src/blockchain/smilobft/consensus/tendermint/config"
 	tendermintCore "go-smilo/src/blockchain/smilobft/consensus/tendermint/core"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/router"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/ethdb"
-	"go-smilo/src/blockchain/smilobft/params"
-	"go-smilo/src/blockchain/smilobft/trie"
+
+	"go-smilo/src/blockchain/smilobft/cmn/fixsizecache"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/log"
 )
 
 const (
@@ -40,11 +43,9 @@ const (
 	ringCapacity = 10 * 100 * 3
 	// maximum number of future height messages
 	maxFutureMsgs = 10 * 100 * 3
-	// while asking sync for consensus messages, if we do not find any peers we try again after 10 ms
-	retryPeriod = 10
 	// number of buckets to allocate in the fixed cache
-	numBuckets = 4999
-	// max number of entries in each bucket
+	numBuckets = 5987
+	// max number of entries in each packet
 	numEntries = 10
 )
 
@@ -54,16 +55,21 @@ var (
 )
 
 // New creates an Ethereum Backend for BFT core engine.
-func New(config *tendermintConfig.Config,
+func New(
+	database ethdb.Database,
+	config *tendermintConfig.Config,
 	nodeKey *ecdsa.PrivateKey,
 	consensusKey blst.SecretKey,
-	db ethdb.Database,
-	chainConfig *params.ChainConfig,
 	vmConfig *vm.Config,
 	services *interfaces.Services,
 	evMux *cmn.TypeMux,
 	ms *tendermintCore.MsgStore,
-	logger log.Logger, noGossip bool) *Backend {
+	afdDispatchCh chan<- events.MessageEventer,
+	logger log.Logger,
+) *Backend {
+	if config == nil {
+		config = tendermintConfig.DefaultConfig()
+	}
 	if evMux == nil {
 		evMux = new(cmn.TypeMux)
 	}
@@ -73,46 +79,58 @@ func New(config *tendermintConfig.Config,
 	if logger == nil {
 		logger = log.New("addr", crypto.PubkeyToAddress(nodeKey.PublicKey).String())
 	}
-	if chainConfig.Tendermint.BlockPeriod != 0 {
-		config.BlockPeriod = chainConfig.Tendermint.BlockPeriod
-	}
-	if config.MinBlocksEmptyMining == nil {
-		config.MinBlocksEmptyMining = tendermintConfig.DefaultConfig().MinBlocksEmptyMining
-	}
 
 	knownMessages := fixsizecache.New(numBuckets, numEntries, fixsizecache.HashKey)
 
 	backend := &Backend{
-		config:          config,
-		eventMux:        evMux,
-		nodeKey:         nodeKey,
-		consensusKey:    consensusKey,
-		address:         crypto.PubkeyToAddress(nodeKey.PublicKey),
-		logger:          logger,
-		db:              db,
-		commitCh:        make(chan *types.Block, 1),
-		knownMessages:   knownMessages,
-		vmConfig:        vmConfig,
-		MsgStore:        ms, //TODO: we use this only in tests, to easily reach the msg store when having a reference to the backend. It would be better to just have the `accountability` module as a part of the backend object.
-		messageCh:       make(chan events.UnverifiedMessageEvent, 5000),
-		jailed:          make(map[common.Address]uint64),
-		future:          make(map[uint64][]*events.UnverifiedMessageEvent),
-		futureMinHeight: math.MaxUint64,
+		config:              config,
+		database:            database,
+		eventMux:            evMux,
+		nodeKey:             nodeKey,
+		consensusKey:        consensusKey,
+		address:             crypto.PubkeyToAddress(nodeKey.PublicKey),
+		logger:              logger,
+		knownMessages:       knownMessages,
+		vmConfig:            vmConfig,
+		MsgStore:            ms, //TODO: we use this only in tests, to easily reach the msg store when having a reference to the backend. It would be better to just have the `accountability` module as a part of the backend object.
+		askSyncRateLimiter:  helpers.NewTimeWindowLimiter(constants.AskSyncInterval, 2),
+		aggregatorMessageCh: make(chan events.UnverifiedMessageEvent, 5000),
+		jailingCh:           make(chan common.Address, 1000),
+		commitCh:            make(chan *types.Block, 1),
+		afdDispatchCh:       afdDispatchCh, // to FD
+		jailed: jailed{
+			validators: make(map[common.Address]uint64),
+		},
+		future: future{
+			messages:  make(map[uint64][]*events.UnverifiedMessageEvent),
+			minHeight: math.MaxUint64,
+		},
 	}
 
 	backend.pendingMessages.SetCapacity(ringCapacity)
 
-	backend.gossiper = NewGossiper(backend.knownMessages, backend.address, backend.logger, backend.stopped)
+	backend.router = router.Setup(nodeKey, backend.address, backend.logger)
+
+	backend.gossiper = NewGossiper(
+		backend.knownMessages,
+		backend.address,
+		backend.logger,
+		backend.stopped,
+		backend.router,
+	)
+	// apply custom services if needed (used for tests)
 	if services != nil {
 		backend.gossiper = services.Gossiper(backend)
+		backend.router.SetPinger(services.Pinger(backend.router))
+		backend.router.SetSelector(services.Selector(backend.router))
 	}
 
-	core := tendermintCore.New(backend, services, backend.address, logger, noGossip)
-	core.SetBlockPeriod(config.BlockPeriod)
-	backend.core = core
-	backend.evDispatcher = core
+	consensusCore := tendermintCore.New(backend, services, backend.address, logger)
+	consensusCore.SetBlockPeriod(config.BlockPeriod)
+	backend.core = consensusCore
+	backend.coreEventDispatcher = consensusCore
 
-	backend.aggregator = newAggregator(backend, core, logger, backend.knownMessages)
+	backend.aggregator = newAggregator(backend, consensusCore, logger, afdDispatchCh)
 
 	return backend
 }
@@ -126,22 +144,25 @@ type Backend struct {
 	consensusKey blst.SecretKey
 	address      common.Address
 	logger       log.Logger
-	db           ethdb.Database
 	blockchain   *core.BlockChain
+	database     ethdb.Database
 	currentBlock func() *types.Block
 	hasBadBlock  func(hash common.Hash) bool
 
 	// the channels for tendermint engine notifications
-	commitCh          chan *types.Block
-	messageCh         chan events.UnverifiedMessageEvent // to send events to the aggregator
-	proposedBlockHash common.Hash
-	sealMu            sync.Mutex
-	coreStarting      atomicBool
-	coreRunning       atomicBool
-	core              interfaces.Core
-	evDispatcher      interfaces.EventDispatcher
-	stopped           chan struct{}
-	wg                sync.WaitGroup
+	proposalVerifiedCh  chan<- *types.Block
+	commitCh            chan *types.Block
+	aggregatorMessageCh chan events.UnverifiedMessageEvent // to send events to the aggregator
+	afdDispatchCh       chan<- events.MessageEventer       // to send events to the fault detector
+	jailingCh           chan common.Address
+	proposedBlockHash   common.Hash
+	sealMu              sync.Mutex
+	coreStarting        atomicBool
+	coreRunning         atomicBool
+	core                interfaces.Core
+	coreEventDispatcher interfaces.EventDispatcher
+	stopped             chan struct{}
+	wg                  sync.WaitGroup
 
 	// used to save consensus messages while core is stopped
 	pendingMessages ring.Ring
@@ -154,61 +175,57 @@ type Backend struct {
 	gossiper interfaces.Gossiper
 
 	knownMessages *fixsizecache.Cache // the cache of self messages
+	vmConfig      *vm.Config
 
-	contractsMu sync.RWMutex //todo(youssef): is that necessary?
-	vmConfig    *vm.Config
+	// MsgStore contains recent consensus messages for accountability and peer state recovery.
+	MsgStore           *tendermintCore.MsgStore
+	askSyncRateLimiter *helpers.TimeWindowLimiter
+	cleanupTicker      *time.Ticker
 
-	MsgStore   *tendermintCore.MsgStore //TODO: we use this only in tests, to easily reach the msg store when having a reference to the backend. It would be better to just have the `accountability` module as a part of the backend object.
-	jailed     map[common.Address]uint64
-	jailedLock sync.RWMutex
+	router interfaces.Router
 
 	aggregator *aggregator
 
-	// buffer for future height events and related metadata
-	// TODO(lorenzo) refinements, wrap this stuff into a separate struct?
-	future          map[uint64][]*events.UnverifiedMessageEvent // UnverifiedMessageEvent is used slightly inappropriately here, as the future height messages still need to pass the checks in `handleDecodedMsg` before being posted to the aggregator.
-	futureMinHeight uint64
-	futureMaxHeight uint64
-	futureSize      uint64
-	futureLock      sync.RWMutex
+	jailed jailed // metadata for p2p jailed validators
+	future future // buffer for future height events and related metadata
 }
 
-// atomicBool is the atomic.Bool of Go 1.19 (go-smilo's language level is 1.15).
-type atomicBool struct{ v uint32 }
-
-func (b *atomicBool) Load() bool { return atomic.LoadUint32(&b.v) == 1 }
-
-func (b *atomicBool) Store(val bool) {
-	if val {
-		atomic.StoreUint32(&b.v, 1)
-	} else {
-		atomic.StoreUint32(&b.v, 0)
-	}
+type future struct {
+	messages            map[uint64][]*events.UnverifiedMessageEvent // UnverifiedMessageEvent is used slightly inappropriately here, as the messages height messages still need to pass the checks in `handleDecodedMsg` before being posted to the aggregator.
+	minHeight           uint64                                      // lowest future height buffered in the message store
+	maxHeight           uint64                                      // highest future height buffered in the message store
+	size                uint64                                      // number of messages in the message store
+	lastProcessedHeight uint64                                      // last future height processed by Core. It is needed to avoid race condition which could delay a message.
+	sync.RWMutex
 }
 
-// CompareAndSwap sets the value to new if it is old, and tells whether it did.
-func (b *atomicBool) CompareAndSwap(old, new bool) bool {
-	var o, n uint32
-	if old {
-		o = 1
-	}
-	if new {
-		n = 1
-	}
-	return atomic.CompareAndSwapUint32(&b.v, o, n)
-}
-
-// GetCurrentHeightMessages returns the consensus messages of the current height.
-func (sb *Backend) GetCurrentHeightMessages() []message.Msg {
-	return sb.core.CurrentHeightMessages()
+type jailed struct {
+	validators map[common.Address]uint64 // maps validator address to the epoch in which he was jailed in
+	sync.RWMutex
 }
 
 func (sb *Backend) BlockChain() *core.BlockChain {
 	return sb.blockchain
 }
 
+func (sb *Backend) EpochByHeight(height uint64) (*types.EpochInfo, error) {
+	return sb.BlockChain().EpochByHeight(height)
+}
+
+func (sb *Backend) CommitteeByHeight(height uint64) (*types.Committee, error) {
+	return sb.BlockChain().CommitteeByHeight(height)
+}
+
+func (sb *Backend) MinNonExpiredHeight(coreHeight uint64) (uint64, error) {
+	heightRange, err := sb.blockchain.AccountabilityParamsByHeight(coreHeight)
+	if err != nil {
+		return 0, err
+	}
+	return helpers.MinNonExpiredHeight(coreHeight, heightRange.Range.Uint64()), nil
+}
+
 func (sb *Backend) MessageCh() <-chan events.UnverifiedMessageEvent {
-	return sb.messageCh
+	return sb.aggregatorMessageCh
 }
 
 // Address implements tendermint.Backend.Address
@@ -217,24 +234,37 @@ func (sb *Backend) Address() common.Address {
 }
 
 // Broadcast implements tendermint.Backend.Broadcast
-func (sb *Backend) Broadcast(committee types.Committee, message message.Msg) {
-	// send to others
-	sb.Gossip(committee, message)
+func (sb *Backend) Broadcast(committee *types.Committee, message message.Msg) {
 	// send to self (directly to Core and FD, no need to verify local messages)
-	go sb.Post(events.MessageEvent{
-		Message: message,
-		ErrCh:   nil,
-		Posted:  time.Now(),
-	})
+	go sb.gossiper.Gossip(committee, message, sb.Address())
+	// a goroutine is required here to avoid creating a deadlock, broadcast can be called from the messageEventHandler itself
+	go sb.DispatchToCore(events.NewMessageEvent(message, nil, sb.Address(), time.Now(), true)) // core
+	sb.DispatchToFD(events.NewMessageEvent(message, nil, sb.Address(), time.Now(), true))      // FD
 }
 
-func (sb *Backend) AskSync(header *types.Header) {
-	sb.gossiper.AskSync(header)
+func (sb *Backend) AskSync(committee *types.Committee, syncMsg *message.AskSyncMsg) error {
+	clusteringThreshold := router.DefaultScaleThresholdForClustering
+	if threshold, err := sb.blockchain.ClusteringThresholdByHeight(syncMsg.Height); err == nil {
+		clusteringThreshold = threshold.Int64()
+	} else {
+		sb.logger.Error("Failed to get clustering threshold, using default", "err", err, "height", syncMsg.Height)
+	}
+	return sb.gossiper.AskSync(committee, syncMsg, clusteringThreshold)
 }
 
 // Gossip implements tendermint.Backend.Gossip
-func (sb *Backend) Gossip(committee types.Committee, msg message.Msg) {
-	sb.gossiper.Gossip(committee, msg)
+func (sb *Backend) Gossip(committee *types.Committee, msg message.Msg, sender common.Address) {
+	sb.gossiper.Gossip(committee, msg, sender)
+}
+
+func (sb *Backend) SlowGossip(committee *types.Committee, msg message.Msg, sender common.Address) {
+	clusteringThreshold := router.DefaultScaleThresholdForClustering
+	if threshold, err := sb.blockchain.ClusteringThresholdByHeight(msg.H()); err == nil {
+		clusteringThreshold = threshold.Int64()
+	} else {
+		sb.logger.Error("Failed to get clustering threshold, using default", "err", err, "height", msg.H())
+	}
+	sb.gossiper.SlowGossip(committee, msg, sender, clusteringThreshold)
 }
 
 // UpdateStopChannel implements tendermint.Backend.Gossip
@@ -255,63 +285,71 @@ func (sb *Backend) Gossiper() interfaces.Gossiper {
 	return sb.gossiper
 }
 
+func (sb *Backend) Router() interfaces.Router {
+	return sb.router
+}
+
 // Commit implements tendermint.Backend.Commit
-func (sb *Backend) Commit(proposal *types.Block, round int64, quorumCertificate types.AggregateSignature) error {
-	// Check if the proposal is a valid block
-	block := &proposal
-	if block == nil {
-		sb.logger.Error("Invalid proposal, %v", proposal)
-		return errInvalidProposal
-	}
+func (sb *Backend) Commit(proposal *types.Block, round int64, quorumCertificate *types.AggregateSignature) error {
+	h := proposal.Header()
 
-	h := (*block).Header()
-	// Append the quorum certificate and the round into extra-data
-	if err := types.WriteQuorumCertificate(h, quorumCertificate); err != nil {
-		return err
-	}
-	if err := types.WriteRound(h, round); err != nil {
-		return err
-	}
-	// update block's header
-	updatedBlock := (*block).WithSeal(h)
+	// update block header with quorum certificate and commit round
+	h.QuorumCertificate = quorumCertificate
+	h.Round = uint64(round)
+	proposal = proposal.WithSeal(h)
+	sb.logger.Info("Quorum of Precommits received", "proposal", proposal.Hash(), "round", round, "height", proposal.Number().Uint64())
 
-	sb.logger.Info("Committed block", "hash", proposal.Hash(), "height", proposal.Number().Uint64())
-	// - if the proposed and committed blocks are the same, send the proposed hash
-	//   to resultCh channel, which is being watched inside the worker.ResultLoop() function.
+	// - if the proposed and committed blocks are the same, send the committed block to Seal(), which is waiting for
+	//   it (the miner takes it from there).
 	// - otherwise, we try to insert the block.
 	// -- if success, the ChainHeadEvent event will be broadcasted, try to build
 	//    the next block and the previous Seal() will be stopped.
 	// -- otherwise, a error will be returned and a round change event will be fired.
-	if sb.proposedBlockHash == updatedBlock.Hash() && sb.commitCh != nil {
-		// feed block hash to Seal() and wait the Seal() result
-		sb.logger.Debug("SUCCESS to compare proposedBlockHash with actual sealed updatedBlock hash", "proposedBlockHash", sb.proposedBlockHash, "updatedBlock.Hash", updatedBlock.Hash())
+	if sb.proposedBlockHash == proposal.Hash() && sb.commitCh != nil {
 		select {
-		case sb.commitCh <- updatedBlock:
+		case sb.commitCh <- proposal:
 		case <-sb.stopped:
 		}
 		return nil
 	}
 
 	if sb.Enqueuer != nil {
-		sb.logger.Debug("enqueuer Enqueue fetcherID updatedBlock")
-		sb.Enqueuer.Enqueue(fetcherID, updatedBlock)
-	} else {
-		sb.logger.Debug("Failed broadcast Enqueue fetcherID updatedBlock, wtf ? ", "proposedBlockHash", sb.proposedBlockHash, "updatedBlock.Hash", updatedBlock.Hash())
+		sb.Enqueuer.Enqueue(fetcherID, proposal)
 	}
 	return nil
 }
 
 func (sb *Backend) Post(ev interface{}) {
-	switch ev := ev.(type) {
+	switch msg := ev.(type) {
 	case events.CommitEvent:
-		sb.evDispatcher.Post(ev)
+		sb.coreEventDispatcher.Post(msg)
 	case events.NewCandidateBlockEvent:
-		sb.evDispatcher.Post(ev)
+		sb.coreEventDispatcher.Post(msg)
 	case events.UnverifiedMessageEvent:
-		sb.messageCh <- ev
+		sb.aggregatorMessageCh <- msg
 	default:
-		sb.eventMux.Post(ev)
+		sb.eventMux.Post(msg)
 	}
+}
+
+func (sb *Backend) DispatchToCore(ev interface{}) {
+	switch ev := ev.(type) {
+	case events.MessageEvent:
+		sb.coreEventDispatcher.Post(ev)
+	case events.OldMessageEvent:
+		// ignore old height messages for Core
+	default:
+		panic("unknown event " + reflect.TypeOf(ev).String())
+	}
+	return
+}
+
+func (sb *Backend) DispatchToFD(ev interface{}) {
+	switch ev := ev.(type) {
+	case events.MessageEventer:
+		sb.afdDispatchCh <- ev
+	}
+	return
 }
 
 func (sb *Backend) Subscribe(types ...interface{}) *cmn.TypeMuxSubscription {
@@ -319,153 +357,93 @@ func (sb *Backend) Subscribe(types ...interface{}) *cmn.TypeMuxSubscription {
 }
 
 var (
-	errMismatchTxhashes = errors.New("mismatch transactions hashes")
-	// errProposalNotOnHead is returned for a proposal which does not extend the
-	// head of the chain.
+	// errProposalNotOnHead is returned for a proposal which does not extend the head of the chain.
 	errProposalNotOnHead = errors.New("the proposed block does not extend the head of the chain")
 	errInvalidProposal   = errors.New("invalid proposal")
 )
 
-// VerifyProposal implements tendermint.Backend.VerifyProposal
-func (sb *Backend) VerifyProposal(proposal *types.Block) (time.Duration, error) {
-	// Check if the proposal is a valid block
-	block := proposal
-	if block == nil {
-		sb.logger.Error("Invalid proposal, %v", proposal)
+// VerifyProposal implements tendermint.Backend.VerifyProposal and verify if the proposal is valid
+func (sb *Backend) VerifyProposal(proposalBlock *types.Block) (time.Duration, error) {
+	if proposalBlock == nil {
+		sb.logger.Error("Invalid proposal, nil block")
 		return 0, errInvalidProposal
 	}
 
-	// check bad block
-	if sb.HasBadProposal(block.Hash()) {
-		sb.logger.Error("Invalid proposal, core.ErrBannedHash %v", proposal)
+	if sb.HasBadProposal(proposalBlock.Hash()) {
 		return 0, core.ErrBannedHash
 	}
 
 	// verify if the proposal block is already included in the node's local chain.
 	// This scenario can happen when we are processing a proposal, but in the meantime other peers already reached quorum on it,
 	// therefore we already received the finalized block through p2p block propagation. The core takes it as a
-	// decided height, while any other error of a proposal with a quorum of precommits is a fatal safety error.
+	// decided height, while interface{} other error of a proposal with a quorum of precommits is a fatal safety error.
 	// NOTE: this function execution is not atomic, the block could be not included at the time of this check
 	// and become included right after we passed it: the check of the head below looks again.
-	if sb.blockchain.HasHeader(block.Hash(), block.NumberU64()) {
+	if sb.blockchain.HasHeader(proposalBlock.Hash(), proposalBlock.NumberU64()) {
 		return 0, constants.ErrAlreadyHaveBlock
-	}
-
-	// check block body
-	txnHash := types.DeriveSha(block.Transactions(), new(trie.Trie))
-	uncleHash := types.CalcUncleHash(block.Uncles())
-	if txnHash != block.Header().TxHash {
-		sb.logger.Error("Invalid proposal, errMismatchTxhashes %v", proposal)
-		return 0, errMismatchTxhashes
-	}
-	if uncleHash != nilUncleHash {
-		sb.logger.Error("Invalid proposal, errInvalidUncleHash %v", proposal)
-		return 0, errInvalidUncleHash
 	}
 
 	// The proposal has to be the next block of the chain, otherwise a quorum could
 	// form on a second block for a height which is decided already.
-	if head := sb.currentBlock(); block.NumberU64() != head.NumberU64()+1 || block.ParentHash() != head.Hash() {
-		if sb.blockchain.HasHeader(block.Hash(), block.NumberU64()) {
+	if head := sb.currentBlock(); proposalBlock.NumberU64() != head.NumberU64()+1 || proposalBlock.ParentHash() != head.Hash() {
+		if sb.blockchain.HasHeader(proposalBlock.Hash(), proposalBlock.NumberU64()) {
 			return 0, constants.ErrAlreadyHaveBlock
 		}
 		return 0, errProposalNotOnHead
 	}
 
-	// verify the header of proposed block
-	log.Debug("VerifyProposal, verify the header of proposed block", "block.Number", block.Header().Number, "header.MixDigest", block.Header().MixDigest, "header.Extra", len(block.Header().Extra))
-	err := sb.VerifyHeader(sb.blockchain, block.Header(), false)
+	// verify the header of proposed proposal
+	err := sb.VerifyHeader(sb.blockchain, proposalBlock.Header(), false)
 	// ignore errEmptyQuorumCertificate error because we don't have the quorum certificate yet
-	if err == nil || errors.Is(err, types.ErrEmptyQuorumCertificate) {
+	if err == nil || errors.Is(err, errEmptyQuorumCertificate) {
 		var (
-			receipts types.Receipts
-
-			usedGas        = new(uint64)
-			gp             = new(core.GasPool).AddGas(proposal.GasLimit())
-			header         = proposal.Header()
+			header         = proposalBlock.Header()
 			proposalNumber = header.Number.Uint64()
-			parent         = sb.blockchain.GetBlock(proposal.ParentHash(), proposal.NumberU64()-1)
+			parent         = sb.blockchain.GetBlock(proposalBlock.ParentHash(), proposalBlock.NumberU64()-1)
 		)
 
-		// We need to process all of the transaction to get the latest state to get the latest validators
-		state, vaultstate, stateErr := sb.blockchain.StateAt(parent.Root())
+		// We need to process all the transaction to get the latest state to get the latest committee
+		state, privateState, stateErr := sb.blockchain.StateAt(parent.Root())
 		if stateErr != nil {
-			log.Error("VerifyProposal, could not get StateAt ", "block.Number", block.Header().Number, "header.MixDigest", block.Header().MixDigest, "header.Extra", block.Header().Extra)
 			return 0, stateErr
 		}
 
 		// Validate the body of the proposal
-		if err = sb.blockchain.Validator().ValidateBody(proposal); err != nil {
+		if err = sb.blockchain.Validator().ValidateBody(proposalBlock); err != nil {
 			return 0, err
 		}
 
-		// sb.blockchain.Processor().Process() was not called because it calls back Finalize() and would have modified the proposal
-		// Instead only the transactions are applied to the copied state
-		for i, tx := range proposal.Transactions() {
-			state.Prepare(tx.Hash(), i)
-			// Might be vulnerable to DoS Attack depending on gaslimit
-			// Todo : Double check
-			receipt, _, err := core.ApplyTransaction(sb.blockchain.Config(), sb.blockchain, nil, gp, state, vaultstate, header, tx, usedGas, *sb.vmConfig)
-			if err != nil {
-				sb.logger.Error("Error when ApplyTransaction ", "err", err)
-				return 0, err
-			}
-			receipts = append(receipts, receipt)
-		}
-
-		state.Prepare(cmn.ACHash(block.Number()), len(block.Transactions()))
-		block, err := sb.Finalize(sb.blockchain, header, state, block.Transactions(), nil, receipts)
+		receipts, privateReceipts, logs, usedGas, epochInfo, contractsConfig, err := sb.blockchain.Processor().Process(proposalBlock, state, privateState, *sb.vmConfig)
 		if err != nil {
-			sb.logger.Error("Error when Finalize ", "err", err)
+			sb.logger.Error("state processing failed", "error", err, "height", proposalNumber)
 			return 0, err
 		}
-		// Finalize writes the committee computed by the contract into the header of the
-		// assembled block, while the proposal still carries what the proposer claims.
-		committeeSet := block.Header().Committee
-		proposed := proposal.Header().Committee
 		//Validate the state of the proposal
-		if err = sb.blockchain.Validator().ValidateState(block, parent, state, receipts, *usedGas); err != nil {
-			sb.logger.Error("Error when ValidateState ", "err", err)
+		if err = sb.blockchain.Validator().ValidateState(proposalBlock, parent, state, receipts, usedGas); err != nil {
+			sb.logger.Error("proposal proposed, bad root state", "error", err)
 			return 0, err
 		}
-
-		//Perform the actual comparison
-		if len(proposed) != len(committeeSet) {
-			sb.logger.Error("wrong committee set",
+		// As the epoch infos(committee, lastEpochBlock, nextEpochBlock) are saving in the contract state, thus the
+		// consistency of them are checked by the state validation, moreover that since the epoch info in block header
+		// is a factor to compute the block hash, thus they are immutable in the hash chain once there are quorum
+		// certificates to finalize the block. Thus, the epoch boundary checking is not required anymore, however
+		// the epoch info in the proposal's header should be equal to the epoch info dumped from the contract state.
+		if !proposalBlock.Header().Epoch.Equal(epochInfo) {
+			sb.logger.Error("inconsistent epoch info",
+				"currentVerifier", sb.address.String(),
 				"proposalNumber", proposalNumber,
-				"extraLen", len(proposed),
-				"currentLen", len(committeeSet),
-				"committee", proposed,
-				"current", committeeSet,
+				"headerEpoch", header.Epoch,
+				"computedEpoch", epochInfo,
 			)
-			return 0, consensus.ErrInconsistentCommitteeSet
+			return 0, consensus.ErrInconsistentEpochInfo
 		}
 
-		// (the decoded consensus key of a member is made from its bytes, which are compared)
-		for i := range committeeSet {
-			if proposed[i].Address != committeeSet[i].Address ||
-				proposed[i].VotingPower.Cmp(committeeSet[i].VotingPower) != 0 ||
-				!bytes.Equal(proposed[i].ConsensusKeyBytes, committeeSet[i].ConsensusKeyBytes) ||
-				proposed[i].Index != committeeSet[i].Index {
-				sb.logger.Error("wrong committee member in the set",
-					"index", i,
-					"currentVerifier", sb.address.String(),
-					"proposalNumber", proposalNumber,
-					"headerCommittee", proposed[i],
-					"computedCommittee", committeeSet[i],
-					"fullHeader", proposed,
-					"fullComputed", committeeSet,
-				)
-				return 0, consensus.ErrInconsistentCommitteeSet
-			}
-		}
-		// At this stage committee field is consistent with the validator list returned by Soma-contract
+		// cache verified proposal state
+		sb.blockchain.CacheProposalState(proposalBlock.Hash(), receipts, privateReceipts, logs, usedGas, state, privateState, contractsConfig)
 
 		return 0, nil
 	} else if errors.Is(err, consensus.ErrFutureBlock) {
-		sb.logger.Error("Error when ErrFutureBlock ", "err", err)
-
-		return time.Unix(int64(block.Header().Time), 0).Sub(now()), consensus.ErrFutureBlock
+		return time.Unix(int64(proposalBlock.Header().Time), 0).Sub(now()), consensus.ErrFutureBlock
 	}
 
 	// Here we are considering this proposal invalid because we pruned the parent's state
@@ -505,12 +483,13 @@ func (sb *Backend) CoreState() interfaces.CoreState {
 
 // CommitteeEnodes retrieve the list of validators enodes for the current block
 func (sb *Backend) CommitteeEnodes() []string {
-	db, _, err := sb.blockchain.State()
+	header := sb.blockchain.CurrentBlock().Header()
+	stateDB, _, err := sb.blockchain.StateAt(header.Root)
 	if err != nil {
-		sb.logger.Error("Failed to get state", "err", err)
+		sb.logger.Error("Failed to get state", "err", err, "height", header.Number.Uint64())
 		return nil
 	}
-	enodes, err := sb.blockchain.ProtocolContracts().CommitteeEnodes(sb.blockchain.CurrentBlock(), db, false)
+	enodes, err := sb.blockchain.ProtocolContracts().CallGetCommitteeEnodes(stateDB, header, false)
 	if err != nil {
 		sb.logger.Error("Failed to get block committee", "err", err)
 		return nil
@@ -518,31 +497,13 @@ func (sb *Backend) CommitteeEnodes() []string {
 	return enodes.StrList
 }
 
-// SyncPeer Synchronize new connected peer with current height messages
-func (sb *Backend) SyncPeer(address common.Address) {
-	if sb.Broadcaster == nil {
-		return
-	}
-	sb.logger.Debug("Syncing", "peer", address)
-	peer, ok := sb.Broadcaster.FindPeer(address)
-	if !ok {
-		return
-	}
-	messages := sb.core.CurrentHeightMessages()
-	sb.logger.Debug("sent current height messages", "peer", address, "n", len(messages), "msgs", messages)
-	for _, msg := range messages {
-		//We do not save sync messages in the arc cache as recipient could not have been able to process some previous sent.
-		go peer.SendRaw(NetworkCodes[msg.Code()], msg.Payload()) //nolint
-	}
-}
-
 // called by tendermint core to dump core state
 func (sb *Backend) FutureMsgs() []message.Msg {
-	sb.futureLock.RLock()
-	defer sb.futureLock.RUnlock()
+	sb.future.RLock()
+	defer sb.future.RUnlock()
 
 	var msgs []message.Msg
-	for _, evs := range sb.future {
+	for _, evs := range sb.future.messages {
 		for _, ev := range evs {
 			msgs = append(msgs, ev.Message)
 		}
@@ -551,10 +512,27 @@ func (sb *Backend) FutureMsgs() []message.Msg {
 	return msgs
 }
 
-// Close implements consensus.Engine.Close. It stops the engine if it is running.
-func (sb *Backend) Close() error {
-	if err := sb.Stop(); err != nil && err != ErrStoppedEngine {
-		return err
+// atomicBool is the atomic.Bool of Go 1.19 (go-smilo's language level is 1.15).
+type atomicBool struct{ v uint32 }
+
+func (b *atomicBool) Load() bool { return atomic.LoadUint32(&b.v) == 1 }
+
+func (b *atomicBool) Store(val bool) {
+	if val {
+		atomic.StoreUint32(&b.v, 1)
+	} else {
+		atomic.StoreUint32(&b.v, 0)
 	}
-	return nil
+}
+
+// CompareAndSwap sets the value to new if it is old, and tells whether it did.
+func (b *atomicBool) CompareAndSwap(old, new bool) bool {
+	var o, n uint32
+	if old {
+		o = 1
+	}
+	if new {
+		n = 1
+	}
+	return atomic.CompareAndSwapUint32(&b.v, o, n)
 }

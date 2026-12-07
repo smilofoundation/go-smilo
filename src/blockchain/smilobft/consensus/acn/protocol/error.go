@@ -2,7 +2,13 @@ package protocol
 
 import (
 	"errors"
+	"math/big"
 
+	"go-smilo/src/blockchain/smilobft/params"
+
+	"github.com/ethereum/go-ethereum/log"
+
+	backendPkg "go-smilo/src/blockchain/smilobft/consensus/tendermint/backend"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/p2p"
 )
@@ -26,26 +32,25 @@ func newACNError(backend Backend, err error) *p2p.ProtocolError {
 		var suspension = uint64(acnErrorSuspensionSpan)
 		if errors.Is(err, message.ErrBadSignature) {
 			// TODO: implement more harsh exponential approach disconnection?
-			suspension = epochPeriod(backend)
+			// the +1 is needed to fetch the latest epoch period finalized by the chain
+			currentCoreHeight := backend.Chain().CurrentBlock().NumberU64() + 1
+			epochPeriod, errEpochPeriod := backend.Chain().EpochPeriodByHeight(currentCoreHeight)
+			if errEpochPeriod != nil {
+				log.Error("failed to fetch epoch period, using default", "err", errEpochPeriod, "block", currentCoreHeight, "default", params.DefaultEpochPeriod)
+				epochPeriod = new(big.Int).SetUint64(params.DefaultEpochPeriod)
+			}
+			suspension = epochPeriod.Uint64()
+		}
+		if errors.Is(err, backendPkg.ErrJailed) {
+			// this one is tricky. Ideally yes, we want to disconnect the sender but we can't
+			// really assume that all the other committee members have the same view on the
+			// jailed validator list before gossip, that is risking then to disconnect honest nodes.
+			// This needs to verified though. Setting the suspension to 0 for the time being.
+			suspension = 0
 		}
 		//Note: Can add more errors here for different suspension span
 		return suspension
 	}, Code: errACNHandler, Message: desc}
 	pError.Message += ": " + err.Error()
 	return pError
-}
-
-// epochPeriod reads the epoch period from the Autonity contract: a peer which sent a message with a bad signature is
-// suspended for an epoch. (Upstream reads it from a cache of the contract's parameters, which go-smilo does not have.)
-func epochPeriod(backend Backend) uint64 {
-	chain := backend.Chain()
-	state, _, err := chain.State()
-	if err != nil {
-		return acnErrorSuspensionSpan
-	}
-	period, err := chain.ProtocolContracts().EpochPeriod(chain.CurrentHeader(), state)
-	if err != nil || period == nil {
-		return acnErrorSuspensionSpan
-	}
-	return period.Uint64()
 }

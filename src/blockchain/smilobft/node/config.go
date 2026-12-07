@@ -31,6 +31,8 @@ import (
 	"go-smilo/src/blockchain/smilobft/accounts/external"
 	"go-smilo/src/blockchain/smilobft/accounts/scwallet"
 
+	routerInterfaces "go-smilo/src/blockchain/smilobft/consensus/tendermint/router/interfaces"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/router/ping"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -224,8 +226,10 @@ type Config struct {
 
 	// AllowUnprotectedTxs allows non EIP-155 protected transactions to be send over RPC.
 	AllowUnprotectedTxs bool `toml:",omitempty"`
-	NoGossip            bool `toml:",omitempty"`
-	tendermintServices  *interfaces.Services
+	// NoGossip is read from the config files of the releases 1.10.16.6 to 1.10.16.8 and has no effect since Autonity 1.1.1
+	// (the consensus messages are routed by the clusters of the committee): the key stays so that those files load.
+	NoGossip           bool `toml:",omitempty"`
+	tendermintServices *interfaces.Services
 }
 
 func (c *Config) SetTendermintServices(handler *interfaces.Services) {
@@ -261,6 +265,16 @@ func (c *Config) SetTendermintServices(handler *interfaces.Services) {
 		c.tendermintServices.Gossiper = handler.Gossiper
 	} else {
 		c.tendermintServices.Gossiper = func(b interfaces.Backend) interfaces.Gossiper { return b.Gossiper() }
+	}
+	if handler.Pinger != nil {
+		c.tendermintServices.Pinger = handler.Pinger
+	} else {
+		c.tendermintServices.Pinger = func(r interfaces.Router) ping.Pinger { return r.Pinger() }
+	}
+	if handler.Selector != nil {
+		c.tendermintServices.Selector = handler.Selector
+	} else {
+		c.tendermintServices.Selector = func(r interfaces.Router) routerInterfaces.PeerSelector { return r.Selector() }
 	}
 }
 

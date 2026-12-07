@@ -4,8 +4,9 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
-	"github.com/stretchr/testify/require"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestPublicKeyFromBytes(t *testing.T) {
@@ -98,30 +99,4 @@ func TestPublicKey_Hex(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, pubkey, pb)
-}
-
-func TestPublicKeyBytesFromString(t *testing.T) {
-	priv, err := RandKey()
-	require.NoError(t, err)
-
-	sig := priv.Sign([]byte{0})
-
-	pubKeyStr := priv.PublicKey().Hex()
-	pubKeyByte, err := PublicKeyBytesFromString(pubKeyStr)
-	require.NoError(t, err)
-
-	pubKey, err := PublicKeyFromBytes(pubKeyByte)
-	require.NoError(t, err)
-	require.Equal(t, true, sig.Verify(pubKey, []byte{0}))
-}
-
-func TestAggregatePublicKey(t *testing.T) {
-	priv1, err := RandKey()
-	require.NoError(t, err)
-
-	priv2, err := RandKey()
-	require.NoError(t, err)
-
-	_, err = priv1.PublicKey().Aggregate(priv2.PublicKey())
-	require.NoError(t, err)
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/big"
 	"math/rand"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,10 +30,10 @@ const timeoutDuration, sleepDuration = 1 * time.Microsecond, 1 * time.Millisecon
 var testSender = common.HexToAddress("0x8605cdbbdb6d264aa742e77020dcbc58fcdce182")
 
 var signer = func(e *ConsensusENV, index int64) message.Signer {
-	return makeSigner(e.keys[e.committee.Committee()[index].Address].consensus)
+	return makeSigner(e.keys[e.committee.Committee().Members[index].Address].consensus)
 }
 var member = func(e *ConsensusENV, index int64) *types.CommitteeMember {
-	return &e.committee.Committee()[index]
+	return &e.committee.Committee().Members[index]
 }
 
 // The following tests aim to test lines 1 - 21 & 57 - 60 of Tendermint Algorithm described on page 6 of
@@ -44,11 +45,11 @@ func TestStartRoundVariables(t *testing.T) {
 		defer waitForExpects(ctrl)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
+		env.setupCore(backendMock, env.clientAddress)
+		backendMock.EXPECT().EpochByHeight(env.core.Height().Uint64()).Return(env.LatestEpoch(), nil)
 		backendMock.EXPECT().HeadBlock().Return(env.previousValue)
-		backendMock.EXPECT().Post(gomock.Any()).Times(1)
 		backendMock.EXPECT().ProcessFutureMsgs(env.previousHeight.Uint64() + 1).Times(1)
 
-		env.setupCore(backendMock, env.clientAddress)
 		env.core.StartRound(context.Background(), env.curRound)
 
 		// Check the initial consensus state
@@ -67,11 +68,10 @@ func TestStartRoundVariables(t *testing.T) {
 		// have an impact on the actions performed in the following round (in case of round change) are persisted
 		// through to the subsequent round.
 		backendMock := interfaces.NewMockBackend(ctrl)
-		backendMock.EXPECT().HeadBlock().Return(env.previousValue).MaxTimes(2)
-		backendMock.EXPECT().Post(gomock.Any()).Times(3)
-		backendMock.EXPECT().ProcessFutureMsgs(env.previousHeight.Uint64() + 1).Times(1)
-
 		env.setupCore(backendMock, env.clientAddress)
+		backendMock.EXPECT().EpochByHeight(env.core.Height().Uint64()).Return(env.LatestEpoch(), nil)
+		backendMock.EXPECT().HeadBlock().Return(env.previousValue).MaxTimes(2)
+		backendMock.EXPECT().ProcessFutureMsgs(env.previousHeight.Uint64() + 1).Times(1)
 
 		// Check the initial consensus state
 		env.core.StartRound(context.Background(), env.curRound)
@@ -91,7 +91,7 @@ func TestStartRoundVariables(t *testing.T) {
 
 		// Update valid value (we didn't receive quorum prevote in prevote step, also the block changed, ie, locked
 		// value and valid value are different)
-		currentBlock2 := generateBlock(env.curHeight)
+		currentBlock2 := generateBlock(env.curHeight, env.previousValue.Header())
 		env.core.SetValidValue(currentBlock2)
 		env.core.SetValidRound(env.curRound + 1)
 
@@ -113,21 +113,22 @@ func TestStartRound(t *testing.T) {
 		defer waitForExpects(ctrl)
 
 		e := NewConsensusEnv(t, nil)
-		proposal := generateBlockProposal(e.curRound, e.curHeight, -1, false, e.clientSigner, e.clientMember)
+		proposal := generateBlockProposal(e.curRound, e.curHeight, -1, false, e.clientSigner, e.clientMember, e.previousValue.Header())
 
 		backendMock := interfaces.NewMockBackend(ctrl)
+		e.setupCore(backendMock, e.clientAddress)
+		backendMock.EXPECT().EpochByHeight(e.core.Height().Uint64()).Return(e.LatestEpoch(), nil)
 		backendMock.EXPECT().Sign(gomock.Any()).DoAndReturn(e.clientSigner)
 		backendMock.EXPECT().SetProposedBlockHash(proposal.Block().Hash())
 		backendMock.EXPECT().Broadcast(e.committee.Committee(), proposal)
-		backendMock.EXPECT().HeadBlock().Return(e.previousValue)
-		backendMock.EXPECT().Post(gomock.Any()).Times(1)
+		backendMock.EXPECT().HeadBlock().Return(e.previousValue).Times(2)
 		backendMock.EXPECT().ProcessFutureMsgs(e.previousHeight.Uint64() + 1).Times(1)
-		e.setupCore(backendMock, e.clientAddress)
 		e.core.pendingCandidateBlocks[e.curHeight.Uint64()] = proposal.Block()
 
 		e.core.StartRound(context.Background(), e.curRound)
 		e.checkState(t, e.curHeight, e.curRound, Propose, nil, int64(-1), nil, int64(-1))
 	})
+
 	t.Run("client is the proposer and valid value is not nil", func(t *testing.T) {
 		customizer := func(e *ConsensusENV) {
 			// Valid round can only be set after round 0, hence the smallest value the round can have is 1 for the valid
@@ -140,16 +141,16 @@ func TestStartRound(t *testing.T) {
 			e.validRound = e.curRound - 1
 		}
 		e := NewConsensusEnv(t, customizer)
-		proposal := generateBlockProposal(e.curRound, e.curHeight, e.validRound, false, e.clientSigner, e.clientMember)
+		proposal := generateBlockProposal(e.curRound, e.curHeight, e.validRound, false, e.clientSigner, e.clientMember, e.previousValue.Header())
 
 		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
+		defer waitForExpects(ctrl)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
 		backendMock.EXPECT().Sign(gomock.Any()).AnyTimes().DoAndReturn(e.clientSigner)
 		backendMock.EXPECT().SetProposedBlockHash(proposal.Block().Hash())
 		backendMock.EXPECT().Broadcast(e.committee.Committee(), proposal)
-		backendMock.EXPECT().Post(gomock.Any()).Times(1)
+		backendMock.EXPECT().HeadBlock().Return(e.previousValue)
 
 		e.setupCore(backendMock, e.clientAddress)
 		e.core.validValue = proposal.Block()
@@ -159,7 +160,7 @@ func TestStartRound(t *testing.T) {
 	t.Run("client is not the proposer", func(t *testing.T) {
 		customizer := func(e *ConsensusENV) {
 			clientIndex := e.committeeSize - 1
-			e.clientAddress = e.committee.Committee()[clientIndex].Address
+			e.clientAddress = e.committee.Committee().Members[clientIndex].Address
 			e.clientKey = e.keys[e.clientAddress].consensus
 			e.clientSigner = signer(e, int64(clientIndex))
 			e.clientMember = member(e, int64(clientIndex))
@@ -173,11 +174,10 @@ func TestStartRound(t *testing.T) {
 		e := NewConsensusEnv(t, customizer)
 
 		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
+		defer waitForExpects(ctrl)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
 		backendMock.EXPECT().Sign(gomock.Any()).AnyTimes().DoAndReturn(e.clientSigner)
-		backendMock.EXPECT().Post(gomock.Any()).Times(1)
 
 		e.setupCore(backendMock, e.clientAddress)
 		e.core.setCommitteeSet(e.committee)
@@ -251,10 +251,12 @@ func TestNewProposal(t *testing.T) {
 		// Committee()[e.state.curRound].Address means that the sender is the proposer for the current round
 		// assume that the message is from a member of committee set and the signature is signing the contents, however,
 		// the proposal block inside the message is invalid
-		invalidProposal := generateBlockProposal(e.curRound, e.curHeight, -1, true, signer(e, e.curRound), member(e, e.curRound))
+		invalidProposal := generateBlockProposal(e.curRound, e.curHeight, -1, true, signer(e, e.curRound), member(e, e.curRound), e.previousValue.Header())
 		// prepare prevote nil and target the malicious proposer and the corresponding value.
 		prevoteMsg := message.NewPrevote(e.curRound, e.curHeight.Uint64(), common.Hash{}, e.clientSigner, e.clientMember, e.committeeSize)
 
+		backendMock.EXPECT().ProposedBlockHash().Return(common.Hash{})
+		backendMock.EXPECT().IsProposalStateCached(invalidProposal.Block().Hash()).Return(false)
 		backendMock.EXPECT().VerifyProposal(invalidProposal.Block()).Return(time.Duration(1), errors.New("invalid proposal"))
 		backendMock.EXPECT().Sign(gomock.Any()).DoAndReturn(e.clientSigner)
 		backendMock.EXPECT().Broadcast(e.committee.Committee(), prevoteMsg)
@@ -270,18 +272,24 @@ func TestNewProposal(t *testing.T) {
 		}
 		e := NewConsensusEnv(t, customizer)
 
-		proposal := generateBlockProposal(e.curRound, e.curHeight, -1, false, signer(e, e.curRound), member(e, e.curRound))
+		proposal := generateBlockProposal(e.curRound, e.curHeight, -1, false, signer(e, e.curRound), member(e, e.curRound), e.previousValue.Header())
 		prevoteMsg := message.NewPrevote(e.curRound, e.curHeight.Uint64(), proposal.Block().Hash(), e.clientSigner, e.clientMember, e.committeeSize)
 
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 		backendMock := interfaces.NewMockBackend(ctrl)
 		backendMock.EXPECT().Sign(gomock.Any()).DoAndReturn(e.clientSigner)
+		backendMock.EXPECT().ProposedBlockHash().Return(common.Hash{})
+		backendMock.EXPECT().IsProposalStateCached(proposal.Block().Hash()).Return(false)
+		backendMock.EXPECT().ProposalVerified(proposal.Block()).Do(func(i interface{}) { wg.Done() })
 		backendMock.EXPECT().VerifyProposal(proposal.Block()).Return(time.Duration(1), nil)
 		backendMock.EXPECT().Broadcast(e.committee.Committee(), prevoteMsg)
 
 		e.setupCore(backendMock, e.clientAddress)
 		err := e.core.handleMsg(context.Background(), proposal)
+		wg.Wait()
 		assert.NoError(t, err)
 		e.checkState(t, e.curHeight, e.curRound, Prevote, nil, e.lockedRound, nil, int64(-1))
 	})
@@ -292,7 +300,7 @@ func TestNewProposal(t *testing.T) {
 			e.lockedRound = 0
 			e.validRound = 0
 
-			e.curProposal = generateBlockProposal(e.curRound, e.curHeight, -1, false, signer(e, e.curRound), member(e, e.curRound))
+			e.curProposal = generateBlockProposal(e.curRound, e.curHeight, -1, false, signer(e, e.curRound), member(e, e.curRound), e.previousValue.Header())
 			e.lockedValue = e.curProposal.Block()
 			e.validValue = e.curProposal.Block()
 		}
@@ -301,13 +309,19 @@ func TestNewProposal(t *testing.T) {
 
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 		backendMock := interfaces.NewMockBackend(ctrl)
 		backendMock.EXPECT().Sign(gomock.Any()).DoAndReturn(e.clientSigner)
+		backendMock.EXPECT().ProposedBlockHash().Return(common.Hash{})
+		backendMock.EXPECT().IsProposalStateCached(e.curProposal.Block().Hash()).Return(false)
+		backendMock.EXPECT().ProposalVerified(e.curProposal.Block()).Do(func(i interface{}) { wg.Done() })
 		backendMock.EXPECT().VerifyProposal(e.curProposal.Block()).Return(time.Duration(1), nil)
 		backendMock.EXPECT().Broadcast(e.committee.Committee(), prevoteMsg)
 
 		e.setupCore(backendMock, e.clientAddress)
 		err := e.core.handleMsg(context.Background(), e.curProposal)
+		wg.Wait()
 		assert.NoError(t, err)
 		e.checkState(t, e.curHeight, e.curRound, Prevote, e.curProposal.Block(), e.lockedRound, e.curProposal.Block(), e.validRound)
 	})
@@ -317,9 +331,9 @@ func TestNewProposal(t *testing.T) {
 			e.step = Propose
 			e.lockedRound = 0
 			e.validRound = 0
-			e.lockedValue = generateBlock(e.curHeight)
+			e.lockedValue = generateBlock(e.curHeight, e.previousValue.Header())
 			e.validValue = e.lockedValue
-			e.curProposal = generateBlockProposal(e.curRound, e.curHeight, -1, false, signer(e, e.curRound), member(e, e.curRound))
+			e.curProposal = generateBlockProposal(e.curRound, e.curHeight, -1, false, signer(e, e.curRound), member(e, e.curRound), e.previousValue.Header())
 		}
 		e := NewConsensusEnv(t, customizer)
 
@@ -332,11 +346,17 @@ func TestNewProposal(t *testing.T) {
 		backendMock.EXPECT().Sign(gomock.Any()).DoAndReturn(e.clientSigner)
 
 		e.setupCore(backendMock, e.clientAddress)
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 
+		backendMock.EXPECT().ProposedBlockHash().Return(common.Hash{})
+		backendMock.EXPECT().IsProposalStateCached(e.curProposal.Block().Hash()).Return(false)
+		backendMock.EXPECT().ProposalVerified(e.curProposal.Block()).Do(func(i interface{}) { wg.Done() })
 		backendMock.EXPECT().VerifyProposal(e.curProposal.Block()).Return(time.Duration(1), nil)
 		backendMock.EXPECT().Broadcast(e.committee.Committee(), prevoteMsg)
 
 		err := e.core.handleMsg(context.Background(), e.curProposal)
+		wg.Wait()
 		assert.NoError(t, err)
 		e.checkState(t, e.curHeight, e.curRound, Prevote, e.lockedValue, e.lockedRound, e.validValue, e.validRound)
 	})
@@ -360,7 +380,7 @@ func TestOldProposal(t *testing.T) {
 			clientLockedRound := int64(rand.Intn(int(proposalValidRound+2) - 1))
 			e.lockedRound = clientLockedRound
 			e.validRound = clientLockedRound
-			e.curProposal = generateBlockProposal(e.curRound, e.curHeight, proposalValidRound, false, signer(e, e.curRound), member(e, e.curRound))
+			e.curProposal = generateBlockProposal(e.curRound, e.curHeight, proposalValidRound, false, signer(e, e.curRound), member(e, e.curRound), e.previousValue.Header())
 		}
 		e := NewConsensusEnv(t, customizer)
 
@@ -368,10 +388,15 @@ func TestOldProposal(t *testing.T) {
 
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
 		backendMock.EXPECT().Sign(gomock.Any()).AnyTimes().DoAndReturn(e.clientSigner)
 		backendMock.EXPECT().VerifyProposal(e.curProposal.Block()).Return(time.Duration(1), nil)
+		backendMock.EXPECT().ProposedBlockHash().Return(common.Hash{})
+		backendMock.EXPECT().IsProposalStateCached(e.curProposal.Block().Hash()).Return(false)
+		backendMock.EXPECT().ProposalVerified(e.curProposal.Block()).Do(func(i interface{}) { wg.Done() })
 		backendMock.EXPECT().Broadcast(e.committee.Committee(), prevoteMsg)
 
 		e.setupCore(backendMock, e.clientAddress)
@@ -383,6 +408,7 @@ func TestOldProposal(t *testing.T) {
 		e.core.messages.GetOrCreate(e.curProposal.ValidRound()).AddPrevote(message.NewFakePrevote(fakePrevote))
 
 		err := e.core.handleMsg(context.Background(), e.curProposal)
+		wg.Wait()
 		assert.NoError(t, err)
 		e.checkState(t, e.curHeight, e.curRound, Prevote, nil, e.lockedRound, nil, e.validRound)
 	})
@@ -401,7 +427,7 @@ func TestOldProposal(t *testing.T) {
 			e.lockedRound = proposalValidRound + 1
 			e.validRound = proposalValidRound + 1
 
-			e.curProposal = generateBlockProposal(e.curRound, e.curHeight, proposalValidRound, false, signer(e, e.curRound), member(e, e.curRound))
+			e.curProposal = generateBlockProposal(e.curRound, e.curHeight, proposalValidRound, false, signer(e, e.curRound), member(e, e.curRound), e.previousValue.Header())
 			e.lockedValue = e.curProposal.Block()
 			e.validValue = e.curProposal.Block()
 		}
@@ -412,10 +438,15 @@ func TestOldProposal(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
 
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 		backendMock := interfaces.NewMockBackend(ctrl)
 		backendMock.EXPECT().Sign(gomock.Any()).DoAndReturn(e.clientSigner)
 		backendMock.EXPECT().VerifyProposal(e.curProposal.Block()).Return(time.Duration(1), nil)
 		backendMock.EXPECT().Broadcast(e.committee.Committee(), prevoteMsg)
+		backendMock.EXPECT().ProposedBlockHash().Return(common.Hash{})
+		backendMock.EXPECT().IsProposalStateCached(e.curProposal.Block().Hash()).Return(false)
+		backendMock.EXPECT().ProposalVerified(e.curProposal.Block()).Do(func(i interface{}) { wg.Done() })
 		e.setupCore(backendMock, e.clientAddress)
 		fakePrevote := message.Fake{
 			FakeValue:   e.curProposal.Block().Hash(),
@@ -424,6 +455,7 @@ func TestOldProposal(t *testing.T) {
 		e.core.messages.GetOrCreate(e.curProposal.ValidRound()).AddPrevote(message.NewFakePrevote(fakePrevote))
 
 		err := e.core.handleMsg(context.Background(), e.curProposal)
+		wg.Wait()
 		assert.NoError(t, err)
 		e.checkState(t, e.curHeight, e.curRound, Prevote, e.curProposal.Block(), e.curProposal.ValidRound()+1, e.curProposal.Block(), e.curProposal.ValidRound()+1)
 	})
@@ -435,11 +467,11 @@ func TestOldProposal(t *testing.T) {
 				currentRound--
 			}
 			e.curRound = currentRound
-			e.lockedValue = generateBlock(e.curHeight)
+			e.lockedValue = generateBlock(e.curHeight, e.previousValue.Header())
 			e.validValue = e.lockedValue
 			// vr >= 0 && vr < round_p
 			proposalValidRound := int64(rand.Intn(int(e.curRound)))
-			e.curProposal = generateBlockProposal(e.curRound, e.curHeight, proposalValidRound, false, signer(e, e.curRound), member(e, e.curRound))
+			e.curProposal = generateBlockProposal(e.curRound, e.curHeight, proposalValidRound, false, signer(e, e.curRound), member(e, e.curRound), e.previousValue.Header())
 			e.lockedRound = proposalValidRound + 1
 			e.validRound = proposalValidRound + 1
 		}
@@ -457,11 +489,17 @@ func TestOldProposal(t *testing.T) {
 
 		fakePrevote := message.NewFakePrevote(message.Fake{FakeSigners: signersWithPower(0, e.committeeSize, e.core.CommitteeSet().Quorum()), FakeValue: e.curProposal.Block().Hash()})
 		e.core.messages.GetOrCreate(e.curProposal.ValidRound()).AddPrevote(fakePrevote)
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 
 		backendMock.EXPECT().VerifyProposal(e.curProposal.Block()).Return(time.Duration(0), nil)
 		backendMock.EXPECT().Broadcast(e.committee.Committee(), prevoteMsg)
+		backendMock.EXPECT().ProposedBlockHash().Return(common.Hash{})
+		backendMock.EXPECT().IsProposalStateCached(e.curProposal.Block().Hash()).Return(false)
+		backendMock.EXPECT().ProposalVerified(e.curProposal.Block()).Do(func(i interface{}) { wg.Done() })
 
 		err := e.core.handleMsg(context.Background(), e.curProposal)
+		wg.Wait()
 		assert.NoError(t, err)
 		e.checkState(t, e.curHeight, e.curRound, Prevote, e.lockedValue, e.curProposal.ValidRound()+1, e.validValue, e.curProposal.ValidRound()+1)
 	})
@@ -517,7 +555,7 @@ func TestOldProposal(t *testing.T) {
 	t.Run("handle proposal before full quorum prevote on valid round is satisfied, exe action by applying old round prevote into round state", func(t *testing.T) {
 		customizer := func(e *ConsensusENV) {
 			clientIndex := e.committeeSize - 1
-			clientAddr := e.committee.Committee()[clientIndex].Address
+			clientAddr := e.committee.Committee().Members[clientIndex].Address
 			e.clientAddress = clientAddr
 			e.clientKey = e.keys[clientAddr].consensus
 			e.clientSigner = signer(e, int64(clientIndex))
@@ -551,10 +589,10 @@ func TestOldProposal(t *testing.T) {
 			e.lockedRound = clientLockedRound
 			e.validRound = clientLockedRound
 			// the new round proposal
-			e.curProposal = generateBlockProposal(e.curRound, e.curHeight, proposalValidRound, false, signer(e, e.curRound), member(e, e.curRound))
+			e.curProposal = generateBlockProposal(e.curRound, e.curHeight, proposalValidRound, false, signer(e, e.curRound), member(e, e.curRound), e.previousValue.Header())
 
 			// old proposal some random block
-			e.lockedValue = generateBlock(e.curHeight)
+			e.lockedValue = generateBlock(e.curHeight, e.previousValue.Header())
 			e.validValue = e.lockedValue
 		}
 		e := NewConsensusEnv(t, customizer)
@@ -566,10 +604,9 @@ func TestOldProposal(t *testing.T) {
 		prevoteMsgToBroadcast := message.NewPrevote(e.curRound, e.curHeight.Uint64(), e.curProposal.Block().Hash(), e.clientSigner, e.clientMember, e.committeeSize)
 
 		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
+		defer waitForExpects(ctrl)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
-		backendMock.EXPECT().Post(gomock.Any()).Times(1)
 		e.setupCore(backendMock, e.clientAddress)
 
 		// construct round state with: old round's quorum-1 prevote for v on valid round.
@@ -584,13 +621,19 @@ func TestOldProposal(t *testing.T) {
 
 		//schedule the proposer Timeout since the client is not the proposer for this round
 		e.core.proposeTimeout.ScheduleTimeout(1*time.Second, e.core.Round(), e.core.Height(), e.core.onTimeoutPropose)
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 
 		backendMock.EXPECT().VerifyProposal(e.curProposal.Block()).Return(time.Duration(1), nil)
+		backendMock.EXPECT().ProposedBlockHash().Return(common.Hash{})
+		backendMock.EXPECT().IsProposalStateCached(e.curProposal.Block().Hash()).Return(false)
+		backendMock.EXPECT().ProposalVerified(e.curProposal.Block()).Do(func(i interface{}) { wg.Done() })
 		backendMock.EXPECT().Broadcast(e.committee.Committee(), prevoteMsgToBroadcast)
 		backendMock.EXPECT().Sign(gomock.Any()).DoAndReturn(e.clientSigner)
 
 		// now we handle new round's proposal with round_p > vr on value v.
 		err := e.core.handleMsg(context.Background(), e.curProposal)
+		wg.Wait()
 		assert.NoError(t, err)
 
 		// check that the propose timeout is still started, as the proposal did not cause a step change
@@ -619,26 +662,30 @@ func TestProposeTimeout(t *testing.T) {
 		e := NewConsensusEnv(t, customizer)
 
 		// proposal with vr > r
-		proposal := generateBlockProposal(e.curRound, e.curHeight, e.curRound+1, false, signer(e, e.curRound), member(e, e.curRound))
+		proposal := generateBlockProposal(e.curRound, e.curHeight, e.curRound+1, false, signer(e, e.curRound), member(e, e.curRound), e.previousValue.Header())
 
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
+		backendMock.EXPECT().ProposedBlockHash().Return(common.Hash{})
+		backendMock.EXPECT().IsProposalStateCached(proposal.Block().Hash()).Return(false)
 		backendMock.EXPECT().VerifyProposal(proposal.Block()).Return(time.Duration(1), nil)
+		backendMock.EXPECT().ProposalVerified(proposal.Block()).Do(func(i interface{}) { wg.Done() })
 		e.setupCore(backendMock, e.clientAddress)
 
 		// propose timer should be started
 		e.core.proposeTimeout.ScheduleTimeout(5*time.Second, e.core.Round(), e.core.Height(), e.core.onTimeoutPropose)
 		assert.True(t, e.core.proposeTimeout.TimerStarted())
 		err := e.core.handleMsg(context.Background(), proposal)
+		wg.Wait()
 		assert.NoError(t, err)
 		// propose timer should still be running
 		assert.True(t, e.core.proposeTimeout.TimerStarted())
 		e.checkState(t, e.curHeight, e.curRound, Propose, e.lockedValue, e.lockedRound, e.validValue, e.validRound)
 		assert.False(t, e.core.sentPrevote)
-		// the timer would fire after the test, on a mock whose test is over
-		assert.NoError(t, e.core.proposeTimeout.StopTimer())
 	})
 }
 
@@ -650,12 +697,12 @@ func TestPrevoteTimeout(t *testing.T) {
 			e.step = Prevote
 		}
 		e := NewConsensusEnv(t, customizer)
-		prevoteMsg := message.NewPrevote(e.curRound, e.curHeight.Uint64(), generateBlock(e.curHeight).Hash(), signer(e, 1), member(e, 1), e.committeeSize)
+		lastHeader := &types.Header{Number: big.NewInt(e.curHeight.Int64()).Sub(e.curHeight, common.Big1)}
+		prevoteMsg := message.NewPrevote(e.curRound, e.curHeight.Uint64(), generateBlock(e.curHeight, lastHeader).Hash(), signer(e, 1), member(e, 1), e.committeeSize)
 
 		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
+		defer waitForExpects(ctrl)
 		backendMock := interfaces.NewMockBackend(ctrl)
-		backendMock.EXPECT().Post(gomock.Any()).Times(1)
 		e.setupCore(backendMock, e.clientAddress)
 
 		// create quorum prevote messages however there is no quorum on a specific hash
@@ -665,7 +712,7 @@ func TestPrevoteTimeout(t *testing.T) {
 		}
 		e.core.curRoundMessages.AddPrevote(message.NewFakePrevote(prevote1))
 		prevote2 := message.Fake{
-			FakeValue:   generateBlock(e.curHeight).Hash(),
+			FakeValue:   generateBlock(e.curHeight, lastHeader).Hash(),
 			FakeSigners: signersWithPower(3, e.committeeSize, common.Big1),
 		}
 		e.core.curRoundMessages.AddPrevote(message.NewFakePrevote(prevote2))
@@ -686,14 +733,14 @@ func TestPrevoteTimeout(t *testing.T) {
 		}
 		e := NewConsensusEnv(t, customizer)
 
-		prevote1Msg := message.NewPrevote(e.curRound, e.curHeight.Uint64(), generateBlock(e.curHeight).Hash(), signer(e, 1), member(e, 1), e.committeeSize)
-		prevote2Msg := message.NewPrevote(e.curRound, e.curHeight.Uint64(), generateBlock(e.curHeight).Hash(), signer(e, 2), member(e, 2), e.committeeSize)
+		lastHeader := &types.Header{Number: big.NewInt(e.curHeight.Int64()).Sub(e.curHeight, common.Big1)}
+		prevote1Msg := message.NewPrevote(e.curRound, e.curHeight.Uint64(), generateBlock(e.curHeight, lastHeader).Hash(), signer(e, 1), member(e, 1), e.committeeSize)
+		prevote2Msg := message.NewPrevote(e.curRound, e.curHeight.Uint64(), generateBlock(e.curHeight, lastHeader).Hash(), signer(e, 2), member(e, 2), e.committeeSize)
 
 		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
+		defer waitForExpects(ctrl)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
-		backendMock.EXPECT().Post(gomock.Any()).Times(2)
 		e.setupCore(backendMock, e.clientAddress)
 		// create quorum prevote messages however there is no quorum on a specific hash
 		prevote1 := message.Fake{
@@ -701,8 +748,9 @@ func TestPrevoteTimeout(t *testing.T) {
 			FakeSigners: signersWithPower(3, e.committeeSize, new(big.Int).Sub(e.core.CommitteeSet().Quorum(), common.Big2)),
 		}
 		e.core.curRoundMessages.AddPrevote(message.NewFakePrevote(prevote1))
+
 		prevote2 := message.Fake{
-			FakeValue:   generateBlock(e.curHeight).Hash(),
+			FakeValue:   generateBlock(e.curHeight, lastHeader).Hash(),
 			FakeSigners: signersWithPower(0, e.committeeSize, common.Big1),
 		}
 		e.core.curRoundMessages.AddPrevote(message.NewFakePrevote(prevote2))
@@ -773,7 +821,7 @@ func TestQuorumPrevote(t *testing.T) {
 		customizer := func(e *ConsensusENV) {
 			//randomly choose prevote or precommit step
 			e.step = Step(rand.Intn(2) + 1) //nolint:gosec
-			e.curProposal = generateBlockProposal(e.curRound, e.curHeight, int64(rand.Intn(int(e.curRound+1))), false, signer(e, e.curRound), member(e, e.curRound))
+			e.curProposal = generateBlockProposal(e.curRound, e.curHeight, int64(rand.Intn(int(e.curRound+1))), false, signer(e, e.curRound), member(e, e.curRound), e.previousValue.Header())
 		}
 		e := NewConsensusEnv(t, customizer)
 
@@ -781,11 +829,10 @@ func TestQuorumPrevote(t *testing.T) {
 		precommitMsg := message.NewPrecommit(e.curRound, e.curHeight.Uint64(), e.curProposal.Block().Hash(), e.clientSigner, e.clientMember, e.committeeSize)
 
 		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
+		defer waitForExpects(ctrl)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
 		backendMock.EXPECT().Sign(gomock.Any()).AnyTimes().DoAndReturn(e.clientSigner)
-		backendMock.EXPECT().Post(gomock.Any()).Times(1)
 		e.setupCore(backendMock, e.clientAddress)
 		e.core.curRoundMessages.SetProposal(e.curProposal, true)
 
@@ -819,7 +866,7 @@ func TestQuorumPrevote(t *testing.T) {
 		customizer := func(e *ConsensusENV) {
 			//randomly choose prevote or precommit step
 			e.step = Step(rand.Intn(2) + 1) //nolint:gosec
-			e.curProposal = generateBlockProposal(e.curRound, e.curHeight, e.curRound-1, false, signer(e, e.curRound), member(e, e.curRound))
+			e.curProposal = generateBlockProposal(e.curRound, e.curHeight, e.curRound-1, false, signer(e, e.curRound), member(e, e.curRound), e.previousValue.Header())
 		}
 		e := NewConsensusEnv(t, customizer)
 
@@ -828,11 +875,10 @@ func TestQuorumPrevote(t *testing.T) {
 		precommitMsg := message.NewPrecommit(e.curRound, e.curHeight.Uint64(), e.curProposal.Block().Hash(), e.clientSigner, e.clientMember, e.committeeSize)
 
 		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
+		defer waitForExpects(ctrl)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
 		backendMock.EXPECT().Sign(gomock.Any()).AnyTimes().DoAndReturn(e.clientSigner)
-		backendMock.EXPECT().Post(gomock.Any()).Times(2)
 		e.setupCore(backendMock, e.clientAddress)
 		e.core.curRoundMessages.SetProposal(e.curProposal, true)
 
@@ -885,11 +931,10 @@ func TestQuorumPrevoteNil(t *testing.T) {
 	precommitMsg := message.NewPrecommit(e.curRound, e.curHeight.Uint64(), common.Hash{}, e.clientSigner, e.clientMember, e.committeeSize)
 
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
+	defer waitForExpects(ctrl)
 
 	backendMock := interfaces.NewMockBackend(ctrl)
 	backendMock.EXPECT().Sign(gomock.Any()).AnyTimes().DoAndReturn(e.clientSigner)
-	backendMock.EXPECT().Post(gomock.Any()).Times(1)
 	e.setupCore(backendMock, e.clientAddress)
 
 	fakePrevote := message.Fake{
@@ -915,12 +960,12 @@ func TestPrecommitTimeout(t *testing.T) {
 			e.step = Propose
 		}
 		e := NewConsensusEnv(t, customizer)
-		precommit := message.NewPrecommit(e.curRound, e.curHeight.Uint64(), generateBlock(e.curHeight).Hash(), signer(e, 1), member(e, 1), e.committeeSize)
+		lastHeader := &types.Header{Number: big.NewInt(e.curHeight.Int64()).Sub(e.curHeight, common.Big1)}
+		precommit := message.NewPrecommit(e.curRound, e.curHeight.Uint64(), generateBlock(e.curHeight, lastHeader).Hash(), signer(e, 1), member(e, 1), e.committeeSize)
 		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
+		defer waitForExpects(ctrl)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
-		backendMock.EXPECT().Post(gomock.Any()).Times(1)
 		e.setupCore(backendMock, e.clientAddress)
 
 		// create quorum precommit messages however there is no quorum on a specific hash
@@ -932,7 +977,7 @@ func TestPrecommitTimeout(t *testing.T) {
 		}
 		e.core.curRoundMessages.AddPrecommit(message.NewFakePrecommit(fakePrecommit1))
 		fakePrecommit2 := message.Fake{
-			FakeValue:     generateBlock(e.curHeight).Hash(),
+			FakeValue:     generateBlock(e.curHeight, lastHeader).Hash(),
 			FakeSigners:   signersWithPower(3, e.committeeSize, common.Big1),
 			FakeSignerKey: testConsensusKey.PublicKey(), // whatever key is fine
 			FakeSignature: testSignature,                // whatever signature is fine
@@ -956,12 +1001,12 @@ func TestPrecommitTimeout(t *testing.T) {
 			e.step = Precommit
 		}
 		e := NewConsensusEnv(t, customizer)
-		precommit := message.NewPrecommit(e.curRound, e.curHeight.Uint64(), generateBlock(e.curHeight).Hash(), signer(e, 1), member(e, 1), e.committeeSize)
+		lastHeader := &types.Header{Number: big.NewInt(e.curHeight.Int64()).Sub(e.curHeight, common.Big1)}
+		precommit := message.NewPrecommit(e.curRound, e.curHeight.Uint64(), generateBlock(e.curHeight, lastHeader).Hash(), signer(e, 1), member(e, 1), e.committeeSize)
 		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
+		defer waitForExpects(ctrl)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
-		backendMock.EXPECT().Post(gomock.Any()).Times(1)
 		e.setupCore(backendMock, e.clientAddress)
 
 		// create quorum precommit messages however there is no quorum on a specific hash
@@ -973,7 +1018,7 @@ func TestPrecommitTimeout(t *testing.T) {
 		}
 		e.core.curRoundMessages.AddPrecommit(message.NewFakePrecommit(fakePrecommit1))
 		fakePrecommit2 := message.Fake{
-			FakeValue:     generateBlock(e.curHeight).Hash(),
+			FakeValue:     generateBlock(e.curHeight, lastHeader).Hash(),
 			FakeSigners:   signersWithPower(3, e.committeeSize, common.Big1),
 			FakeSignerKey: testConsensusKey.PublicKey(), // whatever key is fine
 			FakeSignature: testSignature,                // whatever signature is fine
@@ -998,14 +1043,14 @@ func TestPrecommitTimeout(t *testing.T) {
 		}
 		e := NewConsensusEnv(t, customizer)
 
-		precommitFrom1 := message.NewPrecommit(e.curRound, e.curHeight.Uint64(), generateBlock(e.curHeight).Hash(), signer(e, 1), member(e, 1), e.committeeSize)
-		precommitFrom2 := message.NewPrecommit(e.curRound, e.curHeight.Uint64(), generateBlock(e.curHeight).Hash(), signer(e, 2), member(e, 2), e.committeeSize)
+		lastHeader := &types.Header{Number: big.NewInt(e.curHeight.Int64()).Sub(e.curHeight, common.Big1)}
+		precommitFrom1 := message.NewPrecommit(e.curRound, e.curHeight.Uint64(), generateBlock(e.curHeight, lastHeader).Hash(), signer(e, 1), member(e, 1), e.committeeSize)
+		precommitFrom2 := message.NewPrecommit(e.curRound, e.curHeight.Uint64(), generateBlock(e.curHeight, lastHeader).Hash(), signer(e, 2), member(e, 2), e.committeeSize)
 
 		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
+		defer waitForExpects(ctrl)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
-		backendMock.EXPECT().Post(gomock.Any()).Times(2)
 		e.setupCore(backendMock, e.clientAddress)
 
 		// create quorum prevote messages however there is no quorum on a specific hash
@@ -1017,7 +1062,7 @@ func TestPrecommitTimeout(t *testing.T) {
 		}
 		e.core.curRoundMessages.AddPrecommit(message.NewFakePrecommit(fakePrecommit1))
 		fakePrecommit2 := message.Fake{
-			FakeValue:     generateBlock(e.curHeight).Hash(),
+			FakeValue:     generateBlock(e.curHeight, lastHeader).Hash(),
 			FakeSigners:   signersWithPower(0, e.committeeSize, common.Big1),
 			FakeSignerKey: testConsensusKey.PublicKey(), // whatever key is fine
 			FakeSignature: testSignature,                // whatever signature is fine
@@ -1073,9 +1118,9 @@ func TestPrecommitTimeout(t *testing.T) {
 		e := NewConsensusEnv(t, customizer)
 		timeoutE := TimeoutEvent{RoundWhenCalled: e.curRound, HeightWhenCalled: e.curHeight, Step: Precommit}
 		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
+		defer waitForExpects(ctrl)
+
 		backendMock := interfaces.NewMockBackend(ctrl)
-		backendMock.EXPECT().Post(gomock.Any()).Times(1)
 		e.setupCore(backendMock, e.clientAddress)
 		e.core.handleTimeoutPrecommit(context.Background(), timeoutE)
 		e.checkState(t, e.curHeight, e.curRound+1, Propose, e.lockedValue, e.lockedRound, e.validValue, e.validRound)
@@ -1096,17 +1141,19 @@ func TestQuorumPrecommit(t *testing.T) {
 	e := NewConsensusEnv(t, customizer)
 
 	nextHeight := e.curHeight.Uint64() + 1
-	nextProposalMsg := generateBlockProposal(0, big.NewInt(int64(nextHeight)), int64(-1), false, signer(e, 0), member(e, 0))
-	proposal := generateBlockProposal(e.curRound, e.curHeight, e.curRound, false, signer(e, e.curRound), member(e, e.curRound))
-	// The hash of a Tendermint header includes the committee and the seal (go-smilo's headers), which are set first.
-	setCommitteeAndSealOnBlock(t, proposal.Block(), e.committee, e.keys, 1)
+	lastHeader := &types.Header{Number: big.NewInt(int64(nextHeight - 1))}
+	nextProposalMsg := generateBlockProposal(0, big.NewInt(int64(nextHeight)), int64(-1), false, signer(e, 0), member(e, 0), lastHeader)
+	lastHeader = &types.Header{Number: big.NewInt(e.curHeight.Int64()).Sub(e.curHeight, common.Big1)}
+	proposal := generateBlockProposal(e.curRound, e.curHeight, e.curRound, false, signer(e, e.curRound), member(e, e.curRound), lastHeader)
 	precommit := message.NewPrecommit(e.curRound, e.curHeight.Uint64(), proposal.Block().Hash(), signer(e, 1), member(e, 1), e.committeeSize)
+	sealProposal(t, proposal.Block(), e.committee, e.keys, 1)
 
 	ctrl := gomock.NewController(t)
 	defer waitForExpects(ctrl)
 
 	backendMock := interfaces.NewMockBackend(ctrl)
 	e.setupCore(backendMock, e.clientAddress)
+	backendMock.EXPECT().EpochByHeight(e.core.Height().Uint64()+1).Return(e.LatestEpoch(), nil).AnyTimes()
 	e.core.curRoundMessages.SetProposal(proposal, true)
 
 	quorumPrecommitMsgFake := message.Fake{
@@ -1119,10 +1166,12 @@ func TestQuorumPrecommit(t *testing.T) {
 	e.core.curRoundMessages.AddPrecommit(quorumPrecommitMsg)
 
 	quorumCertificateSigners := quorumPrecommitMsg.Signers().Copy()
-	quorumCertificateSigners.Merge(precommit.Signers())
+	quorumCertificateSigners.Merge(precommit.Signers().Copy())
+
 	quorumCertificateSignature := blst.AggregateSignatures([]blst.Signature{quorumPrecommitMsg.Signature(), precommit.Signature()})
+
 	backendMock.EXPECT().Commit(proposal.Block(), e.curRound, gomock.Any()).Do(
-		func(proposalBlock *types.Block, round int64, quorumCertificate types.AggregateSignature) {
+		func(proposalBlock *types.Block, round int64, quorumCertificate *types.AggregateSignature) {
 			if quorumCertificateSignature.Hex() != quorumCertificate.Signature.Hex() {
 				t.Fatal("quorum certificate has wrong signature")
 			}
@@ -1130,16 +1179,21 @@ func TestQuorumPrecommit(t *testing.T) {
 				t.Fatal("Commit called with wrong signers information")
 			}
 		})
-	backendMock.EXPECT().ProcessFutureMsgs(nextHeight).Times(1)
-	// In case of Timeout propose
-	backendMock.EXPECT().Post(gomock.Any()).AnyTimes()
+
+	backendMock.EXPECT().ProcessFutureMsgs(nextHeight).AnyTimes()
+	backendMock.EXPECT().Post(TimeoutEvent{
+		RoundWhenCalled:  0,
+		HeightWhenCalled: new(big.Int).SetUint64(nextHeight),
+		Step:             Propose,
+	}).MaxTimes(1)
 
 	err := e.core.handleMsg(context.Background(), precommit)
 	assert.NoError(t, err)
 
-	newCommitteeSet, err := tdmcommittee.NewRoundRobinSet(e.committee.Committee(), e.committee.Committee()[e.curRound].Address)
-	e.core.committee = newCommitteeSet
+	newCommitteeSet, err := tdmcommittee.NewRoundRobinSet(e.committee.Committee(), e.committee.Committee().Members[e.curRound].Address)
 	assert.NoError(t, err)
+	e.core.committee = newCommitteeSet
+
 	backendMock.EXPECT().HeadBlock().Return(proposal.Block()).MaxTimes(2)
 
 	backendMock.EXPECT().Sign(gomock.Any()).AnyTimes().DoAndReturn(signer(e, 0))
@@ -1183,16 +1237,20 @@ func TestFutureRoundChange(t *testing.T) {
 		msg2 := message.NewPrevote(futureRound, e.curHeight.Uint64(), common.Hash{}, signer(e, 2), member(e, 2), e.committeeSize)
 
 		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
+		defer waitForExpects(ctrl)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
-		backendMock.EXPECT().Post(gomock.Any()).AnyTimes()
 		e.setupCore(backendMock, e.clientAddress)
+		backendMock.EXPECT().DispatchToCore(gomock.Any()).AnyTimes()
+		backendMock.EXPECT().Gossip(gomock.Any(), gomock.Any(), gomock.Any()).Times(2)
 
+		// send to handleMsg to check the error, however handleEvent does the actual backlogging
 		err := e.core.handleMsg(context.Background(), msg1)
 		assert.Equal(t, constants.ErrFutureRoundMessage, err)
+		e.core.handleEvent(context.Background(), makeBogusMessageEvent(msg1, false))
 		err = e.core.handleMsg(context.Background(), msg2)
 		assert.Equal(t, constants.ErrFutureRoundMessage, err)
+		e.core.handleEvent(context.Background(), makeBogusMessageEvent(msg2, false))
 
 		e.checkState(t, e.curHeight, futureRound, Propose, e.lockedValue, e.lockedRound, e.validValue, e.validRound)
 		assert.Equal(t, 0, len(e.core.futureRound[futureRound]))
@@ -1219,29 +1277,31 @@ func TestFutureRoundChange(t *testing.T) {
 		precommitMsg := message.NewPrecommit(futureRound, e.curHeight.Uint64(), common.Hash{}, signer(e, 1), member(e, 1), e.committeeSize)
 
 		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
+		defer waitForExpects(ctrl)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
-		backendMock.EXPECT().Post(gomock.Any()).Times(2)
 		e.setupCore(backendMock, e.clientAddress)
+		backendMock.EXPECT().Gossip(gomock.Any(), gomock.Any(), gomock.Any()).Times(2)
+
+		// send to handleMsg to check the error, however handleEvent does the actual backlogging
 		err := e.core.handleMsg(context.Background(), prevoteMsg)
 		assert.Equal(t, constants.ErrFutureRoundMessage, err)
+		e.core.handleEvent(context.Background(), makeBogusMessageEvent(prevoteMsg, false))
 
 		err = e.core.handleMsg(context.Background(), precommitMsg)
 		assert.Equal(t, constants.ErrFutureRoundMessage, err)
+		e.core.handleEvent(context.Background(), makeBogusMessageEvent(prevoteMsg, false))
 		e.checkState(t, e.curHeight, e.curRound, e.step, e.lockedValue, e.lockedRound, e.validValue, e.validRound)
 		assert.Equal(t, 2, len(e.core.futureRound[futureRound]))
 	})
 }
 
-func setCommitteeAndSealOnBlock(t *testing.T, b *types.Block, c interfaces.Committee, keys AddressKeyMap, signerIndex int) {
+func sealProposal(t *testing.T, b *types.Block, c interfaces.Committee, keys AddressKeyMap, signerIndex int) {
 	h := b.Header()
-	h.Committee = c.Committee()
 	hashData := types.SigHash(h)
-	signature, err := crypto.Sign(hashData[:], keys[c.Committee()[signerIndex].Address].node)
+	signature, err := crypto.Sign(hashData[:], keys[c.Committee().Members[signerIndex].Address].node)
 	require.NoError(t, err)
-	err = types.WriteSeal(h, signature)
-	require.NoError(t, err)
+	h.ProposerSeal = signature
 	*b = *b.WithSeal(h)
 }
 
@@ -1280,9 +1340,10 @@ func NewConsensusEnv(t *testing.T, customize func(*ConsensusENV)) *ConsensusENV 
 
 	// setup view
 	env.previousHeight = big.NewInt(int64(rand.Intn(100) + 1))
-	env.previousValue = generateBlock(env.previousHeight)
 	env.committeeSize = rand.Intn(maxSize-minSize) + minSize
 	env.committee, env.keys = prepareCommittee(t, env.committeeSize)
+	lastHeader := &types.Header{Number: big.NewInt(env.previousHeight.Int64()).Sub(env.previousHeight, common.Big1)}
+	env.previousValue = generateBlock(env.previousHeight, lastHeader)
 
 	// setup initial state
 	env.curHeight = big.NewInt(env.previousHeight.Int64() + 1)
@@ -1293,34 +1354,45 @@ func NewConsensusEnv(t *testing.T, customize func(*ConsensusENV)) *ConsensusENV 
 	env.lockedRound = -1
 	env.validRound = -1
 
-	setCommitteeAndSealOnBlock(t, env.previousValue, env.committee, env.keys, 0)
+	sealProposal(t, env.previousValue, env.committee, env.keys, 0)
 
-	env.clientAddress = env.committee.Committee()[0].Address
-	env.clientMember = &env.committee.Committee()[0]
+	env.clientAddress = env.committee.Committee().Members[0].Address
+	env.clientMember = &env.committee.Committee().Members[0]
 	env.clientKey = env.keys[env.clientAddress].consensus
 	env.clientSigner = makeSigner(env.clientKey)
-
-	env.curBlock = generateBlock(env.curHeight)
+	env.curBlock = generateBlock(env.curHeight, env.previousValue.Header())
 
 	if customize != nil {
 		customize(env)
 	}
 
-	t.Log("curHeight", env.curHeight, "curRound", env.curRound, "committeeSize", env.committeeSize)
+	t.Log("curHeight", env.curHeight, "curRound", env.curRound, "committeeSize", env.committeeSize, "quorum", env.committee.Committee().Quorum())
 	return env
 }
 
 func (e *ConsensusENV) setupCore(backend interfaces.Backend, address common.Address) {
-	e.core = New(backend, nil, address, log.Root(), false)
+	e.core = New(backend, nil, address, log.Root())
+
+	e.core.epoch = &types.EpochInfo{
+		EpochBlock: common.Big0,
+		Epoch: types.Epoch{
+			PreviousEpochBlock: common.Big0,
+			NextEpochBlock:     new(big.Int).Add(e.curHeight, common.Big256),
+			Committee:          e.committee.Committee(),
+		},
+	}
 	e.core.setCommitteeSet(e.committee)
 	e.core.setHeight(e.curHeight)
-	e.core.setLastHeader(&types.Header{Committee: e.committee.Committee(), Number: new(big.Int).SetUint64(e.curHeight.Uint64() - 1)})
 	e.core.setRound(e.curRound)
 	e.core.SetValidRound(e.validRound)
 	e.core.SetLockedRound(e.lockedRound)
 	e.core.SetValidValue(e.validValue)
 	e.core.SetLockedValue(e.lockedValue)
 	e.core.SetStep(context.Background(), e.step)
+}
+
+func (e *ConsensusENV) LatestEpoch() *types.EpochInfo {
+	return e.core.epoch
 }
 
 func (e *ConsensusENV) checkState(t *testing.T, h *big.Int, r int64, s Step, lv *types.Block, lr int64, vv *types.Block, vr int64) { //nolint

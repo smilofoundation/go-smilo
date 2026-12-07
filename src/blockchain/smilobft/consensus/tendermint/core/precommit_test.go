@@ -46,9 +46,9 @@ func TestSendPrecommit(t *testing.T) {
 		defer ctrl.Finish()
 
 		committeeSet, keys := NewTestCommitteeSetWithKeys(7)
-		me, _ := committeeSet.GetByIndex(0)
+		me, _ := committeeSet.MemberByIndex(0)
 		logger := log.New("backend", "test", "id", 0)
-		val, _ := committeeSet.GetByIndex(2)
+		val, _ := committeeSet.MemberByIndex(2)
 		addr := val.Address
 
 		proposal := message.NewPropose(
@@ -57,14 +57,14 @@ func TestSendPrecommit(t *testing.T) {
 			1,
 			types.NewBlockWithHeader(&types.Header{}),
 			makeSigner(keys[me.Address].consensus),
-			&me,
+			me,
 		)
 
 		messages := message.NewMap()
 		curRoundMessages := messages.GetOrCreate(1)
 		curRoundMessages.SetProposal(proposal, false)
 
-		preCommit := message.NewPrecommit(1, 2, curRoundMessages.ProposalHash(), makeSigner(keys[addr].consensus), &val, 7)
+		preCommit := message.NewPrecommit(1, 2, curRoundMessages.ProposalHash(), makeSigner(keys[addr].consensus), val, 7)
 		backendMock := interfaces.NewMockBackend(ctrl)
 		backendMock.EXPECT().Broadcast(gomock.Any(), preCommit)
 		backendMock.EXPECT().Sign(gomock.Any()).DoAndReturn(makeSigner(keys[addr].consensus))
@@ -78,7 +78,6 @@ func TestSendPrecommit(t *testing.T) {
 			curRoundMessages: curRoundMessages,
 			round:            1,
 			height:           big.NewInt(2),
-			lastHeader:       &types.Header{Committee: committeeSet.Committee()},
 		}
 		c.SetDefaultHandlers()
 		c.precommiter.SendPrecommit(context.Background(), false)
@@ -88,9 +87,9 @@ func TestSendPrecommit(t *testing.T) {
 		defer ctrl.Finish()
 
 		committeeSet, keys := NewTestCommitteeSetWithKeys(7)
-		me, _ := committeeSet.GetByIndex(0)
+		me, _ := committeeSet.MemberByIndex(0)
 		logger := log.New("backend", "test", "id", 0)
-		val, _ := committeeSet.GetByIndex(2)
+		val, _ := committeeSet.MemberByIndex(2)
 		addr := val.Address
 
 		proposal := message.NewPropose(
@@ -99,13 +98,13 @@ func TestSendPrecommit(t *testing.T) {
 			1,
 			types.NewBlockWithHeader(&types.Header{}),
 			makeSigner(keys[me.Address].consensus),
-			&me)
+			me)
 
 		messages := message.NewMap()
 		curRoundMessages := messages.GetOrCreate(1)
 		curRoundMessages.SetProposal(proposal, true)
 
-		preCommit := message.NewPrecommit(1, 2, common.Hash{}, makeSigner(keys[addr].consensus), &val, 7)
+		preCommit := message.NewPrecommit(1, 2, common.Hash{}, makeSigner(keys[addr].consensus), val, 7)
 		backendMock := interfaces.NewMockBackend(ctrl)
 		backendMock.EXPECT().Broadcast(gomock.Any(), preCommit)
 		backendMock.EXPECT().Sign(gomock.Any()).DoAndReturn(makeSigner(keys[addr].consensus))
@@ -119,7 +118,6 @@ func TestSendPrecommit(t *testing.T) {
 			committee:        committeeSet,
 			height:           big.NewInt(2),
 			round:            1,
-			lastHeader:       &types.Header{Committee: committeeSet.Committee()},
 		}
 
 		c.SetDefaultHandlers()
@@ -134,10 +132,10 @@ func TestHandlePrecommit(t *testing.T) {
 		defer ctrl.Finish()
 
 		committeeSet, keys := NewTestCommitteeSetWithKeys(4)
-		member, _ := committeeSet.GetByIndex(1)
+		member, _ := committeeSet.MemberByIndex(1)
 		messages := message.NewMap()
 		curRoundMessages := messages.GetOrCreate(2)
-		preCommit := newUnverifiedPrecommit(2, 3, curRoundMessages.ProposalHash(), makeSigner(keys[member.Address].consensus), &member, 4)
+		preCommit := newUnverifiedPrecommit(2, 3, curRoundMessages.ProposalHash(), makeSigner(keys[member.Address].consensus), member, 4)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
 		backendMock.EXPECT().Post(gomock.Any()).MaxTimes(1)
@@ -152,6 +150,7 @@ func TestHandlePrecommit(t *testing.T) {
 			prevoteTimeout:   NewTimeout(Prevote, log.New("PrevoteTimeout")),
 			precommitTimeout: NewTimeout(Precommit, log.New("PrecommitTimeout")),
 			committee:        committeeSet,
+			syncState:        &SyncState{},
 		}
 		c.SetDefaultHandlers()
 		c.SetStep(context.Background(), Precommit)
@@ -169,21 +168,23 @@ func TestHandlePrecommit(t *testing.T) {
 		defer ctrl.Finish()
 
 		committeeSet, keys := NewTestCommitteeSetWithKeys(1)
-		member, _ := committeeSet.GetByIndex(0)
+		member, _ := committeeSet.MemberByIndex(0)
 		logger := log.New("backend", "test", "id", 0)
+		h := big.NewInt(3)
 
-		proposal := generateBlockProposal(2, big.NewInt(3), 1, false, makeSigner(keys[member.Address].consensus), &member)
+		lastHeader := &types.Header{Number: h.Sub(h, common.Big1)}
+		proposal := generateBlockProposal(2, h, 1, false, makeSigner(testConsensusKey), testCommitteeMember, lastHeader)
 
 		messages := message.NewMap()
 		curRoundMessages := messages.GetOrCreate(2)
 		curRoundMessages.SetProposal(proposal, true)
 
-		msg := message.NewPrecommit(2, 3, proposal.Block().Hash(), makeSigner(keys[member.Address].consensus), &member, 1)
+		msg := message.NewPrecommit(2, 3, proposal.Block().Hash(), makeSigner(keys[member.Address].consensus), member, 1)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
 		backendMock.EXPECT().Post(gomock.Any()).MaxTimes(1)
 		backendMock.EXPECT().Commit(proposal.Block(), gomock.Any(), gomock.Any()).Return(nil).Do(
-			func(proposalBlock *types.Block, round int64, quorumCertificate types.AggregateSignature) {
+			func(proposalBlock *types.Block, round int64, quorumCertificate *types.AggregateSignature) {
 				if round != 2 {
 					t.Fatal("Commit called with round different than precommit seal")
 				}
@@ -207,6 +208,7 @@ func TestHandlePrecommit(t *testing.T) {
 			proposeTimeout:   NewTimeout(Propose, logger),
 			prevoteTimeout:   NewTimeout(Prevote, logger),
 			precommitTimeout: NewTimeout(Precommit, logger),
+			syncState:        &SyncState{},
 		}
 
 		c.SetDefaultHandlers()
@@ -222,14 +224,14 @@ func TestHandlePrecommit(t *testing.T) {
 
 		backendMock := interfaces.NewMockBackend(ctrl)
 		committeeSet, keys := NewTestCommitteeSetWithKeys(7)
-		me, _ := committeeSet.GetByIndex(0)
+		me, _ := committeeSet.MemberByIndex(0)
 		proposal := message.NewPropose(
 			2,
 			3,
 			1,
 			types.NewBlockWithHeader(&types.Header{}),
 			makeSigner(keys[me.Address].consensus),
-			&me)
+			me)
 
 		messages := message.NewMap()
 		curRoundMessages := messages.GetOrCreate(2)
@@ -246,11 +248,12 @@ func TestHandlePrecommit(t *testing.T) {
 			step:             Precommit,
 			committee:        committeeSet,
 			precommitTimeout: NewTimeout(Precommit, logger),
+			syncState:        &SyncState{},
 		}
 		c.SetDefaultHandlers()
-		backendMock.EXPECT().Post(gomock.Any()).Times(6)
+		backendMock.EXPECT().Post(gomock.Any()).Times(1)
 
-		for _, member := range committeeSet.Committee()[1:5] {
+		for _, member := range committeeSet.Committee().Members[1:5] {
 			m := member
 			msg := message.NewPrecommit(2, 3, proposal.Block().Hash(), makeSigner(keys[member.Address].consensus), &m, 7)
 			if err := c.precommiter.HandlePrecommit(context.Background(), msg); err != nil {
@@ -258,7 +261,7 @@ func TestHandlePrecommit(t *testing.T) {
 			}
 		}
 
-		msg := message.NewPrecommit(2, 3, common.Hash{}, makeSigner(keys[me.Address].consensus), &me, 7)
+		msg := message.NewPrecommit(2, 3, common.Hash{}, makeSigner(keys[me.Address].consensus), me, 7)
 		if err := c.precommiter.HandlePrecommit(context.Background(), msg); err != nil {
 			t.Fatalf("Expected nil, got %v", err)
 		}
@@ -278,16 +281,21 @@ func TestHandleCommit(t *testing.T) {
 
 	h := &types.Header{Number: big.NewInt(3)}
 	block := types.NewBlockWithHeader(h)
-	committeeSet, err := committee.NewRoundRobinSet(testCommittee, testCommittee[0].Address)
+	committeeSet, err := committee.NewRoundRobinSet(testCommittee, testCommittee.Members[0].Address)
 	require.NoError(t, err)
 
+	epoch := &types.EpochInfo{
+		EpochBlock: common.Big0,
+		Epoch: types.Epoch{
+			PreviousEpochBlock: common.Big0,
+			NextEpochBlock:     new(big.Int).Add(h.Number, common.Big256),
+			Committee:          committeeSet.Committee(),
+		},
+	}
 	backendMock := interfaces.NewMockBackend(ctrl)
-	backendMock.EXPECT().HeadBlock().MinTimes(1).Return(block)
-	backendMock.EXPECT().Post(gomock.Any()).MaxTimes(1)
-	backendMock.EXPECT().ProcessFutureMsgs(uint64(4)).MaxTimes(1)
-
 	c := &Core{
-		address:          testCommittee[0].Address,
+		epoch:            epoch,
+		address:          testCommittee.Members[0].Address,
 		backend:          backendMock,
 		round:            2,
 		height:           big.NewInt(3),
@@ -296,8 +304,14 @@ func TestHandleCommit(t *testing.T) {
 		proposeTimeout:   NewTimeout(Propose, logger),
 		prevoteTimeout:   NewTimeout(Prevote, logger),
 		precommitTimeout: NewTimeout(Precommit, logger),
+		syncState:        &SyncState{},
 		committee:        committeeSet,
 	}
+	backendMock.EXPECT().EpochByHeight(c.Height().Uint64()+1).AnyTimes().Return(epoch, nil)
+	backendMock.EXPECT().HeadBlock().MinTimes(1).Return(block)
+	backendMock.EXPECT().Post(gomock.Any()).MaxTimes(1)
+	backendMock.EXPECT().ProcessFutureMsgs(uint64(4)).MaxTimes(1)
+
 	c.SetDefaultHandlers()
 	c.precommiter.HandleCommit(context.Background())
 	if c.round != 0 || c.height.Cmp(big.NewInt(4)) != 0 {

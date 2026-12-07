@@ -7,8 +7,6 @@ package backend
 import (
 	"bytes"
 	"context"
-	"go-smilo/src/blockchain/smilobft/consensus"
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	"math/big"
 	"reflect"
 	"testing"
@@ -16,10 +14,14 @@ import (
 
 	"github.com/golang/mock/gomock"
 
-	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/cmn/fixsizecache"
+	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	"go-smilo/src/blockchain/smilobft/p2p"
+
+	"github.com/ethereum/go-ethereum/common"
 )
 
 func TestUnhandledMsgs(t *testing.T) {
@@ -32,13 +34,13 @@ func TestUnhandledMsgs(t *testing.T) {
 		broadcaster := consensus.NewMockBroadcaster(ctrl)
 		backend.SetBroadcaster(broadcaster)
 		// we close the engine for enabling cache storing
-		if err := engine.Stop(); err != nil {
+		if err := engine.Close(); err != nil {
 			t.Fatalf("can't stop the engine")
 		}
 		//we generate a bunch of messages overflowing max capacity
 		for i := int64(0); i < 2*ringCapacity; i++ {
 			counter := big.NewInt(i).Bytes()
-			msg := makeMsg(PrevoteNetworkMsg, append(counter, []byte("data")...))
+			msg := makeMsg(message.PrevoteNetworkMsg, append(counter, []byte("data")...))
 			addr := common.BytesToAddress(append(counter, []byte("addr")...))
 			if result, err := backend.HandleMsg(addr, msg, nil); !result || err != nil {
 				t.Fatalf("handleMsg should have been successful")
@@ -53,7 +55,7 @@ func TestUnhandledMsgs(t *testing.T) {
 			}
 			addr := savedMsg.(UnhandledMsg).addr
 			expectedAddr := common.BytesToAddress(append(counter, []byte("addr")...))
-			if savedMsg.(UnhandledMsg).msg.Code != PrevoteNetworkMsg {
+			if savedMsg.(UnhandledMsg).msg.Code != message.PrevoteNetworkMsg {
 				t.Fatalf("wrong msg code")
 			}
 			var payload []byte
@@ -83,26 +85,39 @@ func TestUnhandledMsgs(t *testing.T) {
 		addressCache := fixsizecache.New(1997, 10, fixsizecache.HashKey)
 		mockedPeer.EXPECT().Cache().Return(addressCache).AnyTimes()
 		broadcaster.EXPECT().FindPeer(gomock.Any()).Return(mockedPeer, true).AnyTimes()
+		mc := interfaces.NewMockEventDispatcher(ctrl)
 
+		afdDispatchChan := make(chan events.MessageEventer, ringCapacity)
 		blockchain, backend := newBlockChain(1)
+
+		backend.afdDispatchCh = afdDispatchChan
+		backend.coreEventDispatcher = mc
 		backend.SetBroadcaster(broadcaster)
 		engine := blockchain.Engine().(consensus.BFT)
 		// we close the engine for enabling cache storing
-		if err := engine.Stop(); err != nil {
+		if err := engine.Close(); err != nil {
 			t.Fatalf("can't stop the engine")
 		}
 
 		for i := int64(0); i < ringCapacity; i++ {
 			counter := big.NewInt(i).Bytes()
-			vote := message.NewPrevote(1, 1, common.BigToHash(big.NewInt(i)), backend.Sign, &blockchain.Genesis().Header().Committee[0], 1)
-			msg := p2p.Msg{Code: PrevoteNetworkMsg, Size: uint32(len(vote.Payload())), Payload: bytes.NewReader(vote.Payload())}
+			vote := message.NewPrevote(1, 1, common.BigToHash(big.NewInt(i)), backend.Sign, &blockchain.Genesis().Header().Epoch.Committee.Members[0], 1)
+			msg := p2p.Msg{Code: message.PrevoteNetworkMsg, Size: uint32(len(vote.Payload())), Payload: bytes.NewReader(vote.Payload())} // #nosec
 			addr := common.BytesToAddress(append(counter, []byte("addr")...))
 			if result, err := backend.HandleMsg(addr, msg, nil); !result || err != nil {
 				t.Fatalf("handleMsg should have been successful")
 			}
 		}
-		sub := backend.eventMux.Subscribe(events.MessageEvent{})
-		if err := backend.Start(context.Background(), blockchain, blockchain.CurrentBlock, blockchain.HasBadBlock); err != nil {
+
+		testCh := make(chan events.MessageEvent, ringCapacity)
+		mc.EXPECT().Post(gomock.Any()).Do(func(ev interface{}) {
+			if _, ok := ev.(events.MessageEvent); !ok {
+				t.Fatalf("expected MessageEvent")
+			}
+			testCh <- ev.(events.MessageEvent)
+		}).AnyTimes()
+
+		if err := backend.Start(context.Background(), backend.blockchain, backend.blockchain.CurrentBlock, backend.blockchain.HasBadBlock); err != nil {
 			t.Fatalf("could not restart core")
 		}
 		backend.HandleUnhandledMsgs(context.Background())
@@ -114,13 +129,13 @@ func TestUnhandledMsgs(t *testing.T) {
 	LOOP:
 		for i < ringCapacity {
 			select {
-			case eve := <-sub.Chan():
-				message := eve.Data.(events.MessageEvent).Message
-				if message.R() != 1 || message.H() != 1 {
-					t.Fatalf("message not expected")
+			case eve := <-testCh:
+				msg := eve.Message()
+				if msg.R() != 1 || msg.H() != 1 {
+					t.Fatalf("msg not expected")
 				}
 				i++
-				received[message.Value().Big().Uint64()] = true
+				received[msg.Value().Big().Uint64()] = true
 
 			case <-timer.C:
 				t.Fatalf("timeout receiving events, got %d of %d", i, ringCapacity)

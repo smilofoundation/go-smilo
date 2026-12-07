@@ -5,14 +5,16 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
-	"log"
 	"math/big"
 	"math/rand"
 	"net"
 	"sort"
 	"testing"
+
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130/bindings"
 
 	"github.com/stretchr/testify/require"
 
@@ -95,7 +97,7 @@ func TestUpdateEnode(t *testing.T) {
 		// make sure validator enode has taken new value
 		res, err := callContractFunction(evmContract, contractAddress, stateDB, header, contractAbi, "getValidator", val.NodeAddress)
 		require.NoError(t, err)
-		out := new(AutonityValidator)
+		out := new(bindings.IAutonityValidator)
 		err = contractAbi.Unpack(out, "getValidator", res)
 		require.NoError(t, err)
 		require.Equal(t, tempNode.String(), out.Enode)
@@ -182,127 +184,56 @@ func TestUpdateEnode(t *testing.T) {
 		// make sure validator enode remains unchanged
 		res, err = callContractFunction(evmContract, contractAddress, stateDB, header, contractAbi, "getValidator", val.NodeAddress)
 		require.NoError(t, err)
-		out := new(AutonityValidator)
+		out := new(bindings.IAutonityValidator)
 		err = contractAbi.Unpack(out, "getValidator", res)
 		require.NoError(t, err)
 		require.Equal(t, node.String(), out.Enode)
 	})
 }
 
-func TestElectProposer(t *testing.T) {
-	height := uint64(9999)
-	samePowers := []int{100, 100, 100, 100}
-	linearPowers := []int{100, 200, 400, 800}
-	var ac = &AutonityContract{}
-	t.Run("Proposer election should be deterministic", func(t *testing.T) {
-		committee := generateCommittee(samePowers)
-		parentHeader := newBlockHeader(height, committee)
-		for h := uint64(0); h < uint64(100); h++ {
-			for r := int64(0); r <= int64(3); r++ {
-				proposer1 := ac.electProposer(parentHeader, h, r)
-				proposer2 := ac.electProposer(parentHeader, h, r)
-				require.Equal(t, proposer1, proposer2)
-			}
-		}
+func TestGetters(t *testing.T) {
+	contractAbi := &generated.AutonityAbi
+	deployer := params.DeployerAddress
+	validators, err := randomValidators(10, 100)
+	require.NoError(t, err)
+	var header *types.Header
+	db, contract, contractAddress, err := deployAutonity(10, validators, deployer)
+	require.NoError(t, err)
+
+	_, err = callContractFunctionAs(contract, contractAddress, db, header, contractAbi, deployer, "finalizeInitialization", cmn.Big5)
+	require.NoError(t, err)
+
+	autonity := &AutonityContract{
+		evmContract: evmContract{
+			evmProvider: contract.evmProvider,
+			contractABI: contractAbi,
+			db:          contract.db,
+			chainConfig: contract.chainConfig,
+		},
+	}
+
+	t.Run("Test getEpochByHeight properly unmarshalls", func(t *testing.T) {
+		info, err := autonity.CallEpochByHeight(db, header, big.NewInt(0))
+		require.NoError(t, err)
+		require.NotNil(t, info)
+
+		require.Equal(t, uint64(0), info.EpochBlock.Uint64())
+		require.Equal(t, uint64(50), info.NextEpochBlock.Uint64())
+		require.Equal(t, uint64(5), info.OmissionDelta.Uint64())
+		require.Equal(t, params.TestAutonityContractConfig.MinBaseFee, info.Eip1559.MinBaseFee.Uint64())
+		require.Equal(t, uint64(8), info.Eip1559.BaseFeeChangeDenominator.Uint64())
+		require.Equal(t, uint64(2), info.Eip1559.ElasticityMultiplier.Uint64())
+		require.Equal(t, uint64(1024), info.Eip1559.GasLimitBoundDivisor.Uint64())
+		require.Len(t, info.Committee.Members, 10)
 	})
 
-	t.Run("Proposer selection, print and compare the scheduling rate with same stake", func(t *testing.T) {
-		committee := generateCommittee(samePowers)
-		parentHeader := newBlockHeader(height, committee)
-		maxHeight := uint64(10000)
-		maxRound := int64(4)
-		//expectedRatioDelta := float64(0.01)
-		counterMap := make(map[common.Address]int)
-		counterMap[common.Address{}] = 1
-		for h := uint64(0); h < maxHeight; h++ {
-			for round := int64(0); round < maxRound; round++ {
-				proposer := ac.electProposer(parentHeader, h, round)
-				_, ok := counterMap[proposer]
-				if ok {
-					counterMap[proposer]++
-				} else {
-					counterMap[proposer] = 1
-				}
-			}
-		}
-
-		totalStake := 0
-		for _, s := range samePowers {
-			totalStake += s
-		}
-
-		for i, c := range committee {
-			stake := samePowers[i]
-			scheduled := counterMap[c.Address]
-			log.Print("electing ", "proposer: ", c.Address.String(), " stake: ", stake, " scheduled: ", scheduled)
-		}
-	})
-
-	t.Run("Proposer selection, print and compare the scheduling rate with liner increasing stake", func(t *testing.T) {
-		committee := generateCommittee(linearPowers)
-		parentHeader := newBlockHeader(height, committee)
-		maxHeight := uint64(1000000)
-		maxRound := int64(4)
-		//expectedRatioDelta := float64(0.01)
-		counterMap := make(map[common.Address]int)
-		counterMap[common.Address{}] = 1
-		for h := uint64(0); h < maxHeight; h++ {
-			for round := int64(0); round < maxRound; round++ {
-				proposer := ac.electProposer(parentHeader, h, round)
-				_, ok := counterMap[proposer]
-				if ok {
-					counterMap[proposer]++
-				} else {
-					counterMap[proposer] = 1
-				}
-			}
-		}
-
-		totalStake := 0
-		for _, s := range samePowers {
-			totalStake += s
-		}
-
-		for _, c := range committee {
-			stake := c.VotingPower.Uint64()
-			scheduled := counterMap[c.Address]
-			log.Print("electing ", "proposer: ", c.Address.String(), " stake: ", stake, " scheduled: ", scheduled)
-		}
-	})
-}
-
-func newBlockHeader(height uint64, committee types.Committee) *types.Header {
-	// use random nonce to create different blocks
-	var nonce types.BlockNonce
-	for i := 0; i < len(nonce); i++ {
-		nonce[0] = byte(rand.Intn(256)) //nolint
-	}
-	return &types.Header{
-		Number:    new(big.Int).SetUint64(height),
-		Nonce:     nonce,
-		Committee: committee,
-	}
-}
-
-func generateCommittee(powers []int) types.Committee {
-	vals := make(types.Committee, 0)
-	for _, p := range powers {
-		privateKey, _ := crypto.GenerateKey()
-		committeeMember := types.CommitteeMember{
-			Address:     crypto.PubkeyToAddress(privateKey.PublicKey),
-			VotingPower: new(big.Int).SetInt64(int64(p)),
-		}
-		vals = append(vals, committeeMember)
-	}
-	sort.Sort(vals)
-	return vals
 }
 
 func deployAutonity(
 	committeeSize int, validators []params.Validator, deployer common.Address,
-) (*state.StateDB, *EVMContract, common.Address, error) {
+) (*state.StateDB, *evmContract, common.Address, error) {
 	abi := &generated.AutonityAbi
-	stateDB, evm, evmContract, err := initalizeEvm(abi)
+	stateDB, evm, evmContract, err := initializeEvm(abi)
 	if err != nil {
 		return stateDB, evmContract, common.Address{}, err
 	}
@@ -319,9 +250,9 @@ func deployAutonity(
 
 func deployAutonityTest(
 	committeeSize int, validators []params.Validator, deployer common.Address,
-) (*state.StateDB, *EVMContract, common.Address, error) {
+) (*state.StateDB, *evmContract, common.Address, error) {
 	abi := &generated.AutonityTestAbi
-	stateDB, evm, evmContract, err := initalizeEvm(abi)
+	stateDB, evm, evmContract, err := initializeEvm(abi)
 	if err != nil {
 		return stateDB, evmContract, common.Address{}, err
 	}
@@ -336,12 +267,12 @@ func deployAutonityTest(
 	return stateDB, evmContract, contractAddress, err
 }
 
-func initalizeEvm(abi *abi.ABI) (*state.StateDB, *vm.EVM, *EVMContract, error) {
+func initializeEvm(abi *abi.ABI) (*state.StateDB, *vm.EVM, *evmContract, error) {
 	ethDb := rawdb.NewMemoryDatabase()
 	db := state.NewDatabase(ethDb)
 	stateDB, err := state.New(common.Hash{}, db, nil)
 	if err != nil {
-		return new(state.StateDB), new(vm.EVM), new(EVMContract), err
+		return new(state.StateDB), new(vm.EVM), new(evmContract), err
 	}
 	evm := createTestVM(stateDB)
 	evmContract := NewEVMContract(testEVMProvider(), abi, ethDb, testChainConfig)
@@ -358,27 +289,27 @@ func deployContract(byteCode []byte, args []byte, deployer common.Address, evm *
 
 // Packs the args and then calls the function and returns result
 func callContractFunction(
-	evmContract *EVMContract, contractAddress common.Address, stateDB *state.StateDB, header *types.Header, abi *abi.ABI,
+	evmContract *evmContract, contractAddress common.Address, stateDB *state.StateDB, header *types.Header, abi *abi.ABI,
 	methodName string, args ...interface{},
 ) ([]byte, error) {
 	argsPacked, err := abi.Pack(methodName, args...)
 	if err != nil {
 		return make([]byte, 0), err
 	}
-	res, _, err := evmContract.CallContractFunc(stateDB, header, contractAddress, argsPacked)
+	res, _, err := evmContract.callContractFunc(stateDB, header, contractAddress, argsPacked)
 	return res, err
 }
 
 // Packs the args and then calls the function and returns result
 func callContractFunctionAs(
-	evmContract *EVMContract, contractAddress common.Address, stateDB *state.StateDB, header *types.Header, abi *abi.ABI,
+	evmContract *evmContract, contractAddress common.Address, stateDB *state.StateDB, header *types.Header, abi *abi.ABI,
 	origin common.Address, methodName string, args ...interface{}, //nolint:unparam
 ) ([]byte, error) {
 	argsPacked, err := abi.Pack(methodName, args...)
 	if err != nil {
 		return make([]byte, 0), err
 	}
-	return evmContract.CallContractFuncAs(stateDB, header, contractAddress, origin, argsPacked)
+	return evmContract.callContractFuncAs(stateDB, header, contractAddress, origin, argsPacked)
 }
 
 func randomValidators(count int, randomPercentage int) ([]params.Validator, error) {
@@ -461,38 +392,18 @@ func randomValidators(count int, randomPercentage int) ([]params.Validator, erro
 	return validatorList, nil
 }
 
-func autonityTestConfig() AutonityConfig {
-	config := AutonityConfig{
-		Policy: AutonityPolicy{
-			TreasuryFee:             new(big.Int).SetUint64(params.TestAutonityContractConfig.TreasuryFee),
-			MinBaseFee:              new(big.Int).SetUint64(params.TestAutonityContractConfig.MinBaseFee),
-			DelegationRate:          new(big.Int).SetUint64(params.TestAutonityContractConfig.DelegationRate),
-			UnbondingPeriod:         new(big.Int).SetUint64(params.TestAutonityContractConfig.UnbondingPeriod),
-			InitialInflationReserve: (*big.Int)(params.TestAutonityContractConfig.InitialInflationReserve),
-			TreasuryAccount:         params.TestAutonityContractConfig.Operator,
-		},
-		Contracts: AutonityContracts{
-			AccountabilityContract:      params.AccountabilityContractAddress,
-			OracleContract:              params.OracleContractAddress,
-			AcuContract:                 params.ACUContractAddress,
-			SupplyControlContract:       params.SupplyControlContractAddress,
-			StabilizationContract:       params.StabilizationContractAddress,
-			UpgradeManagerContract:      params.UpgradeManagerContractAddress,
-			InflationControllerContract: params.InflationControllerContractAddress,
-		},
-		Protocol: AutonityProtocol{
-			OperatorAccount: params.TestAutonityContractConfig.Operator,
-			EpochPeriod:     new(big.Int).SetUint64(params.TestAutonityContractConfig.EpochPeriod),
-			BlockPeriod:     new(big.Int).SetUint64(params.TestAutonityContractConfig.BlockPeriod),
-			CommitteeSize:   new(big.Int).SetUint64(params.TestAutonityContractConfig.MaxCommitteeSize),
-		},
-		ContractVersion: big.NewInt(1),
-	}
-	return config
+func autonityTestConfig() bindings.IAutonityConfig {
+	// shallow copy is enough for this modifications
+	var testConfigCopy params.AutonityContractGenesis = *params.TestAutonityContractConfig
+	testConfigCopy.WithheldRewardsPool = params.TestAutonityContractConfig.Operator
+	testConfigCopy.Treasury = params.TestAutonityContractConfig.Operator
+	return toContractConfig(&testConfigCopy)
 }
 
 func createTestVM(state vm.StateDB) *vm.EVM {
 	vmBlockContext := vm.BlockContext{
+		// some calls fail when time is nil
+		Time:        common.Big1,
 		Transfer:    func(vm.StateDB, common.Address, common.Address, *big.Int, *big.Int) {},
 		CanTransfer: func(vm.StateDB, common.Address, *big.Int) bool { return true },
 		BlockNumber: common.Big0,
@@ -511,6 +422,8 @@ func testEVMProvider() func(header *types.Header, origin common.Address, stateDB
 			Transfer:    func(vm.StateDB, common.Address, common.Address, *big.Int, *big.Int) {},
 			CanTransfer: func(vm.StateDB, common.Address, *big.Int) bool { return true },
 			BlockNumber: common.Big0,
+			// some calls fail when time is nil
+			Time: common.Big1,
 		}
 		txContext := vm.TxContext{
 			Origin:   common.Address{},
@@ -523,27 +436,32 @@ func testEVMProvider() func(header *types.Header, origin common.Address, stateDB
 
 // to properly benchmark a contract call, it is expected that the state is same everytime the contract function is run
 func benchmarkWithGas(
-	b *testing.B, evmContract *EVMContract, stateDB vm.StateDB, header *types.Header,
+	b *testing.B, evmContract *evmContract, stateDB vm.StateDB, header *types.Header,
 	contractAddress common.Address, packedArgs []byte,
 ) {
-	gas := uint64(math.MaxUint64)
-	var gasUsed uint64
+	var totalGasUsed uint64
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, gasLeft, err := evmContract.CallContractFunc(stateDB, header, contractAddress, packedArgs)
+		_, usedGas, err := evmContract.callContractFunc(stateDB, header, contractAddress, packedArgs)
 		require.NoError(b, err)
-		gasUsed += gas - gasLeft
+		totalGasUsed += usedGas
 	}
-	b.Log(1.0 * gasUsed / uint64(b.N))
+	b.Log(1.0 * totalGasUsed / uint64(b.N))
 }
 
-func isVotersSorted(voters []common.Address, committeeMembers []types.CommitteeMember, validators []params.Validator, enodes []string, totalStake *big.Int) error {
+func isSorted(voters []common.Address, reporters []common.Address, treasuries []common.Address, committeeMembers []types.CommitteeMember, validators []params.Validator, enodes []string, totalStake *big.Int) error {
+	if len(voters) != len(treasuries) {
+		return fmt.Errorf("mismatch between addresses length")
+	}
+	if len(voters) != len(reporters) {
+		return fmt.Errorf("mismatch between addresses length")
+	}
 	if len(voters) > len(validators) {
-		return fmt.Errorf("More voters than validators")
+		return fmt.Errorf("more voters than validators")
 	}
 	if len(voters) != len(committeeMembers) {
-		return fmt.Errorf("Committee size not equal to voter size")
+		return fmt.Errorf("committee size not equal to voter size")
 	}
 	if len(enodes) != len(committeeMembers) {
 		return fmt.Errorf("not enough enodes")
@@ -569,22 +487,28 @@ func isVotersSorted(voters []common.Address, committeeMembers []types.CommitteeM
 		totalStakeCalculated = totalStakeCalculated.Add(totalStakeCalculated, lastStake)
 
 		if !bytes.Equal(member.Address.Bytes(), validators[idx].NodeAddress.Bytes()) {
-			return fmt.Errorf("Committee member address mismatch")
+			return fmt.Errorf("committee member address mismatch")
 		}
 		if member.VotingPower.Cmp(validators[idx].BondedStake) != 0 {
-			return fmt.Errorf("Committee member stake mismatch")
+			return fmt.Errorf("committee member stake mismatch")
 		}
 		if !bytes.Equal(member.ConsensusKeyBytes, validators[idx].ConsensusKey) {
-			return fmt.Errorf("Committee member consensus key mismatch")
+			return fmt.Errorf("committee member consensus key mismatch")
 		}
 		if enodes[i] != validators[idx].Enode {
-			return fmt.Errorf("Committee member enode mismatch")
+			return fmt.Errorf("committee member enode mismatch")
 		}
 		if voters[i] != validators[idx].OracleAddress {
-			return fmt.Errorf("Oracle address mismatch")
+			return fmt.Errorf("oracle address mismatch")
+		}
+		if treasuries[i] != validators[idx].Treasury {
+			return fmt.Errorf("treasury account mismatch")
+		}
+		if reporters[i] != *validators[idx].NodeAddress {
+			return fmt.Errorf("reporter address mismatch")
 		}
 		if *validators[idx].State != uint8(0) {
-			return fmt.Errorf("Committee member not active")
+			return fmt.Errorf("committee member not active")
 		}
 		delete(positions, member.Address)
 	}
@@ -593,7 +517,7 @@ func isVotersSorted(voters []common.Address, committeeMembers []types.CommitteeM
 		if _, ok := positions[*validator.NodeAddress]; ok {
 			nonVoter++
 			if validator.BondedStake.Cmp(lastStake) == 1 {
-				return fmt.Errorf("Non voter has more stake than voter")
+				return fmt.Errorf("non voter has more stake than voter")
 			}
 		}
 	}
@@ -609,29 +533,40 @@ func isVotersSorted(voters []common.Address, committeeMembers []types.CommitteeM
 func testComputeCommittee(committeeSize int, validatorCount int, t *testing.T) {
 	contractAbi := &generated.AutonityTestAbi
 	deployer := params.DeployerAddress
+
 	validators, err := randomValidators(validatorCount, 30)
 	require.NoError(t, err)
+
 	stateDB, evmContract, contractAddress, err := deployAutonityTest(committeeSize, validators, deployer)
 	require.NoError(t, err)
 	var header *types.Header
 	_, err = callContractFunction(evmContract, contractAddress, stateDB, header, contractAbi, "applyStakingOperations")
 	require.NoError(t, err)
+
 	res, err := callContractFunction(evmContract, contractAddress, stateDB, header, contractAbi, "computeCommittee")
 	require.NoError(t, err)
-	voters := make([]common.Address, committeeSize)
-	err = contractAbi.Unpack(&voters, "computeCommittee", res)
+
+	addresses, err := unpackValues(contractAbi, "computeCommittee", res)
 	require.NoError(t, err)
+	require.Equal(t, 3, len(addresses))
+	voters := addresses[0].([]common.Address)
+	reporters := addresses[1].([]common.Address)
+	treasuries := addresses[2].([]common.Address)
+
 	res, err = callContractFunction(evmContract, contractAddress, stateDB, header, contractAbi, "getCommittee")
 	require.NoError(t, err)
 	members := make([]types.CommitteeMember, committeeSize)
 	err = contractAbi.Unpack(&members, "getCommittee", res)
 	require.NoError(t, err)
+
 	res, err = callContractFunction(evmContract, contractAddress, stateDB, header, contractAbi, "getMaxCommitteeSize")
 	require.NoError(t, err)
 	var maxCommitteeSize *big.Int
 	err = contractAbi.Unpack(&maxCommitteeSize, "getMaxCommitteeSize", res)
 	require.NoError(t, err)
+
 	require.Equal(t, true, maxCommitteeSize.Cmp(big.NewInt(int64(len(members)))) >= 0, "committee size exceeds MaxCommitteeSize")
+
 	res, err = callContractFunction(evmContract, contractAddress, stateDB, header, contractAbi, "getCommitteeEnodes")
 	require.NoError(t, err)
 	enodes := make([]string, committeeSize)
@@ -642,6 +577,7 @@ func testComputeCommittee(committeeSize int, validatorCount int, t *testing.T) {
 	totalStake := big.NewInt(0)
 	err = contractAbi.Unpack(&totalStake, "getEpochTotalBondedStake", res)
 	require.NoError(t, err)
-	err = isVotersSorted(voters, members, validators, enodes, totalStake)
+
+	err = isSorted(voters, reporters, treasuries, members, validators, enodes, totalStake)
 	require.NoError(t, err)
 }

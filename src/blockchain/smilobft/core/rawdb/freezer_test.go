@@ -26,9 +26,10 @@ import (
 	"sync"
 	"testing"
 
+	"go-smilo/src/blockchain/smilobft/ethdb"
+
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/stretchr/testify/require"
-	"go-smilo/src/blockchain/smilobft/ethdb"
 )
 
 var freezerTestTableDef = map[string]bool{"test": true}

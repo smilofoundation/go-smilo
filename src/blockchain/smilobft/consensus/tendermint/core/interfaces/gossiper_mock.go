@@ -53,15 +53,17 @@ func (mr *MockGossiperMockRecorder) Address() *gomock.Call {
 }
 
 // AskSync mocks base method.
-func (m *MockGossiper) AskSync(header *types.Header) {
+func (m *MockGossiper) AskSync(committee *types.Committee, syncMsg *message.AskSyncMsg, clusteringThreshold int64) error {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "AskSync", header)
+	ret := m.ctrl.Call(m, "AskSync", committee, syncMsg, clusteringThreshold)
+	ret0, _ := ret[0].(error)
+	return ret0
 }
 
 // AskSync indicates an expected call of AskSync.
-func (mr *MockGossiperMockRecorder) AskSync(header interface{}) *gomock.Call {
+func (mr *MockGossiperMockRecorder) AskSync(committee, syncMsg, clusteringThreshold interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AskSync", reflect.TypeOf((*MockGossiper)(nil).AskSync), header)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AskSync", reflect.TypeOf((*MockGossiper)(nil).AskSync), committee, syncMsg, clusteringThreshold)
 }
 
 // Broadcaster mocks base method.
@@ -79,15 +81,15 @@ func (mr *MockGossiperMockRecorder) Broadcaster() *gomock.Call {
 }
 
 // Gossip mocks base method.
-func (m *MockGossiper) Gossip(committee types.Committee, message message.Msg) {
+func (m *MockGossiper) Gossip(committee *types.Committee, message message.Msg, sender common.Address) {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "Gossip", committee, message)
+	m.ctrl.Call(m, "Gossip", committee, message, sender)
 }
 
 // Gossip indicates an expected call of Gossip.
-func (mr *MockGossiperMockRecorder) Gossip(committee, message interface{}) *gomock.Call {
+func (mr *MockGossiperMockRecorder) Gossip(committee, message, sender interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Gossip", reflect.TypeOf((*MockGossiper)(nil).Gossip), committee, message)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Gossip", reflect.TypeOf((*MockGossiper)(nil).Gossip), committee, message, sender)
 }
 
 // KnownMessages mocks base method.
@@ -114,6 +116,18 @@ func (m *MockGossiper) SetBroadcaster(broadcaster consensus.Broadcaster) {
 func (mr *MockGossiperMockRecorder) SetBroadcaster(broadcaster interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetBroadcaster", reflect.TypeOf((*MockGossiper)(nil).SetBroadcaster), broadcaster)
+}
+
+// SlowGossip mocks base method.
+func (m *MockGossiper) SlowGossip(committee *types.Committee, message message.Msg, sender common.Address, clusteringThreshold int64) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "SlowGossip", committee, message, sender, clusteringThreshold)
+}
+
+// SlowGossip indicates an expected call of SlowGossip.
+func (mr *MockGossiperMockRecorder) SlowGossip(committee, message, sender, clusteringThreshold interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SlowGossip", reflect.TypeOf((*MockGossiper)(nil).SlowGossip), committee, message, sender, clusteringThreshold)
 }
 
 // UpdateStopChannel mocks base method.

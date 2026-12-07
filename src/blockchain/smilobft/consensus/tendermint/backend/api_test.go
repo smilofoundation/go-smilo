@@ -1,60 +1,39 @@
 package backend
 
 import (
-	"math/big"
 	"testing"
 
-	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
-	"github.com/ethereum/go-ethereum/common"
-
-	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/params/generated"
 	"go-smilo/src/blockchain/smilobft/rpc"
+
+	"github.com/ethereum/go-ethereum/common"
 )
 
 func TestGetCommittee(t *testing.T) {
-	want := types.Committee{}
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-	c := consensus.NewMockChainReader(ctrl)
-	h := &types.Header{Number: big.NewInt(1)}
-	c.EXPECT().GetHeaderByNumber(uint64(1)).Return(h)
+	chain, engine := newBlockChain(1)
+	want := chain.Genesis().Header().Epoch.Committee
+	bn := rpc.BlockNumber(0)
 	api := &API{
-		chain: c,
-		getCommittee: func(header *types.Header, chain consensus.ChainReader) (types.Committee, error) {
-			if header == h && chain == c {
-				return want, nil
-			}
-			return nil, nil
-		},
+		chain:      chain,
+		tendermint: engine,
 	}
-
-	bn := rpc.BlockNumber(1)
-
 	got, err := api.GetCommittee(&bn)
-	require.NoError(t, err)
-	require.Equal(t, want, got)
+	assert.NoError(t, err)
+	assert.Equal(t, want, got)
 }
 
 func TestGetCommitteeAtHash(t *testing.T) {
 	t.Run("unknown block given, error returned", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
-
 		hash := common.HexToHash("0x0123456789")
-
-		chain := consensus.NewMockChainReader(ctrl)
-		chain.EXPECT().GetHeaderByHash(hash).Return(nil)
-
+		chain, engine := newBlockChain(1)
 		api := &API{
-			chain: chain,
+			chain:      chain,
+			tendermint: engine,
 		}
-
 		_, err := api.GetCommitteeAtHash(hash)
 		if err != errUnknownBlock {
 			t.Fatalf("expected %v, got %v", errUnknownBlock, err)
@@ -62,30 +41,17 @@ func TestGetCommitteeAtHash(t *testing.T) {
 	})
 
 	t.Run("valid block given, committee returned", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
-
-		hash := common.HexToHash("0x0123456789")
-
-		c := consensus.NewMockChainReader(ctrl)
-		h := &types.Header{Number: big.NewInt(1)}
-		c.EXPECT().GetHeaderByHash(hash).Return(h)
-
-		want := types.Committee{}
-
+		chain, engine := newBlockChain(1)
 		api := &API{
-			chain: c,
-			getCommittee: func(header *types.Header, chain consensus.ChainReader) (types.Committee, error) {
-				if header == h && chain == c {
-					return want, nil
-				}
-				return nil, nil
-			},
+			chain:      chain,
+			tendermint: engine,
 		}
 
+		hash := chain.Genesis().Hash()
+		want := chain.Genesis().Header().Epoch.Committee
 		got, err := api.GetCommitteeAtHash(hash)
-		require.NoError(t, err)
-		require.Equal(t, want, got)
+		assert.NoError(t, err)
+		assert.Equal(t, want, got)
 	})
 }
 

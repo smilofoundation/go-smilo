@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,9 +18,11 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/interfaces"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 )
@@ -42,26 +45,31 @@ func TestSendPropose(t *testing.T) {
 		logger := log.New("backend", "test", "id", 0)
 
 		testCommittee := types.Committee{
-			types.CommitteeMember{
+			Members: []types.CommitteeMember{{
 				Address:           proposer,
 				VotingPower:       big.NewInt(1),
 				ConsensusKey:      proposerConsensusKey.PublicKey(),
 				ConsensusKeyBytes: proposerConsensusKey.PublicKey().Marshal(),
 				Index:             0,
-			},
+			}},
 		}
 
-		proposal := generateBlockProposal(1, height, validRound, true, makeSigner(proposerConsensusKey), &testCommittee[0])
+		preBlock := types.NewBlockWithHeader(&types.Header{
+			Number: big.NewInt(0),
+		})
+		proposal := generateBlockProposal(1, height, validRound, true, makeSigner(proposerConsensusKey), &testCommittee.Members[0], preBlock.Header())
 
-		valSet, err := committee.NewRoundRobinSet(testCommittee, testCommittee[0].Address)
+		valSet, err := committee.NewRoundRobinSet(&testCommittee, testCommittee.Members[0].Address)
 		if err != nil {
 			t.Error(err)
 		}
 
+		valSet.SetLastHeader(preBlock.Header())
 		backendMock := interfaces.NewMockBackend(ctrl)
 		backendMock.EXPECT().SetProposedBlockHash(proposal.Block().Hash())
 		backendMock.EXPECT().Sign(gomock.Any()).AnyTimes().DoAndReturn(makeSigner(proposerConsensusKey))
 		backendMock.EXPECT().Broadcast(gomock.Any(), proposal)
+		backendMock.EXPECT().HeadBlock().Return(preBlock)
 
 		c := &Core{
 			address:          proposer,
@@ -73,7 +81,6 @@ func TestSendPropose(t *testing.T) {
 			height:           big.NewInt(1),
 			validRound:       validRound,
 			committee:        valSet,
-			lastHeader:       &types.Header{Committee: testCommittee},
 		}
 
 		c.SetDefaultHandlers()
@@ -83,12 +90,12 @@ func TestSendPropose(t *testing.T) {
 
 func TestHandleProposal(t *testing.T) {
 	committeeSet, keys := NewTestCommitteeSetWithKeys(4)
-	addr := committeeSet.Committee()[0].Address // round 3 - height 1 proposer
+	addr := committeeSet.Committee().Members[0].Address // round 3 - height 1 proposer
 	height := uint64(1)
 	round := int64(3)
 	signer := makeSigner(keys[addr].consensus)
-	signerMember := &committeeSet.Committee()[0]
-	csize := len(committeeSet.Committee())
+	signerMember := &committeeSet.Committee().Members[0]
+	csize := committeeSet.Committee().Len()
 
 	t.Run("2 proposals received, only first one is accepted", func(t *testing.T) {
 		block := types.NewBlockWithHeader(&types.Header{
@@ -99,9 +106,14 @@ func TestHandleProposal(t *testing.T) {
 		curRoundMessages := messages.GetOrCreate(round)
 		proposal := message.NewPropose(round, height, 1, block, signer, signerMember)
 
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 		ctrl := gomock.NewController(t)
 		backendMock := interfaces.NewMockBackend(ctrl)
 		backendMock.EXPECT().VerifyProposal(proposal.Block())
+		backendMock.EXPECT().ProposedBlockHash().Return(common.Hash{})
+		backendMock.EXPECT().ProposalVerified(proposal.Block()).Do(func(i interface{}) { wg.Done() })
+		backendMock.EXPECT().IsProposalStateCached(proposal.Block().Hash()).Return(false)
 		c := &Core{
 			address:          addr,
 			messages:         messages,
@@ -117,6 +129,7 @@ func TestHandleProposal(t *testing.T) {
 		require.NoError(t, err)
 		proposal2 := message.NewPropose(round, height, 87, block, signer, signerMember)
 		err = c.proposer.HandleProposal(context.Background(), proposal2)
+		wg.Wait()
 		if !errors.Is(err, constants.ErrAlreadyHaveProposal) {
 			t.Fatalf("Expected %v, got %v", constants.ErrAlreadyHaveProposal, err)
 		}
@@ -138,6 +151,7 @@ func TestHandleProposal(t *testing.T) {
 			height:           new(big.Int).SetUint64(height),
 		}
 		c.SetDefaultHandlers()
+
 		err := c.proposer.HandleProposal(context.Background(), proposal)
 		if !errors.Is(err, constants.ErrOldRoundMessage) {
 			t.Fatalf("Expected %v, got %v", constants.ErrOldRoundMessage, err)
@@ -152,7 +166,7 @@ func TestHandleProposal(t *testing.T) {
 
 		logger := log.New("backend", "test", "id", 0)
 
-		nonProposer := &committeeSet.Committee()[1]
+		nonProposer := &committeeSet.Committee().Members[1]
 		proposal := message.NewPropose(round, height, 1, block, makeSigner(keys[nonProposer.Address].consensus), nonProposer)
 
 		c := &Core{
@@ -205,8 +219,8 @@ func TestHandleProposal(t *testing.T) {
 		fmt.Println(err)
 	})
 
-	t.Run("future proposal given, backlog event posted", func(t *testing.T) {
-		const eventPostingDelay = time.Second
+	t.Run("future proposal given, message event posted after delay", func(t *testing.T) {
+		eventPostingDelay := time.Second
 		ctrl := gomock.NewController(t)
 		block := types.NewBlockWithHeader(&types.Header{
 			Number: new(big.Int).SetUint64(height),
@@ -215,11 +229,11 @@ func TestHandleProposal(t *testing.T) {
 		curRoundMessages := messageMap.GetOrCreate(round)
 		proposal := message.NewPropose(round, height, 1, block, signer, signerMember)
 		backendMock := interfaces.NewMockBackend(ctrl)
+		backendMock.EXPECT().ProposedBlockHash().Return(common.Hash{})
 		backendMock.EXPECT().VerifyProposal(gomock.Any()).Return(eventPostingDelay, consensus.ErrFutureBlock)
-		event := backlogMessageEvent{
-			msg: proposal,
-		}
-		backendMock.EXPECT().Post(event).Times(1)
+		backendMock.EXPECT().IsProposalStateCached(proposal.Block().Hash()).Return(false)
+
+		messageEventCh := make(chan events.MessageEvent, 1)
 		c := &Core{
 			address:          addr,
 			backend:          backendMock,
@@ -230,26 +244,40 @@ func TestHandleProposal(t *testing.T) {
 			committee:        committeeSet,
 			round:            round,
 			height:           new(big.Int).SetUint64(height),
+			messageEventCh:   messageEventCh,
 		}
 
+		errCh := make(chan error, 1)
 		c.SetDefaultHandlers()
-		err := c.proposer.HandleProposal(context.Background(), proposal)
-		require.Error(t, err)
+		c.handleEvent(context.Background(), events.NewMessageEvent(proposal, errCh, common.Address{}, time.Now(), false))
+		select {
+		case e := <-messageEventCh:
+			t.Logf("hash: %s", e.Message().Hash().String())
+			require.Equal(t, e.Message().Hash().String(), proposal.Hash().String())
+		case err := <-errCh:
+			t.Fatalf("unexpected error: %v", err)
 		// We wait here for at least the delay "eventPostingDelay" returned by VerifyProposal :
 		// We expect above that a backlog event containing the future proposal message will be posted
 		// after this amount of time. This being done asynchrounously it is necessary to pause the main thread.
-		<-time.NewTimer(2 * eventPostingDelay).C
+		case <-time.NewTimer(2 * eventPostingDelay).C:
+			t.Fatal("timeout waiting for proposed block")
+		}
 	})
 
-	t.Run("valid proposal given, no error returned", func(t *testing.T) {
+	t.Run("self proposal, no error, no verifyProposal invocation", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		block := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(1)})
+
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 
 		messages := message.NewMap()
 		curRoundMessages := messages.GetOrCreate(round)
 		proposal := message.NewPropose(round, height, 2, block, signer, signerMember)
 		backendMock := interfaces.NewMockBackend(ctrl)
-		backendMock.EXPECT().VerifyProposal(proposal.Block())
+
+		backendMock.EXPECT().ProposalVerified(proposal.Block()).Do(func(i interface{}) { wg.Done() })
+		backendMock.EXPECT().ProposedBlockHash().Return(proposal.Block().Hash())
 
 		c := &Core{
 			address:          addr,
@@ -269,6 +297,47 @@ func TestHandleProposal(t *testing.T) {
 			t.Fatalf("Expected <nil>, got %v", err)
 		}
 
+		wg.Wait()
+		if !reflect.DeepEqual(curRoundMessages.Proposal(), proposal) {
+			t.Fatalf("%v not equal to  %v", curRoundMessages.Proposal(), proposal)
+		}
+	})
+
+	t.Run("valid proposal given, no error returned", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		block := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(1)})
+
+		wg := sync.WaitGroup{}
+		wg.Add(1)
+
+		messages := message.NewMap()
+		curRoundMessages := messages.GetOrCreate(round)
+		proposal := message.NewPropose(round, height, 2, block, signer, signerMember)
+		backendMock := interfaces.NewMockBackend(ctrl)
+		backendMock.EXPECT().VerifyProposal(proposal.Block())
+		backendMock.EXPECT().ProposalVerified(proposal.Block()).Do(func(i interface{}) { wg.Done() })
+		backendMock.EXPECT().ProposedBlockHash().Return(common.Hash{})
+		backendMock.EXPECT().IsProposalStateCached(proposal.Block().Hash()).Return(false)
+
+		c := &Core{
+			address:          addr,
+			backend:          backendMock,
+			messages:         messages,
+			curRoundMessages: curRoundMessages,
+			logger:           log.Root(),
+			round:            round,
+			height:           big.NewInt(1),
+			proposeTimeout:   NewTimeout(Propose, log.Root()),
+			committee:        committeeSet,
+		}
+
+		c.SetDefaultHandlers()
+		err := c.proposer.HandleProposal(context.Background(), proposal)
+		if err != nil {
+			t.Fatalf("Expected <nil>, got %v", err)
+		}
+
+		wg.Wait()
 		if !reflect.DeepEqual(curRoundMessages.Proposal(), proposal) {
 			t.Fatalf("%v not equal to  %v", curRoundMessages.Proposal(), proposal)
 		}
@@ -278,7 +347,7 @@ func TestHandleProposal(t *testing.T) {
 		ctrl := gomock.NewController(t)
 
 		logger := log.New("backend", "test", "id", 0)
-		proposer, err := committeeSet.GetByIndex(3)
+		proposer, err := committeeSet.MemberByIndex(3)
 		require.NoError(t, err)
 		proposalBlock := types.NewBlockWithHeader(&types.Header{
 			Number: big.NewInt(1),
@@ -287,12 +356,12 @@ func TestHandleProposal(t *testing.T) {
 		messages := message.NewMap()
 		curRoundMessages := messages.GetOrCreate(2)
 
-		proposal := message.NewPropose(2, 1, 2, proposalBlock, makeSigner(keys[proposer.Address].consensus), &proposer)
+		proposal := message.NewPropose(2, 1, 2, proposalBlock, makeSigner(keys[proposer.Address].consensus), proposer)
 
 		backendMock := interfaces.NewMockBackend(ctrl)
 
 		c := &Core{
-			address:          committeeSet.Committee()[0].Address,
+			address:          committeeSet.Committee().Members[0].Address,
 			backend:          backendMock,
 			messages:         messages,
 			curRoundMessages: curRoundMessages,
@@ -304,6 +373,7 @@ func TestHandleProposal(t *testing.T) {
 			precommitTimeout: NewTimeout(Precommit, logger),
 			committee:        committeeSet,
 			step:             Precommit,
+			syncState:        &SyncState{},
 		}
 		c.SetDefaultHandlers()
 		defer c.proposeTimeout.StopTimer()   // nolint: errcheck
@@ -312,18 +382,24 @@ func TestHandleProposal(t *testing.T) {
 		// Handle a quorum of precommits for this proposal
 		backendMock.EXPECT().Post(gomock.Any()).MaxTimes(3)
 		for i := 0; i < 3; i++ {
-			val, _ := committeeSet.GetByIndex(i)
-			precommitMsg := message.NewPrecommit(2, 1, proposalBlock.Hash(), makeSigner(keys[val.Address].consensus), &val, csize)
+			val, _ := committeeSet.MemberByIndex(i)
+			precommitMsg := message.NewPrecommit(2, 1, proposalBlock.Hash(), makeSigner(keys[val.Address].consensus), val, csize)
 			err = c.precommiter.HandlePrecommit(context.Background(), precommitMsg)
 			require.NoError(t, err)
 		}
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 
 		backendMock.EXPECT().VerifyProposal(proposal.Block())
-		backendMock.EXPECT().Commit(gomock.Any(), int64(2), gomock.Any()).Times(1).Do(func(committedBlock *types.Block, _ int64, _ types.AggregateSignature) {
+		backendMock.EXPECT().ProposalVerified(proposal.Block()).Do(func(i interface{}) { wg.Done() })
+		backendMock.EXPECT().ProposedBlockHash().Return(common.Hash{})
+		backendMock.EXPECT().IsProposalStateCached(proposal.Block().Hash()).Return(false)
+		backendMock.EXPECT().Commit(gomock.Any(), int64(2), gomock.Any()).Times(1).Do(func(committedBlock *types.Block, _ int64, _ *types.AggregateSignature) {
 			require.Equal(t, proposalBlock.Hash(), committedBlock.Hash())
 		})
 
 		err = c.proposer.HandleProposal(context.Background(), proposal)
+		wg.Wait()
 		require.NoError(t, err)
 	})
 	t.Run("valid proposal given, valid round -1, pre-vote is sent", func(t *testing.T) {
@@ -331,6 +407,8 @@ func TestHandleProposal(t *testing.T) {
 		block := types.NewBlockWithHeader(&types.Header{
 			Number: big.NewInt(1),
 		})
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 
 		messages := message.NewMap()
 		curRoundMessages := messages.GetOrCreate(round)
@@ -339,6 +417,9 @@ func TestHandleProposal(t *testing.T) {
 		prevote := message.NewPrevote(round, height, block.Hash(), signer, signerMember, csize)
 		backendMock := interfaces.NewMockBackend(ctrl)
 		backendMock.EXPECT().VerifyProposal(proposal.Block())
+		backendMock.EXPECT().ProposedBlockHash().Return(common.Hash{})
+		backendMock.EXPECT().ProposalVerified(proposal.Block()).Do(func(i interface{}) { wg.Done() })
+		backendMock.EXPECT().IsProposalStateCached(proposal.Block().Hash()).Return(false)
 		backendMock.EXPECT().Broadcast(gomock.Any(), prevote)
 		backendMock.EXPECT().Sign(gomock.Any()).DoAndReturn(signer)
 		c := &Core{
@@ -356,7 +437,7 @@ func TestHandleProposal(t *testing.T) {
 			precommitTimeout: NewTimeout(Precommit, logger),
 			validRound:       -1,
 			committee:        committeeSet,
-			lastHeader:       &types.Header{Committee: committeeSet.Committee()},
+			syncState:        &SyncState{},
 		}
 
 		c.SetDefaultHandlers()
@@ -365,6 +446,7 @@ func TestHandleProposal(t *testing.T) {
 			t.Fatalf("Expected <nil>, got %v", err)
 		}
 
+		wg.Wait()
 		if !reflect.DeepEqual(curRoundMessages.Proposal(), proposal) {
 			t.Fatalf("%v not equal to  %v", curRoundMessages.Proposal(), proposal)
 		}
@@ -378,13 +460,18 @@ func TestHandleProposal(t *testing.T) {
 		proposal := message.NewPropose(round, height, round-1, block, signer, signerMember)
 
 		for i := 0; i < 3; i++ {
-			val, _ := committeeSet.GetByIndex(i)
-			prevote := message.NewPrevote(round-1, height, proposal.Block().Hash(), makeSigner(keys[val.Address].consensus), &val, csize)
+			val, _ := committeeSet.MemberByIndex(i)
+			prevote := message.NewPrevote(round-1, height, proposal.Block().Hash(), makeSigner(keys[val.Address].consensus), val, csize)
 			messages.GetOrCreate(round - 1).AddPrevote(prevote)
 		}
 
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 		backendMock := interfaces.NewMockBackend(ctrl)
 		backendMock.EXPECT().VerifyProposal(proposal.Block())
+		backendMock.EXPECT().ProposedBlockHash().Return(common.Hash{})
+		backendMock.EXPECT().ProposalVerified(proposal.Block()).Do(func(i interface{}) { wg.Done() })
+		backendMock.EXPECT().IsProposalStateCached(proposal.Block().Hash()).Return(false)
 		backendMock.EXPECT().Broadcast(gomock.Any(), message.NewPrevote(round, height, proposal.Block().Hash(), signer, signerMember, csize))
 		backendMock.EXPECT().Sign(gomock.Any()).DoAndReturn(signer)
 
@@ -403,7 +490,7 @@ func TestHandleProposal(t *testing.T) {
 			precommitTimeout: NewTimeout(Precommit, log.Root()),
 			validRound:       0,
 			committee:        committeeSet,
-			lastHeader:       &types.Header{Committee: committeeSet.Committee()},
+			syncState:        &SyncState{},
 		}
 
 		c.SetDefaultHandlers()
@@ -412,6 +499,7 @@ func TestHandleProposal(t *testing.T) {
 			t.Fatalf("Expected <nil>, got %v", err)
 		}
 
+		wg.Wait()
 		if !reflect.DeepEqual(curRoundMessage.Proposal(), proposal) {
 			t.Fatalf("%v not equal to  %v", curRoundMessage.Proposal(), proposal)
 		}
@@ -447,7 +535,7 @@ func TestHandleNewCandidateBlockMsg(t *testing.T) {
 	t.Run("candidate block is the one missed, proposal is broadcast", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		committeeSet, keys := NewTestCommitteeSetWithKeys(1)
-		proposer, _ := committeeSet.GetByIndex(0)
+		proposer, _ := committeeSet.MemberByIndex(0)
 		proposerKey := keys[proposer.Address].consensus
 		height := new(big.Int).SetUint64(1)
 
@@ -460,12 +548,13 @@ func TestHandleNewCandidateBlockMsg(t *testing.T) {
 		validRound := int64(1)
 		logger := log.New("backend", "test", "id", 0)
 
-		proposal := generateBlockProposal(1, height, validRound, false, makeSigner(proposerKey), &proposer)
+		proposal := generateBlockProposal(1, height, validRound, false, makeSigner(proposerKey), proposer, preBlock.Header())
 
 		backendMock := interfaces.NewMockBackend(ctrl)
 		backendMock.EXPECT().SetProposedBlockHash(proposal.Block().Hash())
 		backendMock.EXPECT().Broadcast(gomock.Any(), proposal)
 		backendMock.EXPECT().Sign(gomock.Any()).DoAndReturn(makeSigner(proposerKey))
+		backendMock.EXPECT().HeadBlock().Return(preBlock)
 
 		c := &Core{
 			pendingCandidateBlocks: make(map[uint64]*types.Block),
@@ -478,7 +567,6 @@ func TestHandleNewCandidateBlockMsg(t *testing.T) {
 			height:                 big.NewInt(1),
 			validRound:             validRound,
 			committee:              committeeSet,
-			lastHeader:             &types.Header{Committee: committeeSet.Committee()},
 		}
 		c.SetDefaultHandlers()
 		c.pendingCandidateBlocks[uint64(0)] = preBlock

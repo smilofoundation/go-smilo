@@ -10,6 +10,8 @@ import (
 	cmn "go-smilo/src/blockchain/smilobft/cmn"
 	message "go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	events "go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
+	interfaces "go-smilo/src/blockchain/smilobft/consensus/tendermint/router/interfaces"
+	ping "go-smilo/src/blockchain/smilobft/consensus/tendermint/router/ping"
 	autonity_tendermint_0130 "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	core "go-smilo/src/blockchain/smilobft/core"
 	types "go-smilo/src/blockchain/smilobft/core/types"
@@ -76,15 +78,17 @@ func (mr *MockBackendMockRecorder) Address() *gomock.Call {
 }
 
 // AskSync mocks base method.
-func (m *MockBackend) AskSync(header *types.Header) {
+func (m *MockBackend) AskSync(committee *types.Committee, syncMsg *message.AskSyncMsg) error {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "AskSync", header)
+	ret := m.ctrl.Call(m, "AskSync", committee, syncMsg)
+	ret0, _ := ret[0].(error)
+	return ret0
 }
 
 // AskSync indicates an expected call of AskSync.
-func (mr *MockBackendMockRecorder) AskSync(header interface{}) *gomock.Call {
+func (mr *MockBackendMockRecorder) AskSync(committee, syncMsg interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AskSync", reflect.TypeOf((*MockBackend)(nil).AskSync), header)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AskSync", reflect.TypeOf((*MockBackend)(nil).AskSync), committee, syncMsg)
 }
 
 // BlockChain mocks base method.
@@ -102,7 +106,7 @@ func (mr *MockBackendMockRecorder) BlockChain() *gomock.Call {
 }
 
 // Broadcast mocks base method.
-func (m *MockBackend) Broadcast(committee types.Committee, message message.Msg) {
+func (m *MockBackend) Broadcast(committee *types.Committee, message message.Msg) {
 	m.ctrl.T.Helper()
 	m.ctrl.Call(m, "Broadcast", committee, message)
 }
@@ -114,7 +118,7 @@ func (mr *MockBackendMockRecorder) Broadcast(committee, message interface{}) *go
 }
 
 // Commit mocks base method.
-func (m *MockBackend) Commit(proposalBlock *types.Block, round int64, quorumCertificate types.AggregateSignature) error {
+func (m *MockBackend) Commit(proposalBlock *types.Block, round int64, quorumCertificate *types.AggregateSignature) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Commit", proposalBlock, round, quorumCertificate)
 	ret0, _ := ret[0].(error)
@@ -125,6 +129,60 @@ func (m *MockBackend) Commit(proposalBlock *types.Block, round int64, quorumCert
 func (mr *MockBackendMockRecorder) Commit(proposalBlock, round, quorumCertificate interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Commit", reflect.TypeOf((*MockBackend)(nil).Commit), proposalBlock, round, quorumCertificate)
+}
+
+// CommitteeByHeight mocks base method.
+func (m *MockBackend) CommitteeByHeight(height uint64) (*types.Committee, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CommitteeByHeight", height)
+	ret0, _ := ret[0].(*types.Committee)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CommitteeByHeight indicates an expected call of CommitteeByHeight.
+func (mr *MockBackendMockRecorder) CommitteeByHeight(height interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CommitteeByHeight", reflect.TypeOf((*MockBackend)(nil).CommitteeByHeight), height)
+}
+
+// DispatchToCore mocks base method.
+func (m *MockBackend) DispatchToCore(ev interface{}) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "DispatchToCore", ev)
+}
+
+// DispatchToCore indicates an expected call of DispatchToCore.
+func (mr *MockBackendMockRecorder) DispatchToCore(ev interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DispatchToCore", reflect.TypeOf((*MockBackend)(nil).DispatchToCore), ev)
+}
+
+// DispatchToFD mocks base method.
+func (m *MockBackend) DispatchToFD(ev interface{}) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "DispatchToFD", ev)
+}
+
+// DispatchToFD indicates an expected call of DispatchToFD.
+func (mr *MockBackendMockRecorder) DispatchToFD(ev interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DispatchToFD", reflect.TypeOf((*MockBackend)(nil).DispatchToFD), ev)
+}
+
+// EpochByHeight mocks base method.
+func (m *MockBackend) EpochByHeight(height uint64) (*types.EpochInfo, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "EpochByHeight", height)
+	ret0, _ := ret[0].(*types.EpochInfo)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// EpochByHeight indicates an expected call of EpochByHeight.
+func (mr *MockBackendMockRecorder) EpochByHeight(height interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EpochByHeight", reflect.TypeOf((*MockBackend)(nil).EpochByHeight), height)
 }
 
 // FutureMsgs mocks base method.
@@ -156,15 +214,15 @@ func (mr *MockBackendMockRecorder) GetContractABI() *gomock.Call {
 }
 
 // Gossip mocks base method.
-func (m *MockBackend) Gossip(committee types.Committee, message message.Msg) {
+func (m *MockBackend) Gossip(committee *types.Committee, message message.Msg, sender common.Address) {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "Gossip", committee, message)
+	m.ctrl.Call(m, "Gossip", committee, message, sender)
 }
 
 // Gossip indicates an expected call of Gossip.
-func (mr *MockBackendMockRecorder) Gossip(committee, message interface{}) *gomock.Call {
+func (mr *MockBackendMockRecorder) Gossip(committee, message, sender interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Gossip", reflect.TypeOf((*MockBackend)(nil).Gossip), committee, message)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Gossip", reflect.TypeOf((*MockBackend)(nil).Gossip), committee, message, sender)
 }
 
 // Gossiper mocks base method.
@@ -221,6 +279,32 @@ func (mr *MockBackendMockRecorder) IsJailed(address interface{}) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsJailed", reflect.TypeOf((*MockBackend)(nil).IsJailed), address)
 }
 
+// IsProposalStateCached mocks base method.
+func (m *MockBackend) IsProposalStateCached(hash common.Hash) bool {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "IsProposalStateCached", hash)
+	ret0, _ := ret[0].(bool)
+	return ret0
+}
+
+// IsProposalStateCached indicates an expected call of IsProposalStateCached.
+func (mr *MockBackendMockRecorder) IsProposalStateCached(hash interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsProposalStateCached", reflect.TypeOf((*MockBackend)(nil).IsProposalStateCached), hash)
+}
+
+// Jail mocks base method.
+func (m *MockBackend) Jail(offender common.Address) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "Jail", offender)
+}
+
+// Jail indicates an expected call of Jail.
+func (mr *MockBackendMockRecorder) Jail(offender interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Jail", reflect.TypeOf((*MockBackend)(nil).Jail), offender)
+}
+
 // KnownMsgHash mocks base method.
 func (m *MockBackend) KnownMsgHash() []common.Hash {
 	m.ctrl.T.Helper()
@@ -263,6 +347,21 @@ func (mr *MockBackendMockRecorder) MessageCh() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MessageCh", reflect.TypeOf((*MockBackend)(nil).MessageCh))
 }
 
+// MinNonExpiredHeight mocks base method.
+func (m *MockBackend) MinNonExpiredHeight(coreHeight uint64) (uint64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MinNonExpiredHeight", coreHeight)
+	ret0, _ := ret[0].(uint64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// MinNonExpiredHeight indicates an expected call of MinNonExpiredHeight.
+func (mr *MockBackendMockRecorder) MinNonExpiredHeight(coreHeight interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MinNonExpiredHeight", reflect.TypeOf((*MockBackend)(nil).MinNonExpiredHeight), coreHeight)
+}
+
 // Post mocks base method.
 func (m *MockBackend) Post(ev interface{}) {
 	m.ctrl.T.Helper()
@@ -285,6 +384,46 @@ func (m *MockBackend) ProcessFutureMsgs(height uint64) {
 func (mr *MockBackendMockRecorder) ProcessFutureMsgs(height interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ProcessFutureMsgs", reflect.TypeOf((*MockBackend)(nil).ProcessFutureMsgs), height)
+}
+
+// ProposalVerified mocks base method.
+func (m *MockBackend) ProposalVerified(block *types.Block) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "ProposalVerified", block)
+}
+
+// ProposalVerified indicates an expected call of ProposalVerified.
+func (mr *MockBackendMockRecorder) ProposalVerified(block interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ProposalVerified", reflect.TypeOf((*MockBackend)(nil).ProposalVerified), block)
+}
+
+// ProposedBlockHash mocks base method.
+func (m *MockBackend) ProposedBlockHash() common.Hash {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ProposedBlockHash")
+	ret0, _ := ret[0].(common.Hash)
+	return ret0
+}
+
+// ProposedBlockHash indicates an expected call of ProposedBlockHash.
+func (mr *MockBackendMockRecorder) ProposedBlockHash() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ProposedBlockHash", reflect.TypeOf((*MockBackend)(nil).ProposedBlockHash))
+}
+
+// Router mocks base method.
+func (m *MockBackend) Router() Router {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Router")
+	ret0, _ := ret[0].(Router)
+	return ret0
+}
+
+// Router indicates an expected call of Router.
+func (mr *MockBackendMockRecorder) Router() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Router", reflect.TypeOf((*MockBackend)(nil).Router))
 }
 
 // SetBlockchain mocks base method.
@@ -325,6 +464,18 @@ func (mr *MockBackendMockRecorder) Sign(hash interface{}) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Sign", reflect.TypeOf((*MockBackend)(nil).Sign), hash)
 }
 
+// SlowGossip mocks base method.
+func (m *MockBackend) SlowGossip(committee *types.Committee, message message.Msg, sender common.Address) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "SlowGossip", committee, message, sender)
+}
+
+// SlowGossip indicates an expected call of SlowGossip.
+func (mr *MockBackendMockRecorder) SlowGossip(committee, message, sender interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SlowGossip", reflect.TypeOf((*MockBackend)(nil).SlowGossip), committee, message, sender)
+}
+
 // Subscribe mocks base method.
 func (m *MockBackend) Subscribe(types ...interface{}) *cmn.TypeMuxSubscription {
 	m.ctrl.T.Helper()
@@ -341,18 +492,6 @@ func (m *MockBackend) Subscribe(types ...interface{}) *cmn.TypeMuxSubscription {
 func (mr *MockBackendMockRecorder) Subscribe(types ...interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Subscribe", reflect.TypeOf((*MockBackend)(nil).Subscribe), types...)
-}
-
-// SyncPeer mocks base method.
-func (m *MockBackend) SyncPeer(address common.Address) {
-	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "SyncPeer", address)
-}
-
-// SyncPeer indicates an expected call of SyncPeer.
-func (mr *MockBackendMockRecorder) SyncPeer(address interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SyncPeer", reflect.TypeOf((*MockBackend)(nil).SyncPeer), address)
 }
 
 // VerifyProposal mocks base method.
@@ -421,20 +560,6 @@ func (mr *MockCoreMockRecorder) CoreState() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CoreState", reflect.TypeOf((*MockCore)(nil).CoreState))
 }
 
-// CurrentHeightMessages mocks base method.
-func (m *MockCore) CurrentHeightMessages() []message.Msg {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CurrentHeightMessages")
-	ret0, _ := ret[0].([]message.Msg)
-	return ret0
-}
-
-// CurrentHeightMessages indicates an expected call of CurrentHeightMessages.
-func (mr *MockCoreMockRecorder) CurrentHeightMessages() *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CurrentHeightMessages", reflect.TypeOf((*MockCore)(nil).CurrentHeightMessages))
-}
-
 // Height mocks base method.
 func (m *MockCore) Height() *big.Int {
 	m.ctrl.T.Helper()
@@ -447,20 +572,6 @@ func (m *MockCore) Height() *big.Int {
 func (mr *MockCoreMockRecorder) Height() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Height", reflect.TypeOf((*MockCore)(nil).Height))
-}
-
-// Power mocks base method.
-func (m *MockCore) Power(h uint64, r int64) *message.AggregatedPower {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Power", h, r)
-	ret0, _ := ret[0].(*message.AggregatedPower)
-	return ret0
-}
-
-// Power indicates an expected call of Power.
-func (mr *MockCoreMockRecorder) Power(h, r interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Power", reflect.TypeOf((*MockCore)(nil).Power), h, r)
 }
 
 // Precommiter mocks base method.
@@ -543,32 +654,127 @@ func (mr *MockCoreMockRecorder) Stop() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Stop", reflect.TypeOf((*MockCore)(nil).Stop))
 }
 
-// VotesPower mocks base method.
-func (m *MockCore) VotesPower(h uint64, r int64, code uint8) *message.AggregatedPower {
+// MockRouter is a mock of Router interface.
+type MockRouter struct {
+	ctrl     *gomock.Controller
+	recorder *MockRouterMockRecorder
+}
+
+// MockRouterMockRecorder is the mock recorder for MockRouter.
+type MockRouterMockRecorder struct {
+	mock *MockRouter
+}
+
+// NewMockRouter creates a new mock instance.
+func NewMockRouter(ctrl *gomock.Controller) *MockRouter {
+	mock := &MockRouter{ctrl: ctrl}
+	mock.recorder = &MockRouterMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockRouter) EXPECT() *MockRouterMockRecorder {
+	return m.recorder
+}
+
+// Forward mocks base method.
+func (m_2 *MockRouter) Forward(committee *types.Committee, m message.Msg, sender common.Address, recipients []common.Address) {
+	m_2.ctrl.T.Helper()
+	m_2.ctrl.Call(m_2, "Forward", committee, m, sender, recipients)
+}
+
+// Forward indicates an expected call of Forward.
+func (mr *MockRouterMockRecorder) Forward(committee, m, sender, recipients interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Forward", reflect.TypeOf((*MockRouter)(nil).Forward), committee, m, sender, recipients)
+}
+
+// Pinger mocks base method.
+func (m *MockRouter) Pinger() ping.Pinger {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "VotesPower", h, r, code)
-	ret0, _ := ret[0].(*message.AggregatedPower)
+	ret := m.ctrl.Call(m, "Pinger")
+	ret0, _ := ret[0].(ping.Pinger)
 	return ret0
 }
 
-// VotesPower indicates an expected call of VotesPower.
-func (mr *MockCoreMockRecorder) VotesPower(h, r, code interface{}) *gomock.Call {
+// Pinger indicates an expected call of Pinger.
+func (mr *MockRouterMockRecorder) Pinger() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "VotesPower", reflect.TypeOf((*MockCore)(nil).VotesPower), h, r, code)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Pinger", reflect.TypeOf((*MockRouter)(nil).Pinger))
 }
 
-// VotesPowerFor mocks base method.
-func (m *MockCore) VotesPowerFor(h uint64, r int64, code uint8, v common.Hash) *message.AggregatedPower {
+// Selector mocks base method.
+func (m *MockRouter) Selector() interfaces.PeerSelector {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "VotesPowerFor", h, r, code, v)
-	ret0, _ := ret[0].(*message.AggregatedPower)
+	ret := m.ctrl.Call(m, "Selector")
+	ret0, _ := ret[0].(interfaces.PeerSelector)
 	return ret0
 }
 
-// VotesPowerFor indicates an expected call of VotesPowerFor.
-func (mr *MockCoreMockRecorder) VotesPowerFor(h, r, code, v interface{}) *gomock.Call {
+// Selector indicates an expected call of Selector.
+func (mr *MockRouterMockRecorder) Selector() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "VotesPowerFor", reflect.TypeOf((*MockCore)(nil).VotesPowerFor), h, r, code, v)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Selector", reflect.TypeOf((*MockRouter)(nil).Selector))
+}
+
+// SetBroadcaster mocks base method.
+func (m *MockRouter) SetBroadcaster(broadcaster interfaces.PeerFinder) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "SetBroadcaster", broadcaster)
+}
+
+// SetBroadcaster indicates an expected call of SetBroadcaster.
+func (mr *MockRouterMockRecorder) SetBroadcaster(broadcaster interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetBroadcaster", reflect.TypeOf((*MockRouter)(nil).SetBroadcaster), broadcaster)
+}
+
+// SetPinger mocks base method.
+func (m *MockRouter) SetPinger(arg0 ping.Pinger) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "SetPinger", arg0)
+}
+
+// SetPinger indicates an expected call of SetPinger.
+func (mr *MockRouterMockRecorder) SetPinger(arg0 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetPinger", reflect.TypeOf((*MockRouter)(nil).SetPinger), arg0)
+}
+
+// SetSelector mocks base method.
+func (m *MockRouter) SetSelector(arg0 interfaces.PeerSelector) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "SetSelector", arg0)
+}
+
+// SetSelector indicates an expected call of SetSelector.
+func (mr *MockRouterMockRecorder) SetSelector(arg0 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetSelector", reflect.TypeOf((*MockRouter)(nil).SetSelector), arg0)
+}
+
+// Start mocks base method.
+func (m *MockRouter) Start(ctx context.Context, chain interfaces.BlockChainProvider) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "Start", ctx, chain)
+}
+
+// Start indicates an expected call of Start.
+func (mr *MockRouterMockRecorder) Start(ctx, chain interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Start", reflect.TypeOf((*MockRouter)(nil).Start), ctx, chain)
+}
+
+// Stop mocks base method.
+func (m *MockRouter) Stop() {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "Stop")
+}
+
+// Stop indicates an expected call of Stop.
+func (mr *MockRouterMockRecorder) Stop() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Stop", reflect.TypeOf((*MockRouter)(nil).Stop))
 }
 
 // MockEventDispatcher is a mock of EventDispatcher interface.

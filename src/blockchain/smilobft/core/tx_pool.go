@@ -169,6 +169,7 @@ type blockChain interface {
 	SubscribeChainHeadEvent(ch chan<- ChainHeadEvent) event.Subscription
 	GetAutonityContract() *autonity.Contract
 	ProtocolContracts() *autonity_tendermint_0130.ProtocolContracts
+	Eip1559ParamsByHeight(height uint64) (*types.Eip1559Params, error)
 	Config() *params.ChainConfig
 }
 
@@ -744,12 +745,16 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 		}
 
 		if pool.chain.ProtocolContracts() != nil {
-			if gp, err := pool.chain.ProtocolContracts().MinimumBaseFee(pool.chain.CurrentBlock().Header(), pool.currentState); err == nil {
-				if new(big.Int).SetUint64(gp).Cmp(tx.GasPrice()) > 0 {
+			// the minimum base fee of the contracts config (Autonity 1.1.1)
+			currentCoreHeight := pool.chain.CurrentBlock().NumberU64() + 1
+			if eip1559Params, err := pool.chain.Eip1559ParamsByHeight(currentCoreHeight); err == nil {
+				if eip1559Params.MinBaseFee.Cmp(tx.GasPrice()) > 0 {
 					return errors.New("too low gas price from autonity config")
 				}
 			} else {
-				fmt.Println("gp, err", err)
+				// this shouldn't happen unless the client has aggressive state pruning in place: the transaction is
+				// added, and not included in a block if its fee is less than the minimum base fee
+				log.Error("failed to fetch the minimum base fee, skipping the check", "err", err, "number", currentCoreHeight)
 			}
 		}
 

@@ -2,18 +2,27 @@ package accountability
 
 import (
 	"errors"
+	"go-smilo/src/blockchain/smilobft/cmn"
+	"math"
 	"math/big"
+	"strconv"
+
+	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130/bindings"
+
+	"go-smilo/src/blockchain/smilobft/accounts/abi"
+	"go-smilo/src/blockchain/smilobft/params/generated"
 
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
 	"go-smilo/src/blockchain/smilobft/core/types"
 
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/rlp"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/params"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/rlp"
 )
 
 // precompiled contracts to be call by autonity contract to verify on-chain proofs of accountability events, they are
@@ -29,7 +38,6 @@ var (
 	errBadHeight           = errors.New("height invalid")
 	errTooRecentAccusation = errors.New("accusation is too recent")
 	errTooOldAccusation    = errors.New("accusation is too old")
-	errValueCommitted      = errors.New("accusation is for a committed value")
 	errProofOffender       = errors.New("accountability proof contains invalid offender")
 	errProofMsgCode        = errors.New("accountability proof contains invalid msg code")
 	errMaxEvidences        = errors.New("above max evidence threshold")
@@ -37,20 +45,13 @@ var (
 
 const KB = 1024
 
-/* TODO: This function subtly breaks the accusation, misbehavior and innocence e2e test.
-* This is because since the Precompiled maps are global variables, all nodes in the e2e test
-* end up using the same precompiled contracts, which contain the same chain reference.
-* I.E. all nodes will use the chain of the last started node when executing precompiled contracts.
-* We decided not to fix this issue since it does not affect a standalone client in a production test.
-* The real fix here is to remove the chain dependency from precompiled contracts.
- */
 // LoadPrecompiles init the instances of Fault Detector contracts, and register them into the EVM's context of the
-// Tendermint chains (go-smilo registers them for these chains only: upstream put them in the sets of every chain,
-// by writing to the global maps of the precompiled contracts while EVMs read them).
-func LoadPrecompiles(chain ChainContext) {
-	pv := InnocenceVerifier{chain: chain}
-	cv := MisbehaviourVerifier{chain: chain}
-	av := AccusationVerifier{chain: chain}
+// Tendermint chains (go-smilo registers them for these chains only: upstream put them in the sets of every chain, by
+// writing to the global maps of the precompiled contracts while EVMs read them).
+func LoadPrecompiles() {
+	pv := InnocenceVerifier{checkInnocenceAddress}
+	cv := MisbehaviourVerifier{checkMisbehaviourAddress}
+	av := AccusationVerifier{checkAccusationAddress}
 	vm.RegisterTendermintPrecompiles(map[common.Address]vm.PrecompiledContract{
 		checkInnocenceAddress:    &pv,
 		checkMisbehaviourAddress: &cv,
@@ -60,7 +61,7 @@ func LoadPrecompiles(chain ChainContext) {
 
 // AccusationVerifier implemented as a native contract to validate if an accusation is valid
 type AccusationVerifier struct {
-	chain ChainContext
+	address common.Address
 }
 
 // RequiredGas the gas cost to execute AccusationVerifier contract, weighted by input data size.
@@ -70,65 +71,67 @@ func (a *AccusationVerifier) RequiredGas(input []byte) uint64 {
 }
 
 // executes checks that can be done before even verifying signatures
-func preVerifyAccusation(chain ChainContext, m message.Msg, currentHeight uint64) error {
+func preVerifyAccusation(m message.Msg, currentHeight uint64, heightRange uint64, delta uint64, gracePeriod uint64) error {
 	accusationHeight := m.H()
 
 	// has to be at least DeltaBlocks old
-	if currentHeight <= (DeltaBlocks+1) || accusationHeight >= currentHeight-DeltaBlocks {
+	if currentHeight <= (delta+1) || accusationHeight >= currentHeight-delta {
 		return errTooRecentAccusation
 	}
 	// cannot be too old. Otherwise this could be exploited by a malicious peer to raise an undefendable accusation.
 	// additionally we allocate accountabilityHeightRange/4 more blocks as buffer time to avoid race conditions
 	// between msgStore garbage collection and innocence proof generation
-	if (currentHeight - accusationHeight) > (HeightRange - (HeightRange / 4)) {
+	if (currentHeight - accusationHeight) > (heightRange - (heightRange / 4) - gracePeriod) {
 		return errTooOldAccusation
 	}
 
-	// if the suspicious message is for a value that got committed in the same height --> reject accusation
-	if chain.GetBlock(m.Value(), m.H()) != nil {
-		return errValueCommitted
-	}
 	return nil
 }
 
 // Run take the rlp encoded Proof of accusation in byte array, decode it and validate it, if the Proof is valid, then
 // the rlp hash of the msg payload and the msg signer is returned.
-func (a *AccusationVerifier) Run(input []byte, blockNumber uint64, _ *vm.EVM, _ common.Address) ([]byte, error) {
-	if len(input) <= 32 {
+func (a *AccusationVerifier) Run(input []byte, blockNumber uint64, e *vm.EVM, _ common.Address) ([]byte, error) {
+	// there should be at least 3 uint256 + some proof bytes
+	if len(input) <= 32+32+32 {
 		return failureReturn, nil
 	}
-	// the 1st 32 bytes are length of bytes array in solidity, take RLP bytes after it.
-	p, err := decodeRawProof(input[32:])
+	heightRange := new(big.Int).SetBytes(input[0:32])
+	delta := new(big.Int).SetBytes(input[32:64])
+	gracePeriod := new(big.Int).SetBytes(input[64:96])
+
+	p, err := decodeRawProof(input[96:])
 	if err != nil {
 		return failureReturn, nil
 	}
 
 	// Do preliminary checks that do not rely on signature correctness
-	// NOTE: We do not have guarantees that: a.chain.CurrentBlock().NumberU64() == blockNumber - 1
-	// This is because the chain head can change while we are executing this tx, therefore the blockNumber might become obsolete.
-	if err = preVerifyAccusation(a.chain, p.Message, blockNumber); err != nil {
+	if err = preVerifyAccusation(p.Message, blockNumber, heightRange.Uint64(), delta.Uint64(), gracePeriod.Uint64()); err != nil {
 		return failureReturn, nil
 	}
 
-	h := p.Message.H()
-	lastHeader := a.chain.GetHeaderByNumber(h - 1)
-	if lastHeader == nil {
+	// if the suspicious message is for a value that got committed in the same height --> reject accusation
+	hash := e.Context.GetHash(p.Message.H())
+	if hash == p.Message.Value() {
 		return failureReturn, nil
 	}
 
-	if err = verifyProofSignatures(lastHeader, p); err != nil {
+	committee, err := committeeByHeight(p.Message.H(), e, a.address)
+	if err != nil {
+		return failureReturn, err
+	}
+
+	if err = verifyProofSignatures(committee, p); err != nil {
 		return failureReturn, nil
 	}
-	committee := lastHeader.Committee
 	if verifyAccusation(p, committee) {
 		// the proof carry valid info.
-		return validReturn(p.Message, committee[p.OffenderIndex].Address, p.Rule), nil
+		return validReturn(p.Message, committee.Members[p.OffenderIndex].Address, p.Rule), nil
 	}
 	return failureReturn, nil
 }
 
 // validate the submitted accusation by the contract call.
-func verifyAccusation(p *Proof, committee types.Committee) bool {
+func verifyAccusation(p *Proof, committee *types.Committee) bool {
 	// we have only 4 types of rule on accusation.
 	// an improvement of this function would be to return an error instead of a bool
 	switch p.Rule {
@@ -140,12 +143,12 @@ func verifyAccusation(p *Proof, committee types.Committee) bool {
 		if !ok {
 			return false
 		}
-		if lightProposal.ValidRound() == -1 || committee[p.OffenderIndex].Address != lightProposal.Signer() {
+		if lightProposal.ValidRound() == -1 || committee.Members[p.OffenderIndex].Address != lightProposal.Signer() {
 			return false
 		}
 
 	case autonity.PVN:
-		if p.Message.Code() != message.PrevoteCode || p.Message.Value() == nilValue {
+		if p.Message.Code() != message.PrevoteCode || p.Message.Value() == cmn.NilValue {
 			return false
 		}
 		prevote, ok := p.Message.(*message.Prevote)
@@ -159,7 +162,7 @@ func verifyAccusation(p *Proof, committee types.Committee) bool {
 	case autonity.PVO:
 		// theoretically we do not need the non-nil check, since we will check later that prevote.value == proposal.value
 		// however added for simplicity of understanding
-		if p.Message.Code() != message.PrevoteCode || p.Message.Value() == nilValue {
+		if p.Message.Code() != message.PrevoteCode || p.Message.Value() == cmn.NilValue {
 			return false
 		}
 		prevote, ok := p.Message.(*message.Prevote)
@@ -171,7 +174,7 @@ func verifyAccusation(p *Proof, committee types.Committee) bool {
 		}
 
 	case autonity.C1:
-		if p.Message.Code() != message.PrecommitCode || p.Message.Value() == nilValue {
+		if p.Message.Code() != message.PrecommitCode || p.Message.Value() == cmn.NilValue {
 			return false
 		}
 
@@ -214,7 +217,7 @@ func verifyAccusation(p *Proof, committee types.Committee) bool {
 
 // MisbehaviourVerifier implemented as a native contract to validate if misbehaviour is valid
 type MisbehaviourVerifier struct {
-	chain ChainContext
+	address common.Address
 }
 
 // RequiredGas the gas cost to execute MisbehaviourVerifier contract, weighted by input data size.
@@ -225,30 +228,29 @@ func (c *MisbehaviourVerifier) RequiredGas(input []byte) uint64 {
 
 // Run take the rlp encoded Proof of challenge in byte array, decode it and validate it, if the Proof is valid, then
 // the rlp hash of the msg payload and the msg signer is returned as the valid identity for Proof management.
-func (c *MisbehaviourVerifier) Run(input []byte, _ uint64, _ *vm.EVM, _ common.Address) ([]byte, error) {
-	if len(input) <= 32 {
+func (c *MisbehaviourVerifier) Run(input []byte, _ uint64, e *vm.EVM, _ common.Address) ([]byte, error) {
+	if len(input) == 0 {
 		return failureReturn, nil
 	}
-	// the 1st 32 bytes are length of bytes array in solidity, take RLP bytes after it.
-	p, err := decodeRawProof(input[32:])
+
+	p, err := decodeRawProof(input)
 	if err != nil {
 		return failureReturn, nil
 	}
 
-	h := p.Message.H()
-	lastHeader := c.chain.GetHeaderByNumber(h - 1)
-	if lastHeader == nil {
-		return failureReturn, nil
+	committee, err := committeeByHeight(p.Message.H(), e, c.address)
+	if err != nil {
+		return failureReturn, err
 	}
 
-	if err = verifyProofSignatures(lastHeader, p); err != nil {
+	if err = verifyProofSignatures(committee, p); err != nil {
 		return failureReturn, nil
 	}
-	return c.validateFault(p, lastHeader.Committee), nil
+	return c.validateFault(p, committee), nil
 }
 
 // validate a misbehavior proof, doesn't check the proof signatures.
-func (c *MisbehaviourVerifier) validateFault(p *Proof, committee types.Committee) []byte {
+func (c *MisbehaviourVerifier) validateFault(p *Proof, committee *types.Committee) []byte {
 	valid := false
 	switch p.Rule {
 	case autonity.PN:
@@ -260,17 +262,14 @@ func (c *MisbehaviourVerifier) validateFault(p *Proof, committee types.Committee
 	case autonity.PVO:
 		valid = c.validMisbehaviourOfPVO(p, committee)
 	case autonity.PVO12:
-		valid = c.validMisbehaviourOfPVO12(p, committee)
+		valid = c.validMisbehaviourOfPVO12(p)
 	case autonity.C:
 		valid = c.validMisbehaviourOfC(p, committee)
 	case autonity.InvalidProposer:
 		if lightProposal, ok := p.Message.(*message.LightProposal); ok {
-			proposer, err := getProposer(c.chain, lightProposal.H(), lightProposal.R())
-			if err != nil {
-				break
-			}
+			proposer := committee.Proposer(lightProposal.H()-1, lightProposal.R())
+			valid = (proposer != lightProposal.Signer()) && (committee.Members[p.OffenderIndex].Address == lightProposal.Signer())
 
-			valid = proposer != lightProposal.Signer() && committee[p.OffenderIndex].Address == lightProposal.Signer()
 		}
 	case autonity.Equivocation:
 		valid = validMisbehaviourOfEquivocation(p, committee)
@@ -279,14 +278,14 @@ func (c *MisbehaviourVerifier) validateFault(p *Proof, committee types.Committee
 	}
 
 	if valid {
-		return validReturn(p.Message, committee[p.OffenderIndex].Address, p.Rule)
+		return validReturn(p.Message, committee.Members[p.OffenderIndex].Address, p.Rule)
 	}
 	return failureReturn
 }
 
 // check if the Proof of challenge of PN is valid,
 // node propose a new value when there is a Proof that it precommit at a different value at previous round.
-func (c *MisbehaviourVerifier) validMisbehaviourOfPN(p *Proof, committee types.Committee) bool {
+func (c *MisbehaviourVerifier) validMisbehaviourOfPN(p *Proof, committee *types.Committee) bool {
 	if len(p.Evidences) != 1 {
 		return false
 	}
@@ -307,15 +306,15 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfPN(p *Proof, committee types.C
 		return false
 	}
 
-	if committee[p.OffenderIndex].Address == proposal.Signer() &&
-		preCommit.R() < proposal.R() && preCommit.Value() != nilValue {
+	if committee.Members[p.OffenderIndex].Address == proposal.Signer() &&
+		preCommit.R() < proposal.R() && preCommit.Value() != cmn.NilValue {
 		return true
 	}
 	return false
 }
 
 // check if the Proof of challenge of PO is valid
-func (c *MisbehaviourVerifier) validMisbehaviourOfPO(p *Proof, committee types.Committee) bool {
+func (c *MisbehaviourVerifier) validMisbehaviourOfPO(p *Proof, committee *types.Committee) bool {
 	// should be an old proposal
 	proposal, ok := p.Message.(*message.LightProposal)
 	if !ok {
@@ -332,14 +331,14 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfPO(p *Proof, committee types.C
 	switch vote := p.Evidences[0].(type) {
 	case *message.Precommit:
 		if vote.R() == proposal.ValidRound() &&
-			vote.Signers().Contains(p.OffenderIndex) && committee[p.OffenderIndex].Address == proposal.Signer() &&
-			vote.Value() != nilValue && vote.Value() != proposal.Value() {
+			vote.Signers().Contains(p.OffenderIndex) && committee.Members[p.OffenderIndex].Address == proposal.Signer() &&
+			vote.Value() != cmn.NilValue && vote.Value() != proposal.Value() {
 			return true
 		}
 		if vote.R() > proposal.ValidRound() &&
 			vote.R() < proposal.R() &&
-			vote.Signers().Contains(p.OffenderIndex) && committee[p.OffenderIndex].Address == proposal.Signer() &&
-			vote.Value() != nilValue {
+			vote.Signers().Contains(p.OffenderIndex) && committee.Members[p.OffenderIndex].Address == proposal.Signer() &&
+			vote.Value() != cmn.NilValue {
 			return true
 		}
 	case *message.Prevote:
@@ -368,7 +367,8 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfPO(p *Proof, committee types.C
 
 // check if the Proof of challenge of PVN is valid.
 func (c *MisbehaviourVerifier) validMisbehaviourOfPVN(p *Proof) bool {
-	if len(p.Evidences) == 0 {
+	// if there is no evidence or there is expected number of msg evidence field, return false to prevent DoS attack.
+	if len(p.Evidences) == 0 || len(p.Evidences) > 2 {
 		return false
 	}
 
@@ -378,7 +378,7 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfPVN(p *Proof) bool {
 	}
 
 	present := prevote.Signers().Contains(p.OffenderIndex)
-	if !present || prevote.Code() != message.PrevoteCode || prevote.Value() == nilValue {
+	if !present || prevote.Code() != message.PrevoteCode || prevote.Value() == cmn.NilValue {
 		return false
 	}
 
@@ -400,38 +400,50 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfPVN(p *Proof) bool {
 	// is different from the value preVoted, and the other ones are preCommits of nil.
 	preCommits := p.Evidences[1:]
 
-	lastIndex := len(preCommits) - 1
-
-	for i, pc := range preCommits {
+	// Single precommit as the evidence field, process it.
+	if len(preCommits) == 1 {
+		pc := preCommits[0]
 		preC, ok := pc.(*message.Precommit)
 		if !ok {
 			return false
 		}
-
 		if pc.Code() != message.PrecommitCode || !preC.Signers().Contains(p.OffenderIndex) || pc.R() >= prevote.R() {
 			return false
 		}
+		return pc.R()+1 == prevote.R() && pc.Value() != cmn.NilValue && pc.Value() != prevote.Value()
+	}
 
-		// preCommit at R'
-		if i == 0 {
-			if pc.Value() == nilValue || pc.Value() == prevote.Value() {
+	// Otherwise, we have to process aggregated precommits from the aggregated precommits.
+	if p.DistinctPrecommits.Len() > 0 {
+		preCommits := p.DistinctPrecommits.MsgSigners
+		lastIndex := len(preCommits) - 1
+		for i, pc := range preCommits {
+			// as height and msg code was checked at validate phase, thus we just check round and values at below.
+			if !pc.Contains(p.OffenderIndex) || pc.Round >= prevote.R() {
 				return false
 			}
-		} else {
-			// preCommits at between R' and R-1, they should be nil.
-			if pc.Value() != nilValue {
+
+			// preCommit at R'
+			if i == 0 {
+				if pc.Value == cmn.NilValue || pc.Value == prevote.Value() {
+					return false
+				}
+			} else {
+				// preCommits at between R' and R-1, they should be nil.
+				if pc.Value != cmn.NilValue {
+					return false
+				}
+			}
+
+			// check if there is round gaps between R' and R-1.
+			if i < lastIndex && preCommits[i+1].Round-pc.Round > 1 {
 				return false
 			}
-		}
 
-		// check if there is round gaps between R' and R-1.
-		if i < lastIndex && preCommits[i+1].R()-pc.R() > 1 {
-			return false
-		}
-
-		// check round gap for preCommit at R-1 and R.
-		if i == lastIndex {
-			return pc.R()+1 == prevote.R()
+			// check round gap for preCommit at R-1 and R.
+			if i == lastIndex {
+				return pc.Round+1 == prevote.R()
+			}
 		}
 	}
 
@@ -439,7 +451,7 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfPVN(p *Proof) bool {
 }
 
 // check if the proof of challenge of PVO is valid.
-func (c *MisbehaviourVerifier) validMisbehaviourOfPVO(p *Proof, committee types.Committee) bool {
+func (c *MisbehaviourVerifier) validMisbehaviourOfPVO(p *Proof, committee *types.Committee) bool {
 	if len(p.Evidences) < 2 {
 		return false
 	}
@@ -449,7 +461,7 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfPVO(p *Proof, committee types.
 	}
 
 	present := prevote.Signers().Contains(p.OffenderIndex)
-	if !present || prevote.Code() != message.PrevoteCode || prevote.Value() == nilValue {
+	if !present || prevote.Code() != message.PrevoteCode || prevote.Value() == cmn.NilValue {
 		return false
 	}
 	// check if the corresponding proposal of preVote is presented.
@@ -475,7 +487,7 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfPVO(p *Proof, committee types.
 			return false
 		}
 
-		if pv.Code() != message.PrevoteCode || pv.R() != validRound || pv.Value() == nilValue ||
+		if pv.Code() != message.PrevoteCode || pv.R() != validRound || pv.Value() == cmn.NilValue ||
 			pv.Value() == correspondingProposal.Value() || pv.Value() != votedVatVR {
 			return false
 		}
@@ -491,18 +503,19 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfPVO(p *Proof, committee types.
 }
 
 // check if the Proof of challenge of PVO12 is valid.
-// TODO(lorenzo) remove the committee? we probably do not need it
-func (c *MisbehaviourVerifier) validMisbehaviourOfPVO12(p *Proof, _ types.Committee) bool {
-	if len(p.Evidences) < 2 {
+func (c *MisbehaviourVerifier) validMisbehaviourOfPVO12(p *Proof) bool {
+	// if there is no evidence or there is unexpected number of msg evidence field, return false to prevent DoS attack.
+	if len(p.Evidences) == 0 || len(p.Evidences) > 2 {
 		return false
 	}
+
 	prevote, ok := p.Message.(*message.Prevote)
 	if !ok {
 		return false
 	}
 
 	present := prevote.Signers().Contains(p.OffenderIndex)
-	if !present || prevote.Code() != message.PrevoteCode || prevote.Value() == nilValue {
+	if !present || prevote.Code() != message.PrevoteCode || prevote.Value() == cmn.NilValue {
 		return false
 	}
 
@@ -522,47 +535,64 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfPVO12(p *Proof, _ types.Commit
 
 	currentRound := correspondingProposal.R()
 	validRound := correspondingProposal.ValidRound()
-	allPreCommits := p.Evidences[1:]
-	// check if there are any msg out of range (validRound, currentRound), and with correct address, height and code.
-	// check if all precommits between range (validRound, currentRound) are presented.
-	// There might have multiple precommits per round due to overlapped aggregation.
-	presentedRounds := make(map[int64]struct{})
-	for _, pc := range allPreCommits {
-		preC, ok := pc.(*message.Precommit)
+
+	precommits := p.Evidences[1:]
+	// Single precommit as the evidence field, process it.
+	if len(precommits) == 1 {
+		preC, ok := precommits[0].(*message.Precommit)
 		if !ok {
 			return false
 		}
-
-		if pc.R() <= validRound || pc.R() >= currentRound || pc.Code() != message.PrecommitCode ||
-			!preC.Signers().Contains(p.OffenderIndex) || pc.H() != prevote.H() {
+		// check if the msg is in range (validRound, currentRound), and with correct signer, height and code.
+		if preC.R() <= validRound || preC.R() >= currentRound || preC.Code() != message.PrecommitCode ||
+			!preC.Signers().Contains(p.OffenderIndex) || preC.H() != prevote.H() ||
+			int(currentRound-validRound)-1 != len(precommits) {
 			return false
 		}
-		presentedRounds[pc.R()] = struct{}{}
+		return preC.Value() != prevote.Value() && preC.Value() != cmn.NilValue
 	}
 
-	if len(presentedRounds) != int(currentRound-validRound)-1 {
-		return false
-	}
+	// we have distinct aggregated precomits
+	if p.DistinctPrecommits.Len() > 0 {
 
-	// If the last precommit for notV is after the last one for V, raise misbehaviour
-	// If all precommits are nil, do not raise misbehaviour. It is a valid correct scenario.
-	lastRoundForV := int64(-1)
-	lastRoundForNotV := int64(-1)
-	for _, pc := range allPreCommits {
-		if pc.Value() == prevote.Value() && pc.R() > lastRoundForV {
-			lastRoundForV = pc.R()
+		allPreCommits := p.DistinctPrecommits.MsgSigners
+		// check if there are interface{} msg out of range (validRound, currentRound), and with correct address, height and code.
+		// check if all precommits between range (validRound, currentRound) are presented.
+		// There might have multiple precommits per round due to overlapped aggregation.
+		presentedRounds := make(map[int64]struct{})
+		for _, pc := range allPreCommits {
+			// as the height and code was check at msg validation phase, thus we just check round and signers at below.
+			if pc.Round <= validRound || pc.Round >= currentRound || !pc.Contains(p.OffenderIndex) {
+				return false
+			}
+			presentedRounds[pc.Round] = struct{}{}
 		}
 
-		if pc.Value() != prevote.Value() && pc.Value() != nilValue && pc.R() > lastRoundForNotV {
-			lastRoundForNotV = pc.R()
+		if len(presentedRounds) != int(currentRound-validRound)-1 {
+			return false
 		}
-	}
 
-	return lastRoundForNotV > lastRoundForV
+		// If the last precommit for notV is after the last one for V, raise misbehaviour
+		// If all precommits are nil, do not raise misbehaviour. It is a valid correct scenario.
+		lastRoundForV := int64(-1)
+		lastRoundForNotV := int64(-1)
+		for _, pc := range allPreCommits {
+			if pc.Value == prevote.Value() && pc.Round > lastRoundForV {
+				lastRoundForV = pc.Round
+			}
+
+			if pc.Value != prevote.Value() && pc.Value != cmn.NilValue && pc.Round > lastRoundForNotV {
+				lastRoundForNotV = pc.Round
+			}
+		}
+
+		return lastRoundForNotV > lastRoundForV
+	}
+	return false
 }
 
 // check if the Proof of challenge of C is valid.
-func (c *MisbehaviourVerifier) validMisbehaviourOfC(p *Proof, committee types.Committee) bool {
+func (c *MisbehaviourVerifier) validMisbehaviourOfC(p *Proof, committee *types.Committee) bool {
 	if len(p.Evidences) == 0 {
 		return false
 	}
@@ -571,7 +601,7 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfC(p *Proof, committee types.Co
 		return false
 	}
 	present := preCommit.Signers().Contains(p.OffenderIndex)
-	if !present || preCommit.Code() != message.PrecommitCode || preCommit.Value() == nilValue {
+	if !present || preCommit.Code() != message.PrecommitCode || preCommit.Value() == cmn.NilValue {
 		return false
 	}
 
@@ -597,7 +627,7 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfC(p *Proof, committee types.Co
 
 // InnocenceVerifier implemented as a native contract to validate an innocence Proof.
 type InnocenceVerifier struct {
-	chain ChainContext
+	address common.Address
 }
 
 // RequiredGas the gas cost to execute this Proof validator contract, weighted by input data size.
@@ -609,34 +639,32 @@ func (c *InnocenceVerifier) RequiredGas(input []byte) uint64 {
 // Run InnocenceVerifier, take the rlp encoded Proof of innocence, decode it and validate it, if the Proof is valid, then
 // return the rlp hash of msg and the rlp hash of msg signer as the valid identity for on-chain management of proofs,
 // AC need the check the value returned to match the ID which is on challenge, to remove the challenge from chain.
-func (c *InnocenceVerifier) Run(input []byte, blockNumber uint64, _ *vm.EVM, _ common.Address) ([]byte, error) {
-	if len(input) <= 32 || blockNumber == 0 {
+func (c *InnocenceVerifier) Run(input []byte, blockNumber uint64, e *vm.EVM, _ common.Address) ([]byte, error) {
+	if len(input) == 0 || blockNumber == 0 {
 		return failureReturn, nil
 	}
-	// the 1st 32 bytes are length of bytes array in solidity, take RLP bytes after it.
-	p, err := decodeRawProof(input[32:])
+
+	p, err := decodeRawProof(input)
 	if err != nil {
 		return failureReturn, nil
 	}
 
-	h := p.Message.H()
-	lastHeader := c.chain.GetHeaderByNumber(h - 1)
-	if lastHeader == nil {
+	committee, err := committeeByHeight(p.Message.H(), e, c.address)
+	if err != nil {
+		return failureReturn, err
+	}
+
+	if err = verifyProofSignatures(committee, p); err != nil {
 		return failureReturn, nil
 	}
 
-	if err = verifyProofSignatures(lastHeader, p); err != nil {
-		return failureReturn, nil
-	}
-
-	committee := lastHeader.Committee
 	if !verifyInnocenceProof(p, committee) {
 		return failureReturn, nil
 	}
-	return validReturn(p.Message, committee[p.OffenderIndex].Address, p.Rule), nil
+	return validReturn(p.Message, committee.Members[p.OffenderIndex].Address, p.Rule), nil
 }
 
-func verifyInnocenceProof(p *Proof, committee types.Committee) bool {
+func verifyInnocenceProof(p *Proof, committee *types.Committee) bool {
 	// rule engine only have 4 kind of provable accusation for the time being.
 	switch p.Rule {
 	case autonity.PO:
@@ -653,7 +681,7 @@ func verifyInnocenceProof(p *Proof, committee types.Committee) bool {
 }
 
 // check if the Proof of innocent of PO is valid.
-func validInnocenceProofOfPO(p *Proof, committee types.Committee) bool {
+func validInnocenceProofOfPO(p *Proof, committee *types.Committee) bool {
 	// check if there is quorum number of prevote at the same value on the same valid round
 	proposal, ok := p.Message.(*message.LightProposal)
 	if !ok {
@@ -693,7 +721,7 @@ func validInnocenceProofOfPVN(p *Proof) bool {
 	if !ok {
 		return false
 	}
-	if !(preVote.Code() == message.PrevoteCode && preVote.Value() != nilValue) {
+	if !(preVote.Code() == message.PrevoteCode && preVote.Value() != cmn.NilValue) {
 		return false
 	}
 
@@ -713,13 +741,13 @@ func validInnocenceProofOfPVN(p *Proof) bool {
 }
 
 // check if the Proof of innocent of PVO is valid.
-func validInnocenceProofOfPVO(p *Proof, committee types.Committee) bool {
+func validInnocenceProofOfPVO(p *Proof, committee *types.Committee) bool {
 	// check if there is quorum number of prevote at the same value on the same valid round
 	preVote, ok := p.Message.(*message.Prevote)
 	if !ok {
 		return false
 	}
-	if !(preVote.Code() == message.PrevoteCode && preVote.Value() != nilValue) {
+	if !(preVote.Code() == message.PrevoteCode && preVote.Value() != cmn.NilValue) {
 		return false
 	}
 
@@ -758,12 +786,12 @@ func validInnocenceProofOfPVO(p *Proof, committee types.Committee) bool {
 }
 
 // check if the Proof of innocent of C1 is valid.
-func validInnocenceProofOfC1(p *Proof, committee types.Committee) bool {
+func validInnocenceProofOfC1(p *Proof, committee *types.Committee) bool {
 	preCommit, ok := p.Message.(*message.Precommit)
 	if !ok {
 		return false
 	}
-	if preCommit.Value() == nilValue {
+	if preCommit.Value() == cmn.NilValue {
 		return false
 	}
 	// check quorum prevotes for V at the same round, there is no vote for other value.
@@ -825,14 +853,14 @@ func decodeRawProof(b []byte) (*Proof, error) {
 }
 
 // verifyProofSignatures checks if the consensus message is from valid member of the committee.
-func verifyProofSignatures(lastHeader *types.Header, p *Proof) error {
+func verifyProofSignatures(committee *types.Committee, p *Proof) error {
 	// before signature verification, check if the offender index is valid
-	if p.OffenderIndex >= len(lastHeader.Committee) || p.OffenderIndex < 0 {
+	if p.OffenderIndex >= committee.Len() || p.OffenderIndex < 0 {
 		return errInvalidOffenderIdx
 	}
 
 	// assign power and bls signer key
-	if err := p.Message.PreValidate(lastHeader); err != nil {
+	if err := p.Message.PreValidate(committee, true); err != nil {
 		return err
 	}
 
@@ -842,7 +870,7 @@ func verifyProofSignatures(lastHeader *types.Header, p *Proof) error {
 	}
 
 	// check if the number of evidence msgs are exceeded the max to prevent the abuse of the proof msg.
-	if len(p.Evidences) > maxEvidenceMessages(lastHeader) {
+	if len(p.Evidences) > maxEvidenceMessages(committee.Len()) {
 		return errMaxEvidences
 	}
 
@@ -852,7 +880,7 @@ func verifyProofSignatures(lastHeader *types.Header, p *Proof) error {
 			return errBadHeight
 		}
 
-		if err := msg.PreValidate(lastHeader); err != nil {
+		if err := msg.PreValidate(committee, false); err != nil {
 			return err
 		}
 
@@ -861,10 +889,20 @@ func verifyProofSignatures(lastHeader *types.Header, p *Proof) error {
 		}
 	}
 
+	// pre-validate and validate the highly aggregated precommits.
+	if p.DistinctPrecommits.Len() > 0 {
+		if err := p.DistinctPrecommits.PreValidate(committee, h); err != nil {
+			return err
+		}
+		if err := p.DistinctPrecommits.Validate(); err != nil {
+			return err
+		}
+	}
+
 	// check offender idx match with the p.Message.Signer() or Signers().Has(offenderIdx)
 	switch m := p.Message.(type) {
 	case *message.LightProposal:
-		if lastHeader.Committee[p.OffenderIndex].Address != m.Signer() {
+		if committee.Members[p.OffenderIndex].Address != m.Signer() {
 			return errProofOffender
 		}
 
@@ -879,7 +917,7 @@ func verifyProofSignatures(lastHeader *types.Header, p *Proof) error {
 	return nil
 }
 
-func validMisbehaviourOfEquivocation(proof *Proof, committee types.Committee) bool {
+func validMisbehaviourOfEquivocation(proof *Proof, committee *types.Committee) bool {
 	if len(proof.Evidences) != 1 {
 		return false
 	}
@@ -898,7 +936,7 @@ func validMisbehaviourOfEquivocation(proof *Proof, committee types.Committee) bo
 		}
 
 		if msg1.H() == msg2.H() && msg1.R() == msg2.R() && msg1.Signer() == msg2.Signer() &&
-			msg1.Signer() == committee[proof.OffenderIndex].Address &&
+			msg1.Signer() == committee.Members[proof.OffenderIndex].Address &&
 			(msg1.Value() != msg2.Value() || msg1.ValidRound() != msg2.ValidRound()) {
 			return true
 		}
@@ -943,10 +981,51 @@ func validReturn(m message.Msg, signer common.Address, rule autonity.Rule) []byt
 	return result
 }
 
-func maxEvidenceMessages(header *types.Header) int {
-	committeeSize := len(header.Committee)
+func maxEvidenceMessages(committeeSize int) int {
 	if committeeSize > constants.MaxRound {
 		return committeeSize + 1
 	}
 	return constants.MaxRound + 1
+}
+
+func committeeByHeight(height uint64, evm *vm.EVM, caller common.Address) (*types.Committee, error) {
+	// as the gas of the precompile functions are resolved by its corresponding RequiredGas() interface, thus this gas
+	// consumption of reading committee is not counted into the original TXN, thus it does not make sense to resolve
+	// the gas cap for this call.
+	gas := uint64(math.MaxUint64)
+	packedArgs, err := generated.AutonityAbi.Pack("getEpochByHeight", new(big.Int).SetUint64(height))
+	if err != nil {
+		return nil, err
+	}
+	// Todo(scott): consider using the existing call on the for callEpochByHeight from the autonity package
+	ret, _, err := evm.Call(vm.AccountRef(caller), params.AutonityContractAddress, packedArgs, gas, new(big.Int), false)
+	if err != nil {
+		return nil, err
+	}
+
+	data, err := generated.AutonityAbi.Methods["getEpochByHeight"].Outputs.UnpackValues(ret)
+	if err != nil {
+		return nil, err
+	}
+
+	info := *abi.ConvertType(data[0], new(bindings.IAutonityEpochInfo)).(*bindings.IAutonityEpochInfo)
+
+	if len(info.Committee) == 0 {
+		panic("get empty committee set for height: " + strconv.FormatUint(height, 10))
+	}
+
+	committee := &types.Committee{}
+	for _, member := range info.Committee {
+		committee.Members = append(committee.Members, types.CommitteeMember{
+			Address:           member.Addr,
+			VotingPower:       member.VotingPower,
+			ConsensusKeyBytes: member.ConsensusKey,
+		})
+	}
+	// As the committee is already sorted by the contract, thus we don't need sort again.
+	if err := committee.Enrich(); err != nil {
+		return nil, err
+	}
+
+	return committee, nil
 }

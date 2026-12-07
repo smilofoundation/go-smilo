@@ -122,8 +122,7 @@ func TestAccountabilityGenesis(t *testing.T) {
 	require.NoError(t, DefaultAccountabilityConfig.Validate(), "the default accountability genesis")
 
 	for name, mutate := range map[string]func(*AccountabilityGenesis){
-		"no slashing rate precision (the contract divides by it)": func(a *AccountabilityGenesis) { a.SlashingRatePrecision = 0 },
-		"no innocence proof window":                               func(a *AccountabilityGenesis) { a.InnocenceProofSubmissionWindow = 0 },
+		"no innocence proof window": func(a *AccountabilityGenesis) { a.InnocenceProofSubmissionWindow = 0 },
 	} {
 		genesis := *DefaultAccountabilityConfig
 		mutate(&genesis)
@@ -131,15 +130,15 @@ func TestAccountabilityGenesis(t *testing.T) {
 	}
 }
 
-// Autonity 0.12.1 writes the symbols of the oracle with a dash (NTN-USD), as the oracle servers do; 0.14.0 prices the
-// coins in USDC (NTN-USDC). The supply control contract has every coin which can exist.
+// Autonity 0.12.1 writes the symbols of the oracle with a dash (NTN-USD), as the oracle servers do; 0.14.0 priced the
+// coins in USDC (NTN-USDC), 1.1.1 is back to USD. The supply control contract has every coin which can exist.
 func TestDefaultGenesisOfTheSystemContracts(t *testing.T) {
 	for _, symbol := range append(append([]string{}, OracleInitialSymbols...), DefaultAcuContractGenesis.Symbols...) {
 		require.Contains(t, symbol, "-", "symbol %q", symbol)
 		require.NotContains(t, symbol, "/", "symbol %q", symbol)
 	}
-	require.Contains(t, OracleInitialSymbols, "NTN-USDC")
-	require.Contains(t, OracleInitialSymbols, "ATN-USDC")
+	require.Contains(t, OracleInitialSymbols, "NTN-USD")
+	require.Contains(t, OracleInitialSymbols, "ATN-USD")
 	max := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
 	require.Equal(t, 0, max.Cmp((*big.Int)(DefaultSupplyControlGenesis.InitialAllocation)))
 	require.NoError(t, DefaultAccountabilityConfig.Validate())
@@ -168,4 +167,95 @@ func TestInflationCurveConvexityIsReadBack(t *testing.T) {
 	var tooBig SignedHexOrDecimal256
 	require.Error(t, json.Unmarshal([]byte(`"0x8000000000000000000000000000000000000000000000000000000000000000"`), &tooBig))
 	require.Error(t, json.Unmarshal([]byte(`"-12x"`), &tooBig))
+}
+
+// SetDefaults fills every protocol contract which the genesis leaves out (Autonity 1.1.1: the omission accountability
+// and the auctioneer are new), and what it fills is valid.
+func TestSetDefaultsOfTheProtocolContracts(t *testing.T) {
+	config := &ChainConfig{AutonityContractConfig: &AutonityContractGenesis{EpochPeriod: DefaultEpochPeriod}}
+	config.SetDefaults()
+
+	require.NotNil(t, config.AccountabilityConfig)
+	require.NotNil(t, config.OracleContractConfig)
+	require.NotNil(t, config.ASM.ACUContractConfig)
+	require.NotNil(t, config.ASM.SupplyControlConfig)
+	require.NotNil(t, config.ASM.StabilizationContractConfig)
+	require.NotNil(t, config.ASM.AuctioneerContractConfig)
+	require.NotNil(t, config.InflationContractConfig)
+	require.NotNil(t, config.OmissionAccountabilityConfig)
+	require.NotNil(t, config.ASM.AuctioneerContractConfig.LiquidationAuctionDuration)
+	require.NoError(t, config.AccountabilityConfig.Validate())
+}
+
+// The provable fault accountability and the omission accountability depend on each other and on the epoch period: a
+// genesis which breaks one of the rules makes the contract divide by zero or never find a fault.
+func TestPrepareProtocolContracts(t *testing.T) {
+	valid := func() *ChainConfig {
+		config := &ChainConfig{AutonityContractConfig: &AutonityContractGenesis{EpochPeriod: 100, ClusteringThreshold: 64}}
+		config.SetDefaults()
+		config.AccountabilityConfig = &AccountabilityGenesis{}
+		*config.AccountabilityConfig = *DefaultAccountabilityConfig
+		config.OmissionAccountabilityConfig = &OmissionAccountabilityGenesis{}
+		*config.OmissionAccountabilityConfig = *DefaultOmissionAccountabilityConfig
+		return config
+	}
+	require.NoError(t, valid().PrepareProtocolContracts())
+
+	for name, mutate := range map[string]func(*ChainConfig){
+		"no clustering threshold": func(c *ChainConfig) { c.AutonityContractConfig.ClusteringThreshold = 0 },
+		"no autonity config":      func(c *ChainConfig) { c.AutonityContractConfig = nil },
+		"past performance weight above the threshold": func(c *ChainConfig) {
+			c.OmissionAccountabilityConfig.PastPerformanceWeight = c.OmissionAccountabilityConfig.InactivityThreshold + 1
+		},
+		"no look back window": func(c *ChainConfig) { c.OmissionAccountabilityConfig.LookbackWindow = 0 },
+		"delta below 2":       func(c *ChainConfig) { c.OmissionAccountabilityConfig.Delta = 1 },
+		"epoch shorter than delta and look back": func(c *ChainConfig) {
+			c.AutonityContractConfig.EpochPeriod = c.OmissionAccountabilityConfig.Delta + c.OmissionAccountabilityConfig.LookbackWindow - 1
+		},
+		"accountability range not above its delta":      func(c *ChainConfig) { c.AccountabilityConfig.Range = c.AccountabilityConfig.Delta },
+		"accountability range not above omission delta": func(c *ChainConfig) { c.AccountabilityConfig.Range = c.OmissionAccountabilityConfig.Delta },
+		"accountability range not a multiple of 4":      func(c *ChainConfig) { c.AccountabilityConfig.Range++ },
+	} {
+		config := valid()
+		mutate(config)
+		require.Error(t, config.PrepareProtocolContracts(), name)
+	}
+}
+
+// A genesis of an earlier release has no omission accountability section and an epoch which can be shorter than the
+// default look-back window: the look-back window is shortened, and the genesis stays valid.
+func TestOmissionLookbackWindowFollowsAShortEpoch(t *testing.T) {
+	for _, epoch := range []uint64{30, 44, 45, 50, 100} {
+		config := &ChainConfig{AutonityContractConfig: &AutonityContractGenesis{EpochPeriod: epoch, ClusteringThreshold: 64}}
+		config.SetDefaults()
+		omission := config.OmissionAccountabilityConfig
+		require.Greater(t, epoch, omission.Delta+omission.LookbackWindow-1, "epoch %d", epoch)
+		require.NoError(t, config.PrepareProtocolContracts(), "epoch %d", epoch)
+		if epoch >= DefaultOmissionAccountabilityConfig.Delta+DefaultOmissionAccountabilityConfig.LookbackWindow {
+			require.Equal(t, DefaultOmissionAccountabilityConfig.LookbackWindow, omission.LookbackWindow, "the default is kept when the epoch allows it")
+		}
+	}
+	// an epoch which cannot hold the delta is not repaired: the genesis stays invalid
+	config := &ChainConfig{AutonityContractConfig: &AutonityContractGenesis{EpochPeriod: 4, ClusteringThreshold: 64}}
+	config.SetDefaults()
+	require.Error(t, config.PrepareProtocolContracts())
+	// the default config is not changed by it
+	require.Equal(t, uint64(40), DefaultOmissionAccountabilityConfig.LookbackWindow)
+}
+
+// The oracle contract refuses a vote period which does not fit twice in the epoch ("vote period is too big"): a genesis
+// of an earlier release with a short epoch and no oracle section gets a vote period which fits.
+func TestOracleVotePeriodFollowsAShortEpoch(t *testing.T) {
+	for epoch, want := range map[uint64]uint64{30: 15, 59: 29, 60: 30, 61: 30, 1800: 30} {
+		config := &ChainConfig{AutonityContractConfig: &AutonityContractGenesis{EpochPeriod: epoch}}
+		config.SetDefaults()
+		require.Equal(t, want, config.OracleContractConfig.VotePeriod, "epoch %d", epoch)
+		require.LessOrEqual(t, config.OracleContractConfig.VotePeriod*2, epoch)
+	}
+	// an oracle section of the genesis is not touched, the contract judges it
+	config := &ChainConfig{AutonityContractConfig: &AutonityContractGenesis{EpochPeriod: 30}, OracleContractConfig: &OracleContractGenesis{VotePeriod: 30}}
+	config.SetDefaults()
+	require.Equal(t, uint64(30), config.OracleContractConfig.VotePeriod)
+	// and the default is not changed by the others
+	require.Equal(t, OracleVotePeriod, DefaultGenesisOracleConfig.VotePeriod)
 }
