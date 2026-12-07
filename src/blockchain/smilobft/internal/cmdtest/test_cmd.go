@@ -237,7 +237,7 @@ func (tt *TestCmd) Kill() {
 }
 
 func (tt *TestCmd) withKillTimeout(fn func()) {
-	timeout := time.AfterFunc(5*time.Second, func() {
+	timeout := time.AfterFunc(30*time.Second, func() { // 5 s in go-ethereum: a loaded machine needs more to start geth
 		tt.Log("killing the child process (timeout)")
 		tt.Kill()
 	})
