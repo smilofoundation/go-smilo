@@ -73,8 +73,8 @@ type clientPool struct {
 	connectedMap                     map[enode.ID]*clientInfo
 	posBalanceMap                    map[enode.ID]*posBalance
 	negBalanceMap                    map[string]*negBalance
-	connectedQueue                   *prque.LazyQueue
-	posBalanceQueue, negBalanceQueue *prque.Prque
+	connectedQueue                   *prque.LazyQueue[int64, any]
+	posBalanceQueue, negBalanceQueue *prque.Prque[int64, any]
 	posFactors, negFactors           priceFactors
 	posBalanceAccessCounter          int64
 	startupTime                      mclock.AbsTime
@@ -146,9 +146,9 @@ func newClientPool(db ethdb.Database, freeClientCap uint64, queueLimit int, cloc
 		connectedMap:    make(map[enode.ID]*clientInfo),
 		posBalanceMap:   make(map[enode.ID]*posBalance),
 		negBalanceMap:   make(map[string]*negBalance),
-		connectedQueue:  prque.NewLazyQueue(connSetIndex, func(a interface{}) int64 { return connPriority(a, clock.Now()) }, connMaxPriority, clock, lazyQueueRefresh),
-		negBalanceQueue: prque.New(negSetIndex),
-		posBalanceQueue: prque.New(posSetIndex),
+		connectedQueue:  prque.NewLazyQueue[int64, any](connSetIndex, func(a interface{}) int64 { return connPriority(a, clock.Now()) }, connMaxPriority, clock, lazyQueueRefresh),
+		negBalanceQueue: prque.New[int64, any](negSetIndex),
+		posBalanceQueue: prque.New[int64, any](posSetIndex),
 		freeClientCap:   freeClientCap,
 		queueLimit:      queueLimit,
 		removePeer:      removePeer,
@@ -260,7 +260,9 @@ func (f *clientPool) connect(peer clientPeer, capacity uint64) *clientInfo {
 	// client accepted, finish setting it up
 	if nb != nil {
 		delete(f.negBalanceMap, address)
-		f.negBalanceQueue.Remove(nb.queueIndex)
+		if nb.queueIndex >= 0 { // Remove of a negative index was a no-op before go-ethereum 1.11.0
+			f.negBalanceQueue.Remove(nb.queueIndex)
+		}
 	}
 	if e.priority {
 		e.balanceTracker.addCallback(balanceCallbackZero, 0, func() { f.balanceExhausted(id) })
@@ -310,7 +312,10 @@ func (f *clientPool) dropClient(e *clientInfo, now mclock.AbsTime, kick bool) {
 		return
 	}
 	f.finalizeBalance(e, now)
-	f.connectedQueue.Remove(e.queueIndex)
+	// the lazy queue of go-ethereum 1.11.0 no longer ignores a negative index (a client which was popped by MultiPop has -1)
+	if e.queueIndex >= 0 {
+		f.connectedQueue.Remove(e.queueIndex)
+	}
 	delete(f.connectedMap, e.id)
 	f.connectedCapacity -= e.capacity
 	totalConnectedGauge.Update(int64(f.connectedCapacity))
@@ -475,7 +480,9 @@ func (f *clientPool) storePosBalance(b *posBalance) {
 // getPosBalance retrieves a single positive balance entry from cache or the database
 func (f *clientPool) getPosBalance(id enode.ID) *posBalance {
 	if b, ok := f.posBalanceMap[id]; ok {
-		f.posBalanceQueue.Remove(b.queueIndex)
+		if b.queueIndex >= 0 {
+			f.posBalanceQueue.Remove(b.queueIndex)
+		}
 		f.posBalanceAccessCounter--
 		f.posBalanceQueue.Push(b, f.posBalanceAccessCounter)
 		return b
