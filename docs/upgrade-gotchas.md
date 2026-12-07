@@ -457,6 +457,8 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
   - #1030 (a write ahead log for the Tendermint core, 46 commits of August and September 2024): not finished by its own comments (ten `todo` in the added lines, among them "double check if the locked round equals the round of the proposal" and "do we need to stop the client which might corrupted its WAL DB?": a WAL which fails to load resets the message id to 0 and goes on, which can lead to the equivocation it is meant to prevent), no review by a person, and it rewrites `core/core.go`, which has changed under it since (87 lines added and 131 removed in our tree between `v1.10.16.8` and `v1.10.16.10`). Worth doing, as a design of our own with a test that kills the node between a commit and its announcement.
   - #1137 (the go-ethereum core update, 1,320 files): a go-ethereum sync beyond 1.10.16, still in review and blocked; it is a sync of its own (new EVM rules and transaction types), not a change of Autonity.
 
+- The regression build (`build/regression.mod`, `-mod=mod`) compiles go-smilo against the real upstream module, not against `vendor/`. A package frozen in `vendor/` (`log` at 1.13.5, from 1.13.6 on) must therefore also be the version in `regression.mod`, or the Docker specs do not compile (`undefined: log.Lazy`). Check with `go vet -mod=mod -modfile=build/regression.mod ./src/blockchain/regression/...` (the regression repository linked into the tree) before the pull request; vet rewrites the two files, so restore them and put back only the version line and the two `go.sum` lines.
+
 ## Merging and releasing
 
 **TLDR:** one pull request at a time, and claim only what the tagged commit does.
