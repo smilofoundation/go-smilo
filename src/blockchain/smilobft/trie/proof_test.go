@@ -23,7 +23,6 @@ import (
 	mrand "math/rand"
 	"sort"
 	"testing"
-	"time"
 
 	"go-smilo/src/blockchain/smilobft/ethdb/memorydb"
 
@@ -31,10 +30,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"github.com/ethereum/go-ethereum/crypto"
 )
-
-func init() {
-	mrand.Seed(time.Now().Unix())
-}
 
 // makeProvers creates Merkle trie provers based on different implementations to
 // test all variations.
