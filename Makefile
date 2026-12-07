@@ -73,7 +73,15 @@ docker-images: ## Build the images used by the regression tests
 # hence its own modfile.
 REGRESSION_TEST = go test -mod=mod -modfile=build/regression.mod -count=1 -v -timeout 60m
 
-test-regression: docker-images ## Run the docker based regression tests
+# The specs compile go-smilo against a copy of the vendored go-ethereum (build/geth-vendored, with
+# its own go.mod, named by the replace line of build/regression.mod), not against the upstream
+# module: go-smilo freezes packages of it (log, secp256k1, bn256) and takes parts of newer ones.
+regression-geth:
+	rm -rf build/geth-vendored
+	cp -r vendor/github.com/ethereum/go-ethereum build/geth-vendored
+	printf 'module github.com/ethereum/go-ethereum\n\ngo 1.22\n' > build/geth-vendored/go.mod
+
+test-regression: docker-images regression-geth ## Run the docker based regression tests
 	$(REGRESSION_TEST) ./src/blockchain/regression/functional/
 	$(REGRESSION_TEST) ./src/blockchain/regression/smilo/functional/
 	$(REGRESSION_TEST) ./src/blockchain/regression/tendermint/functional/
