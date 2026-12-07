@@ -758,13 +758,18 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 }
 
 func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, coinbase common.Address, gp *core.GasPool) (error, []*types.Log) {
-	snap := env.state.Snapshot()
-	vaultSnap := env.privateState.Snapshot()
+	var (
+		snap      = env.state.Snapshot()
+		vaultSnap = env.privateState.Snapshot()
+		gasLeft   = gp.Gas()
+	)
 
 	receipt, vaultReceipt, err := core.ApplyTransaction(env.chainConfig, bc, &coinbase, gp, env.state, env.privateState, env.header, tx, &env.header.GasUsed, vm.Config{})
 	if err != nil {
 		env.state.RevertToSnapshot(snap)
 		env.privateState.RevertToSnapshot(vaultSnap)
+		// the gas of a transaction which is not included is given back to the block (go-ethereum 1.11.3, #26...)
+		gp.SetGas(gasLeft)
 		return err, nil
 	}
 	env.txs = append(env.txs, tx)
