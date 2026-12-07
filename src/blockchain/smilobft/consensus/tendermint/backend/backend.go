@@ -196,7 +196,11 @@ type future struct {
 	maxHeight           uint64                                      // highest future height buffered in the message store
 	size                uint64                                      // number of messages in the message store
 	lastProcessedHeight uint64                                      // last future height processed by Core. It is needed to avoid race condition which could delay a message.
+	heightThreshold     uint64                                      // messages up to this many heights ahead of the core are always buffered (see params.BootingTime)
 	sync.RWMutex
+	// the epoch info used to tell whether a message is too far in the future, guarded by the lock above
+	nextEpochBlock uint64
+	epochPeriod    uint64
 }
 
 type jailed struct {

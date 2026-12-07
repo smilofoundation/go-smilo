@@ -444,7 +444,15 @@ func TestBackendGetContractABI(t *testing.T) {
 // block by one node. Otherwise, if n is larger than 1, we have to generate
 // other fake events to process Istanbul.
 func newBlockChain(n int) (*core.BlockChain, *Backend) {
+	return newBlockChainWithConfig(n, nil)
+}
+
+// newBlockChainWithConfig is newBlockChain with a change of the chain config before the genesis block is committed.
+func newBlockChainWithConfig(n int, modify func(config *params.ChainConfig)) (*core.BlockChain, *Backend) {
 	genesis, nodeKeys, consensusKeys := getGenesisAndKeys(n)
+	if modify != nil {
+		modify(genesis.Config)
+	}
 
 	memDB := rawdb.NewMemoryDatabase()
 	msgStore := tdmcore.NewMsgStore()
