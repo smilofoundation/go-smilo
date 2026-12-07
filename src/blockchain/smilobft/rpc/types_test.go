@@ -22,7 +22,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/math"
+	"math"
 )
 
 func TestBlockNumberJSONUnmarshal(t *testing.T) {

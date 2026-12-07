@@ -17,6 +17,7 @@
 package vm
 
 import (
+	stdmath "math"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -28,7 +29,6 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -564,13 +564,13 @@ func TestUpgradeContract(t *testing.T) {
 			common.HexToAddress("0x00000000000000000000000000000000000000000"),
 		}
 		for i := range tests {
-			_, _, err := RunPrecompiledContract(&Upgrader{}, createInput(params.AutonityContractAddress), math.MaxUint64, 3, nil, tests[i])
+			_, _, err := RunPrecompiledContract(&Upgrader{}, createInput(params.AutonityContractAddress), stdmath.MaxUint64, 3, nil, tests[i])
 			require.Error(t, err, errUnauthorized)
 		}
 		statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 		_, _, err := RunPrecompiledContract(&Upgrader{},
 			createInput(params.AutonityContractAddress),
-			math.MaxUint64, 3,
+			stdmath.MaxUint64, 3,
 			NewEVM(BlockContext{}, TxContext{}, statedb, statedb, params.TestChainConfig, Config{}),
 			params.UpgradeManagerContractAddress,
 		)
@@ -582,7 +582,7 @@ func TestUpgradeContract(t *testing.T) {
 		for i := range params.ProtocolContracts {
 			statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 			evm := NewEVM(BlockContext{}, TxContext{}, statedb, statedb, params.TestChainConfig, Config{})
-			_, _, err := RunPrecompiledContract(&Upgrader{}, createInput(params.ProtocolContracts[i]), math.MaxUint64, 3, evm, params.UpgradeManagerContractAddress)
+			_, _, err := RunPrecompiledContract(&Upgrader{}, createInput(params.ProtocolContracts[i]), stdmath.MaxUint64, 3, evm, params.UpgradeManagerContractAddress)
 			require.NoError(t, err)
 		}
 	})
@@ -596,7 +596,7 @@ func TestUpgradeContract(t *testing.T) {
 		for i := range tests {
 			statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 			evm := NewEVM(BlockContext{}, TxContext{}, statedb, statedb, params.TestChainConfig, Config{})
-			_, _, err := RunPrecompiledContract(&Upgrader{}, createInput(tests[i]), math.MaxUint64, 3, evm, params.UpgradeManagerContractAddress)
+			_, _, err := RunPrecompiledContract(&Upgrader{}, createInput(tests[i]), stdmath.MaxUint64, 3, evm, params.UpgradeManagerContractAddress)
 			require.Error(t, err, errBadUpgradeTarget)
 		}
 	})

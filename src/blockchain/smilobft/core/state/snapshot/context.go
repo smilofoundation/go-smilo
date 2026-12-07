@@ -20,14 +20,14 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	stdmath "math"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/math"
+	"github.com/ethereum/go-ethereum/log"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/ethdb/memorydb"
-	"github.com/ethereum/go-ethereum/log"
 )
 
 const (
@@ -74,7 +74,7 @@ func (gs *generatorStats) Log(msg string, root common.Hash, marker []byte) {
 	// Calculate the estimated indexing time based on current stats
 	if len(marker) > 0 {
 		if done := binary.BigEndian.Uint64(marker[:8]) - gs.origin; done > 0 {
-			left := math.MaxUint64 - binary.BigEndian.Uint64(marker[:8])
+			left := stdmath.MaxUint64 - binary.BigEndian.Uint64(marker[:8])
 
 			speed := done/uint64(time.Since(gs.start)/time.Millisecond+1) + 1 // +1s to avoid division by zero
 			ctx = append(ctx, []interface{}{

@@ -22,8 +22,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"go-smilo/src/blockchain/smilobft/private"
+	stdmath "math"
 	"math/big"
 	"strings"
 	"time"
@@ -422,7 +424,7 @@ func (s *PersonalAccountAPI) UnlockAccount(ctx context.Context, addr common.Addr
 		return false, errors.New("account unlock with HTTP access is forbidden")
 	}
 
-	const max = uint64(time.Duration(math.MaxInt64) / time.Second)
+	const max = uint64(time.Duration(stdmath.MaxInt64) / time.Second)
 	var d time.Duration
 	if duration == nil {
 		d = 300 * time.Second
@@ -1011,7 +1013,7 @@ func DoCall(ctx context.Context, b Backend, args TransactionArgs, blockNrOrHash 
 	}()
 
 	// Execute the message.
-	gp := new(core.GasPool).AddGas(math.MaxUint64)
+	gp := new(core.GasPool).AddGas(stdmath.MaxUint64)
 	result, err := core.ApplyMessage(evm, msg, gp)
 	if err := vmError(); err != nil {
 		return nil, err
@@ -1229,8 +1231,8 @@ func DoEstimateGas(ctx context.Context, b Backend, args TransactionArgs, blockNr
 		intrinsicGasPrivate, _ := core.IntrinsicGas(common.Hex2Bytes(maxPrivateIntrinsicDataHex), accessList, args.To == nil, homestead, istanbul)
 
 		if intrinsicGasPrivate > intrinsicGasPublic {
-			if math.MaxUint64-hi < intrinsicGasPrivate-intrinsicGasPublic {
-				log.Debug("Reject transactions that have intrinsic gas bigger than public intrinsic gas allowed", "args.Value", args.Value, "intrinsicGasPrivate", intrinsicGasPrivate, "intrinsicGasPublic", intrinsicGasPublic, " math.MaxUint64-hi", math.MaxUint64-hi, "hi", hi)
+			if stdmath.MaxUint64-hi < intrinsicGasPrivate-intrinsicGasPublic {
+				log.Debug("Reject transactions that have intrinsic gas bigger than public intrinsic gas allowed", "args.Value", args.Value, "intrinsicGasPrivate", intrinsicGasPrivate, "intrinsicGasPublic", intrinsicGasPublic, " stdmath.MaxUint64-hi", stdmath.MaxUint64-hi, "hi", hi)
 				return 0, fmt.Errorf("private intrinsic gas addition exceeds allowance")
 			}
 			return hexutil.Uint64(hi + (intrinsicGasPrivate - intrinsicGasPublic)), nil
@@ -1425,7 +1427,7 @@ func newRPCTransaction(tx *types.Transaction, blockHash common.Hash, blockNumber
 		// if the transaction has been mined, compute the effective gas price
 		if baseFee != nil && blockHash != (common.Hash{}) {
 			// price = min(tip, gasFeeCap - baseFee) + baseFee
-			price := math.BigMin(new(big.Int).Add(tx.GasTipCap(), baseFee), tx.GasFeeCap())
+			price := cmn.BigMin(new(big.Int).Add(tx.GasTipCap(), baseFee), tx.GasFeeCap())
 			result.GasPrice = (*hexutil.Big)(price)
 		} else {
 			result.GasPrice = (*hexutil.Big)(tx.GasFeeCap())

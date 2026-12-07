@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	stdmath "math"
 	"math/big"
 	"strings"
 	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/log"
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
 	"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
@@ -83,7 +83,7 @@ func (c *evmContract) ABI() *abi.ABI {
 // Callers should use the contract ABI to pack and unpack the args and result.
 // It returns the amount of gas used for the call
 func (c *evmContract) callContractFunc(statedb vm.StateDB, header *types.Header, contractAddress common.Address, packedArgs []byte) ([]byte, uint64, error) {
-	gas := uint64(math.MaxUint64)
+	gas := uint64(stdmath.MaxUint64)
 	evm := c.evmProvider(header, params.DeployerAddress, statedb)
 	packedResult, leftOverGas, err := evm.Call(vm.AccountRef(params.DeployerAddress), contractAddress, packedArgs, gas, new(big.Int), false)
 	usedGas := gas - leftOverGas
@@ -91,7 +91,7 @@ func (c *evmContract) callContractFunc(statedb vm.StateDB, header *types.Header,
 }
 
 func (c *evmContract) callContractFuncAs(statedb vm.StateDB, header *types.Header, contractAddress common.Address, origin common.Address, packedArgs []byte) ([]byte, error) {
-	gas := uint64(math.MaxUint64)
+	gas := uint64(stdmath.MaxUint64)
 	evm := c.evmProvider(header, origin, statedb)
 	packedResult, _, err := evm.Call(vm.AccountRef(origin), contractAddress, packedArgs, gas, new(big.Int), false)
 	return packedResult, err

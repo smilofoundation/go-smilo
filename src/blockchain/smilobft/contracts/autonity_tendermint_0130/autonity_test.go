@@ -8,6 +8,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
+	stdmath "math"
 	"math/big"
 	"math/rand"
 	"net"
@@ -28,7 +29,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/params/generated"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
@@ -280,7 +280,7 @@ func initializeEvm(abi *abi.ABI) (*state.StateDB, *vm.EVM, *evmContract, error) 
 }
 
 func deployContract(byteCode []byte, args []byte, deployer common.Address, evm *vm.EVM) (common.Address, error) {
-	gas := uint64(math.MaxUint64)
+	gas := uint64(stdmath.MaxUint64)
 	value := common.Big0
 	data := append(byteCode, args...)
 	_, contractAddress, _, err := evm.Create(vm.AccountRef(deployer), data, gas, value, false)

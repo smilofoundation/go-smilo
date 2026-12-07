@@ -3,11 +3,11 @@ package autonity_tendermint_0130
 import (
 	"errors"
 	"fmt"
+	stdmath "math"
 	"math/big"
 	"reflect"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/metrics"
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
@@ -79,7 +79,7 @@ func AutonityContractCall(autonityAbi *abi.ABI, evm *vm.EVM, function string, re
 		vm.AccountRef(params.DeployerAddress),
 		params.AutonityContractAddress,
 		packedArgs,
-		math.MaxUint64,
+		stdmath.MaxUint64,
 		common.Big0,
 		false,
 	)

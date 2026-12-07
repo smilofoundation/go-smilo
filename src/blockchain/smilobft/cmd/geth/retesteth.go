@@ -34,6 +34,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/rpc"
 	"go-smilo/src/blockchain/smilobft/trie"
+	stdmath "math"
 	"math/big"
 	"os"
 	"os/signal"
@@ -644,7 +645,7 @@ func (api *RetestethAPI) AccountRange(ctx context.Context,
 		header *types.Header
 		block  *types.Block
 	)
-	if (*big.Int)(blockHashOrNumber).Cmp(big.NewInt(math.MaxInt64)) > 0 {
+	if (*big.Int)(blockHashOrNumber).Cmp(big.NewInt(stdmath.MaxInt64)) > 0 {
 		blockHash := common.BigToHash((*big.Int)(blockHashOrNumber))
 		header = api.blockchain.GetHeaderByHash(blockHash)
 		block = api.blockchain.GetBlockByHash(blockHash)
@@ -753,7 +754,7 @@ func (api *RetestethAPI) StorageRangeAt(ctx context.Context,
 		header *types.Header
 		block  *types.Block
 	)
-	if (*big.Int)(blockHashOrNumber).Cmp(big.NewInt(math.MaxInt64)) > 0 {
+	if (*big.Int)(blockHashOrNumber).Cmp(big.NewInt(stdmath.MaxInt64)) > 0 {
 		blockHash := common.BigToHash((*big.Int)(blockHashOrNumber))
 		header = api.blockchain.GetHeaderByHash(blockHash)
 		block = api.blockchain.GetBlockByHash(blockHash)
