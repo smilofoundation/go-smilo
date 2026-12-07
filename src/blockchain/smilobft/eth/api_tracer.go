@@ -871,11 +871,11 @@ func (api *PrivateDebugAPI) traceTx(ctx context.Context, message core.Message, t
 		if len(result.Revert()) > 0 {
 			returnVal = fmt.Sprintf("%x", result.Revert())
 		}
-		return &ethapi.ExecutionResult{
+		return &logger.ExecutionResult{
 			Gas:         result.UsedGas,
 			Failed:      result.Failed(),
 			ReturnValue: returnVal,
-			StructLogs:  ethapi.FormatLogs(tracer.StructLogs()),
+			StructLogs:  logger.FormatLogs(tracer.StructLogs()),
 		}, nil
 
 	case tracers.Tracer:

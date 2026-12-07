@@ -359,7 +359,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		BloomCache:         uint64(cacheLimit),
 		EventMux:           eth.eventMux,
 		Checkpoint:         checkpoint,
-		PeerRequiredBlocks: config.PeerRequiredBlocks,
+		RequiredBlocks:     config.RequiredBlocks,
 
 		PublicKey:                &stack.GetNodeKey().PublicKey,
 		EnableNodePermissionFlag: config.EnableNodePermissionFlag,

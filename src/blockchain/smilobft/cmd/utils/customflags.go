@@ -154,11 +154,11 @@ func (b *bigValue) String() string {
 }
 
 func (b *bigValue) Set(s string) error {
-	int, ok := math.ParseBig256(s)
+	intVal, ok := math.ParseBig256(s)
 	if !ok {
 		return errors.New("invalid integer syntax")
 	}
-	*b = (bigValue)(*int)
+	*b = (bigValue)(*intVal)
 	return nil
 }
 
@@ -172,6 +172,14 @@ func (f BigFlag) String() string {
 
 func (f BigFlag) Apply(set *flag.FlagSet) {
 	eachName(f.Name, func(name string) {
+		// go-ethereum 1.10.18 always starts from zero here. Ours has flags with a default (--minblocksemptymining is
+		// 20,000,000: with zero the Sport and SportDAO chains stop making empty blocks, and the e2e network never got a block).
+		// a copy: the parsing sets the value in place, and the declared default stays as it was
+		if f.Value == nil {
+			f.Value = new(big.Int)
+		} else {
+			f.Value = new(big.Int).Set(f.Value)
+		}
 		set.Var((*bigValue)(f.Value), f.Name, f.Usage)
 	})
 }

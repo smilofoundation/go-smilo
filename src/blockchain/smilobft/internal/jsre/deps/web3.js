@@ -13659,4 +13659,3 @@ require=(function e(t,n,r){function s(o,u){if(!n[o]){if(!t[o]){var a=typeof requ
         module.exports = Web3;
 
     },{"./lib/web3":22}]},{},["web3"])
-//# sourceMappingURL=web3-light.js.map

@@ -609,7 +609,7 @@ func (c *blake2F) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([]byte,
 	// Parse the input into the Blake2b call parameters
 	var (
 		rounds = binary.BigEndian.Uint32(input[0:4])
-		final  = (input[212] == blake2FFinalBlockBytes)
+		final  = input[212] == blake2FFinalBlockBytes
 
 		h [8]uint64
 		m [16]uint64
