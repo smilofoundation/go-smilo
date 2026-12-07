@@ -473,7 +473,7 @@ func New(config Config) *Ethash {
 		caches:   newlru("cache", config.CachesInMem, newCache),
 		datasets: newlru("dataset", config.DatasetsInMem, newDataset),
 		update:   make(chan struct{}),
-		hashrate: metrics.NewMeterForced(),
+		hashrate: metrics.NewMeter(), // a nil meter when the metrics are off (NewMeterForced is gone since go-ethereum 1.13.1): the hashrate is 0 then
 	}
 	return ethash
 }
@@ -486,7 +486,7 @@ func NewTester() *Ethash {
 		caches:   newlru("cache", 1, newCache),
 		datasets: newlru("dataset", 1, newDataset),
 		update:   make(chan struct{}),
-		hashrate: metrics.NewMeterForced(),
+		hashrate: metrics.NewMeter(), // a nil meter when the metrics are off (NewMeterForced is gone since go-ethereum 1.13.1): the hashrate is 0 then
 	}
 	return ethash
 }
@@ -663,12 +663,12 @@ func (ethash *Ethash) SetThreads(threads int) {
 func (ethash *Ethash) Hashrate() float64 {
 	// Short circuit if we are run the ethash in normal/test mode.
 	if ethash.config.PowMode != ModeNormal && ethash.config.PowMode != ModeTest {
-		return ethash.hashrate.Rate1()
+		return ethash.hashrate.Snapshot().Rate1()
 	}
 	var res = make(chan uint64, 1)
 
 	// Gather total submitted hash rate of remote sealers.
-	return ethash.hashrate.Rate1() + float64(<-res)
+	return ethash.hashrate.Snapshot().Rate1() + float64(<-res)
 }
 
 // APIs implements consensus.Engine, returning the user facing RPC APIs.
