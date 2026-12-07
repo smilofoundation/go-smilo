@@ -18,6 +18,7 @@
 package eth
 
 import (
+	"time"
 	"context"
 	"errors"
 	"fmt"
@@ -26,7 +27,6 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/ethereum/go-ethereum/event"
 
@@ -65,7 +65,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/eth/downloader"
 	"go-smilo/src/blockchain/smilobft/eth/ethconfig"
-	"go-smilo/src/blockchain/smilobft/eth/filters"
 	"go-smilo/src/blockchain/smilobft/eth/gasprice"
 	"go-smilo/src/blockchain/smilobft/eth/protocols/eth"
 	"go-smilo/src/blockchain/smilobft/eth/protocols/snap"
@@ -576,23 +575,15 @@ func (s *Smilo) APIs() []rpc.API {
 	return append(apis, []rpc.API{
 		{
 			Namespace: "eth",
-			Version:   "1.0",
 			Service:   NewEthereumAPI(s),
 		}, {
 			Namespace: "miner",
-			Version:   "1.0",
 			Service:   NewMinerAPI(s),
 		}, {
 			Namespace: "eth",
-			Version:   "1.0",
 			Service:   downloader.NewDownloaderAPI(s.handler.downloader, s.eventMux),
 		}, {
-			Namespace: "eth",
-			Version:   "1.0",
-			Service:   filters.NewFilterAPI(s.APIBackend, false, 5*time.Minute),
-		}, {
 			Namespace: "admin",
-			Version:   "1.0",
 			Service:   NewAdminAPI(s),
 		}, {
 			Namespace: "debug",
@@ -600,7 +591,6 @@ func (s *Smilo) APIs() []rpc.API {
 			Service:   NewDebugAPI(s.chainConfig, s),
 		}, {
 			Namespace: "net",
-			Version:   "1.0",
 			Service:   s.netRPCService,
 		},
 	}...)

@@ -526,6 +526,11 @@ func (st *StateTransition) refundQuotient() uint64 {
 // base fee (docs/fees.md), and London is off in every network of go-smilo.
 func (st *StateTransition) effectiveTip() *big.Int {
 	if st.evm.ChainConfig().IsLondon(st.evm.Context.BlockNumber) {
+		if st.evm.Config.NoBaseFee && st.gasFeeCap.Sign() == 0 && st.gasTipCap.Sign() == 0 {
+			// A simulated call (NoBaseFee) with no fee fields pays nothing: the base fee would make the
+			// tip negative and take coin from the block producer (go-ethereum 1.10.21, #25214).
+			return new(big.Int)
+		}
 		return math.BigMin(st.gasTipCap, new(big.Int).Sub(st.gasFeeCap, st.evm.Context.BaseFee))
 	}
 	return st.gasPrice

@@ -32,7 +32,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		NoPruning                bool
 		NoPrefetch               bool
 		TxLookupLimit            uint64                 `toml:",omitempty"`
-		RequiredBlocks             map[uint64]common.Hash `toml:"-"`
+		RequiredBlocks           map[uint64]common.Hash `toml:"-"`
 		LightServ                int                    `toml:",omitempty"`
 		LightIngress             int                    `toml:",omitempty"`
 		LightEgress              int                    `toml:",omitempty"`
@@ -51,6 +51,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		TrieTimeout              time.Duration
 		SnapshotCache            int
 		Preimages                bool
+		FilterLogCacheSize       int
 		Miner                    miner.Config
 		Ethash                   ethash.Config
 		Istanbul                 istanbul.Config
@@ -103,6 +104,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 	enc.TrieTimeout = c.TrieTimeout
 	enc.SnapshotCache = c.SnapshotCache
 	enc.Preimages = c.Preimages
+	enc.FilterLogCacheSize = c.FilterLogCacheSize
 	enc.Miner = c.Miner
 	enc.Ethash = c.Ethash
 	enc.Istanbul = c.Istanbul
@@ -140,7 +142,7 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		NoPruning                *bool
 		NoPrefetch               *bool
 		TxLookupLimit            *uint64                `toml:",omitempty"`
-		RequiredBlocks             map[uint64]common.Hash `toml:"-"`
+		RequiredBlocks           map[uint64]common.Hash `toml:"-"`
 		LightServ                *int                   `toml:",omitempty"`
 		LightIngress             *int                   `toml:",omitempty"`
 		LightEgress              *int                   `toml:",omitempty"`
@@ -159,6 +161,7 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		TrieTimeout              *time.Duration
 		SnapshotCache            *int
 		Preimages                *bool
+		FilterLogCacheSize       *int
 		Miner                    *miner.Config
 		Ethash                   *ethash.Config
 		Istanbul                 *istanbul.Config
@@ -269,6 +272,9 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	}
 	if dec.Preimages != nil {
 		c.Preimages = *dec.Preimages
+	}
+	if dec.FilterLogCacheSize != nil {
+		c.FilterLogCacheSize = *dec.FilterLogCacheSize
 	}
 	if dec.Miner != nil {
 		c.Miner = *dec.Miner
