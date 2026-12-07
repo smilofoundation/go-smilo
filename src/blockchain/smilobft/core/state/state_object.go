@@ -230,7 +230,7 @@ func (s *stateObject) GetCommittedState(db Database, key common.Hash) common.Has
 		}
 		start := time.Now()
 		enc, err = s.db.snap.Storage(s.addrHash, crypto.Keccak256Hash(key.Bytes()))
-		if metrics.EnabledExpensive {
+		if metrics.Enabled {
 			s.db.SnapshotStorageReads += time.Since(start)
 		}
 	}
@@ -238,7 +238,7 @@ func (s *stateObject) GetCommittedState(db Database, key common.Hash) common.Has
 	if s.db.snap == nil || err != nil {
 		start := time.Now()
 		enc, err = s.getTrie(db).TryGet(key.Bytes())
-		if metrics.EnabledExpensive {
+		if metrics.Enabled {
 			s.db.StorageReads += time.Since(start)
 		}
 		if err != nil {
@@ -328,7 +328,7 @@ func (s *stateObject) updateTrie(db Database) Trie {
 		return s.trie
 	}
 	// Track the amount of time wasted on updating the storage trie
-	if metrics.EnabledExpensive {
+	if metrics.Enabled {
 		defer func(start time.Time) { s.db.StorageUpdates += time.Since(start) }(time.Now())
 	}
 	// The snapshot storage map for the object
@@ -384,7 +384,7 @@ func (s *stateObject) updateRoot(db Database) {
 		return
 	}
 	// Track the amount of time wasted on hashing the storage trie
-	if metrics.EnabledExpensive {
+	if metrics.Enabled {
 		defer func(start time.Time) { s.db.StorageHashes += time.Since(start) }(time.Now())
 	}
 	s.data.Root = s.trie.Hash()
@@ -401,7 +401,7 @@ func (s *stateObject) CommitTrie(db Database) (*trie.NodeSet, error) {
 		return nil, s.dbErr
 	}
 	// Track the amount of time wasted on committing the storage trie
-	if metrics.EnabledExpensive {
+	if metrics.Enabled {
 		defer func(start time.Time) { s.db.StorageCommits += time.Since(start) }(time.Now())
 	}
 	root, nodes, err := s.trie.Commit(false)
