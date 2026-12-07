@@ -135,8 +135,9 @@ func (ga *GenesisAlloc) write(db ethdb.KeyValueWriter, hash common.Hash) error {
 // deploys, and not only the allocation: the genesis is built again from the stored header, the stored chain
 // config and the allocation, and the state root has to be the one of the stored genesis block.
 func CommitGenesisState(db ethdb.Database, hash common.Hash) error {
+	blockhash := hash
 	var alloc GenesisAlloc
-	blob := rawdb.ReadGenesisStateSpec(db, hash)
+	blob := rawdb.ReadGenesisStateSpec(db, blockhash)
 	if len(blob) != 0 {
 		if err := alloc.UnmarshalJSON(blob); err != nil {
 			return err
@@ -148,7 +149,7 @@ func CommitGenesisState(db ethdb.Database, hash common.Hash) error {
 		// - supported networks(mainnet, testnets), recover with defined allocations
 		// - private network, can't recover
 		var genesis *Genesis
-		switch hash {
+		switch blockhash {
 		case params.MainnetGenesisHash:
 			genesis = DefaultGenesisBlock()
 		case params.RinkebyGenesisHash:

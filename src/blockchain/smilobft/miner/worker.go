@@ -709,20 +709,10 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 		// The errors of the state transition are wrapped with the address and the
 		// numbers (go-ethereum #21869), so they are matched with errors.Is.
 		switch {
-		case errors.Is(err, core.ErrGasLimitReached):
-			// Pop the current out-of-gas transaction without shifting in the next from the account
-			log.Trace("Gas limit exceeded for current block", "sender", from)
-			txs.Pop()
-
 		case errors.Is(err, core.ErrNonceTooLow):
 			// New head notification data race between the transaction pool and miner, shift
 			log.Trace("Skipping transaction with low nonce", "sender", from, "nonce", tx.Nonce())
 			txs.Shift()
-
-		case errors.Is(err, core.ErrNonceTooHigh):
-			// Reorg notification data race between the transaction pool and miner, skip account =
-			log.Trace("Skipping account with hight nonce", "sender", from, "nonce", tx.Nonce())
-			txs.Pop()
 
 		case err == nil:
 			// Everything ok, collect the logs and shift in the next transaction from the same account
@@ -730,16 +720,11 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 			env.tcount++
 			txs.Shift()
 
-		case errors.Is(err, core.ErrTxTypeNotSupported):
-			// Pop the unsupported transaction without shifting in the next from the account
-			log.Trace("Skipping unsupported transaction type", "sender", from, "type", tx.Type())
-			txs.Pop()
-
 		default:
-			// Strange error, discard the transaction and get the next in line (note, the
-			// nonce-too-high clause will prevent us from executing in vain).
+			// Transaction is regarded as invalid, drop all consecutive transactions from
+			// the same sender because of the `nonce-too-high` clause (go-ethereum 1.11.6, #27038).
 			log.Debug("Transaction failed, account skipped", "hash", tx.Hash(), "err", err)
-			txs.Shift()
+			txs.Pop()
 		}
 	}
 
@@ -758,13 +743,18 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 }
 
 func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, coinbase common.Address, gp *core.GasPool) (error, []*types.Log) {
-	snap := env.state.Snapshot()
-	vaultSnap := env.privateState.Snapshot()
+	var (
+		snap      = env.state.Snapshot()
+		vaultSnap = env.privateState.Snapshot()
+		gasLeft   = gp.Gas()
+	)
 
 	receipt, vaultReceipt, err := core.ApplyTransaction(env.chainConfig, bc, &coinbase, gp, env.state, env.privateState, env.header, tx, &env.header.GasUsed, vm.Config{})
 	if err != nil {
 		env.state.RevertToSnapshot(snap)
 		env.privateState.RevertToSnapshot(vaultSnap)
+		// the gas of a transaction which is not included is given back to the block (go-ethereum 1.11.3, #26...)
+		gp.SetGas(gasLeft)
 		return err, nil
 	}
 	env.txs = append(env.txs, tx)

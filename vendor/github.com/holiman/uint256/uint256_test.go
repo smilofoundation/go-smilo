@@ -20,6 +20,9 @@ var (
 	unTestCases = []string{
 		"0",
 		"1",
+		"0x80000000000000000000000000000000",
+		"0x80000000000000010000000000000000",
+		"0x80000000000000000000000000000001",
 		"0x12cbafcee8f60f9f3fa308c90fde8d298772ffea667aa6bc109d5c661e7929a5",
 		"0x8000000000000000000000000000000000000000000000000000000000000000",
 		"0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
@@ -70,6 +73,7 @@ var (
 		{"0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe", "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},
 		{"0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe", "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},
 		{"0x00e8e8e8e2000100000009ea02000000000000ff3ffffff80000001000220000", "0xffffffffffffffff7effffff800000007effffff800000008000ff0000010000"},
+		{"0x1ce97e1ab91a", "0x66aa0a5319bcf5cb4"}, // regression test for udivrem() where len(x) < len(y)
 	}
 
 	// A collection of interesting input values for ternary operators (addmod, mulmod).
@@ -86,6 +90,18 @@ var (
 		{"0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "1"},
 		{"0xffffffffffffffffffffffffffffffff", "0xffffffffffffffffffffffffffffffff", "0xfffffffffffffffffffffffffffffffe00000000000000000000000000000002"},
 		{"0xffffffffffffffffffffffffffffffff", "0xffffffffffffffffffffffffffffffff", "0xfffffffffffffffffffffffffffffffe00000000000000000000000000000001"},
+		{"0xffffffffffffffffffffffffffff000004020041fffffffffc00000060000020", "0xffffffffffffffffffffffffffffffe6000000ffffffe60000febebeffffffff", "0xffffffffffffffffffe6000000ffffffe60000febebeffffffffffffffffffff"},
+		{"0xffffffffffffffffffffffffffffffff00ffffe6ff0000000000000060000020", "0xffffffffffffffffffffffffffffffffffe6000000ffff00e60000febebeffff", "0xffffffffffffffffffe6000000ffff00e60000fe0000ffff00e60000febebeff"},
+		{"0xfffffffffffffffffffffffff600000000005af50100bebe000000004a00be0a", "0xffffffffffffffffffffffffffffeaffdfd9fffffffffffff5f60000000000ff", "0xffffffffffffffffffffffeaffdfd9fffffffffffffff60000000000ffffffff"},
+		{"0x8000000000000001000000000000000000000000000000000000000000000000", "0x800000000000000100000000000000000000000000000000000000000000000b", "0x8000000000000000000000000000000000000000000000000000000000000000"},
+		{"0x8000000000000000000000000000000000000000000000000000000000000000", "0x8000000000000001000000000000000000000000000000000000000000000000", "0x8000000000000000000000000000000000000000000000000000000000000000"},
+		{"0x8000000000000000000000000000000000000000000000000000000000000000", "0x8000000000000001000000000000000000000000000000000000000000000000", "0x8000000000000001000000000000000000000000000000000000000000000000"},
+		{"0x8000000000000000000000000000000000000000000000000000000000000000", "0x8000000000000000000000000000000100000000000000000000000000000000", "0x8000000000000000000000000000000000000000000000000000000000000001"},
+		{"1", "1", "0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff"},
+		{"1", "1", "0x1000000003030303030303030303030303030303030303030303030303030"},
+		{"1", "1", "0x4000000000000000130303030303030303030303030303030303030303030"},
+		{"1", "1", "0x8000000000000000000000000000000043030303000000000"},
+		{"1", "1", "0x8000000000000000000000000000000003030303030303030"},
 	}
 )
 
@@ -122,14 +138,6 @@ func checkOverflow(b *big.Int, f *Int, overflow bool) error {
 	return nil
 }
 
-func checkUnderflow(b *big.Int, f *Int, underflow bool) error {
-	shouldUnderflow := b.Cmp(big.NewInt(0)) < 0
-	if underflow != shouldUnderflow {
-		return fmt.Errorf("Undeflow should be %v, was %v\nf= %x\nb= %x\b", shouldUnderflow, underflow, f, b)
-	}
-	return nil
-}
-
 func randNums() (*big.Int, *Int, error) {
 	//How many bits? 0-256
 	nbits, _ := rand.Int(rand.Reader, big.NewInt(256))
@@ -138,8 +146,7 @@ func randNums() (*big.Int, *Int, error) {
 	max.Exp(big.NewInt(2), big.NewInt(nbits.Int64()), nil)
 	b, _ := rand.Int(rand.Reader, max)
 	f, overflow := FromBig(b)
-	err := checkOverflow(b, f, overflow)
-	return b, f, err
+	return b, f, checkOverflow(b, f, overflow)
 }
 
 func randHighNums() (*big.Int, *Int, error) {
@@ -151,9 +158,7 @@ func randHighNums() (*big.Int, *Int, error) {
 	//Generate cryptographically strong pseudo-random between 0 - max
 	b, _ := rand.Int(rand.Reader, max)
 	f, overflow := FromBig(b)
-	//fmt.Printf("f %v\n", f.Hex())
-	err := checkOverflow(b, f, overflow)
-	return b, f, err
+	return b, f, checkOverflow(b, f, overflow)
 }
 func checkEq(b *big.Int, f *Int) bool {
 	f2, _ := FromBig(b)
@@ -169,7 +174,7 @@ func requireEq(t *testing.T, exp *big.Int, got *Int, txt string) bool {
 	return true
 }
 
-func testRandomOp(t *testing.T, nativeFunc func(a, b, c *Int), bigintFunc func(a, b, c *big.Int)) {
+func testRandomOp(t *testing.T, nativeFunc func(a, b, c *Int) *Int, bigintFunc func(a, b, c *big.Int) *big.Int) {
 	for i := 0; i < 10000; i++ {
 		b1, f1, err := randNums()
 		if err != nil {
@@ -236,8 +241,10 @@ func TestRandomSubOverflow(t *testing.T) {
 		f1a, f2a := f1.Clone(), f2.Clone()
 		_, overflow := f1.SubOverflow(f1, f2)
 		b.Sub(b, b2)
-		if err := checkUnderflow(b, f1, overflow); err != nil {
-			t.Fatal(err)
+
+		// check overflow
+		if have, want := overflow, b.Cmp(big.NewInt(0)) < 0; have != want {
+			t.Fatalf("underflow should be %v, was %v\nf= %x\nb= %x\b", have, want, f1, b)
 		}
 		if eq := checkEq(b, f1); !eq {
 			t.Fatalf("Expected equality:\nf1= %x\nf2= %x\n[ - ]==\nf= %x\nb= %x\n", f1a, f2a, f1, b)
@@ -245,38 +252,18 @@ func TestRandomSubOverflow(t *testing.T) {
 	}
 }
 
-func TestRandomSub(t *testing.T) {
-	testRandomOp(t,
-		func(f1, f2, f3 *Int) {
-			f1.Sub(f2, f3)
-		},
-		func(b1, b2, b3 *big.Int) {
-			b1.Sub(b2, b3)
-		},
-	)
-}
-
-func TestRandomAdd(t *testing.T) {
-	testRandomOp(t,
-		func(f1, f2, f3 *Int) {
-			f1.Add(f2, f3)
-		},
-		func(b1, b2, b3 *big.Int) {
-			b1.Add(b2, b3)
-		},
-	)
-}
-
-func TestRandomMul(t *testing.T) {
-
-	testRandomOp(t,
-		func(f1, f2, f3 *Int) {
-			f1.Mul(f2, f3)
-		},
-		func(b1, b2, b3 *big.Int) {
-			b1.Mul(b2, b3)
-		},
-	)
+func TestRandomBinOp(t *testing.T) {
+	t.Run("Add", func(t *testing.T) { testRandomOp(t, (*Int).Add, (*big.Int).Add) })
+	t.Run("Sub", func(t *testing.T) { testRandomOp(t, (*Int).Sub, (*big.Int).Sub) })
+	t.Run("Mul", func(t *testing.T) { testRandomOp(t, (*Int).Mul, (*big.Int).Mul) })
+	t.Run("Div", func(t *testing.T) { testRandomOp(t, (*Int).Div, bigDiv) })
+	t.Run("Mod", func(t *testing.T) { testRandomOp(t, (*Int).Mod, bigMod) })
+	t.Run("SDiv", func(t *testing.T) { testRandomOp(t, (*Int).SDiv, bigSDiv) })
+	t.Run("SMod", func(t *testing.T) { testRandomOp(t, (*Int).SMod, bigSMod) })
+	t.Run("DivMod/Div", func(t *testing.T) { testRandomOp(t, divModDiv, bigDiv) })
+	t.Run("DivMod/Mod", func(t *testing.T) { testRandomOp(t, divModMod, bigMod) })
+	t.Run("udivrem/Div", func(t *testing.T) { testRandomOp(t, udivremDiv, bigDiv) })
+	t.Run("udivrem/Mod", func(t *testing.T) { testRandomOp(t, udivremMod, bigMod) })
 }
 
 func TestRandomMulOverflow(t *testing.T) {
@@ -303,54 +290,69 @@ func TestRandomMulOverflow(t *testing.T) {
 
 func TestRandomSquare(t *testing.T) {
 	testRandomOp(t,
-		func(f1, f2, f3 *Int) {
+		func(f1, f2, f3 *Int) *Int {
 			f1.squared()
+			return f1
 		},
-		func(b1, b2, b3 *big.Int) {
-			b1.Mul(b1, b1)
-		},
-	)
-}
-
-func TestRandomDiv(t *testing.T) {
-	testRandomOp(t,
-		func(f1, f2, f3 *Int) {
-			f1.Div(f2, f3)
-		},
-		func(b1, b2, b3 *big.Int) {
-			if b3.Sign() == 0 {
-				b1.SetUint64(0)
-			} else {
-				b1.Div(b2, b3)
-			}
+		func(b1, b2, b3 *big.Int) *big.Int {
+			return b1.Mul(b1, b1)
 		},
 	)
 }
 
-func TestRandomMod(t *testing.T) {
+// divModDiv wraps DivMod and returns quotient only
+func divModDiv(z, x, y *Int) *Int {
+	var m Int
+	z.DivMod(x, y, &m)
+	return z
+}
+
+// divModMod wraps DivMod and returns modulus only
+func divModMod(z, x, y *Int) *Int {
+	new(Int).DivMod(x, y, z)
+	return z
+}
+
+// udivremDiv wraps udivrem and returns quotient
+func udivremDiv(z, x, y *Int) *Int {
+	var quot Int
+	if !y.IsZero() {
+		udivrem(quot[:], x[:], y)
+	}
+	return z.Set(&quot)
+}
+
+// udivremMod wraps udivrem and returns remainder
+func udivremMod(z, x, y *Int) *Int {
+	if y.IsZero() {
+		return z.Clear()
+	}
+	var quot Int
+	rem := udivrem(quot[:], x[:], y)
+	return z.Set(&rem)
+}
+
+func TestRandomSqrt(t *testing.T) {
 	testRandomOp(t,
-		func(f1, f2, f3 *Int) {
-			f1.Mod(f2, f3)
+		func(f1, f2, f3 *Int) *Int {
+			return f1.Sqrt(f2)
 		},
-		func(b1, b2, b3 *big.Int) {
-			if b3.Sign() == 0 {
-				b1.SetUint64(0)
-			} else {
-				b1.Mod(b2, b3)
-			}
+		func(b1, b2, b3 *big.Int) *big.Int {
+			return b1.Sqrt(b2)
 		},
 	)
 }
 
-func TestRandomSMod(t *testing.T) {
-	testRandomOp(t,
-		func(f1, f2, f3 *Int) {
-			f1.SMod(f2, f3)
-		},
-		func(b1, b2, b3 *big.Int) {
-			SMod(b1, b2, b3)
-		},
-	)
+func set3Int(s1, s2, s3, d1, d2, d3 *Int) {
+	d1.Set(s1)
+	d2.Set(s2)
+	d3.Set(s3)
+}
+
+func set3Big(s1, s2, s3, d1, d2, d3 *big.Int) {
+	d1.Set(s1)
+	d2.Set(s2)
+	d3.Set(s3)
 }
 
 func TestRandomMulMod(t *testing.T) {
@@ -384,6 +386,350 @@ func TestRandomMulMod(t *testing.T) {
 		if !checkEq(b1, f1) {
 			t.Fatalf("Expected equality:\nf2= %x\nf3= %x\nf4= %x\n[ op ]==\nf = %x\nb = %x\n", f2, f3, f4, f1, b1)
 		}
+
+		f1.mulModWithReciprocalWrapper(f2, f3, f4)
+
+		if !checkEq(b1, f1) {
+			t.Fatalf("Expected equality:\nf2= %x\nf3= %x\nf4= %x\n[ op ]==\nf = %x\nb = %x\n", f2, f3, f4, f1, b1)
+		}
+	}
+
+	// Tests related to powers of 2
+
+	f_minusone := &Int{^uint64(0), ^uint64(0), ^uint64(0), ^uint64(0)}
+
+	b_one := big.NewInt(1)
+	b_minusone := big.NewInt(0)
+	b_minusone = b_minusone.Sub(b_minusone, b_one)
+
+	for i := uint(0); i < 256; i++ {
+		b := big.NewInt(0)
+		f := NewInt(0)
+
+		t1, t2, t3 := b, b, b
+		u1, u2, u3 := f, f, f
+
+		b1 := b.Lsh(b, i)
+		f1 := f.Lsh(f, i)
+
+		b2, f2, err := randNums()
+		if err != nil {
+			t.Fatalf("Error getting a random number: %v", err)
+		}
+		for b2.Cmp(big.NewInt(0)) == 0 {
+			b2, f2, err = randNums()
+			if err != nil {
+				t.Fatalf("Error getting a random number: %v", err)
+			}
+		}
+
+		b3, f3, err := randNums()
+		if err != nil {
+			t.Fatalf("Error getting a random number: %v", err)
+		}
+		for b3.Cmp(big.NewInt(0)) == 0 {
+			b3, f3, err = randNums()
+			if err != nil {
+				t.Fatalf("Error getting a random number: %v", err)
+			}
+		}
+
+		// Tests with one operand a power of 2
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t1, t2), t3)
+		f.MulMod(u1, u2, u3)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf1= 0x%x\nf2= 0x%x\nf3= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f1, f2, f3, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t1, t3), t2)
+		f.MulMod(u1, u3, u2)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf1= 0x%x\nf3= 0x%x\nf2= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f1, f3, f2, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t2, t1), t3)
+		f.MulMod(u2, u1, u3)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf2= 0x%x\nf1= 0x%x\nf3= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f2, f1, f3, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t2, t3), t1)
+		f.MulMod(u2, u3, u1)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf2= 0x%x\nf3= 0x%x\nf1= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f2, f3, f1, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t3, t1), t2)
+		f.MulMod(u3, u1, u2)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf3= 0x%x\nf1= 0x%x\nf2= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f3, f1, f2, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t3, t2), t1)
+		f.MulMod(u3, u2, u1)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf3= 0x%x\nf2= 0x%x\nf1= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f3, f2, f1, f, b)
+		}
+
+		// Tests with one operand 2^256 minus a power of 2
+
+		f1.Xor(f1, f_minusone)
+		b1.Xor(b1, b_minusone)
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t1, t2), t3)
+		f.MulMod(u1, u2, u3)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf1= 0x%x\nf2= 0x%x\nf3= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f1, f2, f3, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t1, t3), t2)
+		f.MulMod(u1, u3, u2)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf1= 0x%x\nf3= 0x%x\nf2= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f1, f3, f2, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t2, t1), t3)
+		f.MulMod(u2, u1, u3)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf2= 0x%x\nf1= 0x%x\nf3= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f2, f1, f3, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t2, t3), t1)
+		f.MulMod(u2, u3, u1)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf2= 0x%x\nf3= 0x%x\nf1= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f2, f3, f1, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t3, t1), t2)
+		f.MulMod(u3, u1, u2)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf3= 0x%x\nf1= 0x%x\nf2= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f3, f1, f2, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t3, t2), t1)
+		f.MulMod(u3, u2, u1)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf3= 0x%x\nf2= 0x%x\nf1= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f3, f2, f1, f, b)
+		}
+
+		f1.Xor(f1, f_minusone)
+		b1.Xor(b1, b_minusone)
+
+		// Tests with one operand a power of 2 plus 1
+
+		b1.Add(b1, b_one)
+		f1.AddUint64(f1, 1)
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t1, t2), t3)
+		f.MulMod(u1, u2, u3)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf1= 0x%x\nf2= 0x%x\nf3= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f1, f2, f3, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t1, t3), t2)
+		f.MulMod(u1, u3, u2)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf1= 0x%x\nf3= 0x%x\nf2= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f1, f3, f2, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t2, t1), t3)
+		f.MulMod(u2, u1, u3)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf2= 0x%x\nf1= 0x%x\nf3= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f2, f1, f3, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t2, t3), t1)
+		f.MulMod(u2, u3, u1)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf2= 0x%x\nf3= 0x%x\nf1= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f2, f3, f1, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t3, t1), t2)
+		f.MulMod(u3, u1, u2)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf3= 0x%x\nf1= 0x%x\nf2= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f3, f1, f2, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t3, t2), t1)
+		f.MulMod(u3, u2, u1)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf3= 0x%x\nf2= 0x%x\nf1= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f3, f2, f1, f, b)
+		}
+
+		// Tests with one operand a power of 2 minus 1
+
+		if i == 0 {
+			continue // skip zero operand
+		}
+
+		b1.Sub(b1, b_one)
+		b1.Sub(b1, b_one)
+		f1.SubUint64(f1, 2)
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t1, t2), t3)
+		f.MulMod(u1, u2, u3)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf1= 0x%x\nf2= 0x%x\nf3= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f1, f2, f3, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t1, t3), t2)
+		f.MulMod(u1, u3, u2)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf1= 0x%x\nf3= 0x%x\nf2= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f1, f3, f2, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t2, t1), t3)
+		f.MulMod(u2, u1, u3)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf2= 0x%x\nf1= 0x%x\nf3= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f2, f1, f3, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t2, t3), t1)
+		f.MulMod(u2, u3, u1)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf2= 0x%x\nf3= 0x%x\nf1= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f2, f3, f1, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t3, t1), t2)
+		f.MulMod(u3, u1, u2)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf3= 0x%x\nf1= 0x%x\nf2= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f3, f1, f2, f, b)
+		}
+
+		set3Big(b1, b2, b3, t1, t2, t3)
+		set3Int(f1, f2, f3, u1, u2, u3)
+
+		b.Mod(b.Mul(t3, t2), t1)
+		f.MulMod(u3, u2, u1)
+
+		if !checkEq(b, f) {
+			t.Fatalf("Expected equality:\nf3= 0x%x\nf2= 0x%x\nf1= 0x%x\n[ op ]==\nf = %x\nb = %x\n", f3, f2, f1, f, b)
+		}
+	}
+}
+
+func TestRandomMulDivOverflow(t *testing.T) {
+	for i := 0; i < 10000; i++ {
+		b1, f1, err := randNums()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b2, f2, err := randNums()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b3, f3, err := randNums()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f1a, f2a, f3a := f1.Clone(), f2.Clone(), f3.Clone()
+
+		_, overflow := f1.MulDivOverflow(f1, f2, f3)
+		if b3.BitLen() == 0 {
+			b1.SetInt64(0)
+		} else {
+			b1.Div(b1.Mul(b1, b2), b3)
+		}
+
+		if err := checkOverflow(b1, f1, overflow); err != nil {
+			t.Fatal(err)
+		}
+		if eq := checkEq(b1, f1); !eq {
+			t.Fatalf("Expected equality:\nf1= %x\nf2= %x\nf3= %x\n[ - ]==\nf= %x\nb= %x\n", f1a, f2a, f3a, f1, b1)
+		}
 	}
 }
 
@@ -401,7 +747,7 @@ func TestRandomAbs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		U256(b)
+		u256(b)
 		b2 := S256(big.NewInt(0).Set(b))
 		b2.Abs(b2)
 		f1a := new(Int).Abs(f1)
@@ -423,25 +769,33 @@ func TestRandomSDiv(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		U256(b)
-		U256(b2)
+		u256(b)
+		u256(b2)
 
 		f1a, f2a := f1.Clone(), f2.Clone()
 
 		f1aAbs, f2aAbs := new(Int).Abs(f1), new(Int).Abs(f2)
 
 		f1.SDiv(f1, f2)
-		if b2.BitLen() == 0 {
-			// zero
-			b = big.NewInt(0)
-		} else {
-			b = SDiv(b, b, b2)
-		}
+		b = bigSDiv(b, b, b2)
 		if eq := checkEq(b, f1); !eq {
 			bf, _ := FromBig(b)
 			t.Fatalf("Expected equality:\nf1  = %x\nf2  = %x\n\n\nabs1= %x\nabs2= %x\n[sdiv]==\nf   = %x\nbf  = %x\nb   = %x\n",
 				f1a, f2a, f1aAbs, f2aAbs, f1, bf, b)
 		}
+	}
+}
+
+func TestUdivremQuick(t *testing.T) {
+	//
+	u := []uint64{1, 0, 0, 0, 0}
+	d := Int{0, 1, 0, 0}
+	quot := []uint64{}
+	rem := udivrem(quot, u, &d)
+	expected := new(Int)
+	copy(expected[:], u)
+	if !rem.Eq(expected) {
+		t.Errorf("Wrong remainder: %x, expected %x", rem, expected)
 	}
 }
 
@@ -626,7 +980,7 @@ func TestAddSubUint64(t *testing.T) {
 		bigArg, _ := new(big.Int).SetString(tc.arg, 0)
 		arg, _ := FromBig(bigArg)
 		{ // SubUint64
-			want, _ := FromBig(U256(new(big.Int).Sub(bigArg, new(big.Int).SetUint64(tc.n))))
+			want, _ := FromBig(u256(new(big.Int).Sub(bigArg, new(big.Int).SetUint64(tc.n))))
 			have := new(Int).SetAllOne().SubUint64(arg, tc.n)
 			if !have.Eq(want) {
 				t.Logf("args: %s, %d\n", tc.arg, tc.n)
@@ -636,7 +990,7 @@ func TestAddSubUint64(t *testing.T) {
 			}
 		}
 		{ // AddUint64
-			want, _ := FromBig(U256(new(big.Int).Add(bigArg, new(big.Int).SetUint64(tc.n))))
+			want, _ := FromBig(u256(new(big.Int).Add(bigArg, new(big.Int).SetUint64(tc.n))))
 			have := new(Int).AddUint64(arg, tc.n)
 			if !have.Eq(want) {
 				t.Logf("args: %s, %d\n", tc.arg, tc.n)
@@ -674,29 +1028,46 @@ var (
 	tt256m1 = new(big.Int).Sub(bigtt256, big.NewInt(1))
 )
 
-// U256 encodes as a 256 bit two's complement number. This operation is destructive.
-func U256(x *big.Int) *big.Int {
+// u256 encodes as a 256 bit two's complement number. This operation is destructive.
+func u256(x *big.Int) *big.Int {
 	return x.And(x, tt256m1)
 }
 
-// Exp implements exponentiation by squaring.
+// bigExp implements exponentiation by squaring.
 // The result is truncated to 256 bits.
-func Exp(result, base, exponent *big.Int) *big.Int {
+func bigExp(result, base, exponent *big.Int) *big.Int {
 	result.SetUint64(1)
 
 	for _, word := range exponent.Bits() {
 		for i := 0; i < wordBits; i++ {
 			if word&1 == 1 {
-				U256(result.Mul(result, base))
+				u256(result.Mul(result, base))
 			}
-			U256(base.Mul(base, base))
+			u256(base.Mul(base, base))
 			word >>= 1
 		}
 	}
 	return result
 }
 
-func SDiv(result, x, y *big.Int) *big.Int {
+// bigDiv implements uint256/EVM compatible division for big.Int: returns 0 when dividing by 0
+func bigDiv(z, x, y *big.Int) *big.Int {
+	if y.Sign() == 0 {
+		return z.SetUint64(0)
+	}
+	return z.Div(x, y)
+}
+
+// bigMod implements uint256/EVM compatible mod for big.Int: returns 0 when dividing by 0
+func bigMod(z, x, y *big.Int) *big.Int {
+	if y.Sign() == 0 {
+		return z.SetUint64(0)
+	}
+	return z.Mod(x, y)
+}
+
+// bigSDiv implements EVM-compatible SDIV operation on big.Int
+func bigSDiv(result, x, y *big.Int) *big.Int {
 	if y.Sign() == 0 {
 		return result.SetUint64(0)
 	}
@@ -714,7 +1085,8 @@ func SDiv(result, x, y *big.Int) *big.Int {
 	return result
 }
 
-func SMod(result, x, y *big.Int) *big.Int {
+// bigSMod implements EVM-compatible SMOD operation on big.Int
+func bigSMod(result, x, y *big.Int) *big.Int {
 	if y.Sign() == 0 {
 		return result.SetUint64(0)
 	}
@@ -727,15 +1099,26 @@ func SMod(result, x, y *big.Int) *big.Int {
 	if neg {
 		result.Neg(result)
 	}
-	return U256(result)
+	return u256(result)
 }
 
-func addMod(result, x, y, mod *big.Int) *big.Int {
+func bigAddMod(result, x, y, mod *big.Int) *big.Int {
+	if mod.Sign() == 0 {
+		return result.SetUint64(0)
+	}
 	return result.Mod(result.Add(x, y), mod)
 }
 
-func mulMod(result, x, y, mod *big.Int) *big.Int {
+func bigMulMod(result, x, y, mod *big.Int) *big.Int {
+	if mod.Sign() == 0 {
+		return result.SetUint64(0)
+	}
 	return result.Mod(result.Mul(x, y), mod)
+}
+
+func (z *Int) mulModWithReciprocalWrapper(x, y, mod *Int) *Int {
+	mu := Reciprocal(mod)
+	return z.MulModWithReciprocal(x, y, mod, &mu)
 }
 
 func referenceExp(base, exponent *big.Int) *big.Int {
@@ -761,7 +1144,7 @@ func TestRandomExp(t *testing.T) {
 			t.Fatal("FromBig(exp) overflow")
 		}
 
-		b_res := Exp(new(big.Int), b_base, b_exp)
+		b_res := bigExp(new(big.Int), b_base, b_exp)
 		if eq := checkEq(b_res, f_res); !eq {
 			bf, _ := FromBig(b_res)
 			t.Fatalf("Expected equality:\nbase= %x\nexp = %x\n[ ^ ]==\nf = %x\nbf= %x\nb = %x\n", basecopy, expcopy, f_res, bf, b_res)
@@ -809,6 +1192,7 @@ func TestUnOp(t *testing.T) {
 
 	t.Run("Not", func(t *testing.T) { proc(t, (*Int).Not, (*big.Int).Not) })
 	t.Run("Neg", func(t *testing.T) { proc(t, (*Int).Neg, (*big.Int).Neg) })
+	t.Run("Sqrt", func(t *testing.T) { proc(t, (*Int).Sqrt, (*big.Int).Sqrt) })
 }
 
 func TestBinOp(t *testing.T) {
@@ -870,25 +1254,15 @@ func TestBinOp(t *testing.T) {
 	t.Run("Add", func(t *testing.T) { proc(t, (*Int).Add, (*big.Int).Add) })
 	t.Run("Sub", func(t *testing.T) { proc(t, (*Int).Sub, (*big.Int).Sub) })
 	t.Run("Mul", func(t *testing.T) { proc(t, (*Int).Mul, (*big.Int).Mul) })
-	t.Run("Div", func(t *testing.T) {
-		proc(t, (*Int).Div, func(z, x, y *big.Int) *big.Int {
-			if y.Sign() == 0 {
-				return z.SetUint64(0)
-			}
-			return z.Div(x, y)
-		})
-	})
-	t.Run("Mod", func(t *testing.T) {
-		proc(t, (*Int).Mod, func(z, x, y *big.Int) *big.Int {
-			if y.Sign() == 0 {
-				return z.SetUint64(0)
-			}
-			return z.Mod(x, y)
-		})
-	})
-	t.Run("SDiv", func(t *testing.T) { proc(t, (*Int).SDiv, SDiv) })
-	t.Run("SMod", func(t *testing.T) { proc(t, (*Int).SMod, SMod) })
-	t.Run("Exp", func(t *testing.T) { proc(t, (*Int).Exp, Exp) })
+	t.Run("Div", func(t *testing.T) { proc(t, (*Int).Div, bigDiv) })
+	t.Run("Mod", func(t *testing.T) { proc(t, (*Int).Mod, bigMod) })
+	t.Run("SDiv", func(t *testing.T) { proc(t, (*Int).SDiv, bigSDiv) })
+	t.Run("SMod", func(t *testing.T) { proc(t, (*Int).SMod, bigSMod) })
+	t.Run("DivMod/Div", func(t *testing.T) { proc(t, divModDiv, bigDiv) })
+	t.Run("DivMod/Mod", func(t *testing.T) { proc(t, divModMod, bigMod) })
+	t.Run("udivrem/Div", func(t *testing.T) { proc(t, udivremDiv, bigDiv) })
+	t.Run("udivrem/Mod", func(t *testing.T) { proc(t, udivremMod, bigMod) })
+	t.Run("Exp", func(t *testing.T) { proc(t, (*Int).Exp, bigExp) })
 
 	t.Run("And", func(t *testing.T) { proc(t, (*Int).And, (*big.Int).And) })
 	t.Run("Or", func(t *testing.T) { proc(t, (*Int).Or, (*big.Int).Or) })
@@ -983,22 +1357,9 @@ func TestTernOp(t *testing.T) {
 			}
 		}
 	}
-	t.Run("AddMod", func(t *testing.T) {
-		proc(t, (*Int).AddMod, func(z, x, y, m *big.Int) *big.Int {
-			if m.Sign() == 0 {
-				return z.SetUint64(0)
-			}
-			return addMod(z, x, y, m)
-		})
-	})
-	t.Run("MulMod", func(t *testing.T) {
-		proc(t, (*Int).MulMod, func(z, x, y, m *big.Int) *big.Int {
-			if m.Sign() == 0 {
-				return z.SetUint64(0)
-			}
-			return mulMod(z, x, y, m)
-		})
-	})
+	t.Run("AddMod", func(t *testing.T) { proc(t, (*Int).AddMod, bigAddMod) })
+	t.Run("MulMod", func(t *testing.T) { proc(t, (*Int).MulMod, bigMulMod) })
+	t.Run("MulModWithReciprocal", func(t *testing.T) { proc(t, (*Int).mulModWithReciprocalWrapper, bigMulMod) })
 }
 
 func TestCmpOp(t *testing.T) {

@@ -79,7 +79,7 @@ github.com/dop251/goja/unistring
 # github.com/edsrzf/mmap-go v0.0.0-20170320065105-0bce6a688712
 ## explicit
 github.com/edsrzf/mmap-go
-# github.com/ethereum/go-ethereum v1.11.0
+# github.com/ethereum/go-ethereum v1.11.6
 ## explicit; go 1.18
 github.com/ethereum/go-ethereum
 github.com/ethereum/go-ethereum/accounts
@@ -225,7 +225,7 @@ github.com/hashicorp/yamux
 # github.com/holiman/bloomfilter/v2 v2.0.3
 ## explicit
 github.com/holiman/bloomfilter/v2
-# github.com/holiman/uint256 v1.2.0
+# github.com/holiman/uint256 v1.2.2
 ## explicit
 github.com/holiman/uint256
 # github.com/howeyc/fsnotify v0.9.0
@@ -246,6 +246,11 @@ github.com/influxdata/influxdb/client
 github.com/influxdata/influxdb/models
 github.com/influxdata/influxdb/pkg/deep
 github.com/influxdata/influxdb/pkg/escape
+# github.com/influxdata/influxdb1-client v0.0.0-20220302092344-a9ab5670611c
+## explicit; go 1.13
+github.com/influxdata/influxdb1-client/models
+github.com/influxdata/influxdb1-client/pkg/escape
+github.com/influxdata/influxdb1-client/v2
 # github.com/influxdata/platform v0.0.0-20181116023603-5b575143e67d
 ## explicit
 github.com/influxdata/platform/models
