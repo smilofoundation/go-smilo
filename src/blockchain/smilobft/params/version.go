@@ -24,7 +24,7 @@ const (
 	//GETH
 	VersionMajor = 1        // Major version component of the current release
 	VersionMinor = 10       // Minor version component of the current release
-	VersionPatch = 16       // Patch version component of the current release
+	VersionPatch = 17       // Patch version component of the current release
 	VersionMeta  = "stable" // Version metadata to append to the version string
 
 	//Quorum
@@ -40,8 +40,8 @@ const (
 	//Smilo
 	SmiloVersionMajor = 1
 	SmiloVersionMinor = 10
-	SmiloVersionPatch = 16
-	SmiloMinorPatch   = 11 // the last number of the go-smilo release tag
+	SmiloVersionPatch = 17
+	SmiloMinorPatch   = 0 // the last number of the go-smilo release tag
 )
 
 // Version holds the textual GETH version string.

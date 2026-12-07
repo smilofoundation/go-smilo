@@ -132,7 +132,7 @@ func (n *BlockNonce) UnmarshalText(input []byte) error {
 	return hexutil.UnmarshalFixedText("BlockNonce", input, n[:])
 }
 
-//go:generate gencodec -type Header -field-override headerMarshaling -out gen_header_json.go
+//go:generate go run github.com/fjl/gencodec@latest -type Header -field-override headerMarshaling -out gen_header_json.go
 
 // Header represents a block header in the Autonity blockchain.
 // NOTE: if field get changed here, modify also the constants for the maximum header size at the top of the file.
