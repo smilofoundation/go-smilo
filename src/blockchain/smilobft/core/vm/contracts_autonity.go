@@ -311,7 +311,7 @@ func (a *CommitteeSelector) updateCommittee(
 	for i := 0; i < committeeSize; i++ {
 		// the order has to be in sync with Committee struct in Autonity.sol
 		// save address
-		stateDB.SetState(caller, common.BigToHash(committeeOffset), validators[i].Address.Hash())
+		stateDB.SetState(caller, common.BigToHash(committeeOffset), common.BytesToHash(validators[i].Address[:]))
 		// goto next slot
 		committeeOffset.Add(committeeOffset, common.Big1)
 		// save voting power

@@ -21,7 +21,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/internal/ethapi"
 
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/rpc"
+	"go-smilo/src/blockchain/smilobft/rpc"
 )
 
 type StdIOUI struct {

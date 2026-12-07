@@ -23,8 +23,8 @@ import (
 const (
 	//GETH
 	VersionMajor = 1        // Major version component of the current release
-	VersionMinor = 12       // Minor version component of the current release
-	VersionPatch = 2        // Patch version component of the current release
+	VersionMinor = 13       // Minor version component of the current release
+	VersionPatch = 15        // Patch version component of the current release
 	VersionMeta  = "stable" // Version metadata to append to the version string
 
 	//Quorum
@@ -39,8 +39,8 @@ const (
 
 	//Smilo
 	SmiloVersionMajor = 1
-	SmiloVersionMinor = 12
-	SmiloVersionPatch = 2
+	SmiloVersionMinor = 13
+	SmiloVersionPatch = 15
 	SmiloMinorPatch   = 0 // the last number of the go-smilo release tag
 )
 

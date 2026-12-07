@@ -69,7 +69,7 @@ func TestCallWithoutSender(t *testing.T) {
 	// a sender which is given is used
 	caller, err = api.Call(context.Background(), ethapi.CallArgs{From: &account.Address, To: &contract}, latest, nil)
 	require.NoError(t, err)
-	assert.Equal(t, account.Address.Hash().Bytes(), []byte(caller))
+	assert.Equal(t, common.BytesToHash(account.Address[:]).Bytes(), []byte(caller))
 
 	// the caller's balance is what it is
 	got, err := api.Call(context.Background(), ethapi.CallArgs{From: &account.Address, To: &balance}, latest, nil)
