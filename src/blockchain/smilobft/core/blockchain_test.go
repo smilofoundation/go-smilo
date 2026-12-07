@@ -2165,13 +2165,15 @@ func TestTransactionIndices(t *testing.T) {
 	})
 	blocks2, _ := GenerateChain(gspec.Config, blocks[len(blocks)-1], ethash.NewFaker(), gendb, 10, nil)
 
-	check := func(tail *uint64, chain *BlockChain) {
+	// The indices are made and removed by a goroutine of the chain: check polls until they are as expected, and says
+	// what is wrong when they are not after ten seconds (a fixed sleep of 50 ms was not enough on a loaded machine).
+	checkOnce := func(tail *uint64, chain *BlockChain) error {
 		stored := rawdb.ReadTxIndexTail(chain.db)
 		if tail == nil && stored != nil {
-			t.Fatalf("Oldest indexded block mismatch, want nil, have %d", *stored)
+			return fmt.Errorf("Oldest indexded block mismatch, want nil, have %d", *stored)
 		}
-		if tail != nil && *stored != *tail {
-			t.Fatalf("Oldest indexded block mismatch, want %d, have %d", *tail, *stored)
+		if tail != nil && (stored == nil || *stored != *tail) {
+			return fmt.Errorf("Oldest indexded block mismatch, want %d, have %v", *tail, stored)
 		}
 		if tail != nil {
 			for i := *tail; i <= chain.CurrentBlock().NumberU64(); i++ {
@@ -2181,7 +2183,7 @@ func TestTransactionIndices(t *testing.T) {
 				}
 				for _, tx := range block.Transactions() {
 					if index := rawdb.ReadTxLookupEntry(chain.db, tx.Hash()); index == nil {
-						t.Fatalf("Miss transaction indice, number %d hash %s", i, tx.Hash().Hex())
+						return fmt.Errorf("Miss transaction indice, number %d hash %s", i, tx.Hash().Hex())
 					}
 				}
 			}
@@ -2192,10 +2194,25 @@ func TestTransactionIndices(t *testing.T) {
 				}
 				for _, tx := range block.Transactions() {
 					if index := rawdb.ReadTxLookupEntry(chain.db, tx.Hash()); index != nil {
-						t.Fatalf("Transaction indice should be deleted, number %d hash %s", i, tx.Hash().Hex())
+						return fmt.Errorf("Transaction indice should be deleted, number %d hash %s", i, tx.Hash().Hex())
 					}
 				}
 			}
+		}
+		return nil
+	}
+	check := func(tail *uint64, chain *BlockChain) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			err := checkOnce(tail, chain)
+			if err == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 	}
 	frdir, err := os.MkdirTemp("", "")

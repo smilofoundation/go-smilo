@@ -7,11 +7,14 @@ import (
 	"net"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
+	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
 	"go-smilo/src/blockchain/smilobft/params"
 )
@@ -149,4 +152,74 @@ func TestGenesisChecksTheTokenAllocationWhenItIsGiven(t *testing.T) {
 	require.Error(t, commit(big.NewInt(99), nil), "a wrong amount minted")
 	require.Error(t, commit(nil, big.NewInt(101)), "a wrong amount bonded")
 	require.Error(t, commit(big.NewInt(0), big.NewInt(0)), "zero is a value which is checked")
+}
+
+// A rewind to the genesis block can find its state gone: the node recommits it from the genesis allocation which it
+// stored (go-ethereum 1.10.17). The state of a Tendermint chain holds the contracts which the genesis deploys, and the
+// allocation does not: the state has to be built again from the header, the chain config and the allocation, and it has to
+// be the state of the stored block.
+func TestCommitGenesisStateBuildsTheGenesisStateAgain(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	holder := crypto.PubkeyToAddress(key.PublicKey)
+
+	tendermint := tendermintGenesis(t, validator(t))
+	tendermint.Alloc = GenesisAlloc{holder: {Balance: big.NewInt(1_000)}}
+	require.NoError(t, tendermint.Config.AutonityContractConfig.Prepare(params.AutonityVersionTendermint))
+	require.NoError(t, tendermint.SetBFT())
+
+	plain := &Genesis{
+		Config:     params.TestChainConfig,
+		Difficulty: big.NewInt(1),
+		GasLimit:   params.GenesisGasLimit,
+		Alloc: GenesisAlloc{
+			holder:                           {Balance: big.NewInt(1_000)},
+			common.HexToAddress("0x2222222"): {Balance: big.NewInt(2_000)},
+		},
+	}
+
+	// what is left of a database when a rewind removed the state: the header, the chain config and the allocation
+	remains := func(genesis *Genesis) (ethdb.Database, common.Hash, *types.Block) {
+		full := rawdb.NewMemoryDatabase()
+		block, err := genesis.Commit(full)
+		require.NoError(t, err)
+		db := rawdb.NewMemoryDatabase()
+		rawdb.WriteHeader(db, block.Header())
+		rawdb.WriteChainConfig(db, block.Hash(), genesis.Config)
+		rawdb.WriteGenesisState(db, block.Hash(), rawdb.ReadGenesisState(full, block.Hash()))
+		_, err = state.New(block.Root(), state.NewDatabase(db), nil)
+		require.Error(t, err, "the state is not in the database before it is committed again")
+		return db, block.Hash(), block
+	}
+
+	t.Run("a Tendermint genesis gets its contracts back", func(t *testing.T) {
+		db, hash, block := remains(tendermint)
+		require.NoError(t, CommitGenesisState(db, hash))
+		statedb, err := state.New(block.Root(), state.NewDatabase(db), nil)
+		require.NoError(t, err)
+		require.NotEmpty(t, statedb.GetCode(params.AutonityContractAddress), "the Autonity contract is not deployed again")
+		require.Equal(t, big.NewInt(1_000), statedb.GetBalance(holder))
+	})
+
+	t.Run("a plain genesis gets its accounts back", func(t *testing.T) {
+		db, hash, block := remains(plain)
+		require.NoError(t, CommitGenesisState(db, hash))
+		statedb, err := state.New(block.Root(), state.NewDatabase(db), nil)
+		require.NoError(t, err)
+		require.Equal(t, big.NewInt(2_000), statedb.GetBalance(common.HexToAddress("0x2222222")))
+	})
+
+	t.Run("an allocation which does not give the stored root is refused", func(t *testing.T) {
+		db, hash, _ := remains(plain)
+		other := GenesisAlloc{holder: {Balance: big.NewInt(1)}}
+		require.NoError(t, other.write(db, hash))
+		err := CommitGenesisState(db, hash)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "root")
+	})
+
+	t.Run("nothing is stored for a private network: it cannot be recovered", func(t *testing.T) {
+		db := rawdb.NewMemoryDatabase()
+		require.Error(t, CommitGenesisState(db, common.HexToHash("0xdead")))
+	})
 }

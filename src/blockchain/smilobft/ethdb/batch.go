@@ -55,6 +55,9 @@ type Batcher interface {
 	// NewBatchWithReader creates a standard batch, but allows for reading
 	// "pre-batch" state.
 	NewBatchWithReader() BatchWithReader
+
+	// NewBatchWithSize creates a write-only database batch with pre-allocated buffer.
+	NewBatchWithSize(size int) Batch
 }
 
 // HookedBatch wraps an arbitrary batch where each operation may be hooked into
