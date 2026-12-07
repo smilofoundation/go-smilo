@@ -25,9 +25,9 @@ func NewInternalBackend(txSender *func(signedTx *types.Transaction) error) func(
 			SimulatedBackend{
 				database:   db,
 				blockchain: blockchain,
-				events:     filters.NewEventSystem(&filterBackend{db, blockchain}, false),
 				config:     blockchain.Config(),
 			}, txSender}
+		backend.SimulatedBackend.events = filters.NewEventSystem(&filterBackend{db, blockchain, &backend.SimulatedBackend}, false)
 		return backend
 	}
 }

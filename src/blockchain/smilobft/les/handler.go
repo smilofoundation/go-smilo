@@ -995,7 +995,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 
 						var prefix string
 						if root, prefix = pm.getHelperTrie(request.Type, request.TrieIdx); root != (common.Hash{}) {
-							auxTrie, _ = trie.New(root, trie.NewDatabase(rawdb.NewTable(pm.chainDb, prefix)))
+							auxTrie, _ = trie.New(common.Hash{}, root, trie.NewDatabase(rawdb.NewTable(pm.chainDb, prefix)))
 						}
 					}
 					if request.AuxReq == auxRoot {
@@ -1178,7 +1178,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 
 // getAccount retrieves an account from the state based at root.
 func (pm *ProtocolManager) getAccount(triedb *trie.Database, root, hash common.Hash) (state.Account, error) {
-	trie, err := trie.New(root, triedb)
+	trie, err := trie.New(common.Hash{}, root, triedb)
 	if err != nil {
 		return state.Account{}, err
 	}

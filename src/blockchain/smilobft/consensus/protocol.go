@@ -34,6 +34,7 @@ import (
 const (
 	eth65 = 65
 	eth66 = 66
+	eth67 = 67
 	//Istanbul64 = 64
 	//Istanbul99 = 99
 )
@@ -41,15 +42,15 @@ const (
 var (
 	CliqueProtocol = Protocol{
 		Name:     "clique",
-		Versions: []uint{eth66, eth65},
-		Lengths:  map[uint]uint64{eth66: 17, eth65: 17},
+		Versions: []uint{eth67, eth66, eth65},
+		Lengths:  map[uint]uint64{eth67: 17, eth66: 17, eth65: 17},
 	}
 
 	// Default: Keep up-to-date with eth/protocol.go
 	EthProtocol = Protocol{
 		Name:     "eth",
-		Versions: []uint{eth66, eth65},
-		Lengths:  map[uint]uint64{eth66: 17, eth65: 17},
+		Versions: []uint{eth67, eth66, eth65},
+		Lengths:  map[uint]uint64{eth67: 17, eth66: 17, eth65: 17},
 	}
 
 	NorewardsProtocol = Protocol{
@@ -60,28 +61,28 @@ var (
 
 	IstanbulProtocol = Protocol{
 		Name:     "istanbul",
-		Versions: []uint{eth66, eth65},
-		Lengths:  map[uint]uint64{eth66: 18, eth65: 18},
+		Versions: []uint{eth67, eth66, eth65},
+		Lengths:  map[uint]uint64{eth67: 18, eth66: 18, eth65: 18},
 	}
 
 	// Tendermint adds no message code to eth (Autonity 0.13.0): the consensus, sync and accountability messages
 	// go over the consensus network (ACN) between the members of the committee.
 	TendermintProtocol = Protocol{
 		Name:     "tendermint",
-		Versions: []uint{eth66, eth65},
-		Lengths:  map[uint]uint64{eth66: 17, eth65: 17},
+		Versions: []uint{eth67, eth66, eth65},
+		Lengths:  map[uint]uint64{eth67: 17, eth66: 17, eth65: 17},
 	}
 
 	SportProtocol = Protocol{
 		Name:     "smilobft",
-		Versions: []uint{eth66, eth65},
-		Lengths:  map[uint]uint64{eth66: 18, eth65: 18},
+		Versions: []uint{eth67, eth66, eth65},
+		Lengths:  map[uint]uint64{eth67: 18, eth66: 18, eth65: 18},
 	}
 
 	SportDAOProtocol = Protocol{
 		Name:     "smilobftdao",
-		Versions: []uint{eth66, eth65},
-		Lengths:  map[uint]uint64{eth66: 18, eth65: 18},
+		Versions: []uint{eth67, eth66, eth65},
+		Lengths:  map[uint]uint64{eth67: 18, eth66: 18, eth65: 18},
 	}
 )
 
