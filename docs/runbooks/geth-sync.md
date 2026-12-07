@@ -38,6 +38,21 @@ Read the [upgrade gotchas](../upgrade-gotchas.md) first.
 - Where a conflict involves private state, look at how Quorum resolved it: 21.4.0 (geth 1.9.20), 21.10.0 (1.9.25), 22.4.0 (1.10.0), 23.4.0 (1.10.3).
 - The vendored go-ethereum packages are the version of the last step, not of the next one: 1.9.16 needed the bump (`crypto.KeccakState`, `uint256`). Check `vendor/modules.txt`, and see below for how to change it.
 
+## Where the sync stands, and what 1.11.0 needs (2026-12-07)
+
+**TLDR:** go-smilo is synced with every go-ethereum release up to 1.10.26 (`v1.10.17.0` to `v1.10.26.0`). **1.11.0 is not a replay and a build fix: it asks for decisions.** A first try, kept as the local branch `feature/geth-1.11.0` (not pushed, "not for merge"), shows why.
+
+- **Size:** 376 commits, 713 files; the replay of `v1.10.26-shh..v1.11.0-shh` conflicts in 188 files (about 560 hunks). Resolving the conflicts with our side ("ours") is not enough: the hunks of upstream which merge cleanly next to our files bring the refactors in without their other half, and the tree does not build (`go build ./...` fails with dozens of errors, one cluster per refactor, and each fix of a cluster showed the next).
+- **The refactors which cause it** (each is a decision, none is a bug fix):
+  - the transaction pool moves to `core/txpool` (ours is `core/tx_pool.go` with SmiloPay and the private state);
+  - the Shanghai changes: `Header.WithdrawalsHash`, `types.Withdrawals`, the `Rules` and `Prepare` of the state with a timestamp, the opcode set; and the Merge: `consensus/beacon`, `eth/catalyst`, the JWT auth of `node`, `--authrpc`;
+  - the preparation for the path-based trie storage (#26603: `trie.New(id, db)`, `StateTrieID`, `OpenStorageTrie(stateRoot, addrHash, root)`, `rawdb` accessors with a scheme, `core.NewBlockChain(db, cache, genesis, overrides, ...)`), which touches `trie`, `core/state`, `core/rawdb`, `eth/protocols/snap`, `light`, `les` and every test which makes a chain;
+  - `eth/68` (`NewPooledTransactionHashesPacket68`), the `pebble` backend, `internal/version` (the build info replaces the linker flags `gitCommit` and `gitDate`), the removal of `puppeth`, `mobile` and the Java/ObjC bindings, `fsnotify` for the keystore.
+- **What the vendored go-ethereum forces** (`vendor/` is bumped to 1.11.0 for the packages go-smilo takes from it): `common/prque` and `common/lru` are generic (every user in `core`, `eth`, `les`, `trie` changes: `prque.New[int64, T](...)`), the language level is 1.18 (`## explicit; go 1.18` for go-ethereum, `golang-set/v2` and `x/exp` vendored with `python3 -I .github/scripts/vendor-sync.py`), `rpc.DecimalOrHex` is gone.
+- **What the first try took** (builds and vets clean): `accounts/abi` (integer decoding, `unpack.go`), `p2p` (discv5 packet changes, dnsdisc), `rpc` (ipc path length, client options), `signer`, `graphql`, `ethstats`, `ethdb/leveldb`, the downloader and LES queues and the LES pools with the generic `prque`, the trie sync queue, and the vendored module. Everything else in `core`, `trie`, `eth`, `les`, `light`, `miner`, `cmd`, `node`, `consensus` and `internal` is as in 1.10.26.
+- **Port by area, not by release:** `replay-upstream.py -o '^<area>/' <clone> v1.10.26-shh..v1.11.0-shh`, then restore with `git checkout HEAD -- <dir>` what is not taken, and build after each area. After taking our side of a conflicted file read `git diff HEAD -- <file>`: it holds the clean hunks of upstream which do not fit.
+- **The decision which cannot be avoided:** the releases after 1.11.0 (1.12 to 1.17: the path-based storage itself, the blob transactions of Cancun, Prague, the new tracing API, `core/stateless`) are built on the trie and state API of the preparation, on the transaction pool package and on the header fields. Taking them one by one as "1.10.26 plus the independent parts" leaves a node which is a release of 1.10.26 in everything which matters; taking them as they are means rewriting the private state (`core/state` with its second `StateDB`), the transaction pool (SmiloPay, private transactions), the header (Tendermint fields) and `NewBlockChain` (vault, consensus services) on top of each new API. That is a project of its own (weeks), not a replay per release.
+
 ## Check how an Autonity release relates to geth
 
 ```
