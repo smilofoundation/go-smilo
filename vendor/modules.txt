@@ -47,6 +47,9 @@ github.com/cespare/xxhash/v2
 # github.com/cloudflare/cloudflare-go v0.13.0
 ## explicit
 github.com/cloudflare/cloudflare-go
+# github.com/cpuguy83/go-md2man/v2 v2.0.2
+## explicit
+github.com/cpuguy83/go-md2man/v2/md2man
 # github.com/davecgh/go-spew v1.1.1
 ## explicit
 github.com/davecgh/go-spew/spew
@@ -73,7 +76,7 @@ github.com/dop251/goja/unistring
 # github.com/edsrzf/mmap-go v0.0.0-20170320065105-0bce6a688712
 ## explicit
 github.com/edsrzf/mmap-go
-# github.com/ethereum/go-ethereum v1.10.19
+# github.com/ethereum/go-ethereum v1.10.20
 ## explicit
 github.com/ethereum/go-ethereum
 github.com/ethereum/go-ethereum/accounts
@@ -325,6 +328,9 @@ github.com/rjeczalik/notify
 # github.com/rs/cors v1.5.0
 ## explicit
 github.com/rs/cors
+# github.com/russross/blackfriday/v2 v2.1.0
+## explicit
+github.com/russross/blackfriday/v2
 # github.com/shirou/gopsutil v2.20.5+incompatible
 ## explicit
 github.com/shirou/gopsutil/cpu
@@ -367,9 +373,15 @@ github.com/tv42/httpunix
 ## explicit
 github.com/tyler-smith/go-bip39
 github.com/tyler-smith/go-bip39/wordlists
+# github.com/urfave/cli/v2 v2.10.2
+## explicit; go 1.18
+github.com/urfave/cli/v2
 # github.com/wsddn/go-ecdh v0.0.0-20161211032359-48726bab9208
 ## explicit
 github.com/wsddn/go-ecdh
+# github.com/xrash/smetrics v0.0.0-20201216005158-039620a65673
+## explicit
+github.com/xrash/smetrics
 # github.com/zfjagann/golang-ring v0.0.0-20190304061218-d34796e0a6c2
 ## explicit
 github.com/zfjagann/golang-ring
