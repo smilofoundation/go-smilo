@@ -106,7 +106,7 @@ func (abi ABI) Unpack(v interface{}, name string, data []byte) (err error) {
 	if event, ok := abi.Events[name]; ok {
 		return event.Inputs.Unpack(v, data)
 	}
-	return fmt.Errorf("abi: could not locate named method or event")
+	return fmt.Errorf("abi: could not locate named method or event: %s", name)
 }
 
 // UnpackIntoMap unpacks a log into the provided map[string]interface{}
@@ -122,7 +122,7 @@ func (abi ABI) UnpackIntoMap(v map[string]interface{}, name string, data []byte)
 	if event, ok := abi.Events[name]; ok {
 		return event.Inputs.UnpackIntoMap(v, data)
 	}
-	return fmt.Errorf("abi: could not locate named method or event")
+	return fmt.Errorf("abi: could not locate named method or event: %s", name)
 }
 
 // UnmarshalJSON implements json.Unmarshaler interface
