@@ -216,7 +216,7 @@ func TestIsPrecompile(t *testing.T) {
 		t.Error(err)
 	}
 	if string(res) != "false" {
-		t.Errorf("Tracer should not consider blake2f as precompile in byzantium")
+		t.Errorf("tracer should not consider blake2f as precompile in byzantium")
 	}
 
 	tracer, _ = newJsTracer("{addr: toAddress('0000000000000000000000000000000000000009'), res: null, step: function() { this.res = isPrecompiled(this.addr); }, fault: function() {}, result: function() { return this.res; }}", nil)
@@ -226,7 +226,7 @@ func TestIsPrecompile(t *testing.T) {
 		t.Error(err)
 	}
 	if string(res) != "true" {
-		t.Errorf("Tracer should consider blake2f as precompile in istanbul")
+		t.Errorf("tracer should consider blake2f as precompile in istanbul")
 	}
 }
 
