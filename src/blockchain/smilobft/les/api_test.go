@@ -18,7 +18,6 @@ package les
 
 import (
 	"context"
-	crand "crypto/rand"
 	"errors"
 	"flag"
 	"math/rand"
