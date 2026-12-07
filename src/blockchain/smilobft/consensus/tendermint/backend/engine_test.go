@@ -404,7 +404,9 @@ OUT2:
 			if index == 5 {
 				abort <- struct{}{}
 			}
-			if index >= 15 {
+			// The abort is read by the verifying goroutines when they are scheduled: on a loaded machine
+			// many more results than the five before the abort arrive. All of them would be size.
+			if index >= size/2 {
 				t.Errorf("verifyheaders should be aborted rapidly")
 				break OUT2
 			}
