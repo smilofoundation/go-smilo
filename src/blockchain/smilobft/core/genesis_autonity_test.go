@@ -186,7 +186,7 @@ func TestCommitGenesisStateBuildsTheGenesisStateAgain(t *testing.T) {
 		db := rawdb.NewMemoryDatabase()
 		rawdb.WriteHeader(db, block.Header())
 		rawdb.WriteChainConfig(db, block.Hash(), genesis.Config)
-		rawdb.WriteGenesisState(db, block.Hash(), rawdb.ReadGenesisState(full, block.Hash()))
+		rawdb.WriteGenesisStateSpec(db, block.Hash(), rawdb.ReadGenesisStateSpec(full, block.Hash()))
 		_, err = state.New(block.Root(), state.NewDatabase(db), nil)
 		require.Error(t, err, "the state is not in the database before it is committed again")
 		return db, block.Hash(), block

@@ -429,7 +429,7 @@ type jsTracer struct {
 // New instantiates a new tracer instance. code specifies a Javascript snippet,
 // which must evaluate to an expression returning an object with 'step', 'fault'
 // and 'result' functions.
-func newJsTracer(code string, ctx *tracers2.Context) (tracers2.Tracer, error) {
+func newJsTracer(code string, ctx *tracers2.Context, cfg json.RawMessage) (tracers2.Tracer, error) {
 	if c, ok := assetTracers[code]; ok {
 		code = c
 	}
@@ -580,6 +580,24 @@ func newJsTracer(code string, ctx *tracers2.Context) (tracers2.Tracer, error) {
 	}
 	tracer.traceCallFrames = hasEnter && hasExit
 	tracer.traceSteps = hasStep
+
+	// Pass the configuration to the optional setup function (go-ethereum 1.10.22): the tracer gets the JSON of
+	// the config, or "{}" without one.
+	hasSetup := tracer.vm.GetPropString(tracer.tracerObject, "setup")
+	tracer.vm.Pop()
+	if hasSetup {
+		cfgStr := "{}"
+		if cfg != nil {
+			cfgStr = string(cfg)
+		}
+		tracer.vm.PushString("setup")
+		tracer.vm.PushString(cfgStr)
+		code := tracer.vm.PcallProp(tracer.tracerObject, 1)
+		if code != 0 {
+			return nil, errors.New(tracer.vm.SafeToString(-1))
+		}
+		tracer.vm.Pop() // the result of setup: the state object must be object #1 of the stack
+	}
 
 	// Tracer is valid, inject the big int library to access large numbers
 	tracer.vm.EvalString(bigIntegerJS)

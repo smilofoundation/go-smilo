@@ -42,11 +42,11 @@ import (
 // price is not 0, the beneficiary of a self destruct, ...), and upstream has no test of it in this release.
 // `prestateTracer` is the JavaScript tracer, as it was, and `prestateTracerLegacy` is the same.
 func TestPrestateTracerIsStillTheJavaScriptOne(t *testing.T) {
-	have, err := tracers.New("prestateTracer", new(tracers.Context))
+	have, err := tracers.New("prestateTracer", new(tracers.Context), nil)
 	if err != nil {
 		t.Fatalf("prestateTracer: %v", err)
 	}
-	want, err := tracers.New("prestateTracerLegacy", new(tracers.Context))
+	want, err := tracers.New("prestateTracerLegacy", new(tracers.Context), nil)
 	if err != nil {
 		t.Fatalf("prestateTracerLegacy: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestPrestateTracerIsStillTheJavaScriptOne(t *testing.T) {
 				statedb.SetBalance(origin, statedb.GetBalance(origin), context.BlockNumber)
 				statedb.SetSmiloPay(origin, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
 
-				tracer, err := tracers.New(name, new(tracers.Context))
+				tracer, err := tracers.New(name, new(tracers.Context), nil)
 				if err != nil {
 					t.Fatalf("failed to create %s: %v", name, err)
 				}

@@ -24,6 +24,7 @@
 [Eth] PowMode
 [Eth] SolcPath
 [Eth] SmiloCodeAnalysisPath
+[Eth] FilterLogCacheSize
 [Eth.Miner] GasFloor
 [Eth.Miner] GasCeil
 [Eth.Miner] GasPrice
@@ -91,6 +92,7 @@
 [Node.HTTPTimeouts] ReadTimeout
 [Node.HTTPTimeouts] WriteTimeout
 [Node.HTTPTimeouts] IdleTimeout
+[Node.HTTPTimeouts] ReadHeaderTimeout
 [Metrics] HTTP
 [Metrics] Port
 [Metrics] InfluxDBEndpoint

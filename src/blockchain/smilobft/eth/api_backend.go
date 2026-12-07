@@ -215,7 +215,7 @@ func (b *EthAPIBackend) GetReceipts(_ context.Context, hash common.Hash) (types.
 	return b.eth.blockchain.GetReceiptsByHash(hash), nil
 }
 
-func (b *EthAPIBackend) GetLogs(_ context.Context, hash common.Hash) ([][]*types.Log, error) {
+func (b *EthAPIBackend) GetLogs(_ context.Context, hash common.Hash, number uint64) ([][]*types.Log, error) {
 	receipts := b.eth.blockchain.GetReceiptsByHash(hash)
 	if receipts == nil {
 		return nil, nil
