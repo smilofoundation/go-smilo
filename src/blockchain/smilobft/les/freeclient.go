@@ -155,7 +155,9 @@ func (f *freeClientPool) connect(address, id string) bool {
 			return false
 		}
 	}
-	f.disconnPool.Remove(e.index)
+	if e.index >= 0 { // a negative index was ignored before go-ethereum 1.11.0
+		f.disconnPool.Remove(e.index)
+	}
 	e.connected = true
 	e.id = id
 	f.connPool.Push(e, e.linUsage)
@@ -196,7 +198,9 @@ func (f *freeClientPool) disconnect(address string) {
 		log.Debug("Client already disconnected", "address", address)
 		return
 	}
-	f.connPool.Remove(e.index)
+	if e.index >= 0 { // a negative index was ignored before go-ethereum 1.11.0
+		f.connPool.Remove(e.index)
+	}
 	f.calcLogUsage(e, now)
 	e.connected = false
 	f.disconnPool.Push(e, -e.logUsage)
@@ -227,7 +231,9 @@ func (f *freeClientPool) setLimits(count int, totalCap uint64) {
 // dropClient disconnects a client and also moves it from the connected to the
 // disconnected pool
 func (f *freeClientPool) dropClient(i *freeClientPoolEntry, now mclock.AbsTime) {
-	f.connPool.Remove(i.index)
+	if i.index >= 0 { // a negative index was ignored before go-ethereum 1.11.0
+		f.connPool.Remove(i.index)
+	}
 	f.calcLogUsage(i, now)
 	i.connected = false
 	f.disconnPool.Push(i, -i.logUsage)

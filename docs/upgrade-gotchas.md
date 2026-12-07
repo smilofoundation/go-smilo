@@ -180,6 +180,8 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - **The duktape JS tracer gets `setup(cfg)`** as the goja one does: the call leaves its result on the duktape stack, and the state object has to stay object #1 of the stack: pop it at once (a `defer` would put the state object at index 2).
 - **Test expectations which depend on London:** `ethclient`'s `FeeHistory` test has the numbers of a chain with a base fee, go-smilo's test chain has none (1.10.22): the expected values are ours, with a comment. Compare big numbers as text: a zero from the wire and `big.NewInt(0)` differ for `reflect.DeepEqual`.
 - **A mock of `ethapi.Backend` embeds the interface** (`internal/ethapi/transaction_args_test.go`): go-smilo's `Backend` has the Autonity and private state methods upstream's mock does not know.
+- **The generic `prque` of go-ethereum 1.11.0 does not ignore a negative index in `Remove`** (`Prque.Remove` and `LazyQueue.Remove` returned nil for `i < 0` before; the new ones panic on a nil item). The old LES pools of go-smilo (`les/clientpool.go`, `les/freeclient.go`) remove a client by its queue index which is -1 after `MultiPop`: they check the index now (found by `TestClientPoolL10C100Free` and `TestFreeClientPoolL10C100`). Priorities do not wrap around any more either (`prque.NewWrapAround` is gone).
+- **A release which only partly applies leaves a build which compiles and half of the refactor in the tests**: after `go build`, run `go vet ./...` (it compiles the tests), and take a file whole from upstream only if `git diff --no-index <upstream old> <ours>` shows a handful of lines.
 
 ## Consensus code
 
