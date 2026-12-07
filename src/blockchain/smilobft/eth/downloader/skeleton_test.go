@@ -818,9 +818,22 @@ func TestSkeletonSyncRetrievals(t *testing.T) {
 			t.Error(err)
 			continue
 		}
+		// The subchains are saved before the last request of the cycle is counted as served or timed out
+		// (a peer is dropped when a request is answered too late), so wait for the counters as well: under
+		// load they were read too early (a wrong count of served headers and of dropped peers).
 		var served uint64
-		for _, peer := range tt.peers {
-			served += atomic.LoadUint64(&peer.served)
+		for waitStart := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+			served = 0
+			for _, peer := range tt.peers {
+				served += atomic.LoadUint64(&peer.served)
+			}
+			var d uint64
+			for _, peer := range tt.peers {
+				d += atomic.LoadUint64(&peer.dropped)
+			}
+			if (served == tt.midserve && d == tt.middrop) || time.Since(waitStart) > 5*time.Second {
+				break
+			}
 		}
 		if served != tt.midserve {
 			t.Errorf("test %d, mid state: served headers mismatch: have %d, want %d", i, served, tt.midserve)
@@ -870,24 +883,30 @@ func TestSkeletonSyncRetrievals(t *testing.T) {
 			t.Error(err)
 			continue
 		}
-		// Check that the peers served no more headers than we actually needed
-		served = 0
-		for _, peer := range tt.peers {
-			served += atomic.LoadUint64(&peer.served)
+		// Check that the peers served no more headers than we actually needed (after the same wait as above)
+		count := func() (uint64, uint64) {
+			var served, drops uint64
+			for _, peer := range tt.peers {
+				served += atomic.LoadUint64(&peer.served)
+				drops += atomic.LoadUint64(&peer.dropped)
+			}
+			if tt.newPeer != nil {
+				served += atomic.LoadUint64(&tt.newPeer.served)
+				drops += atomic.LoadUint64(&tt.newPeer.dropped)
+			}
+			return served, drops
 		}
-		if tt.newPeer != nil {
-			served += atomic.LoadUint64(&tt.newPeer.served)
+		for waitStart := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+			s, d := count()
+			if (s == tt.endserve && d == tt.middrop) || time.Since(waitStart) > 5*time.Second {
+				break
+			}
 		}
+		served, _ = count()
 		if served != tt.endserve {
 			t.Errorf("test %d, end state: served headers mismatch: have %d, want %d", i, served, tt.endserve)
 		}
-		drops = 0
-		for _, peer := range tt.peers {
-			drops += atomic.LoadUint64(&peer.dropped)
-		}
-		if tt.newPeer != nil {
-			drops += atomic.LoadUint64(&tt.newPeer.dropped)
-		}
+		_, drops = count()
 		if drops != tt.middrop {
 			t.Errorf("test %d, end state: dropped peers mismatch: have %d, want %d", i, drops, tt.middrop)
 		}
