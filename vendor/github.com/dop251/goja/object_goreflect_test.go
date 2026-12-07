@@ -3,9 +3,11 @@ package goja
 import (
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGoReflectGet(t *testing.T) {
@@ -25,7 +27,7 @@ func TestGoReflectGet(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if s, ok := v.assertString(); ok {
+	if s, ok := v.(valueString); ok {
 		if s.String() != "42" {
 			t.Fatalf("Unexpected string: %s", s)
 		}
@@ -489,14 +491,14 @@ func TestGoReflectEmbeddedStruct(t *testing.T) {
 
 type jsonTagNamer struct{}
 
-func (jsonTagNamer) FieldName(t reflect.Type, field reflect.StructField) string {
+func (jsonTagNamer) FieldName(_ reflect.Type, field reflect.StructField) string {
 	if jsonTag := field.Tag.Get("json"); jsonTag != "" {
 		return jsonTag
 	}
 	return field.Name
 }
 
-func (jsonTagNamer) MethodName(t reflect.Type, method reflect.Method) string {
+func (jsonTagNamer) MethodName(_ reflect.Type, method reflect.Method) string {
 	return method.Name
 }
 
@@ -590,11 +592,11 @@ func TestGoReflectCustomObjNaming(t *testing.T) {
 
 type fieldNameMapper1 struct{}
 
-func (fieldNameMapper1) FieldName(t reflect.Type, f reflect.StructField) string {
+func (fieldNameMapper1) FieldName(_ reflect.Type, f reflect.StructField) string {
 	return strings.ToLower(f.Name)
 }
 
-func (fieldNameMapper1) MethodName(t reflect.Type, m reflect.Method) string {
+func (fieldNameMapper1) MethodName(_ reflect.Type, m reflect.Method) string {
 	return m.Name
 }
 
@@ -616,7 +618,7 @@ func TestNonStructAnonFields(t *testing.T) {
 	`
 	vm := New()
 	vm.SetFieldNameMapper(fieldNameMapper1{})
-	vm.Set("a", &Test2{Test1: &Test1{M: true}, Test4: []int{1, 2}})
+	vm.Set("a", &Test2{Test1: &Test1{M: true}, Test4: []int{1, 2}, test3: nil})
 	v, err := vm.RunString(SCRIPT)
 	if err != nil {
 		t.Fatal(err)
@@ -634,25 +636,17 @@ func TestStructNonAddressable(t *testing.T) {
 	const SCRIPT = `
 	"use strict";
 	
-	if (Object.getOwnPropertyDescriptor(s, "Field").writable) {
-		throw new Error("Field is writable");
+	if (!Object.getOwnPropertyDescriptor(s, "Field").writable) {
+		throw new Error("s.Field is non-writable");
 	}
 
 	if (!Object.getOwnPropertyDescriptor(s1, "Field").writable) {
-		throw new Error("Field is non-writable");
+		throw new Error("s1.Field is non-writable");
 	}
 
 	s1.Field = 42;
-
-	var result;
-	try {
-		s.Field = 42;
-		result = false;
-	} catch (e) {
-		result = e instanceof TypeError;
-	}
-	
-	result;
+	s.Field = 43;
+	s;
 `
 
 	var s S
@@ -663,8 +657,13 @@ func TestStructNonAddressable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !v.StrictEquals(valueTrue) {
-		t.Fatalf("Unexpected result: %v", v)
+	exp := v.Export()
+	if s1, ok := exp.(S); ok {
+		if s1.Field != 43 {
+			t.Fatal(s1)
+		}
+	} else {
+		t.Fatalf("Wrong type: %T", exp)
 	}
 	if s.Field != 42 {
 		t.Fatalf("Unexpected s.Field value: %d", s.Field)
@@ -674,7 +673,7 @@ func TestStructNonAddressable(t *testing.T) {
 type testFieldMapper struct {
 }
 
-func (testFieldMapper) FieldName(t reflect.Type, f reflect.StructField) string {
+func (testFieldMapper) FieldName(_ reflect.Type, f reflect.StructField) string {
 	if tag := f.Tag.Get("js"); tag != "" {
 		if tag == "-" {
 			return ""
@@ -685,7 +684,7 @@ func (testFieldMapper) FieldName(t reflect.Type, f reflect.StructField) string {
 	return f.Name
 }
 
-func (testFieldMapper) MethodName(t reflect.Type, m reflect.Method) string {
+func (testFieldMapper) MethodName(_ reflect.Type, m reflect.Method) string {
 	return m.Name
 }
 
@@ -785,7 +784,7 @@ func TestDefinePropertyUnexportedJsName(t *testing.T) {
 
 	vm := New()
 	vm.SetFieldNameMapper(fieldNameMapper1{})
-	vm.Set("f", &T{})
+	vm.Set("f", &T{unexported: 0})
 
 	_, err := vm.RunString(`
 	"use strict";
@@ -794,7 +793,7 @@ func TestDefinePropertyUnexportedJsName(t *testing.T) {
 		throw new Error("Unexpected value: " + f.field);
 	}
 	if (f.hasOwnProperty("unexported")) {
-		throw new Error("hasOwnProporty('unexported') is true");
+		throw new Error("hasOwnProperty('unexported') is true");
 	}
 	var thrown;
 	try {
@@ -813,11 +812,11 @@ func TestDefinePropertyUnexportedJsName(t *testing.T) {
 
 type fieldNameMapperToLower struct{}
 
-func (fieldNameMapperToLower) FieldName(t reflect.Type, f reflect.StructField) string {
+func (fieldNameMapperToLower) FieldName(_ reflect.Type, f reflect.StructField) string {
 	return strings.ToLower(f.Name)
 }
 
-func (fieldNameMapperToLower) MethodName(t reflect.Type, m reflect.Method) string {
+func (fieldNameMapperToLower) MethodName(_ reflect.Type, m reflect.Method) string {
 	return strings.ToLower(m.Name)
 }
 
@@ -855,7 +854,7 @@ func BenchmarkGoReflectGet(b *testing.B) {
 
 	b.StartTimer()
 	for i := 0; i < b.N; i++ {
-		v := vm.ToValue(child{parent: parent{Test: "Test"}}).(*Object)
+		v := vm.ToValue(child{parent: parent{Test: "Test", field: ""}}).(*Object)
 		v.Get("Test")
 	}
 }
@@ -875,20 +874,11 @@ func TestNestedStructSet(t *testing.T) {
 		throw new Error("a1.B.Field = " + a1.B.Field);
 	}
 	var d = Object.getOwnPropertyDescriptor(a1.B, "Field");
-	if (d.writable) {
-		throw new Error("a1.B is writable");
+	if (!d.writable) {
+		throw new Error("a1.B is not writable");
 	}
-	var thrown = false;
-	try {
-		a1.B.Field = 42;
-	} catch (e) {
-		if (e instanceof TypeError) {
-			thrown = true;
-		}
-	}
-	if (!thrown) {
-		throw new Error("TypeError was not thrown");
-	}
+	a1.B.Field = 42;
+	a1;
 	`
 	a := A{
 		B: B{
@@ -898,9 +888,17 @@ func TestNestedStructSet(t *testing.T) {
 	vm := New()
 	vm.Set("a", &a)
 	vm.Set("a1", a)
-	_, err := vm.RunString(SCRIPT)
+	v, err := vm.RunString(SCRIPT)
 	if err != nil {
 		t.Fatal(err)
+	}
+	exp := v.Export()
+	if v, ok := exp.(A); ok {
+		if v.B.Field != 42 {
+			t.Fatal(v)
+		}
+	} else {
+		t.Fatalf("Wrong type: %T", exp)
 	}
 
 	if v := a.B.Field; v != 2 {
@@ -1024,4 +1022,165 @@ func ExampleUncapFieldNameMapper() {
 	res, _ := vm.RunString(`s.test + " and " + s.method("passed too")`)
 	fmt.Println(res.Export())
 	// Output: passed and passed too
+}
+
+func TestGoReflectWithProto(t *testing.T) {
+	type S struct {
+		Field int
+	}
+	var s S
+	vm := New()
+	vm.Set("s", &s)
+	vm.testScriptWithTestLib(`
+	(function() {
+	'use strict';
+	var proto = {
+		Field: "protoField",
+		test: 42
+	};
+	var test1Holder;
+	Object.defineProperty(proto, "test1", {
+		set: function(v) {
+			test1Holder = v;
+		},
+		get: function() {
+			return test1Holder;
+		}
+	});
+	Object.setPrototypeOf(s, proto);
+	assert.sameValue(s.Field, 0, "s.Field");
+	s.Field = 2;
+	assert.sameValue(s.Field, 2, "s.Field");
+	assert.sameValue(s.test, 42, "s.test");
+	assert.throws(TypeError, function() {
+		Object.defineProperty(s, "test", {value: 43});
+	});
+	test1Holder = 1;
+	assert.sameValue(s.test1, 1, "s.test1");
+	s.test1 = 2;
+	assert.sameValue(test1Holder, 2, "test1Holder");
+	})();
+	`, _undefined, t)
+}
+
+func TestGoReflectSymbols(t *testing.T) {
+	type S struct {
+		Field int
+	}
+	var s S
+	vm := New()
+	vm.Set("s", &s)
+	_, err := vm.RunString(`
+	'use strict';
+	var sym = Symbol(66);
+	s[sym] = "Test";
+	if (s[sym] !== "Test") {
+		throw new Error("s[sym]=" + s[sym]);
+	}
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGoReflectSymbolEqualityQuirk(t *testing.T) {
+	type Field struct {
+	}
+	type S struct {
+		Field *Field
+	}
+	var s = S{
+		Field: &Field{},
+	}
+	vm := New()
+	vm.Set("s", &s)
+	res, err := vm.RunString(`
+	var sym = Symbol(66);
+	var field1 = s.Field;
+	field1[sym] = true;
+	var field2 = s.Field;
+	// Because a wrapper is created every time the property is accessed
+	// field1 and field2 will be different instances of the wrapper.
+	// Symbol properties only exist in the wrapper, they cannot be placed into the original Go value,
+	// hence the following:
+	field1 === field2 && field1[sym] === true && field2[sym] === undefined;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res != valueTrue {
+		t.Fatal(res)
+	}
+}
+
+func TestGoObj__Proto__(t *testing.T) {
+	type S struct {
+		Field int
+	}
+	vm := New()
+	vm.Set("s", S{})
+	vm.Set("m", map[string]interface{}{})
+	vm.Set("mr", map[int]string{})
+	vm.Set("a", []interface{}{})
+	vm.Set("ar", []string{})
+	_, err := vm.RunString(`
+	function f(s, expectedCtor, prefix) {
+		if (s.__proto__ !== expectedCtor.prototype) {
+			throw new Error(prefix + ": __proto__: " + s.__proto__);
+		}
+		s.__proto__ = null;
+		if (s.__proto__ !== undefined) { // as there is no longer a prototype, there is no longer the __proto__ property
+			throw new Error(prefix + ": __proto__ is not undefined: " + s.__proto__);
+		}
+		var proto = Object.getPrototypeOf(s);
+		if (proto !== null) {
+			throw new Error(prefix + ": proto is not null: " + proto);
+		}
+	}
+	f(s, Object, "struct");
+	f(m, Object, "simple map");
+	f(mr, Object, "reflect map");
+	f(a, Array, "slice");
+	f(ar, Array, "reflect slice");
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGoReflectUnicodeProps(t *testing.T) {
+	type S struct {
+		Тест string
+	}
+	vm := New()
+	var s S
+	vm.Set("s", &s)
+	_, err := vm.RunString(`
+	if (!s.hasOwnProperty("Тест")) {
+		throw new Error("hasOwnProperty");
+	}
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGoReflectPreserveType(t *testing.T) {
+	vm := New()
+	var expect = time.Duration(math.MaxInt64)
+	vm.Set(`make`, func() time.Duration {
+		return expect
+	})
+	vm.Set(`handle`, func(d time.Duration) {
+		if d.String() != expect.String() {
+			t.Fatal(`expect`, expect, `, but get`, d)
+		}
+	})
+	_, e := vm.RunString(`
+	var d=make()
+	handle(d)
+	`)
+	if e != nil {
+		t.Fatal(e)
+	}
 }

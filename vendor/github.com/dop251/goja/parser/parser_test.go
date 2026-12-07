@@ -8,6 +8,8 @@ import (
 
 	"github.com/dop251/goja/ast"
 	"github.com/dop251/goja/file"
+	"github.com/dop251/goja/token"
+	"github.com/dop251/goja/unistring"
 )
 
 func firstErr(err error) error {
@@ -86,9 +88,9 @@ func TestParserErr(t *testing.T) {
 			return program, parser
 		}
 
-		program, parser := test("", nil)
+		test("", nil)
 
-		program, parser = test(`
+		program, parser := test(`
         var abc;
         break; do {
         } while(true);
@@ -99,6 +101,9 @@ func TestParserErr(t *testing.T) {
 			is(parser.position(stmt.To).Column, 16)
 			is(parser.slice(stmt.From, stmt.To), "break; ")
 		}
+
+		s := string([]byte{0x22, 0x25, 0x21, 0x63, 0x28, 0x73, 0x74, 0x72, 0x69, 0x6e, 0x67, 0x3d, 0x25, 0x63, 0x25, 0x9c, 0x29, 0x25, 0x21, 0x5c, 0x28, 0x73, 0x74, 0x72, 0x69, 0x6e, 0x67, 0x3d, 0x5c, 0xe2, 0x80, 0xa9, 0x29, 0x78, 0x39, 0x63, 0x22})
+		test(s, `(anonymous): Line 1:16 Invalid UTF-8 character`)
 
 		test("{", "(anonymous): Line 1:2 Unexpected end of input")
 
@@ -127,6 +132,10 @@ func TestParserErr(t *testing.T) {
 		test("018", "(anonymous): Line 1:1 Unexpected token ILLEGAL")
 
 		test("01.0", "(anonymous): Line 1:3 Unexpected number")
+
+		test(".0.9", "(anonymous): Line 1:3 Unexpected number")
+
+		test("0o3e1", "(anonymous): Line 1:1 Unexpected token ILLEGAL")
 
 		test("01a", "(anonymous): Line 1:1 Unexpected token ILLEGAL")
 
@@ -160,7 +169,7 @@ func TestParserErr(t *testing.T) {
 
 		test("--1", "(anonymous): Line 1:1 Invalid left-hand side in assignment")
 
-		test("for((1 + 1) in abc) def();", "(anonymous): Line 1:1 Invalid left-hand side in for-in")
+		test("for((1 + 1) in abc) def();", "(anonymous): Line 1:1 Invalid left-hand side in for-in or for-of")
 
 		test("[", "(anonymous): Line 1:2 Unexpected end of input")
 
@@ -251,7 +260,7 @@ func TestParserErr(t *testing.T) {
 
 		test("for ((abc in {}));", "(anonymous): Line 1:17 Unexpected token )")
 
-		test("for (+abc in {});", "(anonymous): Line 1:1 Invalid left-hand side in for-in")
+		test("for (+abc in {});", "(anonymous): Line 1:1 Invalid left-hand side in for-in or for-of")
 
 		test("if (false)", "(anonymous): Line 1:11 Unexpected end of input")
 
@@ -266,8 +275,6 @@ func TestParserErr(t *testing.T) {
 		test("with (abc)", "(anonymous): Line 1:11 Unexpected end of input")
 
 		test("try {}", "(anonymous): Line 1:1 Missing catch or finally after try")
-
-		test("try {} catch {}", "(anonymous): Line 1:14 Unexpected token {")
 
 		test("try {} catch () {}", "(anonymous): Line 1:15 Unexpected token )")
 
@@ -384,7 +391,7 @@ func TestParserErr(t *testing.T) {
 
 		test(`for (var abc, def in {}) {}`, "(anonymous): Line 1:19 Unexpected token in")
 
-		test(`for (abc, def in {}) {}`, "(anonymous): Line 1:1 Invalid left-hand side in for-in")
+		test(`for (abc, def in {}) {}`, "(anonymous): Line 1:1 Invalid left-hand side in for-in or for-of")
 
 		test(`for (var abc=def, ghi=("abc" in {}); true;) {}`, nil)
 
@@ -410,9 +417,9 @@ func TestParserErr(t *testing.T) {
 			test("abc.class = 1", nil)
 			test("var class;", "(anonymous): Line 1:5 Unexpected reserved word")
 
-			test("const", "(anonymous): Line 1:1 Unexpected reserved word")
+			test("const", "(anonymous): Line 1:6 Unexpected end of input")
 			test("abc.const = 1", nil)
-			test("var const;", "(anonymous): Line 1:5 Unexpected reserved word")
+			test("var const;", "(anonymous): Line 1:5 Unexpected token const")
 
 			test("enum", "(anonymous): Line 1:1 Unexpected reserved word")
 			test("abc.enum = 1", nil)
@@ -443,6 +450,8 @@ func TestParserErr(t *testing.T) {
 			test("{a: 1,}", "(anonymous): Line 1:7 Unexpected token }")
 			test("{a: 1, b: 2}", "(anonymous): Line 1:9 Unexpected token :")
 			test("{a: 1, b: 2,}", "(anonymous): Line 1:9 Unexpected token :")
+			test(`let f = () => new import('');`, "(anonymous): Line 1:19 Unexpected reserved word")
+
 		}
 
 		{ // Reserved words (strict)
@@ -483,6 +492,14 @@ func TestParserErr(t *testing.T) {
 			test(`abc.yield = 1`, nil)
 			test(`var yield;`, nil)
 		}
+		test(`0, { get a(param = null) {} };`, "(anonymous): Line 1:11 Getter must not have any formal parameters.")
+		test(`let{f(`, "(anonymous): Line 1:7 Unexpected end of input")
+		test("`", "(anonymous): Line 1:2 Unexpected end of input")
+		test(" `", "(anonymous): Line 1:3 Unexpected end of input")
+		test("` ", "(anonymous): Line 1:3 Unexpected end of input")
+		test(`var{..(`, "(anonymous): Line 1:7 Unexpected token ILLEGAL")
+		test(`var{get..(`, "(anonymous): Line 1:10 Unexpected token ILLEGAL")
+		test(`var{set..(`, "(anonymous): Line 1:10 Unexpected token ILLEGAL")
 	})
 }
 
@@ -493,6 +510,7 @@ func TestParser(t *testing.T) {
 			is(firstErr(err), chk)
 			return program
 		}
+		test(`new (() => {});`, nil)
 
 		test(`
             abc
@@ -513,7 +531,7 @@ func TestParser(t *testing.T) {
             abc()
         `, nil)
 
-		program := test("", nil)
+		test("", nil)
 
 		test("//", nil)
 
@@ -531,7 +549,7 @@ func TestParser(t *testing.T) {
 
 		test("new +", "(anonymous): Line 1:5 Unexpected token +")
 
-		program = test(";", nil)
+		program := test(";", nil)
 		is(len(program.Body), 1)
 		is(program.Body[0].(*ast.EmptyStatement).Semicolon, file.Idx(1))
 
@@ -601,6 +619,8 @@ func TestParser(t *testing.T) {
         `, nil)
 
 		test(`try {} catch (abc) {} finally {}`, nil)
+
+		test("try {} catch {}", nil)
 
 		test(`
             do {
@@ -770,6 +790,7 @@ func TestParser(t *testing.T) {
 
 		//// 11.13.1-1-1
 		test("42 = 42;", "(anonymous): Line 1:1 Invalid left-hand side in assignment")
+		test("s &^= 42;", "(anonymous): Line 1:4 Unexpected token ^=")
 
 		// S11.13.2_A4.2_T1.3
 		test(`
@@ -869,76 +890,100 @@ func TestParser(t *testing.T) {
                 2
             debugger
         `, nil)
+
+		test("'ё\\\u2029'", nil)
+
+		test(`[a, b] = [1, 2]`, nil)
+		test(`({"a b": {}} = {})`, nil)
+
+		test(`ref = (a, b = 39,) => {
+		};`, nil)
+		test(`(a,) => {}`, nil)
 	})
+}
+
+func TestParseDestruct(t *testing.T) {
+	parser := newParser("", `({a: (a.b), ...spread,} = {})`)
+	prg, err := parser.parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = prg
 }
 
 func Test_parseStringLiteral(t *testing.T) {
 	tt(t, func() {
-		test := func(have, want string) {
-			have, err := parseStringLiteral(have)
-			is(err, nil)
-			is(have, want)
+		test := func(have string, want unistring.String) {
+			parser := newParser("", have)
+			parser.read()
+			parser.read()
+			_, res, err := parser.scanString(0, true)
+			is(err, "")
+			is(res, want)
 		}
 
-		test("", "")
+		test(`""`, "")
+		test(`/=/`, "=")
 
-		test("1(\\\\d+)", "1(\\d+)")
+		test("'1(\\\\d+)'", "1(\\d+)")
 
-		test("\\u2029", "\u2029")
+		test("'\\u2029'", "\u2029")
 
-		test("abc\\uFFFFabc", "abc\uFFFFabc")
+		test("'abc\\uFFFFabc'", "abc\uFFFFabc")
 
-		test("[First line \\\nSecond line \\\n Third line\\\n.     ]",
+		test("'[First line \\\nSecond line \\\n Third line\\\n.     ]'",
 			"[First line Second line  Third line.     ]")
 
-		test("\\u007a\\x79\\u000a\\x78", "zy\nx")
+		test("'\\u007a\\x79\\u000a\\x78'", "zy\nx")
 
 		// S7.8.4_A4.2_T3
-		test("\\a", "a")
-		test("\u0410", "\u0410")
+		test("'\\a'", "a")
+		test("'\u0410'", "\u0410")
 
 		// S7.8.4_A5.1_T1
-		test("\\0", "\u0000")
+		test("'\\0'", "\u0000")
 
 		// S8.4_A5
-		test("\u0000", "\u0000")
+		test("'\u0000'", "\u0000")
 
 		// 15.5.4.20
-		test("'abc'\\\n'def'", "'abc''def'")
+		test("\"'abc'\\\n'def'\"", "'abc''def'")
 
 		// 15.5.4.20-4-1
-		test("'abc'\\\r\n'def'", "'abc''def'")
+		test("\"'abc'\\\r\n'def'\"", "'abc''def'")
 
 		// Octal
-		test("\\0", "\000")
-		test("\\00", "\000")
-		test("\\000", "\000")
-		test("\\09", "\0009")
-		test("\\009", "\0009")
-		test("\\0009", "\0009")
-		test("\\1", "\001")
-		test("\\01", "\001")
-		test("\\001", "\001")
-		test("\\0011", "\0011")
-		test("\\1abc", "\001abc")
+		test("'\\0'", "\000")
+		test("'\\00'", "\000")
+		test("'\\000'", "\000")
+		test("'\\09'", "\0009")
+		test("'\\009'", "\0009")
+		test("'\\0009'", "\0009")
+		test("'\\1'", "\001")
+		test("'\\01'", "\001")
+		test("'\\001'", "\001")
+		test("'\\0011'", "\0011")
+		test("'\\1abc'", "\001abc")
 
-		test("\\\u4e16", "\u4e16")
+		test("'\\\u4e16'", "\u4e16")
 
 		// err
-		test = func(have, want string) {
-			have, err := parseStringLiteral(have)
-			is(err.Error(), want)
-			is(have, "")
+		test = func(have string, want unistring.String) {
+			parser := newParser("", have)
+			parser.read()
+			parser.read()
+			_, res, err := parser.scanString(0, true)
+			is(err, want)
+			is(res, "")
 		}
 
-		test(`\u`, `invalid escape: \u: len("") != 4`)
-		test(`\u0`, `invalid escape: \u: len("0") != 4`)
-		test(`\u00`, `invalid escape: \u: len("00") != 4`)
-		test(`\u000`, `invalid escape: \u: len("000") != 4`)
+		test(`"\u"`, `invalid escape: \u: len("") != 4`)
+		test(`"\u0"`, `invalid escape: \u: len("0") != 4`)
+		test(`"\u00"`, `invalid escape: \u: len("00") != 4`)
+		test(`"\u000"`, `invalid escape: \u: len("000") != 4`)
 
-		test(`\x`, `invalid escape: \x: len("") != 2`)
-		test(`\x0`, `invalid escape: \x: len("0") != 2`)
-		test(`\x0`, `invalid escape: \x: len("0") != 2`)
+		test(`"\x"`, `invalid escape: \x: len("") != 2`)
+		test(`"\x0"`, `invalid escape: \x: len("0") != 2`)
 	})
 }
 
@@ -1000,4 +1045,157 @@ func TestPosition(t *testing.T) {
 		node = program.Body[0].(*ast.ExpressionStatement).Expression.(*ast.FunctionLiteral)
 		is(node.(*ast.FunctionLiteral).Source, "function(){ return abc; }")
 	})
+}
+
+func TestExtractSourceMapLine(t *testing.T) {
+	tt(t, func() {
+		is(extractSourceMapLine(""), "")
+		is(extractSourceMapLine("\n"), "")
+		is(extractSourceMapLine(" "), "")
+		is(extractSourceMapLine("1\n2\n3\n4\n"), "")
+
+		src := `"use strict";
+var x = {};
+//# sourceMappingURL=delme.js.map`
+		modSrc := `(function(exports, require, module) {` + src + `
+})`
+		is(extractSourceMapLine(modSrc), "//# sourceMappingURL=delme.js.map")
+		is(extractSourceMapLine(modSrc+"\n\n\n\n"), "//# sourceMappingURL=delme.js.map")
+	})
+}
+
+func TestSourceMapOptions(t *testing.T) {
+	tt(t, func() {
+		count := 0
+		requestedPath := ""
+		loader := func(p string) ([]byte, error) {
+			count++
+			requestedPath = p
+			return nil, nil
+		}
+		src := `"use strict";
+var x = {};
+//# sourceMappingURL=delme.js.map`
+		_, err := ParseFile(nil, "delme.js", src, 0, WithSourceMapLoader(loader))
+		is(err, nil)
+		is(count, 1)
+		is(requestedPath, "delme.js.map")
+
+		count = 0
+		_, err = ParseFile(nil, "", src, 0, WithSourceMapLoader(loader))
+		is(err, nil)
+		is(count, 1)
+		is(requestedPath, "delme.js.map")
+
+		count = 0
+		_, err = ParseFile(nil, "delme.js", src, 0, WithDisableSourceMaps)
+		is(err, nil)
+		is(count, 0)
+
+		_, err = ParseFile(nil, "/home/user/src/delme.js", src, 0, WithSourceMapLoader(loader))
+		is(err, nil)
+		is(count, 1)
+		is(requestedPath, "/home/user/src/delme.js.map")
+
+		count = 0
+		_, err = ParseFile(nil, "https://site.com/delme.js", src, 0, WithSourceMapLoader(loader))
+		is(err, nil)
+		is(count, 1)
+		is(requestedPath, "https://site.com/delme.js.map")
+	})
+}
+
+func TestParseTemplateCharacters(t *testing.T) {
+	parser := newParser("", "`test\\\r\\\n${a}`")
+	parser.next()
+	if parser.token != token.BACKTICK {
+		t.Fatalf("Token: %s", parser.token)
+	}
+	checkParseTemplateChars := func(expectedLiteral string, expectedParsed unistring.String, expectedFinished, expectParseErr, expectErr bool) {
+		literal, parsed, finished, parseErr, err := parser.parseTemplateCharacters()
+		if err != "" != expectErr {
+			t.Fatal(err)
+		}
+		if literal != expectedLiteral {
+			t.Fatalf("Literal: %q", literal)
+		}
+		if parsed != expectedParsed {
+			t.Fatalf("Parsed: %q", parsed)
+		}
+		if finished != expectedFinished {
+			t.Fatal(finished)
+		}
+		if parseErr != "" != expectParseErr {
+			t.Fatalf("parseErr: %v", parseErr)
+		}
+	}
+	checkParseTemplateChars("test\\\n\\\n", "test", false, false, false)
+	parser.next()
+	parser.expect(token.IDENTIFIER)
+	if len(parser.errors) > 0 {
+		t.Fatal(parser.errors)
+	}
+	if parser.token != token.RIGHT_BRACE {
+		t.Fatal("Expected }")
+	}
+	if len(parser.errors) > 0 {
+		t.Fatal(parser.errors)
+	}
+	checkParseTemplateChars("", "", true, false, false)
+	if parser.chr != -1 {
+		t.Fatal("Expected EOF")
+	}
+}
+
+func TestParseTemplateLiteral(t *testing.T) {
+	parser := newParser("", "f()\n`test${a}`")
+	prg, err := parser.parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, ok := prg.Body[0].(*ast.ExpressionStatement); ok {
+		if expr, ok := st.Expression.(*ast.TemplateLiteral); ok {
+			if expr.Tag == nil {
+				t.Fatal("tag is nil")
+			}
+			if idx0 := expr.Tag.Idx0(); idx0 != 1 {
+				t.Fatalf("Tag.Idx0(): %d", idx0)
+			}
+			if expr.OpenQuote != 5 {
+				t.Fatalf("OpenQuote: %d", expr.OpenQuote)
+			}
+			if expr.CloseQuote != 14 {
+				t.Fatalf("CloseQuote: %d", expr.CloseQuote)
+			}
+			if l := len(expr.Elements); l != 2 {
+				t.Fatalf("len elements: %d", l)
+			}
+			if l := len(expr.Expressions); l != 1 {
+				t.Fatalf("len expressions: %d", l)
+			}
+		} else {
+			t.Fatal(st)
+		}
+	} else {
+		t.Fatal(prg.Body[0])
+	}
+}
+
+func TestParseTemplateLiteralWithTail(t *testing.T) {
+	parser := newParser("", "f()\n`test${a}tail` ")
+	prg, err := parser.parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, ok := prg.Body[0].(*ast.ExpressionStatement); ok {
+		if expr, ok := st.Expression.(*ast.TemplateLiteral); ok {
+			if expr.CloseQuote != 18 {
+				t.Fatalf("CloseQuote: %d", expr.CloseQuote)
+			}
+		} else {
+			t.Fatal(st)
+		}
+	} else {
+		t.Fatal(prg.Body[0])
+	}
 }

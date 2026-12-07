@@ -1,62 +1,166 @@
 package goja
 
 import (
-	"github.com/dop251/goja/parser"
 	"io/ioutil"
-	"os"
+	"sync"
 	"testing"
 )
 
-func testScript(script string, expectedResult Value, t *testing.T) {
-	prg, err := parser.ParseFile(nil, "test.js", script, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	c := newCompiler()
-	c.compile(prg)
-
-	r := &Runtime{}
-	r.init()
-
-	vm := r.vm
-	vm.prg = c.p
-	vm.prg.dumpCode(t.Logf)
-	vm.run()
-	vm.pop()
-	t.Logf("stack size: %d", len(vm.stack))
-	t.Logf("stashAllocs: %d", vm.stashAllocs)
-
-	v := vm.r.globalObject.self.getStr("rv")
-	if v == nil {
-		v = _undefined
-	}
-	if !v.SameAs(expectedResult) {
-		t.Fatalf("Result: %+v, expected: %+v", v, expectedResult)
-	}
-
-	if vm.sp != 0 {
-		t.Fatalf("sp: %d", vm.sp)
-	}
+const TESTLIB = `
+function $ERROR(message) {
+	throw new Error(message);
 }
 
-func testScript1(script string, expectedResult Value, t *testing.T) {
-	prg, err := parser.ParseFile(nil, "test.js", script, 0)
-	if err != nil {
-		t.Fatal(err)
+function Test262Error() {
+}
+
+function assert(mustBeTrue, message) {
+    if (mustBeTrue === true) {
+        return;
+    }
+
+    if (message === undefined) {
+        message = 'Expected true but got ' + String(mustBeTrue);
+    }
+    $ERROR(message);
+}
+
+assert._isSameValue = function (a, b) {
+    if (a === b) {
+        // Handle +/-0 vs. -/+0
+        return a !== 0 || 1 / a === 1 / b;
+    }
+
+    // Handle NaN vs. NaN
+    return a !== a && b !== b;
+};
+
+assert.sameValue = function (actual, expected, message) {
+    if (assert._isSameValue(actual, expected)) {
+        return;
+    }
+
+    if (message === undefined) {
+        message = '';
+    } else {
+        message += ' ';
+    }
+
+    message += 'Expected SameValue(«' + String(actual) + '», «' + String(expected) + '») to be true';
+
+    $ERROR(message);
+};
+
+assert.throws = function (expectedErrorConstructor, func, message) {
+  if (typeof func !== "function") {
+    $ERROR('assert.throws requires two arguments: the error constructor ' +
+      'and a function to run');
+    return;
+  }
+  if (message === undefined) {
+    message = '';
+  } else {
+    message += ' ';
+  }
+
+  try {
+    func();
+  } catch (thrown) {
+    if (typeof thrown !== 'object' || thrown === null) {
+      message += 'Thrown value was not an object!';
+      $ERROR(message);
+    } else if (thrown.constructor !== expectedErrorConstructor) {
+      message += 'Expected a ' + expectedErrorConstructor.name + ' but got a ' + thrown.constructor.name;
+      $ERROR(message);
+    }
+    return;
+  }
+
+  message += 'Expected a ' + expectedErrorConstructor.name + ' to be thrown but no exception was thrown at all';
+  $ERROR(message);
+};
+
+function compareArray(a, b) {
+  if (b.length !== a.length) {
+    return false;
+  }
+
+  for (var i = 0; i < a.length; i++) {
+    if (b[i] !== a[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+`
+
+const TESTLIBX = `
+	function looksNative(fn) {
+		return /native code/.test(Function.prototype.toString.call(fn));
 	}
 
-	c := newCompiler()
-	c.compile(prg)
+	function deepEqual(a, b) {
+		if (typeof a === "object") {
+			if (typeof b === "object") {
+				if (a === b) {
+					return true;
+				}
+				if (Reflect.getPrototypeOf(a) !== Reflect.getPrototypeOf(b)) {
+					return false;
+				}
+				var keysA = Object.keys(a);
+				var keysB = Object.keys(b);
+				if (keysA.length !== keysB.length) {
+					return false;
+				}
+				if (!compareArray(keysA.sort(), keysB.sort())) {
+					return false;
+				}
+				for (var i = 0; i < keysA.length; i++) {
+					var key = keysA[i];
+					if (!deepEqual(a[key], b[key])) {
+						return false;
+					}
+				}
+				return true;
+			} else {
+				return false;
+			}
+		}
+		return assert._isSameValue(a, b);
+	}
+`
 
-	r := &Runtime{}
-	r.init()
+var (
+	// The reason it's implemented this way rather than just as _testLib = MustCompile(...)
+	// is because when you try to debug the compiler and set a breakpoint it gets triggered during the
+	// initialisation which is annoying.
+	_testLib, _testLibX       *Program
+	testLibOnce, testLibXOnce sync.Once
+)
 
+func testLib() *Program {
+	testLibOnce.Do(func() {
+		_testLib = MustCompile("testlib.js", TESTLIB, false)
+	})
+	return _testLib
+}
+
+func testLibX() *Program {
+	testLibXOnce.Do(func() {
+		_testLibX = MustCompile("testlibx.js", TESTLIBX, false)
+	})
+	return _testLibX
+}
+
+func (r *Runtime) testPrg(p *Program, expectedResult Value, t *testing.T) {
 	vm := r.vm
-	vm.prg = c.p
+	vm.prg = p
+	vm.pc = 0
 	vm.prg.dumpCode(t.Logf)
+	vm.result = _undefined
 	vm.run()
-	v := vm.pop()
+	v := vm.result
 	t.Logf("stack size: %d", len(vm.stack))
 	t.Logf("stashAllocs: %d", vm.stashAllocs)
 
@@ -73,11 +177,86 @@ func testScript1(script string, expectedResult Value, t *testing.T) {
 	}
 }
 
+func (r *Runtime) testScriptWithTestLib(script string, expectedResult Value, t *testing.T) {
+	_, err := r.RunProgram(testLib())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r.testScript(script, expectedResult, t)
+}
+
+func (r *Runtime) testScriptWithTestLibX(script string, expectedResult Value, t *testing.T) {
+	_, err := r.RunProgram(testLib())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = r.RunProgram(testLibX())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r.testScript(script, expectedResult, t)
+}
+
+func (r *Runtime) testScript(script string, expectedResult Value, t *testing.T) {
+	r.testPrg(MustCompile("test.js", script, false), expectedResult, t)
+}
+
+func testScript(script string, expectedResult Value, t *testing.T) {
+	New().testScript(script, expectedResult, t)
+}
+
+func testScriptWithTestLib(script string, expectedResult Value, t *testing.T) {
+	New().testScriptWithTestLib(script, expectedResult, t)
+}
+
+func testScriptWithTestLibX(script string, expectedResult Value, t *testing.T) {
+	New().testScriptWithTestLibX(script, expectedResult, t)
+}
+
 func TestEmptyProgram(t *testing.T) {
 	const SCRIPT = `
 	`
 
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestResultEmptyBlock(t *testing.T) {
+	const SCRIPT = `
+	undefined;
+	{}
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestResultVarDecl(t *testing.T) {
+	const SCRIPT = `
+	7; var x = 1;
+	`
+	testScript(SCRIPT, valueInt(7), t)
+}
+
+func TestResultLexDecl(t *testing.T) {
+	const SCRIPT = `
+	7; {let x = 1};
+	`
+	testScript(SCRIPT, valueInt(7), t)
+}
+
+func TestResultLexDeclBreak(t *testing.T) {
+	const SCRIPT = `
+	L:{ 7; {let x = 1; break L;}};
+	`
+	testScript(SCRIPT, valueInt(7), t)
+}
+
+func TestResultLexDeclNested(t *testing.T) {
+	const SCRIPT = `
+	7; {let x = (function() { return eval("8; {let y = 9}")})()};
+	`
+	testScript(SCRIPT, valueInt(7), t)
 }
 
 func TestErrorProto(t *testing.T) {
@@ -86,7 +265,7 @@ func TestErrorProto(t *testing.T) {
 	e.name;
 	`
 
-	testScript1(SCRIPT, asciiString("TypeError"), t)
+	testScript(SCRIPT, asciiString("TypeError"), t)
 }
 
 func TestThis1(t *testing.T) {
@@ -97,7 +276,7 @@ func TestThis1(t *testing.T) {
 	var o = {};
 	o.b = {g: independent, prop: 42};
 
-	var rv = o.b.g();
+	o.b.g();
 	`
 	testScript(SCRIPT, intToValue(42), t)
 }
@@ -111,7 +290,7 @@ var o = {
   }
 };
 
-var rv = o.f();
+o.f();
 `
 
 	testScript(SCRIPT, intToValue(37), t)
@@ -126,7 +305,7 @@ func TestThisStrict(t *testing.T) {
 	(5).x === 5;
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestThisNoStrict(t *testing.T) {
@@ -136,18 +315,82 @@ func TestThisNoStrict(t *testing.T) {
 	(5).x == 5;
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
-func TestCallLessArgs(t *testing.T) {
+func TestNestedFuncVarResolution(t *testing.T) {
+	const SCRIPT = `
+	(function outer() {
+		var v = 42;
+		function inner() {
+			return v;
+		}
+		return inner();
+	})();
+`
+	testScript(SCRIPT, valueInt(42), t)
+}
+
+func TestNestedFuncVarResolution1(t *testing.T) {
+	const SCRIPT = `
+	function outer(argOuter) {
+		var called = 0;
+	  var inner = function(argInner) {
+		if (arguments.length !== 1) {
+			throw new Error();
+		}
+		called++;
+		if (argOuter !== 1) {
+			throw new Error("argOuter");
+		}
+		if (argInner !== 2) {
+			throw new Error("argInner");
+		}
+	  };
+		inner(2);
+	}
+	outer(1);
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestCallFewerArgs(t *testing.T) {
 	const SCRIPT = `
 function A(a, b, c) {
 	return String(a) + " " + String(b) + " " + String(c);
 }
 
-var rv = A(1, 2);
+A(1, 2);
 `
 	testScript(SCRIPT, asciiString("1 2 undefined"), t)
+}
+
+func TestCallFewerArgsClosureNoArgs(t *testing.T) {
+	const SCRIPT = `
+	var x;
+	function A(a, b, c) {
+		var y = a;
+		x = function() { return " " + y };
+		return String(a) + " " + String(b) + " " + String(c);
+	}
+
+	A(1, 2) + x();
+`
+	testScript(SCRIPT, asciiString("1 2 undefined 1"), t)
+}
+
+func TestCallFewerArgsClosureArgs(t *testing.T) {
+	const SCRIPT = `
+	var x;
+	function A(a, b, c) {
+		var y = b;
+		x = function() { return " " + a + " " + y };
+		return String(a) + " " + String(b) + " " + String(c);
+	}
+
+	A(1, 2) + x();
+`
+	testScript(SCRIPT, asciiString("1 2 undefined 1 2"), t)
 }
 
 func TestCallMoreArgs(t *testing.T) {
@@ -157,7 +400,7 @@ function A(a, b) {
 	return a - b + c;
 }
 
-var rv = A(1, 2, 3);
+A(1, 2, 3);
 `
 	testScript(SCRIPT, intToValue(3), t)
 }
@@ -172,7 +415,7 @@ function A(a, b) {
 	return a - b + c;
 }
 
-var rv = A(1, 2, 3);
+A(1, 2, 3);
 `
 	testScript(SCRIPT, intToValue(3), t)
 }
@@ -187,7 +430,7 @@ function A(a, b, c) {
 	return String(a) + " " + String(b) + " " + String(c);
 }
 
-var rv = A(1, 2);
+A(1, 2);
 `
 	testScript(SCRIPT, asciiString("1 2 undefined"), t)
 }
@@ -204,7 +447,7 @@ func TestCallLessArgsDynamicLocalVar(t *testing.T) {
 	f();
 `
 
-	testScript1(SCRIPT, intToValue(42), t)
+	testScript(SCRIPT, intToValue(42), t)
 }
 
 /*
@@ -217,7 +460,7 @@ func TestNativeCall(t *testing.T) {
 	const SCRIPT = `
 	var o = Object(1);
 	Object.defineProperty(o, "test", {value: 42});
-	var rv = o.test;
+	o.test;
 	`
 	testScript(SCRIPT, intToValue(42), t)
 }
@@ -230,7 +473,7 @@ func TestJSCall(t *testing.T) {
 	var o = Object(1);
 	o.x = 42;
 	Object.defineProperty(o, "test", {get: getter});
-	var rv = o.test;
+	o.test;
 	`
 	testScript(SCRIPT, intToValue(42), t)
 
@@ -246,7 +489,7 @@ func TestLoop1(t *testing.T) {
     		return x;
 	}
 
-	var rv = A();
+	A();
 	`
 	testScript(SCRIPT, intToValue(2), t)
 }
@@ -262,7 +505,7 @@ func TestLoopBreak(t *testing.T) {
     		return x;
 	}
 
-	var rv = A();
+	A();
 	`
 	testScript(SCRIPT, intToValue(1), t)
 }
@@ -278,7 +521,7 @@ func TestForLoopOptionalExpr(t *testing.T) {
     		return x;
 	}
 
-	var rv = A();
+	A();
 	`
 	testScript(SCRIPT, intToValue(1), t)
 }
@@ -294,7 +537,7 @@ func TestBlockBreak(t *testing.T) {
 		}
 		rv = 3;
 	}
-
+	rv;
 	`
 	testScript(SCRIPT, intToValue(2), t)
 
@@ -314,10 +557,19 @@ func TestTry(t *testing.T) {
 		return x;
 	}
 
-	var rv = A();
+	A();
 	`
 	testScript(SCRIPT, intToValue(4), t)
+}
 
+func TestTryOptionalCatchBinding(t *testing.T) {
+	const SCRIPT = `
+	try {
+		throw null;
+	} catch {
+	}
+	`
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestTryCatch(t *testing.T) {
@@ -332,10 +584,26 @@ func TestTryCatch(t *testing.T) {
 		return x;
 	}
 
-	var rv = A();
+	A();
 	`
 	testScript(SCRIPT, intToValue(4), t)
+}
 
+func TestTryCatchDirectEval(t *testing.T) {
+	const SCRIPT = `
+	function A() {
+		var x;
+		try {
+			throw 4;
+		} catch(e) {
+			eval("x = e");
+		}
+		return x;
+	}
+
+	A();
+	`
+	testScript(SCRIPT, intToValue(4), t)
 }
 
 func TestTryExceptionInCatch(t *testing.T) {
@@ -356,8 +624,47 @@ func TestTryExceptionInCatch(t *testing.T) {
 	} catch (e) {
 		rv = e;
 	}
+	rv;
 	`
 	testScript(SCRIPT, intToValue(5), t)
+}
+
+func TestTryContinueInCatch(t *testing.T) {
+	const SCRIPT = `
+	var c3 = 0, fin3 = 0;
+	while (c3 < 2) {
+		try {
+			throw "ex1";
+		} catch(er1) {
+			c3 += 1;
+			continue;
+		} finally {
+			fin3 = 1;
+		}
+		fin3 = 0;
+	}
+
+	fin3;
+	`
+	testScript(SCRIPT, intToValue(1), t)
+}
+
+func TestContinueInWith(t *testing.T) {
+	const SCRIPT = `
+	var x;
+	var o = {x: 0};
+	for (var i = 0; i < 2; i++) {
+		with(o) {
+			x = i;
+			if (i === 0) {
+				continue;
+			}
+		}
+		break;
+	}
+	x;
+	`
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestTryContinueInFinally(t *testing.T) {
@@ -377,7 +684,150 @@ func TestTryContinueInFinally(t *testing.T) {
 
 	fin3;
 	`
-	testScript1(SCRIPT, intToValue(1), t)
+	testScript(SCRIPT, intToValue(1), t)
+}
+
+func TestTryBreakFinallyContinue(t *testing.T) {
+	const SCRIPT = `
+	for (var i = 0; i < 3; i++) {
+	  try {
+		break;
+	  } finally {
+		continue;
+	  }
+	}
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestTryBreakFinallyContinueWithResult(t *testing.T) {
+	const SCRIPT = `
+	for (var i = 0; i < 3; i++) {
+	  try {
+		true;
+		break;
+	  } finally {
+		continue;
+	  }
+	}
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestTryBreakFinallyContinueWithResult1(t *testing.T) {
+	const SCRIPT = `
+	for (var i = 0; i < 3; i++) {
+	  try {
+		true;
+		break;
+	  } finally {
+		var x = 1;
+		continue;
+	  }
+	}
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestTryBreakFinallyContinueWithResultNested(t *testing.T) {
+	const SCRIPT = `
+LOOP:
+	for (var i = 0; i < 3; i++) {
+	  try {
+		if (true) {
+			false; break;
+		}
+	  } finally {
+		if (true) {
+			true; continue;
+		}
+	  }
+	}
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestTryBreakOuterFinallyContinue(t *testing.T) {
+	const SCRIPT = `
+	let iCount = 0, jCount = 0;
+	OUTER: for (let i = 0; i < 1; i++) {
+		iCount++;
+		for (let j = 0; j < 2; j++) {
+			jCount++;
+			try {
+				break OUTER;
+			} finally {
+				continue;
+			}
+		}
+	}
+	""+iCount+jCount;
+	`
+	testScript(SCRIPT, asciiString("12"), t)
+}
+
+func TestTryIllegalContinueWithFinallyOverride(t *testing.T) {
+	const SCRIPT = `
+	L: {
+		while (Math.random() > 0.5) {
+			try {
+				continue L;
+			} finally {
+				break;
+			}
+		}
+	}
+	`
+	_, err := Compile("", SCRIPT, false)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestTryIllegalContinueWithFinallyOverrideNoLabel(t *testing.T) {
+	const SCRIPT = `
+	L: {
+		try {
+			continue;
+		} finally {
+			break L;
+		}
+	}
+	`
+	_, err := Compile("", SCRIPT, false)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestTryIllegalContinueWithFinallyOverrideDummy(t *testing.T) {
+	const SCRIPT = `
+	L: {
+		while (false) {
+			try {
+				continue L;
+			} finally {
+				break;
+			}
+		}
+	}
+	`
+	_, err := Compile("", SCRIPT, false)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestTryNoResult(t *testing.T) {
+	const SCRIPT = `
+	true;
+    L:
+    try {
+        break L;
+    } finally {
+    }
+	`
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestCatchLexicalEnv(t *testing.T) {
@@ -393,7 +843,7 @@ func TestCatchLexicalEnv(t *testing.T) {
 
 	F();
 	`
-	testScript1(SCRIPT, intToValue(1), t)
+	testScript(SCRIPT, intToValue(1), t)
 }
 
 func TestThrowType(t *testing.T) {
@@ -411,7 +861,7 @@ func TestThrowType(t *testing.T) {
 		}
 	}
 	var thrown = A();
-	var rv = thrown !== null && typeof thrown === "object" && thrown.constructor === Exception;
+	thrown !== null && typeof thrown === "object" && thrown.constructor === Exception;
 	`
 	testScript(SCRIPT, valueTrue, t)
 }
@@ -433,7 +883,7 @@ func TestThrowConstructorName(t *testing.T) {
 	A().constructor.name;
 	`
 
-	testScript1(SCRIPT, asciiString("Exception"), t)
+	testScript(SCRIPT, asciiString("Exception"), t)
 }
 
 func TestThrowNativeConstructorName(t *testing.T) {
@@ -450,7 +900,7 @@ func TestThrowNativeConstructorName(t *testing.T) {
 	A().constructor.name;
 	`
 
-	testScript1(SCRIPT, asciiString("TypeError"), t)
+	testScript(SCRIPT, asciiString("TypeError"), t)
 }
 
 func TestEmptyTryNoCatch(t *testing.T) {
@@ -463,7 +913,36 @@ func TestEmptyTryNoCatch(t *testing.T) {
 	called;
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestTryReturnFromCatch(t *testing.T) {
+	const SCRIPT = `
+	function f(o) {
+		var x = 42;
+
+		function innerf(o) {
+			try {
+				throw o;
+			} catch (e) {
+				return x;
+			}
+		}
+
+		return innerf(o);
+	}
+	f({});
+	`
+
+	testScript(SCRIPT, valueInt(42), t)
+}
+
+func TestTryCompletionResult(t *testing.T) {
+	const SCRIPT = `
+	99; do { -99; try { 39 } catch (e) { -1 } finally { break; -2 }; } while (false);
+	`
+
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestIfElse(t *testing.T) {
@@ -474,6 +953,7 @@ func TestIfElse(t *testing.T) {
 	} else {
 		rv = "failed";
 	}
+	rv;
 	`
 
 	testScript(SCRIPT, asciiString("passed"), t)
@@ -489,7 +969,7 @@ func TestIfElseRetVal(t *testing.T) {
 	}
 	`
 
-	testScript1(SCRIPT, asciiString("passed"), t)
+	testScript(SCRIPT, asciiString("passed"), t)
 }
 
 func TestWhileReturnValue(t *testing.T) {
@@ -500,7 +980,7 @@ func TestWhileReturnValue(t *testing.T) {
 		break;
 	}
 	`
-	testScript1(SCRIPT, intToValue(1), t)
+	testScript(SCRIPT, intToValue(1), t)
 }
 
 func TestIfElseLabel(t *testing.T) {
@@ -511,7 +991,7 @@ func TestIfElseLabel(t *testing.T) {
 		break abc;
 	}
 	`
-	testScript1(SCRIPT, intToValue(1), t)
+	testScript(SCRIPT, intToValue(1), t)
 }
 
 func TestIfMultipleLabels(t *testing.T) {
@@ -521,7 +1001,7 @@ func TestIfMultipleLabels(t *testing.T) {
 		break xyz;
 	}
 	`
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestBreakOutOfTry(t *testing.T) {
@@ -543,7 +1023,7 @@ func TestBreakOutOfTry(t *testing.T) {
 
 	A();
 	`
-	testScript1(SCRIPT, intToValue(2), t)
+	testScript(SCRIPT, intToValue(2), t)
 }
 
 func TestReturnOutOfTryNested(t *testing.T) {
@@ -561,7 +1041,7 @@ func TestReturnOutOfTryNested(t *testing.T) {
 
 	A();
 	`
-	testScript1(SCRIPT, intToValue(1), t)
+	testScript(SCRIPT, intToValue(1), t)
 }
 
 func TestContinueLoop(t *testing.T) {
@@ -579,7 +1059,7 @@ func TestContinueLoop(t *testing.T) {
 
 	A();
 	`
-	testScript1(SCRIPT, intToValue(2), t)
+	testScript(SCRIPT, intToValue(2), t)
 }
 
 func TestContinueOutOfTry(t *testing.T) {
@@ -601,7 +1081,7 @@ func TestContinueOutOfTry(t *testing.T) {
 
 	A();
 	`
-	testScript1(SCRIPT, intToValue(2), t)
+	testScript(SCRIPT, intToValue(2), t)
 }
 
 func TestThisInCatch(t *testing.T) {
@@ -621,7 +1101,7 @@ func TestThisInCatch(t *testing.T) {
 	var o = new O();
 	o.value;
 	`
-	testScript1(SCRIPT, asciiString("ex"), t)
+	testScript(SCRIPT, asciiString("ex"), t)
 }
 
 func TestNestedTry(t *testing.T) {
@@ -638,7 +1118,7 @@ func TestNestedTry(t *testing.T) {
 	}
 	ex;
 	`
-	testScript1(SCRIPT, asciiString("ex2"), t)
+	testScript(SCRIPT, asciiString("ex2"), t)
 }
 
 func TestNestedTryInStashlessFunc(t *testing.T) {
@@ -659,7 +1139,14 @@ func TestNestedTryInStashlessFunc(t *testing.T) {
 	}
 	f();
 	`
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestEvalLexicalDecl(t *testing.T) {
+	const SCRIPT = `
+	eval("let x = true; x;");
+	`
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestEvalInCatchInStashlessFunc(t *testing.T) {
@@ -675,7 +1162,7 @@ func TestEvalInCatchInStashlessFunc(t *testing.T) {
 	}
 	f();
 	`
-	testScript1(SCRIPT, asciiString("ex1"), t)
+	testScript(SCRIPT, asciiString("ex1"), t)
 }
 
 func TestCatchClosureInStashlessFunc(t *testing.T) {
@@ -692,7 +1179,7 @@ func TestCatchClosureInStashlessFunc(t *testing.T) {
 	}
 	f()();
 	`
-	testScript1(SCRIPT, asciiString("ex1"), t)
+	testScript(SCRIPT, asciiString("ex1"), t)
 }
 
 func TestCatchVarNotUsedInStashlessFunc(t *testing.T) {
@@ -708,7 +1195,7 @@ func TestCatchVarNotUsedInStashlessFunc(t *testing.T) {
 	}
 	f();
 	`
-	testScript1(SCRIPT, asciiString("ok"), t)
+	testScript(SCRIPT, asciiString("ok"), t)
 }
 
 func TestNew(t *testing.T) {
@@ -720,7 +1207,7 @@ func TestNew(t *testing.T) {
 	new O().x;
 	`
 
-	testScript1(SCRIPT, intToValue(42), t)
+	testScript(SCRIPT, intToValue(42), t)
 }
 
 func TestStringConstructor(t *testing.T) {
@@ -731,7 +1218,7 @@ func TestStringConstructor(t *testing.T) {
 
 	F();
 	`
-	testScript1(SCRIPT, asciiString("33 cows"), t)
+	testScript(SCRIPT, asciiString("33 cows"), t)
 }
 
 func TestError(t *testing.T) {
@@ -741,7 +1228,7 @@ func TestError(t *testing.T) {
 	}
 
 	var e = F();
-	var rv = e.message == "test" && e.name == "Error";
+	e.message == "test" && e.name == "Error";
 	`
 	testScript(SCRIPT, valueTrue, t)
 }
@@ -756,7 +1243,7 @@ func TestTypeError(t *testing.T) {
 	e.message == "test" && e.name == "TypeError";
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestToString(t *testing.T) {
@@ -769,7 +1256,7 @@ func TestToString(t *testing.T) {
 	var o1 = {};
 	o.toString() + " ### " + o1.toString();
 	`
-	testScript1(SCRIPT, asciiString("42 ### [object Object]"), t)
+	testScript(SCRIPT, asciiString("42 ### [object Object]"), t)
 }
 
 func TestEvalOrder(t *testing.T) {
@@ -793,6 +1280,7 @@ func TestEvalOrder(t *testing.T) {
 
 	var rv = F1()[F2()](F3());
 	rv += trace;
+	rv;
 	`
 
 	testScript(SCRIPT, asciiString("42First!Second!Third!"), t)
@@ -815,7 +1303,7 @@ func TestPostfixIncBracket(t *testing.T) {
 
 
 	var rv = F1()[F2()]++;
-	rv += trace + o.x;
+	rv + trace + o.x;
 	`
 	testScript(SCRIPT, asciiString("42First!Second!43"), t)
 }
@@ -831,7 +1319,7 @@ func TestPostfixIncDot(t *testing.T) {
 	}
 
 	var rv = F1().x++;
-	rv += trace + o.x;
+	rv + trace + o.x;
 	`
 	testScript(SCRIPT, asciiString("42First!43"), t)
 }
@@ -853,7 +1341,7 @@ func TestPrefixIncBracket(t *testing.T) {
 
 
 	var rv = ++F1()[F2()];
-	rv += trace + o.x;
+	rv + trace + o.x;
 	`
 	testScript(SCRIPT, asciiString("43First!Second!43"), t)
 }
@@ -869,7 +1357,7 @@ func TestPrefixIncDot(t *testing.T) {
 	}
 
 	var rv = ++F1().x;
-	rv += trace + o.x;
+	rv + trace + o.x;
 	`
 	testScript(SCRIPT, asciiString("43First!43"), t)
 }
@@ -885,31 +1373,31 @@ func TestPostDecObj(t *testing.T) {
 	ok;
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestPropAcc1(t *testing.T) {
 	const SCRIPT = `
-	1..toString() === "1"
+	1..toString()
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, asciiString("1"), t)
 }
 
 func TestEvalDirect(t *testing.T) {
 	const SCRIPT = `
 	var rv = false;
-    	function foo(){ rv = true; }
+    function foo(){ rv = true; }
 
-    	var o = { };
-    	function f() {
-	    	try {
-		    	eval("o.bar( foo() );");
+    var o = { };
+    function f() {
+        try {
+	        eval("o.bar( foo() );");
 		} catch (e) {
-
 		}
-    	}
-    	f();
+    }
+    f();
+	rv;
 	`
 	testScript(SCRIPT, valueTrue, t)
 }
@@ -919,7 +1407,7 @@ func TestEvalRet(t *testing.T) {
 	eval("for (var i = 0; i < 3; i++) {i}")
 	`
 
-	testScript1(SCRIPT, valueInt(2), t)
+	testScript(SCRIPT, valueInt(2), t)
 }
 
 func TestEvalFunctionDecl(t *testing.T) {
@@ -927,7 +1415,7 @@ func TestEvalFunctionDecl(t *testing.T) {
 	eval("function F() {}")
 	`
 
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestEvalFunctionExpr(t *testing.T) {
@@ -935,7 +1423,139 @@ func TestEvalFunctionExpr(t *testing.T) {
 	eval("(function F() {return 42;})")()
 	`
 
-	testScript1(SCRIPT, intToValue(42), t)
+	testScript(SCRIPT, intToValue(42), t)
+}
+
+func TestEvalDirectScope(t *testing.T) {
+	const SCRIPT = `
+	var __10_4_2_1_3 = "str";
+	function testcase() {
+		var __10_4_2_1_3 = "str1";
+		try {
+			throw "error";
+		} catch (e) {
+			var __10_4_2_1_3 = "str2";
+			return eval("__10_4_2_1_3");
+		}
+	}
+	testcase();
+	`
+
+	testScript(SCRIPT, asciiString("str2"), t)
+}
+
+func TestEvalDirectScope1(t *testing.T) {
+	const SCRIPT = `
+	'use strict';
+	var __10_4_2_1_5 = "str";
+	function testcase() {
+				var __10_4_2_1_5 = "str1";
+				var r = eval("\
+							  var __10_4_2_1_5 = \'str2\'; \
+							  eval(\"\'str2\' === __10_4_2_1_5\")\
+							");
+				return r;
+		}
+	testcase();
+	`
+
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestEvalDirectCreateBinding(t *testing.T) {
+	const SCRIPT = `
+	function f() {
+		eval("var x = true");
+		return x;
+	}
+	var res = f();
+	var thrown = false;
+	try {
+		x;
+	} catch(e) {
+		if (e instanceof ReferenceError) {
+			thrown = true;
+		} else {
+			throw e;
+		}
+	}
+	res && thrown;
+	`
+
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestEvalDirectCreateBinding1(t *testing.T) {
+	const SCRIPT = `
+	function f() {
+		eval("let x = 1; var y = 2; function f1() {return x};");
+		assert.throws(ReferenceError, function() { x });
+		return ""+y+f1();
+	}
+	f();
+	`
+
+	testScriptWithTestLib(SCRIPT, asciiString("21"), t)
+}
+
+func TestEvalDirectCreateBinding3(t *testing.T) {
+	const SCRIPT = `
+	function f() {
+		let x;
+		try {
+			eval("var y=1, x=2");
+		} catch(e) {}
+		return y;
+	}
+	assert.throws(ReferenceError, f);
+	`
+
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestEvalGlobalStrict(t *testing.T) {
+	const SCRIPT = `
+	'use strict';
+	var evalStr =
+	'for (var x in this) {\n'+
+	'  if ( x === \'Math\' ) {\n'+
+	'  }\n'+
+	'}\n';
+
+	eval(evalStr);
+	`
+
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestEvalEmptyStrict(t *testing.T) {
+	const SCRIPT = `
+	'use strict';
+	eval("");
+	`
+
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestEvalFuncDecl(t *testing.T) {
+	const SCRIPT = `
+	'use strict';
+	var funcA = eval("function __funcA(__arg){return __arg;}; __funcA");
+	typeof funcA;
+	`
+
+	testScript(SCRIPT, asciiString("function"), t)
+}
+
+func TestGetAfterSet(t *testing.T) {
+	const SCRIPT = `
+	function f() {
+		var x = 1;
+		return x;
+	}
+	`
+
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestForLoopRet(t *testing.T) {
@@ -943,7 +1563,7 @@ func TestForLoopRet(t *testing.T) {
 	for (var i = 0; i < 20; i++) { if (i > 2) {break;} else { i }}
 	`
 
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestForLoopRet1(t *testing.T) {
@@ -951,7 +1571,7 @@ func TestForLoopRet1(t *testing.T) {
 	for (var i = 0; i < 20; i++) { if (i > 2) {42;; {L:{break;}}} else { i }}
 	`
 
-	testScript1(SCRIPT, intToValue(42), t)
+	testScript(SCRIPT, intToValue(42), t)
 }
 
 func TestForInLoopRet(t *testing.T) {
@@ -960,7 +1580,7 @@ func TestForInLoopRet(t *testing.T) {
 	for (var i in o) { if (i > 2) {break;} else { i }}
 	`
 
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestForInLoopRet1(t *testing.T) {
@@ -974,7 +1594,7 @@ func TestForInLoopRet1(t *testing.T) {
 
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestDoWhileLoopRet(t *testing.T) {
@@ -989,7 +1609,7 @@ func TestDoWhileLoopRet(t *testing.T) {
 	} while (i++ < 20);
 	`
 
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestDoWhileContinueRet(t *testing.T) {
@@ -1005,7 +1625,7 @@ func TestDoWhileContinueRet(t *testing.T) {
 	} while (i++ < 20);
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestWhileLoopRet(t *testing.T) {
@@ -1013,7 +1633,7 @@ func TestWhileLoopRet(t *testing.T) {
 	var i; while (i < 20) { if (i > 2) {break;} else { i++ }}
 	`
 
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestLoopRet1(t *testing.T) {
@@ -1021,7 +1641,7 @@ func TestLoopRet1(t *testing.T) {
 	for (var i = 0; i < 20; i++) { }
 	`
 
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestInstanceof(t *testing.T) {
@@ -1032,6 +1652,7 @@ func TestInstanceof(t *testing.T) {
 	} catch (e) {
 		rv = e instanceof TypeError;
 	}
+	rv;
 	`
 
 	testScript(SCRIPT, valueTrue, t)
@@ -1051,7 +1672,7 @@ func TestStrictAssign(t *testing.T) {
 	} catch (e) {
 		rv = e instanceof ReferenceError;
 	}
-	rv += " " + called;
+	rv + " " + called;
 	`
 
 	testScript(SCRIPT, asciiString("true true"), t)
@@ -1071,7 +1692,7 @@ func TestStrictScope(t *testing.T) {
 		rv = e instanceof ReferenceError;
 	}
 	x = 1;
-	rv += " " + x;
+	rv + " " + x;
 	`
 
 	testScript(SCRIPT, asciiString("true 1"), t)
@@ -1083,7 +1704,7 @@ func TestStringObj(t *testing.T) {
 	s[0] + s[2] + s[1];
 	`
 
-	testScript1(SCRIPT, asciiString("tse"), t)
+	testScript(SCRIPT, asciiString("tse"), t)
 }
 
 func TestStringPrimitive(t *testing.T) {
@@ -1092,7 +1713,7 @@ func TestStringPrimitive(t *testing.T) {
 	s[0] + s[2] + s[1];
 	`
 
-	testScript1(SCRIPT, asciiString("tse"), t)
+	testScript(SCRIPT, asciiString("tse"), t)
 }
 
 func TestCallGlobalObject(t *testing.T) {
@@ -1103,6 +1724,7 @@ func TestCallGlobalObject(t *testing.T) {
 	} catch (e) {
 		rv = e instanceof TypeError
 	}
+	rv;
 	`
 
 	testScript(SCRIPT, valueTrue, t)
@@ -1116,7 +1738,7 @@ func TestFuncLength(t *testing.T) {
 	F.length
 	`
 
-	testScript1(SCRIPT, intToValue(2), t)
+	testScript(SCRIPT, intToValue(2), t)
 }
 
 func TestNativeFuncLength(t *testing.T) {
@@ -1124,7 +1746,7 @@ func TestNativeFuncLength(t *testing.T) {
 	eval.length + Object.defineProperty.length + String.length
 	`
 
-	testScript1(SCRIPT, intToValue(5), t)
+	testScript(SCRIPT, intToValue(5), t)
 }
 
 func TestArguments(t *testing.T) {
@@ -1136,7 +1758,7 @@ func TestArguments(t *testing.T) {
 	F(1,2,3)
 	`
 
-	testScript1(SCRIPT, asciiString("3 2"), t)
+	testScript(SCRIPT, asciiString("3 2"), t)
 }
 
 func TestArgumentsPut(t *testing.T) {
@@ -1149,7 +1771,7 @@ func TestArgumentsPut(t *testing.T) {
 	F(5, 2)
 	`
 
-	testScript1(SCRIPT, intToValue(3), t)
+	testScript(SCRIPT, intToValue(3), t)
 }
 
 func TestArgumentsPutStrict(t *testing.T) {
@@ -1163,7 +1785,7 @@ func TestArgumentsPutStrict(t *testing.T) {
 	F(5, 2)
 	`
 
-	testScript1(SCRIPT, intToValue(5), t)
+	testScript(SCRIPT, intToValue(5), t)
 }
 
 func TestArgumentsExtra(t *testing.T) {
@@ -1175,7 +1797,7 @@ func TestArgumentsExtra(t *testing.T) {
 	F(1, 2, 42)
 	`
 
-	testScript1(SCRIPT, intToValue(42), t)
+	testScript(SCRIPT, intToValue(42), t)
 }
 
 func TestArgumentsExist(t *testing.T) {
@@ -1187,7 +1809,7 @@ func TestArgumentsExist(t *testing.T) {
 	F(1, 42)
 	`
 
-	testScript1(SCRIPT, intToValue(42), t)
+	testScript(SCRIPT, intToValue(42), t)
 }
 
 func TestArgumentsDelete(t *testing.T) {
@@ -1200,7 +1822,74 @@ func TestArgumentsDelete(t *testing.T) {
 	f(1)
 	`
 
-	testScript1(SCRIPT, intToValue(1), t)
+	testScript(SCRIPT, intToValue(1), t)
+}
+
+func TestArgumentsInEval(t *testing.T) {
+	const SCRIPT = `
+	function f() {
+		return eval("arguments");
+	}
+	f(1)[0];
+	`
+
+	testScript(SCRIPT, intToValue(1), t)
+}
+
+func TestArgumentsRedeclareInEval(t *testing.T) {
+	const SCRIPT = `
+	assert.sameValue("arguments" in this, false, "No global 'arguments' binding");
+
+	function f(p = eval("var arguments = 'param'"), arguments) {}
+	assert.throws(SyntaxError, f);
+
+	assert.sameValue("arguments" in this, false, "No global 'arguments' binding");
+	`
+
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestArgumentsRedeclareArrow(t *testing.T) {
+	const SCRIPT = `
+	const oldArguments = globalThis.arguments;
+	let count = 0;
+	const f = (p = eval("var arguments = 'param'"), q = () => arguments) => {
+	  var arguments = "local";
+	  assert.sameValue(arguments, "local", "arguments");
+	  assert.sameValue(q(), "param", "q");
+	  count++;
+	}
+	f();
+	assert.sameValue(count, 1);
+	assert.sameValue(globalThis.arguments, oldArguments, "globalThis.arguments unchanged");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestEvalParamWithDef(t *testing.T) {
+	const SCRIPT = `
+	function f(param = 0) {
+		eval("var param = 1");
+		return param;
+	}
+	f();
+	`
+
+	testScript(SCRIPT, valueInt(1), t)
+}
+
+func TestArgumentsRedefinedAsLetDyn(t *testing.T) {
+	const SCRIPT = `
+	function f() {
+		let arguments;
+		eval(""); // force dynamic scope
+		return arguments;
+	}
+	
+	f(1,2);
+	`
+
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestWith(t *testing.T) {
@@ -1214,7 +1903,7 @@ func TestWith(t *testing.T) {
 
 	`
 
-	testScript1(SCRIPT, intToValue(42), t)
+	testScript(SCRIPT, intToValue(42), t)
 }
 
 func TestWithInFunc(t *testing.T) {
@@ -1232,7 +1921,7 @@ func TestWithInFunc(t *testing.T) {
 	F();
 	`
 
-	testScript1(SCRIPT, intToValue(42), t)
+	testScript(SCRIPT, intToValue(42), t)
 }
 
 func TestAssignNonExtendable(t *testing.T) {
@@ -1249,7 +1938,7 @@ func TestAssignNonExtendable(t *testing.T) {
 	o.x;
 	`
 
-	testScript1(SCRIPT, intToValue(42), t)
+	testScript(SCRIPT, intToValue(42), t)
 }
 
 func TestAssignNonExtendable1(t *testing.T) {
@@ -1270,7 +1959,7 @@ func TestAssignNonExtendable1(t *testing.T) {
 	}
 
 	rv += " " + o.x;
-
+	rv;
 	`
 
 	testScript(SCRIPT, asciiString("true undefined"), t)
@@ -1285,6 +1974,7 @@ func TestAssignStrict(t *testing.T) {
 	} catch(e) {
 		var rv = e instanceof SyntaxError
 	}
+	rv;
 	`
 
 	testScript(SCRIPT, valueTrue, t)
@@ -1299,7 +1989,7 @@ func TestIllegalArgmentName(t *testing.T) {
 	} catch (e) {
 		var rv = e instanceof SyntaxError
 	}
-
+	rv;
 	`
 
 	testScript(SCRIPT, valueTrue, t)
@@ -1314,7 +2004,7 @@ func TestFunction(t *testing.T) {
 	f0() + f1() + f2("two");
 	`
 
-	testScript1(SCRIPT, asciiString("undefined one two"), t)
+	testScript(SCRIPT, asciiString("undefined one two"), t)
 }
 
 func TestFunction1(t *testing.T) {
@@ -1330,7 +2020,7 @@ func TestFunction1(t *testing.T) {
 	f(1);
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestFunction2(t *testing.T) {
@@ -1355,7 +2045,7 @@ func TestFunction2(t *testing.T) {
 
 	`
 
-	testScript1(SCRIPT, asciiString("f(1)f1"), t)
+	testScript(SCRIPT, asciiString("f(1)f1"), t)
 }
 
 func TestFunctionToString(t *testing.T) {
@@ -1364,7 +2054,7 @@ func TestFunctionToString(t *testing.T) {
 	Function("arg1", "arg2", "return 42").toString();
 	`
 
-	testScript1(SCRIPT, asciiString("function anonymous(arg1,arg2){return 42}"), t)
+	testScript(SCRIPT, asciiString("function anonymous(arg1,arg2\n) {\nreturn 42\n}"), t)
 }
 
 func TestObjectLiteral(t *testing.T) {
@@ -1380,7 +2070,7 @@ func TestObjectLiteral(t *testing.T) {
 	getterCalled && setterCalled;
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestConst(t *testing.T) {
@@ -1393,7 +2083,7 @@ func TestConst(t *testing.T) {
 	v1 === true && v2 === -Infinity && v3 === v1 && v4 === false;
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestConstWhile(t *testing.T) {
@@ -1407,7 +2097,7 @@ func TestConstWhile(t *testing.T) {
 	c === 10;
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestConstWhileThrow(t *testing.T) {
@@ -1423,7 +2113,7 @@ func TestConstWhileThrow(t *testing.T) {
 	thrown;
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestDupParams(t *testing.T) {
@@ -1435,7 +2125,7 @@ func TestDupParams(t *testing.T) {
 	F(1, 2);
 	`
 
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestUseUnsuppliedParam(t *testing.T) {
@@ -1451,7 +2141,15 @@ func TestUseUnsuppliedParam(t *testing.T) {
 	getMessage();
 	`
 
-	testScript1(SCRIPT, asciiString(" 123 456"), t)
+	testScript(SCRIPT, asciiString(" 123 456"), t)
+}
+
+func TestForInLetWithInitializer(t *testing.T) {
+	const SCRIPT = `for (let x = 3 in {}) { }`
+	_, err := Compile("", SCRIPT, false)
+	if err == nil {
+		t.Fatal("Expected error")
+	}
 }
 
 func TestForInLoop(t *testing.T) {
@@ -1484,7 +2182,7 @@ func TestForInLoop(t *testing.T) {
 	hasX && hasY;
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestWhileLoopResult(t *testing.T) {
@@ -1493,7 +2191,7 @@ func TestWhileLoopResult(t *testing.T) {
 
 	`
 
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestEmptySwitch(t *testing.T) {
@@ -1501,7 +2199,7 @@ func TestEmptySwitch(t *testing.T) {
 	switch(1){}
 	`
 
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestEmptyDoWhile(t *testing.T) {
@@ -1509,7 +2207,7 @@ func TestEmptyDoWhile(t *testing.T) {
 	do {} while(false)
 	`
 
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestSwitch(t *testing.T) {
@@ -1536,7 +2234,7 @@ func TestSwitch(t *testing.T) {
 
 	`
 
-	testScript1(SCRIPT, intToValue(10), t)
+	testScript(SCRIPT, intToValue(10), t)
 }
 
 func TestSwitchDefFirst(t *testing.T) {
@@ -1563,7 +2261,7 @@ func TestSwitchDefFirst(t *testing.T) {
 
 	`
 
-	testScript1(SCRIPT, intToValue(10), t)
+	testScript(SCRIPT, intToValue(10), t)
 }
 
 func TestSwitchResult(t *testing.T) {
@@ -1585,7 +2283,7 @@ func TestSwitchResult(t *testing.T) {
 	}
 	`
 
-	testScript1(SCRIPT, asciiString("two"), t)
+	testScript(SCRIPT, asciiString("two"), t)
 }
 
 func TestSwitchResult1(t *testing.T) {
@@ -1594,7 +2292,68 @@ func TestSwitchResult1(t *testing.T) {
 	switch (x) { case 0: "two"; case 1: break}
 	`
 
-	testScript1(SCRIPT, asciiString("two"), t)
+	testScript(SCRIPT, asciiString("two"), t)
+}
+
+func TestSwitchResult2(t *testing.T) {
+	const SCRIPT = `
+	6; switch ("a") { case "a": 7; case "b": }
+	`
+
+	testScript(SCRIPT, valueInt(7), t)
+}
+
+func TestSwitchResultJumpIntoEmptyEval(t *testing.T) {
+	const SCRIPT = `
+	function t(x) {
+		return eval("switch(x) { case 1: 2; break; case 2: let x = 1; case 3: x+2; break; case 4: default: 9}");
+	}
+	""+t(2)+t();
+	`
+
+	testScript(SCRIPT, asciiString("39"), t)
+}
+
+func TestSwitchResultJumpIntoEmpty(t *testing.T) {
+	const SCRIPT = `
+	switch(2) { case 1: 2; break; case 2: let x = 1; case 3: x+2; case 4: {let y = 2}; break; default: 9};
+	`
+
+	testScript(SCRIPT, valueInt(3), t)
+}
+
+func TestSwitchLexical(t *testing.T) {
+	const SCRIPT = `
+	switch (true) { case true: let x = 1; }
+	`
+
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestSwitchBreakOuter(t *testing.T) {
+	const SCRIPT = `
+	LOOP:
+	for (let i = 0; i < 10; i++) {
+		switch (i) {
+		case 0:
+			continue;
+		case 1:
+			let x = 1;
+			continue;
+		case 2:
+			try {
+				x++;
+			} catch (e) {
+				if (e instanceof ReferenceError) {
+					break LOOP;
+				}
+			}
+			throw new Error("Exception was not thrown");
+		}
+	}
+	`
+
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestIfBreakResult(t *testing.T) {
@@ -1602,7 +2361,7 @@ func TestIfBreakResult(t *testing.T) {
 	L: {if (true) {42;} break L;}
 	`
 
-	testScript1(SCRIPT, intToValue(42), t)
+	testScript(SCRIPT, intToValue(42), t)
 }
 
 func TestSwitchNoMatch(t *testing.T) {
@@ -1619,7 +2378,7 @@ func TestSwitchNoMatch(t *testing.T) {
 
 	`
 
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestSwitchNoMatchNoDefault(t *testing.T) {
@@ -1629,7 +2388,7 @@ func TestSwitchNoMatchNoDefault(t *testing.T) {
 		}
 	`
 
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestSwitchNoMatchNoDefaultNoResult(t *testing.T) {
@@ -1640,7 +2399,7 @@ func TestSwitchNoMatchNoDefaultNoResult(t *testing.T) {
 		42;
 	`
 
-	testScript1(SCRIPT, intToValue(42), t)
+	testScript(SCRIPT, intToValue(42), t)
 }
 
 func TestSwitchNoMatchNoDefaultNoResultMatch(t *testing.T) {
@@ -1651,7 +2410,7 @@ func TestSwitchNoMatchNoDefaultNoResultMatch(t *testing.T) {
 		42;
 	`
 
-	testScript1(SCRIPT, intToValue(42), t)
+	testScript(SCRIPT, intToValue(42), t)
 }
 
 func TestEmptySwitchNoResult(t *testing.T) {
@@ -1660,7 +2419,7 @@ func TestEmptySwitchNoResult(t *testing.T) {
 		42;
 	`
 
-	testScript1(SCRIPT, intToValue(42), t)
+	testScript(SCRIPT, intToValue(42), t)
 }
 
 func TestGetOwnPropertyNames(t *testing.T) {
@@ -1689,7 +2448,7 @@ func TestGetOwnPropertyNames(t *testing.T) {
 	hasProp1 && hasProp2;
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestArrayLiteral(t *testing.T) {
@@ -1726,7 +2485,7 @@ func TestArrayLiteral(t *testing.T) {
 	f1Called && !f2Called && f3Called && errorThrown && a === undefined;
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestJumpOutOfReturn(t *testing.T) {
@@ -1741,7 +2500,7 @@ func TestJumpOutOfReturn(t *testing.T) {
 	f();
 	`
 
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestSwitchJumpOutOfReturn(t *testing.T) {
@@ -1758,7 +2517,7 @@ func TestSwitchJumpOutOfReturn(t *testing.T) {
 	f(0);
 	`
 
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestSetToReadOnlyPropertyStrictBracket(t *testing.T) {
@@ -1777,7 +2536,7 @@ func TestSetToReadOnlyPropertyStrictBracket(t *testing.T) {
 	thrown;
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestSetToReadOnlyPropertyStrictDot(t *testing.T) {
@@ -1796,7 +2555,7 @@ func TestSetToReadOnlyPropertyStrictDot(t *testing.T) {
 	thrown;
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestDeleteNonConfigurablePropertyStrictBracket(t *testing.T) {
@@ -1815,7 +2574,7 @@ func TestDeleteNonConfigurablePropertyStrictBracket(t *testing.T) {
 	thrown;
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestDeleteNonConfigurablePropertyStrictDot(t *testing.T) {
@@ -1834,7 +2593,7 @@ func TestDeleteNonConfigurablePropertyStrictDot(t *testing.T) {
 	thrown;
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestCompound1(t *testing.T) {
@@ -1853,7 +2612,7 @@ func TestCompound1(t *testing.T) {
 
 	`
 
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestCompound2(t *testing.T) {
@@ -1864,7 +2623,7 @@ x = "x";
 x ^= "1";
 
 	`
-	testScript1(SCRIPT, intToValue(1), t)
+	testScript(SCRIPT, intToValue(1), t)
 }
 
 func TestDeleteArguments(t *testing.T) {
@@ -1881,7 +2640,7 @@ func TestDeleteArguments(t *testing.T) {
 	}
 
 	`
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestReturnUndefined(t *testing.T) {
@@ -1899,7 +2658,7 @@ func TestReturnUndefined(t *testing.T) {
 
 	thrown;
 	`
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestForBreak(t *testing.T) {
@@ -1912,7 +2671,7 @@ func TestForBreak(t *testing.T) {
     	}
 
 	`
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestLargeNumberLiteral(t *testing.T) {
@@ -1920,7 +2679,7 @@ func TestLargeNumberLiteral(t *testing.T) {
 	var x = 0x800000000000000000000;
 	x.toString();
 	`
-	testScript1(SCRIPT, asciiString("9.671406556917033e+24"), t)
+	testScript(SCRIPT, asciiString("9.671406556917033e+24"), t)
 }
 
 func TestIncDelete(t *testing.T) {
@@ -1929,7 +2688,7 @@ func TestIncDelete(t *testing.T) {
 	o.x += (delete o.x, 1);
 	o.x;
 	`
-	testScript1(SCRIPT, intToValue(2), t)
+	testScript(SCRIPT, intToValue(2), t)
 }
 
 func TestCompoundAssignRefError(t *testing.T) {
@@ -1946,7 +2705,7 @@ func TestCompoundAssignRefError(t *testing.T) {
 	}
 	thrown;
 	`
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestObjectLiteral__Proto__(t *testing.T) {
@@ -1959,7 +2718,7 @@ func TestObjectLiteral__Proto__(t *testing.T) {
 	Object.getPrototypeOf(o);
 	`
 
-	testScript1(SCRIPT, _null, t)
+	testScript(SCRIPT, _null, t)
 }
 
 func TestEmptyCodeError(t *testing.T) {
@@ -1972,6 +2731,206 @@ func TestEmptyCodeError(t *testing.T) {
 	}
 }
 
+func TestForOfArray(t *testing.T) {
+	const SCRIPT = `
+	var array = [0, 'a', true, false, null, /* hole */, undefined, NaN];
+	var i = 0;
+	
+	for (var value of array) {
+	  assert.sameValue(value, array[i], 'element at index ' + i);
+	  i++;
+	}
+	
+	assert.sameValue(i, 8, 'Visits all elements');
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestForOfReturn(t *testing.T) {
+	const SCRIPT = `
+	var callCount = 0;
+	var iterationCount = 0;
+	var iterable = {};
+	var x = {
+	  set attr(_) {
+		throw new Test262Error();
+	  }
+	};
+	
+	iterable[Symbol.iterator] = function() {
+	  return {
+		next: function() {
+		  return { done: false, value: 0 };
+		},
+		return: function() {
+		  callCount += 1;
+		}
+	  }
+	};
+	
+	assert.throws(Test262Error, function() {
+	  for (x.attr of iterable) {
+		iterationCount += 1;
+	  }
+	});
+	
+	assert.sameValue(iterationCount, 0, 'The loop body is not evaluated');
+	assert.sameValue(callCount, 1, 'Iterator is closed');
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestForOfReturn1(t *testing.T) {
+	const SCRIPT = `
+	var iterable = {};
+	var iterationCount = 0;
+
+	iterable[Symbol.iterator] = function() {
+	  return {
+		next: function() {
+		  return { done: false, value: null };
+		},
+		get return() {
+		  throw new Test262Error();
+		}
+	  };
+	};
+
+	assert.throws(Test262Error, function() {
+	  for (var x of iterable) {
+		iterationCount += 1;
+		break;
+	  }
+	});
+
+	assert.sameValue(iterationCount, 1, 'The loop body is evaluated');
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestForOfLet(t *testing.T) {
+	const SCRIPT = `
+	var iterCount = 0;
+	function f() {}
+	for (var let of [23]) {
+		f(let);
+		if (let != 23) {
+			throw new Error("");
+		}
+		iterCount += 1;
+	}
+
+	iterCount;
+`
+	testScript(SCRIPT, valueInt(1), t)
+}
+
+func TestForOfLetLet(t *testing.T) {
+	const SCRIPT = `
+	for (let let of [23]) {
+	}
+`
+	_, err := Compile("", SCRIPT, false)
+	if err == nil {
+		t.Fatal("Expected error")
+	}
+}
+
+func TestForHeadLet(t *testing.T) {
+	const SCRIPT = `
+	for (let = 0; let < 2; let++);
+`
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestLhsLet(t *testing.T) {
+	const SCRIPT = `
+	let = 1;
+	let;
+	`
+	testScript(SCRIPT, valueInt(1), t)
+}
+
+func TestLetPostfixASI(t *testing.T) {
+	const SCRIPT = `
+	let
+	++
+	`
+	_, err := Compile("", SCRIPT, false)
+	if err == nil {
+		t.Fatal("Expected error")
+	}
+}
+
+func TestIteratorReturnNormal(t *testing.T) {
+	const SCRIPT = `
+	var iterable = {};
+	var iterationCount = 0;
+
+	iterable[Symbol.iterator] = function() {
+	  return {
+		next: function() {
+		  return { done: ++iterationCount > 2, value: null };
+		},
+		get return() {
+		  throw new Test262Error();
+		}
+	  };
+	};
+
+	for (var x of iterable) {
+	}
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestIteratorReturnErrorNested(t *testing.T) {
+	const SCRIPT = `
+	var returnCalled = {};
+	function iter(id) {
+		return function() {
+			var count = 0;
+			return {
+				next: function () {
+					return {
+						value: null,
+						done: ++count > 2
+					};
+				},
+				return: function () {
+					returnCalled[id] = true;
+					throw new Error(id);
+				}
+			};
+		}
+	}
+	var iterable1 = {};
+	iterable1[Symbol.iterator] = iter("1");
+	var iterable2 = {};
+	iterable2[Symbol.iterator] = iter("2");
+
+	try {
+		for (var i of iterable1) {
+			for (var j of iterable2) {
+				break;
+			}
+		}
+		throw new Error("no exception was thrown");
+	} catch (e) {
+		if (e.message !== "2") {
+			throw e;
+		}
+	}
+	if (!returnCalled["1"]) {
+		throw new Error("no return 1");
+	}
+	if (!returnCalled["2"]) {
+		throw new Error("no return 2");
+	}
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
 func TestReturnFromForInLoop(t *testing.T) {
 	const SCRIPT = `
 	(function f() {
@@ -1980,7 +2939,18 @@ func TestReturnFromForInLoop(t *testing.T) {
 		}
 	})();
 	`
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestReturnFromForOfLoop(t *testing.T) {
+	const SCRIPT = `
+	(function f() {
+		for (var i of [1]) {
+			return true;
+		}
+	})();
+	`
+	testScript(SCRIPT, valueTrue, t)
 }
 
 func TestIfStackLeaks(t *testing.T) {
@@ -1990,7 +2960,7 @@ func TestIfStackLeaks(t *testing.T) {
 		t;
 	}
 	`
-	testScript1(SCRIPT, _positiveZero, t)
+	testScript(SCRIPT, _positiveZero, t)
 }
 
 func TestWithCallee(t *testing.T) {
@@ -2005,7 +2975,25 @@ func TestWithCallee(t *testing.T) {
 		m();
 	}
 	`
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestWithScope(t *testing.T) {
+	const SCRIPT = `
+	function f(o) {
+		var x = 42;
+
+		function innerf(o) {
+			with (o) {
+				return x;
+			}
+		}
+
+		return innerf(o);
+	}
+	f({});
+	`
+	testScript(SCRIPT, valueInt(42), t)
 }
 
 func TestEvalCallee(t *testing.T) {
@@ -2018,14 +3006,83 @@ func TestEvalCallee(t *testing.T) {
 		return eval('v()');
 	})();
 	`
-	testScript1(SCRIPT, valueTrue, t)
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestEvalBindingDeleteVar(t *testing.T) {
+	const SCRIPT = `
+	(function () {
+		eval("var x = 1");
+		return x === 1 && delete x;
+	})();
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestEvalBindingDeleteFunc(t *testing.T) {
+	const SCRIPT = `
+	(function () {
+		eval("function x(){}");
+		return typeof x === "function" && delete x;
+	})();
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestDeleteGlobalLexical(t *testing.T) {
+	const SCRIPT = `
+	let x;
+	delete x;
+	`
+	testScript(SCRIPT, valueFalse, t)
+}
+
+func TestDeleteGlobalEval(t *testing.T) {
+	const SCRIPT = `
+	eval("var x");
+	delete x;
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestGlobalVarNames(t *testing.T) {
+	vm := New()
+	_, err := vm.RunString("(0,eval)('var x')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = vm.RunString("let x")
+	if err == nil {
+		t.Fatal("Expected error")
+	}
+}
+
+func TestTryResultEmpty(t *testing.T) {
+	const SCRIPT = `
+	1; try { } finally { }
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestTryResultEmptyCatch(t *testing.T) {
+	const SCRIPT = `
+	1; try { throw null } catch(e) { }
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestTryResultEmptyContinueLoop(t *testing.T) {
+	const SCRIPT = `
+	for (var i = 0; i < 2; i++) { try {throw null;} catch(e) {continue;} 'bad'}
+	`
+	testScript(SCRIPT, _undefined, t)
 }
 
 func TestTryEmptyCatchStackLeak(t *testing.T) {
 	const SCRIPT = `
 	(function() {
 		var f;
-		// Make sure the outer function is not stashless as retStashless masks all stack leaks.
+		// Make sure the outer function is not stashless.
 		(function() {
 			f++;
 		})();
@@ -2034,37 +3091,1653 @@ func TestTryEmptyCatchStackLeak(t *testing.T) {
 		} catch(e) {}
 	})();
 	`
-	testScript1(SCRIPT, _undefined, t)
+	testScript(SCRIPT, _undefined, t)
 }
 
-// FIXME
-/*
+func TestTryThrowEmptyCatch(t *testing.T) {
+	const SCRIPT = `
+	try {
+		throw new Error();
+	}
+	catch (e) {}
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestFalsyLoopBreak(t *testing.T) {
+	const SCRIPT = `
+	while(false) {
+	  	break;
+	}
+	for(;false;) {
+		break;
+	}
+	undefined;
+	`
+	MustCompile("", SCRIPT, false)
+}
+
+func TestFalsyLoopBreakWithResult(t *testing.T) {
+	const SCRIPT = `
+	while(false) {
+	  break;
+	}
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
 func TestDummyCompile(t *testing.T) {
 	const SCRIPT = `
-'use strict';
+	'use strict';
+	
+	for (;false;) {
+		eval = 1;
+	}
+	`
 
-for (;false;) {
-    eval = 1;
+	_, err := Compile("", SCRIPT, false)
+	if err == nil {
+		t.Fatal("expected error")
+	}
 }
 
+func TestDummyCompileForUpdate(t *testing.T) {
+	const SCRIPT = `
+	'use strict';
+	
+	for (;false;eval=1) {
+	}
 	`
-	defer func() {
-		if recover() == nil {
-			t.Fatal("Expected panic")
-		}
-	}()
 
-	testScript1(SCRIPT, _undefined, t)
+	_, err := Compile("", SCRIPT, false)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestObjectLiteralWithNumericKeys(t *testing.T) {
+	const SCRIPT = `
+	var o = {1e3: true};
+	var keys = Object.keys(o);
+	var o1 = {get 1e3() {return true;}};
+	var keys1 = Object.keys(o1);
+	var o2 = {1e21: true};
+	var keys2 = Object.keys(o2);
+	keys.length === 1 && keys[0] === "1000" && 
+	keys1.length === 1 && keys1[0] === "1000" && o1[1e3] === true &&
+	keys2.length === 1 && keys2[0] === "1e+21";
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestEscapedObjectPropertyKeys(t *testing.T) {
+	const SCRIPT = `
+	var obj = {
+		w\u0069th: 42
+	};
+	var obj = {
+		with() {42}
+	};
+	`
+
+	_, err := Compile("", SCRIPT, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEscapedKeywords(t *testing.T) {
+	const SCRIPT = `r\u0065turn;`
+	_, err := Compile("", SCRIPT, false)
+	if err == nil {
+		t.Fatal("Expected error")
+	}
+}
+
+func TestEscapedLet(t *testing.T) {
+	const SCRIPT = `
+this.let = 0;
+
+l\u0065t // ASI
+a;
+
+// If the parser treated the previous escaped "let" as a lexical declaration,
+// this variable declaration will result an early syntax error.
+var a;
+`
+	_, err := Compile("", SCRIPT, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestObjectLiteralFuncProps(t *testing.T) {
+	const SCRIPT = `
+	(function() {
+		'use strict';
+		var o = {
+			eval: function() {return 1;},
+			arguments() {return 2;},
+			test: function test1() {}
+		}
+		assert.sameValue(o.eval.name, "eval");
+		assert.sameValue(o.arguments.name, "arguments");
+		assert.sameValue(o.eval(), 1);
+		assert.sameValue(o.arguments(), 2);
+		assert.sameValue(o.test.name, "test1");
+	})();
+	`
+
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestFuncName(t *testing.T) {
+	const SCRIPT = `
+	var method = 1;
+	var o = {
+		method: function() {
+			return method;
+		},
+		method1: function method() {
+			return method;
+		}
+	}
+	o.method() === 1 && o.method1() === o.method1;
+	`
+
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestFuncNameAssign(t *testing.T) {
+	const SCRIPT = `
+	var f = function() {};
+	var f1;
+	f1 = function() {};
+	let f2 = function() {};
+
+	f.name === "f" && f1.name === "f1" && f2.name === "f2";
+	`
+
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestLexicalDeclGlobal(t *testing.T) {
+	const SCRIPT = `
+	if (true) {
+		let it = "be";
+		if (it !== "be") {
+			throw new Error(it);
+		}
+	}
+	let thrown = false;
+	try {
+		it;
+	} catch(e) {
+		if (e instanceof ReferenceError) {
+			thrown = true;
+		}
+	}
+	thrown;
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestLexicalDeclFunction(t *testing.T) {
+	const SCRIPT = `
+	function f() {
+		if (true) {
+			let it = "be";
+			if (it !== "be") {
+				throw new Error(it);
+			}
+		}
+		let thrown = false;
+		try {
+			it;
+		} catch(e) {
+			if (e instanceof ReferenceError) {
+				thrown = true;
+			}
+		}
+		return thrown;
+	}
+	f();
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestLexicalDynamicScope(t *testing.T) {
+	const SCRIPT = `
+	const global = 1;
+	function f() {
+		const func = global + 1;
+		function inner() {
+			function assertThrows(fn) {
+				let thrown = false;
+				try {
+					fn();
+				} catch (e) {
+					if (e instanceof TypeError) {
+						thrown = true;
+					} else {
+						throw e;
+					}
+				}
+				if (!thrown) {
+					throw new Error("Did not throw");
+				}
+			}
+
+			assertThrows(function() {
+				func++;
+			});
+			assertThrows(function() {
+				global++;
+			});
+
+			assertThrows(function() {
+				eval("func++");
+			});
+			assertThrows(function() {
+				eval("global++");
+			});
+
+			return eval("func + 1");
+		}
+		return inner();
+	}
+	f();
+	`
+	testScript(SCRIPT, valueInt(3), t)
+}
+
+func TestLexicalDynamicScope1(t *testing.T) {
+	const SCRIPT = `
+	(function() {
+		const x = 1 * 4;
+		return (function() {
+			eval("");
+			return x;
+		})();
+	})();
+	`
+	testScript(SCRIPT, intToValue(4), t)
+}
+
+func TestLexicalDynamicScope2(t *testing.T) {
+	const SCRIPT = `
+	(function() {
+		const x = 1 + 3;
+		var y = 2 * 2;
+		eval("");
+		return x;
+	})();
+	`
+	testScript(SCRIPT, intToValue(4), t)
+}
+
+func TestNonStrictLet(t *testing.T) {
+	const SCRIPT = `
+	var let = 1;
+	`
+
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestStrictLet(t *testing.T) {
+	const SCRIPT = `
+	var let = 1;
+	`
+
+	_, err := Compile("", SCRIPT, true)
+	if err == nil {
+		t.Fatal("Expected an error")
+	}
+}
+
+func TestLetLet(t *testing.T) {
+	const SCRIPT = `
+	let let = 1;
+	`
+
+	_, err := Compile("", SCRIPT, false)
+	if err == nil {
+		t.Fatal("Expected an error")
+	}
+}
+
+func TestLetASI(t *testing.T) {
+	const SCRIPT = `
+	while (false) let // ASI
+	x = 1;
+	`
+
+	_, err := Compile("", SCRIPT, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLetASI1(t *testing.T) {
+	const SCRIPT = `
+	let
+	x = 1;
+	`
+
+	_, err := Compile("", SCRIPT, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLetNoASI(t *testing.T) {
+	const SCRIPT = `
+	function f() {}let
+x = 1;
+	`
+
+	_, err := Compile("", SCRIPT, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLetNoASI1(t *testing.T) {
+	const SCRIPT = `
+let
+let = 1;
+	`
+
+	_, err := Compile("", SCRIPT, false)
+	if err == nil {
+		t.Fatal("Expected error")
+	}
+}
+
+func TestLetArrayWithNewline(t *testing.T) {
+	const SCRIPT = `
+    with ({}) let
+    [a] = 0;
+	`
+
+	_, err := Compile("", SCRIPT, false)
+	if err == nil {
+		t.Fatal("Expected error")
+	}
+}
+
+func TestDynamicUninitedVarAccess(t *testing.T) {
+	const SCRIPT = `
+	function f() {
+		var x;
+		return eval("x");
+	}
+	f();
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestLexicalForLoopNoClosure(t *testing.T) {
+	const SCRIPT = `
+	let sum = 0;
+	for (let i = 0; i < 3; i++) {
+		sum += i;
+	}
+	sum;
+	`
+	testScript(SCRIPT, valueInt(3), t)
+}
+
+func TestLexicalForLoopClosure(t *testing.T) {
+	const SCRIPT = `
+	var f = [];
+	for (let i = 0; i < 3; i++) {
+		f.push(function() {
+			return i;
+		});
+	}
+	f.length === 3 && f[0]() === 0 && f[1]() === 1 && f[2]() === 2;
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestLexicalForLoopClosureInNext(t *testing.T) {
+	const SCRIPT = `
+	const a = [];
+	for (let i = 0; i < 5; a.push(function () { return i; }), ++i) { }
+	let res = "";
+	for (let k = 0; k < 5; ++k) {
+		res += ""+a[k]();
+	}
+	res;
+	`
+	testScript(SCRIPT, asciiString("12345"), t)
+}
+
+func TestVarForLoop(t *testing.T) {
+	const SCRIPT = `
+	var f = [];
+	for (var i = 0, j = 0; i < 3; i++) {
+		f.push(function() {
+			return i;
+		});
+	}
+	f.length === 3 && f[0]() === 3 && f[1]() === 3 && f[2]() === 3;
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestLexicalForOfLoop(t *testing.T) {
+	const SCRIPT = `
+	var f = [];
+	for (let i of [0, 1, 2]) {
+		f.push(function() {
+			return i;
+		});
+	}
+	f.length === 3 && f[0]() === 0 && f[1]() === 1 && f[2]() === 2;
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestLexicalForOfLoopContBreak(t *testing.T) {
+	const SCRIPT = `
+	const f = [];
+	for (let i of [0, 1, 2, 3, 4, 5]) {
+		if (i % 2) continue;
+		f.push(function() {
+			return i;
+		});
+		if (i > 2) break;
+	}
+	let res = "";
+	f.forEach(function(item) {res += item()});
+	f.length === 3 && res === "024";
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestVarBlockConflict(t *testing.T) {
+	const SCRIPT = `
+	let x;
+	{
+		if (false) {
+			var x;
+		}
+	}
+	`
+	_, err := Compile("", SCRIPT, false)
+	if err == nil {
+		t.Fatal("Expected an error")
+	}
+}
+
+func TestVarBlockConflictEval(t *testing.T) {
+	const SCRIPT = `
+	assert.throws(SyntaxError, function() {
+		let x;
+		{
+			if (true) {
+				eval("var x");
+			}
+		}
+	});
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestVarBlockNoConflict(t *testing.T) {
+	const SCRIPT = `
+	function f() {
+		let x;
+		function ff() {
+			{
+				var x = 3;
+			}
+		}
+		ff();
+	}
+	f();
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestVarBlockNoConflictEval(t *testing.T) {
+	const SCRIPT = `
+	function f() {
+		let x;
+		function ff() {
+			{
+				eval("var x = 3");
+			}
+		}
+		ff();
+	}
+	f();
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestVarDeclCorrectScope(t *testing.T) {
+	const SCRIPT = `
+	function f() {
+		{
+			let z;
+			eval("var x = 3");
+		}
+		return x;
+	}
+	f();
+	`
+	testScript(SCRIPT, valueInt(3), t)
+}
+
+func TestLexicalCatch(t *testing.T) {
+	const SCRIPT = `
+	try {
+		throw null;
+	} catch (e) {
+		let x = 1;
+		function f() {}
+		e;
+	}
+	`
+	testScript(SCRIPT, _null, t)
+}
+
+func TestArgumentsLexicalDecl(t *testing.T) {
+	const SCRIPT = `
+	function f1() {
+		let arguments;
+		return arguments;
+	}
+	f1(42);
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestArgumentsLexicalDeclAssign(t *testing.T) {
+	const SCRIPT = `
+	function f1() {
+		let arguments = arguments;
+		return a;
+	}
+	assert.throws(ReferenceError, function() {
+		f1(42);
+	});
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestLexicalConstModifyFromEval(t *testing.T) {
+	const SCRIPT = `
+	const x = 1;
+	function f() {
+		eval("x = 2");
+	}
+	assert.throws(TypeError, function() {
+		f();
+	});
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestLexicalStrictNames(t *testing.T) {
+	const SCRIPT = `let eval = 1;`
+
+	_, err := Compile("", SCRIPT, true)
+	if err == nil {
+		t.Fatal("Expected an error")
+	}
+}
+
+func TestAssignAfterStackExpand(t *testing.T) {
+	// make sure the reference to the variable x does not remain stale after the stack is copied
+	const SCRIPT = `
+	function f() {
+		let sum = 0;
+		for (let i = 0; i < arguments.length; i++) {
+			sum += arguments[i];
+		}
+		return sum;
+	}
+	function testAssignment() {
+	  var x = 0;
+	  var scope = {};
+
+	  with (scope) {
+		x = (scope.x = f(0, 0, 0, 0, 0, 0, 1, 1), 1);
+	  }
+
+	  if (scope.x !== 2) {
+		throw new Error('#1: scope.x === 2. Actual: ' + (scope.x));
+	  }
+	  if (x !== 1) {
+		throw new Error('#2: x === 1. Actual: ' + (x));
+	  }
+	}
+	testAssignment();
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestArgAccessFromDynamicStash(t *testing.T) {
+	const SCRIPT = `
+	function f(arg) {
+		function test() {
+			eval("");
+			return a;
+		}
+		return arg;
+	}
+	f(true);
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestLoadMixedLex(t *testing.T) {
+	const SCRIPT = `
+	function f() {
+		let a = 1;
+		{
+			function inner() {
+				eval("var a = true");
+				return a;
+			}
+			return inner();
+		}
+	}
+	f();
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestObjectLiteralSpread(t *testing.T) {
+	const SCRIPT = `
+	let src = {prop1: 1};
+	Object.defineProperty(src, "prop2", {value: 2, configurable: true});
+	Object.defineProperty(src, "prop3", {value: 3, enumerable: true, configurable: true});
+	let target = {prop4: 4, ...src};
+	assert(deepEqual(target, {prop1: 1, prop3: 3, prop4: 4}));
+	`
+	testScriptWithTestLibX(SCRIPT, _undefined, t)
+}
+
+func TestArrayLiteralSpread(t *testing.T) {
+	const SCRIPT = `
+	let a1 = [1, 2];
+	let a2 = [3, 4];
+	let a = [...a1, 0, ...a2, 1];
+	assert(compareArray(a, [1, 2, 0, 3, 4, 1]));
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestObjectAssignmentPattern(t *testing.T) {
+	const SCRIPT = `
+	let a, b, c;
+	({a, b, c=3} = {a: 1, b: 2});
+	assert.sameValue(a, 1, "a");
+	assert.sameValue(b, 2, "b");
+	assert.sameValue(c, 3, "c");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestObjectAssignmentPatternNoDyn(t *testing.T) {
+	const SCRIPT = `
+	(function() {
+		let a, b, c;
+		({a, b, c=3} = {a: 1, b: 2});
+		assert.sameValue(a, 1, "a");
+		assert.sameValue(b, 2, "b");
+		assert.sameValue(c, 3, "c");
+	})();
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestObjectAssignmentPatternNested(t *testing.T) {
+	const SCRIPT = `
+	let a, b, c, d;
+	({a, b, c: {d} = 3} = {a: 1, b: 2, c: {d: 4}});
+	assert.sameValue(a, 1, "a");
+	assert.sameValue(b, 2, "b");
+	assert.sameValue(c, undefined, "c");
+	assert.sameValue(d, 4, "d");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestObjectAssignmentPatternEvalOrder(t *testing.T) {
+	const SCRIPT = `
+	let trace = "";
+	let target_obj = {};
+
+	function src() {
+	    trace += "src(),";
+		return {
+			get a() {
+				trace += "get a,";
+				return "a";
+			}
+		}
+	}
+	
+	function prop1() {
+		trace += "prop1(),"
+		return {
+			toString: function() {
+				trace += "prop1-to-string(),";
+				return "a";
+			}
+		}
+	}
+	
+	function prop2() {
+		trace += "prop2(),";
+		return {
+			toString: function() {
+				trace += "prop2-to-string(),";
+				return "b";
+			}
+		}
+	}
+	
+	function target() {
+		trace += "target(),"
+		return target_obj;
+	}
+	
+	let a, b;
+	
+	({[prop1()]: target().a, [prop2()]: b} = src());
+	if (target_obj.a !== "a") {
+		throw new Error("target_obj.a="+target_obj.a);
+	}
+	trace;
+	`
+	testScript(SCRIPT, asciiString("src(),prop1(),prop1-to-string(),target(),get a,prop2(),prop2-to-string(),"), t)
+}
+
+func TestArrayAssignmentPatternEvalOrder(t *testing.T) {
+	const SCRIPT = `
+	let trace = "";
+
+	let src_arr = {
+		[Symbol.iterator]: function() {
+			let done = false;
+			return {
+				next: function() {
+					trace += "next,";
+					if (!done) {
+						done = true;
+						return {value: 0};
+					}
+					return {done: true};
+				},
+				return: function() {
+					trace += "return,";
+				}
+			}
+		}
+	}
+
+	function src() {
+		trace += "src(),";
+		return src_arr;
+	}
+
+	let tgt = {
+		get a() {
+			trace += "get a,";
+			return "a";
+		},
+		get b() {
+			trace += "get b,";
+			return "b";
+		}
+	}
+
+	function target() {
+		trace += "target(),";
+		return tgt;
+	}
+
+	function default_a() {
+		trace += "default a,";
+		return "def_a";
+	}
+
+	function default_b() {
+		trace += "default b,";
+		return "def_b";
+	}
+
+	([target().a = default_a(), target().b = default_b()] = src());
+	trace;
+	`
+	testScript(SCRIPT, asciiString("src(),target(),next,target(),next,default b,"), t)
+}
+
+func TestObjectAssignPatternRest(t *testing.T) {
+	const SCRIPT = `
+	let a, b, c, d;
+	({a, b, c, ...d} = {a: 1, b: 2, d: 4});
+	assert.sameValue(a, 1, "a");
+	assert.sameValue(b, 2, "b");
+	assert.sameValue(c, undefined, "c");
+	assert(deepEqual(d, {d: 4}), "d");
+	`
+	testScriptWithTestLibX(SCRIPT, _undefined, t)
+}
+
+func TestObjectBindPattern(t *testing.T) {
+	const SCRIPT = `
+	let {a, b, c, ...d} = {a: 1, b: 2, d: 4};
+	assert.sameValue(a, 1, "a");
+	assert.sameValue(b, 2, "b");
+	assert.sameValue(c, undefined, "c");
+	assert(deepEqual(d, {d: 4}), "d");
+
+	var { x: y, } = { x: 23 };
+	
+	assert.sameValue(y, 23);
+	
+	assert.throws(ReferenceError, function() {
+	  x;
+	});
+	`
+	testScriptWithTestLibX(SCRIPT, _undefined, t)
+}
+
+func TestObjLiteralShorthandWithInitializer(t *testing.T) {
+	const SCRIPT = `
+	o = {a=1};
+	`
+	_, err := Compile("", SCRIPT, false)
+	if err == nil {
+		t.Fatal("Expected an error")
+	}
+}
+
+func TestObjLiteralShorthandLetStringLit(t *testing.T) {
+	const SCRIPT = `
+	o = {"let"};
+	`
+	_, err := Compile("", SCRIPT, false)
+	if err == nil {
+		t.Fatal("Expected an error")
+	}
+}
+
+func TestObjLiteralComputedKeys(t *testing.T) {
+	const SCRIPT = `
+	let o = {
+		get [Symbol.toString]() {
+		}
+	}
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestObjLiteralComputedKeysEvalOrder(t *testing.T) {
+	const SCRIPT = `
+	let trace = [];
+	function key() {
+		trace.push("key");
+		return {
+			toString: function() {
+				trace.push("key-toString");
+				return "key";
+			}
+		}
+	}
+	function val() {
+		trace.push("val");
+		return "val";
+	}
+	
+	const _ = {
+		[key()]: val(),
+	}
+	
+	trace.join(",");
+	`
+	testScript(SCRIPT, asciiString("key,key-toString,val"), t)
+}
+
+func TestArrayAssignPattern(t *testing.T) {
+	const SCRIPT = `
+	let a, b;
+	([a, b] = [1, 2]);
+	a === 1 && b === 2;
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestArrayAssignPattern1(t *testing.T) {
+	const SCRIPT = `
+	let a, b;
+	([a = 3, b = 2] = [1]);
+	a === 1 && b === 2;
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestArrayAssignPatternLHS(t *testing.T) {
+	const SCRIPT = `
+	let a = {};
+	[ a.b, a['c'] = 2 ] = [1];
+	a.b === 1 && a.c === 2;
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestArrayAssignPatternElision(t *testing.T) {
+	const SCRIPT = `
+	let a, b;
+	([a,, b] = [1, 4, 2]);
+	a === 1 && b === 2;
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestArrayAssignPatternRestPattern(t *testing.T) {
+	const SCRIPT = `
+	let a, b, z;
+	[ z, ...[a, b] ] = [0, 1, 2];
+	z === 0 && a === 1 && b === 2;
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestArrayBindingPattern(t *testing.T) {
+	const SCRIPT = `
+	let [a, b] = [1, 2];
+	a === 1 && b === 2;
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestObjectPatternShorthandInit(t *testing.T) {
+	const SCRIPT = `
+	[...{ x = 1 }] = [];
+	x;
+	`
+	testScript(SCRIPT, valueInt(1), t)
+}
+
+func TestArrayBindingPatternRestPattern(t *testing.T) {
+	const SCRIPT = `
+	const [a, b, ...[c, d]] = [1, 2, 3, 4];
+	a === 1 && b === 2 && c === 3 && d === 4;
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestForVarPattern(t *testing.T) {
+	const SCRIPT = `
+	var o = {a: 1};
+	var trace = "";
+	for (var [key, value] of Object.entries(o)) {
+		trace += key+":"+value;
+	}
+	trace;
+	`
+	testScript(SCRIPT, asciiString("a:1"), t)
+}
+
+func TestForLexPattern(t *testing.T) {
+	const SCRIPT = `
+	var o = {a: 1};
+	var trace = "";
+	for (const [key, value] of Object.entries(o)) {
+		trace += key+":"+value;
+	}
+	trace;
+	`
+	testScript(SCRIPT, asciiString("a:1"), t)
+}
+
+func TestBindingPatternRestTrailingComma(t *testing.T) {
+	const SCRIPT = `
+	const [a, b, ...rest,] = [];
+	`
+	_, err := Compile("", SCRIPT, false)
+	if err == nil {
+		t.Fatal("Expected an error")
+	}
+}
+
+func TestAssignPatternRestTrailingComma(t *testing.T) {
+	const SCRIPT = `
+	([a, b, ...rest,] = []);
+	`
+	_, err := Compile("", SCRIPT, false)
+	if err == nil {
+		t.Fatal("Expected an error")
+	}
+}
+
+func TestFuncParamInitializerSimple(t *testing.T) {
+	const SCRIPT = `
+	function f(a = 1) {
+		return a;
+	}
+	""+f()+f(2);
+	`
+	testScript(SCRIPT, asciiString("12"), t)
+}
+
+func TestFuncParamObjectPatternSimple(t *testing.T) {
+	const SCRIPT = `
+	function f({a, b} = {a: 1, b: 2}) {
+		return "" + a + b;
+	}
+	""+f()+" "+f({a: 3, b: 4});
+	`
+	testScript(SCRIPT, asciiString("12 34"), t)
+}
+
+func TestFuncParamRestStackSimple(t *testing.T) {
+	const SCRIPT = `
+	function f(arg1, ...rest) {
+		return rest;
+	}
+	let ar = f(1, 2, 3);
+	ar.join(",");
+	`
+	testScript(SCRIPT, asciiString("2,3"), t)
+}
+
+func TestFuncParamRestStashSimple(t *testing.T) {
+	const SCRIPT = `
+	function f(arg1, ...rest) {
+		eval("true");
+		return rest;
+	}
+	let ar = f(1, 2, 3);
+	ar.join(",");
+	`
+	testScript(SCRIPT, asciiString("2,3"), t)
+}
+
+func TestRestArgsNotInStash(t *testing.T) {
+	const SCRIPT = `
+	function f(...rest) {
+		() => rest;
+		return rest.length;
+	}
+	f(1,2);
+	`
+	testScript(SCRIPT, valueInt(2), t)
+}
+
+func TestRestArgsInStash(t *testing.T) {
+	const SCRIPT = `
+	function f(first, ...rest) {
+		() => first;
+		() => rest;
+		return rest.length;
+	}
+	f(1,2);
+	`
+	testScript(SCRIPT, valueInt(1), t)
+}
+
+func TestRestArgsInStashFwdRef(t *testing.T) {
+	const SCRIPT = `
+	function f(first = eval(), ...rest) {
+		() => first;
+		() => rest;
+		return rest.length === 1 && rest[0] === 2;
+	}
+	f(1,2);
+	`
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestFuncParamRestPattern(t *testing.T) {
+	const SCRIPT = `
+	function f(arg1, ...{0: rest1, 1: rest2}) {
+		return ""+arg1+" "+rest1+" "+rest2;
+	}
+	f(1, 2, 3);
+	`
+	testScript(SCRIPT, asciiString("1 2 3"), t)
+}
+
+func TestFuncParamForwardRef(t *testing.T) {
+	const SCRIPT = `
+	function f(a = b + 1, b) {
+		return ""+a+" "+b;
+	}
+	f(1, 2);
+	`
+	testScript(SCRIPT, asciiString("1 2"), t)
+}
+
+func TestFuncParamForwardRefMissing(t *testing.T) {
+	const SCRIPT = `
+	function f(a = b + 1, b) {
+		return ""+a+" "+b;
+	}
+	assert.throws(ReferenceError, function() {
+		f();
+	});
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestFuncParamInnerRef(t *testing.T) {
+	const SCRIPT = `
+	function f(a = inner) {
+		var inner = 42;
+		return a;
+	}
+	assert.throws(ReferenceError, function() {
+		f();
+	});
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestFuncParamInnerRefEval(t *testing.T) {
+	const SCRIPT = `
+	function f(a = eval("inner")) {
+		var inner = 42;
+		return a;
+	}
+	assert.throws(ReferenceError, function() {
+		f();
+	});
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestFuncParamCalleeName(t *testing.T) {
+	const SCRIPT = `
+	function f(a = f) {
+		var f;
+		return f;
+	}
+	typeof f();
+	`
+	testScript(SCRIPT, asciiString("undefined"), t)
+}
+
+func TestFuncParamVarCopy(t *testing.T) {
+	const SCRIPT = `
+	function f(a = f) {
+		var a;
+		return a;
+	}
+	typeof f();
+	`
+	testScript(SCRIPT, asciiString("function"), t)
+}
+
+func TestFuncParamScope(t *testing.T) {
+	const SCRIPT = `
+	var x = 'outside';
+	var probe1, probe2;
+	
+	function f(
+		_ = probe1 = function() { return x; },
+		__ = (eval('var x = "inside";'), probe2 = function() { return x; })
+	) {
+	}
+	f();
+	probe1()+" "+probe2();
+	`
+	testScript(SCRIPT, asciiString("inside inside"), t)
+}
+
+func TestDefParamsStackPtr(t *testing.T) {
+	const SCRIPT = `
+	function A() {};
+	A.B = function () {};
+	function D(message = '') {
+	  var C = A.B;
+	  C([1,2,3]);
+	};
+	
+	D();
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
+func TestNestedVariadicCalls(t *testing.T) {
+	const SCRIPT = `
+	function f() {
+		return Array.prototype.join.call(arguments, ",");
+	}
+	f(...[1], "a", f(...[2]));
+	`
+	testScript(SCRIPT, asciiString("1,a,2"), t)
+}
+
+func TestVariadicNew(t *testing.T) {
+	const SCRIPT = `
+	function C() {
+		this.res = Array.prototype.join.call(arguments, ",");
+	}
+	var c = new C(...[1], "a", new C(...[2]).res);
+	c.res;
+	`
+	testScript(SCRIPT, asciiString("1,a,2"), t)
+}
+
+func TestVariadicUseStackVars(t *testing.T) {
+	const SCRIPT = `
+	function A(message) { return message; }
+	function B(...args){
+			return A(...args);
+	}
+	B("C");
+	`
+	testScript(SCRIPT, asciiString("C"), t)
+}
+
+func TestCatchParamPattern(t *testing.T) {
+	const SCRIPT = `
+	function f() {
+		let x = 3;
+		try {
+			throw {a: 1, b: 2};
+		} catch ({a, b, c = x}) {
+			let x = 99;
+			return ""+a+" "+b+" "+c;
+		}
+	}
+	f();
+	`
+	testScript(SCRIPT, asciiString("1 2 3"), t)
+}
+
+func TestArrowUseStrict(t *testing.T) {
+	// simple parameter list -- ok
+	_, err := Compile("", "(a) => {'use strict';}", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// non-simple parameter list -- syntax error
+	_, err = Compile("", "(a=0) => {'use strict';}", false)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestArrowBoxedThis(t *testing.T) {
+	const SCRIPT = `
+	var context;
+	fn = function() {
+		return (arg) => { var local; context = this; };
+	};
+	
+	fn()();
+	context === this;
+	`
+
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestParameterOverride(t *testing.T) {
+	const SCRIPT = `
+	function f(arg) {
+		var arg = arg || "default"
+		return arg
+	}
+	f()
+	`
+	testScript(SCRIPT, asciiString("default"), t)
+}
+
+func TestEvalInIterScope(t *testing.T) {
+	const SCRIPT = `
+	for (let a = 0; a < 1; a++) {
+		eval("a");
+	}
+	`
+
+	testScript(SCRIPT, valueInt(0), t)
+}
+
+func TestTemplateLiterals(t *testing.T) {
+	vm := New()
+	_, err := vm.RunString("const a = 1, b = 'b';")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := func(t *testing.T, template, expected string) {
+		res, err := vm.RunString(template)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if actual := res.Export(); actual != expected {
+			t.Fatalf("Expected: %q, actual: %q", expected, actual)
+		}
+	}
+	t.Run("empty", func(t *testing.T) {
+		f(t, "``", "")
+	})
+	t.Run("noSub", func(t *testing.T) {
+		f(t, "`test`", "test")
+	})
+	t.Run("emptyTail", func(t *testing.T) {
+		f(t, "`a=${a},b=${b}`", "a=1,b=b")
+	})
+	t.Run("emptyHead", func(t *testing.T) {
+		f(t, "`${a},b=${b}$`", "1,b=b$")
+	})
+	t.Run("headAndTail", func(t *testing.T) {
+		f(t, "`a=${a},b=${b}$`", "a=1,b=b$")
+	})
+}
+
+func TestTaggedTemplate(t *testing.T) {
+	const SCRIPT = `
+		let res;
+		const o = {
+			tmpl() {
+				res = this;
+				return () => {};
+			}
+		}
+		` +
+		"o.tmpl()`test`;" + `
+		res === o;
+		`
+
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestDuplicateGlobalFunc(t *testing.T) {
+	const SCRIPT = `
+	function a(){}
+	function b(){ return "b" }
+	function c(){ return "c" }
+	function a(){}
+	b();
+	`
+
+	testScript(SCRIPT, asciiString("b"), t)
+}
+
+func TestDuplicateFunc(t *testing.T) {
+	const SCRIPT = `
+	function f() {
+		function a(){}
+		function b(){ return "b" }
+		function c(){ return "c" }
+		function a(){}
+		return b();
+	}
+	f();
+	`
+
+	testScript(SCRIPT, asciiString("b"), t)
+}
+
+func TestSrcLocations(t *testing.T) {
+	// Do not reformat, assertions depend on line and column numbers
+	const SCRIPT = `
+	let i = {
+		valueOf() {
+			throw new Error();
+		}
+	};
+	try {
+		i++;
+	} catch(e) {
+		assertStack(e, [["test.js", "valueOf", 4, 10],
+						["test.js", "", 8, 3]
+						]);
+	}
+
+	Object.defineProperty(globalThis, "x", {
+		get() {
+			throw new Error();
+		},
+		set() {
+			throw new Error();
+		}
+	});
+
+	try {
+		x;
+	} catch(e) {
+		assertStack(e, [["test.js", "get", 17, 10],
+						["test.js", "", 25, 3]
+						]);
+	}
+
+	try {
+		x++;
+	} catch(e) {
+		assertStack(e, [["test.js", "get", 17, 10],
+						["test.js", "", 33, 3]
+						]);
+	}
+
+	try {
+		x = 2;
+	} catch(e) {
+		assertStack(e, [["test.js", "set", 20, 10],
+						["test.js", "", 41, 3]
+						]);
+	}
+
+	try {
+		+i;
+	} catch(e) {
+		assertStack(e, [["test.js", "valueOf", 4, 10],
+						["test.js", "", 49, 4]
+						]);
+	}
+
+
+	function assertStack(e, expected) {
+		const lines = e.stack.split('\n');
+		let lnum = 1;
+		for (const [file, func, line, col] of expected) {
+			const expLine = func === "" ?
+				"\tat " + file + ":" + line + ":" + col + "(" :
+				"\tat " + func + " (" + file + ":" + line + ":" + col + "(";
+			assert.sameValue(lines[lnum].substring(0, expLine.length), expLine, "line " + lnum);
+			lnum++;
+		}
+	}
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestSrcLocationThrowLiteral(t *testing.T) {
+	vm := New()
+	_, err := vm.RunString(`
+	const z = 1;
+	throw "";
+	`)
+	if ex, ok := err.(*Exception); ok {
+		pos := ex.stack[0].Position()
+		if pos.Line != 3 {
+			t.Fatal(pos)
+		}
+	} else {
+		t.Fatal(err)
+	}
+}
+
+func TestSrcLocation(t *testing.T) {
+	prg := MustCompile("test.js", `
+f();
+var x = 1;
+let y = 1;
+let [z1, z2] = [0, 0];
+
+var [z3, z4] = [0, 0];
+	`, false)
+	const (
+		varLine     = 3
+		letLine     = 4
+		dstrLetLine = 5
+		dstrVarLine = 7
+	)
+	linesOfInterest := map[int]string{
+		varLine:     "var",
+		letLine:     "let",
+		dstrLetLine: "destruct let",
+		dstrVarLine: "destruct var",
+	}
+	for i := range prg.code {
+		loc := prg.src.Position(prg.sourceOffset(i))
+		delete(linesOfInterest, loc.Line)
+		if len(linesOfInterest) == 0 {
+			break
+		}
+	}
+	for _, v := range linesOfInterest {
+		t.Fatalf("no %s line", v)
+	}
+}
+
+func TestBadObjectKey(t *testing.T) {
+	_, err := Compile("", "({!:0})", false)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestConstantFolding(t *testing.T) {
+	testValues := func(prg *Program, result Value, t *testing.T) {
+		if len(prg.values) != 1 || !prg.values[0].SameAs(result) {
+			prg.dumpCode(t.Logf)
+			t.Fatalf("values: %v", prg.values)
+		}
+	}
+	f := func(src string, result Value, t *testing.T) {
+		prg := MustCompile("test.js", src, false)
+		testValues(prg, result, t)
+		New().testPrg(prg, result, t)
+	}
+	ff := func(src string, result Value, t *testing.T) {
+		prg := MustCompile("test.js", src, false)
+		fl := prg.code[0].(*newFunc)
+		testValues(fl.prg, result, t)
+		New().testPrg(prg, result, t)
+	}
+
+	t.Run("lexical binding", func(t *testing.T) {
+		f("const x = 1 + 2; x", valueInt(3), t)
+	})
+	t.Run("var binding", func(t *testing.T) {
+		f("var x = 1 + 2; x", valueInt(3), t)
+	})
+	t.Run("assignment", func(t *testing.T) {
+		f("x = 1 + 2; x", valueInt(3), t)
+	})
+	t.Run("object pattern", func(t *testing.T) {
+		f("const {x = 1 + 2} = {}; x", valueInt(3), t)
+	})
+	t.Run("array pattern", func(t *testing.T) {
+		f("const [x = 1 + 2] = []; x", valueInt(3), t)
+	})
+	t.Run("object literal", func(t *testing.T) {
+		f("var o = {x: 1 + 2}; o.x", valueInt(3), t)
+	})
+	t.Run("array literal", func(t *testing.T) {
+		f("var a = [3, 3, 3, 1 + 2]; a[3]", valueInt(3), t)
+	})
+	t.Run("default function parameter", func(t *testing.T) {
+		ff("function f(arg = 1 + 2) {return arg}; f()", valueInt(3), t)
+	})
+	t.Run("return", func(t *testing.T) {
+		ff("function f() {return 1 + 2}; f()", valueInt(3), t)
+	})
+}
+
+func TestAssignBeforeInit(t *testing.T) {
+	const SCRIPT = `
+	assert.throws(ReferenceError, () => {
+		a = 1;
+		let a;
+	});
+
+	assert.throws(ReferenceError, () => {
+	    ({a, b} = {a: 1, b: 2});
+	    let a, b;
+	});
+
+	assert.throws(ReferenceError, () => {
+		(function() {
+			eval("");
+			({a} = {a: 1});
+		})();
+		let a;
+	});
+
+	assert.throws(ReferenceError, () => {
+	    const ctx = {x: 1};
+	    function t() {
+	        delete ctx.x;
+	        return 42;
+	    }
+	    with(ctx) {
+	        (function() {
+	            'use strict';
+	            ({x} = {x: t()});
+	        })();
+	    }
+	    return ctx.x;
+	});
+
+	assert.throws(ReferenceError, () => {
+	    const ctx = {x: 1};
+	    function t() {
+	        delete ctx.x;
+	        return 42;
+	    }
+	    with(ctx) {
+	        (function() {
+	            'use strict';
+				const src = {};
+				Object.defineProperty(src, "x", {
+					get() {
+						return t();
+					}
+				});
+	            ({x} = src);
+	        })();
+	    }
+	    return ctx.x;
+	});
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+/*
+func TestBabel(t *testing.T) {
+	src, err := ioutil.ReadFile("babel7.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm := New()
+	_, err = vm.RunString(string(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = vm.RunString(`var result = Babel.transform("", {presets: ["es2015"]});`)
+	if err != nil {
+		t.Fatal(err)
+	}
 }*/
 
 func BenchmarkCompile(b *testing.B) {
-	f, err := os.Open("testdata/S15.10.2.12_A1_T1.js")
-
-	data, err := ioutil.ReadAll(f)
+	data, err := ioutil.ReadFile("testdata/S15.10.2.12_A1_T1.js")
 	if err != nil {
 		b.Fatal(err)
 	}
-	f.Close()
 
 	src := string(data)
 
@@ -2074,5 +4747,4 @@ func BenchmarkCompile(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-
 }
