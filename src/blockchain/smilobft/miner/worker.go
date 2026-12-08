@@ -428,8 +428,8 @@ func (self *worker) wait() {
 			allReceipts := mergeReceipts(work.receipts, work.vaultReceipts)
 
 			// The private state has to be passed through so that its trie is flushed to disk.
-			// WriteBlockWithState also emits the chain, head, side and log events.
-			_, err := self.chain.WriteBlockWithState(block, allReceipts, logs, work.state, work.privateState, true, work.contractsConfig)
+			// WriteBlockAndSetHead also emits the chain, head, side and log events.
+			_, err := self.chain.WriteBlockAndSetHead(block, allReceipts, logs, work.state, work.privateState, true, work.contractsConfig)
 			if err != nil {
 				log.Error("Failed writWriteBlockAndStating block to chain", "err", err)
 				continue

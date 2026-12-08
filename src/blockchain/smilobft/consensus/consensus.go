@@ -55,6 +55,9 @@ type ChainHeaderReader interface {
 	// EpochByHeight retrieves the epoch (committee, epoch boundaries, eip1559 parameters) of a block height
 	// (Autonity 1.1.1: the headers have the epoch only at the epoch blocks).
 	EpochByHeight(height uint64) (*types.EpochInfo, error)
+
+	// GetTd retrieves the total difficulty from the database by hash and number.
+	GetTd(hash common.Hash, number uint64) *big.Int
 }
 
 // ChainReader defines a small collection of methods needed to access the local

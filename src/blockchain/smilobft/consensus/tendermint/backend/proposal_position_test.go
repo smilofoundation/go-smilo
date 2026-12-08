@@ -69,7 +69,7 @@ func TestProposalOfABlockOfTheChainIsAnAlreadyKnownBlock(t *testing.T) {
 	block = block.WithSeal(committed)
 	state, privateState, err := chain.State()
 	require.NoError(t, err)
-	_, err = chain.WriteBlockWithState(block, nil, nil, state, privateState, false, nil)
+	_, err = chain.WriteBlockAndSetHead(block, nil, nil, state, privateState, false, nil)
 	require.NoError(t, err)
 	require.True(t, chain.HasHeader(block.Hash(), block.NumberU64()))
 
