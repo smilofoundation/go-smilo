@@ -129,6 +129,9 @@ github.com/go-stack/stack
 # github.com/golang/mock v1.3.1
 ## explicit
 github.com/golang/mock/gomock
+# github.com/golang-jwt/jwt/v4 v4.3.0
+## explicit; go 1.16
+github.com/golang-jwt/jwt/v4
 # github.com/golang/protobuf v1.4.1
 ## explicit
 github.com/golang/protobuf/proto

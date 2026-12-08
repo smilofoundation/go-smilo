@@ -115,4 +115,7 @@ python3 -I .github/scripts/replay-upstream.py /path/to/geth v1.9.8..v1.9.9
 - Verify as for an [Autonity release](autonity-release.md), including the end to end and Docker tests.
 - Write down every consensus or database format change. Existing chains need to know whether they can upgrade.
 
-- The Merge chain code (go-ethereum 3038e480f, 1.10.14, never taken before): `core.ForkChoice`, `writeBlockWithState` only stores, `writeBlockAndSetHead` sets the head, `InsertBlockWithoutSetHead`, `SetCanonical`. The beacon engine, the payload building and the engine API are a later step; chains without a terminal total difficulty decide the head by total difficulty as before.
+- The Merge chain code (go-ethereum 3038e480f, 1.10.14, never taken before): `core.ForkChoice`, `writeBlockWithState` only stores, `writeBlockAndSetHead` sets the head, `InsertBlockWithoutSetHead`, `SetCanonical`. chains without a terminal total difficulty decide the head by total difficulty as before.
+
+- The Merge leaves (go-ethereum 1.11.0): `beacon/engine` (the Engine API types), `consensus.Merger`, `consensus/beacon` (wraps an engine without epochs, only when `TerminalTotalDifficulty` is set; `beacon.Wrap`), `eth/catalyst` (the Engine API, registered on the authenticated endpoint only for such a chain), the payload building of the miner (`worker.getSealingBlock`, beside the agents), and the authenticated RPC server (`--authrpc.*`, JWT, `golang-jwt/jwt/v4` in `vendor/`). No chain of go-smilo has a terminal total difficulty, so none of it runs there; the tests build a chain which has one.
+
