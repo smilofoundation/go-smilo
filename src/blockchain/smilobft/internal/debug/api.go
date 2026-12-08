@@ -54,7 +54,7 @@ type HandlerT struct {
 // Verbosity sets the log verbosity ceiling. The verbosity of individual packages
 // and source files can be raised using Vmodule.
 func (*HandlerT) Verbosity(level int) {
-	glogger.Verbosity(log.Lvl(level))
+	glogger.Verbosity(log.FromLegacyLevel(level))
 }
 
 // Vmodule sets the log verbosity pattern. See package log for details on the
@@ -66,7 +66,7 @@ func (*HandlerT) Vmodule(pattern string) error {
 // BacktraceAt sets the log backtrace location. See package log for details on
 // the pattern syntax.
 func (*HandlerT) BacktraceAt(location string) error {
-	return glogger.BacktraceAt(location)
+	return errors.New("debug_backtraceAt is not supported: the logger of go-ethereum 1.13.6 and later has no backtrace location")
 }
 
 // MemStats returns detailed runtime memory statistics.

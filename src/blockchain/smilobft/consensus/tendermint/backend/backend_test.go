@@ -459,7 +459,7 @@ func newBlockChainWithConfig(n int, modify func(config *params.ChainConfig)) (*c
 	afdDispatchCh := make(chan events.MessageEventer, 100)
 	// Use the first key as private key
 	b := New(memDB, nil, nodeKeys[0], consensusKeys[0], &vm.Config{}, nil, new(cmn.TypeMux), msgStore, afdDispatchCh, log.Root())
-	log.Root().SetHandler(log.LvlFilterHandler(log.LvlTrace, log.StreamHandler(os.Stderr, log.TerminalFormat(true))))
+	log.SetDefault(log.NewLogger(log.NewTerminalHandlerWithLevel(os.Stderr, log.LevelTrace, true)))
 
 	genesis.MustCommit(memDB)
 	blockchain, err := core.NewBlockChain(memDB, nil, genesis.Config, b, vm.Config{}, nil, nil, backends.NewInternalBackend(nil), log.Root())

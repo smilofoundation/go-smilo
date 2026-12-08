@@ -19,6 +19,7 @@ package core
 import (
 	"crypto/ecdsa"
 	"math/big"
+	"os"
 	"sync"
 	"time"
 
@@ -211,7 +212,7 @@ type testSystem struct {
 }
 
 func newTestSystem(n uint64) *testSystem {
-	testLogger.SetHandler(elog.StdoutHandler)
+	testLogger = elog.NewLogger(elog.NewTerminalHandler(os.Stdout, false))
 	return &testSystem{
 		backends: make([]*testSystemBackend, n),
 
@@ -235,7 +236,7 @@ func newTestValidatorSet(n int) istanbul.ValidatorSet {
 
 // FIXME: int64 is needed for N and F
 func NewTestSystemWithBackend(n, f uint64) *testSystem {
-	testLogger.SetHandler(elog.StdoutHandler)
+	testLogger = elog.NewLogger(elog.NewTerminalHandler(os.Stdout, false))
 
 	addrs := generateValidators(int(n))
 	sys := newTestSystem(n)

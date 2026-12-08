@@ -1,6 +1,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/internal/lazylog"
 	"context"
 	"errors"
 	"time"
@@ -202,16 +203,16 @@ func (c *Proposer) StopFutureProposalTimer() {
 func (c *Proposer) LogProposalMessageEvent(message string, proposal *message.Propose) {
 	c.logger.Info(message,
 		"type", "Proposal",
-		"local address", log.Lazy{Fn: func() string { return c.Address().String() }},
-		"currentHeight", log.Lazy{Fn: c.Height},
+		"local address", lazylog.Lazy{Fn: func() string { return c.Address().String() }},
+		"currentHeight", lazylog.Lazy{Fn: c.Height},
 		"msgHeight", proposal.H(),
-		"currentRound", log.Lazy{Fn: c.Round},
+		"currentRound", lazylog.Lazy{Fn: c.Round},
 		"msgRound", proposal.R(),
 		"currentStep", c.step,
-		"isProposer", log.Lazy{Fn: c.IsProposer},
-		"currentProposer", log.Lazy{Fn: func() *types.CommitteeMember { return c.CommitteeSet().GetProposer(c.Round()) }},
-		"isNilMsg", log.Lazy{Fn: func() bool { return proposal.Block().Hash() == common.Hash{} }},
-		"value", log.Lazy{Fn: func() common.Hash { return proposal.Block().Hash() }},
-		"proposal", log.Lazy{Fn: func() string { return proposal.String() }},
+		"isProposer", lazylog.Lazy{Fn: c.IsProposer},
+		"currentProposer", lazylog.Lazy{Fn: func() *types.CommitteeMember { return c.CommitteeSet().GetProposer(c.Round()) }},
+		"isNilMsg", lazylog.Lazy{Fn: func() bool { return proposal.Block().Hash() == common.Hash{} }},
+		"value", lazylog.Lazy{Fn: func() common.Hash { return proposal.Block().Hash() }},
+		"proposal", lazylog.Lazy{Fn: func() string { return proposal.String() }},
 	)
 }

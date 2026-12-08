@@ -20,6 +20,7 @@ package smilobftcore
 import (
 	"crypto/ecdsa"
 	"math/big"
+	"os"
 	"time"
 
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -183,7 +184,7 @@ type testSystem struct {
 }
 
 func newTestSystem(availableNodes int) *testSystem {
-	testLogger.SetHandler(elog.StdoutHandler)
+	testLogger = elog.NewLogger(elog.NewTerminalHandler(os.Stdout, false))
 	return &testSystem{
 		backends: make([]*testSystemBackend, availableNodes),
 
@@ -206,7 +207,7 @@ func newTestFullnodeSet(n int) sport.FullnodeSet {
 }
 
 func NewTestSystemWithBackend(availableNodes int) *testSystem {
-	testLogger.SetHandler(elog.StdoutHandler)
+	testLogger = elog.NewLogger(elog.NewTerminalHandler(os.Stdout, false))
 
 	addrs := generateFullnodes(availableNodes)
 	sys := newTestSystem(availableNodes)

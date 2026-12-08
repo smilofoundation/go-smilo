@@ -20,7 +20,7 @@ import (
 func startTestNode(t *testing.T, config Config) *Server {
 	config.PrivateKey = newkey()
 	config.ListenAddr = "127.0.0.1:0"
-	config.Logger = testlog.Logger(t, log.LvlError)
+	config.Logger = testlog.Logger(t, log.LevelError)
 	srv := &Server{Config: config}
 	require.NoError(t, srv.Start())
 	return srv
