@@ -475,6 +475,8 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 
 - Gas is paid with SmiloPay, which grows with the balance: a test account with 2 coins cannot pay the gas of upstream's tests (`insufficient SmiloPay for gas * price`, or a panic in the test chain generator). Fund them with 1e6 coins.
 
+- A new eth protocol version (eth/68) must also go into every engine table of `consensus/protocol.go`, and into the idle peer ranges of `les/downloader/peer.go`: the protocol manager panics at start on a version which the table of the engine lacks. `TestEveryEngineHasEveryVersion` guards the first, and starting the binary showed it before the tests were run again; the second has no test (the light downloader would never pick an eth/68 peer).
+
 ## Merging and releasing
 
 **TLDR:** one pull request at a time, and claim only what the tagged commit does.
