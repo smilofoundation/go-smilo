@@ -229,11 +229,11 @@ func (e *NoRewardEngine) accumulateRewards(config *params.ChainConfig, state *st
 	state.AddBalance(header.Coinbase, reward, header.Number)
 }
 
-func (e *NoRewardEngine) Finalize(chain consensus.ChainReader, header *types.Header, statedb *state.StateDB, txs []*types.Transaction, uncles []*types.Header, receipts []*types.Receipt) (*types.Block, error) {
+func (e *NoRewardEngine) Finalize(chain consensus.ChainReader, header *types.Header, statedb *state.StateDB, txs []*types.Transaction, uncles []*types.Header, receipts []*types.Receipt, withdrawals []*types.Withdrawal) (*types.Block, error) {
 	var block *types.Block
 	var err error
 	if e.rewardsOn {
-		block, err = e.inner.Finalize(chain, header, statedb, txs, uncles, receipts)
+		block, err = e.inner.Finalize(chain, header, statedb, txs, uncles, receipts, withdrawals)
 	} else {
 		e.accumulateRewards(chain.Config(), statedb, header, uncles)
 		header.Root = statedb.IntermediateRoot(chain.Config().IsEIP158(header.Number))
@@ -548,7 +548,7 @@ func (api *RetestethAPI) mineBlock() error {
 			}
 		}
 	}
-	block, err := api.engine.Finalize(api.blockchain, header, statedb, txs, []*types.Header{}, receipts)
+	block, err := api.engine.Finalize(api.blockchain, header, statedb, txs, []*types.Header{}, receipts, nil)
 	if err != nil {
 		return err
 	}

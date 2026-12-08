@@ -18,6 +18,7 @@
 package backend
 
 import (
+	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"errors"
 	"math/big"
 	"time"
@@ -156,6 +157,9 @@ func (sb *backend) VerifyHeader(headerChain consensus.ChainHeaderReader, header 
 func (sb *backend) verifyHeader(chain consensus.ChainReader, header *types.Header, parents []*types.Header) error {
 	if header.Number == nil {
 		return errUnknownBlock
+	}
+	if err := misc.VerifyWithdrawalsHash(chain.Config(), header); err != nil {
+		return err
 	}
 
 	// Don't waste time checking blocks from the future
@@ -378,7 +382,10 @@ func (sb *backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 // Note, the block header and state database might be updated to reflect any
 // consensus rules that happen at finalization (e.g. block rewards).
 func (sb *backend) Finalize(chain consensus.ChainReader, header *types.Header, state *state.StateDB, txs []*types.Transaction,
-	uncles []*types.Header, receipts []*types.Receipt) (*types.Block, error) {
+	uncles []*types.Header, receipts []*types.Receipt, withdrawals []*types.Withdrawal) (*types.Block, error) {
+	if len(withdrawals) > 0 {
+		return nil, errors.New("withdrawals are not supported by the engine")
+	}
 
 	// warn for empty blocks
 	number := header.Number.Int64()
@@ -395,7 +402,7 @@ func (sb *backend) Finalize(chain consensus.ChainReader, header *types.Header, s
 	header.UncleHash = nilUncleHash
 
 	// Assemble and return the final block for sealing
-	return types.NewBlock(header, txs, nil, receipts, new(trie.Trie)), nil
+	return types.NewBlockWithWithdrawals(header, txs, nil, receipts, withdrawals, new(trie.Trie)), nil
 }
 
 // Seal (clique override) generates a new block for the given input block with the local miner's seal place on top.

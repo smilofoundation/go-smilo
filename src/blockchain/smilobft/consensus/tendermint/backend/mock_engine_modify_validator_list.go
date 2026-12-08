@@ -49,19 +49,19 @@ func (m *ModifyCommitteeEngine) VerifyHeader(chain consensus.ChainHeaderReader, 
 }
 
 // Finalize is the Finalize of the engine, with the block of the byzantine proposer changed.
-func (m *ModifyCommitteeEngine) Finalize(chain consensus.ChainReader, header *types.Header, st *state.StateDB, txs []*types.Transaction, uncles []*types.Header, receipts []*types.Receipt) (*types.Block, error) {
-	block, _, err := m.FinalizeAndAssemble(chain, header, st, txs, uncles, &receipts)
+func (m *ModifyCommitteeEngine) Finalize(chain consensus.ChainReader, header *types.Header, st *state.StateDB, txs []*types.Transaction, uncles []*types.Header, receipts []*types.Receipt, withdrawals []*types.Withdrawal) (*types.Block, error) {
+	block, _, err := m.FinalizeAndAssemble(chain, header, st, txs, uncles, &receipts, withdrawals)
 	return block, err
 }
 
 // FinalizeAndAssemble makes the block a proposer assembles, then changes it (ModifyHeader) when the byzantine
 // validator is the proposer: the honest validators must refuse the proposal. (The miner calls it through
 // consensus.EpochEngine.)
-func (m *ModifyCommitteeEngine) FinalizeAndAssemble(chain consensus.ChainReader, header *types.Header, st *state.StateDB, txs []*types.Transaction, uncles []*types.Header, receipts *[]*types.Receipt) (*types.Block, *types.ContractsConfig, error) {
+func (m *ModifyCommitteeEngine) FinalizeAndAssemble(chain consensus.ChainReader, header *types.Header, st *state.StateDB, txs []*types.Transaction, uncles []*types.Header, receipts *[]*types.Receipt, withdrawals []*types.Withdrawal) (*types.Block, *types.ContractsConfig, error) {
 	// the header is changed in place by the honest Finalize: read what is needed before
 	number, coinbase := header.Number.Uint64(), header.Coinbase
 	// create a normal block and check for errors
-	block, contractsConfig, err := m.Backend.FinalizeAndAssemble(chain, header, st, txs, uncles, receipts)
+	block, contractsConfig, err := m.Backend.FinalizeAndAssemble(chain, header, st, txs, uncles, receipts, withdrawals)
 	if err != nil {
 		// The miner of a node which the test stops can still be at work when its chain is closed: the error is
 		// logged, a proposer which cannot finalize makes no block and the test fails for the blocks it lacks.
@@ -89,7 +89,7 @@ func (m *ModifyCommitteeEngine) FinalizeAndAssemble(chain consensus.ChainReader,
 		m.T.Error("cannot enrich the changed committee:", err)
 	}
 	// the header is kept as it is: types.NewBlock would compute the receipts and uncle hashes again
-	newBlock := types.NewBlockWithHeader(modified).WithBody(block.Transactions(), block.Uncles())
+	newBlock := types.NewBlockWithHeader(modified).WithBody(block.Transactions(), block.Uncles()).WithWithdrawals(block.Withdrawals())
 	m.marker.markMalicious(newBlock)
 	return newBlock, contractsConfig, nil
 }
