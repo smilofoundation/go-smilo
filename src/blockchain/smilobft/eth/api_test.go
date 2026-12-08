@@ -212,7 +212,11 @@ func TestStorageRangeAt(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		result, err := storageRangeAt(state.StorageTrie(addr), test.start, test.limit)
+		storagetrie, err := state.StorageTrie(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := storageRangeAt(storagetrie, test.start, test.limit)
 		if err != nil {
 			t.Error(err)
 		}

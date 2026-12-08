@@ -52,7 +52,7 @@ type SmiloAPIState interface {
 
 	GetProof(common.Address) ([][]byte, error)
 	GetStorageProof(common.Address, common.Hash) ([][]byte, error)
-	StorageTrie(addr common.Address) state.Trie
+	StorageTrie(addr common.Address) (state.Trie, error)
 	Error() error
 	GetCodeHash(common.Address) common.Hash
 }
@@ -111,7 +111,7 @@ type StateDB interface {
 	ForEachStorage(common.Address, func(common.Hash, common.Hash) bool) error
 
 	TxIndex() int
-	GetLogs(hash common.Hash, blockHash common.Hash) []*types.Log
+	GetLogs(hash common.Hash, blockNumber uint64, blockHash common.Hash) []*types.Log
 }
 
 // CallContext provides a basic interface for the EVM calling conventions. The EVM

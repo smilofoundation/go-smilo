@@ -475,7 +475,7 @@ func testGetNodeData(t *testing.T, protocol uint, drop bool) {
 	// Reconstruct state tree from the received data.
 	reconstructDB := rawdb.NewMemoryDatabase()
 	for i := 0; i < len(data); i++ {
-		rawdb.WriteTrieNode(reconstructDB, hashes[i], data[i])
+		rawdb.WriteTrieNode(reconstructDB, common.Hash{}, nil, hashes[i], data[i], rawdb.HashScheme)
 	}
 
 	// Sanity check whether all state matches.

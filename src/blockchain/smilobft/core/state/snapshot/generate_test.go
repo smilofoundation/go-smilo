@@ -29,7 +29,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/ethdb"
-	"go-smilo/src/blockchain/smilobft/ethdb/memorydb"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
 	"go-smilo/src/blockchain/smilobft/trie"
@@ -42,16 +41,16 @@ func TestGeneration(t *testing.T) {
 	// a fake one manually. We're going with a small account trie of 3 accounts,
 	// two of which also has the same 3-slot storage trie attached.
 	var (
-		diskdb = memorydb.New()
+		diskdb = rawdb.NewMemoryDatabase()
 		triedb = trie.NewDatabase(diskdb)
 	)
-	stTrie, _ := trie.NewStateTrie(common.Hash{}, common.Hash{}, triedb)
+	stTrie, _ := trie.NewStateTrie(trie.StateTrieID(common.Hash{}), triedb)
 	stTrie.Update([]byte("key-1"), []byte("val-1")) // 0x1314700b81afc49f94db3623ef1df38f3ed18b73a1b7ea2f6c095118cf6118a0
 	stTrie.Update([]byte("key-2"), []byte("val-2")) // 0x18a0f4d79cff4459642dd7604f303886ad9d77c30cf3d7d7cedb3a693ab6d371
 	stTrie.Update([]byte("key-3"), []byte("val-3")) // 0x51c71a47af0695957647fb68766d0becee77e953df17c29b3c2f25436f055c78
 	commitTrie(triedb, stTrie)                              // Root: 0xddefcd9376dd029653ef384bd2f0a126bb755fe84fdcc9e7cf421ba454f2bc67
 
-	accTrie, _ := trie.NewStateTrie(common.Hash{}, common.Hash{}, triedb)
+	accTrie, _ := trie.NewStateTrie(trie.StateTrieID(common.Hash{}), triedb)
 	acc := &Account{Balance: big.NewInt(1), Root: stTrie.Hash().Bytes(), CodeHash: types.EmptyCodeHash.Bytes()}
 	val, _ := rlp.EncodeToBytes(acc)
 	accTrie.Update([]byte("acc-1"), val) // 0x9250573b9c18c664139f3b6a7a8081b7d8f8916a8fcc5d94feec6c29f5fd4e9e
@@ -64,7 +63,7 @@ func TestGeneration(t *testing.T) {
 	val, _ = rlp.EncodeToBytes(acc)
 	accTrie.Update([]byte("acc-3"), val) // 0x50815097425d000edfc8b3a4a13e175fc2bdcfee8bdfbf2d1ff61041d3c235b2
 	root := commitTrie(triedb, accTrie)    // Root: 0xe3712f1a226f3782caca78ca770ccc19ee000552813a9f59d479f8611db9b1fd
-	triedb.Commit(root, false, nil)
+	triedb.Commit(root, false)
 
 	snap := generateSnapshot(diskdb, triedb, 16, root)
 	select {
@@ -96,16 +95,16 @@ func TestGenerateExistentState(t *testing.T) {
 	// a fake one manually. We're going with a small account trie of 3 accounts,
 	// two of which also has the same 3-slot storage trie attached.
 	var (
-		diskdb = memorydb.New()
+		diskdb = rawdb.NewMemoryDatabase()
 		triedb = trie.NewDatabase(diskdb)
 	)
-	stTrie, _ := trie.NewStateTrie(common.Hash{}, common.Hash{}, triedb)
+	stTrie, _ := trie.NewStateTrie(trie.StateTrieID(common.Hash{}), triedb)
 	stTrie.Update([]byte("key-1"), []byte("val-1")) // 0x1314700b81afc49f94db3623ef1df38f3ed18b73a1b7ea2f6c095118cf6118a0
 	stTrie.Update([]byte("key-2"), []byte("val-2")) // 0x18a0f4d79cff4459642dd7604f303886ad9d77c30cf3d7d7cedb3a693ab6d371
 	stTrie.Update([]byte("key-3"), []byte("val-3")) // 0x51c71a47af0695957647fb68766d0becee77e953df17c29b3c2f25436f055c78
 	commitTrie(triedb, stTrie)                              // Root: 0xddefcd9376dd029653ef384bd2f0a126bb755fe84fdcc9e7cf421ba454f2bc67
 
-	accTrie, _ := trie.NewStateTrie(common.Hash{}, common.Hash{}, triedb)
+	accTrie, _ := trie.NewStateTrie(trie.StateTrieID(common.Hash{}), triedb)
 	acc := &Account{Balance: big.NewInt(1), Root: stTrie.Hash().Bytes(), CodeHash: types.EmptyCodeHash.Bytes()}
 	val, _ := rlp.EncodeToBytes(acc)
 	accTrie.Update([]byte("acc-1"), val) // 0x9250573b9c18c664139f3b6a7a8081b7d8f8916a8fcc5d94feec6c29f5fd4e9e
@@ -129,7 +128,7 @@ func TestGenerateExistentState(t *testing.T) {
 	rawdb.WriteStorageSnapshot(diskdb, hashData([]byte("acc-3")), hashData([]byte("key-3")), []byte("val-3"))
 
 	root := commitTrie(triedb, accTrie) // Root: 0xe3712f1a226f3782caca78ca770ccc19ee000552813a9f59d479f8611db9b1fd
-	triedb.Commit(root, false, nil)
+	triedb.Commit(root, false)
 
 	snap := generateSnapshot(diskdb, triedb, 16, root)
 	select {
@@ -152,12 +151,12 @@ func checkSnapRoot(t *testing.T, snap *diskLayer, trieRoot common.Hash) {
 	accIt := snap.AccountIterator(common.Hash{})
 	defer accIt.Release()
 
-	snapRoot, err := generateTrieRoot(nil, accIt, common.Hash{}, stackTrieGenerate,
+	snapRoot, err := generateTrieRoot(nil, "", accIt, common.Hash{}, stackTrieGenerate,
 		func(db ethdb.KeyValueWriter, accountHash, codeHash common.Hash, stat *generateStats) (common.Hash, error) {
 			storageIt, _ := snap.StorageIterator(accountHash, common.Hash{})
 			defer storageIt.Release()
 
-			hash, err := generateTrieRoot(nil, storageIt, accountHash, stackTrieGenerate, nil, stat, false)
+			hash, err := generateTrieRoot(nil, "", storageIt, accountHash, stackTrieGenerate, nil, stat, false)
 			if err != nil {
 				return common.Hash{}, err
 			}
@@ -176,15 +175,15 @@ func checkSnapRoot(t *testing.T, snap *diskLayer, trieRoot common.Hash) {
 }
 
 type testHelper struct {
-	diskdb  *memorydb.Database
+	diskdb  ethdb.Database
 	triedb  *trie.Database
 	accTrie *trie.StateTrie
 }
 
 func newHelper() *testHelper {
-	diskdb := memorydb.New()
+	diskdb := rawdb.NewMemoryDatabase()
 	triedb := trie.NewDatabase(diskdb)
-	accTrie, _ := trie.NewStateTrie(common.Hash{}, common.Hash{}, triedb)
+	accTrie, _ := trie.NewStateTrie(trie.StateTrieID(common.Hash{}), triedb)
 	return &testHelper{
 		diskdb:  diskdb,
 		triedb:  triedb,
@@ -216,7 +215,7 @@ func (t *testHelper) addSnapStorage(accKey string, keys []string, vals []string)
 }
 
 func (t *testHelper) makeStorageTrie(keys []string, vals []string) []byte {
-	stTrie, _ := trie.NewStateTrie(common.Hash{}, common.Hash{}, t.triedb)
+	stTrie, _ := trie.NewStateTrie(trie.StateTrieID(common.Hash{}), t.triedb)
 	for i, k := range keys {
 		stTrie.Update([]byte(k), []byte(vals[i]))
 	}
@@ -226,7 +225,7 @@ func (t *testHelper) makeStorageTrie(keys []string, vals []string) []byte {
 
 func (t *testHelper) Generate() (common.Hash, *diskLayer) {
 	root := commitTrie(t.triedb, t.accTrie)
-	t.triedb.Commit(root, false, nil)
+	t.triedb.Commit(root, false)
 	snap := generateSnapshot(t.diskdb, t.triedb, 16, root)
 	return root, snap
 }
@@ -398,7 +397,7 @@ func leafNode(t *testing.T, tr *trie.StateTrie, key []byte) common.Hash {
 }
 
 // deleteNode removes a node from the disk database, which has to hold it.
-func deleteNode(t *testing.T, diskdb *memorydb.Database, hash common.Hash) {
+func deleteNode(t *testing.T, diskdb ethdb.Database, hash common.Hash) {
 	t.Helper()
 	if has, _ := diskdb.Has(hash.Bytes()); !has {
 		t.Fatalf("node %x is not in the database: the test would corrupt nothing", hash)
@@ -408,7 +407,7 @@ func deleteNode(t *testing.T, diskdb *memorydb.Database, hash common.Hash) {
 
 // storageTrie makes a storage trie of three slots.
 func storageTrie(triedb *trie.Database) (*trie.StateTrie, common.Hash) {
-	stTrie, _ := trie.NewStateTrie(common.Hash{}, common.Hash{}, triedb)
+	stTrie, _ := trie.NewStateTrie(trie.StateTrieID(common.Hash{}), triedb)
 	stTrie.Update([]byte("key-1"), []byte("val-1"))
 	stTrie.Update([]byte("key-2"), []byte("val-2"))
 	stTrie.Update([]byte("key-3"), []byte("val-3"))
@@ -419,7 +418,7 @@ func storageTrie(triedb *trie.Database) (*trie.StateTrie, common.Hash) {
 // accountTrie makes an account trie of three accounts, the first and the last with the
 // storage trie.
 func accountTrie(triedb *trie.Database, storage common.Hash) (*trie.StateTrie, common.Hash) {
-	accTrie, _ := trie.NewStateTrie(common.Hash{}, common.Hash{}, triedb)
+	accTrie, _ := trie.NewStateTrie(trie.StateTrieID(common.Hash{}), triedb)
 	for i, root := range []common.Hash{storage, types.EmptyRootHash, storage} {
 		acc := &Account{Balance: big.NewInt(int64(i + 1)), Root: root.Bytes(), CodeHash: types.EmptyCodeHash.Bytes()}
 		val, _ := rlp.EncodeToBytes(acc)
@@ -431,7 +430,7 @@ func accountTrie(triedb *trie.Database, storage common.Hash) (*trie.StateTrie, c
 
 // expectBlocked starts the generator and checks that it does not finish: it has to be
 // blocked on the missing node.
-func expectBlocked(t *testing.T, diskdb *memorydb.Database, triedb *trie.Database, root common.Hash, what string) {
+func expectBlocked(t *testing.T, diskdb ethdb.Database, triedb *trie.Database, root common.Hash, what string) {
 	t.Helper()
 	snap := generateSnapshot(diskdb, triedb, 16, root)
 	select {
@@ -452,11 +451,11 @@ func expectBlocked(t *testing.T, diskdb *memorydb.Database, triedb *trie.Databas
 // node in the account trie.
 func TestGenerateCorruptAccountTrie(t *testing.T) {
 	var (
-		diskdb = memorydb.New()
+		diskdb = rawdb.NewMemoryDatabase()
 		triedb = trie.NewDatabase(diskdb)
 	)
 	accTrie, root := accountTrie(triedb, types.EmptyRootHash)
-	triedb.Commit(root, false, nil)
+	triedb.Commit(root, false)
 
 	// Delete an account trie leaf and ensure the generator chokes
 	deleteNode(t, diskdb, leafNode(t, accTrie, []byte("acc-2")))
@@ -468,7 +467,7 @@ func TestGenerateCorruptAccountTrie(t *testing.T) {
 // handled differently inside the generator.
 func TestGenerateMissingStorageTrie(t *testing.T) {
 	var (
-		diskdb = memorydb.New()
+		diskdb = rawdb.NewMemoryDatabase()
 		triedb = trie.NewDatabase(diskdb)
 	)
 	_, storage := storageTrie(triedb)
@@ -477,7 +476,7 @@ func TestGenerateMissingStorageTrie(t *testing.T) {
 	// We can only corrupt the disk database, so flush the tries out
 	triedb.Reference(storage, leafNode(t, accTrie, []byte("acc-1")))
 	triedb.Reference(storage, leafNode(t, accTrie, []byte("acc-3")))
-	triedb.Commit(root, false, nil)
+	triedb.Commit(root, false)
 
 	// Delete a storage trie root and ensure the generator chokes
 	deleteNode(t, diskdb, storage)
@@ -488,7 +487,7 @@ func TestGenerateMissingStorageTrie(t *testing.T) {
 // node in a storage trie.
 func TestGenerateCorruptStorageTrie(t *testing.T) {
 	var (
-		diskdb = memorydb.New()
+		diskdb = rawdb.NewMemoryDatabase()
 		triedb = trie.NewDatabase(diskdb)
 	)
 	stTrie, storage := storageTrie(triedb)
@@ -497,7 +496,7 @@ func TestGenerateCorruptStorageTrie(t *testing.T) {
 	// We can only corrupt the disk database, so flush the tries out
 	triedb.Reference(storage, leafNode(t, accTrie, []byte("acc-1")))
 	triedb.Reference(storage, leafNode(t, accTrie, []byte("acc-3")))
-	triedb.Commit(root, false, nil)
+	triedb.Commit(root, false)
 
 	// Delete a storage trie leaf and ensure the generator chokes
 	deleteNode(t, diskdb, leafNode(t, stTrie, []byte("key-2")))
@@ -505,7 +504,7 @@ func TestGenerateCorruptStorageTrie(t *testing.T) {
 }
 
 func getStorageTrie(n int, triedb *trie.Database) *trie.StateTrie {
-	stTrie, _ := trie.NewStateTrie(common.Hash{}, common.Hash{}, triedb)
+	stTrie, _ := trie.NewStateTrie(trie.StateTrieID(common.Hash{}), triedb)
 	for i := 0; i < n; i++ {
 		k := fmt.Sprintf("key-%d", i)
 		v := fmt.Sprintf("val-%d", i)
@@ -518,11 +517,11 @@ func getStorageTrie(n int, triedb *trie.Database) *trie.StateTrie {
 // Tests that snapshot generation when an extra account with storage exists in the snap state.
 func TestGenerateWithExtraAccounts(t *testing.T) {
 	var (
-		diskdb = memorydb.New()
+		diskdb = rawdb.NewMemoryDatabase()
 		triedb = trie.NewDatabase(diskdb)
 		stTrie = getStorageTrie(5, triedb)
 	)
-	accTrie, _ := trie.NewStateTrie(common.Hash{}, common.Hash{}, triedb)
+	accTrie, _ := trie.NewStateTrie(trie.StateTrieID(common.Hash{}), triedb)
 	{ // Account one in the trie
 		acc := &Account{Balance: big.NewInt(1), Root: stTrie.Hash().Bytes(), CodeHash: types.EmptyCodeHash.Bytes()}
 		val, _ := rlp.EncodeToBytes(acc)
@@ -547,7 +546,7 @@ func TestGenerateWithExtraAccounts(t *testing.T) {
 	}
 	root := commitTrie(triedb, accTrie)
 	t.Logf("root: %x", root)
-	triedb.Commit(root, false, nil)
+	triedb.Commit(root, false)
 	// To verify the test: If we now inspect the snap db, there should exist extraneous storage items
 	if data := rawdb.ReadStorageSnapshot(diskdb, hashData([]byte("acc-2")), hashData([]byte("b-key-1"))); data == nil {
 		t.Fatalf("expected snap storage to exist")
@@ -582,11 +581,11 @@ func TestGenerateWithManyExtraAccounts(t *testing.T) {
 		enableLogging()
 	}
 	var (
-		diskdb = memorydb.New()
+		diskdb = rawdb.NewMemoryDatabase()
 		triedb = trie.NewDatabase(diskdb)
 		stTrie = getStorageTrie(3, triedb)
 	)
-	accTrie, _ := trie.NewStateTrie(common.Hash{}, common.Hash{}, triedb)
+	accTrie, _ := trie.NewStateTrie(trie.StateTrieID(common.Hash{}), triedb)
 	{ // Account one in the trie
 		acc := &Account{Balance: big.NewInt(1), Root: stTrie.Hash().Bytes(), CodeHash: types.EmptyCodeHash.Bytes()}
 		val, _ := rlp.EncodeToBytes(acc)
@@ -608,7 +607,7 @@ func TestGenerateWithManyExtraAccounts(t *testing.T) {
 	}
 	root := commitTrie(triedb, accTrie)
 	t.Logf("root: %x", root)
-	triedb.Commit(root, false, nil)
+	triedb.Commit(root, false)
 
 	snap := generateSnapshot(diskdb, triedb, 16, root)
 	select {
@@ -640,10 +639,10 @@ func TestGenerateWithExtraBeforeAndAfter(t *testing.T) {
 		enableLogging()
 	}
 	var (
-		diskdb = memorydb.New()
+		diskdb = rawdb.NewMemoryDatabase()
 		triedb = trie.NewDatabase(diskdb)
 	)
-	accTrie, _ := trie.New(common.Hash{}, common.Hash{}, triedb)
+	accTrie, _ := trie.New(trie.StateTrieID(common.Hash{}), triedb)
 	{
 		acc := &Account{Balance: big.NewInt(1), Root: types.EmptyRootHash.Bytes(), CodeHash: types.EmptyCodeHash.Bytes()}
 		val, _ := rlp.EncodeToBytes(acc)
@@ -661,7 +660,7 @@ func TestGenerateWithExtraBeforeAndAfter(t *testing.T) {
 
 	root := commitTrie(triedb, accTrie)
 	t.Logf("root: %x", root)
-	triedb.Commit(root, false, nil)
+	triedb.Commit(root, false)
 
 	snap := generateSnapshot(diskdb, triedb, 16, root)
 	select {
@@ -686,10 +685,10 @@ func TestGenerateWithMalformedSnapdata(t *testing.T) {
 		enableLogging()
 	}
 	var (
-		diskdb = memorydb.New()
+		diskdb = rawdb.NewMemoryDatabase()
 		triedb = trie.NewDatabase(diskdb)
 	)
-	accTrie, _ := trie.New(common.Hash{}, common.Hash{}, triedb)
+	accTrie, _ := trie.New(trie.StateTrieID(common.Hash{}), triedb)
 	{
 		acc := &Account{Balance: big.NewInt(1), Root: types.EmptyRootHash.Bytes(), CodeHash: types.EmptyCodeHash.Bytes()}
 		val, _ := rlp.EncodeToBytes(acc)
@@ -705,7 +704,7 @@ func TestGenerateWithMalformedSnapdata(t *testing.T) {
 
 	root := commitTrie(triedb, accTrie)
 	t.Logf("root: %x", root)
-	triedb.Commit(root, false, nil)
+	triedb.Commit(root, false)
 
 	snap := generateSnapshot(diskdb, triedb, 16, root)
 	select {
@@ -923,12 +922,9 @@ func TestGenerateBrokenSnapshotWithDanglingStorage(t *testing.T) {
 // commitTrie commits a trie and hands its nodes to the trie database: the commit of a trie writes
 // nothing itself since go-ethereum 1.10.22.
 func commitTrie(triedb *trie.Database, tr interface {
-	Commit(collectLeaf bool) (common.Hash, *trie.NodeSet, error)
+	Commit(collectLeaf bool) (common.Hash, *trie.NodeSet)
 }) common.Hash {
-	root, nodes, err := tr.Commit(false)
-	if err != nil {
-		panic(err)
-	}
+	root, nodes := tr.Commit(false)
 	if nodes != nil {
 		if err := triedb.Update(trie.NewWithNodeSet(nodes)); err != nil {
 			panic(err)

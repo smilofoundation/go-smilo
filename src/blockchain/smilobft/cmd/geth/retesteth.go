@@ -807,7 +807,10 @@ func (api *RetestethAPI) StorageRangeAt(ctx context.Context,
 			}
 		}
 	}
-	storageTrie := statedb.StorageTrie(address)
+	storageTrie, err := statedb.StorageTrie(address)
+	if err != nil {
+		return StorageRangeResult{}, err
+	}
 	it := trie.NewIterator(storageTrie.NodeIterator(common.BigToHash((*big.Int)(begin)).Bytes()))
 	result := StorageRangeResult{Storage: make(map[common.Hash]SRItem)}
 	for i := 0; /*i < int(maxResults) && */ it.Next(); i++ {

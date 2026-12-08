@@ -920,7 +920,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 							atomic.AddUint32(&p.invalidCount, 1)
 							continue
 						}
-						trie, err = statedb.OpenStorageTrie(common.BytesToHash(request.AccKey), account.Root)
+						trie, err = statedb.OpenStorageTrie(root, common.BytesToHash(request.AccKey), account.Root)
 						if trie == nil || err != nil {
 							p.Log().Warn("Failed to open storage trie for proof", "block", header.Number, "hash", header.Hash(), "account", common.BytesToHash(request.AccKey), "root", account.Root, "err", err)
 							continue
@@ -996,7 +996,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 
 						var prefix string
 						if root, prefix = pm.getHelperTrie(request.Type, request.TrieIdx); root != (common.Hash{}) {
-							auxTrie, _ = trie.New(common.Hash{}, root, trie.NewDatabase(rawdb.NewTable(pm.chainDb, prefix)))
+							auxTrie, _ = trie.New(trie.TrieID(root), trie.NewDatabase(rawdb.NewTable(pm.chainDb, prefix)))
 						}
 					}
 					if request.AuxReq == auxRoot {
@@ -1179,7 +1179,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 
 // getAccount retrieves an account from the state based at root.
 func (pm *ProtocolManager) getAccount(triedb *trie.Database, root, hash common.Hash) (state.Account, error) {
-	trie, err := trie.New(common.Hash{}, root, triedb)
+	trie, err := trie.New(trie.StateTrieID(root), triedb)
 	if err != nil {
 		return state.Account{}, err
 	}

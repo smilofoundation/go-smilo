@@ -36,6 +36,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/eth/protocols/snap"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
+	"go-smilo/src/blockchain/smilobft/trie"
 )
 
 var (
@@ -186,6 +187,10 @@ type LightChain interface {
 type BlockChain interface {
 	LightChain
 
+	// TrieDB retrieves the low level trie database used for interacting
+	// with trie nodes.
+	TrieDB() *trie.Database
+
 	// HasBlock verifies a block's presence in the local chain.
 	HasBlock(common.Hash, uint64) bool
 
@@ -233,7 +238,7 @@ func New(checkpoint uint64, stateDb ethdb.Database, mux *cmn.TypeMux, chain Bloc
 		dropPeer:       dropPeer,
 		headerProcCh:   make(chan *headerTask, 1),
 		quitCh:         make(chan struct{}),
-		SnapSyncer:     snap.NewSyncer(stateDb),
+		SnapSyncer:     snap.NewSyncer(stateDb, chain.TrieDB().Scheme()),
 		stateSyncStart: make(chan *stateSync),
 		syncStartBlock: chain.CurrentFastBlock().NumberU64(),
 	}

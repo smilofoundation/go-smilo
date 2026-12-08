@@ -551,7 +551,7 @@ func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
 		withdrawals = make([]*types.Withdrawal, 0)
 	}
 	statedb.Commit(false)
-	statedb.Database().TrieDB().Commit(root, true, nil)
+	statedb.Database().TrieDB().Commit(root, true)
 
 	return types.NewBlock(head, nil, nil, nil, trie.NewStackTrie(nil)).WithWithdrawals(withdrawals), nil
 }
