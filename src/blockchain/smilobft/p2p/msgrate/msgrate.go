@@ -18,6 +18,7 @@
 package msgrate
 
 import (
+	"go-smilo/src/blockchain/smilobft/internal/lazylog"
 	"errors"
 	"math"
 	"sort"
@@ -410,7 +411,7 @@ func (t *Trackers) tune() {
 
 	t.tuned = time.Now()
 	t.log.Debug("Recalculated msgrate QoS values", "rtt", t.roundtrip, "confidence", t.confidence, "ttl", t.targetTimeout(), "next", t.tuned.Add(t.roundtrip))
-	t.log.Trace("Debug dump of mean capacities", "caps", log.Lazy{Fn: t.meanCapacities})
+	t.log.Trace("Debug dump of mean capacities", "caps", lazylog.Lazy{Fn: t.meanCapacities})
 }
 
 // detune reduces the tracker's confidence in order to make fresh measurements

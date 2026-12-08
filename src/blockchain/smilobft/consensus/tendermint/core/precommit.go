@@ -1,6 +1,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/internal/lazylog"
 	"context"
 	"errors"
 	"math/big"
@@ -11,7 +12,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/metrics"
 )
 
@@ -97,19 +97,19 @@ func (c *Precommiter) HandleCommit(ctx context.Context) {
 func (c *Precommiter) LogPrecommitMessageEvent(message string, precommit *message.Precommit) {
 	c.logger.Debug(message,
 		"type", "Precommit",
-		"local address", log.Lazy{Fn: func() string { return c.Address().String() }},
-		"currentHeight", log.Lazy{Fn: c.Height},
+		"local address", lazylog.Lazy{Fn: func() string { return c.Address().String() }},
+		"currentHeight", lazylog.Lazy{Fn: c.Height},
 		"msgHeight", precommit.H(),
-		"currentRound", log.Lazy{Fn: c.Round},
+		"currentRound", lazylog.Lazy{Fn: c.Round},
 		"msgRound", precommit.R(),
 		"currentStep", c.step,
-		"isProposer", log.Lazy{Fn: c.IsProposer},
-		"currentProposer", log.Lazy{Fn: func() *types.CommitteeMember { return c.CommitteeSet().GetProposer(c.Round()) }},
+		"isProposer", lazylog.Lazy{Fn: c.IsProposer},
+		"currentProposer", lazylog.Lazy{Fn: func() *types.CommitteeMember { return c.CommitteeSet().GetProposer(c.Round()) }},
 		"isNilMsg", precommit.Value() == common.Hash{},
 		"value", precommit.Value(),
-		"totalVotes", log.Lazy{Fn: c.curRoundMessages.PrecommitsTotalPower},
-		"totalNilVotes", log.Lazy{Fn: func() *big.Int { return c.curRoundMessages.PrecommitsPower(common.Hash{}) }},
-		"proposedBlockVote", log.Lazy{Fn: func() *big.Int { return c.curRoundMessages.PrecommitsPower(c.curRoundMessages.ProposalHash()) }},
-		"precommit", log.Lazy{Fn: func() string { return precommit.String() }},
+		"totalVotes", lazylog.Lazy{Fn: c.curRoundMessages.PrecommitsTotalPower},
+		"totalNilVotes", lazylog.Lazy{Fn: func() *big.Int { return c.curRoundMessages.PrecommitsPower(common.Hash{}) }},
+		"proposedBlockVote", lazylog.Lazy{Fn: func() *big.Int { return c.curRoundMessages.PrecommitsPower(c.curRoundMessages.ProposalHash()) }},
+		"precommit", lazylog.Lazy{Fn: func() string { return precommit.String() }},
 	)
 }

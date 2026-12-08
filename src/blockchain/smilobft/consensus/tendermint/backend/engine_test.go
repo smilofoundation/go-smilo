@@ -225,7 +225,7 @@ func TestVerifyHeader(t *testing.T) {
 			afdDispatchCh,
 			log.Root(),
 		)
-		log.Root().SetHandler(log.LvlFilterHandler(log.LvlTrace, log.StreamHandler(os.Stderr, log.TerminalFormat(true))))
+		log.SetDefault(log.NewLogger(log.NewTerminalHandlerWithLevel(os.Stderr, log.LevelTrace, true)))
 		chain, err := core.NewBlockChain(memDB, nil, genesis.Config, engine, vm.Config{}, nil, nil, backends.NewInternalBackend(nil), log.Root())
 		require.NoError(t, err)
 		err = engine.Start(context.Background(), chain, chain.CurrentBlock, chain.HasBadBlock)

@@ -1,6 +1,7 @@
 package rawdb
 
 import (
+	"os"
 	"math/big"
 	"testing"
 
@@ -14,7 +15,7 @@ import (
 )
 
 func TestReadWriteContractsConfig(t *testing.T) {
-	log.Root().SetHandler(log.StderrHandler)
+	log.SetDefault(log.NewLogger(log.NewTerminalHandler(os.Stderr, false)))
 
 	db := NewMemoryDatabase()
 

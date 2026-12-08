@@ -18,6 +18,7 @@
 package smilobftcore
 
 import (
+	"os"
 	"reflect"
 	"testing"
 	"time"
@@ -26,7 +27,7 @@ import (
 )
 
 func TestNewRequest(t *testing.T) {
-	testLogger.SetHandler(elog.StdoutHandler)
+	testLogger = elog.NewLogger(elog.NewTerminalHandler(os.Stdout, false))
 
 	N := 4
 

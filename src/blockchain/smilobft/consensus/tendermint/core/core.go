@@ -1,6 +1,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/internal/lazylog"
 	"context"
 	"go-smilo/src/blockchain/smilobft/cmn"
 	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
@@ -600,6 +601,6 @@ type Broadcaster struct {
 }
 
 func (s *Broadcaster) Broadcast(msg message.Msg) {
-	s.logger.Debug("Broadcasting", "message", log.Lazy{Fn: msg.String})
+	s.logger.Debug("Broadcasting", "message", lazylog.Lazy{Fn: msg.String})
 	s.BroadcastAll(msg)
 }

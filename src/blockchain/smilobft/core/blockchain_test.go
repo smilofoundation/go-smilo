@@ -1853,7 +1853,7 @@ func testSideImport(t *testing.T, numCanonBlocksInSidechain, blocksBetweenCommon
 //
 //	^    ^    ^  pruned
 func TestPrunedImportSide(t *testing.T) {
-	//glogger := log.NewGlogHandler(log.StreamHandler(os.Stdout, log.TerminalFormat(false)))
+	//glogger := log.NewGlogHandler(log.NewTerminalHandler(os.Stdout, false))
 	//glogger.Verbosity(3)
 	//log.Root().SetHandler(log.Handler(glogger))
 	testSideImport(t, 3, 3)
