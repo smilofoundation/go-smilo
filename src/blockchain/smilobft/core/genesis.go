@@ -471,7 +471,7 @@ func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
 		db = rawdb.NewMemoryDatabase()
 	}
 	// the preimages of the genesis accounts are saved, as they are for the later blocks (go-ethereum 1.10.22)
-	statedb, err := state.New(common.Hash{}, state.NewDatabaseWithConfig(db, &trie.Config{Preimages: true}), nil)
+	statedb, err := state.New(types.EmptyRootHash, state.NewDatabaseWithConfig(db, &trie.Config{Preimages: true}), nil)
 	if err != nil {
 		panic(err)
 	}
@@ -550,7 +550,7 @@ func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
 		head.WithdrawalsHash = &types.EmptyRootHash
 		withdrawals = make([]*types.Withdrawal, 0)
 	}
-	statedb.Commit(false)
+	statedb.Commit(0, false)
 	statedb.Database().TrieDB().Commit(root, true)
 
 	return types.NewBlock(head, nil, nil, nil, trie.NewStackTrie(nil)).WithWithdrawals(withdrawals), nil

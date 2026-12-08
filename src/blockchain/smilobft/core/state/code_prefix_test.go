@@ -24,10 +24,10 @@ func TestContractCodeKeyLayouts(t *testing.T) {
 	require.NoError(t, disk.Put(legacyHash.Bytes(), legacy))
 
 	db := NewDatabase(disk)
-	code, err := db.ContractCode(common.Hash{}, legacyHash)
+	code, err := db.ContractCode(common.Address{}, legacyHash)
 	require.NoError(t, err)
 	assert.Equal(t, legacy, code, "code under the bare hash is read")
-	size, err := db.ContractCodeSize(common.Hash{}, legacyHash)
+	size, err := db.ContractCodeSize(common.Address{}, legacyHash)
 	require.NoError(t, err)
 	assert.Equal(t, len(legacy), size)
 
@@ -38,7 +38,7 @@ func TestContractCodeKeyLayouts(t *testing.T) {
 	require.NoError(t, err)
 	addr := common.Address{0xaa}
 	statedb.SetCode(addr, fresh)
-	_, err = statedb.Commit(false)
+	_, err = statedb.Commit(0, false)
 	require.NoError(t, err)
 
 	assert.Equal(t, fresh, rawdb.ReadCodeWithPrefix(disk, freshHash), "new code has the prefix")
@@ -49,7 +49,7 @@ func TestContractCodeKeyLayouts(t *testing.T) {
 	// a database opened again on the same disk reads both
 	again := NewDatabase(disk)
 	for _, want := range [][]byte{legacy, fresh} {
-		got, err := again.ContractCode(common.Hash{}, crypto.Keccak256Hash(want))
+		got, err := again.ContractCode(common.Address{}, crypto.Keccak256Hash(want))
 		require.NoError(t, err)
 		assert.Equal(t, want, got)
 	}

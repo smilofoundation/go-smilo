@@ -423,7 +423,7 @@ func (self *worker) wait() {
 			}
 
 			// write private transactions
-			privateStateRoot, _ := work.privateState.Commit(self.chainConfig.IsEIP158(block.Number()))
+			privateStateRoot, _ := work.privateState.Commit(block.NumberU64(), self.chainConfig.IsEIP158(block.Number()))
 			core.WritePrivateStateRoot(self.chainDb, block.Root(), privateStateRoot)
 			allReceipts := mergeReceipts(work.receipts, work.vaultReceipts)
 
@@ -669,7 +669,7 @@ func (self *worker) updateSnapshot() {
 		self.current.txs,
 		nil,
 		self.current.receipts,
-		new(trie.Trie),
+		trie.NewStackTrie(nil),
 	)
 	self.snapshotReceipts = copyReceipts(self.current.receipts)
 	self.snapshotState = self.current.state.Copy()

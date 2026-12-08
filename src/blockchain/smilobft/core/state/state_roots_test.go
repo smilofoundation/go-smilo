@@ -32,7 +32,7 @@ func TestStateRootsAreUnchanged(t *testing.T) {
 		roots    []common.Hash
 	)
 	commit := func(deleteEmptyObjects bool) {
-		root, err := state.Commit(deleteEmptyObjects)
+		root, err := state.Commit(0, deleteEmptyObjects)
 		require.NoError(t, err)
 		require.NoError(t, db.TrieDB().Commit(root, false))
 		roots = append(roots, root)

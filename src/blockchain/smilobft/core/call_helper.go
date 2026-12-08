@@ -87,11 +87,11 @@ func MakeCallHelper() *callHelper {
 	memdb := rawdb.NewMemoryDatabase()
 	db := state.NewDatabase(memdb)
 
-	publicState, err := state.New(common.Hash{}, db, nil)
+	publicState, err := state.New(types.EmptyRootHash, db, nil)
 	if err != nil {
 		panic(err)
 	}
-	privateState, err := state.New(common.Hash{}, db, nil)
+	privateState, err := state.New(types.EmptyRootHash, db, nil)
 	if err != nil {
 		panic(err)
 	}

@@ -178,7 +178,7 @@ func TestPrivateContractSelfdestruct(t *testing.T) {
 	beneficiary := common.HexToAddress("0xbe00000000000000000000000000000000000002")
 	w.run(t, opSelfdestruct, addressItem(beneficiary))
 
-	if !w.private.HasSuicided(w.contract) {
+	if !w.private.HasSelfDestructed(w.contract) {
 		t.Error("a private contract which self destructs is still there in the private state")
 	}
 	if got := w.private.GetBalance(beneficiary); got.Cmp(big.NewInt(5)) != 0 {

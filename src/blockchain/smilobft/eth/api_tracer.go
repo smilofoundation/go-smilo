@@ -305,7 +305,7 @@ func (api *DebugAPI) traceChain(ctx context.Context, start, end *types.Block, co
 				break
 			}
 			// Finalize the state so any modifications are written to the trie
-			root, err := statedb.Commit(api.eth.blockchain.Config().IsEIP158(block.Number()))
+			root, err := statedb.Commit(block.NumberU64(), api.eth.blockchain.Config().IsEIP158(block.Number()))
 			if err != nil {
 				failed = err
 				break
@@ -315,7 +315,7 @@ func (api *DebugAPI) traceChain(ctx context.Context, start, end *types.Block, co
 				break
 			}
 
-			privateStateRoot, err := privateStateDb.Commit(true)
+			privateStateRoot, err := privateStateDb.Commit(block.NumberU64(), true)
 			if err != nil {
 				failed = err
 				break
@@ -725,14 +725,14 @@ func (api *DebugAPI) computeStateDB(block *types.Block, reexec uint64) (*state.S
 			return nil, nil, fmt.Errorf("processing block %d failed: %v", block.NumberU64(), err)
 		}
 		// Finalize the state so any modifications are written to the trie
-		root, err := statedb.Commit(api.eth.blockchain.Config().IsEIP158(block.Number()))
+		root, err := statedb.Commit(block.NumberU64(), api.eth.blockchain.Config().IsEIP158(block.Number()))
 		if err != nil {
 			return nil, nil, err
 		}
 		if statedb, err = state.New(root, database, nil); err != nil {
 			return nil, nil, fmt.Errorf("state reset after block %d failed: %v", block.NumberU64(), err)
 		}
-		privateStateRoot, err := privateStateDb.Commit(api.eth.blockchain.Config().IsEIP158(block.Number()))
+		privateStateRoot, err := privateStateDb.Commit(block.NumberU64(), api.eth.blockchain.Config().IsEIP158(block.Number()))
 		if err != nil {
 			return nil, nil, err
 		}

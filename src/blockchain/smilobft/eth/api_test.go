@@ -66,6 +66,9 @@ func (h resultHash) Len() int           { return len(h) }
 func (h resultHash) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
 func (h resultHash) Less(i, j int) bool { return bytes.Compare(h[i].Bytes(), h[j].Bytes()) < 0 }
 
+// newState is state.New for the test below, where a local variable is called state.
+var newState = state.New
+
 func TestAccountRange(t *testing.T) {
 	t.Parallel()
 
@@ -87,8 +90,8 @@ func TestAccountRange(t *testing.T) {
 			m[addr] = true
 		}
 	}
-	state.Commit(true)
-	root := state.IntermediateRoot(true)
+	root, _ := state.Commit(0, true)
+	state, _ = newState(root, statedb, nil)
 
 	trie, err := statedb.OpenTrie(root)
 	if err != nil {
@@ -144,7 +147,7 @@ func TestEmptyAccountRange(t *testing.T) {
 		statedb = state.NewDatabase(rawdb.NewMemoryDatabase())
 		st, _   = state.New(common.Hash{}, statedb, nil)
 	)
-	st.Commit(true)
+	st.Commit(0, true)
 	st.IntermediateRoot(true)
 	results := st.IteratorDump(&state.DumpConfig{
 		SkipCode:          true,

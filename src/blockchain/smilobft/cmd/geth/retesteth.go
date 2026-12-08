@@ -242,7 +242,7 @@ func (e *NoRewardEngine) Finalize(chain consensus.ChainReader, header *types.Hea
 		header.Root = statedb.IntermediateRoot(chain.Config().IsEIP158(header.Number))
 
 		// Header seems complete, assemble into a block and return
-		block = types.NewBlock(header, txs, uncles, receipts, new(trie.Trie))
+		block = types.NewBlock(header, txs, uncles, receipts, trie.NewStackTrie(nil))
 	}
 
 	return block, err
@@ -689,7 +689,7 @@ func (api *RetestethAPI) AccountRange(ctx context.Context,
 			root = statedb.IntermediateRoot(vmenv.ChainConfig().IsEIP158(block.Number()))
 			if idx == int(txIndex) {
 				// This is to make sure root can be opened by OpenTrie
-				root, err = statedb.Commit(api.chainConfig.IsEIP158(block.Number()))
+				root, err = statedb.Commit(block.NumberU64(), api.chainConfig.IsEIP158(block.Number()))
 				if err != nil {
 					return AccountRangeResult{}, err
 				}
@@ -701,7 +701,11 @@ func (api *RetestethAPI) AccountRange(ctx context.Context,
 	if err != nil {
 		return AccountRangeResult{}, err
 	}
-	it := trie.NewIterator(accountTrie.NodeIterator(common.BigToHash((*big.Int)(addressHash)).Bytes()))
+	nodeIt, err := accountTrie.NodeIterator(common.BigToHash((*big.Int)(addressHash)).Bytes())
+	if err != nil {
+		return AccountRangeResult{}, err
+	}
+	it := trie.NewIterator(nodeIt)
 	result := AccountRangeResult{AddressMap: make(map[common.Hash]common.Address)}
 	for i := 0; i < int(maxResults) && it.Next(); i++ {
 		if preimage := accountTrie.GetKey(it.Key); preimage != nil {
@@ -800,7 +804,7 @@ func (api *RetestethAPI) StorageRangeAt(ctx context.Context,
 			_ = statedb.IntermediateRoot(vmenv.ChainConfig().IsEIP158(block.Number()))
 			if idx == int(txIndex) {
 				// This is to make sure root can be opened by OpenTrie
-				_, err = statedb.Commit(vmenv.ChainConfig().IsEIP158(block.Number()))
+				_, err = statedb.Commit(block.NumberU64(), vmenv.ChainConfig().IsEIP158(block.Number()))
 				if err != nil {
 					return StorageRangeResult{}, err
 				}
@@ -811,7 +815,11 @@ func (api *RetestethAPI) StorageRangeAt(ctx context.Context,
 	if err != nil {
 		return StorageRangeResult{}, err
 	}
-	it := trie.NewIterator(storageTrie.NodeIterator(common.BigToHash((*big.Int)(begin)).Bytes()))
+	nodeIt, err := storageTrie.NodeIterator(common.BigToHash((*big.Int)(begin)).Bytes())
+	if err != nil {
+		return StorageRangeResult{}, err
+	}
+	it := trie.NewIterator(nodeIt)
 	result := StorageRangeResult{Storage: make(map[common.Hash]SRItem)}
 	for i := 0; /*i < int(maxResults) && */ it.Next(); i++ {
 		if preimage := storageTrie.GetKey(it.Key); preimage != nil {

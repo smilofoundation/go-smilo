@@ -18,6 +18,7 @@
 package runtime
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/types"
 	"math"
 	"math/big"
 	"time"
@@ -114,7 +115,7 @@ func Execute(code, input []byte, cfg *Config, IsPrivate bool) ([]byte, *state.St
 	setDefaults(cfg)
 
 	if cfg.State == nil {
-		cfg.State, _ = state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		cfg.State, _ = state.New(types.EmptyRootHash, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 	}
 	var (
 		address = common.BytesToAddress([]byte("contract"))
@@ -147,7 +148,7 @@ func Create(input []byte, cfg *Config, IsPrivate bool) ([]byte, common.Address, 
 	setDefaults(cfg)
 
 	if cfg.State == nil {
-		cfg.State, _ = state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		cfg.State, _ = state.New(types.EmptyRootHash, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 	}
 	var (
 		vmenv  = NewEnv(cfg)

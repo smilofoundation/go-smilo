@@ -872,7 +872,7 @@ func opSelfdestruct(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext
 	}
 	balance := db.GetBalance(scope.Contract.Address())
 	db.AddBalance(common.Address(beneficiary.Bytes20()), balance, interpreter.evm.Context.BlockNumber)
-	db.Suicide(scope.Contract.Address())
+	db.SelfDestruct(scope.Contract.Address())
 	if interpreter.cfg.Debug {
 		interpreter.cfg.Tracer.CaptureEnter(SELFDESTRUCT, scope.Contract.Address(), beneficiary.Bytes20(), []byte{}, 0, balance)
 		interpreter.cfg.Tracer.CaptureExit([]byte{}, 0, nil)

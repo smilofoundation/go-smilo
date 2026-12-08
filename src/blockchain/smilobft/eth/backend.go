@@ -256,7 +256,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		consEngine = cons(consEngine)
 	}
 
-	if err := pruner.RecoverPruning(stack.ResolvePath(""), chainDb, stack.ResolvePath(config.TrieCleanCacheJournal)); err != nil {
+	if err := pruner.RecoverPruning(stack.ResolvePath(""), chainDb); err != nil {
 		log.Error("Failed to recover state", "error", err)
 	}
 	nodeKey, _ := stack.Config().AutonityKeys()
