@@ -469,7 +469,11 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 	if txLookupLimit != nil {
 		bc.txLookupLimit = *txLookupLimit
 		bc.wg.Add(1)
-		go bc.maintainTxIndex(txIndexBlock)
+		// Subscribe here and not in the goroutine: a block inserted right after NewBlockChain
+		// would be posted before a late subscription exists, and the index tail would never move
+		// (the flake of TestTransactionIndices, reproduced by delaying the subscription).
+		headCh := make(chan ChainHeadEvent, 1) // Buffered to avoid locking up the event feed
+		go bc.maintainTxIndex(txIndexBlock, headCh, bc.SubscribeChainHeadEvent(headCh))
 	}
 	// If periodic cache journal is required, spin it up.
 	if bc.cacheConfig.TrieCleanRejournal > 0 {
@@ -2679,8 +2683,12 @@ func (bc *BlockChain) update() {
 // The user can adjust the txlookuplimit value for each launch after fast
 // sync, Geth will automatically construct the missing indices and delete
 // the extra indices.
-func (bc *BlockChain) maintainTxIndex(ancients uint64) {
+func (bc *BlockChain) maintainTxIndex(ancients uint64, headCh chan ChainHeadEvent, sub event.Subscription) {
 	defer bc.wg.Done()
+	if sub == nil {
+		return
+	}
+	defer sub.Unsubscribe()
 
 	// Before starting the actual maintenance, we need to handle a special case,
 	// where user might init Geth with an external ancient database. If so, we
@@ -2733,15 +2741,7 @@ func (bc *BlockChain) maintainTxIndex(ancients uint64) {
 		}
 	}
 	// Any reindexing done, start listening to chain events and moving the index window
-	var (
-		done   chan struct{}                  // Non-nil if background unindexing or reindexing routine is active.
-		headCh = make(chan ChainHeadEvent, 1) // Buffered to avoid locking up the event feed
-	)
-	sub := bc.SubscribeChainHeadEvent(headCh)
-	if sub == nil {
-		return
-	}
-	defer sub.Unsubscribe()
+	var done chan struct{} // Non-nil if background unindexing or reindexing routine is active.
 
 	for {
 		select {

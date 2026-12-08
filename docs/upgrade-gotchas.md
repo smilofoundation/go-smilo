@@ -459,6 +459,8 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 
 - The Docker specs (`make test-regression`, `build/regression.mod`, `-mod=mod`) used to compile go-smilo against the real upstream go-ethereum module, not against `vendor/`. A package frozen in `vendor/` (`log` at 1.13.5 from 1.13.6 on, `metrics` and others newer than any one upstream release that has the old `log`) then did not compile (`undefined: log.Lazy`), and no single release satisfies all frozen packages. `build/regression.mod` has `replace github.com/ethereum/go-ethereum => ./build/geth-vendored`, and `make regression-geth` copies `vendor/github.com/ethereum/go-ethereum` there with a `go.mod`. Check a tree with `make regression-geth && go vet -mod=mod -modfile=build/regression.mod ./src/blockchain/regression/...` (the regression repository linked into `src/blockchain/regression`); vet rewrites the two modfiles, which is wanted when a dependency is new.
 
+- A subscription made inside a goroutine which a constructor starts misses what is posted right after the constructor returns. `TestTransactionIndices` failed on loaded machines for this reason (the tx indexer subscribed to chain head events after its first reindex; found by delaying the subscription by 30 ms, which failed the test every time with the CI message `want 67`). Subscribe in the constructor and pass the subscription to the goroutine (`miner.New` had the same fault with `SyncedEvent`). A test that waits a fixed time for such a goroutine hides the fault.
+
 ## Merging and releasing
 
 **TLDR:** one pull request at a time, and claim only what the tagged commit does.
