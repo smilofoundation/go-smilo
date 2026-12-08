@@ -337,15 +337,16 @@ func TestInvalidTransactions(t *testing.T) {
 	tx := transaction(0, 100, key)
 	from, _ := deriveSender(tx)
 
+	// Intrinsic gas too low
 	pool.currentState.AddBalance(from, big.NewInt(1), big.NewInt(1))
-	if err := pool.AddRemote(tx); !errors.Is(err, core.ErrInsufficientFunds) {
-		t.Error("expected", core.ErrInsufficientFunds, "; got", err)
-	}
-
-	balance := new(big.Int).Add(tx.Value(), new(big.Int).Mul(new(big.Int).SetUint64(tx.Gas()), tx.GasPrice()))
-	pool.currentState.AddBalance(from, balance, big.NewInt(1))
 	if err := pool.AddRemote(tx); !errors.Is(err, core.ErrIntrinsicGas) {
 		t.Error("expected", core.ErrIntrinsicGas, "; got", err)
+	}
+
+	// Insufficient funds
+	tx = transaction(0, 100000, key)
+	if err := pool.AddRemote(tx); !errors.Is(err, core.ErrInsufficientFunds) {
+		t.Error("expected", core.ErrInsufficientFunds, "; got", err)
 	}
 
 	pool.currentState.SetNonce(from, 1)
@@ -364,7 +365,7 @@ func TestInvalidTransactions(t *testing.T) {
 		t.Error("expected", nil, "; got", err)
 	}
 
-	tooMuchGas := pool.currentMaxGas + 1
+	tooMuchGas := pool.currentMaxGas.Load() + 1
 	tx1 := transaction(2, tooMuchGas, key)
 	if err := pool.AddRemote(tx1); err != ErrGasLimit {
 		t.Error("expected", ErrGasLimit, "; got", err)
@@ -376,9 +377,9 @@ func TestInvalidTransactions(t *testing.T) {
 		t.Error("expected", ErrOversizedData, "; got", err)
 	}
 
-	tx3, _ := types.SignTx(types.NewTransaction(1, common.Address{}, big.NewInt(100), 0, big.NewInt(0), nil), types.HomesteadSigner{}, key)
+	tx3, _ := types.SignTx(types.NewTransaction(1, common.Address{}, big.NewInt(100), 21000, big.NewInt(0), nil), types.HomesteadSigner{}, key)
 
-	balance = new(big.Int).Add(tx3.Value(), new(big.Int).Mul(new(big.Int).SetUint64(tx3.Gas()), tx3.GasPrice()))
+	balance := new(big.Int).Add(tx3.Value(), new(big.Int).Mul(new(big.Int).SetUint64(tx3.Gas()), tx3.GasPrice()))
 
 	from, _ = deriveSender(tx3)
 	pool.currentState.AddBalance(from, balance, big.NewInt(1))
@@ -416,7 +417,7 @@ func TestInvalidTransactionsCustomTransactionSizeLimit(t *testing.T) {
 		t.Error("expected", ErrOversizedData, "; got", err)
 	}
 
-	tx6, _ := types.SignTx(types.NewTransaction(1, common.Address{}, big.NewInt(100), 0, big.NewInt(0), nil), types.HomesteadSigner{}, key)
+	tx6, _ := types.SignTx(types.NewTransaction(1, common.Address{}, big.NewInt(100), 21000, big.NewInt(0), nil), types.HomesteadSigner{}, key)
 	balance := new(big.Int).Add(tx6.Value(), new(big.Int).Mul(new(big.Int).SetUint64(tx5.Gas()), tx5.GasPrice()))
 
 	from, _ = deriveSender(tx6)
@@ -432,7 +433,7 @@ func TestSmiloInvalidTransactions(t *testing.T) {
 	pool, key := setupSmiloTxPool()
 	defer pool.Stop()
 
-	tx := transaction(0, 0, key)
+	tx := transaction(0, 100000, key)
 	if err := pool.AddRemote(tx); err != core.ErrInsufficientFunds {
 		t.Error("expected", core.ErrInsufficientFunds, "; got", err)
 	}
@@ -1403,21 +1404,22 @@ func TestTransactionAllowedTxSize(t *testing.T) {
 	baseSize := uint64(213)
 	dataSize := maxSize - baseSize
 
+	maxGas := pool.currentMaxGas.Load()
 	// Try adding a transaction with maximal allowed size
-	tx := pricedDataTransaction(0, pool.currentMaxGas, big.NewInt(1), key, dataSize)
+	tx := pricedDataTransaction(0, maxGas, big.NewInt(1), key, dataSize)
 	if err := pool.addRemoteSync(tx); err != nil {
 		t.Fatalf("failed to add transaction of size %d, close to maximal: %v", int(tx.Size()), err)
 	}
 	// Try adding a transaction with random allowed size
-	if err := pool.addRemoteSync(pricedDataTransaction(1, pool.currentMaxGas, big.NewInt(1), key, uint64(rand.Intn(int(dataSize))))); err != nil { // nolint
+	if err := pool.addRemoteSync(pricedDataTransaction(1, maxGas, big.NewInt(1), key, uint64(rand.Intn(int(dataSize))))); err != nil { // nolint
 		t.Fatalf("failed to add transaction of random allowed size: %v", err)
 	}
 	// Try adding a transaction of minimal not allowed size
-	if err := pool.addRemoteSync(pricedDataTransaction(2, pool.currentMaxGas, big.NewInt(1), key, maxSize)); err == nil {
+	if err := pool.addRemoteSync(pricedDataTransaction(2, maxGas, big.NewInt(1), key, maxSize)); err == nil {
 		t.Fatalf("expected rejection on slightly oversize transaction")
 	}
 	// Try adding a transaction of random not allowed size
-	if err := pool.addRemoteSync(pricedDataTransaction(2, pool.currentMaxGas, big.NewInt(1), key, dataSize+1+uint64(rand.Intn(int(10*maxSize))))); err == nil {
+	if err := pool.addRemoteSync(pricedDataTransaction(2, maxGas, big.NewInt(1), key, dataSize+1+uint64(rand.Intn(int(10*maxSize))))); err == nil {
 		t.Fatalf("expected rejection on oversize transaction")
 	}
 	// Run some sanity checks on the pool internals

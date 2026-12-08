@@ -261,8 +261,4 @@ func TestFeeHistoryLimitsDefault(t *testing.T) {
 	if set.maxHeaderHistory != 300 || set.maxBlockHistory != 5 {
 		t.Errorf("set limits: header %d, block %d, want 300 and 5", set.maxHeaderHistory, set.maxBlockHistory)
 	}
-	negative := NewOracle(backend, Config{Blocks: 3, Percentile: 60, Default: big.NewInt(params.GWei), MaxHeaderHistory: -3, MaxBlockHistory: -3})
-	if negative.maxHeaderHistory != 1 || negative.maxBlockHistory != 1 {
-		t.Errorf("invalid limits: header %d, block %d, want 1 and 1", negative.maxHeaderHistory, negative.maxBlockHistory)
-	}
 }

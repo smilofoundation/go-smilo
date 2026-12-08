@@ -41,16 +41,16 @@ var (
 
 	// DefaultMaxHeaderHistory and DefaultMaxBlockHistory are the limits of eth_feeHistory of go-ethereum 1.10.8
 	// for a full node, used when the config sets none.
-	DefaultMaxHeaderHistory = 1024
-	DefaultMaxBlockHistory  = 1024
+	DefaultMaxHeaderHistory uint64 = 1024
+	DefaultMaxBlockHistory  uint64 = 1024
 )
 
 type Config struct {
 	Blocks           int
 	Percentile       int
 	// the limits of the fee history are omitted when 0 (no limit): go-smilo's config files have no such keys
-	MaxHeaderHistory int `toml:",omitempty"`
-	MaxBlockHistory  int `toml:",omitempty"`
+	MaxHeaderHistory uint64 `toml:",omitempty"`
+	MaxBlockHistory  uint64 `toml:",omitempty"`
 	Default          *big.Int `toml:",omitempty"`
 	MaxPrice         *big.Int `toml:",omitempty"`
 	IgnorePrice      *big.Int `toml:",omitempty"`
@@ -78,7 +78,7 @@ type Oracle struct {
 	fetchLock   sync.Mutex
 
 	checkBlocks, percentile           int
-	maxHeaderHistory, maxBlockHistory int
+	maxHeaderHistory, maxBlockHistory uint64
 	historyCache                      *lru.Cache
 }
 
@@ -118,16 +118,10 @@ func NewOracle(backend OracleBackend, params Config) *Oracle {
 	maxHeaderHistory := params.MaxHeaderHistory
 	if maxHeaderHistory == 0 {
 		maxHeaderHistory = DefaultMaxHeaderHistory
-	} else if maxHeaderHistory < 1 {
-		maxHeaderHistory = 1
-		log.Warn("Sanitizing invalid gasprice oracle max header history", "provided", params.MaxHeaderHistory, "updated", maxHeaderHistory)
 	}
 	maxBlockHistory := params.MaxBlockHistory
 	if maxBlockHistory == 0 {
 		maxBlockHistory = DefaultMaxBlockHistory
-	} else if maxBlockHistory < 1 {
-		maxBlockHistory = 1
-		log.Warn("Sanitizing invalid gasprice oracle max block history", "provided", params.MaxBlockHistory, "updated", maxBlockHistory)
 	}
 
 	cache, _ := lru.New(2048)

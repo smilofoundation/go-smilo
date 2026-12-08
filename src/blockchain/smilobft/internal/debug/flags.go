@@ -41,15 +41,28 @@ var (
 		Value:    3,
 		Category: flags.LoggingCategory,
 	}
-	vmoduleFlag = &cli.StringFlag{
-		Name:     "vmodule",
+	logVmoduleFlag = &cli.StringFlag{
+		Name:     "log.vmodule",
 		Usage:    "Per-module verbosity: comma-separated list of <pattern>=<level> (e.g. eth/*=5,p2p=4)",
 		Value:    "",
 		Category: flags.LoggingCategory,
 	}
+	vmoduleFlag = &cli.StringFlag{
+		Name:     "vmodule",
+		Usage:    "Per-module verbosity: comma-separated list of <pattern>=<level> (e.g. eth/*=5,p2p=4) (deprecated, use --log.vmodule)",
+		Value:    "",
+		Hidden:   true,
+		Category: flags.LoggingCategory,
+	}
 	logjsonFlag = &cli.BoolFlag{
 		Name:     "log.json",
-		Usage:    "Format logs with JSON",
+		Usage:    "Format logs with JSON (deprecated, use --log.format=json)",
+		Hidden:   true,
+		Category: flags.LoggingCategory,
+	}
+	logFormatFlag = &cli.StringFlag{
+		Name:     "log.format",
+		Usage:    "Log format to use (json|logfmt|terminal)",
 		Category: flags.LoggingCategory,
 	}
 	logFileFlag = &cli.StringFlag{
@@ -144,11 +157,13 @@ var (
 // Flags holds all command-line flags required for debugging.
 var Flags = []cli.Flag{
 	verbosityFlag,
+	logVmoduleFlag,
 	vmoduleFlag,
-	logjsonFlag,
-	logFileFlag,
 	backtraceAtFlag,
 	debugFlag,
+	logjsonFlag,
+	logFormatFlag,
+	logFileFlag,
 	pprofFlag,
 	pprofAddrFlag,
 	pprofPortFlag,
@@ -185,6 +200,13 @@ func init() {
 func Setup(ctx *cli.Context) error {
 	logFile := ctx.String(logFileFlag.Name)
 	useColor := logFile == "" && os.Getenv("TERM") != "dumb" && (isatty.IsTerminal(os.Stderr.Fd()) || isatty.IsCygwinTerminal(os.Stderr.Fd()))
+	logFmtFlag := ctx.String(logFormatFlag.Name)
+	switch logFmtFlag {
+	case "", "json", "logfmt", "terminal":
+	default:
+		// Unknown log format specified
+		return fmt.Errorf("unknown log format: %v", logFmtFlag)
+	}
 
 	var output io.Writer = os.Stderr
 	if logFile != "" {
@@ -198,9 +220,16 @@ func Setup(ctx *cli.Context) error {
 		output = colorable.NewColorableStderr()
 	}
 	var handler slog.Handler
-	if ctx.Bool(logjsonFlag.Name) {
+	switch {
+	case ctx.Bool(logjsonFlag.Name):
+		// Retain backwards compatibility with `--log.json` flag if `--log.format` not set
+		defer log.Warn("The flag '--log.json' is deprecated, please use '--log.format=json' instead")
 		handler = log.JSONHandler(output)
-	} else {
+	case logFmtFlag == "json":
+		handler = log.JSONHandler(output)
+	case logFmtFlag == "logfmt":
+		handler = log.LogfmtHandler(output)
+	default:
 		handler = log.NewTerminalHandler(output, useColor)
 	}
 	glogger = log.NewGlogHandler(handler)
@@ -208,7 +237,14 @@ func Setup(ctx *cli.Context) error {
 	// logging
 	verbosity := ctx.Int(verbosityFlag.Name)
 	glogger.Verbosity(log.FromLegacyLevel(verbosity))
-	vmodule := ctx.String(vmoduleFlag.Name)
+	vmodule := ctx.String(logVmoduleFlag.Name)
+	if vmodule == "" {
+		// Retain backwards compatibility with `--vmodule` flag if `--log.vmodule` not set
+		vmodule = ctx.String(vmoduleFlag.Name)
+		if vmodule != "" {
+			defer log.Warn("The flag '--vmodule' is deprecated, please use '--log.vmodule' instead")
+		}
+	}
 	glogger.Vmodule(vmodule)
 
 	// The logger of go-ethereum 1.13.6 and later does not print the origin of a line (--log.debug) and has no

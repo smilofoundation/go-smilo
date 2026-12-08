@@ -124,7 +124,7 @@ func testPrestateDiffTracer(tracerName string, dirPath string, t *testing.T) {
 			// config evm.create transfers it to the (unset) named result, the zero address. Run as the networks do.
 			config := *test.Genesis.Config
 			config.IsSmilo = true
-			evm := vm.NewEVM(context, txContext, statedb, statedb, &config, vm.Config{Debug: true, Tracer: tracer})
+			evm := vm.NewEVM(context, txContext, statedb, statedb, &config, vm.Config{Tracer: tracer})
 			msg, err := core.TransactionToMessage(tx, signer, nil)
 			if err != nil {
 				t.Fatalf("failed to prepare transaction for tracing: %v", err)

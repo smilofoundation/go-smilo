@@ -105,7 +105,7 @@ func TestPrestateTracerIsStillTheJavaScriptOne(t *testing.T) {
 				if err != nil {
 					t.Fatalf("failed to create %s: %v", name, err)
 				}
-				evm := vm.NewEVM(context, txContext, statedb, statedb, test.Genesis.Config, vm.Config{Debug: true, Tracer: tracer})
+				evm := vm.NewEVM(context, txContext, statedb, statedb, test.Genesis.Config, vm.Config{Tracer: tracer})
 				msg, err := core.TransactionToMessage(tx, signer, nil)
 				if err != nil {
 					t.Fatalf("failed to prepare transaction for tracing: %v", err)
