@@ -116,7 +116,7 @@ type Engine interface {
 	// Note: The block header and state database might be updated to reflect any
 	// consensus rules that happen at finalization (e.g. block rewards).
 	Finalize(chain ChainReader, header *types.Header, state *state.StateDB, txs []*types.Transaction,
-		uncles []*types.Header, receipts []*types.Receipt) (*types.Block, error)
+		uncles []*types.Header, receipts []*types.Receipt, withdrawals []*types.Withdrawal) (*types.Block, error)
 
 	// Seal generates a new block for the given input block with the local miner's
 	// seal place on top.
@@ -150,7 +150,7 @@ type EpochEngine interface {
 	// FinalizeAndAssemble is Finalize of the engine which also gives the contracts config. The receipt of the
 	// finalization is appended to the receipts, which the caller has to keep: they are the receipts of the block.
 	FinalizeAndAssemble(chain ChainReader, header *types.Header, state *state.StateDB, txs []*types.Transaction,
-		uncles []*types.Header, receipts *[]*types.Receipt) (*types.Block, *types.ContractsConfig, error)
+		uncles []*types.Header, receipts *[]*types.Receipt, withdrawals []*types.Withdrawal) (*types.Block, *types.ContractsConfig, error)
 }
 
 // Handler should be implemented is the consensus needs to handle and send peer's message

@@ -167,7 +167,7 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 		allLogs = append(allLogs, receipt.Logs...)
 		return receipts, privateReceipts, allLogs, *usedGas, epoch, contractsConfig, nil
 	}
-	p.engine.Finalize(p.bc, header, statedb, block.Transactions(), block.Uncles(), receipts)
+	p.engine.Finalize(p.bc, header, statedb, block.Transactions(), block.Uncles(), receipts, block.Withdrawals())
 
 	return receipts, privateReceipts, allLogs, *usedGas, nil, nil, nil
 }

@@ -544,10 +544,16 @@ func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
 			head.BaseFee = new(big.Int).SetUint64(params.InitialBaseFee)
 		}
 	}
+	// A genesis of a chain which has the Shanghai fork at its time has the (empty) withdrawals too.
+	var withdrawals []*types.Withdrawal
+	if g.Config != nil && g.Config.IsShanghai(g.Timestamp) {
+		head.WithdrawalsHash = &types.EmptyRootHash
+		withdrawals = make([]*types.Withdrawal, 0)
+	}
 	statedb.Commit(false)
 	statedb.Database().TrieDB().Commit(root, true, nil)
 
-	return types.NewBlock(head, nil, nil, nil, trie.NewStackTrie(nil)), nil
+	return types.NewBlock(head, nil, nil, nil, trie.NewStackTrie(nil)).WithWithdrawals(withdrawals), nil
 }
 
 // deployAutonityContract deploys the system contracts of Tendermint chains (the Autonity contract and the

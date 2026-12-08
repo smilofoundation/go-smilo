@@ -1294,6 +1294,9 @@ func RPCMarshalHeader(head *types.Header) map[string]interface{} {
 	if head.BaseFee != nil {
 		result["baseFeePerGas"] = (*hexutil.Big)(head.BaseFee)
 	}
+	if head.WithdrawalsHash != nil {
+		result["withdrawalsRoot"] = head.WithdrawalsHash
+	}
 
 	return result
 }
@@ -1330,6 +1333,10 @@ func RPCMarshalBlock(block *types.Block, inclTx bool, fullTx bool, config *param
 		uncleHashes[i] = uncle.Hash()
 	}
 	fields["uncles"] = uncleHashes
+	if block.Header().WithdrawalsHash != nil {
+		// the withdrawals of the block, a (possibly empty) list after the Shanghai fork
+		fields["withdrawals"] = block.Withdrawals()
+	}
 
 	return fields, nil
 }

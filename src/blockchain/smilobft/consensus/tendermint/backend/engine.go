@@ -56,7 +56,9 @@ var (
 	// errInvalidTimestamp is returned if the timestamp of a block is lower than the previous block's timestamp + the minimum block period.
 	errInvalidTimestamp = errors.New("invalid timestamp")
 	// errInvalidRound is returned if the round exceed maximum round number.
-	errInvalidRound             = errors.New("invalid round")
+	errInvalidRound = errors.New("invalid round")
+	// errWithdrawalsNotSupported is returned if a block has withdrawals: the engine has none to give.
+	errWithdrawalsNotSupported  = errors.New("withdrawals are not supported by the tendermint engine")
 	errNotEmptyActivityProof    = errors.New("activity proof should be empty")
 	errInvalidActivityProof     = errors.New("invalid activity proof")
 	errInvalidQuorumCertificate = errors.New("invalid quorum certificate")
@@ -117,6 +119,9 @@ func (sb *Backend) verifyHeader(config *params.ChainConfig, header *types.Header
 	epoch *types.EpochInfo, hash HashGetter) error {
 	if header.Round > constants.MaxRound {
 		return errInvalidRound
+	}
+	if err := misc.VerifyWithdrawalsHash(config, header); err != nil {
+		return err
 	}
 	// Don't waste time checking blocks from the future
 	if header.Time > uint64(now().Unix()+allowedFutureBlockTimeSeconds) {
@@ -457,15 +462,18 @@ func (sb *Backend) FinalizeEpoch(chain consensus.ChainReader, header *types.Head
 // Finalize runs interface{} post-transaction state modifications and assembles the final block: the finalization
 // receipt is appended to the receipts of the block and the epoch, if the block ends one, is put in its header.
 func (sb *Backend) Finalize(chain consensus.ChainReader, header *types.Header, state *state.StateDB, txs []*types.Transaction,
-	uncles []*types.Header, receipts []*types.Receipt) (*types.Block, error) {
-	block, _, err := sb.FinalizeAndAssemble(chain, header, state, txs, uncles, &receipts)
+	uncles []*types.Header, receipts []*types.Receipt, withdrawals []*types.Withdrawal) (*types.Block, error) {
+	block, _, err := sb.FinalizeAndAssemble(chain, header, state, txs, uncles, &receipts, withdrawals)
 	return block, err
 }
 
 // FinalizeAndAssemble calls FinalizeEpoch to compute the post transaction state modifications and assembles the final
 // block. The receipt of the finalization is appended to the receipts.
 func (sb *Backend) FinalizeAndAssemble(chain consensus.ChainReader, header *types.Header, state *state.StateDB, txs []*types.Transaction,
-	uncles []*types.Header, receipts *[]*types.Receipt) (*types.Block, *types.ContractsConfig, error) {
+	uncles []*types.Header, receipts *[]*types.Receipt, withdrawals []*types.Withdrawal) (*types.Block, *types.ContractsConfig, error) {
+	if len(withdrawals) > 0 {
+		return nil, nil, errWithdrawalsNotSupported
+	}
 	receipt, epochInfo, contractsConfig, err := sb.FinalizeEpoch(chain, header, state, txs, uncles, *receipts)
 	if err != nil {
 		sb.logger.Error("AutonityContractFinalize", "err", err.Error())
@@ -478,7 +486,7 @@ func (sb *Backend) FinalizeAndAssemble(chain consensus.ChainReader, header *type
 	header.Epoch = epochInfo
 
 	// Assemble and return the final block for sealing
-	return types.NewBlock(header, txs, nil, *receipts, new(trie.Trie)), contractsConfig, nil
+	return types.NewBlockWithWithdrawals(header, txs, nil, *receipts, withdrawals, new(trie.Trie)), contractsConfig, nil
 }
 
 // AutonityContractFinalize is called to finalize the protocol contracts. It returns as well the
