@@ -17,6 +17,7 @@
 package types
 
 import (
+	"errors"
 	"math/big"
 	"testing"
 
@@ -125,9 +126,9 @@ func TestChainId(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = Sender(NewEIP155Signer(big.NewInt(11)), tx)
-	if err != ErrInvalidChainID {
-		t.Error("expected error:", ErrInvalidChainID)
+	_, err = Sender(NewEIP155Signer(big.NewInt(2)), tx)
+	if !errors.Is(err, ErrInvalidChainID) {
+		t.Error("expected error:", ErrInvalidChainID, err)
 	}
 
 	_, err = Sender(NewEIP155Signer(big.NewInt(10)), tx)

@@ -250,6 +250,8 @@ func TestCopyHeaderKeepsEveryField(t *testing.T) {
 	header.GasUsed = 21000
 	header.Nonce = EncodeNonce(9)
 	header.BaseFee = big.NewInt(7)
+	withdrawalsHash := common.Hash{0x11}
+	header.WithdrawalsHash = &withdrawalsHash
 	header.Extra = []byte{9}
 
 	original := reflect.ValueOf(*header)

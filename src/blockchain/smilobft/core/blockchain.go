@@ -598,6 +598,20 @@ func (bc *BlockChain) SetHead(head uint64) error {
 	return err
 }
 
+// SetHeadWithTimestamp rewinds the local chain to the last block with a timestamp
+// which is not later than the given one, as SetHead does for a block number. It is
+// used when a fork scheduled by timestamp (Shanghai, ...) is rescheduled in the past.
+func (bc *BlockChain) SetHeadWithTimestamp(timestamp uint64) error {
+	header := bc.CurrentHeader()
+	for header != nil && header.Time > timestamp && header.Number.Sign() > 0 {
+		header = bc.GetHeader(header.ParentHash, header.Number.Uint64()-1)
+	}
+	if header == nil {
+		return fmt.Errorf("no block at or before timestamp %d", timestamp)
+	}
+	return bc.SetHead(header.Number.Uint64())
+}
+
 // SetFinalized sets the finalized block.
 func (bc *BlockChain) SetFinalized(block *types.Block) {
 	bc.currentFinalizedBlock.Store(block)
