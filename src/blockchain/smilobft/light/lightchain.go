@@ -21,6 +21,7 @@ package light
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 	"sync"
 	"sync/atomic"
@@ -195,6 +196,19 @@ func (lc *LightChain) SetHead(head uint64) error {
 
 	lc.hc.SetHead(head, nil, nil)
 	return lc.loadLastState()
+}
+
+// SetHeadWithTimestamp rewinds the local chain to the last header with a timestamp
+// which is not later than the given one.
+func (lc *LightChain) SetHeadWithTimestamp(timestamp uint64) error {
+	header := lc.CurrentHeader()
+	for header != nil && header.Time > timestamp && header.Number.Sign() > 0 {
+		header = lc.GetHeader(header.ParentHash, header.Number.Uint64()-1)
+	}
+	if header == nil {
+		return fmt.Errorf("no header at or before timestamp %d", timestamp)
+	}
+	return lc.SetHead(header.Number.Uint64())
 }
 
 // GasLimit returns the gas limit of the current HEAD block.

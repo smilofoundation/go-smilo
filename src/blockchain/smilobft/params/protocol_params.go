@@ -42,6 +42,7 @@ const (
 
 	Keccak256Gas     uint64 = 30 // Once per KECCAK256 operation.
 	Keccak256WordGas uint64 = 6  // Once per word of the KECCAK256 operation's data.
+	InitCodeWordGas  uint64 = 2  // Once per word of the init code when creating a contract.
 
 	SstoreSetGas    uint64 = 20000 // Once per SSTORE operation.
 	SstoreResetGas  uint64 = 5000  // Once per SSTORE operation if the zeroness changes from zero.
@@ -128,6 +129,8 @@ const (
 	InitialBaseFee           = 1000000000 // Initial base fee for EIP-1559 blocks.
 
 	MaxCodeSize = 24576 // Maximum bytecode to permit for a contract
+	// MaxInitCodeSize is the maximum initcode to permit in a creation transaction and create instructions (EIP-3860).
+	MaxInitCodeSize = 2 * MaxCodeSize
 	// MaxAutonityCodeSize applies to the Autonity Contract of Tendermint chains,
 	// which doesn't fit in MaxCodeSize. Same value as upstream Autonity.
 	MaxAutonityCodeSize = 2457600

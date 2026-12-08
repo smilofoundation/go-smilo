@@ -329,7 +329,11 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	// Rewind the chain in case of an incompatible config upgrade.
 	if compat, ok := genesisErr.(*params.ConfigCompatError); ok {
 		eth.log.Warn("Rewinding chain to upgrade configuration", "err", compat)
-		eth.blockchain.SetHead(compat.RewindTo)
+		if compat.RewindToTime > 0 {
+			eth.blockchain.SetHeadWithTimestamp(compat.RewindToTime)
+		} else {
+			eth.blockchain.SetHead(compat.RewindToBlock)
+		}
 		rawdb.WriteChainConfig(chainDb, genesisHash, chainConfig)
 	}
 	eth.bloomIndexer.Start(eth.blockchain)

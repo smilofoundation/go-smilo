@@ -17,9 +17,11 @@
 package params
 
 import (
+	"math"
 	"math/big"
 	"reflect"
 	"testing"
+	"time"
 )
 
 // Quorum - test code size and transaction size limit in chain config
@@ -88,9 +90,10 @@ func TestMaxCodeSizeAndTransactionSizeLimit(t *testing.T) {
 
 func TestCheckCompatible(t *testing.T) {
 	type test struct {
-		stored, new *ChainConfig
-		head        uint64
-		wantErr     *ConfigCompatError
+		stored, new   *ChainConfig
+		headBlock     uint64
+		headTimestamp uint64
+		wantErr       *ConfigCompatError
 	}
 	var storedMaxCodeConfig0, storedMaxCodeConfig1, storedMaxCodeConfig2 []MaxCodeConfigStruct
 	defaultRec := MaxCodeConfigStruct{big.NewInt(0), 24}
@@ -117,190 +120,232 @@ func TestCheckCompatible(t *testing.T) {
 	passedValidMaxConfig1 = append(passedValidMaxConfig1, rec3)
 
 	tests := []test{
-		{stored: AllEthashProtocolChanges, new: AllEthashProtocolChanges, head: 0, wantErr: nil},
-		{stored: AllEthashProtocolChanges, new: AllEthashProtocolChanges, head: 100, wantErr: nil},
+		{stored: AllEthashProtocolChanges, new: AllEthashProtocolChanges, headBlock: 0, headTimestamp: 0, wantErr: nil},
+		{stored: AllEthashProtocolChanges, new: AllEthashProtocolChanges, headBlock: 0, headTimestamp: uint64(time.Now().Unix()), wantErr: nil},
+		{stored: AllEthashProtocolChanges, new: AllEthashProtocolChanges, headBlock: 100, wantErr: nil},
 		{
-			stored:  &ChainConfig{EIP150Block: big.NewInt(10)},
-			new:     &ChainConfig{EIP150Block: big.NewInt(20)},
-			head:    9,
-			wantErr: nil,
+			stored:    &ChainConfig{EIP150Block: big.NewInt(10)},
+			new:       &ChainConfig{EIP150Block: big.NewInt(20)},
+			headBlock: 9,
+			wantErr:   nil,
 		},
 		{
-			stored: AllEthashProtocolChanges,
-			new:    &ChainConfig{HomesteadBlock: nil},
-			head:   3,
+			stored:    AllEthashProtocolChanges,
+			new:       &ChainConfig{HomesteadBlock: nil},
+			headBlock: 3,
 			wantErr: &ConfigCompatError{
-				What:         "Homestead fork block",
-				StoredConfig: big.NewInt(0),
-				NewConfig:    nil,
-				RewindTo:     0,
+				What:          "Homestead fork block",
+				StoredBlock:   big.NewInt(0),
+				NewBlock:      nil,
+				RewindToBlock: 0,
 			},
 		},
 		{
-			stored: AllEthashProtocolChanges,
-			new:    &ChainConfig{HomesteadBlock: big.NewInt(1)},
-			head:   3,
+			stored:    AllEthashProtocolChanges,
+			new:       &ChainConfig{HomesteadBlock: big.NewInt(1)},
+			headBlock: 3,
 			wantErr: &ConfigCompatError{
-				What:         "Homestead fork block",
-				StoredConfig: big.NewInt(0),
-				NewConfig:    big.NewInt(1),
-				RewindTo:     0,
+				What:          "Homestead fork block",
+				StoredBlock:   big.NewInt(0),
+				NewBlock:      big.NewInt(1),
+				RewindToBlock: 0,
 			},
 		},
 		{
-			stored: &ChainConfig{HomesteadBlock: big.NewInt(30), EIP150Block: big.NewInt(10)},
-			new:    &ChainConfig{HomesteadBlock: big.NewInt(25), EIP150Block: big.NewInt(20)},
-			head:   25,
+			stored:    &ChainConfig{HomesteadBlock: big.NewInt(30), EIP150Block: big.NewInt(10)},
+			new:       &ChainConfig{HomesteadBlock: big.NewInt(25), EIP150Block: big.NewInt(20)},
+			headBlock: 25,
 			wantErr: &ConfigCompatError{
-				What:         "EIP150 fork block",
-				StoredConfig: big.NewInt(10),
-				NewConfig:    big.NewInt(20),
-				RewindTo:     9,
+				What:          "EIP150 fork block",
+				StoredBlock:   big.NewInt(10),
+				NewBlock:      big.NewInt(20),
+				RewindToBlock: 9,
 			},
 		},
 		{
-			stored:  &ChainConfig{Istanbul: &IstanbulConfig{Ceil2Nby3Block: big.NewInt(10)}},
-			new:     &ChainConfig{Istanbul: &IstanbulConfig{Ceil2Nby3Block: big.NewInt(20)}},
-			head:    4,
-			wantErr: nil,
+			stored:    &ChainConfig{ConstantinopleBlock: big.NewInt(30)},
+			new:       &ChainConfig{ConstantinopleBlock: big.NewInt(30), PetersburgBlock: big.NewInt(30)},
+			headBlock: 40,
+			wantErr:   nil,
 		},
 		{
-			stored: &ChainConfig{Istanbul: &IstanbulConfig{Ceil2Nby3Block: big.NewInt(10)}},
-			new:    &ChainConfig{Istanbul: &IstanbulConfig{Ceil2Nby3Block: big.NewInt(20)}},
-			head:   30,
+			stored:    &ChainConfig{ConstantinopleBlock: big.NewInt(30)},
+			new:       &ChainConfig{ConstantinopleBlock: big.NewInt(30), PetersburgBlock: big.NewInt(31)},
+			headBlock: 40,
 			wantErr: &ConfigCompatError{
-				What:         "Ceil 2N/3 fork block",
-				StoredConfig: big.NewInt(10),
-				NewConfig:    big.NewInt(20),
-				RewindTo:     9,
+				What:          "Petersburg fork block",
+				StoredBlock:   nil,
+				NewBlock:      big.NewInt(31),
+				RewindToBlock: 30,
 			},
 		},
 		{
-			stored: &ChainConfig{MaxCodeSizeChangeBlock: big.NewInt(10)},
-			new:    &ChainConfig{MaxCodeSizeChangeBlock: big.NewInt(20)},
-			head:   30,
+			stored:    &ChainConfig{Istanbul: &IstanbulConfig{Ceil2Nby3Block: big.NewInt(10)}},
+			new:       &ChainConfig{Istanbul: &IstanbulConfig{Ceil2Nby3Block: big.NewInt(20)}},
+			headBlock: 4,
+			wantErr:   nil,
+		},
+		{
+			stored:    &ChainConfig{Istanbul: &IstanbulConfig{Ceil2Nby3Block: big.NewInt(10)}},
+			new:       &ChainConfig{Istanbul: &IstanbulConfig{Ceil2Nby3Block: big.NewInt(20)}},
+			headBlock: 30,
 			wantErr: &ConfigCompatError{
-				What:         "max code size change fork block",
-				StoredConfig: big.NewInt(10),
-				NewConfig:    big.NewInt(20),
-				RewindTo:     9,
+				What:          "Ceil 2N/3 fork block",
+				StoredBlock:   big.NewInt(10),
+				NewBlock:      big.NewInt(20),
+				RewindToBlock: 9,
 			},
 		},
 		{
-			stored:  &ChainConfig{MaxCodeSizeChangeBlock: big.NewInt(10)},
-			new:     &ChainConfig{MaxCodeSizeChangeBlock: big.NewInt(20)},
-			head:    4,
-			wantErr: nil,
-		},
-		{
-			stored: &ChainConfig{QIP714Block: big.NewInt(10)},
-			new:    &ChainConfig{QIP714Block: big.NewInt(20)},
-			head:   30,
+			stored:    &ChainConfig{MaxCodeSizeChangeBlock: big.NewInt(10)},
+			new:       &ChainConfig{MaxCodeSizeChangeBlock: big.NewInt(20)},
+			headBlock: 30,
 			wantErr: &ConfigCompatError{
-				What:         "permissions fork block",
-				StoredConfig: big.NewInt(10),
-				NewConfig:    big.NewInt(20),
-				RewindTo:     9,
+				What:          "max code size change fork block",
+				StoredBlock:   big.NewInt(10),
+				NewBlock:      big.NewInt(20),
+				RewindToBlock: 9,
 			},
 		},
 		{
-			stored:  &ChainConfig{QIP714Block: big.NewInt(10)},
-			new:     &ChainConfig{QIP714Block: big.NewInt(20)},
-			head:    4,
-			wantErr: nil,
+			stored:    &ChainConfig{MaxCodeSizeChangeBlock: big.NewInt(10)},
+			new:       &ChainConfig{MaxCodeSizeChangeBlock: big.NewInt(20)},
+			headBlock: 4,
+			wantErr:   nil,
 		},
 		{
-			stored: &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig0},
-			new:    &ChainConfig{MaxCodeSizeConfig: nil},
-			head:   4,
+			stored:    &ChainConfig{QIP714Block: big.NewInt(10)},
+			new:       &ChainConfig{QIP714Block: big.NewInt(20)},
+			headBlock: 30,
 			wantErr: &ConfigCompatError{
-				What:         "genesis file missing max code size information",
-				StoredConfig: big.NewInt(4),
-				NewConfig:    big.NewInt(4),
-				RewindTo:     3,
+				What:          "permissions fork block",
+				StoredBlock:   big.NewInt(10),
+				NewBlock:      big.NewInt(20),
+				RewindToBlock: 9,
 			},
 		},
 		{
-			stored:  &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig0},
-			new:     &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig0},
-			head:    4,
-			wantErr: nil,
+			stored:    &ChainConfig{QIP714Block: big.NewInt(10)},
+			new:       &ChainConfig{QIP714Block: big.NewInt(20)},
+			headBlock: 4,
+			wantErr:   nil,
 		},
 		{
-			stored: &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig0},
-			new:    &ChainConfig{MaxCodeSizeConfig: passedValidMaxConfig0},
-			head:   10,
+			stored:    &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig0},
+			new:       &ChainConfig{MaxCodeSizeConfig: nil},
+			headBlock: 4,
 			wantErr: &ConfigCompatError{
-				What:         "maxCodeSizeConfig data incompatible. updating maxCodeSize for past",
-				StoredConfig: big.NewInt(10),
-				NewConfig:    big.NewInt(10),
-				RewindTo:     9,
+				What:          "genesis file missing max code size information",
+				StoredBlock:   big.NewInt(4),
+				NewBlock:      big.NewInt(4),
+				RewindToBlock: 3,
 			},
 		},
 		{
-			stored:  &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig0},
-			new:     &ChainConfig{MaxCodeSizeConfig: passedValidMaxConfig0},
-			head:    4,
-			wantErr: nil,
+			stored:    &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig0},
+			new:       &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig0},
+			headBlock: 4,
+			wantErr:   nil,
 		},
 		{
-			stored:  &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig1},
-			new:     &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig1},
-			head:    12,
-			wantErr: nil,
-		},
-		{
-			stored: &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig1},
-			new:    &ChainConfig{MaxCodeSizeConfig: passedValidMaxConfig1},
-			head:   12,
+			stored:    &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig0},
+			new:       &ChainConfig{MaxCodeSizeConfig: passedValidMaxConfig0},
+			headBlock: 10,
 			wantErr: &ConfigCompatError{
-				What:         "maxCodeSizeConfig data incompatible. maxCodeSize historical data does not match",
-				StoredConfig: big.NewInt(12),
-				NewConfig:    big.NewInt(12),
-				RewindTo:     11,
+				What:          "maxCodeSizeConfig data incompatible. updating maxCodeSize for past",
+				StoredBlock:   big.NewInt(10),
+				NewBlock:      big.NewInt(10),
+				RewindToBlock: 9,
 			},
 		},
 		{
-			stored:  &ChainConfig{MaxCodeSize: 32},
-			new:     &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig2},
-			head:    8,
-			wantErr: nil,
+			stored:    &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig0},
+			new:       &ChainConfig{MaxCodeSizeConfig: passedValidMaxConfig0},
+			headBlock: 4,
+			wantErr:   nil,
 		},
 		{
-			stored:  &ChainConfig{MaxCodeSize: 32},
-			new:     &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig2},
-			head:    15,
-			wantErr: nil,
+			stored:    &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig1},
+			new:       &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig1},
+			headBlock: 12,
+			wantErr:   nil,
 		},
 		{
-			stored:  &ChainConfig{MaxCodeSize: 32, MaxCodeSizeChangeBlock: big.NewInt(10)},
-			new:     &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig1},
-			head:    15,
-			wantErr: nil,
-		},
-		{
-			stored:  &ChainConfig{ConstantinopleBlock: big.NewInt(30)},
-			new:     &ChainConfig{ConstantinopleBlock: big.NewInt(30), PetersburgBlock: big.NewInt(30)},
-			head:    40,
-			wantErr: nil,
-		},
-		{
-			stored: &ChainConfig{ConstantinopleBlock: big.NewInt(30)},
-			new:    &ChainConfig{ConstantinopleBlock: big.NewInt(30), PetersburgBlock: big.NewInt(31)},
-			head:   40,
+			stored:    &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig1},
+			new:       &ChainConfig{MaxCodeSizeConfig: passedValidMaxConfig1},
+			headBlock: 12,
 			wantErr: &ConfigCompatError{
-				What:         "Petersburg fork block",
-				StoredConfig: nil,
-				NewConfig:    big.NewInt(31),
-				RewindTo:     30,
+				What:          "maxCodeSizeConfig data incompatible. maxCodeSize historical data does not match",
+				StoredBlock:   big.NewInt(12),
+				NewBlock:      big.NewInt(12),
+				RewindToBlock: 11,
+			},
+		},
+		{
+			stored:    &ChainConfig{MaxCodeSize: 32},
+			new:       &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig2},
+			headBlock: 8,
+			wantErr:   nil,
+		},
+		{
+			stored:    &ChainConfig{MaxCodeSize: 32},
+			new:       &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig2},
+			headBlock: 15,
+			wantErr:   nil,
+		},
+		{
+			stored:    &ChainConfig{MaxCodeSize: 32, MaxCodeSizeChangeBlock: big.NewInt(10)},
+			new:       &ChainConfig{MaxCodeSizeConfig: storedMaxCodeConfig1},
+			headBlock: 15,
+			wantErr:   nil,
+		},
+		{
+			stored:    &ChainConfig{ConstantinopleBlock: big.NewInt(30)},
+			new:       &ChainConfig{ConstantinopleBlock: big.NewInt(30), PetersburgBlock: big.NewInt(30)},
+			headBlock: 40,
+			wantErr:   nil,
+		},
+		{
+			stored:        &ChainConfig{ShanghaiTime: newUint64(10)},
+			new:           &ChainConfig{ShanghaiTime: newUint64(20)},
+			headTimestamp: 9,
+			wantErr:       nil,
+		},
+		{
+			stored:        &ChainConfig{ShanghaiTime: newUint64(10)},
+			new:           &ChainConfig{ShanghaiTime: newUint64(20)},
+			headTimestamp: 25,
+			wantErr: &ConfigCompatError{
+				What:         "Shanghai fork timestamp",
+				StoredTime:   newUint64(10),
+				NewTime:      newUint64(20),
+				RewindToTime: 9,
 			},
 		},
 	}
 
 	for _, test := range tests {
-		err := test.stored.CheckCompatible(test.new, test.head, false)
+		err := test.stored.CheckCompatible(test.new, test.headBlock, test.headTimestamp, false)
 		if !reflect.DeepEqual(err, test.wantErr) {
-			t.Errorf("error mismatch:\nstored: %v\nnew: %v\nhead: %v\nerr: %v\nwant: %v", test.stored, test.new, test.head, err, test.wantErr)
+			t.Errorf("error mismatch:\nstored: %v\nnew: %v\nheadBlock: %v\nheadTimestamp: %v\nerr: %v\nwant: %v", test.stored, test.new, test.headBlock, test.headTimestamp, err, test.wantErr)
 		}
+	}
+}
+
+func TestConfigRules(t *testing.T) {
+	c := &ChainConfig{
+		ShanghaiTime: newUint64(500),
+	}
+	var stamp uint64
+	if r := c.Rules(big.NewInt(0), true, stamp); r.IsShanghai {
+		t.Errorf("expected %v to not be shanghai", stamp)
+	}
+	stamp = 500
+	if r := c.Rules(big.NewInt(0), true, stamp); !r.IsShanghai {
+		t.Errorf("expected %v to be shanghai", stamp)
+	}
+	stamp = math.MaxInt64
+	if r := c.Rules(big.NewInt(0), true, stamp); !r.IsShanghai {
+		t.Errorf("expected %v to be shanghai", stamp)
 	}
 }

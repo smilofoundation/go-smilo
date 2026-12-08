@@ -142,7 +142,12 @@ func New(stack *node.Node, config *eth.Config) (*LightEthereum, error) {
 	// Rewind the chain in case of an incompatible config upgrade.
 	if compat, ok := genesisErr.(*params.ConfigCompatError); ok {
 		log.Warn("$$$ LES, Rewinding chain to upgrade configuration", "err", compat)
-		err := leth.blockchain.SetHead(compat.RewindTo)
+		var err error
+		if compat.RewindToTime > 0 {
+			err = leth.blockchain.SetHeadWithTimestamp(compat.RewindToTime)
+		} else {
+			err = leth.blockchain.SetHead(compat.RewindToBlock)
+		}
 		if err != nil {
 			log.Error("$$$ LES, Could not blockchain.SetHead", "err", err)
 		}

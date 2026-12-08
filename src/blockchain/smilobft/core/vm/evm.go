@@ -158,6 +158,14 @@ type EVM struct {
 	readOnlyDepth uint
 }
 
+// BlockTime returns the timestamp of the block as a number, 0 when the context has none (tests).
+func (ctx BlockContext) BlockTime() uint64 {
+	if ctx.Time == nil {
+		return 0
+	}
+	return ctx.Time.Uint64()
+}
+
 // NewEVM returns a new EVM. The returned EVM is not thread safe and should
 // only ever be used *once*.
 func NewEVM(blockCtx BlockContext, txCtx TxContext, statedb, privateState StateDB, chainConfig *params.ChainConfig, config Config) *EVM {
@@ -167,7 +175,7 @@ func NewEVM(blockCtx BlockContext, txCtx TxContext, statedb, privateState StateD
 		StateDB:     statedb,
 		Config:      config,
 		chainConfig: chainConfig,
-		chainRules:  chainConfig.Rules(blockCtx.BlockNumber),
+		chainRules:  chainConfig.Rules(blockCtx.BlockNumber, blockCtx.Random != nil, blockCtx.BlockTime()),
 
 		publicState:  statedb,
 		privateState: privateState,
