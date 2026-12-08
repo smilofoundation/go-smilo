@@ -232,7 +232,7 @@ func Test_checkPath(t *testing.T) {
 func createAndStartServer(t *testing.T, conf *httpConfig, ws bool, wsConf *wsConfig) *httpServer {
 	t.Helper()
 
-	srv := newHTTPServer(testlog.Logger(t, log.LvlDebug), rpc.DefaultHTTPTimeouts)
+	srv := newHTTPServer(testlog.Logger(t, log.LevelDebug), rpc.DefaultHTTPTimeouts)
 	assert.NoError(t, srv.enableRPC(nil, *conf))
 	if ws {
 		assert.NoError(t, srv.enableWS(nil, *wsConf))
@@ -296,7 +296,7 @@ func rpcRequest(t *testing.T, url string, extraHeaders ...string) *http.Response
 // With only websocket on, which is the case that shows it, the websocket rpc.Server was never
 // stopped and its handler was never cleared.
 func TestStopClearsTheWebsocketHandler(t *testing.T) {
-	srv := newHTTPServer(testlog.Logger(t, log.LvlDebug), rpc.DefaultHTTPTimeouts)
+	srv := newHTTPServer(testlog.Logger(t, log.LevelDebug), rpc.DefaultHTTPTimeouts)
 	assert.NoError(t, srv.enableWS(nil, wsConfig{Origins: []string{"*"}}))
 	assert.NoError(t, srv.setListenAddr("localhost", 0))
 	assert.NoError(t, srv.start())

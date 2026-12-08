@@ -17,6 +17,7 @@
 package downloader
 
 import (
+	"os"
 	"fmt"
 	"math/big"
 	"math/rand"
@@ -259,7 +260,7 @@ func XTestDelivery(t *testing.T) {
 	world.chain = blo
 	world.progress(10)
 	if false {
-		log.Root().SetHandler(log.StdoutHandler)
+		log.SetDefault(log.NewLogger(log.NewTerminalHandler(os.Stdout, false)))
 	}
 	q := newQueue(10, 10)
 	var wg sync.WaitGroup

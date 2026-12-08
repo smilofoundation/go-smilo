@@ -19,6 +19,7 @@ package debug
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	_ "net/http/pprof" // nolint: gosec
 	"os"
@@ -170,13 +171,13 @@ var DeprecatedFlags = []cli.Flag{
 
 var (
 	glogger         *log.GlogHandler
-	logOutputStream log.Handler
+	logOutputStream io.Closer
 )
 
 func init() {
-	glogger = log.NewGlogHandler(log.StreamHandler(os.Stderr, log.TerminalFormat(false)))
-	glogger.Verbosity(log.LvlInfo)
-	log.Root().SetHandler(glogger)
+	glogger = log.NewGlogHandler(log.NewTerminalHandler(os.Stderr, false))
+	glogger.Verbosity(log.LevelInfo)
+	log.SetDefault(log.NewLogger(glogger))
 }
 
 // Setup initializes profiling and logging based on the CLI flags.
@@ -185,55 +186,41 @@ func Setup(ctx *cli.Context) error {
 	logFile := ctx.String(logFileFlag.Name)
 	useColor := logFile == "" && os.Getenv("TERM") != "dumb" && (isatty.IsTerminal(os.Stderr.Fd()) || isatty.IsCygwinTerminal(os.Stderr.Fd()))
 
-	var logfmt log.Format
-	if ctx.Bool(logjsonFlag.Name) {
-		logfmt = log.JSONFormat()
-	} else {
-		logfmt = log.TerminalFormat(useColor)
-	}
-
+	var output io.Writer = os.Stderr
 	if logFile != "" {
-		var err error
-		logOutputStream, err = log.FileHandler(logFile, logfmt)
+		file, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
 		if err != nil {
 			return err
 		}
-	} else {
-		output := io.Writer(os.Stderr)
-		if useColor {
-			output = colorable.NewColorableStderr()
-		}
-		logOutputStream = log.StreamHandler(output, logfmt)
+		logOutputStream = file
+		output = file
+	} else if useColor {
+		output = colorable.NewColorableStderr()
 	}
-	glogger.SetHandler(logOutputStream)
+	var handler slog.Handler
+	if ctx.Bool(logjsonFlag.Name) {
+		handler = log.JSONHandler(output)
+	} else {
+		handler = log.NewTerminalHandler(output, useColor)
+	}
+	glogger = log.NewGlogHandler(handler)
 
 	// logging
 	verbosity := ctx.Int(verbosityFlag.Name)
-	glogger.Verbosity(log.Lvl(verbosity))
+	glogger.Verbosity(log.FromLegacyLevel(verbosity))
 	vmodule := ctx.String(vmoduleFlag.Name)
 	glogger.Vmodule(vmodule)
 
-	debug := ctx.Bool(debugFlag.Name)
-	if ctx.IsSet(legacyDebugFlag.Name) {
-		debug = ctx.Bool(legacyDebugFlag.Name)
-		log.Warn("The flag --debug is deprecated and will be removed in the future, please use --log.debug")
+	// The logger of go-ethereum 1.13.6 and later does not print the origin of a line (--log.debug) and has no
+	// backtrace location (--log.backtrace): the flags are accepted and have no effect.
+	if ctx.Bool(debugFlag.Name) || ctx.IsSet(legacyDebugFlag.Name) {
+		defer log.Warn("The flag --log.debug (--debug) has no effect: the logger does not print the origin of a line")
 	}
-	if ctx.IsSet(debugFlag.Name) {
-		debug = ctx.Bool(debugFlag.Name)
+	if ctx.String(backtraceAtFlag.Name) != "" || ctx.String(legacyBacktraceAtFlag.Name) != "" {
+		defer log.Warn("The flag --log.backtrace (--backtrace) has no effect: the logger has no backtrace location")
 	}
-	log.PrintOrigins(debug)
 
-	backtrace := ctx.String(backtraceAtFlag.Name)
-	if b := ctx.String(legacyBacktraceAtFlag.Name); b != "" {
-		backtrace = b
-		log.Warn("The flag --backtrace is deprecated and will be removed in the future, please use --log.backtrace")
-	}
-	if b := ctx.String(backtraceAtFlag.Name); b != "" {
-		backtrace = b
-	}
-	glogger.BacktraceAt(backtrace)
-
-	log.Root().SetHandler(glogger)
+	log.SetDefault(log.NewLogger(glogger))
 
 	// profiling, tracing
 	runtime.MemProfileRate = memprofilerateFlag.Value

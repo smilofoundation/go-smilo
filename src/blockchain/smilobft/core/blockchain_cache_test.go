@@ -1,6 +1,7 @@
 package core
 
 import (
+	"os"
 	"encoding/binary"
 	"math/big"
 	"testing"
@@ -44,7 +45,7 @@ func tamperCache(t *testing.T, db ethdb.Database, number uint64, tamperedData []
 }
 
 func TestBlockchainCache(t *testing.T) {
-	log.Root().SetHandler(log.StderrHandler)
+	log.SetDefault(log.NewLogger(log.NewTerminalHandler(os.Stderr, false)))
 
 	blockToBeMined := 100
 	targetBlock := uint64(blockToBeMined / 2)

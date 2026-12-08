@@ -1,6 +1,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/internal/lazylog"
 	"context"
 	"errors"
 	"math/big"
@@ -11,7 +12,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/metrics"
 )
 
@@ -84,20 +84,20 @@ func (c *Prevoter) HandlePrevote(ctx context.Context, prevote *message.Prevote) 
 func (c *Prevoter) LogPrevoteMessageEvent(message string, prevote *message.Prevote) {
 	c.logger.Debug(message,
 		"type", "Prevote",
-		"local address", log.Lazy{Fn: func() string { return c.Address().String() }},
-		"currentHeight", log.Lazy{Fn: c.Height},
+		"local address", lazylog.Lazy{Fn: func() string { return c.Address().String() }},
+		"currentHeight", lazylog.Lazy{Fn: c.Height},
 		"msgHeight", prevote.H(),
-		"currentRound", log.Lazy{Fn: c.Round},
+		"currentRound", lazylog.Lazy{Fn: c.Round},
 		"msgRound", prevote.R(),
 		"currentStep", c.step,
-		"isProposer", log.Lazy{Fn: c.IsProposer},
-		"currentProposer", log.Lazy{Fn: func() *types.CommitteeMember { return c.CommitteeSet().GetProposer(c.Round()) }},
+		"isProposer", lazylog.Lazy{Fn: c.IsProposer},
+		"currentProposer", lazylog.Lazy{Fn: func() *types.CommitteeMember { return c.CommitteeSet().GetProposer(c.Round()) }},
 		"isNilMsg", prevote.Value() == common.Hash{},
 		"value", prevote.Value(),
-		"totalVotes", log.Lazy{Fn: c.curRoundMessages.PrevotesTotalPower},
-		"totalNilVotes", log.Lazy{Fn: func() *big.Int { return c.curRoundMessages.PrevotesPower(common.Hash{}) }},
-		"quorum", log.Lazy{Fn: c.committee.Quorum},
-		"VoteProposedBlock", log.Lazy{Fn: func() *big.Int { return c.curRoundMessages.PrevotesPower(c.curRoundMessages.ProposalHash()) }},
-		"prevote", log.Lazy{Fn: func() string { return prevote.String() }},
+		"totalVotes", lazylog.Lazy{Fn: c.curRoundMessages.PrevotesTotalPower},
+		"totalNilVotes", lazylog.Lazy{Fn: func() *big.Int { return c.curRoundMessages.PrevotesPower(common.Hash{}) }},
+		"quorum", lazylog.Lazy{Fn: c.committee.Quorum},
+		"VoteProposedBlock", lazylog.Lazy{Fn: func() *big.Int { return c.curRoundMessages.PrevotesPower(c.curRoundMessages.ProposalHash()) }},
+		"prevote", lazylog.Lazy{Fn: func() string { return prevote.String() }},
 	)
 }

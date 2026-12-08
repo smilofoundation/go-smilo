@@ -18,6 +18,7 @@ package core
 
 import (
 	"math/big"
+	"os"
 	"reflect"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func newTestProposal() istanbul.Proposal {
 }
 
 func TestNewRequest(t *testing.T) {
-	testLogger.SetHandler(elog.StdoutHandler)
+	testLogger = elog.NewLogger(elog.NewTerminalHandler(os.Stdout, false))
 
 	N := uint64(4)
 	F := uint64(1)

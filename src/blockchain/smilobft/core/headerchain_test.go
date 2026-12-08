@@ -17,6 +17,7 @@
 package core
 
 import (
+	"os"
 	"errors"
 	"fmt"
 	"math/big"
@@ -82,7 +83,7 @@ func TestHeaderInsertion(t *testing.T) {
 	chainA := makeHeaderChain(genesis.Header(), 128, ethash.NewFaker(), db, 10)
 	// chain B: G->A1->B1...B128
 	chainB := makeHeaderChain(chainA[0], 128, ethash.NewFaker(), db, 10)
-	log.Root().SetHandler(log.StdoutHandler)
+	log.SetDefault(log.NewLogger(log.NewTerminalHandler(os.Stdout, false)))
 
 	forker := NewForkChoice(hc, nil)
 	// Inserting 64 headers on an empty chain, expecting

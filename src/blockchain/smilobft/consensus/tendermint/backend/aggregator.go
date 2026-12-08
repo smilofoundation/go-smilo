@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"go-smilo/src/blockchain/smilobft/internal/lazylog"
 	"context"
 	"fmt"
 	"math/big"
@@ -625,7 +626,7 @@ func (a *aggregator) handleEvent(event events.UnverifiedMessageEvent) {
 }
 
 func (a *aggregator) oldHeightStats() {
-	a.logger.Debug("Stale message statistics", "stats", log.Lazy{Fn: func() interface{} {
+	a.logger.Debug("Stale message statistics", "stats", lazylog.Lazy{Fn: func() interface{} {
 		stats := make(map[uint64]map[int64][3]int)
 		for _, batch := range a.staleMessages {
 			for _, event := range batch {

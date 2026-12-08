@@ -1,6 +1,7 @@
 package selector
 
 import (
+	"go-smilo/src/blockchain/smilobft/internal/lazylog"
 	"errors"
 	"fmt"
 	"math"
@@ -361,7 +362,7 @@ func (s *selector) buildResultFromRecipients(recipients []common.Address, cluste
 }
 
 func (s *selector) clusterStatus(recipients []cluster.Node, msg message.Msg, from common.Address, senderType SenderType, ownClusterID int, originClusterID int) {
-	log.Debug("cluster status", "stats", log.Lazy{Fn: func() interface{} {
+	log.Debug("cluster status", "stats", lazylog.Lazy{Fn: func() interface{} {
 		logKey := fmt.Sprintf("%d-%d-%d", msg.H(), msg.R(), msg.Code())
 
 		s.heightLock.Lock()

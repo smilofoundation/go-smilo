@@ -17,8 +17,9 @@
 package log
 
 import (
+	"context"
 	"errors"
-	"fmt"
+	"log/slog"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -30,49 +31,45 @@ import (
 // errVmoduleSyntax is returned when a user vmodule pattern is invalid.
 var errVmoduleSyntax = errors.New("expect comma-separated list of filename=N")
 
-// errTraceSyntax is returned when a user backtrace pattern is invalid.
-var errTraceSyntax = errors.New("expect file.go:234")
-
 // GlogHandler is a log handler that mimics the filtering features of Google's
 // glog logger: setting global log levels; overriding with callsite pattern
 // matches; and requesting backtraces at certain positions.
 type GlogHandler struct {
-	origin Handler // The origin handler this wraps
+	origin slog.Handler // The origin handler this wraps
+	lock   sync.Mutex   // synchronizes writes to config
+	config atomic.Pointer[glogConfig]
+}
 
-	level     atomic.Uint32 // Current log level, atomically accessible
-	override  atomic.Bool   // Flag whether overrides are used, atomically accessible
-	backtrace atomic.Bool   // Flag whether backtrace location is set
-
-	patterns  []pattern       // Current list of patterns to override with
-	siteCache map[uintptr]Lvl // Cache of callsite pattern evaluations
-	location  string          // file:line location where to do a stackdump at
-	lock      sync.RWMutex    // Lock protecting the override pattern list
+type glogConfig struct {
+	patterns []pattern
+	cache    sync.Map
+	level    slog.Level
 }
 
 // NewGlogHandler creates a new log handler with filtering functionality similar
 // to Google's glog logger. The returned handler implements Handler.
-func NewGlogHandler(h Handler) *GlogHandler {
-	return &GlogHandler{
-		origin: h,
-	}
-}
-
-// SetHandler updates the handler to write records to the specified sub-handler.
-func (h *GlogHandler) SetHandler(nh Handler) {
-	h.origin = nh
+func NewGlogHandler(origin slog.Handler) *GlogHandler {
+	h := &GlogHandler{origin: origin}
+	h.config.Store(new(glogConfig))
+	return h
 }
 
 // pattern contains a filter for the Vmodule option, holding a verbosity level
 // and a file pattern to match.
 type pattern struct {
 	pattern *regexp.Regexp
-	level   Lvl
+	level   slog.Level
 }
 
 // Verbosity sets the glog verbosity ceiling. The verbosity of individual packages
 // and source files can be raised using Vmodule.
-func (h *GlogHandler) Verbosity(level Lvl) {
-	h.level.Store(uint32(level))
+func (h *GlogHandler) Verbosity(level slog.Level) {
+	h.lock.Lock()
+	defer h.lock.Unlock()
+
+	cfg := h.config.Load()
+	newcfg := &glogConfig{level: level, patterns: cfg.patterns}
+	h.config.Store(newcfg)
 }
 
 // Vmodule sets the glog verbosity pattern.
@@ -108,11 +105,13 @@ func (h *GlogHandler) Vmodule(ruleset string) error {
 			return errVmoduleSyntax
 		}
 		// Parse the level and if correct, assemble the filter rule
-		level, err := strconv.Atoi(parts[1])
+		l, err := strconv.Atoi(parts[1])
 		if err != nil {
 			return errVmoduleSyntax
 		}
-		if level <= 0 {
+		level := FromLegacyLevel(l)
+
+		if level == LevelCrit {
 			continue // Ignore. It's harmless but no point in paying the overhead.
 		}
 		// Compile the rule pattern into a regular expression
@@ -130,107 +129,101 @@ func (h *GlogHandler) Vmodule(ruleset string) error {
 		matcher = matcher + "$"
 
 		re, _ := regexp.Compile(matcher)
-		filter = append(filter, pattern{re, Lvl(level)})
+		filter = append(filter, pattern{re, level})
 	}
+
 	// Swap out the vmodule pattern for the new filter system
 	h.lock.Lock()
-	defer h.lock.Unlock()
+	cfg := h.config.Load()
+	newcfg := &glogConfig{level: cfg.level, patterns: filter}
+	h.config.Store(newcfg)
+	h.lock.Unlock()
 
-	h.patterns = filter
-	h.siteCache = make(map[uintptr]Lvl)
-	h.override.Store(len(filter) != 0)
-	// Enable location storage (globally)
-	if len(h.patterns) > 0 {
-		stackEnabled.Store(true)
-	}
 	return nil
 }
 
-// BacktraceAt sets the glog backtrace location. When set to a file and line
-// number holding a logging statement, a stack trace will be written to the Info
-// log whenever execution hits that statement.
+// Enabled implements slog.Handler, reporting whether the handler handles records
+// at the given level.
+func (h *GlogHandler) Enabled(ctx context.Context, lvl slog.Level) bool {
+	// fast-track skipping logging if vmodule is not enabled or level too low
+	cfg := h.config.Load()
+	return len(cfg.patterns) > 0 || cfg.level <= lvl
+}
+
+// WithGroup implements slog.Handler, returning a new Handler with the given
+// group appended to the receiver's existing groups.
 //
-// Unlike with Vmodule, the ".go" must be present.
-func (h *GlogHandler) BacktraceAt(location string) error {
-	// Ensure the backtrace location contains two non-empty elements
-	parts := strings.Split(location, ":")
-	if len(parts) != 2 {
-		return errTraceSyntax
-	}
-	parts[0] = strings.TrimSpace(parts[0])
-	parts[1] = strings.TrimSpace(parts[1])
-	if len(parts[0]) == 0 || len(parts[1]) == 0 {
-		return errTraceSyntax
-	}
-	// Ensure the .go prefix is present and the line is valid
-	if !strings.HasSuffix(parts[0], ".go") {
-		return errTraceSyntax
-	}
-	if _, err := strconv.Atoi(parts[1]); err != nil {
-		return errTraceSyntax
-	}
-	// All seems valid
-	h.lock.Lock()
-	defer h.lock.Unlock()
-
-	h.location = location
-	h.backtrace.Store(len(location) > 0)
-	// Enable location storage (globally)
-	stackEnabled.Store(true)
-	return nil
+// Note, this function is not implemented.
+func (h *GlogHandler) WithGroup(name string) slog.Handler {
+	panic("not implemented")
 }
 
-// Log implements Handler.Log, filtering a log record through the global, local
-// and backtrace filters, finally emitting it if either allow it through.
-func (h *GlogHandler) Log(r *Record) error {
-	// If backtracing is requested, check whether this is the callsite
-	if h.backtrace.Load() {
-		// Everything below here is slow. Although we could cache the call sites the
-		// same way as for vmodule, backtracing is so rare it's not worth the extra
-		// complexity.
-		h.lock.RLock()
-		match := h.location == r.Call.String()
-		h.lock.RUnlock()
+// Handle implements slog.Handler, filtering a log record through the global,
+// local and backtrace filters, finally emitting it if either allow it through.
+func (h *GlogHandler) Handle(ctx context.Context, r slog.Record) error {
+	return h.handle(ctx, r, h.origin)
+}
 
-		if match {
-			// Callsite matched, raise the log level to info and gather the stacks
-			r.Lvl = LvlInfo
+func (h *GlogHandler) handle(ctx context.Context, r slog.Record, origin slog.Handler) error {
+	cfg := h.config.Load()
 
-			buf := make([]byte, 1024*1024)
-			buf = buf[:runtime.Stack(buf, true)]
-			r.Msg += "\n\n" + string(buf)
-		}
-	}
-	// If the global log level allows, fast track logging
-	if h.level.Load() >= uint32(r.Lvl) {
-		return h.origin.Log(r)
-	}
-	// If no local overrides are present, fast track skipping
-	if !h.override.Load() {
-		return nil
-	}
-	// Check callsite cache for previously calculated log levels
-	h.lock.RLock()
-	lvl, ok := h.siteCache[r.Call.Frame().PC]
-	h.lock.RUnlock()
-
-	// If we didn't cache the callsite yet, calculate it
-	if !ok {
-		h.lock.Lock()
-		for _, rule := range h.patterns {
-			if rule.pattern.MatchString(fmt.Sprintf("%+s", r.Call)) {
-				h.siteCache[r.Call.Frame().PC], lvl, ok = rule.level, rule.level, true
-				break
+	var lvl slog.Level
+	cachedLvl, ok := cfg.cache.Load(r.PC)
+	if ok {
+		// Fast path: cache hit
+		lvl = cachedLvl.(slog.Level)
+	} else {
+		// Resolve the callsite file.
+		fs := runtime.CallersFrames([]uintptr{r.PC})
+		frame, _ := fs.Next()
+		file := frame.File
+		// Match against patterns and cache the level applied at this callsite.
+		lvl = cfg.level // default: use global level
+		for _, rule := range cfg.patterns {
+			if rule.pattern.MatchString("+" + file) {
+				lvl = rule.level
 			}
 		}
-		// If no rule matched, remember to drop log the next time
-		if !ok {
-			h.siteCache[r.Call.Frame().PC] = 0
-		}
-		h.lock.Unlock()
+		cfg.cache.Store(r.PC, lvl)
 	}
-	if lvl >= r.Lvl {
-		return h.origin.Log(r)
+
+	// Handle the message.
+	if lvl <= r.Level {
+		return origin.Handle(ctx, r)
 	}
 	return nil
+}
+
+// WithAttrs implements slog.Handler, returning a new Handler whose attributes
+// consist of both the receiver's attributes and the arguments.
+//
+// Note the handler created here will still listen to Verbosity and Vmodule settings
+// done on the original handler.
+func (h *GlogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &glogWithAttrs{base: h, origin: h.origin.WithAttrs(attrs)}
+}
+
+type glogWithAttrs struct {
+	base   *GlogHandler
+	origin slog.Handler
+}
+
+func (wh *glogWithAttrs) Enabled(ctx context.Context, lvl slog.Level) bool {
+	return wh.base.Enabled(ctx, lvl)
+}
+
+func (wh *glogWithAttrs) Handle(ctx context.Context, r slog.Record) error {
+	return wh.base.handle(ctx, r, wh.origin)
+}
+
+func (wh *glogWithAttrs) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &glogWithAttrs{base: wh.base, origin: wh.origin.WithAttrs(attrs)}
+}
+
+// WithGroup implements slog.Handler, returning a new Handler with the given
+// group appended to the receiver's existing groups.
+//
+// Note, this function is not implemented.
+func (wh *glogWithAttrs) WithGroup(name string) slog.Handler {
+	panic("not implemented")
 }
