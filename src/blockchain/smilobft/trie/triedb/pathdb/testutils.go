@@ -19,13 +19,13 @@ package pathdb
 import (
 	"bytes"
 	"fmt"
+	"sort"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/trie/trienode"
 	"go-smilo/src/blockchain/smilobft/trie/triestate"
-	"golang.org/x/exp/slices"
 )
 
 // testHasher is a test utility for computing root hash of a batch of state
@@ -117,7 +117,7 @@ func hash(states map[common.Hash][]byte) (common.Hash, []byte) {
 	for hash := range states {
 		hs = append(hs, hash)
 	}
-	slices.SortFunc(hs, common.Hash.Cmp)
+	sort.Slice(hs, func(i, j int) bool { return hs[i].Cmp(hs[j]) < 0 })
 
 	var input []byte
 	for _, hash := range hs {
