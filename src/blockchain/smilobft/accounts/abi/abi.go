@@ -267,7 +267,10 @@ func UnpackRevert(data []byte) (string, error) {
 		return "", errors.New("invalid data for unpacking")
 	}
 	var reason string
-	typ, _ := NewType("string", "", nil)
+	typ, err := NewType("string", "", nil)
+	if err != nil {
+		return "", err
+	}
 	if err := (Arguments{{Type: typ}}).Unpack(&reason, data[4:]); err != nil {
 		return "", err
 	}

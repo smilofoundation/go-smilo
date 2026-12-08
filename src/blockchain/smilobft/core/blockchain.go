@@ -81,9 +81,9 @@ var (
 	blockExecutionTimer  = metrics.NewRegisteredTimer("chain/execution", nil)
 	blockWriteTimer      = metrics.NewRegisteredTimer("chain/write", nil)
 
-	blockReorgMeter         = metrics.NewRegisteredMeter("chain/reorg/executes", nil)
-	blockReorgAddMeter      = metrics.NewRegisteredMeter("chain/reorg/add", nil)
-	blockReorgDropMeter     = metrics.NewRegisteredMeter("chain/reorg/drop", nil)
+	blockReorgMeter     = metrics.NewRegisteredMeter("chain/reorg/executes", nil)
+	blockReorgAddMeter  = metrics.NewRegisteredMeter("chain/reorg/add", nil)
+	blockReorgDropMeter = metrics.NewRegisteredMeter("chain/reorg/drop", nil)
 
 	blockPrefetchExecuteTimer   = metrics.NewRegisteredTimer("chain/prefetch/executes", nil)
 	blockPrefetchInterruptMeter = metrics.NewRegisteredMeter("chain/prefetch/interrupts", nil)
@@ -185,10 +185,10 @@ type BlockChain struct {
 	chainConfig *params.ChainConfig // Chain & network configuration
 	cacheConfig *CacheConfig        // Cache configuration for pruning
 
-	db     ethdb.Database // Low level persistent database to store final content in
-	snaps  *snapshot.Tree // Snapshot tree for fast trie leaf access
+	db     ethdb.Database                   // Low level persistent database to store final content in
+	snaps  *snapshot.Tree                   // Snapshot tree for fast trie leaf access
 	triegc *prque.Prque[int64, common.Hash] // Priority queue mapping block numbers to tries to gc
-	gcproc time.Duration  // Accumulates canonical block processing for trie dumping
+	gcproc time.Duration                    // Accumulates canonical block processing for trie dumping
 
 	// txLookupLimit is the maximum number of blocks from head whose tx indices
 	// are reserved:
@@ -283,14 +283,14 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 			Cache:     cacheConfig.TrieCleanLimit,
 			Preimages: cacheConfig.Preimages,
 		}),
-		quit:           make(chan struct{}),
-		bodyCache:      bodyCache,
-		bodyRLPCache:   bodyRLPCache,
-		receiptsCache:  receiptsCache,
-		blockCache:     blockCache,
-		txLookupCache:  txLookupCache,
-		futureBlocks:   futureBlocks,
-		epochCache:     epochCache,
+		quit:          make(chan struct{}),
+		bodyCache:     bodyCache,
+		bodyRLPCache:  bodyRLPCache,
+		receiptsCache: receiptsCache,
+		blockCache:    blockCache,
+		txLookupCache: txLookupCache,
+		futureBlocks:  futureBlocks,
+		epochCache:    epochCache,
 
 		contractsConfigCache: contractsConfigCache,
 		engine:               engine,
@@ -2221,7 +2221,7 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 			}
 		}
 		// Process block using the parent state as reference point
-		substart := time.Now()
+		pstart := time.Now()
 		receipts, privateReceipts, logs, usedGas, contractsConfig, err := bc.processFromCache(block, &thisstate, &privateState)
 		if err != nil {
 			log.Error("error Process block using the parent state as reference point, running c.processor.Process")
@@ -2229,22 +2229,10 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 			atomic.StoreUint32(&followupInterrupt, 1)
 			return it.index, err
 		}
-		// Update the metrics touched during block processing
-		accountReadTimer.Update(thisstate.AccountReads)                 // Account reads are complete, we can mark them
-		storageReadTimer.Update(thisstate.StorageReads)                 // Storage reads are complete, we can mark them
-		accountUpdateTimer.Update(thisstate.AccountUpdates)             // Account updates are complete, we can mark them
-		storageUpdateTimer.Update(thisstate.StorageUpdates)             // Storage updates are complete, we can mark them
-		snapshotAccountReadTimer.Update(thisstate.SnapshotAccountReads) // Account reads are complete, we can mark them
-		snapshotStorageReadTimer.Update(thisstate.SnapshotStorageReads) // Storage reads are complete, we can mark them
-
-		triehash := thisstate.AccountHashes + thisstate.StorageHashes // Save to not double count in validation
-		trieproc := thisstate.SnapshotAccountReads + thisstate.AccountReads + thisstate.AccountUpdates
-		trieproc += thisstate.SnapshotStorageReads + thisstate.StorageReads + thisstate.StorageUpdates
-
-		blockExecutionTimer.Update(time.Since(substart) - trieproc - triehash)
+		ptime := time.Since(pstart)
 
 		// Validate the state using the default validator
-		substart = time.Now()
+		vstart := time.Now()
 		err = bc.Validator().ValidateState(block, bc.GetBlockByHash(parent.Hash()), thisstate, receipts, usedGas)
 		if err != nil {
 			log.Error("error when Validate the state using the default validator")
@@ -2253,16 +2241,27 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 			return it.index, err
 		}
 		allReceipts := mergeReceipts(receipts, privateReceipts)
-		proctime := time.Since(start)
+		vtime := time.Since(vstart)
+		proctime := time.Since(start) // processing + validation
 
-		// Update the metrics touched during block validation
-		accountHashTimer.Update(thisstate.AccountHashes) // Account hashes are complete, we can mark them
-		storageHashTimer.Update(thisstate.StorageHashes) // Storage hashes are complete, we can mark them
-
-		blockValidationTimer.Update(time.Since(substart) - (thisstate.AccountHashes + thisstate.StorageHashes - triehash))
+		// Update the metrics touched during block processing and validation
+		accountReadTimer.Update(thisstate.AccountReads)                     // Account reads are complete(in processing)
+		storageReadTimer.Update(thisstate.StorageReads)                     // Storage reads are complete(in processing)
+		snapshotAccountReadTimer.Update(thisstate.SnapshotAccountReads)     // Account reads are complete(in processing)
+		snapshotStorageReadTimer.Update(thisstate.SnapshotStorageReads)     // Storage reads are complete(in processing)
+		accountUpdateTimer.Update(thisstate.AccountUpdates)                 // Account updates are complete(in validation)
+		storageUpdateTimer.Update(thisstate.StorageUpdates)                 // Storage updates are complete(in validation)
+		accountHashTimer.Update(thisstate.AccountHashes)                    // Account hashes are complete(in validation)
+		storageHashTimer.Update(thisstate.StorageHashes)                    // Storage hashes are complete(in validation)
+		triehash := thisstate.AccountHashes + thisstate.StorageHashes       // The time spent on tries hashing
+		trieUpdate := thisstate.AccountUpdates + thisstate.StorageUpdates   // The time spent on tries update
+		trieRead := thisstate.SnapshotAccountReads + thisstate.AccountReads // The time spent on account read
+		trieRead += thisstate.SnapshotStorageReads + thisstate.StorageReads // The time spent on storage read
+		blockExecutionTimer.Update(ptime - trieRead)                        // The time spent on EVM processing
+		blockValidationTimer.Update(vtime - (triehash + trieUpdate))        // The time spent on block validation
 
 		// Write the block to the chain and get the status.
-		substart = time.Now()
+		wstart := time.Now()
 		// Smilo VAULT
 		// Write vault state changes to database
 		if privateStateRoot, err = privateState.Commit(block.NumberU64(), bc.Config().IsEIP158(block.Number())); err != nil {
@@ -2295,7 +2294,7 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 		storageCommitTimer.Update(thisstate.StorageCommits)   // Storage commits are complete, we can mark them
 		snapshotCommitTimer.Update(thisstate.SnapshotCommits) // Snapshot commits are complete, we can mark them
 
-		blockWriteTimer.Update(time.Since(substart) - thisstate.AccountCommits - thisstate.StorageCommits - thisstate.SnapshotCommits)
+		blockWriteTimer.Update(time.Since(wstart) - thisstate.AccountCommits - thisstate.StorageCommits - thisstate.SnapshotCommits)
 		blockInsertTimer.UpdateSince(start)
 
 		if !setHead {

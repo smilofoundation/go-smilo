@@ -23,7 +23,7 @@ func TestTransactionCustomSizeLimit(t *testing.T) {
 
 	statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 	require.NoError(t, err)
-	pool := NewTxPool(testTxPoolConfig, &config, &testBlockChain{10000000, statedb, statedb, new(event.Feed)})
+	pool := NewTxPool(testTxPoolConfig, &config, newTestBlockChain(10000000, statedb, new(event.Feed)))
 	defer pool.Stop()
 
 	key, err := crypto.GenerateKey()
