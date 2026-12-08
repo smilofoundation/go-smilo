@@ -393,6 +393,12 @@ func TestVerifyHeadersAbortValidation(t *testing.T) {
 
 	// abort cases
 	abort, results := engine.VerifyHeaders(chain, headers, nil)
+	// The results channel holds all the headers, so the verifying goroutine is never held back by the reader: the
+	// results it has queued before it reads the abort stay readable after it. How many that are depends on how fast
+	// this test reads (it failed on loaded machines, and every time when the reading was delayed), not on the abort.
+	// So abort at once and count what ever arrives: the goroutine reads the abort at its next header (it picks at
+	// random when the abort and the send are both ready, so about two results), far from all of them.
+	abort <- struct{}{}
 	timeout := time.NewTimer(timeoutDura)
 	index := 0
 OUT2:
@@ -401,11 +407,6 @@ OUT2:
 		case err := <-results:
 			require.NoError(t, err)
 			index++
-			if index == 5 {
-				abort <- struct{}{}
-			}
-			// The abort is read by the verifying goroutines when they are scheduled: on a loaded machine
-			// many more results than the five before the abort arrive. All of them would be size.
 			if index >= size/2 {
 				t.Errorf("verifyheaders should be aborted rapidly")
 				break OUT2

@@ -461,6 +461,10 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 
 - A subscription made inside a goroutine which a constructor starts misses what is posted right after the constructor returns. `TestTransactionIndices` failed on loaded machines for this reason (the tx indexer subscribed to chain head events after its first reindex; found by delaying the subscription by 30 ms, which failed the test every time with the CI message `want 67`). Subscribe in the constructor and pass the subscription to the goroutine (`miner.New` had the same fault with `SyncedEvent`). A test that waits a fixed time for such a goroutine hides the fault.
 
+- Two more timing tests, explained and not only loosened:
+  - `TestVerifyHeadersAbortValidation` (tendermint backend): `VerifyHeaders` queues its results in a channel as long as the header list, so the verifying goroutine never waits for the reader and what it queued before it read the abort stays readable. The old test counted results after reading five of them, so it measured the speed of the reader (delaying the reader by 300 ms failed it every time). It aborts at once now and counts what ever arrives (one or two).
+  - whisper `TestMessageSeal`: the nonce search stops after a wall-clock time, so a loaded machine tries fewer nonces and reaches a lower proof of work (the same search gave 2260 on an idle core and 282 with a ninth of one; the target was 64). The test lengthens the work time until it reaches the target.
+
 ## Merging and releasing
 
 **TLDR:** one pull request at a time, and claim only what the tagged commit does.
