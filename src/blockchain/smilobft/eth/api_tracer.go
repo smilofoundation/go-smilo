@@ -216,8 +216,8 @@ func (api *DebugAPI) traceChain(ctx context.Context, start, end *types.Block, co
 				blockCtx := core.NewEVMBlockContext(task.block.Header(), api.eth.blockchain, nil)
 				// Trace all the transactions contained within
 				for i, tx := range task.block.Transactions() {
-					msg, _ := tx.AsMessage(signer, task.block.BaseFee())
-					res, err := api.traceTx(ctx, msg, &tracers.Context{BlockHash: task.block.Hash(), TxIndex: i, TxHash: tx.Hash()}, blockCtx, task.statedb, task.privateStateDb, config)
+					msg, _ := core.TransactionToMessage(tx, signer, task.block.BaseFee())
+					res, err := api.traceTx(ctx, msg, &tracers.Context{BlockHash: task.block.Hash(), BlockNumber: task.block.Number(), TxIndex: i, TxHash: tx.Hash()}, blockCtx, task.statedb, task.privateStateDb, config)
 					if err != nil {
 						task.results[i] = &txTraceResult{Error: err.Error()}
 						log.Warn("Tracing failed", "hash", tx.Hash(), "block", task.block.NumberU64(), "err", err)
@@ -478,6 +478,32 @@ func (api *DebugAPI) traceBlock(ctx context.Context, block *types.Block, config 
 	if err != nil {
 		return nil, err
 	}
+	// JS tracers have high overhead. In this case run a parallel process that
+	// generates states in one thread and traces txes in separate worker threads.
+	// Native tracers have low overhead: trace the txes one after the other.
+	if config == nil || config.Tracer == nil || *config.Tracer == "" || !tracers.DefaultDirectory.IsJS(*config.Tracer) {
+		var (
+			txs      = block.Transactions()
+			is158    = api.eth.blockchain.Config().IsEIP158(block.Number())
+			blockCtx = core.NewEVMBlockContext(block.Header(), api.eth.blockchain, nil)
+			signer   = types.MakeSigner(api.eth.blockchain.Config(), block.Number())
+			results  = make([]*txTraceResult, len(txs))
+		)
+		for i, tx := range txs {
+			msg, _ := core.TransactionToMessage(tx, signer, block.BaseFee())
+			txctx := &tracers.Context{BlockHash: block.Hash(), BlockNumber: block.Number(), TxIndex: i, TxHash: tx.Hash()}
+			res, err := api.traceTx(ctx, msg, txctx, blockCtx, statedb, privateStateDb, config)
+			if err != nil {
+				return nil, err
+			}
+			results[i] = &txTraceResult{Result: res}
+			// Finalize the state so any modifications are written to the trie
+			// Only delete empty objects if EIP158/161 (a.k.a Spurious Dragon) is in effect
+			statedb.Finalise(is158)
+			privateStateDb.Finalise(is158)
+		}
+		return results, nil
+	}
 	// Execute all the transaction contained within the block concurrently
 	var (
 		signer = types.MakeSigner(api.eth.blockchain.Config(), block.Number())
@@ -499,8 +525,8 @@ func (api *DebugAPI) traceBlock(ctx context.Context, block *types.Block, config 
 			defer pend.Done()
 			// Fetch and execute the next transaction trace tasks
 			for task := range jobs {
-				msg, _ := txs[task.index].AsMessage(signer, block.BaseFee())
-				res, err := api.traceTx(ctx, msg, &tracers.Context{BlockHash: block.Hash(), TxIndex: task.index, TxHash: txs[task.index].Hash()}, blockCtx, task.statedb, task.privateStateDb, config)
+				msg, _ := core.TransactionToMessage(txs[task.index], signer, block.BaseFee())
+				res, err := api.traceTx(ctx, msg, &tracers.Context{BlockHash: block.Hash(), BlockNumber: block.Number(), TxIndex: task.index, TxHash: txs[task.index].Hash()}, blockCtx, task.statedb, task.privateStateDb, config)
 				if err != nil {
 					results[task.index] = &txTraceResult{Error: err.Error()}
 					continue
@@ -520,11 +546,11 @@ func (api *DebugAPI) traceBlock(ctx context.Context, block *types.Block, config 
 		}
 
 		// Generate the next state snapshot fast without tracing
-		msg, _ := tx.AsMessage(signer, block.BaseFee())
+		msg, _ := core.TransactionToMessage(tx, signer, block.BaseFee())
 		txContext := core.NewEVMTxContext(msg)
 
 		vmenv := vm.NewEVM(blockCtx, txContext, statedb, api.privateStateFor(msg, statedb, privateStateDb), api.eth.blockchain.Config(), vm.Config{})
-		if _, err := core.ApplyMessage(vmenv, msg, new(core.GasPool).AddGas(msg.Gas())); err != nil {
+		if _, err := core.ApplyMessage(vmenv, msg, new(core.GasPool).AddGas(msg.GasLimit)); err != nil {
 			failed = err
 			break
 		}
@@ -596,20 +622,13 @@ func (api *DebugAPI) standardTraceBlockToFile(ctx context.Context, block *types.
 	// Therefore, it's perfectly valid to specify `"futureForkBlock": 0`, to enable `futureFork`
 
 	if config != nil && config.Overrides != nil {
-		// Copy the config, to not screw up the main config
-		// Note: the Clique-part is _not_ deep copied
-		chainConfigCopy := new(params.ChainConfig)
-		*chainConfigCopy = *chainConfig
-		chainConfig = chainConfigCopy
-		if berlin := config.Config.Overrides.BerlinBlock; berlin != nil {
-			chainConfig.BerlinBlock = berlin
-			canon = false
-		}
+		// Note: This copies the config, to not screw up the main config
+		chainConfig, canon = overrideConfig(chainConfig, config.Overrides)
 	}
 	for i, tx := range block.Transactions() {
 		// Prepare the trasaction for un-traced execution
 		var (
-			msg, _    = tx.AsMessage(signer, block.BaseFee())
+			msg, _    = core.TransactionToMessage(tx, signer, block.BaseFee())
 			txContext = core.NewEVMTxContext(msg)
 			vmConf    vm.Config
 			dump      *os.File
@@ -639,7 +658,7 @@ func (api *DebugAPI) standardTraceBlockToFile(ctx context.Context, block *types.
 		}
 		// Execute the transaction and flush any traces to disk
 		vmenv := vm.NewEVM(vmctx, txContext, statedb, api.privateStateFor(msg, statedb, privateStateDb), chainConfig, vmConf)
-		_, err = core.ApplyMessage(vmenv, msg, new(core.GasPool).AddGas(msg.Gas()))
+		_, err = core.ApplyMessage(vmenv, msg, new(core.GasPool).AddGas(msg.GasLimit))
 		if writer != nil {
 			writer.Flush()
 		}
@@ -660,6 +679,51 @@ func (api *DebugAPI) standardTraceBlockToFile(ctx context.Context, block *types.
 		}
 	}
 	return dumps, nil
+}
+
+// overrideConfig returns a copy of original with forks enabled by override enabled,
+// along with a boolean that indicates whether the copy is canonical (equivalent to the original).
+// Note: the Clique-part is _not_ deep copied
+func overrideConfig(original *params.ChainConfig, override *params.ChainConfig) (*params.ChainConfig, bool) {
+	copy := new(params.ChainConfig)
+	*copy = *original
+	canon := true
+
+	// Apply forks (after Berlin) to the copy.
+	if block := override.BerlinBlock; block != nil {
+		copy.BerlinBlock = block
+		canon = false
+	}
+	if block := override.LondonBlock; block != nil {
+		copy.LondonBlock = block
+		canon = false
+	}
+	if block := override.ArrowGlacierBlock; block != nil {
+		copy.ArrowGlacierBlock = block
+		canon = false
+	}
+	if block := override.GrayGlacierBlock; block != nil {
+		copy.GrayGlacierBlock = block
+		canon = false
+	}
+	if block := override.MergeNetsplitBlock; block != nil {
+		copy.MergeNetsplitBlock = block
+		canon = false
+	}
+	if timestamp := override.ShanghaiTime; timestamp != nil {
+		copy.ShanghaiTime = timestamp
+		canon = false
+	}
+	if timestamp := override.CancunTime; timestamp != nil {
+		copy.CancunTime = timestamp
+		canon = false
+	}
+	if timestamp := override.PragueTime; timestamp != nil {
+		copy.PragueTime = timestamp
+		canon = false
+	}
+
+	return copy, canon
 }
 
 // containsTx reports whether the transaction with a certain hash
@@ -772,7 +836,7 @@ func (api *DebugAPI) TraceTransaction(ctx context.Context, hash common.Hash, con
 		return nil, err
 	}
 	// Trace the transaction and return
-	txctx := &tracers.Context{BlockHash: blockHash, TxIndex: int(index), TxHash: hash}
+	txctx := &tracers.Context{BlockHash: blockHash, BlockNumber: block.Number(), TxIndex: int(index), TxHash: hash}
 	return api.traceTx(ctx, msg, txctx, vmctx, statedb, privateStateDb, config)
 }
 
@@ -822,49 +886,51 @@ func (api *DebugAPI) TraceCall(ctx context.Context, args ethapi.CallArgs, blockN
 // traceTx configures a new tracer according to the provided configuration, and
 // executes the given message in the provided environment. The return value will
 // be tracer dependent.
-func (api *DebugAPI) traceTx(ctx context.Context, message core.Message, txctx *tracers.Context, vmctx vm.BlockContext, statedb *state.StateDB, privateStateDb *state.StateDB, config *TraceConfig) (interface{}, error) {
-	// Assemble the structured logger or the JavaScript tracer
+func (api *DebugAPI) traceTx(ctx context.Context, message *core.Message, txctx *tracers.Context, vmctx vm.BlockContext, statedb *state.StateDB, privateStateDb *state.StateDB, config *TraceConfig) (interface{}, error) {
 	var (
-		tracer    vm.EVMLogger
+		tracer    tracers.Tracer
 		err       error
+		timeout   = defaultTraceTimeout
 		txContext = core.NewEVMTxContext(message)
 	)
-	switch {
-	case config != nil && config.Tracer != nil:
-		// Define a meaningful timeout of a single transaction trace
-		timeout := defaultTraceTimeout
-		if config.Timeout != nil {
-			if timeout, err = time.ParseDuration(*config.Timeout); err != nil {
-				return nil, err
-			}
-		}
-		// Constuct the JavaScript tracer to execute with
-		if tracer, err = tracers.New(*config.Tracer, txctx, config.TracerConfig); err != nil {
+	if config == nil {
+		config = &TraceConfig{}
+	}
+	// Default tracer is the struct logger
+	tracer = logger.NewStructLogger(config.Config)
+	if config.Tracer != nil {
+		// Construct the tracer to execute with: a built-in one, or the JavaScript code of the caller
+		if tracer, err = tracers.DefaultDirectory.New(*config.Tracer, txctx, config.TracerConfig); err != nil {
 			return nil, err
 		}
-		// Handle timeouts and RPC cancellations
-		deadlineCtx, cancel := context.WithTimeout(ctx, timeout)
-		go func() {
-			<-deadlineCtx.Done()
-			tracer.(tracers.Tracer).Stop(errors.New("execution timeout"))
-		}()
-		defer cancel()
-
-	case config == nil:
-		tracer = logger.NewStructLogger(nil)
-
-	default:
-		tracer = logger.NewStructLogger(config.Config)
 	}
 
 	privateStateDb = api.privateStateFor(message, statedb, privateStateDb)
 
 	// Run the transaction with tracing enabled.
-	vmenv := vm.NewEVM(vmctx, txContext, statedb, privateStateDb, api.eth.blockchain.Config(), vm.Config{Debug: true, Tracer: tracer})
+	vmenv := vm.NewEVM(vmctx, txContext, statedb, privateStateDb, api.eth.blockchain.Config(), vm.Config{Debug: true, Tracer: tracer, NoBaseFee: true})
 
-	result, err := core.ApplyMessage(vmenv, message, new(core.GasPool).AddGas(message.Gas()))
+	// Define a meaningful timeout of a single transaction trace
+	if config.Timeout != nil {
+		if timeout, err = time.ParseDuration(*config.Timeout); err != nil {
+			return nil, err
+		}
+	}
+	// Handle timeouts and RPC cancellations
+	deadlineCtx, cancel := context.WithTimeout(ctx, timeout)
+	go func() {
+		<-deadlineCtx.Done()
+		if errors.Is(deadlineCtx.Err(), context.DeadlineExceeded) {
+			tracer.Stop(errors.New("execution timeout"))
+			// Stop evm execution. Note cancellation is not necessarily immediate.
+			vmenv.Cancel()
+		}
+	}()
+	defer cancel()
+
+	result, err := core.ApplyMessage(vmenv, message, new(core.GasPool).AddGas(message.GasLimit))
 	if err != nil {
-		return nil, fmt.Errorf("tracing failed: %v", err)
+		return nil, fmt.Errorf("tracing failed: %w", err)
 	}
 	// Depending on the tracer type, format and return the output
 	switch tracer := tracer.(type) {
@@ -881,11 +947,8 @@ func (api *DebugAPI) traceTx(ctx context.Context, message core.Message, txctx *t
 			StructLogs:  logger.FormatLogs(tracer.StructLogs()),
 		}, nil
 
-	case tracers.Tracer:
-		return tracer.GetResult()
-
 	default:
-		panic(fmt.Sprintf("bad tracer type %T", tracer))
+		return tracer.GetResult()
 	}
 }
 
@@ -893,15 +956,15 @@ func (api *DebugAPI) traceTx(ctx context.Context, message core.Message, txctx *t
 // processing, a public message has the public state for it: against the private
 // state, a transfer to an address which exists in neither is checked against the
 // sender's balance there, which is none.
-func (api *DebugAPI) privateStateFor(msg core.Message, public, private *state.StateDB) *state.StateDB {
-	if m, ok := msg.(core.PrivateMessage); ok && api.eth.blockchain.Config().IsSmilo && m.IsPrivate() {
+func (api *DebugAPI) privateStateFor(msg *core.Message, public, private *state.StateDB) *state.StateDB {
+	if api.eth.blockchain.Config().IsSmilo && msg.IsPrivate {
 		return private
 	}
 	return public
 }
 
 // computeTxEnv returns the execution environment of a certain transaction.
-func (api *DebugAPI) computeTxEnv(block *types.Block, txIndex int, reexec uint64) (core.Message, vm.BlockContext, *state.StateDB, *state.StateDB, error) {
+func (api *DebugAPI) computeTxEnv(block *types.Block, txIndex int, reexec uint64) (*core.Message, vm.BlockContext, *state.StateDB, *state.StateDB, error) {
 	// Create the parent state database
 	parent := api.eth.blockchain.GetBlock(block.ParentHash(), block.NumberU64()-1)
 	if parent == nil {
@@ -921,7 +984,7 @@ func (api *DebugAPI) computeTxEnv(block *types.Block, txIndex int, reexec uint64
 
 	for idx, tx := range block.Transactions() {
 		// Assemble the transaction call message and return if the requested offset
-		msg, _ := tx.AsMessage(signer, block.BaseFee())
+		msg, _ := core.TransactionToMessage(tx, signer, block.BaseFee())
 		txContext := core.NewEVMTxContext(msg)
 		context := core.NewEVMBlockContext(block.Header(), api.eth.blockchain, nil)
 		if idx == txIndex {

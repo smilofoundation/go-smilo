@@ -30,7 +30,7 @@ func TestInsufficientFundsErrorNamesTheAccount(t *testing.T) {
 	statedb.SetSmiloPay(sender, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
 	require.Equal(t, 0, statedb.GetBalance(sender).Sign())
 
-	msg := types.NewMessage(sender, &common.Address{}, 0, new(big.Int), gasLimit, gasPrice, gasPrice, gasPrice, nil, nil, true)
+	msg := newTestMessage(sender, &common.Address{}, 0, new(big.Int), gasLimit, gasPrice, gasPrice, gasPrice, nil, nil, true)
 	header := &types.Header{Number: big.NewInt(100), Time: 1, Difficulty: big.NewInt(1), GasLimit: 1000000}
 	evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})
 
@@ -58,7 +58,7 @@ func TestBalanceCoversGasAndValueTogether(t *testing.T) {
 		statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 		statedb.SetSmiloPay(sender, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
 		statedb.SetBalance(sender, balance, big.NewInt(0))
-		msg := types.NewMessage(sender, &common.Address{2}, 0, value, gasLimit, gasPrice, gasPrice, gasPrice, nil, nil, true)
+		msg := newTestMessage(sender, &common.Address{2}, 0, value, gasLimit, gasPrice, gasPrice, gasPrice, nil, nil, true)
 		evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})
 		_, err := ApplyMessage(evm, msg, new(GasPool).AddGas(header.GasLimit))
 		return err
@@ -85,7 +85,7 @@ func TestSenderWithCodeIsRefused(t *testing.T) {
 	apply := func(isFake bool) error {
 		statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 		statedb.SetCode(sender, []byte{0xB0, 0xB0, 0xFA, 0xCE})
-		msg := types.NewMessage(sender, &common.Address{2}, 0, new(big.Int), 21000, new(big.Int), new(big.Int), new(big.Int), nil, nil, isFake)
+		msg := newTestMessage(sender, &common.Address{2}, 0, new(big.Int), 21000, new(big.Int), new(big.Int), new(big.Int), nil, nil, isFake)
 		evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})
 		_, err := ApplyMessage(evm, msg, new(GasPool).AddGas(header.GasLimit))
 		return err
@@ -116,7 +116,7 @@ func TestNonceMaxIsRefused(t *testing.T) {
 		statedb.SetSmiloPay(sender, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
 		statedb.SetBalance(sender, big.NewInt(1e9), big.NewInt(0))
 		statedb.SetNonce(sender, nonce)
-		msg := types.NewMessage(sender, &common.Address{2}, nonce, new(big.Int), 21000, gasPrice, gasPrice, gasPrice, nil, nil, false)
+		msg := newTestMessage(sender, &common.Address{2}, nonce, new(big.Int), 21000, gasPrice, gasPrice, gasPrice, nil, nil, false)
 		evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})
 		_, err := ApplyMessage(evm, msg, new(GasPool).AddGas(header.GasLimit))
 		return err

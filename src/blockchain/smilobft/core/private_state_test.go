@@ -35,19 +35,19 @@ type callmsg struct {
 	data     []byte
 }
 
-// accessor boilerplate to implement core.Message
-func (m callmsg) From() common.Address         { return m.addr }
-func (m callmsg) FromFrontier() common.Address { return m.addr }
-func (m callmsg) Nonce() uint64                { return 0 }
-func (m callmsg) To() *common.Address          { return m.to }
-func (m callmsg) GasPrice() *big.Int           { return m.gasPrice }
-func (m callmsg) GasFeeCap() *big.Int          { return m.gasPrice }
-func (m callmsg) GasTipCap() *big.Int          { return m.gasPrice }
-func (m callmsg) Gas() uint64                  { return m.gas }
-func (m callmsg) Value() *big.Int              { return m.value }
-func (m callmsg) Data() []byte                 { return m.data }
-func (m callmsg) IsFake() bool                 { return false }
-func (m callmsg) AccessList() types.AccessList { return nil }
+// message returns the call as a core.Message
+func (m callmsg) message() *Message {
+	return &Message{
+		From:      m.addr,
+		To:        m.to,
+		GasLimit:  m.gas,
+		GasPrice:  m.gasPrice,
+		GasFeeCap: m.gasPrice,
+		GasTipCap: m.gasPrice,
+		Value:     m.value,
+		Data:      m.data,
+	}
+}
 
 func ExampleMakeCallHelper() {
 	var (
@@ -357,5 +357,22 @@ func TestPrivateTransaction(t *testing.T) {
 	}
 	if privateState.Exist(pubContractAddr) {
 		t.Error("didn't expect public contract address to exist on private state")
+	}
+}
+
+// newTestMessage builds a message of a test, as types.NewMessage did.
+func newTestMessage(from common.Address, to *common.Address, nonce uint64, amount *big.Int, gasLimit uint64, gasPrice, gasFeeCap, gasTipCap *big.Int, data []byte, accessList types.AccessList, skipAccountChecks bool) *Message {
+	return &Message{
+		From:              from,
+		To:                to,
+		Nonce:             nonce,
+		Value:             amount,
+		GasLimit:          gasLimit,
+		GasPrice:          gasPrice,
+		GasFeeCap:         gasFeeCap,
+		GasTipCap:         gasTipCap,
+		Data:              data,
+		AccessList:        accessList,
+		SkipAccountChecks: skipAccountChecks,
 	}
 }

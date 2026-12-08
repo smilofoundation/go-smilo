@@ -61,7 +61,7 @@ func (cg *callHelper) MakeCall(private bool, key *ecdsa.PrivateKey, to common.Ad
 		return err
 	}
 	defer func() { cg.nonces[from]++ }()
-	msg, err := tx.AsMessage(signer, nil)
+	msg, err := TransactionToMessage(tx, signer, nil)
 	if err != nil {
 		return err
 	}
@@ -77,8 +77,8 @@ func (cg *callHelper) MakeCall(private bool, key *ecdsa.PrivateKey, to common.Ad
 	context := NewEVMBlockContext(&cg.header, bc, &from)
 	txContext := NewEVMTxContext(msg)
 	vmenv := vm.NewEVM(context, txContext, publicState, privateState, params.SmiloTestChainConfig, vm.Config{})
-	sender := vm.AccountRef(msg.From())
-	_, _, err = vmenv.Call(sender, to, msg.Data(), 100000000, new(big.Int), tx.IsPrivate())
+	sender := vm.AccountRef(msg.From)
+	_, _, err = vmenv.Call(sender, to, msg.Data, 100000000, new(big.Int), tx.IsPrivate())
 	return err
 }
 

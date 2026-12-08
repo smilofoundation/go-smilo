@@ -41,7 +41,7 @@ func TestRPCGasCap(t *testing.T) {
 
 func askGas(args ethapi.CallArgs, gasCap uint64) uint64 {
 	msg, _ := args.ToMessage(gasCap, nil)
-	return msg.Gas()
+	return msg.GasLimit
 }
 
 // An estimate which the cap does not allow is refused, with the cap in the error.

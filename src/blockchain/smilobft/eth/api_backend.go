@@ -244,7 +244,7 @@ func (b *EthAPIBackend) GetTd(ctx context.Context, hash common.Hash) *big.Int {
 	return nil
 }
 
-func (b *EthAPIBackend) GetEVM(_ context.Context, msg core.Message, state vm.SmiloAPIState, header *types.Header, vmCfg vm.Config) (*vm.EVM, func() error, error) {
+func (b *EthAPIBackend) GetEVM(_ context.Context, msg *core.Message, state vm.SmiloAPIState, header *types.Header, vmCfg vm.Config) (*vm.EVM, func() error, error) {
 	statedb := state.(EthAPIState)
 	vmError := func() error { return nil }
 	txContext := core.NewEVMTxContext(msg)
@@ -253,8 +253,8 @@ func (b *EthAPIBackend) GetEVM(_ context.Context, msg core.Message, state vm.Smi
 	// Set the private state to public state if contract address is not present in the private state.
 	// Against an empty private state, a transfer to a new account fails: the sender has nothing there.
 	to := common.Address{}
-	if msg.To() != nil {
-		to = *msg.To()
+	if msg.To != nil {
+		to = *msg.To
 	}
 
 	// Should be public, if address is not present in private state

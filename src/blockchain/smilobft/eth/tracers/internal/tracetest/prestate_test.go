@@ -27,7 +27,6 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/rlp"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -42,11 +41,11 @@ import (
 // price is not 0, the beneficiary of a self destruct, ...), and upstream has no test of it in this release.
 // `prestateTracer` is the JavaScript tracer, as it was, and `prestateTracerLegacy` is the same.
 func TestPrestateTracerIsStillTheJavaScriptOne(t *testing.T) {
-	have, err := tracers.New("prestateTracer", new(tracers.Context), nil)
+	have, err := tracers.DefaultDirectory.New("prestateTracer", new(tracers.Context), nil)
 	if err != nil {
 		t.Fatalf("prestateTracer: %v", err)
 	}
-	want, err := tracers.New("prestateTracerLegacy", new(tracers.Context), nil)
+	want, err := tracers.DefaultDirectory.New("prestateTracerLegacy", new(tracers.Context), nil)
 	if err != nil {
 		t.Fatalf("prestateTracerLegacy: %v", err)
 	}
@@ -78,7 +77,7 @@ func TestPrestateTracerIsStillTheJavaScriptOne(t *testing.T) {
 			if err := json.Unmarshal(blob, test); err != nil {
 				t.Fatalf("failed to parse testcase: %v", err)
 			}
-			if err := rlp.DecodeBytes(common.FromHex(test.Input), tx); err != nil {
+			if err := tx.UnmarshalBinary(common.FromHex(test.Input)); err != nil {
 				t.Fatalf("failed to parse testcase input: %v", err)
 			}
 			run := func(name string) json.RawMessage {
@@ -94,6 +93,7 @@ func TestPrestateTracerIsStillTheJavaScriptOne(t *testing.T) {
 						Time:        new(big.Int).SetUint64(uint64(test.Context.Time)),
 						Difficulty:  (*big.Int)(test.Context.Difficulty),
 						GasLimit:    uint64(test.Context.GasLimit),
+						BaseFee:     test.Genesis.BaseFee,
 					}
 					_, statedb = tests.MakePreState(rawdb.NewMemoryDatabase(), test.Genesis.Alloc, false)
 				)
@@ -101,12 +101,12 @@ func TestPrestateTracerIsStillTheJavaScriptOne(t *testing.T) {
 				statedb.SetBalance(origin, statedb.GetBalance(origin), context.BlockNumber)
 				statedb.SetSmiloPay(origin, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
 
-				tracer, err := tracers.New(name, new(tracers.Context), nil)
+				tracer, err := tracers.DefaultDirectory.New(name, new(tracers.Context), nil)
 				if err != nil {
 					t.Fatalf("failed to create %s: %v", name, err)
 				}
 				evm := vm.NewEVM(context, txContext, statedb, statedb, test.Genesis.Config, vm.Config{Debug: true, Tracer: tracer})
-				msg, err := tx.AsMessage(signer, nil)
+				msg, err := core.TransactionToMessage(tx, signer, nil)
 				if err != nil {
 					t.Fatalf("failed to prepare transaction for tracing: %v", err)
 				}

@@ -42,7 +42,7 @@ func applyOnTendermint(t *testing.T, to *common.Address, data []byte, code map[c
 	for address, c := range code {
 		statedb.SetCode(address, c)
 	}
-	msg := types.NewMessage(sender, to, 0, new(big.Int), 200000, gasPrice, gasPrice, gasPrice, data, nil, true)
+	msg := newTestMessage(sender, to, 0, new(big.Int), 200000, gasPrice, gasPrice, gasPrice, data, nil, true)
 	header := &types.Header{Number: big.NewInt(100), Time: 1, Difficulty: big.NewInt(1), GasLimit: 1000000}
 	author := common.HexToAddress("0x3333")
 	evm := vm.NewEVM(NewEVMBlockContext(header, nil, &author), NewEVMTxContext(msg), statedb, statedb, &config, vm.Config{})
@@ -101,9 +101,9 @@ func TestOracleVoteIsFree(t *testing.T) {
 		// bytes are the selector, which are no opcodes which succeed, so the function is tested itself)
 		sender := common.HexToAddress("0x1111")
 		gasPrice := big.NewInt(1000)
-		creation := types.NewMessage(sender, nil, 0, new(big.Int), 200000, gasPrice, gasPrice, gasPrice, vote, nil, true)
+		creation := newTestMessage(sender, nil, 0, new(big.Int), 200000, gasPrice, gasPrice, gasPrice, vote, nil, true)
 		require.False(t, isReimbursable(creation))
-		call := types.NewMessage(sender, &oracle, 0, new(big.Int), 200000, gasPrice, gasPrice, gasPrice, vote, nil, true)
+		call := newTestMessage(sender, &oracle, 0, new(big.Int), 200000, gasPrice, gasPrice, gasPrice, vote, nil, true)
 		require.True(t, isReimbursable(call))
 	})
 }

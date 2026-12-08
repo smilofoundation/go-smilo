@@ -63,7 +63,7 @@ func (p *statePrefetcher) Prefetch(block *types.Block, statedb *state.StateDB, v
 			return
 		}
 		// Convert the transaction into an executable message and pre-cache its sender
-		if _, err := tx.AsMessage(signer, header.BaseFee); err != nil {
+		if _, err := TransactionToMessage(tx, signer, header.BaseFee); err != nil {
 			return // Also invalid block, bail out
 		}
 		statedb.SetTxContext(tx.Hash(), i)
@@ -86,7 +86,7 @@ func (p *statePrefetcher) Prefetch(block *types.Block, statedb *state.StateDB, v
 // the transaction successfully, rather to warm up touched data slots.
 func precacheTransaction(config *params.ChainConfig, bc ChainContext, author *common.Address, gaspool *GasPool, statedb *state.StateDB, vaultstatedb *state.StateDB, header *types.Header, tx *types.Transaction, cfg vm.Config) error {
 	// Convert the transaction into an executable message and pre-cache its sender
-	msg, err := tx.AsMessage(types.MakeSigner(config, header.Number), header.BaseFee)
+	msg, err := TransactionToMessage(tx, types.MakeSigner(config, header.Number), header.BaseFee)
 	if err != nil {
 		return err
 	}
