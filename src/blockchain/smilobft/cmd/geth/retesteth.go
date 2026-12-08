@@ -514,7 +514,7 @@ func (api *RetestethAPI) mineBlock() error {
 		for nonce := statedb.GetNonce(address); ; nonce++ {
 			if tx, ok := m[nonce]; ok {
 				// Try to apply transactions to the state
-				statedb.Prepare(tx.Hash(), txCount)
+				statedb.SetTxContext(tx.Hash(), txCount)
 				snap := statedb.Snapshot()
 
 				receipt, _, err := core.ApplyTransaction(

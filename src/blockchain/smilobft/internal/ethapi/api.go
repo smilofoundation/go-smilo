@@ -1217,6 +1217,7 @@ func DoEstimateGas(ctx context.Context, b Backend, args TransactionArgs, blockNr
 	if value.Cmp(big.NewInt(0)) == 0 {
 		homestead := b.ChainConfig().IsHomestead(new(big.Int).SetInt64(int64(rpc.PendingBlockNumber)))
 		istanbul := b.ChainConfig().IsIstanbul(new(big.Int).SetInt64(int64(rpc.PendingBlockNumber)))
+		shanghai := b.ChainConfig().IsShanghai(b.CurrentHeader().Time)
 		var data []byte
 		if args.Data == nil {
 			data = nil
@@ -1227,8 +1228,8 @@ func DoEstimateGas(ctx context.Context, b Backend, args TransactionArgs, blockNr
 		if args.AccessList != nil {
 			accessList = *args.AccessList
 		}
-		intrinsicGasPublic, _ := core.IntrinsicGas(data, accessList, args.To == nil, homestead, istanbul)
-		intrinsicGasPrivate, _ := core.IntrinsicGas(common.Hex2Bytes(maxPrivateIntrinsicDataHex), accessList, args.To == nil, homestead, istanbul)
+		intrinsicGasPublic, _ := core.IntrinsicGas(data, accessList, args.To == nil, homestead, istanbul, shanghai)
+		intrinsicGasPrivate, _ := core.IntrinsicGas(common.Hex2Bytes(maxPrivateIntrinsicDataHex), accessList, args.To == nil, homestead, istanbul, shanghai)
 
 		if intrinsicGasPrivate > intrinsicGasPublic {
 			if stdmath.MaxUint64-hi < intrinsicGasPrivate-intrinsicGasPublic {

@@ -446,7 +446,7 @@ func (sb *Backend) FinalizeEpoch(chain consensus.ChainReader, header *types.Head
 	if sb.blockchain == nil {
 		sb.blockchain = chain.(*core.BlockChain) // in the case of Finalize() called before the engine start()
 	}
-	state.Prepare(cmn.ACHash(header.Number), len(txs))
+	state.SetTxContext(cmn.ACHash(header.Number), len(txs))
 	receipt, epochInfo, contractsConfig, err := sb.AutonityContractFinalize(header, chain, state, txs, receipts)
 	if err != nil {
 		return nil, nil, nil, err

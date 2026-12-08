@@ -105,7 +105,7 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 	}
 	// Iterate over and process the individual transactions
 	for i, tx := range block.Transactions() {
-		statedb.Prepare(tx.Hash(), i)
+		statedb.SetTxContext(tx.Hash(), i)
 
 		if (p.bc.Config().Istanbul != nil || p.bc.Config().SportDAO != nil) && p.autonityContract != nil {
 			if contractMinGasPrice.Uint64() != 0 {
@@ -125,7 +125,7 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 			//panic(msg)
 		}
 
-		privateState.Prepare(tx.Hash(), i)
+		privateState.SetTxContext(tx.Hash(), i)
 
 		receipt, privateReceipt, err := ApplyTransaction(p.config, p.bc, nil, gp, statedb, privateState, header, tx, usedGas, cfg)
 		if err != nil {
