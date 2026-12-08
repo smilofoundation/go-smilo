@@ -33,3 +33,6 @@ vendor/github.com/ethereum/go-ethereum/crypto/secp256k1/scalar_mult_cgo.go
 vendor/github.com/ethereum/go-ethereum/crypto/secp256k1/scalar_mult_nocgo.go
 vendor/github.com/ethereum/go-ethereum/crypto/secp256k1/secp256.go
 vendor/github.com/ethereum/go-ethereum/crypto/secp256k1/secp256_test.go
+# go-ethereum 1.16.4 moves the bn256 precompile to gnark-crypto (a new module, with its own bn254 code); core/vm keeps the cloudflare implementation.
+vendor/github.com/ethereum/go-ethereum/crypto/bn256/bn256_fast.go
+vendor/github.com/ethereum/go-ethereum/crypto/bn256/cloudflare/gfp_decl.go
