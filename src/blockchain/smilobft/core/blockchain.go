@@ -456,7 +456,13 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 			bc.log.Warn("Enabling snapshot recovery", "chainhead", head.NumberU64(), "diskbase", *layer)
 			recover = true
 		}
-		bc.snaps, _ = snapshot.New(bc.db, bc.stateCache.TrieDB(), bc.cacheConfig.SnapshotLimit, head.Root(), !bc.cacheConfig.SnapshotWait, true, recover)
+		snapconfig := snapshot.Config{
+			CacheSize:  bc.cacheConfig.SnapshotLimit,
+			Recovery:   recover,
+			NoBuild:    false,
+			AsyncBuild: !bc.cacheConfig.SnapshotWait,
+		}
+		bc.snaps, _ = snapshot.New(snapconfig, bc.db, bc.stateCache.TrieDB(), head.Root())
 	}
 	bc.wg.Add(1)
 	go func() {
@@ -817,7 +823,7 @@ func (bc *BlockChain) SnapSyncCommitHead(hash common.Hash) error {
 	if block == nil {
 		return fmt.Errorf("non existent block [%x..]", hash[:4])
 	}
-	if _, err := trie.NewStateTrie(common.Hash{}, block.Root(), bc.stateCache.TrieDB()); err != nil {
+	if _, err := trie.NewStateTrie(trie.StateTrieID(block.Root()), bc.stateCache.TrieDB()); err != nil {
 		return err
 	}
 	// fetch the contracts config from the state, as it is not part of the state snapshot (Autonity 1.1.1)
@@ -958,6 +964,12 @@ func (bc *BlockChain) StateAt(root common.Hash) (*state.StateDB, *state.StateDB,
 }
 
 // StateCache returns the caching database underpinning the blockchain instance.
+// TrieDB retrieves the low level trie database of the public state, used for interacting
+// with trie nodes (the downloaders ask it for the node scheme).
+func (bc *BlockChain) TrieDB() *trie.Database {
+	return bc.stateCache.TrieDB()
+}
+
 func (bc *BlockChain) StateCache() (state.Database, state.Database) {
 	return bc.stateCache, bc.privateStateCache
 }
@@ -1299,14 +1311,14 @@ func (bc *BlockChain) Stop() {
 		if number := bc.CurrentBlock().NumberU64(); number > offset {
 			recent := bc.GetBlockByNumber(number - offset)
 			bc.log.Info("Writing cached dirty trie to disk", "block", recent.Number(), "hash", recent.Hash(), "root", recent.Root())
-			if err := triedb.Commit(recent.Root(), true, nil); err != nil {
+			if err := triedb.Commit(recent.Root(), true); err != nil {
 				bc.log.Error("Failed to commit recent state trie", "err", err)
 			}
 		}
 
 		if snapBase != (common.Hash{}) {
 			bc.log.Info("Writing snapshot state to disk", "root", snapBase)
-			if err := triedb.Commit(snapBase, true, nil); err != nil {
+			if err := triedb.Commit(snapBase, true); err != nil {
 				bc.log.Error("Failed to commit recent state trie", "err", err)
 			}
 		}
@@ -1833,14 +1845,14 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 		}
 		// Explicit commit for privateStateTriedb
 		privateTriedb := bc.privateStateCache.TrieDB()
-		if err := privateTriedb.Commit(vaultRoot, false, nil); err != nil {
+		if err := privateTriedb.Commit(vaultRoot, false); err != nil {
 			return err
 		}
 	}
 
 	// If we're running an archive node, always flush
 	if bc.cacheConfig.TrieDirtyDisabled {
-		if err := triedb.Commit(root, false, nil); err != nil {
+		if err := triedb.Commit(root, false); err != nil {
 			return err
 		}
 	} else {
@@ -1874,7 +1886,7 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 						bc.log.Info("State in memory for too long, committing", "time", bc.gcproc, "allowance", bc.cacheConfig.TrieTimeLimit, "optimum", float64(chosen-lastWrite)/TriesInMemory)
 					}
 					// Flush an entire trie and restart the counters
-					triedb.Commit(header.Root, true, nil) // nolint
+					triedb.Commit(header.Root, true) // nolint
 					lastWrite = chosen
 					bc.gcproc = 0
 				}

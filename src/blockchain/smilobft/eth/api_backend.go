@@ -540,7 +540,7 @@ func (s EthAPIState) GetStorageProof(addr common.Address, h common.Hash) ([][]by
 	return s.state.GetStorageProof(addr, h)
 }
 
-func (s EthAPIState) StorageTrie(addr common.Address) state.Trie {
+func (s EthAPIState) StorageTrie(addr common.Address) (state.Trie, error) {
 	if s.privateState.Exist(addr) {
 		return s.privateState.StorageTrie(addr)
 	}

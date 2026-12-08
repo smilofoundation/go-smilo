@@ -241,7 +241,7 @@ func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common
 	}
 
 	// Set the receipt logs and create the bloom filter.
-	receipt.Logs = statedb.GetLogs(tx.Hash(), blockHash)
+	receipt.Logs = statedb.GetLogs(tx.Hash(), blockNumber.Uint64(), blockHash)
 	receipt.Bloom = types.CreateBloom(types.Receipts{receipt})
 	receipt.BlockHash = blockHash
 	receipt.BlockNumber = blockNumber
@@ -263,7 +263,7 @@ func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common
 			privateReceipt.ContractAddress = crypto.CreateAddress(vmenv.TxContext.Origin, tx.Nonce())
 		}
 
-		privateReceipt.Logs = privateState.GetLogs(tx.Hash(), blockHash)
+		privateReceipt.Logs = privateState.GetLogs(tx.Hash(), blockNumber.Uint64(), blockHash)
 		privateReceipt.Bloom = types.CreateBloom(types.Receipts{privateReceipt})
 	}
 
