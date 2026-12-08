@@ -114,3 +114,5 @@ python3 -I .github/scripts/replay-upstream.py /path/to/geth v1.9.8..v1.9.9
   `gh api '/repos/ethereum/go-ethereum/security-advisories?per_page=100&state=published' --jq '.[]|"\(.cve_id) \(.vulnerabilities[0].vulnerable_version_range)"'`
 - Verify as for an [Autonity release](autonity-release.md), including the end to end and Docker tests.
 - Write down every consensus or database format change. Existing chains need to know whether they can upgrade.
+
+- The Merge chain code (go-ethereum 3038e480f, 1.10.14, never taken before): `core.ForkChoice`, `writeBlockWithState` only stores, `writeBlockAndSetHead` sets the head, `InsertBlockWithoutSetHead`, `SetCanonical`. The beacon engine, the payload building and the engine API are a later step; chains without a terminal total difficulty decide the head by total difficulty as before.

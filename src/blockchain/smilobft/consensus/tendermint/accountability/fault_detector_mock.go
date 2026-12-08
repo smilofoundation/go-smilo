@@ -16,6 +16,7 @@ import (
 	state "go-smilo/src/blockchain/smilobft/core/state"
 	types "go-smilo/src/blockchain/smilobft/core/types"
 	params "go-smilo/src/blockchain/smilobft/params"
+	big "math/big"
 	reflect "reflect"
 
 	common "github.com/ethereum/go-ethereum/common"
@@ -146,6 +147,20 @@ func (m *MockChainContext) Engine() consensus.Engine {
 func (mr *MockChainContextMockRecorder) Engine() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Engine", reflect.TypeOf((*MockChainContext)(nil).Engine))
+}
+
+// GetTd mocks base method.
+func (m *MockChainContext) GetTd(hash common.Hash, number uint64) *big.Int {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetTd", hash, number)
+	ret0, _ := ret[0].(*big.Int)
+	return ret0
+}
+
+// GetTd indicates an expected call of GetTd.
+func (mr *MockChainContextMockRecorder) GetTd(hash, number interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTd", reflect.TypeOf((*MockChainContext)(nil).GetTd), hash, number)
 }
 
 // EpochByHeight mocks base method.

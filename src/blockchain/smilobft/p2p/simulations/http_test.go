@@ -270,9 +270,13 @@ func (t *TestAPI) Events(ctx context.Context) (*rpc.Subscription, error) {
 
 	rpcSub := notifier.CreateSubscription()
 
+	// Subscribe to the feed before Events returns: the client calls Add as soon as it has its subscription, and
+	// an event sent before the goroutine below subscribed would be lost (the test then waited for it until its
+	// timeout).
+	events := make(chan int64)
+	sub := t.feed.Subscribe(events)
+
 	go func() {
-		events := make(chan int64)
-		sub := t.feed.Subscribe(events)
 		defer sub.Unsubscribe()
 
 		for {
