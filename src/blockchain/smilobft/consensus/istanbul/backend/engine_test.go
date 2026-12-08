@@ -183,7 +183,7 @@ func makeBlockWithoutSeal(chain *core.BlockChain, engine *Backend, parent *types
 	block, _ := engine.Finalize(chain, header, state, nil, nil, nil, nil)
 
 	// Write state changes to db
-	root, err := state.Commit(chain.Config().IsEIP158(block.Header().Number))
+	root, err := state.Commit(0, chain.Config().IsEIP158(block.Header().Number))
 	if err != nil {
 		return nil, fmt.Errorf("state write error: %v", err)
 	}

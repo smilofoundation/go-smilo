@@ -29,7 +29,7 @@ func TestSnapshotKeepsSmiloPay(t *testing.T) {
 	require.NoError(t, err)
 	state.AddBalance(holder, big.NewInt(1000000000), block)
 	state.SetSmiloPay(holder, big.NewInt(1234))
-	root, err := state.Commit(false)
+	root, err := state.Commit(0, false)
 	require.NoError(t, err)
 	require.NoError(t, db.TrieDB().Commit(root, false))
 
@@ -54,9 +54,9 @@ func TestSnapshotKeepsSmiloPay(t *testing.T) {
 		s.AddBalance(other, big.NewInt(7), later)
 		s.SetSmiloPay(other, big.NewInt(99))
 	}
-	withSnapshot, err := onSnapshot.Commit(false)
+	withSnapshot, err := onSnapshot.Commit(0, false)
 	require.NoError(t, err)
-	without, err := onTrie.Commit(false)
+	without, err := onTrie.Commit(0, false)
 	require.NoError(t, err)
 	require.Equal(t, without, withSnapshot)
 

@@ -486,7 +486,7 @@ func (sb *Backend) FinalizeAndAssemble(chain consensus.ChainReader, header *type
 	header.Epoch = epochInfo
 
 	// Assemble and return the final block for sealing
-	return types.NewBlockWithWithdrawals(header, txs, nil, *receipts, withdrawals, new(trie.Trie)), contractsConfig, nil
+	return types.NewBlockWithWithdrawals(header, txs, nil, *receipts, withdrawals, trie.NewStackTrie(nil)), contractsConfig, nil
 }
 
 // AutonityContractFinalize is called to finalize the protocol contracts. It returns as well the

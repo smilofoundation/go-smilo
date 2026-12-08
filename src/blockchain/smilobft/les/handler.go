@@ -47,6 +47,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/p2p/discv5"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/trie"
+	lestrie "go-smilo/src/blockchain/smilobft/trie"
 )
 
 var errTooManyInvalidRequest = errors.New("too many invalid requests made")
@@ -732,7 +733,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 						atomic.AddUint32(&p.invalidCount, 1)
 						continue
 					}
-					code, err := statedb.ContractCode(common.BytesToHash(request.AccKey), common.BytesToHash(account.CodeHash))
+					code, err := statedb.ContractCode(common.Address{}, common.BytesToHash(account.CodeHash))
 					if err != nil {
 						p.Log().Warn("Failed to retrieve account code", "block", header.Number, "hash", header.Hash(), "account", common.BytesToHash(request.AccKey), "codehash", common.BytesToHash(account.CodeHash), "err", err)
 						continue
@@ -920,14 +921,16 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 							atomic.AddUint32(&p.invalidCount, 1)
 							continue
 						}
-						trie, err = statedb.OpenStorageTrie(root, common.BytesToHash(request.AccKey), account.Root)
+						// The request carries the hash of the address of the account (the wire format of
+						// the light protocol did not change): open the storage trie by it.
+						trie, err = lestrie.NewStateTrie(lestrie.StorageTrieID(root, common.BytesToHash(request.AccKey), account.Root), statedb.TrieDB())
 						if trie == nil || err != nil {
 							p.Log().Warn("Failed to open storage trie for proof", "block", header.Number, "hash", header.Hash(), "account", common.BytesToHash(request.AccKey), "root", account.Root, "err", err)
 							continue
 						}
 					}
 					// Prove the user's request from the account or stroage trie
-					if err := trie.Prove(request.Key, request.FromLevel, nodes); err != nil {
+					if err := trie.Prove(request.Key, nodes); err != nil {
 						p.Log().Warn("Failed to prove state request", "block", header.Number, "hash", header.Hash(), "err", err)
 						continue
 					}
@@ -1008,7 +1011,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 						auxBytes += len(data)
 					} else {
 						if auxTrie != nil {
-							auxTrie.Prove(request.Key, request.FromLevel, nodes)
+							auxTrie.Prove(request.Key, nodes)
 						}
 						if request.AuxReq != 0 {
 							data := pm.getHelperTrieAuxData(request)
@@ -1183,7 +1186,7 @@ func (pm *ProtocolManager) getAccount(triedb *trie.Database, root, hash common.H
 	if err != nil {
 		return state.Account{}, err
 	}
-	blob, err := trie.TryGet(hash[:])
+	blob, err := trie.Get(hash[:])
 	if err != nil {
 		return state.Account{}, err
 	}

@@ -118,7 +118,7 @@ func (r *BlockRequest) Validate(db ethdb.Database, msg *Msg) error {
 	if header == nil {
 		return errHeaderUnavailable
 	}
-	if header.TxHash != types.DeriveSha(types.Transactions(body.Transactions), new(trie.Trie)) {
+	if header.TxHash != types.DeriveSha(types.Transactions(body.Transactions), trie.NewStackTrie(nil)) {
 		return errTxHashMismatch
 	}
 	if header.UncleHash != types.CalcUncleHash(body.Uncles) {
@@ -176,7 +176,7 @@ func (r *ReceiptsRequest) Validate(db ethdb.Database, msg *Msg) error {
 	if r.Header == nil {
 		return errHeaderUnavailable
 	}
-	if r.Header.ReceiptHash != types.DeriveSha(receipt, new(trie.Trie)) {
+	if r.Header.ReceiptHash != types.DeriveSha(receipt, trie.NewStackTrie(nil)) {
 		return errReceiptHashMismatch
 	}
 	// Validations passed, store and return
@@ -209,7 +209,7 @@ func (r *TrieRequest) Request(reqID uint64, peer *peer) error {
 	peer.Log().Debug("Requesting trie proof", "root", r.Id.Root, "key", r.Key)
 	req := ProofReq{
 		BHash:  r.Id.BlockHash,
-		AccKey: r.Id.AccKey,
+		AccKey: accountKey(r.Id.AccountAddress),
 		Key:    r.Key,
 	}
 	return peer.RequestProofs(reqID, r.GetCost(peer), []ProofReq{req})
@@ -263,7 +263,7 @@ func (r *CodeRequest) Request(reqID uint64, peer *peer) error {
 	peer.Log().Debug("Requesting code data", "hash", r.Hash)
 	req := CodeReq{
 		BHash:  r.Id.BlockHash,
-		AccKey: r.Id.AccKey,
+		AccKey: accountKey(r.Id.AccountAddress),
 	}
 	return peer.RequestCode(reqID, r.GetCost(peer), []CodeReq{req})
 }
@@ -546,4 +546,14 @@ func (db *readTraceDB) Get(k []byte) ([]byte, error) {
 func (db *readTraceDB) Has(key []byte) (bool, error) {
 	_, err := db.Get(key)
 	return err == nil, nil
+}
+
+// accountKey is what the light protocol sends to name an account: the hash of its address, as
+// it always did (go-ethereum 1.12 sends the address itself, which an old server would not
+// understand). No account, no key.
+func accountKey(address []byte) []byte {
+	if len(address) == 0 {
+		return nil
+	}
+	return crypto.Keccak256(address)
 }

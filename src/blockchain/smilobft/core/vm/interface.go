@@ -82,8 +82,8 @@ type StateDB interface {
 	//GetState(common.Address, common.Hash) common.Hash
 	//SetState(common.Address, common.Hash, common.Hash)
 
-	Suicide(common.Address) bool
-	HasSuicided(common.Address) bool
+	SelfDestruct(common.Address)
+	HasSelfDestructed(common.Address) bool
 
 	// Exist reports whether the given account exists in state.
 	// Notably this should also return true for suicided accounts.

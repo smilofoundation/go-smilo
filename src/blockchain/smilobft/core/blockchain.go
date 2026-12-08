@@ -132,8 +132,8 @@ const (
 // that's resident in a blockchain.
 type CacheConfig struct {
 	TrieCleanLimit      int           // Memory allowance (MB) to use for caching trie nodes in memory
-	TrieCleanJournal    string        // Disk journal for saving clean cache entries.
-	TrieCleanRejournal  time.Duration // Time interval to dump clean cache to disk periodically
+	TrieCleanJournal    string        // Deprecated: the clean cache is not saved to disk any more (go-ethereum 1.12), kept for the configuration files
+	TrieCleanRejournal  time.Duration // Deprecated: as TrieCleanJournal
 	TrieCleanNoPrefetch bool          // Whether to disable heuristic state prefetching for followup blocks
 	TrieDirtyLimit      int           // Memory limit (MB) at which to start flushing dirty trie nodes to disk
 	TrieDirtyDisabled   bool          // Whether to disable trie write caching and GC altogether (archive node)
@@ -281,7 +281,6 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 		triegc:      prque.New[int64, common.Hash](nil),
 		stateCache: state.NewDatabaseWithConfig(db, &trie.Config{
 			Cache:     cacheConfig.TrieCleanLimit,
-			Journal:   cacheConfig.TrieCleanJournal,
 			Preimages: cacheConfig.Preimages,
 		}),
 		quit:           make(chan struct{}),
@@ -478,19 +477,6 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 		// (the flake of TestTransactionIndices, reproduced by delaying the subscription).
 		headCh := make(chan ChainHeadEvent, 1) // Buffered to avoid locking up the event feed
 		go bc.maintainTxIndex(txIndexBlock, headCh, bc.SubscribeChainHeadEvent(headCh))
-	}
-	// If periodic cache journal is required, spin it up.
-	if bc.cacheConfig.TrieCleanRejournal > 0 {
-		if bc.cacheConfig.TrieCleanRejournal < time.Minute {
-			bc.log.Warn("Sanitizing invalid trie cache journal time", "provided", bc.cacheConfig.TrieCleanRejournal, "updated", time.Minute)
-			bc.cacheConfig.TrieCleanRejournal = time.Minute
-		}
-		triedb := bc.stateCache.TrieDB()
-		bc.wg.Add(1)
-		go func() {
-			defer bc.wg.Done()
-			triedb.SaveCachePeriodically(bc.cacheConfig.TrieCleanJournal, bc.cacheConfig.TrieCleanRejournal, bc.quit)
-		}()
 	}
 	return bc, nil
 }
@@ -1260,7 +1246,7 @@ func (bc *BlockChain) TrieNode(hash common.Hash) ([]byte, error) {
 // ContractCode retrieves a blob of data associated with a contract hash
 // either from ephemeral in-memory cache, or from persistent storage.
 func (bc *BlockChain) ContractCode(hash common.Hash) ([]byte, error) {
-	return bc.stateCache.ContractCode(common.Hash{}, hash)
+	return bc.stateCache.ContractCode(common.Address{}, hash)
 }
 
 // ContractCodeWithPrefix retrieves a blob of data associated with a contract
@@ -1329,15 +1315,9 @@ func (bc *BlockChain) Stop() {
 			bc.log.Error("Dangling trie nodes after full cleanup")
 		}
 	}
-	// Flush the collected preimages to disk
-	if err := bc.stateCache.TrieDB().CommitPreimages(); err != nil {
-		log.Error("Failed to commit trie preimages", "err", err)
-	}
-	// Ensure all live cached entries be saved into disk, so that we can skip
-	// cache warmup when node restarts.
-	if bc.cacheConfig.TrieCleanJournal != "" {
-		triedb := bc.stateCache.TrieDB()
-		triedb.SaveCache(bc.cacheConfig.TrieCleanJournal) // nolint
+	// Close the trie database, it flushes the collected preimages to disk.
+	if err := bc.stateCache.TrieDB().Close(); err != nil {
+		log.Error("Failed to close trie db", "err", err)
 	}
 	bc.log.Info("Blockchain stopped")
 }
@@ -1830,7 +1810,7 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 	// ask for the head's once the database is closed.
 	bc.hc.tdCache.Add(block.Hash(), new(big.Int).Set(externTd))
 	// Commit all cached state changes into underlying memory database.
-	root, err := state.Commit(bc.chainConfig.IsEIP158(block.Number()))
+	root, err := state.Commit(block.NumberU64(), bc.chainConfig.IsEIP158(block.Number()))
 	if err != nil {
 		return err
 	}
@@ -1839,7 +1819,7 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 	// Quorum
 	// Write private state changes to database
 	if privateState != nil {
-		vaultRoot, err := privateState.Commit(bc.chainConfig.IsEIP158(block.Number()))
+		vaultRoot, err := privateState.Commit(block.NumberU64(), bc.chainConfig.IsEIP158(block.Number()))
 		if err != nil {
 			return err
 		}
@@ -2281,7 +2261,7 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 		substart = time.Now()
 		// Smilo VAULT
 		// Write vault state changes to database
-		if privateStateRoot, err = privateState.Commit(bc.Config().IsEIP158(block.Number())); err != nil {
+		if privateStateRoot, err = privateState.Commit(block.NumberU64(), bc.Config().IsEIP158(block.Number())); err != nil {
 			return it.index, err
 		}
 		if err := WritePrivateStateRoot(bc.db, block.Root(), privateStateRoot); err != nil {

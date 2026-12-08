@@ -25,6 +25,10 @@ func encodeBlockNumber(number uint64) []byte {
 
 func GetPrivateStateRoot(db ethdb.Database, blockRoot common.Hash) common.Hash {
 	root, _ := db.Get(append(privateRootPrefix, blockRoot[:]...))
+	if len(root) == 0 {
+		// A block without private state: the trie database refuses a zero root.
+		return types.EmptyRootHash
+	}
 	return common.BytesToHash(root)
 }
 

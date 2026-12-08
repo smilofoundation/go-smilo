@@ -110,7 +110,7 @@ func TestHandleNewBlockMessage_whenNotAProposedBlock(t *testing.T) {
 		Root:      cmn.StringToHash("someroot"),
 		GasLimit:  1,
 		MixDigest: types.SportDigest,
-	}, nil, nil, nil, new(trie.Trie)), t)
+	}, nil, nil, nil, trie.NewStackTrie(nil)), t)
 
 	handled, err := backend.HandleMsg(arbitraryAddress, arbitraryP2PMessage, nil)
 
@@ -135,7 +135,7 @@ func TestHandleNewBlockMessage_whenFailToDecode(t *testing.T) {
 		Number:    big.NewInt(1),
 		GasLimit:  1,
 		MixDigest: types.SportDigest,
-	}, nil, nil, nil, new(trie.Trie)), t)
+	}, nil, nil, nil, trie.NewStackTrie(nil)), t)
 
 	handled, err := backend.HandleMsg(arbitraryAddress, arbitraryP2PMessage, nil)
 

@@ -85,14 +85,14 @@ func (odr *testOdr) Retrieve(ctx context.Context, req OdrRequest) error {
 		}
 	case *TrieRequest:
 		var id *trie.ID
-		if len(req.Id.AccKey) > 0 {
-			id = trie.StorageTrieID(req.Id.StateRoot, common.BytesToHash(req.Id.AccKey), req.Id.Root)
+		if len(req.Id.AccountAddress) > 0 {
+			id = trie.StorageTrieID(req.Id.StateRoot, crypto.Keccak256Hash(req.Id.AccountAddress), req.Id.Root)
 		} else {
 			id = trie.StateTrieID(req.Id.Root)
 		}
 		t, _ := trie.New(id, trie.NewDatabase(odr.sdb))
 		nodes := NewNodeSet()
-		t.Prove(req.Key, 0, nodes)
+		t.Prove(req.Key, nodes)
 		req.Proof = nodes
 	case *CodeRequest:
 		req.Data = rawdb.ReadCode(odr.sdb, req.Hash)
