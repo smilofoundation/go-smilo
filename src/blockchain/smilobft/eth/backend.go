@@ -58,6 +58,7 @@ import (
 	tendermintcore "go-smilo/src/blockchain/smilobft/consensus/tendermint/core"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"go-smilo/src/blockchain/smilobft/core/bloombits"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state/pruner"
@@ -112,7 +113,7 @@ type Smilo struct {
 	consensusServer  *p2p.Server
 
 	// Handlers
-	txPool             *core.TxPool
+	txPool             *txpool.TxPool
 	blockchain         *core.BlockChain
 	handler            *handler
 	lesServer          LesServer
@@ -340,7 +341,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		config.TxPool.Blacklist = stack.ResolvePath(config.TxPool.Blacklist)
 	}
 
-	eth.txPool = core.NewTxPool(config.TxPool, chainConfig, eth.blockchain)
+	eth.txPool = txpool.NewTxPool(config.TxPool, chainConfig, eth.blockchain)
 	*txSender = eth.txPool.AddLocal
 
 	// Permit the downloader to use the trie cache allowance during fast sync
@@ -766,7 +767,7 @@ func (s *Smilo) Miner() *miner.Miner               { return s.miner }
 
 func (s *Smilo) AccountManager() *accounts.Manager  { return s.accountManager }
 func (s *Smilo) BlockChain() *core.BlockChain       { return s.blockchain }
-func (s *Smilo) TxPool() *core.TxPool               { return s.txPool }
+func (s *Smilo) TxPool() *txpool.TxPool               { return s.txPool }
 func (s *Smilo) EventMux() *cmn.TypeMux             { return s.eventMux }
 func (s *Smilo) Engine() consensus.Engine           { return s.engine }
 func (s *Smilo) ChainDb() ethdb.Database            { return s.chainDb }

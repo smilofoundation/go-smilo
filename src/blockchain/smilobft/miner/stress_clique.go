@@ -35,6 +35,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/accounts/keystore"
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/eth"
 	"go-smilo/src/blockchain/smilobft/eth/downloader"
@@ -200,7 +201,7 @@ func makeSealer(genesis *core.Genesis) (*node.Node, *eth.Smilo, error) {
 			SyncMode:        downloader.FullSync,
 			DatabaseCache:   256,
 			DatabaseHandles: 256,
-			TxPool:          core.DefaultTxPoolConfig,
+			TxPool:          txpool.DefaultConfig,
 			GPO:             eth.DefaultConfig.GPO,
 			Miner: miner.Config{
 				GasFloor: genesis.GasLimit * 9 / 10,

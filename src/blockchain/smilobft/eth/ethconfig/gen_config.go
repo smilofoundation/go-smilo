@@ -12,6 +12,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/sportdao"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/config"
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"go-smilo/src/blockchain/smilobft/eth/downloader"
 	"go-smilo/src/blockchain/smilobft/eth/gasprice"
 	"go-smilo/src/blockchain/smilobft/miner"
@@ -57,7 +58,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		Istanbul                 istanbul.Config
 		SportDAO                 sportdao.Config
 		Tendermint               config.Config
-		TxPool                   core.TxPoolConfig
+		TxPool                   txpool.Config
 		GPO                      gasprice.Config
 		EnablePreimageRecording  bool
 		EnableNodePermissionFlag bool
@@ -167,7 +168,7 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		Istanbul                 *istanbul.Config
 		SportDAO                 *sportdao.Config
 		Tendermint               *config.Config
-		TxPool                   *core.TxPoolConfig
+		TxPool                   *txpool.Config
 		GPO                      *gasprice.Config
 		EnablePreimageRecording  *bool
 		EnableNodePermissionFlag *bool

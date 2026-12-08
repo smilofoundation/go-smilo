@@ -41,6 +41,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/les/flowcontrol"
@@ -195,9 +196,9 @@ func newTestProtocolManager(lightSync bool, blocks int, odr *LesOdr, indexers []
 		chain, _ = light.NewLightChain(odr, gspec.Config, engine, nil)
 	} else {
 		chain = simulation.Blockchain()
-		config := core.DefaultTxPoolConfig
+		config := txpool.DefaultConfig
 		config.Journal = ""
-		pool = core.NewTxPool(config, gspec.Config, simulation.Blockchain())
+		pool = txpool.NewTxPool(config, gspec.Config, simulation.Blockchain())
 	}
 
 	// Create contract registrar

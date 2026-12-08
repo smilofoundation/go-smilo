@@ -1,6 +1,7 @@
-package core
+package txpool
 
 import (
+	"go-smilo/src/blockchain/smilobft/core"
 	"math/big"
 	"testing"
 
@@ -41,7 +42,7 @@ func TestPoolChecksSmiloPayOnAutonityChains(t *testing.T) {
 	statedb.AddBalance(from, big.NewInt(1000000000), big.NewInt(0))
 
 	tx := pricedTransaction(0, 100000, big.NewInt(1), key)
-	require.Equal(t, ErrInsufficientSmiloPay, pool.AddRemote(tx))
+	require.Equal(t, core.ErrInsufficientSmiloPay, pool.AddRemote(tx))
 
 	statedb.SetSmiloPay(from, big.NewInt(100000))
 	require.NoError(t, pool.AddRemote(tx))
@@ -57,6 +58,6 @@ func TestPoolWithoutGas(t *testing.T) {
 	key, _ := crypto.GenerateKey()
 	statedb.AddBalance(crypto.PubkeyToAddress(key.PublicKey), big.NewInt(1000), big.NewInt(0))
 
-	require.Equal(t, ErrInvalidGasPrice, pool.AddRemote(pricedTransaction(0, 100000, big.NewInt(1), key)))
+	require.Equal(t, core.ErrInvalidGasPrice, pool.AddRemote(pricedTransaction(0, 100000, big.NewInt(1), key)))
 	require.NoError(t, pool.AddRemote(pricedTransaction(0, 100000, big.NewInt(0), key)))
 }

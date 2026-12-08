@@ -21,6 +21,7 @@ import (
 	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130/bindings"
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/internal/ethapi"
@@ -77,7 +78,7 @@ type FaultDetector struct {
 	tendermintMsgSub *cmn.TypeMuxSubscription
 	messageEventCh   <-chan events.MessageEventer
 
-	txPool     *core.TxPool
+	txPool     *txpool.TxPool
 	ethBackend ethapi.Backend
 	txOpts     *bind.TransactOpts // transactor options for accountability events
 
@@ -117,7 +118,7 @@ func NewFaultDetector(
 	nodeAddress common.Address,
 	sub *cmn.TypeMuxSubscription,
 	ms *engineCore.MsgStore,
-	txPool *core.TxPool,
+	txPool *txpool.TxPool,
 	ethBackend ethapi.Backend,
 	nodeKey *ecdsa.PrivateKey,
 	protocolContracts *autonity.ProtocolContracts,

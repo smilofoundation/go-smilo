@@ -36,6 +36,7 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -92,7 +93,7 @@ type BlockChain interface {
 type txPool interface {
 	AddRemotes(txs []*types.Transaction) []error
 	AddRemotesSync(txs []*types.Transaction) []error
-	Status(hashes []common.Hash) []core.TxStatus
+	Status(hashes []common.Hash) []txpool.TxStatus
 }
 
 type ProtocolManager struct {
@@ -1067,7 +1068,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 					}
 					hash := tx.Hash()
 					stats[i] = pm.txStatus(hash)
-					if stats[i].Status == core.TxStatusUnknown {
+					if stats[i].Status == txpool.TxStatusUnknown {
 						addFn := pm.txpool.AddRemotes
 						// Add txs synchronously for testing purpose
 						if pm.addTxsSync {
@@ -1220,9 +1221,9 @@ func (pm *ProtocolManager) txStatus(hash common.Hash) light.TxStatus {
 	var stat light.TxStatus
 	stat.Status = pm.txpool.Status([]common.Hash{hash})[0]
 	// If the transaction is unknown to the pool, try looking it up locally
-	if stat.Status == core.TxStatusUnknown {
+	if stat.Status == txpool.TxStatusUnknown {
 		if tx, blockHash, blockNumber, txIndex := rawdb.ReadTransaction(pm.chainDb, hash); tx != nil {
-			stat.Status = core.TxStatusIncluded
+			stat.Status = txpool.TxStatusIncluded
 			stat.Lookup = &rawdb.LegacyTxLookupEntry{BlockHash: blockHash, BlockIndex: blockNumber, Index: txIndex}
 		}
 	}
