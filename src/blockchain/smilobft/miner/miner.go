@@ -249,6 +249,11 @@ func (self *Miner) SetExtra(extra []byte) error {
 	return nil
 }
 
+// BuildPayload builds the payload which a consensus layer asked for through the Engine API.
+func (self *Miner) BuildPayload(args *BuildPayloadArgs) (*Payload, error) {
+	return self.worker.buildPayload(args)
+}
+
 // SetRecommitInterval sets the interval for sealing work resubmitting.
 func (self *Miner) SetRecommitInterval(interval time.Duration) {
 	self.worker.setRecommitInterval(interval)

@@ -479,9 +479,19 @@ func (self *worker) push(work *Work) {
 
 // makeCurrent creates a new environment for the current cycle.
 func (self *worker) makeCurrent(parent *types.Block, header *types.Header) error {
-	publicState, privateState, err := self.chain.StateAt(parent.Root())
+	work, err := self.makeWork(parent, header)
 	if err != nil {
 		return err
+	}
+	self.current = work
+	return nil
+}
+
+// makeWork creates a new environment on top of the parent, without making it the current one.
+func (self *worker) makeWork(parent *types.Block, header *types.Header) (*Work, error) {
+	publicState, privateState, err := self.chain.StateAt(parent.Root())
+	if err != nil {
+		return nil, err
 	}
 	work := &Work{
 		config:       self.config,
@@ -505,8 +515,7 @@ func (self *worker) makeCurrent(parent *types.Block, header *types.Header) error
 	}
 	// Keep track of transactions which return errors so they can be removed
 	work.tcount = 0
-	self.current = work
-	return nil
+	return work, nil
 }
 
 func (self *worker) commitNewWork(timestamp int64) {
@@ -543,6 +552,7 @@ func (self *worker) commitNewWork(timestamp int64) {
 	if atomic.LoadInt32(&self.mining) == 1 {
 		header.Coinbase = self.coinbase
 	}
+	self.setBaseFee(header, parent)
 	if err := self.engine.Prepare(self.chain, header); err != nil {
 		log.Error("Failed to prepare header for mining", "err", err)
 		return

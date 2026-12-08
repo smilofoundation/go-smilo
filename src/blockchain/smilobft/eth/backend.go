@@ -49,6 +49,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/accounts"
 	"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/beacon"
 	"go-smilo/src/blockchain/smilobft/consensus/clique"
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/consensus/sport"
@@ -116,6 +117,7 @@ type Smilo struct {
 	txPool             *txpool.TxPool
 	blockchain         *core.BlockChain
 	handler            *handler
+	merger             *consensus.Merger // The manager for the eth1/2 transition
 	lesServer          LesServer
 	ethDialCandidates  enode.Iterator
 	snapDialCandidates enode.Iterator
@@ -247,6 +249,9 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	// so the channel has a double buffer)
 	afdDispatchCh := make(chan events.MessageEventer, 10000)
 	consEngine := CreateConsensusEngine(stack, chainConfig, config, config.Miner.Notify, config.Miner.Noverify, chainDb, &vmConfig, evMux, msgStore, afdDispatchCh)
+	// A chain with a terminal total difficulty is driven by a consensus layer after it: wrap the engine (never for
+	// the BFT engines, and never for a chain without one).
+	consEngine = beacon.Wrap(chainConfig, consEngine)
 	if cons != nil {
 		consEngine = cons(consEngine)
 	}
@@ -266,6 +271,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		topologySelector:  NewGraphTopology(maxFullMeshPeers),
 		consensusServer:   stack.ConsensusServer(),
 		engine:            consEngine,
+		merger:            consensus.NewMerger(chainDb),
 		closeBloomHandler: make(chan struct{}),
 		networkID:         config.NetworkId,
 		gasPrice:          config.Miner.GasPrice,
@@ -364,6 +370,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		EventMux:           eth.eventMux,
 		Checkpoint:         checkpoint,
 		RequiredBlocks:     config.RequiredBlocks,
+		Merger:             eth.merger,
 
 		PublicKey:                &stack.GetNodeKey().PublicKey,
 		EnableNodePermissionFlag: config.EnableNodePermissionFlag,
@@ -781,6 +788,12 @@ func (s *Smilo) NetVersion() uint64                 { return s.networkID }
 func (s *Smilo) BloomIndexer() *core.ChainIndexer   { return s.bloomIndexer }
 func (s *Smilo) Downloader() *downloader.Downloader { return s.handler.downloader }
 func (s *Smilo) Synced() bool                       { return atomic.LoadUint32(&s.handler.acceptTxs) == 1 }
+func (s *Smilo) SetSynced()                         { atomic.StoreUint32(&s.handler.acceptTxs, 1) }
+func (s *Smilo) Merger() *consensus.Merger          { return s.merger }
+func (s *Smilo) SyncMode() downloader.SyncMode {
+	mode, _ := s.handler.chainSync.modeAndLocalHead()
+	return mode
+}
 func (s *Smilo) ArchiveMode() bool                  { return s.config.NoPruning }
 
 // Protocols implements node.Service, returning all the currently configured

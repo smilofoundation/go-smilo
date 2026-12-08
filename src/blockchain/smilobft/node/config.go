@@ -54,6 +54,7 @@ import (
 const (
 	datadirPrivateKey       = "autonitykeys"       // Path within the datadir to the node's private key and consensus key
 	datadirLegacyPrivateKey = "nodekey"            // the node key file of the releases before Autonity 0.13.0
+	datadirJWTKey           = "jwtsecret"          // Path within the datadir to the node's jwt secret
 	datadirDefaultKeyStore  = "keystore"           // Path within the datadir to the keystore
 	datadirStaticNodes      = "static-nodes.json"  // Path within the datadir to the static node list
 	datadirTrustedNodes     = "trusted-nodes.json" // Path within the datadir to the trusted node list
@@ -165,6 +166,16 @@ type Config struct {
 	// HTTPPathPrefix specifies a path prefix on which http-rpc is to be served.
 	HTTPPathPrefix string `toml:",omitempty"`
 
+	// AuthAddr is the listening address on which authenticated APIs are provided.
+	AuthAddr string `toml:",omitempty"`
+
+	// AuthPort is the port number on which authenticated APIs are provided.
+	AuthPort int `toml:",omitempty"`
+
+	// AuthVirtualHosts is the list of virtual hostnames which are allowed on incoming requests
+	// for the authenticated api. This is by default {'localhost'}.
+	AuthVirtualHosts []string `toml:",omitempty"`
+
 	// WSHost is the host interface on which to start the websocket RPC server. If
 	// this field is empty, no websocket API endpoint will be started.
 	WSHost string
@@ -226,6 +237,10 @@ type Config struct {
 
 	// AllowUnprotectedTxs allows non EIP-155 protected transactions to be send over RPC.
 	AllowUnprotectedTxs bool `toml:",omitempty"`
+
+	// JWTSecret is the path to the hex-encoded jwt secret.
+	JWTSecret string `toml:",omitempty"`
+
 	// NoGossip is read from the config files of the releases 1.10.16.6 to 1.10.16.8 and has no effect since Autonity 1.1.1
 	// (the consensus messages are routed by the clusters of the committee): the key stays so that those files load.
 	NoGossip           bool `toml:",omitempty"`
@@ -338,7 +353,7 @@ func (c *Config) HTTPEndpoint() string {
 
 // DefaultHTTPEndpoint returns the HTTP endpoint used by default.
 func DefaultHTTPEndpoint() string {
-	config := &Config{HTTPHost: DefaultHTTPHost, HTTPPort: DefaultHTTPPort}
+	config := &Config{HTTPHost: DefaultHTTPHost, HTTPPort: DefaultHTTPPort, AuthPort: DefaultAuthPort}
 	return config.HTTPEndpoint()
 }
 

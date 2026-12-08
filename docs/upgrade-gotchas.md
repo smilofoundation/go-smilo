@@ -467,6 +467,14 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 
 - The logger is the one of go-ethereum 1.17.11 (built on `log/slog`; it was frozen at 1.13.5 for a while). What changed for the code: `log.Root().SetHandler(log.LvlFilterHandler(l, log.StreamHandler(out, log.TerminalFormat(c))))` is `log.SetDefault(log.NewLogger(log.NewTerminalHandlerWithLevel(out, level, c)))`; `log.Lvl(n)` is `log.FromLegacyLevel(n)` and the constants are `log.LevelTrace` ... `log.LevelCrit` (their numbers are not the old ones: `log.LvlInfo` was 3, `log.LevelInfo` is 0, so a flag default needs the legacy number, not the constant); `log.Lazy` is `internal/lazylog.Lazy` (a `fmt.Stringer`, which the handlers format only when the line is written); a logger of a test is `testlog.Logger(t, log.LevelTrace)`. `--log.debug` and `--log.backtrace` are accepted and do nothing, and `debug_backtraceAt` returns an error: the new logger prints no origin and has no backtrace location.
 
+- A replay (`replay-upstream.py`) of one area with a range whose *base* already holds a feature our tree lacks drops that feature without a conflict: base equals theirs on those lines, so the merge keeps ours (the authenticated RPC of `node` was in go-ethereum 1.10.26 and never in go-smilo; replaying `v1.10.26..v1.11.0` gave a `node/rpcstack.go` without JWT and a `node/node.go` without `initAuth`). Start the replay at the release the files were last synced at (`v1.10.16..v1.11.0`), and then take out what is not part of the area (the same range brought `checkLegacyFiles`, which makes a node ignore `static-nodes.json`, the `EnablePersonal` filter, which hides the `personal` namespace, and `DBEngine`).
+
+- Adding config keys (`AuthAddr`, `AuthPort`, `AuthVirtualHosts`, `JWTSecret`) means a `dumpconfig` file of the new binary is refused by the old one (unknown field); the other way round works. Say it in the release notes.
+
+- The miner of go-smilo (agents, `commitNewWork`) never set `Header.BaseFee`; on a London chain whose engine does not set it in `Prepare` (ethash, clique) the first transaction panics in `preCheck` (`gasFeeCap.Cmp(nil)`). No chain of go-smilo has London with such an engine, which is why it did not show; the Engine API tests (a London ethash chain) did. `worker.setBaseFee` sets it when the header has none.
+
+- Gas is paid with SmiloPay, which grows with the balance: a test account with 2 coins cannot pay the gas of upstream's tests (`insufficient SmiloPay for gas * price`, or a panic in the test chain generator). Fund them with 1e6 coins.
+
 ## Merging and releasing
 
 **TLDR:** one pull request at a time, and claim only what the tagged commit does.
