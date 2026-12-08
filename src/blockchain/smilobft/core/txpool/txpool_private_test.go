@@ -1,4 +1,4 @@
-package core
+package txpool
 
 import (
 	"crypto/ecdsa"

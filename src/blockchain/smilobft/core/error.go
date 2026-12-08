@@ -96,4 +96,12 @@ var (
 
 	// ErrSenderNoEOA is returned if the sender of a transaction is a contract.
 	ErrSenderNoEOA = errors.New("sender not an eoa")
+
+	// ErrInsufficientSmiloPay is returned if the total cost of executing a transaction
+	// is higher than the SmiloPay balance of the user's account.
+	ErrInsufficientSmiloPay = errors.New("insufficient SmiloPay for gas * price")
+
+	// ErrInvalidGasPrice is returned if a transaction of a chain which does not charge
+	// gas (or a private transaction) has a gas price.
+	ErrInvalidGasPrice = errors.New("Gas price not 0")
 )

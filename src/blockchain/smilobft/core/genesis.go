@@ -54,6 +54,9 @@ var errGenesisNoConfig = errors.New("genesis has no chain configuration")
 
 //var errGenesisBadWhitelist = errors.New("whitelist badly formatted")
 
+// DefaultCustomTransactionSizeLimit is the maximum size of a transaction in KB when the genesis does not set one.
+const DefaultCustomTransactionSizeLimit = 32
+
 // Genesis specifies the header fields, state of a genesis block. It also defines hard
 // fork switch-over blocks through the chain configuration.
 type Genesis struct {
@@ -298,7 +301,7 @@ func SetupGenesisBlockWithOverride(db ethdb.Database, genesis *Genesis, override
 
 		// Set default transaction size limit if not set in genesis
 		if genesis.Config.CustomTransactionSizeLimit == 0 {
-			genesis.Config.CustomTransactionSizeLimit = DefaultTxPoolConfig.CustomTransactionSizeLimit
+			genesis.Config.CustomTransactionSizeLimit = DefaultCustomTransactionSizeLimit
 		}
 
 		// Check transaction size limit and max contract code size
