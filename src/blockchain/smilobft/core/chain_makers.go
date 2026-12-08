@@ -46,8 +46,18 @@ type BlockGen struct {
 	receipts []*types.Receipt
 	uncles   []*types.Header
 
+	withdrawals []*types.Withdrawal
+
 	config *params.ChainConfig
 	engine consensus.Engine
+}
+
+// AddWithdrawal adds a withdrawal to the generated block. It returns the index of the withdrawal.
+func (b *BlockGen) AddWithdrawal(w *types.Withdrawal) uint64 {
+	cpy := *w
+	cpy.Index = uint64(len(b.withdrawals))
+	b.withdrawals = append(b.withdrawals, &cpy)
+	return cpy.Index
 }
 
 // SetCoinbase sets the coinbase of the generated block.
@@ -235,6 +245,11 @@ func GenerateChain(config *params.ChainConfig, parent *types.Block, engine conse
 		b := &BlockGen{i: i, chain: blocks, parent: parent, statedb: statedb, config: config, engine: engine}
 		b.header = makeHeader(chainreader, parent, statedb, b.engine)
 
+		// The block of a Shanghai chain has a (possibly empty) list of withdrawals
+		if config.IsShanghai(b.header.Time) {
+			b.withdrawals = []*types.Withdrawal{}
+		}
+
 		// Mutate the state and block according to any hard-fork specs
 		if daoBlock := config.DAOForkBlock; daoBlock != nil {
 			limit := new(big.Int).Add(daoBlock, params.DAOForkExtraRange)
@@ -253,7 +268,7 @@ func GenerateChain(config *params.ChainConfig, parent *types.Block, engine conse
 		}
 		if b.engine != nil {
 			// Finalize and seal the block
-			block, _ := b.engine.Finalize(chainreader, b.header, statedb, b.txs, b.uncles, b.receipts)
+			block, _ := b.engine.Finalize(chainreader, b.header, statedb, b.txs, b.uncles, b.receipts, b.withdrawals)
 
 			// Write state changes to db
 			root, err := statedb.Commit(config.IsEIP158(b.header.Number))

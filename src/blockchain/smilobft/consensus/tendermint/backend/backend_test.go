@@ -647,7 +647,7 @@ func makeBlockWithoutSeal(chain *core.BlockChain, engine *Backend, parent *types
 		receipts = append(receipts, receipt)
 	}
 
-	block, err := engine.Finalize(chain, header, state, txs, nil, receipts)
+	block, err := engine.Finalize(chain, header, state, txs, nil, receipts, nil)
 	if err != nil {
 		return nil, err
 	}

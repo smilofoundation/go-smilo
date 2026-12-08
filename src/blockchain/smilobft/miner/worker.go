@@ -609,11 +609,16 @@ func (self *worker) commitNewWork(timestamp int64) {
 		delete(self.possibleUncles, hash)
 	}
 	log.Debug("****************** worker.commitNewWork, Create the new block to seal with the consensus engine", "txs", len(work.txs))
+	// The block of a Shanghai chain has an empty list of withdrawals: no engine of go-smilo pays any
+	var withdrawals []*types.Withdrawal
+	if self.chainConfig.IsShanghai(header.Time) {
+		withdrawals = []*types.Withdrawal{}
+	}
 	if epochEngine, ok := self.engine.(consensus.EpochEngine); ok && self.chainConfig.Tendermint != nil {
 		// the receipt of the finalization of the protocol contracts is the last one of the block (Autonity 1.1.1)
-		work.Block, work.contractsConfig, err = epochEngine.FinalizeAndAssemble(self.chain, header, work.state, work.txs, uncles, &work.receipts)
+		work.Block, work.contractsConfig, err = epochEngine.FinalizeAndAssemble(self.chain, header, work.state, work.txs, uncles, &work.receipts, withdrawals)
 	} else {
-		work.Block, err = self.engine.Finalize(self.chain, header, work.state, work.txs, uncles, work.receipts)
+		work.Block, err = self.engine.Finalize(self.chain, header, work.state, work.txs, uncles, work.receipts, withdrawals)
 	}
 
 	if err != nil {
