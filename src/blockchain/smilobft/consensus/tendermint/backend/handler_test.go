@@ -45,7 +45,7 @@ func setupMocks(backend *Backend, ctrl *gomock.Controller, t *testing.T) {
 
 	backend.SetBroadcaster(broadcaster)
 
-	if err := backend.Start(context.Background(), backend.blockchain, backend.blockchain.CurrentBlock, backend.blockchain.HasBadBlock); err != nil {
+	if err := backend.Start(context.Background(), backend.blockchain, backend.blockchain.CurrentFullBlock, backend.blockchain.HasBadBlock); err != nil {
 		t.Fatalf("could not restart core")
 	}
 }
@@ -180,7 +180,7 @@ func TestNewChainHead(t *testing.T) {
 			router:              mockRouter,
 		}
 		b.aggregator = &aggregator{logger: log.Root(), backend: b, core: tendermintC}
-		b.Start(ctx, b.blockchain, b.blockchain.CurrentBlock, b.blockchain.HasBadBlock)
+		b.Start(ctx, b.blockchain, b.blockchain.CurrentFullBlock, b.blockchain.HasBadBlock)
 
 		err := b.NewChainHead()
 		if err != nil {

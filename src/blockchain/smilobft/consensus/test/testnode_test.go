@@ -104,7 +104,7 @@ func (validator *testNode) startService() error {
 	} else {
 		// validator is restarting
 		// we need to retrieve missed block events since last stop as we're not subscribing fast enough
-		curBlock := validator.service.BlockChain().CurrentBlock().Number().Uint64()
+		curBlock := validator.service.BlockChain().CurrentBlock().Number.Uint64()
 		for blockNum := validator.lastBlock + 1; blockNum <= curBlock; blockNum++ {
 			block := validator.service.BlockChain().GetBlockByNumber(blockNum)
 			event := core.ChainEvent{

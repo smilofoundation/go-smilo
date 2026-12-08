@@ -41,7 +41,7 @@ func makePropose(chain *core.BlockChain, backend *Backend, r int64, h uint64) *m
 	if err != nil {
 		panic(err)
 	}
-	block, err := makeBlockWithoutSeal(chain, backend, chain.CurrentBlock())
+	block, err := makeBlockWithoutSeal(chain, backend, chain.CurrentFullBlock())
 	if err != nil {
 		panic("cannot create block: " + err.Error())
 	}
@@ -61,7 +61,7 @@ func makeBogusMember(index uint64) *types.CommitteeMember {
 func mineOneBlock(t *testing.T, chain *core.BlockChain, backend *Backend) {
 	oldHeight := backend.core.Height().Uint64()
 
-	block, err := makeBlock(chain, backend, chain.CurrentBlock())
+	block, err := makeBlock(chain, backend, chain.CurrentFullBlock())
 	_, err = chain.InsertChain(types.Blocks{block})
 	require.NoError(t, err)
 	err = backend.NewChainHead()
@@ -162,7 +162,7 @@ func TestAggregatorStartAndStop(t *testing.T) {
 	time.Sleep(1 * time.Second)
 	require.NoError(t, backend.Close())
 	ctx, cancel := context.WithCancel(context.Background())
-	require.NoError(t, backend.Start(ctx, backend.blockchain, backend.blockchain.CurrentBlock, backend.blockchain.HasBadBlock))
+	require.NoError(t, backend.Start(ctx, backend.blockchain, backend.blockchain.CurrentFullBlock, backend.blockchain.HasBadBlock))
 	time.Sleep(1 * time.Second)
 	require.NoError(t, backend.Close())
 	cancel()

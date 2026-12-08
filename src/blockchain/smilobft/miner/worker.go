@@ -267,7 +267,7 @@ func (self *worker) start() {
 	atomic.StoreInt32(&self.mining, 1)
 	if bftConsensus, ok := self.engine.(consensus.BFT); ok {
 		log.Info("BFT consensus will start ...", " self.engine.ProtocolOld().Name", self.engine.ProtocolOld().Name)
-		err := bftConsensus.Start(context.Background(), self.chain, self.chain.CurrentBlock, self.chain.HasBadBlock)
+		err := bftConsensus.Start(context.Background(), self.chain, self.chain.CurrentFullBlock, self.chain.HasBadBlock)
 		if err != nil {
 			panic(fmt.Errorf("could not start SmiloBFT consensus on miner.worker, err: %+v", err))
 		}
@@ -527,7 +527,7 @@ func (self *worker) commitNewWork(timestamp int64) {
 	defer self.currentMu.Unlock()
 
 	tstart := time.Now()
-	parent := self.chain.CurrentBlock()
+	parent := self.chain.CurrentFullBlock()
 
 	tstamp := tstart.Unix()
 	if new(big.Int).SetUint64(parent.Time()).Cmp(new(big.Int).SetInt64(tstamp)) >= 0 {

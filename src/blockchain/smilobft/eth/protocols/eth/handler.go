@@ -155,11 +155,13 @@ func nodeInfo(chain *core.BlockChain, network uint64) *NodeInfo {
 	// maxCodeSizeConfig changes
 	// /Quorum
 	chainConfig := chain.Config()
-	chainConfig.MaxCodeSize = uint64(chainConfig.GetMaxCodeSize(head.Number()) / 1024)
+	chainConfig.MaxCodeSize = uint64(chainConfig.GetMaxCodeSize(head.Number) / 1024)
+
+	hash := head.Hash()
 
 	return &NodeInfo{
 		Network:    network,
-		Difficulty: chain.GetTd(head.Hash(), head.NumberU64()),
+		Difficulty: chain.GetTd(hash, head.Number.Uint64()),
 		Genesis:    chain.Genesis().Hash(),
 		Config:     chainConfig,
 		Head:       head.Hash(),

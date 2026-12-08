@@ -78,7 +78,7 @@ type fullNodeBackend interface {
 	backend
 	Miner() *miner.Miner
 	BlockByNumber(ctx context.Context, number rpc.BlockNumber) (*types.Block, error)
-	CurrentBlock() *types.Block
+	CurrentBlock() *types.Header
 	SuggestGasTipCap(ctx context.Context) (*big.Int, error)
 }
 
@@ -635,7 +635,11 @@ func (s *Service) assembleBlockStats(block *types.Block) *blockStats {
 	fullBackend, ok := s.backend.(fullNodeBackend)
 	if ok {
 		if block == nil {
-			block = fullBackend.CurrentBlock()
+			// CurrentBlock gives the header which marks the head (go-ethereum 1.11.3): read the block of it
+			head := fullBackend.CurrentBlock()
+			if block, _ = fullBackend.BlockByNumber(context.Background(), rpc.BlockNumber(head.Number.Int64())); block == nil {
+				block = types.NewBlockWithHeader(head)
+			}
 		}
 		header = block.Header()
 		td = fullBackend.GetTd(context.Background(), header.Hash())

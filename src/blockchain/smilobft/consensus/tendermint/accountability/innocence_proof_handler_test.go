@@ -336,7 +336,7 @@ func TestHandleOffChainAccountabilityEvent(t *testing.T) {
 		require.NoError(t, err)
 
 		currentHeader := newBlockHeader(height, committee)
-		chainMock.EXPECT().CurrentBlock().Return(types.NewBlockWithHeader(currentHeader))
+		chainMock.EXPECT().CurrentBlock().Return(currentHeader)
 		chainMock.EXPECT().GetBlock(accusationPO.Message.Value(), accusationPO.Message.H()).Return(nil)
 
 		for i := range committee.Members {
@@ -390,7 +390,7 @@ func TestHandleOffChainAccusation(t *testing.T) {
 		var blockSub event.Subscription
 		chainMock.EXPECT().SubscribeChainEvent(gomock.Any()).AnyTimes().Return(blockSub)
 		chainMock.EXPECT().Config().AnyTimes().Return(&params.ChainConfig{ChainID: common.Big1})
-		chainMock.EXPECT().CurrentBlock().AnyTimes().Return(types.NewBlockWithHeader(currentHeader))
+		chainMock.EXPECT().CurrentBlock().AnyTimes().Return(currentHeader)
 		chainMock.EXPECT().AccountabilityParamsByHeight(gomock.Any()).Times(1).Return(testAccountabilityParams(), nil)
 
 		accountability, _ := bindings.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: ccore.GenesisAccount{Balance: big.NewInt(params.Ether)}}, 10000000))
@@ -421,7 +421,7 @@ func TestHandleOffChainAccusation(t *testing.T) {
 		var blockSub event.Subscription
 		chainMock.EXPECT().SubscribeChainEvent(gomock.Any()).AnyTimes().Return(blockSub)
 		chainMock.EXPECT().Config().AnyTimes().Return(&params.ChainConfig{ChainID: common.Big1})
-		chainMock.EXPECT().CurrentBlock().AnyTimes().Return(types.NewBlockWithHeader(currentHeader))
+		chainMock.EXPECT().CurrentBlock().AnyTimes().Return(currentHeader)
 		chainMock.EXPECT().AccountabilityParamsByHeight(gomock.Any()).Times(1).Return(testAccountabilityParams(), nil)
 		accountability, _ := bindings.NewAccountability(proposer, backends.NewSimulatedBackend(ccore.GenesisAlloc{proposer: ccore.GenesisAccount{Balance: big.NewInt(params.Ether)}}, 10000000))
 

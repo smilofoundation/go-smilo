@@ -82,11 +82,11 @@ func TestEstimateWithinSmiloPay(t *testing.T) {
 
 	statedb, _, err := chain.State()
 	require.NoError(t, err)
-	smiloPay := statedb.GetSmiloPay(holder, chain.CurrentBlock().Number())
+	smiloPay := statedb.GetSmiloPay(holder, chain.CurrentBlock().Number)
 	// SmiloPay for 100000 gas, balance for far more than a block holds
 	price := new(big.Int).Div(smiloPay, big.NewInt(100000))
 	require.True(t, price.Sign() > 0, "no SmiloPay: %v", smiloPay)
-	require.True(t, chain.CurrentBlock().GasLimit() > 100000)
+	require.True(t, chain.CurrentBlock().GasLimit > 100000)
 
 	to := common.HexToAddress("0xaa")
 	// with a value it can't be private: no room is added for a payload hash

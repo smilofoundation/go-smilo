@@ -117,7 +117,7 @@ func TestUnhandledMsgs(t *testing.T) {
 			testCh <- ev.(events.MessageEvent)
 		}).AnyTimes()
 
-		if err := backend.Start(context.Background(), backend.blockchain, backend.blockchain.CurrentBlock, backend.blockchain.HasBadBlock); err != nil {
+		if err := backend.Start(context.Background(), backend.blockchain, backend.blockchain.CurrentFullBlock, backend.blockchain.HasBadBlock); err != nil {
 			t.Fatalf("could not restart core")
 		}
 		backend.HandleUnhandledMsgs(context.Background())

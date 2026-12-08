@@ -32,7 +32,7 @@ func newLotteryChain(t *testing.T, n int) (*core.BlockChain, *backend, []*ecdsa.
 	genesis.MustCommit(db)
 	chain, err := core.NewBlockChain(db, nil, genesis.Config, engine, vm.Config{}, nil, nil, nil, nil)
 	require.NoError(t, err)
-	require.NoError(t, engine.Start(context.Background(), chain, chain.CurrentBlock, chain.HasBadBlock))
+	require.NoError(t, engine.Start(context.Background(), chain, chain.CurrentFullBlock, chain.HasBadBlock))
 	return chain, engine, keys
 }
 
@@ -124,7 +124,7 @@ func TestLotterySpeakers(t *testing.T) {
 	chain, engine, keys := newLotteryChain(t, 4)
 	// a second node on the same chain
 	other := New(engine.config, keys[1], engine.db).(*backend)
-	require.NoError(t, other.Start(context.Background(), chain, chain.CurrentBlock, chain.HasBadBlock))
+	require.NoError(t, other.Start(context.Background(), chain, chain.CurrentFullBlock, chain.HasBadBlock))
 
 	const rounds = 8
 	parent := chain.Genesis()

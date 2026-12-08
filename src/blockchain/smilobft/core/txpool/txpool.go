@@ -157,7 +157,7 @@ const (
 // blockChain provides the state of blockchain and current gas limit to do
 // some pre checks in tx pool and event subscribers.
 type blockChain interface {
-	CurrentBlock() *types.Block
+	CurrentBlock() *types.Header
 	GetBlock(hash common.Hash, number uint64) *types.Block
 	StateAt(root common.Hash) (*state.StateDB, *state.StateDB, error)
 
@@ -334,7 +334,7 @@ func NewTxPool(config Config, chainconfig *params.ChainConfig, chain blockChain)
 		pool.locals.add(addr)
 	}
 	pool.priced = newPricedList(pool.all)
-	pool.reset(nil, chain.CurrentBlock().Header())
+	pool.reset(nil, chain.CurrentBlock())
 
 	// Start the reorg loop early so it can handle requests generated during journal loading.
 	pool.wg.Add(1)
@@ -386,8 +386,8 @@ func (pool *TxPool) loop() {
 		// Handle core.ChainHeadEvent
 		case ev := <-pool.chainHeadCh:
 			if ev.Block != nil {
-				pool.requestReset(head.Header(), ev.Block.Header())
-				head = ev.Block
+				pool.requestReset(head, ev.Block.Header())
+				head = ev.Block.Header()
 			}
 
 		// System shutdown.
@@ -746,7 +746,7 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 
 		if pool.chain.ProtocolContracts() != nil {
 			// the minimum base fee of the contracts config (Autonity 1.1.1)
-			currentCoreHeight := pool.chain.CurrentBlock().NumberU64() + 1
+			currentCoreHeight := pool.chain.CurrentBlock().Number.Uint64() + 1
 			if eip1559Params, err := pool.chain.Eip1559ParamsByHeight(currentCoreHeight); err == nil {
 				if eip1559Params.MinBaseFee.Cmp(tx.GasPrice()) > 0 {
 					return errors.New("too low gas price from autonity config")
@@ -797,7 +797,7 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 // SmiloPay. Execution enforces it on every chain, so the pool would otherwise keep
 // a transaction which is never mined.
 func (pool *TxPool) checkSmiloPay(from common.Address, tx *types.Transaction) error {
-	blockNumber := pool.chain.CurrentBlock().Number()
+	blockNumber := pool.chain.CurrentBlock().Number
 	available := pool.currentState.GetSmiloPay(from, blockNumber)
 	cost := new(big.Int).Mul(tx.GasPrice(), new(big.Int).SetUint64(tx.Gas()))
 	if available.Cmp(cost) < 0 {
@@ -1452,7 +1452,7 @@ func (pool *TxPool) reset(oldHead, newHead *types.Header) {
 	}
 	// Initialize the internal state to the current head
 	if newHead == nil {
-		newHead = pool.chain.CurrentBlock().Header() // Special case during testing
+		newHead = pool.chain.CurrentBlock() // Special case during testing
 	}
 	statedb, _, err := pool.chain.StateAt(newHead.Root)
 	if err != nil {
@@ -1705,7 +1705,7 @@ func (pool *TxPool) demoteUnexecutables() {
 
 		costLimit := pool.currentState.GetBalance(addr)
 		gasLimit := pool.currentMaxGas
-		blockNum := pool.chain.CurrentBlock().Number()
+		blockNum := pool.chain.CurrentBlock().Number
 		smiloPayLimit := pool.currentState.GetSmiloPay(addr, blockNum)
 
 		//TODO: smilopay

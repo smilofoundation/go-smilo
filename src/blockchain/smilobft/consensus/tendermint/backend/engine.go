@@ -699,7 +699,7 @@ func (sb *Backend) SealHash(header *types.Header) common.Hash {
 
 func (sb *Backend) SetBlockchain(bc *core.BlockChain) {
 	sb.blockchain = bc
-	sb.currentBlock = bc.CurrentBlock
+	sb.currentBlock = bc.CurrentFullBlock
 	sb.hasBadBlock = bc.HasBadBlock
 }
 
@@ -764,7 +764,7 @@ func (sb *Backend) faultyValidatorsWatcher(ctx context.Context) {
 	}()
 
 	// re-initialize jailed metadata from disk
-	currentHeader := sb.blockchain.CurrentBlock().Header()
+	currentHeader := sb.blockchain.CurrentBlock()
 	state, _, err := sb.blockchain.StateAt(currentHeader.Root)
 	if err != nil {
 		sb.logger.Crit("Could not retrieve state at head block", "err", err)

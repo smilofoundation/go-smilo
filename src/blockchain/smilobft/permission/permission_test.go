@@ -203,9 +203,9 @@ func setup() {
 		t.Fatal("voterManagerAddress", err)
 	}
 
-	fmt.Printf("current block is %v\n", ethereum.BlockChain().CurrentBlock().Number().Int64())
+	fmt.Printf("current block is %v\n", ethereum.BlockChain().CurrentBlock().Number.Int64())
 	time.Sleep(1 * time.Second)
-	fmt.Printf("current block is %v\n", ethereum.BlockChain().CurrentBlock().Number().Int64())
+	fmt.Printf("current block is %v\n", ethereum.BlockChain().CurrentBlock().Number.Int64())
 
 	permImplAddress, _, _, err = pbind.DeployPermImpl(guardianTransactor, backend, permUpgrAddress, orgManagerAddress, roleManagerAddress, accountManagerAddress, voterManagerAddress, nodeManagerAddress)
 	if err != nil {
@@ -216,7 +216,7 @@ func setup() {
 		t.Fatal("permUpgrInstance.Init", err)
 	}
 
-	fmt.Printf("current block is %v\n", ethereum.BlockChain().CurrentBlock().Number().Int64())
+	fmt.Printf("current block is %v\n", ethereum.BlockChain().CurrentBlock().Number.Int64())
 }
 
 func teardown() {

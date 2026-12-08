@@ -89,7 +89,7 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 
 	var contractMinGasPrice = new(big.Int)
 	if (p.bc.Config().Istanbul != nil || p.bc.Config().SportDAO != nil) && p.autonityContract != nil {
-		minGasPrice, err := p.autonityContract.GetMinimumGasPrice(block, statedb)
+		minGasPrice, err := p.autonityContract.GetMinimumGasPrice(block.Header(), statedb)
 		if err == nil {
 			contractMinGasPrice.SetUint64(minGasPrice)
 		}

@@ -454,7 +454,7 @@ func (api *RetestethAPI) MineBlocks(ctx context.Context, number uint64) (bool, e
 
 func (api *RetestethAPI) currentNumber() uint64 {
 	if current := api.blockchain.CurrentBlock(); current != nil {
-		return current.NumberU64()
+		return current.Number.Uint64()
 	}
 	return 0
 }

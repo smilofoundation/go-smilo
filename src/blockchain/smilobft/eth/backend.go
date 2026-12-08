@@ -929,7 +929,7 @@ func (s *Smilo) chainHeadEventLoop(server *p2p.Server) {
 	}
 
 	// read the committee based on the latest state.
-	currentHead := s.blockchain.CurrentBlock().Header()
+	currentHead := s.blockchain.CurrentBlock()
 	currentState, _, err := s.blockchain.StateAt(currentHead.Root)
 	if err != nil {
 		panic(err)
