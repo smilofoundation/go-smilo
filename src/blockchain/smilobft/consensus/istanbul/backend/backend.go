@@ -296,7 +296,7 @@ func (sb *Backend) Verify(proposal istanbul.Proposal) (time.Duration, error) {
 			usedGas := new(uint64)
 			// blockchain.Processor().Process() would have been a better choice but it calls back Finalize()
 			for i, tx := range block.Transactions() {
-				state.Prepare(tx.Hash(), i)
+				state.SetTxContext(tx.Hash(), i)
 				// Might be vulnerable to DoS Attack depending on gaslimit
 				// Todo : Double check
 				_, _, err := core.ApplyTransaction(sb.blockchain.Config(), sb.blockchain, nil,

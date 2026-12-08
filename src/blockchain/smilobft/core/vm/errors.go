@@ -32,6 +32,7 @@ var (
 	ErrReadOnlyMutateOpcode           = errors.New("vm in read-only mode. Mutating opcode prohibited")
 	ErrIsPrivateDiffThenIsPrivateOnDB = errors.New("IsPrivate method input is different than IsPrivate on the DB")
 	ErrExecutionReverted        = errors.New("execution reverted")
+	ErrMaxInitCodeSizeExceeded  = errors.New("max initcode size exceeded")
 	ErrMaxCodeSizeExceeded      = errors.New("max code size exceeded")
 	ErrInvalidJump              = errors.New("invalid jump destination")
 	ErrWriteProtection          = errors.New("write protection")

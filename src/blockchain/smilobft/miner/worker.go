@@ -702,8 +702,8 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 			continue
 		}
 		// Start executing the transaction
-		env.state.Prepare(tx.Hash(), env.tcount)
-		env.privateState.Prepare(tx.Hash(), env.tcount)
+		env.state.SetTxContext(tx.Hash(), env.tcount)
+		env.privateState.SetTxContext(tx.Hash(), env.tcount)
 
 		err, logs := env.commitTransaction(tx, bc, coinbase, env.gasPool)
 		// The errors of the state transition are wrapped with the address and the
