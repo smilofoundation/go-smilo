@@ -63,10 +63,10 @@ func TestNewRPCPendingTransactionSender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rpc := newRPCPendingTransaction(protected, current, config); rpc.From != addr {
+	if rpc := NewRPCPendingTransaction(protected, current, config); rpc.From != addr {
 		t.Errorf("protected pending transaction: from %x, want %x", rpc.From, addr)
 	}
-	if rpc := newRPCPendingTransaction(protected, nil, config); rpc.From != addr {
+	if rpc := NewRPCPendingTransaction(protected, nil, config); rpc.From != addr {
 		t.Errorf("protected pending transaction without a header: from %x, want %x", rpc.From, addr)
 	}
 
@@ -75,7 +75,7 @@ func TestNewRPCPendingTransactionSender(t *testing.T) {
 		t.Fatal(err)
 	}
 	private.SetPrivate()
-	if rpc := newRPCPendingTransaction(private, current, config); rpc.From != addr {
+	if rpc := NewRPCPendingTransaction(private, current, config); rpc.From != addr {
 		t.Errorf("private pending transaction: from %x, want %x", rpc.From, addr)
 	}
 }

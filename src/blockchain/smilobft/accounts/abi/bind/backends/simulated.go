@@ -865,6 +865,10 @@ type filterBackend struct {
 }
 
 func (fb *filterBackend) ChainDb() ethdb.Database { return fb.db }
+
+func (fb *filterBackend) CurrentHeader() *types.Header { return fb.bc.CurrentHeader() }
+
+func (fb *filterBackend) ChainConfig() *params.ChainConfig { return fb.bc.Config() }
 func (fb *filterBackend) EventMux() *cmn.TypeMux  { panic("not supported") }
 
 func (fb *filterBackend) HeaderByNumber(ctx context.Context, block rpc.BlockNumber) (*types.Header, error) {
