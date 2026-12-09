@@ -290,7 +290,7 @@ func (b *SimulatedBackend) TransactionReceipt(ctx context.Context, txHash common
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	receipt, _, _, _ := rawdb.ReadReceipt(b.database, txHash, b.config)
+	receipt, _, _, _ := rawdb.ReadCanonicalReceipt(b.database, txHash, b.config)
 	if receipt == nil {
 		return nil, smilobft.NotFound
 	}
@@ -309,7 +309,7 @@ func (b *SimulatedBackend) TransactionByHash(ctx context.Context, txHash common.
 	if tx != nil {
 		return tx, true, nil
 	}
-	tx, _, _, _ = rawdb.ReadTransaction(b.database, txHash)
+	tx, _, _, _ = rawdb.ReadCanonicalTransaction(b.database, txHash)
 	if tx != nil {
 		return tx, false, nil
 	}

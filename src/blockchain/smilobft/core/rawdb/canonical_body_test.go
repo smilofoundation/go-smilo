@@ -51,12 +51,12 @@ func TestReadCanonicalBodyRLPFromKeyValueStore(t *testing.T) {
 	WriteBlock(db, block)
 	WriteCanonicalHash(db, block.Hash(), block.NumberU64())
 
-	have := ReadCanonicalBodyRLP(db, block.NumberU64())
+	have := ReadCanonicalBodyRLP(db, block.NumberU64(), nil)
 	want := ReadBodyRLP(db, block.Hash(), block.NumberU64())
 	if len(want) == 0 || !bytes.Equal(have, want) {
 		t.Fatalf("canonical body: have %x, want %x", have, want)
 	}
-	if blob := ReadCanonicalBodyRLP(db, 8); len(blob) != 0 {
+	if blob := ReadCanonicalBodyRLP(db, 8, nil); len(blob) != 0 {
 		t.Fatalf("body of a block which does not exist: %x", blob)
 	}
 }
@@ -83,7 +83,7 @@ func TestReadCanonicalBodyRLPWhileTheFreezerIsWritten(t *testing.T) {
 				case <-stop:
 					return
 				default:
-					ReadCanonicalBodyRLP(db, 1000000) // not in the freezer
+					ReadCanonicalBodyRLP(db, 1000000, nil) // not in the freezer
 				}
 			}
 		}()

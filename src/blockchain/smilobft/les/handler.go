@@ -1222,7 +1222,7 @@ func (pm *ProtocolManager) txStatus(hash common.Hash) light.TxStatus {
 	stat.Status = pm.txpool.Status(hash)
 	// If the transaction is unknown to the pool, try looking it up locally
 	if stat.Status == txpool.TxStatusUnknown {
-		if tx, blockHash, blockNumber, txIndex := rawdb.ReadTransaction(pm.chainDb, hash); tx != nil {
+		if tx, blockHash, blockNumber, txIndex := rawdb.ReadCanonicalTransaction(pm.chainDb, hash); tx != nil {
 			stat.Status = txpool.TxStatusIncluded
 			stat.Lookup = &rawdb.LegacyTxLookupEntry{BlockHash: blockHash, BlockIndex: blockNumber, Index: txIndex}
 		}
