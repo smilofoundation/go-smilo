@@ -114,12 +114,6 @@ type (
 		account      *common.Address
 		prev         *stateObject
 		prevdestruct bool
-		prevAccount  []byte
-		prevStorage  map[common.Hash][]byte
-
-		prevAccountOriginExist bool
-		prevAccountOrigin      []byte
-		prevStorageOrigin      map[common.Hash][]byte
 	}
 
 	// createContractChange represents an account becoming a contract-account.
@@ -156,7 +150,8 @@ type (
 	storageChange struct {
 		account   *common.Address
 		key       common.Hash
-		prevvalue *common.Hash
+		prevvalue common.Hash
+		origvalue common.Hash
 	}
 	codeChange struct {
 		account            *common.Address
@@ -212,18 +207,6 @@ func (ch resetObjectChange) revert(s *StateDB) {
 	if !ch.prevdestruct {
 		delete(s.stateObjectsDestruct, ch.prev.address)
 	}
-	if ch.prevAccount != nil {
-		s.accounts[ch.prev.addrHash] = ch.prevAccount
-	}
-	if ch.prevStorage != nil {
-		s.storages[ch.prev.addrHash] = ch.prevStorage
-	}
-	if ch.prevAccountOriginExist {
-		s.accountsOrigin[ch.prev.address] = ch.prevAccountOrigin
-	}
-	if ch.prevStorageOrigin != nil {
-		s.storagesOrigin[ch.prev.address] = ch.prevStorageOrigin
-	}
 }
 
 func (ch resetObjectChange) dirtied() *common.Address {
@@ -233,16 +216,7 @@ func (ch resetObjectChange) dirtied() *common.Address {
 // copy returns a copy which shares the previous object: StateDB.Copy binds it to the
 // state which holds the copied journal (it needs the database of that state).
 func (ch resetObjectChange) copy() journalEntry {
-	cpy := ch
-	cpy.prevAccount = common.CopyBytes(ch.prevAccount)
-	cpy.prevAccountOrigin = common.CopyBytes(ch.prevAccountOrigin)
-	if ch.prevStorage != nil {
-		cpy.prevStorage = maps.Clone(ch.prevStorage)
-	}
-	if ch.prevStorageOrigin != nil {
-		cpy.prevStorageOrigin = maps.Clone(ch.prevStorageOrigin)
-	}
-	return cpy
+	return ch
 }
 
 func (ch createContractChange) revert(s *StateDB) {
@@ -375,7 +349,7 @@ func (ch codeChange) copy() journalEntry {
 }
 
 func (ch storageChange) revert(s *StateDB) {
-	s.getStateObject(*ch.account).setState(ch.key, ch.prevvalue)
+	s.getStateObject(*ch.account).setState(ch.key, ch.prevvalue, ch.origvalue)
 }
 
 func (ch storageChange) dirtied() *common.Address {

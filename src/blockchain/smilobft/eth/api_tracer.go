@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/triedb"
 	"io/ioutil"
-	"math/big"
 	"os"
 	"runtime"
 	"sync"
@@ -987,7 +986,7 @@ func (api *DebugAPI) traceTx(ctx context.Context, tx *types.Transaction, message
 	privateStateDb = api.privateStateFor(message, statedb, privateStateDb)
 
 	// Run the transaction with tracing enabled.
-	vmenv := vm.NewEVM(vmctx, vm.TxContext{GasPrice: big.NewInt(0)}, statedb, privateStateDb, api.eth.blockchain.Config(), vm.Config{Tracer: tracer.Hooks, NoBaseFee: true})
+	vmenv := vm.NewEVM(vmctx, vm.TxContext{GasPrice: message.GasPrice, BlobFeeCap: message.BlobGasFeeCap}, statedb, privateStateDb, api.eth.blockchain.Config(), vm.Config{Tracer: tracer.Hooks, NoBaseFee: true})
 	// The state changes of the public state go to the hooks. The private state only gives its logs to
 	// them (core.PrivateStateHooks), when it is a state of its own: a public message has the public state.
 	statedb.SetLogger(tracer.Hooks)

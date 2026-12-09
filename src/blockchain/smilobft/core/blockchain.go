@@ -2411,8 +2411,12 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 		thisstate.SetLogger(bc.logger)
 		privateState.SetLogger(PrivateStateHooks(bc.logger))
 
-		// Enable prefetching to pull in trie node paths while processing transactions
-		thisstate.StartPrefetcher("chain")
+		// If we are past Byzantium, enable prefetching to pull in trie node paths
+		// while processing transactions. Before Byzantium the prefetcher is mostly
+		// useless due to the intermediate root hashing after each transaction.
+		if bc.chainConfig.IsByzantium(block.Number()) {
+			thisstate.StartPrefetcher("chain")
+		}
 		activeState = thisstate
 
 		// If we have a followup block, run that against the current state to pre-cache

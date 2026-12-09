@@ -97,7 +97,7 @@ var Defaults = Config{
 	Miner: miner.Config{
 		GasFloor: 190000000,
 		GasCeil:  230000000,
-		GasPrice: big.NewInt(params.GWei),
+		GasPrice: big.NewInt(params.GWei / 1000),
 		Recommit: 3 * time.Second,
 	},
 	TxPool:        legacypool.DefaultConfig,

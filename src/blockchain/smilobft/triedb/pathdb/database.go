@@ -191,7 +191,7 @@ func (db *Database) repairHistory() error {
 		// all of them. Fix the tests first.
 		return nil
 	}
-	freezer, err := rawdb.NewStateFreezer(ancient, false)
+	freezer, err := rawdb.NewStateFreezer(ancient, db.readOnly)
 	if err != nil {
 		log.Crit("Failed to open state history freezer", "err", err)
 	}
@@ -420,9 +420,6 @@ func (db *Database) Recoverable(root common.Hash) bool {
 	return checkHistories(db.freezer, *id+1, dl.stateID()-*id, func(m *meta) error {
 		if m.parent != parent {
 			return errors.New("unexpected state history")
-		}
-		if len(m.incomplete) > 0 {
-			return errors.New("incomplete state history")
 		}
 		parent = m.root
 		return nil
