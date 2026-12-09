@@ -18,6 +18,7 @@
 package les
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"go-smilo/src/blockchain/smilobft/trie/trienode"
 	"encoding/binary"
 	"math/big"
@@ -396,7 +397,7 @@ func testGetProofsSameBlockMissingAccount(t *testing.T, protocol int) {
 	}
 	// The one proof is of the first request: the others find no account.
 	expected := trienode.NewProofSet()
-	tr, _ := trie.New(trie.StateTrieID(header.Root), trie.NewDatabase(server.db, nil))
+	tr, _ := trie.New(trie.StateTrieID(header.Root), triedb.NewDatabase(server.db, nil))
 	tr.Prove(reqs[0].Key, expected)
 
 	cost := server.tPeer.GetRequestCost(GetProofsV2Msg, len(reqs))
@@ -473,7 +474,7 @@ func testGetCHTProofs(t *testing.T, protocol int) {
 		AuxData: [][]byte{rlp},
 	}
 	root := light.GetChtRoot(server.db, 0, bc.GetHeaderByNumber(config.ChtSize-1).Hash())
-	trie, _ := trie.New(trie.TrieID(root), trie.NewDatabase(rawdb.NewTable(server.db, light.ChtTablePrefix), nil))
+	trie, _ := trie.New(trie.TrieID(root), triedb.NewDatabase(rawdb.NewTable(server.db, light.ChtTablePrefix), nil))
 	trie.Prove(key, &proofsV2.Proofs)
 	// Assemble the requests for the different protocols
 	requestsV2 := []HelperTrieReq{{
@@ -524,7 +525,7 @@ func TestGetBloombitsProofs(t *testing.T) {
 		var proofs HelperTrieResps
 
 		root := light.GetBloomTrieRoot(server.db, 0, bc.GetHeaderByNumber(config.BloomTrieSize-1).Hash())
-		trie, _ := trie.New(trie.TrieID(root), trie.NewDatabase(rawdb.NewTable(server.db, light.BloomTrieTablePrefix), nil))
+		trie, _ := trie.New(trie.TrieID(root), triedb.NewDatabase(rawdb.NewTable(server.db, light.BloomTrieTablePrefix), nil))
 		trie.Prove(key, &proofs.Proofs)
 
 		// Send the proof request and verify the response

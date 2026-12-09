@@ -106,7 +106,7 @@ type Peer struct {
 	lock sync.RWMutex  // Mutex protecting the internal fields
 }
 
-// NewPeer create a wrapper for a network connection and negotiated  protocol
+// NewPeer creates a wrapper for a network connection and negotiated  protocol
 // version.
 // Address returns the address of the node of the peer, false when its record has no public key.
 func (p *Peer) Address() (common.Address, bool) {

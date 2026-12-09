@@ -1,7 +1,7 @@
 package core
 
 import (
-	"go-smilo/src/blockchain/smilobft/trie"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 
@@ -73,7 +73,7 @@ func TestForkChoiceRules(t *testing.T) {
 func TestInsertWithoutSetHeadThenSetCanonical(t *testing.T) {
 	engine := ethash.NewFaker()
 	db := rawdb.NewMemoryDatabase()
-	genesis := (&Genesis{BaseFee: big.NewInt(params.InitialBaseFee)}).MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
+	genesis := (&Genesis{BaseFee: big.NewInt(params.InitialBaseFee)}).MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	chain, err := NewBlockChain(db, nil, params.AllEthashProtocolChanges, engine, vm.Config{}, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)

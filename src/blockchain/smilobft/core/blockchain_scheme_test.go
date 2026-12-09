@@ -1,6 +1,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 
@@ -12,8 +13,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/params"
-	"go-smilo/src/blockchain/smilobft/trie"
-	"go-smilo/src/blockchain/smilobft/trie/triedb/pathdb"
+	"go-smilo/src/blockchain/smilobft/triedb/pathdb"
 )
 
 // Tests that a chain inserts blocks, stops, and starts again with its state in both state schemes. The
@@ -35,7 +35,7 @@ func TestChainRestartInStateSchemes(t *testing.T) {
 			)
 			// The blocks are generated in a database of the hash-based scheme.
 			gendb := rawdb.NewMemoryDatabase()
-			genesis := gspec.MustCommit(gendb, trie.NewDatabase(gendb, trie.HashDefaults))
+			genesis := gspec.MustCommit(gendb, triedb.NewDatabase(gendb, triedb.HashDefaults))
 			blocks, _ := GenerateChain(gspec.Config, genesis, engine, gendb, 8, func(i int, block *BlockGen) {
 				tx, err := types.SignTx(types.NewTransaction(block.TxNonce(address), to, big.NewInt(1000), params.TxGas, block.header.BaseFee, nil), signer, key)
 				if err != nil {
@@ -46,11 +46,11 @@ func TestChainRestartInStateSchemes(t *testing.T) {
 
 			// The chain is made in a database of the scheme under test.
 			db := rawdb.NewMemoryDatabase()
-			config := &trie.Config{HashDB: nil}
+			config := &triedb.Config{HashDB: nil}
 			if scheme == rawdb.PathScheme {
-				config = &trie.Config{PathDB: pathdb.Defaults}
+				config = &triedb.Config{PathDB: pathdb.Defaults}
 			}
-			triedb := trie.NewDatabase(db, config)
+			triedb := triedb.NewDatabase(db, config)
 			if _, err := gspec.Commit(db, triedb); err != nil {
 				t.Fatal(err)
 			}

@@ -2,7 +2,7 @@ package eth
 
 import (
 	"context"
-	"go-smilo/src/blockchain/smilobft/trie"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 
@@ -34,7 +34,7 @@ func TestValueToNewAccount(t *testing.T) {
 		fresh2  = common.HexToAddress("0xf7e6")
 		db      = rawdb.NewMemoryDatabase()
 		gspec   = &core.Genesis{Config: params.TestChainConfig, Alloc: core.GenesisAlloc{sender: {Balance: big.NewInt(1000000)}}}
-		genesis = gspec.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
+		genesis = gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 		signer  = types.NewEIP155Signer(gspec.Config.ChainID)
 		txs     []*types.Transaction
 	)

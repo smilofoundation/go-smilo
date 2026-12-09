@@ -21,6 +21,7 @@ import (
 	"context"
 	crand "crypto/rand"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"math/rand"
 	"reflect"
@@ -92,7 +93,7 @@ func generateMergeChain(n int, merged bool) (*core.Genesis, []*types.Block) {
 		testNonce++
 	}
 	db := rawdb.NewMemoryDatabase()
-	gblock := genesis.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
+	gblock := genesis.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	blocks, _ := core.GenerateChain(genesis.Config, gblock, engine, db, n, generate)
 
 	if !merged {
@@ -1543,4 +1544,27 @@ func equalBody(a *types.Body, b *engine.ExecutionPayloadBodyV1) bool {
 		}
 	}
 	return reflect.DeepEqual(a.Withdrawals, b.Withdrawals)
+}
+
+// TestGetClientVersion verifies the expected version info is returned.
+func TestGetClientVersion(t *testing.T) {
+	genesis, preMergeBlocks := generateMergeChain(10, false)
+	n, ethservice := startEthService(t, genesis, preMergeBlocks)
+	defer n.Close()
+
+	api := NewConsensusAPI(ethservice)
+	info := engine.ClientVersionV1{
+		Code:    "TT",
+		Name:    "test",
+		Version: "1.1.1",
+		Commit:  "0x12345678",
+	}
+	infos := api.GetClientVersionV1(info)
+	if len(infos) != 1 {
+		t.Fatalf("expected only one returned client version, got %d", len(infos))
+	}
+	info = infos[0]
+	if info.Code != engine.ClientCode || info.Name != engine.ClientName || info.Version != params.VersionWithMeta {
+		t.Fatalf("client info does match expected, got %s", info.String())
+	}
 }

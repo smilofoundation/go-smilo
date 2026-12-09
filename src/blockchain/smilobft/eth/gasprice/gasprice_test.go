@@ -18,7 +18,7 @@ package gasprice
 
 import (
 	"context"
-	"go-smilo/src/blockchain/smilobft/trie"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 
@@ -149,7 +149,7 @@ func newTestBackend(t *testing.T, londonBlock *big.Int, pending bool) *testBacke
 	}
 	engine := ethash.NewFaker()
 	db := rawdb.NewMemoryDatabase()
-	genesis, gerr := gspec.Commit(db, trie.NewDatabase(db, trie.HashDefaults))
+	genesis, gerr := gspec.Commit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	if gerr != nil {
 		t.Fatalf("genesis: %v", gerr)
 	}
@@ -183,7 +183,7 @@ func newTestBackend(t *testing.T, londonBlock *big.Int, pending bool) *testBacke
 	})
 	// Construct testing chain
 	diskdb := rawdb.NewMemoryDatabase()
-	gspec.Commit(diskdb, trie.NewDatabase(diskdb, trie.HashDefaults))
+	gspec.Commit(diskdb, triedb.NewDatabase(diskdb, triedb.HashDefaults))
 	chain, err := core.NewBlockChain(diskdb, &core.CacheConfig{TrieCleanNoPrefetch: true}, gspec.Config, engine, vm.Config{}, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to create local chain, %v", err)

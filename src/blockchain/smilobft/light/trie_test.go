@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"testing"
 
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -40,9 +41,9 @@ func TestNodeIterator(t *testing.T) {
 		fulldb  = rawdb.NewMemoryDatabase()
 		lightdb = rawdb.NewMemoryDatabase()
 		gspec   = core.Genesis{Alloc: core.GenesisAlloc{testBankAddress: {Balance: testBankFunds}}}
-		genesis = gspec.MustCommit(fulldb, trie.NewDatabase(fulldb, trie.HashDefaults))
+		genesis = gspec.MustCommit(fulldb, triedb.NewDatabase(fulldb, triedb.HashDefaults))
 	)
-	gspec.MustCommit(lightdb, trie.NewDatabase(lightdb, trie.HashDefaults))
+	gspec.MustCommit(lightdb, triedb.NewDatabase(lightdb, triedb.HashDefaults))
 	blockchain, _ := core.NewBlockChain(fulldb, nil, params.TestChainConfig, ethash.NewFullFaker(), vm.Config{}, nil, nil, nil, nil)
 	gchain, _ := core.GenerateChain(params.TestChainConfig, genesis, ethash.NewFaker(), fulldb, 4, testChainGen)
 	if _, err := blockchain.InsertChain(gchain); err != nil {

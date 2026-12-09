@@ -17,7 +17,7 @@
 package core
 
 import (
-	"go-smilo/src/blockchain/smilobft/trie"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 
@@ -36,12 +36,12 @@ func TestDAOForkRangeExtradata(t *testing.T) {
 	// Generate a common prefix for both pro-forkers and non-forkers
 	db := rawdb.NewMemoryDatabase()
 	gspec := &Genesis{BaseFee: big.NewInt(params.InitialBaseFee)}
-	genesis := gspec.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
+	genesis := gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	prefix, _ := GenerateChain(params.TestChainConfig, genesis, ethash.NewFaker(), db, int(forkBlock.Int64()-1), func(i int, gen *BlockGen) {})
 
 	// Create the concurrent, conflicting two nodes
 	proDb := rawdb.NewMemoryDatabase()
-	gspec.MustCommit(proDb, trie.NewDatabase(proDb, trie.HashDefaults))
+	gspec.MustCommit(proDb, triedb.NewDatabase(proDb, triedb.HashDefaults))
 
 	proConf := *params.TestChainConfig
 	proConf.DAOForkBlock = forkBlock
@@ -51,7 +51,7 @@ func TestDAOForkRangeExtradata(t *testing.T) {
 	defer proBc.Stop()
 
 	conDb := rawdb.NewMemoryDatabase()
-	gspec.MustCommit(conDb, trie.NewDatabase(conDb, trie.HashDefaults))
+	gspec.MustCommit(conDb, triedb.NewDatabase(conDb, triedb.HashDefaults))
 
 	conConf := *params.TestChainConfig
 	conConf.DAOForkBlock = forkBlock
@@ -70,7 +70,7 @@ func TestDAOForkRangeExtradata(t *testing.T) {
 	for i := int64(0); i < params.DAOForkExtraRange.Int64(); i++ {
 		// Create a pro-fork block, and try to feed into the no-fork chain
 		db = rawdb.NewMemoryDatabase()
-		gspec.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
+		gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 		bc, _ := NewBlockChain(db, nil, &conConf, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 		defer bc.Stop()
 
@@ -95,7 +95,7 @@ func TestDAOForkRangeExtradata(t *testing.T) {
 		}
 		// Create a no-fork block, and try to feed into the pro-fork chain
 		db = rawdb.NewMemoryDatabase()
-		gspec.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
+		gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 		bc, _ = NewBlockChain(db, nil, &proConf, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 		defer bc.Stop()
 
@@ -121,7 +121,7 @@ func TestDAOForkRangeExtradata(t *testing.T) {
 	}
 	// Verify that contra-forkers accept pro-fork extra-datas after forking finishes
 	db = rawdb.NewMemoryDatabase()
-	gspec.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
+	gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	bc, _ := NewBlockChain(db, nil, &conConf, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	defer bc.Stop()
 
@@ -141,7 +141,7 @@ func TestDAOForkRangeExtradata(t *testing.T) {
 	}
 	// Verify that pro-forkers accept contra-fork extra-datas after forking finishes
 	db = rawdb.NewMemoryDatabase()
-	gspec.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
+	gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	bc, _ = NewBlockChain(db, nil, &proConf, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	defer bc.Stop()
 

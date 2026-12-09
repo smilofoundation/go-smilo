@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"io/ioutil"
 	"os"
 	"runtime"
@@ -174,7 +175,7 @@ func (api *DebugAPI) traceChain(ctx context.Context, start, end *types.Block, co
 	if api.eth.blockchain.TrieDB().Scheme() == rawdb.PathScheme {
 		return nil, errPathSchemeHistory
 	}
-	database := state.NewDatabaseWithConfig(api.eth.ChainDb(), &trie.Config{Preimages: true})
+	database := state.NewDatabaseWithConfig(api.eth.ChainDb(), &triedb.Config{Preimages: true})
 
 	if number := start.NumberU64(); number > 0 {
 		start = api.eth.blockchain.GetBlock(start.ParentHash(), start.NumberU64()-1)
@@ -780,7 +781,7 @@ func (api *DebugAPI) computeStateDB(block *types.Block, reexec uint64) (*state.S
 	if api.eth.blockchain.TrieDB().Scheme() == rawdb.PathScheme {
 		return nil, nil, errPathSchemeHistory
 	}
-	database := state.NewDatabaseWithConfig(api.eth.ChainDb(), &trie.Config{Preimages: true})
+	database := state.NewDatabaseWithConfig(api.eth.ChainDb(), &triedb.Config{Preimages: true})
 
 	for i := uint64(0); i < reexec; i++ {
 		block = api.eth.blockchain.GetBlock(block.ParentHash(), block.NumberU64()-1)

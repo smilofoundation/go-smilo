@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"net"
 	"sort"
@@ -17,7 +18,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
 	"go-smilo/src/blockchain/smilobft/params"
-	"go-smilo/src/blockchain/smilobft/trie"
 )
 
 // goldenGenesisBlocks are the genesis blocks of the presets and of a few chains of every fork: a chain which has no
@@ -70,7 +70,7 @@ func goldenGenesisBlocks(t *testing.T) map[string]*types.Block {
 	require.NoError(t, tendermint.Config.AutonityContractConfig.Prepare(params.AutonityVersionTendermint))
 	require.NoError(t, tendermint.SetBFT())
 	db := rawdb.NewMemoryDatabase()
-	block, err := tendermint.Commit(db, trie.NewDatabase(db, trie.HashDefaults))
+	block, err := tendermint.Commit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	require.NoError(t, err)
 	blocks["tendermint"] = block
 	return blocks

@@ -1,6 +1,7 @@
 package miner
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 
@@ -22,7 +23,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/crypto/kzg4844"
 	"go-smilo/src/blockchain/smilobft/params"
-	"go-smilo/src/blockchain/smilobft/trie"
 )
 
 // blobChain gives the blob pool a chain with the one state it knows.
@@ -52,7 +52,7 @@ func TestWorkerBlockWithBlobTransaction(t *testing.T) {
 		funds  = new(big.Int).Mul(big.NewInt(1000000), big.NewInt(params.Ether))
 		gspec  = core.Genesis{Config: &config, Alloc: core.GenesisAlloc{sender: {Balance: funds}}, BaseFee: big.NewInt(params.InitialBaseFee), GasLimit: params.MinGasLimit}
 	)
-	genesis := gspec.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
+	genesis := gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	chain, err := core.NewBlockChain(db, nil, gspec.Config, engine, vm.Config{}, nil, nil, nil, nil)
 	require.NoError(t, err)
 	defer chain.Stop()
@@ -63,7 +63,7 @@ func TestWorkerBlockWithBlobTransaction(t *testing.T) {
 
 	legacy := legacypool.New(legacypool.DefaultConfig, chain)
 	blobs := blobpool.New(blobpool.Config{Datadir: t.TempDir(), Datacap: 1 << 30, PriceBump: 100}, &blobChain{chain})
-	pool, err := txpool.New(big.NewInt(1), chain, []txpool.SubPool{legacy, blobs})
+	pool, err := txpool.New(1, chain, []txpool.SubPool{legacy, blobs})
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -85,7 +85,7 @@ func TestWorkerBlockWithBlobTransaction(t *testing.T) {
 	// the legacy pool does not take it, the blob pool has it
 	require.False(t, legacy.Has(tx.Hash()))
 	require.True(t, blobs.Has(tx.Hash()))
-	pending := pool.Pending(false)
+	pending := pool.Pending(txpool.PendingFilter{})
 	require.Len(t, pending[sender], 1)
 
 	backend := &testWorkerBackend{db: db, chain: chain, txPool: pool}

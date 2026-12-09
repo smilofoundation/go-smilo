@@ -1,7 +1,7 @@
 package core
 
 import (
-	"go-smilo/src/blockchain/smilobft/trie"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 
@@ -39,13 +39,13 @@ func TestPresetsStart(t *testing.T) {
 		assert.NoError(t, preset.config.CheckConfigForkOrder(), preset.flag)
 
 		db := rawdb.NewMemoryDatabase()
-		config, hash, err := SetupGenesisBlock(db, trie.NewDatabase(db, nil), preset.genesis)
+		config, hash, err := SetupGenesisBlock(db, triedb.NewDatabase(db, nil), preset.genesis)
 		require.NoError(t, err, "%s on a new database", preset.flag)
 		assert.Equal(t, preset.chainID, config.ChainID.Int64(), preset.flag)
 		assert.Equal(t, preset.hash, hash, preset.flag)
 
 		// the node starts again on the same database
-		_, again, err := SetupGenesisBlock(db, trie.NewDatabase(db, nil), preset.genesis)
+		_, again, err := SetupGenesisBlock(db, triedb.NewDatabase(db, nil), preset.genesis)
 		require.NoError(t, err, "%s on its own database", preset.flag)
 		assert.Equal(t, hash, again, preset.flag)
 	}

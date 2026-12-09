@@ -17,11 +17,10 @@
 package core
 
 import (
-	"bytes"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"sort"
 	"strings"
@@ -45,11 +44,10 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/trie"
-	"go-smilo/src/blockchain/smilobft/trie/triedb/hashdb"
+	"go-smilo/src/blockchain/smilobft/triedb/hashdb"
 )
 
 //go:generate go run github.com/fjl/gencodec -type Genesis -field-override genesisSpecMarshaling -out gen_genesis.go
-//go:generate go run github.com/fjl/gencodec -type GenesisAccount -field-override genesisAccountMarshaling -out gen_genesis_account.go
 
 var errGenesisNoConfig = errors.New("genesis has no chain configuration")
 
@@ -57,6 +55,12 @@ var errGenesisNoConfig = errors.New("genesis has no chain configuration")
 
 // DefaultCustomTransactionSizeLimit is the maximum size of a transaction in KB when the genesis does not set one.
 const DefaultCustomTransactionSizeLimit = 32
+
+// Deprecated: use types.GenesisAccount instead.
+type GenesisAccount = types.Account
+
+// Deprecated: use types.GenesisAlloc instead.
+type GenesisAlloc = types.GenesisAlloc
 
 // Genesis specifies the header fields, state of a genesis block. It also defines hard
 // fork switch-over blocks through the chain configuration.
@@ -69,7 +73,7 @@ type Genesis struct {
 	Difficulty *big.Int            `json:"difficulty" gencodec:"required"`
 	Mixhash    common.Hash         `json:"mixHash"`
 	Coinbase   common.Address      `json:"coinbase"`
-	Alloc      GenesisAlloc        `json:"alloc"      gencodec:"required"`
+	Alloc      types.GenesisAlloc  `json:"alloc"      gencodec:"required"`
 
 	// These fields are used for consensus tests. Please don't use them
 	// in actual genesis blocks.
@@ -85,17 +89,14 @@ type Genesis struct {
 	mu sync.RWMutex
 }
 
-// GenesisAlloc specifies the initial state that is part of the genesis block.
-type GenesisAlloc map[common.Address]GenesisAccount
-
-// ToGenesisBonds gives what the Autonity contract mints and bonds at genesis: the stake token (Newton) balance
+// genesisBonds gives what the Autonity contract mints and bonds at genesis: the stake token (Newton) balance
 // of the accounts and what they bond to which validator.
 //
 // A map has no order, and the contract must end up in the same state on every node: the accounts and the validators
 // each account bonds to are sorted by address (Autonity 0.14.0).
-func (ga *GenesisAlloc) ToGenesisBonds() autonity_tendermint_0130.GenesisBonds {
-	ret := make(autonity_tendermint_0130.GenesisBonds, 0, len(*ga))
-	for addr, alloc := range *ga {
+func genesisBonds(ga types.GenesisAlloc) autonity_tendermint_0130.GenesisBonds {
+	ret := make(autonity_tendermint_0130.GenesisBonds, 0, len(ga))
+	for addr, alloc := range ga {
 		delegations := make([]autonity_tendermint_0130.Delegation, 0, len(alloc.Bonds))
 		for validator, amount := range alloc.Bonds {
 			delegations = append(delegations, autonity_tendermint_0130.Delegation{Validator: validator, Amount: amount})
@@ -115,21 +116,9 @@ func (ga *GenesisAlloc) ToGenesisBonds() autonity_tendermint_0130.GenesisBonds {
 	return ret
 }
 
-func (ga *GenesisAlloc) UnmarshalJSON(data []byte) error {
-	m := make(map[common.UnprefixedAddress]GenesisAccount)
-	if err := json.Unmarshal(data, &m); err != nil {
-		return err
-	}
-	*ga = make(GenesisAlloc)
-	for addr, a := range m {
-		(*ga)[common.Address(addr)] = a
-	}
-	return nil
-}
-
-// write writes the json marshaled genesis state into database
+// writeAlloc writes the json marshaled genesis state into database
 // with the given block hash as the unique identifier.
-func (ga *GenesisAlloc) write(db ethdb.KeyValueWriter, hash common.Hash) error {
+func writeAlloc(ga *types.GenesisAlloc, db ethdb.KeyValueWriter, hash common.Hash) error {
 	blob, err := json.Marshal(ga)
 	if err != nil {
 		return err
@@ -142,9 +131,9 @@ func (ga *GenesisAlloc) write(db ethdb.KeyValueWriter, hash common.Hash) error {
 // into the given database handler. The state of a Tendermint chain holds the protocol contracts which the genesis
 // deploys, and not only the allocation: the genesis is built again from the stored header, the stored chain
 // config and the allocation, and the state root has to be the one of the stored genesis block.
-func CommitGenesisState(db ethdb.Database, triedb *trie.Database, hash common.Hash) error {
+func CommitGenesisState(db ethdb.Database, triedb *triedb.Database, hash common.Hash) error {
 	blockhash := hash
-	var alloc GenesisAlloc
+	var alloc types.GenesisAlloc
 	blob := rawdb.ReadGenesisStateSpec(db, blockhash)
 	if len(blob) != 0 {
 		if err := alloc.UnmarshalJSON(blob); err != nil {
@@ -206,66 +195,22 @@ func CommitGenesisState(db ethdb.Database, triedb *trie.Database, hash common.Ha
 	return nil
 }
 
-// GenesisAccount is an account in the state of the genesis block.
-type GenesisAccount struct {
-	Code          []byte                      `json:"code,omitempty"`
-	Storage       map[common.Hash]common.Hash `json:"storage,omitempty"`
-	Balance       *big.Int                    `json:"balance" gencodec:"required"`
-	NewtonBalance *big.Int                    `json:"newtonBalance"`
-	// validator address to amount bond to this validator
-	Bonds      map[common.Address]*big.Int `json:"bonds"`
-	Nonce      uint64                      `json:"nonce,omitempty"`
-	PrivateKey []byte                      `json:"secretKey,omitempty"` // for tests
-}
-
 // field type overrides for gencodec
 type genesisSpecMarshaling struct {
-	Nonce      math.HexOrDecimal64
-	Timestamp  math.HexOrDecimal64
-	ExtraData  hexutil.Bytes
-	GasLimit   math.HexOrDecimal64
-	GasUsed    math.HexOrDecimal64
-	Number     math.HexOrDecimal64
-	Difficulty *math.HexOrDecimal256
-	BaseFee    *math.HexOrDecimal256
-	Alloc      map[common.UnprefixedAddress]GenesisAccount
-
+	Nonce         math.HexOrDecimal64
+	Timestamp     math.HexOrDecimal64
+	ExtraData     hexutil.Bytes
+	GasLimit      math.HexOrDecimal64
+	GasUsed       math.HexOrDecimal64
+	Number        math.HexOrDecimal64
+	Difficulty    *math.HexOrDecimal256
+	Alloc         map[common.UnprefixedAddress]types.Account
+	BaseFee       *math.HexOrDecimal256
 	ExcessBlobGas *math.HexOrDecimal64
 	BlobGasUsed   *math.HexOrDecimal64
 
 	Committee    []common.UnprefixedAddress
 	VotingPowers []math.HexOrDecimal64
-}
-
-type genesisAccountMarshaling struct {
-	Code          hexutil.Bytes
-	Balance       *math.HexOrDecimal256
-	NewtonBalance *math.HexOrDecimal256
-	Bonds         map[common.Address]*math.HexOrDecimal256
-	Nonce         math.HexOrDecimal64
-	Storage       map[storageJSON]storageJSON
-	PrivateKey    hexutil.Bytes
-}
-
-// storageJSON represents a 256 bit byte array, but allows less than 256 bits when
-// unmarshaling from hex.
-type storageJSON common.Hash
-
-func (h *storageJSON) UnmarshalText(text []byte) error {
-	text = bytes.TrimPrefix(text, []byte("0x"))
-	if len(text) > 64 {
-		return fmt.Errorf("too many hex characters in storage key/value %q", text)
-	}
-	offset := len(h) - len(text)/2 // pad on the left
-	if _, err := hex.Decode(h[offset:], text); err != nil {
-		fmt.Println(err)
-		return fmt.Errorf("invalid hex storage key/value %q", text)
-	}
-	return nil
-}
-
-func (h storageJSON) MarshalText() ([]byte, error) {
-	return hexutil.Bytes(h[:]).MarshalText()
 }
 
 // GenesisMismatchError is raised when trying to overwrite an existing
@@ -291,7 +236,7 @@ func (e *GenesisMismatchError) Error() string {
 // error is a *params.ConfigCompatError and the new, unwritten config is returned.
 //
 // The returned chain configuration is never nil.
-func SetupGenesisBlock(db ethdb.Database, triedb *trie.Database, genesis *Genesis) (*params.ChainConfig, common.Hash, error) {
+func SetupGenesisBlock(db ethdb.Database, triedb *triedb.Database, genesis *Genesis) (*params.ChainConfig, common.Hash, error) {
 	return SetupGenesisBlockWithOverride(db, triedb, genesis, nil)
 }
 
@@ -314,7 +259,7 @@ func (o *ChainOverrides) apply(config *params.ChainConfig) {
 	}
 }
 
-func SetupGenesisBlockWithOverride(db ethdb.Database, triedb *trie.Database, genesis *Genesis, overrides *ChainOverrides) (*params.ChainConfig, common.Hash, error) {
+func SetupGenesisBlockWithOverride(db ethdb.Database, triedb *triedb.Database, genesis *Genesis, overrides *ChainOverrides) (*params.ChainConfig, common.Hash, error) {
 	if genesis != nil && genesis.Config == nil {
 		return params.AllEthashProtocolChanges, common.Hash{}, errGenesisNoConfig
 	}
@@ -480,7 +425,7 @@ func (g *Genesis) usesTendermintAutonity() bool {
 // toBlock builds the genesis block and writes its state into the given trie database (the one of the chain:
 // the state scheme is the one of that database). When it is nil, a trie database of the hash scheme over db
 // is used.
-func (g *Genesis) toBlock(db ethdb.Database, triedb *trie.Database) (*types.Block, error) {
+func (g *Genesis) toBlock(db ethdb.Database, tdb *triedb.Database) (*types.Block, error) {
 	// The Tendermint genesis (committee, difficulty, mix digest and contract) is
 	// derived here so that every caller computes the same genesis hash.
 	if g.usesTendermintAutonity() {
@@ -506,10 +451,10 @@ func (g *Genesis) toBlock(db ethdb.Database, triedb *trie.Database) (*types.Bloc
 	}
 	// the preimages of the genesis accounts are saved, as they are for the later blocks (go-ethereum 1.10.22)
 	var sdb state.Database
-	if triedb != nil {
-		sdb = state.NewDatabaseWithNodeDB(db, triedb)
+	if tdb != nil {
+		sdb = state.NewDatabaseWithNodeDB(db, tdb)
 	} else {
-		sdb = state.NewDatabaseWithConfig(db, &trie.Config{Preimages: true, HashDB: hashdb.Defaults})
+		sdb = state.NewDatabaseWithConfig(db, &triedb.Config{Preimages: true, HashDB: hashdb.Defaults})
 	}
 	statedb, err := state.New(types.EmptyRootHash, sdb, nil)
 	if err != nil {
@@ -627,7 +572,7 @@ func (g *Genesis) deployAutonityContract(statedb *state.StateDB) (*types.Committ
 		}
 	}
 	evm := g.genesisEVM(statedb)
-	if err := autonity_tendermint_0130.ExecuteGenesisSequence(g.Config, g.Alloc.ToGenesisBonds(), evm); err != nil {
+	if err := autonity_tendermint_0130.ExecuteGenesisSequence(g.Config, genesisBonds(g.Alloc), evm); err != nil {
 		return nil, fmt.Errorf("cannot execute the genesis sequence: %w", err)
 	}
 	committee, err := autonity_tendermint_0130.CallGetCommittee(evm)
@@ -665,7 +610,7 @@ func (g *Genesis) genesisEVM(statedb vm.StateDB) *vm.EVM {
 
 // Commit writes the block and state of a genesis specification to the database.
 // The block is committed as the canonical head block.
-func (g *Genesis) Commit(db ethdb.Database, triedb *trie.Database) (*types.Block, error) {
+func (g *Genesis) Commit(db ethdb.Database, triedb *triedb.Database) (*types.Block, error) {
 	config := g.Config
 	if config == nil {
 		config = params.AllEthashProtocolChanges
@@ -699,7 +644,7 @@ func (g *Genesis) Commit(db ethdb.Database, triedb *trie.Database) (*types.Block
 	if config.Clique != nil && len(block.Extra()) < 32+crypto.SignatureLength {
 		return nil, errors.New("can't start clique chain without signers")
 	}
-	if err := g.Alloc.write(db, block.Hash()); err != nil {
+	if err := writeAlloc(&g.Alloc, db, block.Hash()); err != nil {
 		return nil, err
 	}
 	rawdb.WriteTd(db, block.Hash(), block.NumberU64(), block.Difficulty())
@@ -800,7 +745,7 @@ func (g *Genesis) SetBFT() error {
 
 // MustCommit writes the genesis block and state to db, panicking on error.
 // The block is committed as the canonical head block.
-func (g *Genesis) MustCommit(db ethdb.Database, triedb *trie.Database) *types.Block {
+func (g *Genesis) MustCommit(db ethdb.Database, triedb *triedb.Database) *types.Block {
 	block, err := g.Commit(db, triedb)
 	if err != nil {
 		panic(err)
@@ -837,7 +782,7 @@ func GenesisBlockForTesting(db ethdb.Database, addr common.Address, balance *big
 	g := Genesis{
 		Alloc: GenesisAlloc{addr: {Balance: balance}},
 	}
-	triedb := trie.NewDatabase(db, nil)
+	triedb := triedb.NewDatabase(db, nil)
 	defer triedb.Close()
 	return g.MustCommit(db, triedb)
 }
@@ -921,7 +866,7 @@ func DeveloperGenesisBlock(period uint64, gasLimit uint64, faucet common.Address
 		ExtraData:  append(append(make([]byte, 32), faucet[:]...), make([]byte, crypto.SignatureLength)...),
 		GasLimit:   gasLimit,
 		Difficulty: big.NewInt(1),
-		Alloc: map[common.Address]GenesisAccount{
+		Alloc: map[common.Address]types.Account{
 			common.BytesToAddress([]byte{1}): {Balance: big.NewInt(1)}, // ECRecover
 			common.BytesToAddress([]byte{2}): {Balance: big.NewInt(1)}, // SHA256
 			common.BytesToAddress([]byte{3}): {Balance: big.NewInt(1)}, // RIPEMD
@@ -941,7 +886,7 @@ func decodePrealloc(data string) GenesisAlloc {
 	if err := rlp.NewStream(strings.NewReader(data), 0).Decode(&p); err != nil {
 		panic(err)
 	}
-	ga := make(GenesisAlloc, len(p))
+	ga := make(types.GenesisAlloc, len(p))
 	for _, account := range p {
 		ga[common.BigToAddress(account.Addr)] = GenesisAccount{Balance: account.Balance}
 	}

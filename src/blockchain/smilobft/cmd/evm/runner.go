@@ -18,7 +18,8 @@
 package main
 
 import (
-	"go-smilo/src/blockchain/smilobft/trie/triedb/hashdb"
+	"go-smilo/src/blockchain/smilobft/triedb"
+	"go-smilo/src/blockchain/smilobft/triedb/hashdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"bytes"
 	"encoding/json"
@@ -48,7 +49,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/vm/runtime"
 	"go-smilo/src/blockchain/smilobft/eth/tracers/logger"
 	"go-smilo/src/blockchain/smilobft/params"
-	"go-smilo/src/blockchain/smilobft/trie"
 )
 
 var runCommand = &cli.Command{
@@ -146,7 +146,7 @@ func runCmd(ctx *cli.Context) error {
 		gen := readGenesis(ctx.String(GenesisFlag.Name))
 		genesisConfig = gen
 		db := rawdb.NewMemoryDatabase()
-		triedb := trie.NewDatabase(db, &trie.Config{
+		triedb := triedb.NewDatabase(db, &triedb.Config{
 			Preimages: preimages,
 			HashDB:    hashdb.Defaults,
 		})
@@ -157,7 +157,7 @@ func runCmd(ctx *cli.Context) error {
 		chainConfig = gen.Config
 	} else {
 		db := rawdb.NewMemoryDatabase()
-		triedb := trie.NewDatabase(db, &trie.Config{
+		triedb := triedb.NewDatabase(db, &triedb.Config{
 			Preimages: preimages,
 			HashDB:    hashdb.Defaults,
 		})

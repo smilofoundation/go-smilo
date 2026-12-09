@@ -17,6 +17,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 
@@ -45,7 +46,7 @@ func TestStateProcessorErrors(t *testing.T) {
 		gspec      = &Genesis{
 			Config: params.TestChainConfig,
 		}
-		genesis       = gspec.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
+		genesis       = gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 		blockchain, _ = NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	)
 	defer blockchain.Stop()

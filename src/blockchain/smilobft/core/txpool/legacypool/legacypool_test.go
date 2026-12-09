@@ -17,6 +17,7 @@
 package legacypool
 
 import (
+	"github.com/holiman/uint256"
 	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"crypto/ecdsa"
 	crand "crypto/rand"
@@ -207,9 +208,6 @@ func validateTxPoolInternals(pool *LegacyPool) error {
 		if nonce := pool.pendingNonces.get(addr); nonce != last+1 {
 			return fmt.Errorf("pending nonce mismatch: have %v, want %v", nonce, last+1)
 		}
-		if txs.totalcost.Cmp(common.Big0) < 0 {
-			return fmt.Errorf("totalcost went negative: %v", txs.totalcost)
-		}
 	}
 	return nil
 }
@@ -358,7 +356,7 @@ func TestInvalidTransactions(t *testing.T) {
 	}
 
 	tx = transaction(1, 100000, key)
-	pool.gasTip.Store(big.NewInt(1000))
+	pool.gasTip.Store(uint256.NewInt(1000))
 	if err := pool.AddRemote(tx); err != txpool.ErrUnderpriced {
 		t.Error("expected", txpool.ErrUnderpriced, "; got", err)
 	}

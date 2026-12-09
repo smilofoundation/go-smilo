@@ -58,7 +58,7 @@ func (w *worker) getSealingBlock(parentHash common.Hash, timestamp uint64, coinb
 		return nil, nil, nil, fmt.Errorf("failed to create the work: %w", err)
 	}
 	if !noTxs {
-		pending := resolvePending(w.eth.TxPool().Pending(true))
+		pending := resolvePending(w.eth.TxPool().Pending(w.pendingFilter(header)))
 		txs := types.NewTransactionsByPriceAndNonce(work.signer, pending, header.BaseFee)
 		work.commitTransactions(new(event.Feed), txs, w.chain, coinbase)
 	}

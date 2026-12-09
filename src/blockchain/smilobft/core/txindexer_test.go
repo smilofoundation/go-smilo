@@ -17,6 +17,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"os"
 	"testing"
@@ -28,7 +29,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
-	"go-smilo/src/blockchain/smilobft/trie"
 )
 
 // TestTxIndexer tests the functionalities for managing transaction indexes.
@@ -40,7 +40,7 @@ func TestTxIndexer(t *testing.T) {
 
 		gspec = &Genesis{
 			Config:  params.TestChainConfig,
-			Alloc:   GenesisAlloc{testBankAddress: {Balance: testBankFunds}},
+			Alloc:   types.GenesisAlloc{testBankAddress: {Balance: testBankFunds}},
 			BaseFee: big.NewInt(params.InitialBaseFee),
 		}
 		engine    = ethash.NewFaker()
@@ -48,7 +48,7 @@ func TestTxIndexer(t *testing.T) {
 		chainHead = uint64(128)
 	)
 	gendb := rawdb.NewMemoryDatabase()
-	genesis := gspec.MustCommit(gendb, trie.NewDatabase(gendb, trie.HashDefaults))
+	genesis := gspec.MustCommit(gendb, triedb.NewDatabase(gendb, triedb.HashDefaults))
 	blocks, receipts := GenerateChain(gspec.Config, genesis, engine, gendb, int(chainHead), func(i int, gen *BlockGen) {
 		tx, _ := types.SignTx(types.NewTransaction(nonce, common.HexToAddress("0xdeadbeef"), big.NewInt(1000), params.TxGas, gen.header.BaseFee, nil), types.HomesteadSigner{}, testBankKey)
 		gen.AddTx(tx)

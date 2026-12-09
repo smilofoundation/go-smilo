@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	stdmath "math"
 	"math/big"
 	"testing"
@@ -91,7 +92,7 @@ func (odr *testOdr) Retrieve(ctx context.Context, req OdrRequest) error {
 		} else {
 			id = trie.StateTrieID(req.Id.Root)
 		}
-		t, _ := trie.New(id, trie.NewDatabase(odr.sdb, nil))
+		t, _ := trie.New(id, triedb.NewDatabase(odr.sdb, nil))
 		nodes := trienode.NewProofSet()
 		t.Prove(req.Key, nodes)
 		req.Proof = nodes
@@ -268,9 +269,9 @@ func testChainOdr(t *testing.T, protocol int, fn odrTestFn) {
 		sdb     = rawdb.NewMemoryDatabase()
 		ldb     = rawdb.NewMemoryDatabase()
 		gspec   = core.Genesis{Alloc: core.GenesisAlloc{testBankAddress: {Balance: testBankFunds}}}
-		genesis = gspec.MustCommit(sdb, trie.NewDatabase(sdb, trie.HashDefaults))
+		genesis = gspec.MustCommit(sdb, triedb.NewDatabase(sdb, triedb.HashDefaults))
 	)
-	gspec.MustCommit(ldb, trie.NewDatabase(ldb, trie.HashDefaults))
+	gspec.MustCommit(ldb, triedb.NewDatabase(ldb, triedb.HashDefaults))
 	// Assemble the test environment
 	blockchain, _ := core.NewBlockChain(sdb, nil, params.TestChainConfig, ethash.NewFullFaker(), vm.Config{}, nil, nil, nil, nil)
 	gchain, _ := core.GenerateChain(params.TestChainConfig, genesis, ethash.NewFaker(), sdb, 4, testChainGen)

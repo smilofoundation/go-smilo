@@ -18,6 +18,7 @@
 package utils
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"crypto/ecdsa"
 	"encoding/json"
 	"fmt"
@@ -31,9 +32,8 @@ import (
 	ethcatalyst "go-smilo/src/blockchain/smilobft/eth/catalyst"
 	"go-smilo/src/blockchain/smilobft/permission"
 	"go-smilo/src/blockchain/smilobft/plugin"
-	"go-smilo/src/blockchain/smilobft/trie"
-	"go-smilo/src/blockchain/smilobft/trie/triedb/hashdb"
-	"go-smilo/src/blockchain/smilobft/trie/triedb/pathdb"
+	"go-smilo/src/blockchain/smilobft/triedb/hashdb"
+	"go-smilo/src/blockchain/smilobft/triedb/pathdb"
 	"io"
 	"math"
 	"math/big"
@@ -2594,8 +2594,8 @@ func ParseStateScheme(ctx *cli.Context, disk ethdb.Database) (string, error) {
 }
 
 // MakeTrieDatabase constructs a trie database based on the configured scheme.
-func MakeTrieDatabase(ctx *cli.Context, disk ethdb.Database, preimage bool, readOnly bool) *trie.Database {
-	config := &trie.Config{
+func MakeTrieDatabase(ctx *cli.Context, disk ethdb.Database, preimage bool, readOnly bool) *triedb.Database {
+	config := &triedb.Config{
 		Preimages: preimage,
 	}
 	scheme, err := ParseStateScheme(ctx, disk)
@@ -2607,12 +2607,12 @@ func MakeTrieDatabase(ctx *cli.Context, disk ethdb.Database, preimage bool, read
 		// ignore the parameter silently. TODO(rjl493456442)
 		// please config it if read mode is implemented.
 		config.HashDB = hashdb.Defaults
-		return trie.NewDatabase(disk, config)
+		return triedb.NewDatabase(disk, config)
 	}
 	if readOnly {
 		config.PathDB = pathdb.ReadOnly
 	} else {
 		config.PathDB = pathdb.Defaults
 	}
-	return trie.NewDatabase(disk, config)
+	return triedb.NewDatabase(disk, config)
 }

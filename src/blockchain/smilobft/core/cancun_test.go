@@ -1,6 +1,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"strings"
 	"testing"
@@ -17,7 +18,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/params"
-	"go-smilo/src/blockchain/smilobft/trie"
 )
 
 // cancunTestConfig is the configuration of a chain which has the Cancun fork from its genesis. The engine of such a
@@ -56,7 +56,7 @@ func TestCancunBlobTransactions(t *testing.T) {
 		gspec   = &Genesis{Config: config, Alloc: GenesisAlloc{sender: {Balance: funds}}, BaseFee: big.NewInt(params.InitialBaseFee), Difficulty: common.Big0, GasLimit: params.MinGasLimit}
 		signer  = types.LatestSigner(config)
 		gendb   = rawdb.NewMemoryDatabase()
-		genesis = gspec.MustCommit(gendb, trie.NewDatabase(gendb, trie.HashDefaults))
+		genesis = gspec.MustCommit(gendb, triedb.NewDatabase(gendb, triedb.HashDefaults))
 	)
 	blobTx := func(nonce uint64, blobs int) *types.Transaction {
 		hashes := make([]common.Hash, blobs)
@@ -98,7 +98,7 @@ func TestCancunBlobTransactions(t *testing.T) {
 
 	// the chain is valid: the state root, the receipts root and the blob gas of the headers agree
 	db := rawdb.NewMemoryDatabase()
-	gspec.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
+	gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	chain, err := NewBlockChain(db, nil, gspec.Config, engine, vm.Config{}, nil, nil, nil, nil)
 	require.NoError(t, err)
 	defer chain.Stop()
@@ -137,7 +137,7 @@ func TestCancunBlobTransactions(t *testing.T) {
 		gen.AddTx(blobTx(0, 6))
 	})
 	db2 := rawdb.NewMemoryDatabase()
-	gspec.MustCommit(db2, trie.NewDatabase(db2, trie.HashDefaults))
+	gspec.MustCommit(db2, triedb.NewDatabase(db2, triedb.HashDefaults))
 	chain2, err := NewBlockChain(db2, nil, gspec.Config, engine, vm.Config{}, nil, nil, nil, nil)
 	require.NoError(t, err)
 	defer chain2.Stop()

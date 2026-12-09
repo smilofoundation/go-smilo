@@ -19,8 +19,8 @@ package les
 
 import (
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/trie"
-	"go-smilo/src/blockchain/smilobft/trie/triedb/hashdb"
+	"go-smilo/src/blockchain/smilobft/triedb"
+	"go-smilo/src/blockchain/smilobft/triedb/hashdb"
 	"sync"
 	"time"
 
@@ -91,7 +91,7 @@ func New(stack *node.Node, config *eth.Config) (*LightEthereum, error) {
 	if err != nil {
 		return nil, err
 	}
-	triedb := trie.NewDatabase(chainDb, &trie.Config{Preimages: true, HashDB: hashdb.Defaults})
+	triedb := triedb.NewDatabase(chainDb, &triedb.Config{Preimages: true, HashDB: hashdb.Defaults})
 	chainConfig, genesisHash, genesisErr := core.SetupGenesisBlock(chainDb, triedb, config.Genesis)
 	triedb.Close()
 	if _, isCompat := genesisErr.(*params.ConfigCompatError); genesisErr != nil && !isCompat {

@@ -42,6 +42,9 @@ import (
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/trie"
+	"github.com/holiman/uint256"
+	"go-smilo/src/blockchain/smilobft/consensus/misc/eip4844"
+	"go-smilo/src/blockchain/smilobft/core/txpool"
 )
 
 const (
@@ -162,6 +165,9 @@ type worker struct {
 	atWork int32
 
 	minBlocksEmptyMining *big.Int // Min Blocks to mine before Stop Mining Empty Blocks
+
+	tipMu sync.RWMutex
+	tip   *uint256.Int // Minimum tip needed for a non-local transaction to be included (nil: no minimum)
 }
 
 func newWorker(config *Config, chainConfig *params.ChainConfig, engine consensus.Engine, coinbase common.Address, eth Backend, mux *cmn.TypeMux, minBlocksEmptyMining *big.Int) *worker {
@@ -185,6 +191,13 @@ func newWorker(config *Config, chainConfig *params.ChainConfig, engine consensus
 		unconfirmed:          newUnconfirmedBlocks(eth.BlockChain(), miningLogAtDepth),
 		minBlocksEmptyMining: minBlocksEmptyMining,
 		resubmitIntervalCh:   make(chan time.Duration),
+	}
+	if config != nil && config.GasPrice != nil {
+		tip, overflow := uint256.FromBig(config.GasPrice)
+		if overflow {
+			tip = new(uint256.Int).SetAllOne()
+		}
+		worker.tip = tip
 	}
 
 	if _, ok := engine.(consensus.BFT); ok || !chainConfig.IsSmilo || chainConfig.Clique != nil {
@@ -221,6 +234,28 @@ func (self *worker) setGasCeil(ceil uint64) {
 // setRecommitInterval updates the interval for miner sealing work recommitting.
 func (self *worker) setRecommitInterval(interval time.Duration) {
 	self.resubmitIntervalCh <- interval
+}
+
+// setGasTip sets the minimum miner tip needed to include a non-local transaction.
+func (self *worker) setGasTip(tip *big.Int) {
+	self.tipMu.Lock()
+	defer self.tipMu.Unlock()
+	self.tip = uint256.MustFromBig(tip)
+}
+
+// pendingFilter gives what the miner asks the transaction pool for, for a block of the given header: the
+// transactions which pay the minimum tip, the base fee and (blob transactions) the blob fee of that block.
+func (self *worker) pendingFilter(header *types.Header) txpool.PendingFilter {
+	self.tipMu.RLock()
+	filter := txpool.PendingFilter{MinTip: self.tip}
+	self.tipMu.RUnlock()
+	if header.BaseFee != nil {
+		filter.BaseFee = uint256.MustFromBig(header.BaseFee)
+	}
+	if header.ExcessBlobGas != nil {
+		filter.BlobFee = uint256.MustFromBig(eip4844.CalcBlobFee(*header.ExcessBlobGas))
+	}
+	return filter
 }
 
 func (self *worker) setExtra(extra []byte) {
@@ -589,7 +624,7 @@ func (self *worker) commitNewWork(timestamp int64) {
 		misc.ApplyDAOHardFork(work.state, header.Number)
 	}
 
-	pending := resolvePending(self.eth.TxPool().Pending(true))
+	pending := resolvePending(self.eth.TxPool().Pending(self.pendingFilter(header)))
 
 	//_, queued := self.eth.TxPool().Stats()
 	//if len(pending)+queued == 0 {

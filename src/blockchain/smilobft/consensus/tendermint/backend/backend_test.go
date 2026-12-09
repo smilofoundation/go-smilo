@@ -6,7 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/trie"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math"
 	"math/big"
 	"os"
@@ -462,7 +462,7 @@ func newBlockChainWithConfig(n int, modify func(config *params.ChainConfig)) (*c
 	b := New(memDB, nil, nodeKeys[0], consensusKeys[0], &vm.Config{}, nil, new(cmn.TypeMux), msgStore, afdDispatchCh, log.Root())
 	log.SetDefault(log.NewLogger(log.NewTerminalHandlerWithLevel(os.Stderr, log.LevelTrace, true)))
 
-	genesis.MustCommit(memDB, trie.NewDatabase(memDB, trie.HashDefaults))
+	genesis.MustCommit(memDB, triedb.NewDatabase(memDB, triedb.HashDefaults))
 	blockchain, err := core.NewBlockChain(memDB, nil, genesis.Config, b, vm.Config{}, nil, nil, backends.NewInternalBackend(nil), log.Root())
 	if err != nil {
 		panic(err)
@@ -668,7 +668,7 @@ func makeBlockWithoutSeal(chain *core.BlockChain, engine *Backend, parent *types
 func newTestBlockchain() *core.BlockChain {
 	db := rawdb.NewMemoryDatabase()
 	genesis, _, _ := getGenesisAndKeys(1)
-	genesis.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
+	genesis.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	chain, err := core.NewBlockChain(db, nil, genesis.Config, ethash.NewFaker(), vm.Config{}, nil, nil, backends.NewInternalBackend(nil), log.Root())
 	if err != nil {
 		panic(err)

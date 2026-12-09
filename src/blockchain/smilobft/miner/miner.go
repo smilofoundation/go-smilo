@@ -285,6 +285,11 @@ func (self *Miner) SetGasCeil(ceil uint64) {
 	self.worker.setGasCeil(ceil)
 }
 
+// SetGasTip sets the minimum miner tip needed to include a non-local transaction.
+func (self *Miner) SetGasTip(tip *big.Int) {
+	self.worker.setGasTip(tip)
+}
+
 func (self *Miner) SetEtherbase(addr common.Address) {
 	self.coinbaseMu.Lock()
 	self.coinbase = addr

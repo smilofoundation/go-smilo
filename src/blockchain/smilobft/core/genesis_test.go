@@ -18,7 +18,7 @@ package core
 
 import (
 	"errors"
-	"go-smilo/src/blockchain/smilobft/trie"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"reflect"
 	"testing"
@@ -29,6 +29,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
+	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
@@ -62,7 +63,7 @@ func TestSetupGenesis(t *testing.T) {
 		customghash = common.HexToHash("0x908ba6a9d2fd4a243e12747bfcf3f5a28aaa51a792561b66ba5642e3ae246bdc")
 		customg     = Genesis{
 			Config: &params.ChainConfig{HomesteadBlock: big.NewInt(3)},
-			Alloc: GenesisAlloc{
+			Alloc: types.GenesisAlloc{
 				{1}: {Balance: big.NewInt(1), Storage: map[common.Hash]common.Hash{{1}: {1}}},
 			},
 		}
@@ -79,7 +80,7 @@ func TestSetupGenesis(t *testing.T) {
 		{
 			name: "genesis without ChainConfig",
 			fn: func(db ethdb.Database) (*params.ChainConfig, common.Hash, error) {
-				return SetupGenesisBlock(db, trie.NewDatabase(db, nil), new(Genesis))
+				return SetupGenesisBlock(db, triedb.NewDatabase(db, nil), new(Genesis))
 			},
 			wantErr:    errGenesisNoConfig,
 			wantConfig: params.AllEthashProtocolChanges,
@@ -87,7 +88,7 @@ func TestSetupGenesis(t *testing.T) {
 		{
 			name: "no block in DB, genesis == nil",
 			fn: func(db ethdb.Database) (*params.ChainConfig, common.Hash, error) {
-				return SetupGenesisBlock(db, trie.NewDatabase(db, nil), nil)
+				return SetupGenesisBlock(db, triedb.NewDatabase(db, nil), nil)
 			},
 			wantHash:   params.MainnetGenesisHash,
 			wantConfig: params.MainnetChainConfig,
@@ -95,8 +96,8 @@ func TestSetupGenesis(t *testing.T) {
 		{
 			name: "mainnet block in DB, genesis == nil",
 			fn: func(db ethdb.Database) (*params.ChainConfig, common.Hash, error) {
-				DefaultGenesisBlock().MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
-				return SetupGenesisBlock(db, trie.NewDatabase(db, nil), nil)
+				DefaultGenesisBlock().MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
+				return SetupGenesisBlock(db, triedb.NewDatabase(db, nil), nil)
 			},
 			wantHash:   params.MainnetGenesisHash,
 			wantConfig: params.MainnetChainConfig,
@@ -104,8 +105,8 @@ func TestSetupGenesis(t *testing.T) {
 		{
 			name: "custom block in DB, genesis == nil",
 			fn: func(db ethdb.Database) (*params.ChainConfig, common.Hash, error) {
-				customg.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
-				return SetupGenesisBlock(db, trie.NewDatabase(db, nil), nil)
+				customg.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
+				return SetupGenesisBlock(db, triedb.NewDatabase(db, nil), nil)
 			},
 			wantHash:   customghash,
 			wantConfig: customg.Config,
@@ -113,8 +114,8 @@ func TestSetupGenesis(t *testing.T) {
 		{
 			name: "custom block in DB, genesis == testnet",
 			fn: func(db ethdb.Database) (*params.ChainConfig, common.Hash, error) {
-				customg.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
-				return SetupGenesisBlock(db, trie.NewDatabase(db, nil), DefaultTestnetGenesisBlock())
+				customg.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
+				return SetupGenesisBlock(db, triedb.NewDatabase(db, nil), DefaultTestnetGenesisBlock())
 			},
 			wantErr:    &GenesisMismatchError{Stored: customghash, New: params.TestnetGenesisHash},
 			wantHash:   params.TestnetGenesisHash,
@@ -123,8 +124,8 @@ func TestSetupGenesis(t *testing.T) {
 		{
 			name: "compatible config in DB",
 			fn: func(db ethdb.Database) (*params.ChainConfig, common.Hash, error) {
-				oldcustomg.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
-				return SetupGenesisBlock(db, trie.NewDatabase(db, nil), &customg)
+				oldcustomg.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
+				return SetupGenesisBlock(db, triedb.NewDatabase(db, nil), &customg)
 			},
 			wantHash:   customghash,
 			wantConfig: customg.Config,
@@ -134,7 +135,7 @@ func TestSetupGenesis(t *testing.T) {
 			fn: func(db ethdb.Database) (*params.ChainConfig, common.Hash, error) {
 				// Commit the 'old' genesis block with Homestead transition at #2.
 				// Advance to block #4, past the homestead transition block of customg.
-				genesis := oldcustomg.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
+				genesis := oldcustomg.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 
 				bc, _ := NewBlockChain(db, nil, oldcustomg.Config, ethash.NewFullFaker(), vm.Config{}, nil, nil, nil, nil)
 				defer bc.Stop()
@@ -143,7 +144,7 @@ func TestSetupGenesis(t *testing.T) {
 				bc.InsertChain(blocks)
 				bc.CurrentBlock()
 				// This should return a compatibility error.
-				return SetupGenesisBlock(db, trie.NewDatabase(db, nil), &customg)
+				return SetupGenesisBlock(db, triedb.NewDatabase(db, nil), &customg)
 			},
 			wantHash:   customghash,
 			wantConfig: customg.Config,
@@ -158,7 +159,7 @@ func TestSetupGenesis(t *testing.T) {
 			name: "genesis with incorrect CustomTransactionSizeLimit",
 			fn: func(db ethdb.Database) (*params.ChainConfig, common.Hash, error) {
 				customg.Config.CustomTransactionSizeLimit = 100000
-				return SetupGenesisBlock(db, trie.NewDatabase(db, nil), &customg)
+				return SetupGenesisBlock(db, triedb.NewDatabase(db, nil), &customg)
 			},
 			wantErr:    errors.New("Genesis transaction size limit must be between 32 and 128"),
 			wantConfig: customg.Config,
@@ -210,7 +211,7 @@ func TestGenesisHashes(t *testing.T) {
 	}
 	for i, c := range cases {
 		db := rawdb.NewMemoryDatabase()
-		b := c.genesis.MustCommit(db, trie.NewDatabase(db, nil))
+		b := c.genesis.MustCommit(db, triedb.NewDatabase(db, nil))
 		if got := b.Hash(); got != c.hash {
 			t.Errorf("case: %d, want: %s, got: %s", i, c.hash.Hex(), got.Hex())
 		}
@@ -225,7 +226,7 @@ func TestGenesis_Commit(t *testing.T) {
 	}
 
 	db := rawdb.NewMemoryDatabase()
-	genesisBlock := genesis.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
+	genesisBlock := genesis.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	if genesis.Difficulty != nil {
 		t.Fatalf("assumption wrong")
 	}
@@ -264,7 +265,7 @@ func TestGenesis_InitialNewton_Bindings(t *testing.T) {
 	}
 
 	db := rawdb.NewMemoryDatabase()
-	_, err := genesis.Commit(db, trie.NewDatabase(db, nil))
+	_, err := genesis.Commit(db, triedb.NewDatabase(db, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,17 +275,17 @@ func TestGenesis_InitialNewton_Bindings(t *testing.T) {
 func TestReadWriteGenesisAlloc(t *testing.T) {
 	var (
 		db    = rawdb.NewMemoryDatabase()
-		alloc = &GenesisAlloc{
+		alloc = &types.GenesisAlloc{
 			{1}: {Balance: big.NewInt(1), Storage: map[common.Hash]common.Hash{{1}: {1}}},
 			{2}: {Balance: big.NewInt(2), Storage: map[common.Hash]common.Hash{{2}: {2}}},
 		}
 		hash = common.Hash{0x42}
 	)
-	if err := alloc.write(db, hash); err != nil {
+	if err := writeAlloc(alloc, db, hash); err != nil {
 		t.Fatalf("Failed to write genesis state %v", err)
 	}
 
-	var reload GenesisAlloc
+	var reload types.GenesisAlloc
 	err := reload.UnmarshalJSON(rawdb.ReadGenesisStateSpec(db, hash))
 	if err != nil {
 		t.Fatalf("Failed to load genesis state %v", err)

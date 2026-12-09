@@ -21,7 +21,7 @@ func NewTxPool(config Config, chainconfig *params.ChainConfig, chain BlockChain)
 	for _, addr := range pool.config.Locals {
 		pool.locals.add(addr)
 	}
-	if err := pool.Init(new(big.Int).SetUint64(config.PriceLimit), chain.CurrentBlock(), makeAddressReserver()); err != nil {
+	if err := pool.Init(config.PriceLimit, chain.CurrentBlock(), makeAddressReserver()); err != nil {
 		panic(err)
 	}
 	return pool

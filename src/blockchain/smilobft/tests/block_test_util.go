@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"github.com/ethereum/go-ethereum/log"
 	"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"os"
 
@@ -41,9 +42,8 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/params"
-	"go-smilo/src/blockchain/smilobft/trie"
-	"go-smilo/src/blockchain/smilobft/trie/triedb/hashdb"
-	"go-smilo/src/blockchain/smilobft/trie/triedb/pathdb"
+	"go-smilo/src/blockchain/smilobft/triedb/hashdb"
+	"go-smilo/src/blockchain/smilobft/triedb/pathdb"
 )
 
 // A BlockTest checks handling of entire blocks.
@@ -113,7 +113,9 @@ func (t *BlockTest) Run(snapshotter bool, scheme string) error {
 	// import pre accounts & construct test genesis block & state root
 	var (
 		db    = rawdb.NewMemoryDatabase()
-		tconf = &trie.Config{}
+		tconf = &triedb.Config{
+			Preimages: true,
+		}
 	)
 	if scheme == rawdb.PathScheme {
 		tconf.PathDB = pathdb.Defaults
@@ -122,7 +124,7 @@ func (t *BlockTest) Run(snapshotter bool, scheme string) error {
 	}
 	// Commit genesis state
 	gspec := t.genesis(config)
-	triedb := trie.NewDatabase(db, tconf)
+	triedb := triedb.NewDatabase(db, tconf)
 	gblock, err := gspec.Commit(db, triedb)
 	if err != nil {
 		return err

@@ -21,8 +21,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/trie"
-	"go-smilo/src/blockchain/smilobft/trie/triedb/hashdb"
+	"go-smilo/src/blockchain/smilobft/triedb"
+	"go-smilo/src/blockchain/smilobft/triedb/hashdb"
 	"math"
 	"math/big"
 	"runtime"
@@ -223,7 +223,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	config.StateScheme = scheme
 	// The genesis block is written with the preimages of its accounts. The trie database is the one of the
 	// scheme, and is closed once the genesis is in the database: the chain opens its own.
-	genesisTriedb := trie.NewDatabase(chainDb, &trie.Config{Preimages: true, HashDB: hashdb.Defaults})
+	genesisTriedb := triedb.NewDatabase(chainDb, &triedb.Config{Preimages: true, HashDB: hashdb.Defaults})
 	chainConfig, genesisHash, genesisErr := core.SetupGenesisBlockWithOverride(chainDb, genesisTriedb, config.Genesis, &core.ChainOverrides{OverrideLondon: config.OverrideLondon, OverrideCancun: config.OverrideCancun})
 	genesisTriedb.Close()
 	if _, ok := genesisErr.(*params.ConfigCompatError); genesisErr != nil && !ok {
@@ -387,7 +387,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		}
 		subpools = append(subpools, blobpool.New(config.BlobPool, &blobPoolChain{eth.blockchain}))
 	}
-	eth.txPool, err = txpool.New(new(big.Int).SetUint64(config.TxPool.PriceLimit), eth.blockchain, subpools)
+	eth.txPool, err = txpool.New(config.TxPool.PriceLimit, eth.blockchain, subpools)
 	if err != nil {
 		return nil, err
 	}

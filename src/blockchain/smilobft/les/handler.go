@@ -17,6 +17,7 @@
 package les
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"go-smilo/src/blockchain/smilobft/trie/trienode"
 	"encoding/binary"
 	"encoding/json"
@@ -999,7 +1000,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 
 						var prefix string
 						if root, prefix = pm.getHelperTrie(request.Type, request.TrieIdx); root != (common.Hash{}) {
-							auxTrie, _ = trie.New(trie.TrieID(root), trie.NewDatabase(rawdb.NewTable(pm.chainDb, prefix), nil))
+							auxTrie, _ = trie.New(trie.TrieID(root), triedb.NewDatabase(rawdb.NewTable(pm.chainDb, prefix), nil))
 						}
 					}
 					if request.AuxReq == auxRoot {
@@ -1177,7 +1178,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 }
 
 // getAccount retrieves an account from the state based at root.
-func (pm *ProtocolManager) getAccount(triedb *trie.Database, root, hash common.Hash) (state.Account, error) {
+func (pm *ProtocolManager) getAccount(triedb *triedb.Database, root, hash common.Hash) (state.Account, error) {
 	trie, err := trie.New(trie.StateTrieID(root), triedb)
 	if err != nil {
 		return state.Account{}, err

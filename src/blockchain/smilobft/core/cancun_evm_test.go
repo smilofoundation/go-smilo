@@ -1,6 +1,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 
@@ -14,7 +15,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/params"
-	"go-smilo/src/blockchain/smilobft/trie"
 )
 
 // cancunChainTest runs the blocks which gen makes on a chain with the accounts of alloc, and gives the chain.
@@ -24,11 +24,11 @@ func cancunChainTest(t *testing.T, config *params.ChainConfig, alloc GenesisAllo
 		engine  = beacon.NewFaker()
 		gspec   = &Genesis{Config: config, Alloc: alloc, BaseFee: big.NewInt(params.InitialBaseFee), Difficulty: common.Big0, GasLimit: params.MinGasLimit}
 		gendb   = rawdb.NewMemoryDatabase()
-		genesis = gspec.MustCommit(gendb, trie.NewDatabase(gendb, trie.HashDefaults))
+		genesis = gspec.MustCommit(gendb, triedb.NewDatabase(gendb, triedb.HashDefaults))
 	)
 	blocks, _ := GenerateChain(config, genesis, engine, gendb, n, gen)
 	db := rawdb.NewMemoryDatabase()
-	gspec.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
+	gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	chain, err := NewBlockChain(db, nil, gspec.Config, engine, vm.Config{}, nil, nil, nil, nil)
 	require.NoError(t, err)
 	t.Cleanup(chain.Stop)

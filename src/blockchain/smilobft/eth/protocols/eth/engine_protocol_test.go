@@ -1,7 +1,7 @@
 package eth
 
 import (
-	"go-smilo/src/blockchain/smilobft/trie"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -36,7 +36,7 @@ func TestProtocolsOfTheEngine(t *testing.T) {
 	// a chain with the engine of Tendermint: "tendermint", with no message code more than eth has: the consensus,
 	// sync and accountability messages go over the consensus network (ACN) since Autonity 0.13.0
 	db := rawdb.NewMemoryDatabase()
-	(&core.Genesis{Config: params.TestChainConfig}).MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
+	(&core.Genesis{Config: params.TestChainConfig}).MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	chain, err := core.NewBlockChain(db, nil, params.TestChainConfig, tendermintNamed{ethash.NewFaker()}, vm.Config{}, nil, nil, nil, nil)
 	require.NoError(t, err)
 	defer chain.Stop()

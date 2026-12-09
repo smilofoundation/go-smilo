@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"io"
 	"math/big"
 	"sort"
@@ -52,8 +53,8 @@ import (
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/trie"
-	"go-smilo/src/blockchain/smilobft/trie/triedb/hashdb"
-	"go-smilo/src/blockchain/smilobft/trie/triedb/pathdb"
+	"go-smilo/src/blockchain/smilobft/triedb/hashdb"
+	"go-smilo/src/blockchain/smilobft/triedb/pathdb"
 )
 
 var (
@@ -150,9 +151,14 @@ type CacheConfig struct {
 	SnapshotWait bool // Wait for snapshot construction on startup. TODO(karalabe): This is a dirty hack for testing, nuke it
 }
 
+// newPrivateStateCache opens the state database of the private state, which always uses the hash-based scheme.
+func newPrivateStateCache(db ethdb.Database, preimages bool) state.Database {
+	return state.NewDatabaseWithConfig(db, &triedb.Config{Preimages: preimages})
+}
+
 // triedbConfig derives the configures for trie database.
-func (c *CacheConfig) triedbConfig() *trie.Config {
-	config := &trie.Config{Preimages: c.Preimages}
+func (c *CacheConfig) triedbConfig() *triedb.Config {
+	config := &triedb.Config{Preimages: c.Preimages}
 	if c.StateScheme == rawdb.HashScheme || c.StateScheme == "" {
 		config.HashDB = &hashdb.Config{
 			CleanCacheSize: c.TrieCleanLimit * 1024 * 1024,
@@ -227,7 +233,7 @@ type BlockChain struct {
 
 	db     ethdb.Database                   // Low level persistent database to store final content in
 	snaps  *snapshot.Tree                   // Snapshot tree for fast trie leaf access
-	triedb *trie.Database                   // The database handler for maintaining trie nodes of the public state.
+	triedb *triedb.Database                 // The database handler for maintaining trie nodes of the public state.
 	triegc *prque.Prque[int64, common.Hash] // Priority queue mapping block numbers to tries to gc
 	gcproc time.Duration                    // Accumulates canonical block processing for trie dumping
 
@@ -303,7 +309,7 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 	}
 	// Open the trie database with the provided config, the public state is kept in it for the whole life of
 	// the chain. The private state has its own state database and always uses the hash-based scheme.
-	triedb := trie.NewDatabase(db, cacheConfig.triedbConfig())
+	triedb := triedb.NewDatabase(db, cacheConfig.triedbConfig())
 
 	bodyCache, _ := lru.New(bodyCacheLimit)
 	bodyRLPCache, _ := lru.New(bodyCacheLimit)
@@ -333,7 +339,7 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 		contractsConfigCache: contractsConfigCache,
 		engine:               engine,
 		vmConfig:             vmConfig,
-		privateStateCache:    state.NewDatabaseWithConfig(db, &trie.Config{Preimages: cacheConfig.Preimages}),
+		privateStateCache:    newPrivateStateCache(db, cacheConfig.Preimages),
 		log:                  logger,
 	}
 	bc.forker = NewForkChoice(bc, preserveHeader(bc, shouldPreserve))
@@ -1003,7 +1009,7 @@ func (bc *BlockChain) StateAt(root common.Hash) (*state.StateDB, *state.StateDB,
 // StateCache returns the caching database underpinning the blockchain instance.
 // TrieDB retrieves the low level trie database of the public state, used for interacting
 // with trie nodes (the downloaders ask it for the node scheme).
-func (bc *BlockChain) TrieDB() *trie.Database {
+func (bc *BlockChain) TrieDB() *triedb.Database {
 	return bc.triedb
 }
 
