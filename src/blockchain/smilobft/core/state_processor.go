@@ -106,14 +106,9 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 	}
 	// EIP-4788: the beacon block root of the parent goes to the beacon roots contract, before any transaction.
 	if beaconRoot := block.BeaconRoot(); beaconRoot != nil {
-		// The system call is not traced: the tracing hooks of go-ethereum 1.14.0 have no start and
-		// end for it, a tracer would see the frames of a call which belongs to no transaction.
-		var (
-			context = NewEVMBlockContext(header, p.bc, nil)
-			sysCfg  = cfg
-		)
-		sysCfg.Tracer = nil
-		vmenv := vm.NewEVM(context, vm.TxContext{}, statedb, statedb, p.config, sysCfg)
+		// A live tracer sees the call between OnSystemCallStart and OnSystemCallEnd (go-ethereum 1.14.2).
+		context := NewEVMBlockContext(header, p.bc, nil)
+		vmenv := vm.NewEVM(context, vm.TxContext{}, statedb, statedb, p.config, cfg)
 		ProcessBeaconBlockRoot(*beaconRoot, vmenv, statedb)
 	}
 	// Iterate over and process the individual transactions
@@ -302,6 +297,13 @@ func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common
 // ProcessBeaconBlockRoot applies the EIP-4788 system call to the beacon block root
 // contract. This method is exported to be used in tests.
 func ProcessBeaconBlockRoot(beaconRoot common.Hash, vmenv *vm.EVM, statedb *state.StateDB) {
+	if vmenv.Config.Tracer != nil && vmenv.Config.Tracer.OnSystemCallStart != nil {
+		vmenv.Config.Tracer.OnSystemCallStart()
+	}
+	if vmenv.Config.Tracer != nil && vmenv.Config.Tracer.OnSystemCallEnd != nil {
+		defer vmenv.Config.Tracer.OnSystemCallEnd()
+	}
+
 	// If EIP-4788 is enabled, we need to invoke the beaconroot storage contract with
 	// the new root
 	msg := &Message{

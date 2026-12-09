@@ -93,18 +93,18 @@ func TestValidateBodyWithdrawals(t *testing.T) {
 	wrong := common.Hash{9}
 
 	// not a Shanghai block: no list allowed
-	block := types.NewBlockWithHeader(header(nil)).WithWithdrawals([]*types.Withdrawal{})
+	block := types.NewBlockWithHeader(header(nil)).WithBody(types.Body{Withdrawals: []*types.Withdrawal{}})
 	require.EqualError(t, blockchain.validator.ValidateBody(block), "withdrawals present in block body")
 	// a Shanghai block without the list
 	block = types.NewBlockWithHeader(header(&listHash))
 	require.EqualError(t, blockchain.validator.ValidateBody(block), "missing withdrawals in block body")
 	// a list which is not the one of the header
-	block = types.NewBlockWithHeader(header(&wrong)).WithWithdrawals(list)
+	block = types.NewBlockWithHeader(header(&wrong)).WithBody(types.Body{Withdrawals: list})
 	err = blockchain.validator.ValidateBody(block)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "withdrawals root hash mismatch")
 	// the list of the header: the withdrawals are not what is wrong
-	block = types.NewBlockWithHeader(header(&listHash)).WithWithdrawals(list)
+	block = types.NewBlockWithHeader(header(&listHash)).WithBody(types.Body{Withdrawals: list})
 	if err := blockchain.validator.ValidateBody(block); err != nil {
 		require.NotContains(t, err.Error(), "withdrawals")
 	}

@@ -570,7 +570,7 @@ func (g *Genesis) toBlock(db ethdb.Database, tdb *triedb.Database) (*types.Block
 	statedb.Commit(0, false)
 	statedb.Database().TrieDB().Commit(root, true)
 
-	return types.NewBlock(head, nil, nil, nil, trie.NewStackTrie(nil)).WithWithdrawals(withdrawals), nil
+	return types.NewBlock(head, &types.Body{Withdrawals: withdrawals}, nil, trie.NewStackTrie(nil)), nil
 }
 
 // deployAutonityContract deploys the system contracts of Tendermint chains (the Autonity contract and the

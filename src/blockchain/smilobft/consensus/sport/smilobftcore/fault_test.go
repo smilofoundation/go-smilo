@@ -88,7 +88,7 @@ func startByzantine(t *testing.T, bad int, mode uint64) ([]*byzantineBackend, fu
 }
 
 func testBlock(timestamp uint64) *types.Block {
-	return types.NewBlock(&types.Header{Number: big.NewInt(1), Difficulty: big.NewInt(1), Time: timestamp}, nil, nil, nil, trie.NewStackTrie(nil))
+	return types.NewBlock(&types.Header{Number: big.NewInt(1), Difficulty: big.NewInt(1), Time: timestamp}, nil, nil, trie.NewStackTrie(nil))
 }
 
 func assertCommits(t *testing.T, backends []*byzantineBackend, honest []int, want *types.Block) {

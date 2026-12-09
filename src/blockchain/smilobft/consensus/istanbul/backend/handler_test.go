@@ -114,7 +114,7 @@ func TestHandleNewBlockMessage_whenNotAProposedBlock(t *testing.T) {
 		Root:      cmn.StringToHash("someroot"),
 		GasLimit:  1,
 		MixDigest: types.SportDigest,
-	}, nil, nil, nil, trie.NewStackTrie(nil)), t)
+	}, nil, nil, trie.NewStackTrie(nil)), t)
 
 	handled, err := backend.HandleMsg(arbitraryAddress, arbitraryP2PMessage, nil)
 
@@ -137,7 +137,7 @@ func TestHandleNewBlockMessage_whenFailToDecode(t *testing.T) {
 		Number:    big.NewInt(1),
 		GasLimit:  1,
 		MixDigest: types.SportDigest,
-	}, nil, nil, nil, trie.NewStackTrie(nil)), t)
+	}, nil, nil, trie.NewStackTrie(nil)), t)
 
 	handled, err := backend.HandleMsg(arbitraryAddress, arbitraryP2PMessage, nil)
 
@@ -176,7 +176,7 @@ func buildArbitraryP2PNewBlockMessage(t *testing.T, invalidMsg bool) (*types.Blo
 		Number:    big.NewInt(1),
 		GasLimit:  0,
 		MixDigest: types.BFTDigest,
-	}, nil, nil, nil, trie.NewStackTrie(nil))
+	}, nil, nil, trie.NewStackTrie(nil))
 	request := []interface{}{&arbitraryBlock, big.NewInt(1)}
 	if invalidMsg {
 		request = []interface{}{"invalid msg"}

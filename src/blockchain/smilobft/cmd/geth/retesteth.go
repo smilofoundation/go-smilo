@@ -246,7 +246,7 @@ func (e *NoRewardEngine) Finalize(chain consensus.ChainReader, header *types.Hea
 		header.Root = statedb.IntermediateRoot(chain.Config().IsEIP158(header.Number))
 
 		// Header seems complete, assemble into a block and return
-		block = types.NewBlock(header, txs, uncles, receipts, trie.NewStackTrie(nil))
+		block = types.NewBlock(header, &types.Body{Transactions: txs, Uncles: uncles}, receipts, trie.NewStackTrie(nil))
 	}
 
 	return block, err

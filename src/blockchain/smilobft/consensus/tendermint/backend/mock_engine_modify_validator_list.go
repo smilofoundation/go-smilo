@@ -89,7 +89,7 @@ func (m *ModifyCommitteeEngine) FinalizeAndAssemble(chain consensus.ChainReader,
 		m.T.Error("cannot enrich the changed committee:", err)
 	}
 	// the header is kept as it is: types.NewBlock would compute the receipts and uncle hashes again
-	newBlock := types.NewBlockWithHeader(modified).WithBody(block.Transactions(), block.Uncles()).WithWithdrawals(block.Withdrawals())
+	newBlock := types.NewBlockWithHeader(modified).WithBody(*block.Body())
 	m.marker.markMalicious(newBlock)
 	return newBlock, contractsConfig, nil
 }

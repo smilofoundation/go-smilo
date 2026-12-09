@@ -409,7 +409,7 @@ func (beacon *Beacon) Finalize(chain consensus.ChainReader, header *types.Header
 	// The block reward is no longer handled here. It's done by the
 	// external consensus engine.
 	header.Root = state.IntermediateRoot(true)
-	return types.NewBlockWithWithdrawals(header, txs, uncles, receipts, withdrawals, trie.NewStackTrie(nil)), nil
+	return types.NewBlock(header, &types.Body{Transactions: txs, Uncles: uncles, Withdrawals: withdrawals}, receipts, trie.NewStackTrie(nil)), nil
 }
 
 // Seal generates a new sealed block for the given input block. A block of the

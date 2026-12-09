@@ -4,6 +4,15 @@ All notable changes to the tracing interface will be documented in this file.
 
 ## [Unreleased]
 
+There have been minor backwards-compatible changes to the tracing interface to explicitly mark the execution of **system** contracts. As of now the only system call updates the parent beacon block root as per [EIP-4788](https://eips.ethereum.org/EIPS/eip-4788). Other system calls are being considered for the future hardfork.
+
+### New methods
+
+- `OnSystemCallStart()`: This hook is called when EVM starts processing a system call. Note system calls happen outside the scope of a transaction. This event will be followed by normal EVM execution events.
+- `OnSystemCallEnd()`: This hook is called when EVM finishes processing a system call.
+
+## [v1.14.0]
+
 There has been a major breaking change in the tracing interface for custom native tracers. JS and built-in tracers are not affected by this change and tracing API methods may be used as before. This overhaul has been done as part of the new live tracing feature ([#29189](https://github.com/ethereum/go-ethereum/pull/29189)). To learn more about live tracing please refer to the [docs](https://geth.ethereum.org/docs/developers/evm-tracing/live-tracing).
 
 **The `EVMLogger` interface which the tracers implemented has been removed.** It has been replaced by a new struct `tracing.Hooks`. `Hooks` keeps pointers to event listening functions. Internally the EVM will use these function pointers to emit events and can skip an event if the tracer has opted not to implement it. In fact this is the main reason for this change of approach. Another benefit is the ease of adding new hooks in future, and dynamically assigning event receivers.
@@ -66,14 +75,16 @@ The hooks `CaptureStart` and `CaptureEnd` have been removed. These hooks signale
 - `CaptureState` -> `OnOpcode(pc uint64, op byte, gas, cost uint64, scope tracing.OpContext, rData []byte, depth int, err error)`. `op` is of type `byte` which can be cast to `vm.OpCode` when necessary. A `*vm.ScopeContext` is not passed anymore. It is replaced by `tracing.OpContext` which offers access to the memory, stack and current contract.
 - `CaptureFault` -> `OnFault(pc uint64, op byte, gas, cost uint64, scope tracing.OpContext, depth int, err error)`. Similar to above.
 
-[unreleased]: https://github.com/ethereum/go-ethereum/compare/v1.13.14...master
+[unreleased]: https://github.com/ethereum/go-ethereum/compare/v1.14.0...master
+[v1.14.0]: https://github.com/ethereum/go-ethereum/releases/tag/v1.14.0
+
 ## go-smilo
 
-go-smilo has the tracing hooks of go-ethereum 1.14.0. What differs, because of what go-smilo has beside go-ethereum:
+go-smilo has the tracing hooks of go-ethereum 1.14.2. What differs, because of what go-smilo has beside go-ethereum:
 
 - **The private state.** A private transaction runs on a private state beside the public one (Quorum), and an address can exist in both with different content, as the private state is not the same on every node. `VMContext.StateDB` is a view which takes the state of an address the way a call does: the private state when the account exists there, the public state otherwise (see `vm.tracerState`). The hooks of the execution (`OnTxStart`, `OnTxEnd`, `OnEnter`, `OnExit`, `OnOpcode`, `OnFault`, `OnGasChange`) fire for private transactions too. The hooks of the state (`OnBalanceChange`, `OnNonceChange`, `OnCodeChange`, `OnStorageChange`) fire for the public state only: a tracer which follows the state changes could not tell the two states apart, and the private state is not part of the state of the chain. `OnLog` fires for both states: the call tracer attaches the logs to the call frames. See `core.PrivateStateHooks`.
 - **SmiloPay.** The SmiloPay of an account (the credit gas is paid with, which grows with the balance and the blocks) is a field of the account beside the balance. A change of it fires no `OnBalanceChange`: the balance of an account is what the hook reports, and a tracer which sums the changes must get the balance of the state. The coin which the transaction takes beside SmiloPay for the gas (the deposit) is a change of the balance, and fires the hook as in go-ethereum.
-- **Calls which belong to no transaction.** The contract calls of the blocks (the Autonity contract, the protocol contracts of Tendermint chains, the contract upgrade) and the call of EIP-4788 are made with an EVM without the tracer: go-ethereum 1.14.0 has no start and end hook for them, and a tracer would see call frames which belong to no transaction. The changes they make to the public state are reported by the state hooks, as the rewards of a block are.
+- **Calls which belong to no transaction.** The call of EIP-4788 is announced by `OnSystemCallStart` and `OnSystemCallEnd` (go-ethereum 1.14.2) to a live tracer. The contract calls of the blocks (the Autonity contract, the protocol contracts of Tendermint chains, the contract upgrade) are made with an EVM without the tracer, and fire no system call hook: a tracer would see call frames which belong to no transaction. The changes they make to the public state are reported by the state hooks, as the rewards of a block are. The trace API (`debug_trace*`) replays the call of EIP-4788 without the tracer, as go-ethereum 1.14.2 does.
 - **Block production.** The miner, the pending block and the prefetcher of the next block run without the tracer.
 - **The JavaScript tracers** are run by duktape and not by goja: their hooks are the same.
 - **The genesis.** `OnGenesisBlock` gets the allocation of the genesis as it is stored; the contracts which a Tendermint genesis deploys are not part of it.

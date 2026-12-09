@@ -723,6 +723,8 @@ func (c *bls12381G1Add) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([
 		return nil, err
 	}
 
+	// No need to check the subgroup here, as specified by EIP-2537
+
 	// Compute r = p_0 + p_1
 	r := g.New()
 	g.Add(r, p0, p1)
@@ -755,6 +757,11 @@ func (c *bls12381G1Mul) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([
 	// Decode G1 point
 	if p0, err = g.DecodePoint(input[:128]); err != nil {
 		return nil, err
+	}
+	// 'point is on curve' check already done,
+	// Here we need to apply subgroup checks.
+	if !g.InCorrectSubgroup(p0) {
+		return nil, errBLS12381G1PointSubgroup
 	}
 	// Decode scalar value
 	e := new(big.Int).SetBytes(input[128:])
@@ -812,6 +819,11 @@ func (c *bls12381G1MultiExp) Run(input []byte, _ uint64, _ *EVM, _ common.Addres
 		if points[i], err = g.DecodePoint(input[t0:t1]); err != nil {
 			return nil, err
 		}
+		// 'point is on curve' check already done,
+		// Here we need to apply subgroup checks.
+		if !g.InCorrectSubgroup(points[i]) {
+			return nil, errBLS12381G1PointSubgroup
+		}
 		// Decode scalar value
 		scalars[i] = new(big.Int).SetBytes(input[t1:t2])
 	}
@@ -855,6 +867,8 @@ func (c *bls12381G2Add) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([
 		return nil, err
 	}
 
+	// No need to check the subgroup here, as specified by EIP-2537
+
 	// Compute r = p_0 + p_1
 	g.Add(r, p0, p1)
 
@@ -886,6 +900,11 @@ func (c *bls12381G2Mul) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([
 	// Decode G2 point
 	if p0, err = g.DecodePoint(input[:256]); err != nil {
 		return nil, err
+	}
+	// 'point is on curve' check already done,
+	// Here we need to apply subgroup checks.
+	if !g.InCorrectSubgroup(p0) {
+		return nil, errBLS12381G2PointSubgroup
 	}
 	// Decode scalar value
 	e := new(big.Int).SetBytes(input[256:])
@@ -942,6 +961,11 @@ func (c *bls12381G2MultiExp) Run(input []byte, _ uint64, _ *EVM, _ common.Addres
 		// Decode G1 point
 		if points[i], err = g.DecodePoint(input[t0:t1]); err != nil {
 			return nil, err
+		}
+		// 'point is on curve' check already done,
+		// Here we need to apply subgroup checks.
+		if !g.InCorrectSubgroup(points[i]) {
+			return nil, errBLS12381G2PointSubgroup
 		}
 		// Decode scalar value
 		scalars[i] = new(big.Int).SetBytes(input[t1:t2])

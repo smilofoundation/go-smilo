@@ -709,8 +709,7 @@ func (self *worker) updateSnapshot() {
 
 	self.snapshotBlock = types.NewBlock(
 		self.current.header,
-		self.current.txs,
-		nil,
+		&types.Body{Transactions: self.current.txs},
 		self.current.receipts,
 		trie.NewStackTrie(nil),
 	)
