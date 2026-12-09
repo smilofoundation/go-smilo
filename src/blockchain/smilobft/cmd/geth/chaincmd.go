@@ -58,7 +58,7 @@ var (
 		Name:      "init",
 		Usage:     "Bootstrap and initialize a new genesis block",
 		ArgsUsage: "<genesisPath>",
-		Flags:     flags.Merge([]cli.Flag{}, utils.DatabaseFlags),
+		Flags:     flags.Merge([]cli.Flag{utils.OverrideCancun}, utils.DatabaseFlags),
 		Description: `
 The init command initializes a new genesis block and definition for the network.
 This is a destructive action and changes the network in which you will be
@@ -288,6 +288,11 @@ func loadGenesis(genesisPath string) (*core.Genesis, error) {
 // of the node. It fails when a database already holds a different or an
 // incompatible chain.
 func writeGenesis(ctx *cli.Context, stack *node.Node, genesis *core.Genesis) error {
+	var overrides core.ChainOverrides
+	if ctx.IsSet(utils.OverrideCancun.Name) {
+		v := ctx.Uint64(utils.OverrideCancun.Name)
+		overrides.OverrideCancun = &v
+	}
 	for _, name := range []string{"chaindata", "lightchaindata"} {
 		chaindb, err := stack.OpenDatabaseWithFreezer(name, 0, 0, ctx.String(utils.AncientFlag.Name), "", false)
 		if err != nil {
@@ -295,7 +300,7 @@ func writeGenesis(ctx *cli.Context, stack *node.Node, genesis *core.Genesis) err
 		}
 		// the preimages of the genesis accounts are saved (go-ethereum 1.10.22)
 		triedb := utils.MakeTrieDatabase(ctx, chaindb, true, false)
-		_, hash, err := core.SetupGenesisBlock(chaindb, triedb, genesis)
+		_, hash, err := core.SetupGenesisBlockWithOverride(chaindb, triedb, genesis, &overrides)
 		triedb.Close()
 		chaindb.Close()
 		if err != nil {

@@ -13,7 +13,7 @@ require (
 	github.com/apilayer/freegeoip v3.5.0+incompatible
 	github.com/cespare/cp v1.0.0
 	github.com/cloudflare/cloudflare-go v0.14.0
-	github.com/crate-crypto/go-kzg-4844 v0.3.0
+	github.com/crate-crypto/go-kzg-4844 v0.7.0
 	github.com/davecgh/go-spew v1.1.1
 	github.com/deckarep/golang-set v1.8.0
 	github.com/deckarep/golang-set/v2 v2.9.0

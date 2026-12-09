@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"math/big"
 	"testing"
 
 	"go-smilo/src/blockchain/smilobft/params"
@@ -44,6 +45,33 @@ func TestCancunJumpTable(t *testing.T) {
 	for _, eip := range []int{1153, 4844, 5656, 6780} {
 		if !ValidEip(eip) {
 			t.Errorf("EIP-%d can not be enabled", eip)
+		}
+	}
+}
+
+// A simulated call (NoBaseFee) which pays no gas price and no blob fee runs with a base fee and a blob base fee
+// of zero (go-ethereum 1.13.5), so that BASEFEE <= GASPRICE holds for it. A call which pays keeps the fees of the
+// block, and so does a call of a VM which has the base fee check on.
+func TestNoBaseFeeZeroesTheFees(t *testing.T) {
+	block := func() BlockContext {
+		return BlockContext{BaseFee: big.NewInt(7), BlobBaseFee: big.NewInt(9)}
+	}
+	for name, test := range map[string]struct {
+		cfg                Config
+		tx                 TxContext
+		wantBase, wantBlob int64
+	}{
+		"free call":         {Config{NoBaseFee: true}, TxContext{GasPrice: new(big.Int), BlobFeeCap: new(big.Int)}, 0, 0},
+		"free, no blob cap": {Config{NoBaseFee: true}, TxContext{GasPrice: new(big.Int)}, 0, 9},
+		"paying call":       {Config{NoBaseFee: true}, TxContext{GasPrice: big.NewInt(1), BlobFeeCap: big.NewInt(1)}, 7, 9},
+		"base fee checked":  {Config{}, TxContext{GasPrice: new(big.Int), BlobFeeCap: new(big.Int)}, 7, 9},
+	} {
+		evm := NewEVM(block(), test.tx, nil, nil, params.AllEthashProtocolChanges, test.cfg)
+		if have := evm.Context.BaseFee.Int64(); have != test.wantBase {
+			t.Errorf("%s: base fee %d, want %d", name, have, test.wantBase)
+		}
+		if have := evm.Context.BlobBaseFee.Int64(); have != test.wantBlob {
+			t.Errorf("%s: blob base fee %d, want %d", name, have, test.wantBlob)
 		}
 	}
 }

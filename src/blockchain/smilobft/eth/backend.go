@@ -281,6 +281,11 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		}
 	}
 	nodeKey, _ := stack.Config().AutonityKeys()
+	// A network id of zero is the chain id (go-ethereum 1.13.5). The default of go-smilo is not zero.
+	networkID := config.NetworkId
+	if networkID == 0 {
+		networkID = chainConfig.ChainID.Uint64()
+	}
 	eth := &Smilo{
 		config:            config,
 		chainDb:           chainDb,
@@ -294,7 +299,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		engine:            consEngine,
 		merger:            consensus.NewMerger(chainDb),
 		closeBloomHandler: make(chan struct{}),
-		networkID:         config.NetworkId,
+		networkID:         networkID,
 		gasPrice:          config.Miner.GasPrice,
 		etherbase:         config.Miner.Etherbase,
 		address:           crypto.PubkeyToAddress(nodeKey.PublicKey),
@@ -335,7 +340,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	if bcVersion != nil {
 		dbVer = fmt.Sprintf("%d", *bcVersion)
 	}
-	log.Info("Initialising protocol", "network", config.NetworkId, "dbversion", dbVer)
+	log.Info("Initialising protocol", "network", networkID, "dbversion", dbVer)
 
 	if !config.SkipBcVersionCheck {
 		if bcVersion != nil && *bcVersion > core.BlockChainVersion {
@@ -399,7 +404,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		Database:       chainDb,
 		Chain:          eth.blockchain,
 		TxPool:         eth.txPool,
-		Network:        config.NetworkId,
+		Network:        networkID,
 		Sync:           config.SyncMode,
 		BloomCache:     uint64(cacheLimit),
 		EventMux:       eth.eventMux,
@@ -470,7 +475,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	}
 
 	// Start the RPC service
-	eth.netRPCService = ethapi.NewNetAPI(eth.p2pServer, config.NetworkId)
+	eth.netRPCService = ethapi.NewNetAPI(eth.p2pServer, networkID)
 
 	// Register the backend on the node
 	stack.RegisterAPIs(eth.APIs())

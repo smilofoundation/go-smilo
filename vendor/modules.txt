@@ -69,8 +69,8 @@ github.com/consensys/gnark-crypto/internal/parallel
 # github.com/cpuguy83/go-md2man/v2 v2.0.2
 ## explicit
 github.com/cpuguy83/go-md2man/v2/md2man
-# github.com/crate-crypto/go-kzg-4844 v0.3.0
-## explicit; go 1.18
+# github.com/crate-crypto/go-kzg-4844 v0.7.0
+## explicit; go 1.20
 github.com/crate-crypto/go-kzg-4844
 github.com/crate-crypto/go-kzg-4844/internal/kzg
 github.com/crate-crypto/go-kzg-4844/internal/multiexp
