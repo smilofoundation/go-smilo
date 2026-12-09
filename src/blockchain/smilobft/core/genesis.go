@@ -464,11 +464,11 @@ func (g *Genesis) toBlock(db ethdb.Database, tdb *triedb.Database) (*types.Block
 	// the preimages of the genesis accounts are saved, as they are for the later blocks (go-ethereum 1.10.22)
 	var sdb state.Database
 	if tdb != nil {
-		sdb = state.NewDatabaseWithNodeDB(db, tdb)
+		sdb = state.NewDatabase(tdb, nil)
 	} else {
-		sdb = state.NewDatabaseWithConfig(db, &triedb.Config{Preimages: true, HashDB: hashdb.Defaults})
+		sdb = state.NewDatabase(triedb.NewDatabase(db, &triedb.Config{Preimages: true, HashDB: hashdb.Defaults}), nil)
 	}
-	statedb, err := state.New(types.EmptyRootHash, sdb, nil)
+	statedb, err := state.New(types.EmptyRootHash, sdb)
 	if err != nil {
 		panic(err)
 	}

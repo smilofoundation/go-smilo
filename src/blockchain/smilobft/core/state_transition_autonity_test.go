@@ -10,7 +10,6 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -53,7 +52,7 @@ func testChargesExecutionGas(t *testing.T, feeCollector common.Address, engine f
 		contract   = common.HexToAddress("0x2222")
 		balance    = new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil)
 		gasPrice   = big.NewInt(1000)
-		statedb, _ = state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		statedb, _ = state.New(common.Hash{}, state.NewDatabaseForTesting())
 	)
 	statedb.AddBalance(sender, uint256.MustFromBig(balance), big.NewInt(0), tracing.BalanceChangeUnspecified)
 	// PUSH1 1 PUSH1 0 SSTORE STOP

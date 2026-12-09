@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/params"
@@ -29,7 +28,7 @@ func TestSubroutineOpcodesAreNotInBerlin(t *testing.T) {
 			if berlin {
 				config.BerlinBlock = big.NewInt(0)
 			}
-			statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+			statedb, err := state.New(common.Hash{}, state.NewDatabaseForTesting())
 			require.NoError(t, err)
 			// PUSH1 0, <op>: the opcode is reached with a valid stack
 			statedb.SetCode(contract, []byte{byte(vm.PUSH1), 0, byte(op)})

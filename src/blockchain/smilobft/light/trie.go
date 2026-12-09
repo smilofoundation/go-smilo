@@ -28,6 +28,7 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
+	"go-smilo/src/blockchain/smilobft/core/state/snapshot"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/trie"
@@ -35,7 +36,7 @@ import (
 )
 
 func NewState(ctx context.Context, head *types.Header, odr OdrBackend) *state.StateDB {
-	state, _ := state.New(head.Root, NewStateDatabase(ctx, head, odr), nil)
+	state, _ := state.New(head.Root, NewStateDatabase(ctx, head, odr))
 	return state
 }
 
@@ -47,6 +48,22 @@ type odrDatabase struct {
 	ctx     context.Context
 	id      *TrieID
 	backend OdrBackend
+}
+
+// Reader returns a state reader which loads the accounts and the storage slots through
+// the ODR tries (the light client has no snapshot).
+func (db *odrDatabase) Reader(root common.Hash) (state.Reader, error) {
+	return &odrReader{
+		db:    db,
+		main:  &odrTrie{db: db, id: db.id},
+		roots: make(map[common.Address]common.Hash),
+		tries: make(map[common.Address]state.Trie),
+	}, nil
+}
+
+// Snapshot returns the underlying state snapshot: there is none.
+func (db *odrDatabase) Snapshot() *snapshot.Tree {
+	return nil
 }
 
 func (db *odrDatabase) OpenTrie(root common.Hash) (state.Trie, error) {
@@ -94,8 +111,66 @@ func (db *odrDatabase) TrieDB() *triedb.Database {
 	return nil
 }
 
-func (db *odrDatabase) DiskDB() ethdb.KeyValueStore {
-	panic("not implemented")
+// odrReader implements state.Reader on top of the ODR tries.
+type odrReader struct {
+	db    *odrDatabase
+	main  state.Trie
+	roots map[common.Address]common.Hash // storage roots, cached when the account is resolved
+	tries map[common.Address]state.Trie  // storage tries, cached when resolved
+}
+
+// Account implements state.Reader.
+func (r *odrReader) Account(addr common.Address) (*types.StateAccount, error) {
+	account, err := r.main.GetAccount(addr)
+	if err != nil {
+		return nil, err
+	}
+	if account == nil {
+		r.roots[addr] = types.EmptyRootHash
+	} else {
+		r.roots[addr] = account.Root
+	}
+	return account, nil
+}
+
+// Storage implements state.Reader.
+func (r *odrReader) Storage(addr common.Address, key common.Hash) (common.Hash, error) {
+	tr, ok := r.tries[addr]
+	if !ok {
+		root, ok := r.roots[addr]
+		if !ok {
+			if _, err := r.Account(addr); err != nil {
+				return common.Hash{}, err
+			}
+			root = r.roots[addr]
+		}
+		var err error
+		tr, err = r.db.OpenStorageTrie(r.db.id.StateRoot, addr, root)
+		if err != nil {
+			return common.Hash{}, err
+		}
+		r.tries[addr] = tr
+	}
+	ret, err := tr.GetStorage(addr, key.Bytes())
+	if err != nil {
+		return common.Hash{}, err
+	}
+	var value common.Hash
+	value.SetBytes(ret)
+	return value, nil
+}
+
+// Copy implements state.Reader.
+func (r *odrReader) Copy() state.Reader {
+	tries := make(map[common.Address]state.Trie, len(r.tries))
+	for addr, tr := range r.tries {
+		tries[addr] = r.db.CopyTrie(tr)
+	}
+	roots := make(map[common.Address]common.Hash, len(r.roots))
+	for addr, root := range r.roots {
+		roots[addr] = root
+	}
+	return &odrReader{db: r.db, main: r.db.CopyTrie(r.main), roots: roots, tries: tries}
 }
 
 type odrTrie struct {

@@ -10,15 +10,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 )
 
 // The roots below are those of go-smilo v1.9.10.0. A state root which comes out
 // differently splits a chain. The accounts are the kinds which have, or have not,
 // storage of their own.
 func TestStateRootsAreUnchanged(t *testing.T) {
-	db := NewDatabase(rawdb.NewMemoryDatabase())
-	state, err := New(common.Hash{}, db, nil)
+	db := NewDatabaseForTesting()
+	state, err := New(common.Hash{}, db)
 	require.NoError(t, err)
 
 	var (
@@ -38,7 +37,7 @@ func TestStateRootsAreUnchanged(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, db.TrieDB().Commit(root, false))
 		roots = append(roots, root)
-		state, err = New(root, db, nil)
+		state, err = New(root, db)
 		require.NoError(t, err)
 	}
 

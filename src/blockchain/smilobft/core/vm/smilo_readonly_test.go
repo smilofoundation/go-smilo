@@ -24,7 +24,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/params"
 )
@@ -46,7 +45,7 @@ var smiloWritingPrograms = map[string][]byte{
 func runSmiloProgram(t *testing.T, code []byte, config Config, smiloReadOnly, staticCall bool) error {
 	t.Helper()
 	newDB := func() *state.StateDB {
-		db, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		db, err := state.New(common.Hash{}, state.NewDatabaseForTesting())
 		if err != nil {
 			t.Fatal(err)
 		}

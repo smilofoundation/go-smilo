@@ -62,7 +62,7 @@ func TestGenesisDeploysAutonityContractWithDefaultCodeSize(t *testing.T) {
 	block, err := genesis.Commit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	require.NoError(t, err)
 
-	statedb, err := state.New(block.Root(), state.NewDatabase(db), nil)
+	statedb, err := state.New(block.Root(), state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 	require.NoError(t, err)
 	size := len(statedb.GetCode(params.AutonityContractAddress))
 	require.True(t, size > params.MaxCodeSize, "the contract fits in the default limit now: %d bytes", size)
@@ -189,7 +189,7 @@ func TestCommitGenesisStateBuildsTheGenesisStateAgain(t *testing.T) {
 		rawdb.WriteHeader(db, block.Header())
 		rawdb.WriteChainConfig(db, block.Hash(), genesis.Config)
 		rawdb.WriteGenesisStateSpec(db, block.Hash(), rawdb.ReadGenesisStateSpec(full, block.Hash()))
-		_, err = state.New(block.Root(), state.NewDatabase(db), nil)
+		_, err = state.New(block.Root(), state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 		require.Error(t, err, "the state is not in the database before it is committed again")
 		return db, block.Hash(), block
 	}
@@ -197,7 +197,7 @@ func TestCommitGenesisStateBuildsTheGenesisStateAgain(t *testing.T) {
 	t.Run("a Tendermint genesis gets its contracts back", func(t *testing.T) {
 		db, hash, block := remains(tendermint)
 		require.NoError(t, CommitGenesisState(db, triedb.NewDatabase(db, nil), hash))
-		statedb, err := state.New(block.Root(), state.NewDatabase(db), nil)
+		statedb, err := state.New(block.Root(), state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 		require.NoError(t, err)
 		require.NotEmpty(t, statedb.GetCode(params.AutonityContractAddress), "the Autonity contract is not deployed again")
 		require.Equal(t, uint256.NewInt(1_000), statedb.GetBalance(holder))
@@ -206,7 +206,7 @@ func TestCommitGenesisStateBuildsTheGenesisStateAgain(t *testing.T) {
 	t.Run("a plain genesis gets its accounts back", func(t *testing.T) {
 		db, hash, block := remains(plain)
 		require.NoError(t, CommitGenesisState(db, triedb.NewDatabase(db, nil), hash))
-		statedb, err := state.New(block.Root(), state.NewDatabase(db), nil)
+		statedb, err := state.New(block.Root(), state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 		require.NoError(t, err)
 		require.Equal(t, uint256.NewInt(2_000), statedb.GetBalance(common.HexToAddress("0x2222222")))
 	})

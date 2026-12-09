@@ -153,8 +153,8 @@ func runCmd(ctx *cli.Context) error {
 		})
 		defer triedb.Close()
 		genesis := gen.MustCommit(db, triedb)
-		sdb := state.NewDatabaseWithNodeDB(db, triedb)
-		statedb, _ = state.New(genesis.Root(), sdb, nil)
+		sdb := state.NewDatabase(triedb, nil)
+		statedb, _ = state.New(genesis.Root(), sdb)
 		chainConfig = gen.Config
 	} else {
 		db := rawdb.NewMemoryDatabase()
@@ -163,8 +163,8 @@ func runCmd(ctx *cli.Context) error {
 			HashDB:    hashdb.Defaults,
 		})
 		defer triedb.Close()
-		sdb := state.NewDatabaseWithNodeDB(db, triedb)
-		statedb, _ = state.New(types.EmptyRootHash, sdb, nil)
+		sdb := state.NewDatabase(triedb, nil)
+		statedb, _ = state.New(types.EmptyRootHash, sdb)
 		genesisConfig = new(core.Genesis)
 	}
 	if ctx.String(SenderFlag.Name) != "" {

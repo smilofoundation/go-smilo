@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
@@ -42,7 +41,7 @@ func newAbsenteesFixture(t *testing.T) *absenteesFixture {
 	committee := &types.Committee{Members: members}
 	require.NoError(t, committee.Enrich())
 
-	statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, err := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	require.NoError(t, err)
 	slot := common.LeftPadBytes(big.NewInt(7).Bytes(), DataLen)
 	writeCommittee(committee, statedb, params.OmissionAccountabilityContractAddress, slot)

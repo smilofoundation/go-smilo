@@ -738,6 +738,7 @@ func (jst *jsTracer) OnTxStart(env *tracing.VMContext, tx *types.Transaction, fr
 	jst.ctx["block"] = env.BlockNumber.Uint64()
 	jst.ctx["gas"] = tx.Gas()
 	jst.ctx["gasPrice"] = env.GasPrice
+	jst.ctx["coinbase"] = env.Coinbase
 }
 
 // OnTxEnd implements the tracing hooks and is invoked at the end of transaction

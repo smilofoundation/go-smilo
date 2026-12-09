@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/params"
 )
@@ -24,7 +23,7 @@ func TestTransactionCustomSizeLimit(t *testing.T) {
 	config := *params.TestChainConfig
 	config.CustomTransactionSizeLimit = 128
 
-	statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, err := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	require.NoError(t, err)
 	pool := NewTxPool(testTxPoolConfig, &config, newTestBlockChain(10000000, statedb, new(event.Feed)))
 	defer pool.Stop()

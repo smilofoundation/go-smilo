@@ -17,6 +17,7 @@
 package vm
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	stdmath "math"
 	"bytes"
 	"encoding/json"
@@ -541,8 +542,8 @@ func TestReadCommittee(t *testing.T) {
 	require.NoError(t, err)
 
 	ethDb := rawdb.NewMemoryDatabase()
-	db := state.NewDatabase(ethDb)
-	stateDB, err := state.New(common.Hash{}, db, nil)
+	db := state.NewDatabase(triedb.NewDatabase(ethDb, nil), nil)
+	stateDB, err := state.New(common.Hash{}, db)
 	require.NoError(t, err)
 	caller := common.Address{0xca, 0xfe}
 	committeeSlot := common.LeftPadBytes(big.NewInt(54465465).Bytes(), DataLen)
@@ -573,7 +574,7 @@ func TestUpgradeContract(t *testing.T) {
 			_, _, err := RunPrecompiledContract(&Upgrader{}, createInput(params.AutonityContractAddress), stdmath.MaxUint64, 3, nil, tests[i])
 			require.Error(t, err, errUnauthorized)
 		}
-		statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 		_, _, err := RunPrecompiledContract(&Upgrader{},
 			createInput(params.AutonityContractAddress),
 			stdmath.MaxUint64, 3,
@@ -586,7 +587,7 @@ func TestUpgradeContract(t *testing.T) {
 	t.Run("protocols contracts can be upgraded", func(t *testing.T) {
 
 		for i := range params.ProtocolContracts {
-			statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+			statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 			evm := NewEVM(BlockContext{}, TxContext{}, statedb, statedb, params.TestChainConfig, Config{})
 			_, _, err := RunPrecompiledContract(&Upgrader{}, createInput(params.ProtocolContracts[i]), stdmath.MaxUint64, 3, evm, params.UpgradeManagerContractAddress)
 			require.NoError(t, err)
@@ -600,7 +601,7 @@ func TestUpgradeContract(t *testing.T) {
 			common.HexToAddress("0x00000000000000000000000000000000000000000"),
 		}
 		for i := range tests {
-			statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+			statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 			evm := NewEVM(BlockContext{}, TxContext{}, statedb, statedb, params.TestChainConfig, Config{})
 			_, _, err := RunPrecompiledContract(&Upgrader{}, createInput(tests[i]), stdmath.MaxUint64, 3, evm, params.UpgradeManagerContractAddress)
 			require.Error(t, err, errBadUpgradeTarget)

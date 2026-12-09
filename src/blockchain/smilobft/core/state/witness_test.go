@@ -6,7 +6,6 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/stateless"
 	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -21,8 +20,8 @@ func (testHeaderReader) GetHeader(hash common.Hash, number uint64) *types.Header
 // TestWitnessCollection checks that the state accessed by a block, writes and
 // read-only accesses alike, lands in the witness when it is enabled.
 func TestWitnessCollection(t *testing.T) {
-	db := NewDatabase(rawdb.NewMemoryDatabase())
-	state, _ := New(types.EmptyRootHash, db, nil)
+	db := NewDatabaseForTesting()
+	state, _ := New(types.EmptyRootHash, db)
 	var (
 		written = common.Address{0x01}
 		read    = common.Address{0x02}
@@ -35,7 +34,7 @@ func TestWitnessCollection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, _ = New(root, db, nil)
+	state, _ = New(root, db)
 
 	block := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(1)})
 	witness, err := stateless.NewWitness(testHeaderReader{}, block)

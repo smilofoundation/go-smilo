@@ -175,7 +175,7 @@ func (api *DebugAPI) traceChain(ctx context.Context, start, end *types.Block, co
 	if api.eth.blockchain.TrieDB().Scheme() == rawdb.PathScheme {
 		return nil, errPathSchemeHistory
 	}
-	database := state.NewDatabaseWithConfig(api.eth.ChainDb(), &triedb.Config{Preimages: true})
+	database := state.NewDatabase(triedb.NewDatabase(api.eth.ChainDb(), &triedb.Config{Preimages: true}), nil)
 
 	if number := start.NumberU64(); number > 0 {
 		start = api.eth.blockchain.GetBlock(start.ParentHash(), start.NumberU64()-1)
@@ -329,7 +329,7 @@ func (api *DebugAPI) traceChain(ctx context.Context, start, end *types.Block, co
 				failed = err
 				break
 			}
-			if statedb, err = state.New(root, database, nil); err != nil {
+			if statedb, err = state.New(root, database); err != nil {
 				failed = err
 				break
 			}
@@ -339,7 +339,7 @@ func (api *DebugAPI) traceChain(ctx context.Context, start, end *types.Block, co
 				failed = err
 				break
 			}
-			if privateStateDb, err = state.New(privateStateRoot, privateStateDb.Database(), nil); err != nil {
+			if privateStateDb, err = state.New(privateStateRoot, privateStateDb.Database()); err != nil {
 				failed = err
 				break
 			}
@@ -794,7 +794,7 @@ func (api *DebugAPI) computeStateDB(block *types.Block, reexec uint64) (*state.S
 	if api.eth.blockchain.TrieDB().Scheme() == rawdb.PathScheme {
 		return nil, nil, errPathSchemeHistory
 	}
-	database := state.NewDatabaseWithConfig(api.eth.ChainDb(), &triedb.Config{Preimages: true})
+	database := state.NewDatabase(triedb.NewDatabase(api.eth.ChainDb(), &triedb.Config{Preimages: true}), nil)
 
 	for i := uint64(0); i < reexec; i++ {
 		block = api.eth.blockchain.GetBlock(block.ParentHash(), block.NumberU64()-1)
@@ -839,14 +839,14 @@ func (api *DebugAPI) computeStateDB(block *types.Block, reexec uint64) (*state.S
 		if err != nil {
 			return nil, nil, err
 		}
-		if statedb, err = state.New(root, database, nil); err != nil {
+		if statedb, err = state.New(root, database); err != nil {
 			return nil, nil, fmt.Errorf("state reset after block %d failed: %v", block.NumberU64(), err)
 		}
 		privateStateRoot, err := privateStateDb.Commit(block.NumberU64(), api.eth.blockchain.Config().IsEIP158(block.Number()))
 		if err != nil {
 			return nil, nil, err
 		}
-		if privateStateDb, err = state.New(privateStateRoot, privateStateDb.Database(), nil); err != nil {
+		if privateStateDb, err = state.New(privateStateRoot, privateStateDb.Database()); err != nil {
 			return nil, nil, fmt.Errorf("state reset after block %d failed: %v", block.NumberU64(), err)
 		}
 		database.TrieDB().Reference(root, common.Hash{})

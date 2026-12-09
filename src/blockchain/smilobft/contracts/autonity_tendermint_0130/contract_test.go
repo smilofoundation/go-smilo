@@ -1,6 +1,7 @@
 package autonity_tendermint_0130_test
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math"
 	"math/big"
 	"testing"
@@ -77,7 +78,7 @@ func genesisBonds(config *params.ChainConfig, stake int64) autonity.GenesisBonds
 // stake of the validators is minted and bonded.
 func deployGenesis(t *testing.T, config *params.ChainConfig, bonds autonity.GenesisBonds) (ethdb.Database, *state.StateDB, autonity.EVMProvider) {
 	db := rawdb.NewMemoryDatabase()
-	statedb, err := state.New(common.Hash{}, state.NewDatabase(db), nil)
+	statedb, err := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 	require.NoError(t, err)
 	provider := evm(config)
 	require.NoError(t, autonity.ExecuteGenesisSequence(config, bonds, provider(nil, params.DeployerAddress, statedb)))

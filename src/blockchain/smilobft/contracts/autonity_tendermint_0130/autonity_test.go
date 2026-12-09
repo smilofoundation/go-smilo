@@ -1,6 +1,7 @@
 package autonity_tendermint_0130
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"bytes"
 	"crypto/ecdsa"
 	"errors"
@@ -270,8 +271,8 @@ func deployAutonityTest(
 
 func initializeEvm(abi *abi.ABI) (*state.StateDB, *vm.EVM, *evmContract, error) {
 	ethDb := rawdb.NewMemoryDatabase()
-	db := state.NewDatabase(ethDb)
-	stateDB, err := state.New(common.Hash{}, db, nil)
+	db := state.NewDatabase(triedb.NewDatabase(ethDb, nil), nil)
+	stateDB, err := state.New(common.Hash{}, db)
 	if err != nil {
 		return new(state.StateDB), new(vm.EVM), new(evmContract), err
 	}

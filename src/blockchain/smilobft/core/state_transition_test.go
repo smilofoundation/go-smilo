@@ -17,6 +17,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/private"
@@ -49,8 +50,8 @@ func verifyGasPoolCalculation(t *testing.T, pm private.BlackboxVault) {
 	expectedGasPool := new(GasPool).AddGas(177988) // only intrinsic gas is deducted
 
 	db := rawdb.NewMemoryDatabase()
-	privateState, _ := state.New(common.Hash{}, state.NewDatabase(db), nil)
-	publicState, _ := state.New(common.Hash{}, state.NewDatabase(db), nil)
+	privateState, _ := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
+	publicState, _ := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 	msg := privateCallMsg{
 		callmsg: callmsg{
 			addr:     common.Address{2},

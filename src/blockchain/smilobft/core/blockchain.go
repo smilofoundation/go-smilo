@@ -78,9 +78,10 @@ var (
 	storageUpdateTimer = metrics.NewRegisteredTimer("chain/storage/updates", nil)
 	storageCommitTimer = metrics.NewRegisteredTimer("chain/storage/commits", nil)
 
-	snapshotAccountReadTimer = metrics.NewRegisteredTimer("chain/snapshot/account/reads", nil)
-	snapshotStorageReadTimer = metrics.NewRegisteredTimer("chain/snapshot/storage/reads", nil)
-	snapshotCommitTimer      = metrics.NewRegisteredTimer("chain/snapshot/commits", nil)
+	snapshotCommitTimer = metrics.NewRegisteredTimer("chain/snapshot/commits", nil)
+
+	accountReadSingleTimer = metrics.NewRegisteredTimer("chain/account/single/reads", nil)
+	storageReadSingleTimer = metrics.NewRegisteredTimer("chain/storage/single/reads", nil)
 
 	blockInsertTimer     = metrics.NewRegisteredTimer("chain/inserts", nil)
 	blockValidationTimer = metrics.NewRegisteredTimer("chain/validation", nil)
@@ -153,7 +154,7 @@ type CacheConfig struct {
 
 // newPrivateStateCache opens the state database of the private state, which always uses the hash-based scheme.
 func newPrivateStateCache(db ethdb.Database, preimages bool) state.Database {
-	return state.NewDatabaseWithConfig(db, &triedb.Config{Preimages: preimages})
+	return state.NewDatabase(triedb.NewDatabase(db, &triedb.Config{Preimages: preimages}), nil)
 }
 
 // triedbConfig derives the configures for trie database.
@@ -329,7 +330,7 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 		db:            db,
 		triegc:        prque.New[int64, common.Hash](nil),
 		triedb:        triedb,
-		stateCache:    state.NewDatabaseWithNodeDB(db, triedb),
+		stateCache:    state.NewDatabase(triedb, nil),
 		quit:          make(chan struct{}),
 		bodyCache:     bodyCache,
 		bodyRLPCache:  bodyRLPCache,
@@ -410,7 +411,7 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 	// Make sure the state associated with the block is available, or log out
 	// if there is no available state, waiting for state sync.
 	head := bc.CurrentBlock()
-	if _, err := state.New(head.Root, bc.stateCache, bc.snaps); err != nil && head.Number.Uint64() == 0 {
+	if _, err := state.New(head.Root, bc.stateCache); err != nil && head.Number.Uint64() == 0 {
 		// The genesis state is missing, which is only possible in the path-based
 		// scheme. This situation occurs when the initial state sync is not finished
 		// yet, or the chain head is rewound below the pivot point. In both scenario,
@@ -534,6 +535,9 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 			AsyncBuild: !bc.cacheConfig.SnapshotWait,
 		}
 		bc.snaps, _ = snapshot.New(snapconfig, bc.db, bc.triedb, head.Root)
+
+		// Re-initialize the state database with snapshot
+		bc.stateCache = state.NewDatabase(bc.triedb, bc.snaps)
 	}
 	bc.wg.Add(1)
 	go func() {
@@ -584,7 +588,7 @@ func (bc *BlockChain) loadLastState() error {
 		return bc.Reset()
 	}
 	// Quorum
-	if _, err := state.New(rawdb.GetPrivateStateRoot(bc.db, headBlock.Root()), bc.privateStateCache, nil); err != nil {
+	if _, err := state.New(rawdb.GetPrivateStateRoot(bc.db, headBlock.Root()), bc.privateStateCache); err != nil {
 		bc.log.Warn("Head private state missing, resetting chain", "number", headBlock.Number(), "hash", headBlock.Hash())
 		return bc.Reset()
 	}
@@ -1033,7 +1037,7 @@ func (bc *BlockChain) SnapSyncCommitHead(hash common.Hash) error {
 	}
 	// fetch the contracts config from the state, as it is not part of the state snapshot (Autonity 1.1.1)
 	if bc.chainConfig.Tendermint != nil && bc.protocolContracts != nil {
-		syncState, err := state.New(block.Root(), bc.stateCache, bc.snaps)
+		syncState, err := state.New(block.Root(), bc.stateCache)
 		if err != nil {
 			return fmt.Errorf("cannot open the state of the sync head: %w", err)
 		}
@@ -1159,11 +1163,11 @@ func (bc *BlockChain) State() (*state.StateDB, *state.StateDB, error) {
 
 // StateAt returns a new mutable state based on a particular point in time.
 func (bc *BlockChain) StateAt(root common.Hash) (*state.StateDB, *state.StateDB, error) {
-	publicStateDb, publicStateDbErr := state.New(root, bc.stateCache, bc.snaps)
+	publicStateDb, publicStateDbErr := state.New(root, bc.stateCache)
 	if publicStateDbErr != nil {
 		return nil, nil, publicStateDbErr
 	}
-	privateStateDb, privateStateDbErr := state.New(rawdb.GetPrivateStateRoot(bc.db, root), bc.privateStateCache, nil) // private state has no snapshot
+	privateStateDb, privateStateDbErr := state.New(rawdb.GetPrivateStateRoot(bc.db, root), bc.privateStateCache) // private state has no snapshot
 	if privateStateDbErr != nil {
 		return nil, nil, privateStateDbErr
 	}
@@ -2395,13 +2399,13 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 		// alias state.New because we introduce a variable named state on the next line
 		stateNew := state.New
 
-		thisstate, err := state.New(parent.Root, bc.stateCache, bc.snaps)
+		thisstate, err := state.New(parent.Root, bc.stateCache)
 		if err != nil {
 			return it.index, err
 		}
 		// Quorum
 		privateStateRoot := rawdb.GetPrivateStateRoot(bc.db, parent.Root)
-		privateState, err := stateNew(privateStateRoot, bc.privateStateCache, nil)
+		privateState, err := stateNew(privateStateRoot, bc.privateStateCache)
 		if err != nil {
 			return it.index, err
 		}
@@ -2432,11 +2436,11 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 		var followupInterrupt atomic.Bool
 		if !bc.cacheConfig.TrieCleanNoPrefetch {
 			if followup, err := it.peek(); followup != nil && err == nil {
-				throwaway, _ := state.New(parent.Root, bc.stateCache, bc.snaps)
+				throwaway, _ := state.New(parent.Root, bc.stateCache)
 				bc.wg.Add(1)
 				go func(start time.Time, followup *types.Block, throwaway *state.StateDB, interrupt *atomic.Bool) {
 					defer bc.wg.Done()
-					privatest, _ := stateNew(privateStateRoot, bc.privateStateCache, nil)
+					privatest, _ := stateNew(privateStateRoot, bc.privateStateCache)
 					// Disable tracing for prefetcher executions.
 					vmCfg := bc.vmConfig
 					vmCfg.Tracer = nil
@@ -2582,19 +2586,22 @@ func (bc *BlockChain) processBlock(block *types.Block, parent *types.Header, pub
 	proctime := time.Since(start) // processing + validation
 
 	// Update the metrics touched during block processing and validation
-	accountReadTimer.Update(thisstate.AccountReads)                     // Account reads are complete(in processing)
-	storageReadTimer.Update(thisstate.StorageReads)                     // Storage reads are complete(in processing)
-	snapshotAccountReadTimer.Update(thisstate.SnapshotAccountReads)     // Account reads are complete(in processing)
-	snapshotStorageReadTimer.Update(thisstate.SnapshotStorageReads)     // Storage reads are complete(in processing)
-	accountUpdateTimer.Update(thisstate.AccountUpdates)                 // Account updates are complete(in validation)
-	storageUpdateTimer.Update(thisstate.StorageUpdates)                 // Storage updates are complete(in validation)
-	accountHashTimer.Update(thisstate.AccountHashes)                    // Account hashes are complete(in validation)
-	triehash := thisstate.AccountHashes                                 // The time spent on tries hashing
-	trieUpdate := thisstate.AccountUpdates + thisstate.StorageUpdates   // The time spent on tries update
-	trieRead := thisstate.SnapshotAccountReads + thisstate.AccountReads // The time spent on account read
-	trieRead += thisstate.SnapshotStorageReads + thisstate.StorageReads // The time spent on storage read
-	blockExecutionTimer.Update(ptime - trieRead)                        // The time spent on EVM processing
-	blockValidationTimer.Update(vtime - (triehash + trieUpdate))        // The time spent on block validation
+	accountReadTimer.Update(thisstate.AccountReads) // Account reads are complete(in processing)
+	storageReadTimer.Update(thisstate.StorageReads) // Storage reads are complete(in processing)
+
+	if thisstate.AccountLoaded != 0 {
+		accountReadSingleTimer.Update(thisstate.AccountReads / time.Duration(thisstate.AccountLoaded))
+	}
+	if thisstate.StorageLoaded != 0 {
+		storageReadSingleTimer.Update(thisstate.StorageReads / time.Duration(thisstate.StorageLoaded))
+	}
+	accountUpdateTimer.Update(thisstate.AccountUpdates)                                   // Account updates are complete(in validation)
+	storageUpdateTimer.Update(thisstate.StorageUpdates)                                   // Storage updates are complete(in validation)
+	accountHashTimer.Update(thisstate.AccountHashes)                                      // Account hashes are complete(in validation)
+	triehash := thisstate.AccountHashes                                                   // The time spent on tries hashing
+	trieUpdate := thisstate.AccountUpdates + thisstate.StorageUpdates                     // The time spent on tries update
+	blockExecutionTimer.Update(ptime - (thisstate.AccountReads + thisstate.StorageReads)) // The time spent on EVM processing
+	blockValidationTimer.Update(vtime - (triehash + trieUpdate))                          // The time spent on block validation
 
 	// Write the block to the chain and get the status.
 	wstart := time.Now()
@@ -3506,7 +3513,7 @@ func (bc *BlockChain) GetMinGasPrice(blockNumber ...uint64) (*big.Int, error) {
 		header = bc.CurrentBlock()
 	}
 
-	statedb, err := state.New(header.Root, bc.stateCache, bc.snaps)
+	statedb, err := state.New(header.Root, bc.stateCache)
 	if err != nil {
 		return nil, err
 	}

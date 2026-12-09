@@ -13,6 +13,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
@@ -86,13 +87,13 @@ func (cg *callHelper) MakeCall(private bool, key *ecdsa.PrivateKey, to common.Ad
 // MakeCallHelper returns a new callHelper
 func MakeCallHelper() *callHelper {
 	memdb := rawdb.NewMemoryDatabase()
-	db := state.NewDatabase(memdb)
+	db := state.NewDatabase(triedb.NewDatabase(memdb, nil), nil)
 
-	publicState, err := state.New(types.EmptyRootHash, db, nil)
+	publicState, err := state.New(types.EmptyRootHash, db)
 	if err != nil {
 		panic(err)
 	}
-	privateState, err := state.New(types.EmptyRootHash, db, nil)
+	privateState, err := state.New(types.EmptyRootHash, db)
 	if err != nil {
 		panic(err)
 	}

@@ -1,6 +1,7 @@
 package state
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"math/big"
 	"testing"
@@ -21,13 +22,13 @@ import (
 func TestSnapshotKeepsSmiloPay(t *testing.T) {
 	var (
 		diskdb = rawdb.NewMemoryDatabase()
-		db     = NewDatabase(diskdb)
+		db     = NewDatabase(triedb.NewDatabase(diskdb, nil), nil)
 		holder = common.HexToAddress("0x01") // SmiloPay grows with its balance
 		other  = common.HexToAddress("0x02")
 		block  = big.NewInt(5)
 		later  = big.NewInt(1000)
 	)
-	state, err := New(common.Hash{}, db, nil)
+	state, err := New(common.Hash{}, db)
 	require.NoError(t, err)
 	state.AddBalance(holder, uint256.NewInt(1000000000), block, tracing.BalanceChangeUnspecified)
 	state.SetSmiloPay(holder, big.NewInt(1234))
@@ -44,9 +45,9 @@ func TestSnapshotKeepsSmiloPay(t *testing.T) {
 	assert.Equal(t, int64(1234), account.SmiloPay.Int64(), "SmiloPay in the snapshot")
 	assert.Equal(t, int64(5), account.BlockNumber.Int64(), "block in the snapshot")
 
-	onSnapshot, err := New(root, db, snaps)
+	onSnapshot, err := New(root, NewDatabase(db.TrieDB(), snaps))
 	require.NoError(t, err)
-	onTrie, err := New(root, db, nil)
+	onTrie, err := New(root, db)
 	require.NoError(t, err)
 	assert.Equal(t, onTrie.GetSmiloPay(holder, later), onSnapshot.GetSmiloPay(holder, later))
 

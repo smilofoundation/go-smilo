@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -53,7 +52,7 @@ func TestShanghaiInitCodeLimit(t *testing.T) {
 		c.LondonBlock = new(big.Int) // the timestamp forks need London
 	})
 	apply := func(time int64, size int) error {
-		statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		statedb, err := state.New(common.Hash{}, state.NewDatabaseForTesting())
 		require.NoError(t, err)
 		statedb.SetBalance(from, uint256.MustFromBig(new(big.Int).Mul(big.NewInt(1000000), big.NewInt(params.Ether))), big.NewInt(0), tracing.BalanceChangeUnspecified)
 		evm := vm.NewEVM(vm.BlockContext{

@@ -235,6 +235,7 @@ func (in *EVMInterpreter) Run(contract *Contract, input []byte, readOnly, IsPriv
 	// they are returned to the pools
 	defer func() {
 		returnStack(stack)
+		mem.Free()
 	}()
 	contract.Input = input
 

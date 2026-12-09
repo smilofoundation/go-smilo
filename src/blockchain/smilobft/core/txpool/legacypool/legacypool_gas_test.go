@@ -12,7 +12,6 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/params"
 )
@@ -26,7 +25,7 @@ type configuredChain struct {
 func (c configuredChain) Config() *params.ChainConfig { return c.config }
 
 func poolWithConfig(config *params.ChainConfig) (*LegacyPool, *state.StateDB) {
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	chain := configuredChain{newTestBlockChain(1000000, statedb, new(event.Feed)), config}
 	return NewTxPool(testTxPoolConfig, config, chain), statedb
 }

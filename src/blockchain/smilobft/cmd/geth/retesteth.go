@@ -380,9 +380,9 @@ func (api *RetestethAPI) SetChainParams(ctx context.Context, chainParams ChainPa
 		ParentHash: chainParams.Genesis.ParentHash,
 		Alloc:      accounts,
 	}
-	triedb := triedb.NewDatabase(ethDb, &triedb.Config{Preimages: true, HashDB: hashdb.Defaults})
-	chainConfig, genesisHash, err := core.SetupGenesisBlock(ethDb, triedb, genesis)
-	triedb.Close()
+	trdb := triedb.NewDatabase(ethDb, &triedb.Config{Preimages: true, HashDB: hashdb.Defaults})
+	chainConfig, genesisHash, err := core.SetupGenesisBlock(ethDb, trdb, genesis)
+	trdb.Close()
 	if err != nil {
 		return false, err
 	}
@@ -419,7 +419,7 @@ func (api *RetestethAPI) SetChainParams(ctx context.Context, chainParams ChainPa
 	api.ethDb = ethDb
 	api.engine = engine
 	api.blockchain = blockchain
-	api.db = state.NewDatabase(api.ethDb)
+	api.db = state.NewDatabase(triedb.NewDatabase(api.ethDb, nil), nil)
 	api.txMap = make(map[common.Address]map[uint64]*types.Transaction)
 	api.txSenders = make(map[common.Address]struct{})
 	api.blockInterval = 0

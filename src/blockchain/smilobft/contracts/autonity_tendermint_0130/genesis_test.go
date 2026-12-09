@@ -15,7 +15,6 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/internal/testrand"
@@ -25,7 +24,7 @@ import (
 
 func TestGenesisSteps(t *testing.T) {
 	newEVM := func() *vm.EVM {
-		stateDB, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		stateDB, err := state.New(common.Hash{}, state.NewDatabaseForTesting())
 		require.NoError(t, err)
 
 		vmBlockContext := vm.BlockContext{

@@ -1,6 +1,7 @@
 package state
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 
@@ -43,13 +44,15 @@ type recreateEnv struct {
 
 func newRecreateEnv(t *testing.T, withSnapshot bool) *recreateEnv {
 	disk := rawdb.NewMemoryDatabase()
-	env := &recreateEnv{t: t, disk: disk, db: NewDatabase(disk)}
+	tdb := triedb.NewDatabase(disk, nil)
+	env := &recreateEnv{t: t, disk: disk}
 	if withSnapshot {
-		snaps, err := snapshot.New(snapshot.Config{CacheSize: 1, AsyncBuild: false}, disk, env.db.TrieDB(), types.EmptyRootHash)
+		snaps, err := snapshot.New(snapshot.Config{CacheSize: 1, AsyncBuild: false}, disk, tdb, types.EmptyRootHash)
 		require.NoError(t, err)
 		env.snaps = snaps
 	}
-	state, err := New(types.EmptyRootHash, env.db, env.snaps)
+	env.db = NewDatabase(tdb, env.snaps)
+	state, err := New(types.EmptyRootHash, env.db)
 	require.NoError(t, err)
 	env.state = state
 	return env
@@ -68,7 +71,7 @@ func (e *recreateEnv) commit() common.Hash {
 	root, err := e.state.Commit(e.block, true)
 	require.NoError(e.t, err)
 	require.NoError(e.t, e.db.TrieDB().Commit(root, false))
-	e.state, err = New(root, e.db, e.snaps)
+	e.state, err = New(root, e.db)
 	require.NoError(e.t, err)
 	return root
 }
