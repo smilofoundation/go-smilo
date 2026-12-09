@@ -80,7 +80,7 @@ type Backend interface {
 	PendingBlockAndReceipts() (*types.Block, types.Receipts)
 	GetReceipts(ctx context.Context, hash common.Hash) (types.Receipts, error)
 	GetBody(ctx context.Context, hash common.Hash, number rpc.BlockNumber) (*types.Body, error)
-	GetTd(ctx context.Context, hash common.Hash) *big.Int
+	GetTd(ctx context.Context, hash common.Hash) *big.Int // kept for ethstats and the light backend
 	GetEVM(ctx context.Context, msg *core.Message, state vm.SmiloAPIState, header *types.Header, vmCfg vm.Config, blockCtx *vm.BlockContext) *vm.EVM
 	SubscribeChainEvent(ch chan<- core.ChainEvent) event.Subscription
 	SubscribeChainHeadEvent(ch chan<- core.ChainHeadEvent) event.Subscription

@@ -3844,7 +3844,6 @@ require=(function e(t,n,r){function s(o,u){if(!n[o]){if(!t[o]){var a=typeof requ
                 block.number = utils.toDecimal(block.number);
 
             block.difficulty = utils.toBigNumber(block.difficulty);
-            block.totalDifficulty = utils.toBigNumber(block.totalDifficulty);
 
             if (utils.isArray(block.transactions)) {
                 block.transactions.forEach(function(item){
