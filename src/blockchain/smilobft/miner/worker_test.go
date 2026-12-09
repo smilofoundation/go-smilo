@@ -58,8 +58,8 @@ var (
 	testUserAddress = crypto.PubkeyToAddress(testUserKey.PublicKey)
 
 	// Test transactions
-	pendingTxs []*txpool.Transaction
-	newTxs     []*txpool.Transaction
+	pendingTxs []*types.Transaction
+	newTxs     []*types.Transaction
 
 	minBlocksEmptyMining *big.Int
 
@@ -90,7 +90,7 @@ func init() {
 		Value: big.NewInt(1000),
 		Gas:   params.TxGas,
 	})
-	pendingTxs = append(pendingTxs, &txpool.Transaction{Tx: tx1})
+	pendingTxs = append(pendingTxs, tx1)
 
 	tx2 := types.MustSignNewTx(testBankKey, signer, &types.LegacyTx{
 		Nonce: 1,
@@ -98,7 +98,7 @@ func init() {
 		Value: big.NewInt(1000),
 		Gas:   params.TxGas,
 	})
-	newTxs = append(newTxs, &txpool.Transaction{Tx: tx2})
+	newTxs = append(newTxs, tx2)
 
 	minBlocksEmptyMining = big.NewInt(20000000)
 }

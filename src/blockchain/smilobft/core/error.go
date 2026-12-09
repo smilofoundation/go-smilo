@@ -108,4 +108,8 @@ var (
 	// ErrInvalidGasPrice is returned if a transaction of a chain which does not charge
 	// gas (or a private transaction) has a gas price.
 	ErrInvalidGasPrice = errors.New("Gas price not 0")
+
+	// ErrBlobFeeCapTooLow is returned if the transaction fee cap is less than the
+	// blob gas fee of the block.
+	ErrBlobFeeCapTooLow = errors.New("max fee per blob gas less than block blob gas fee")
 )

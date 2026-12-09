@@ -290,6 +290,9 @@ func (c *Clique) verifyHeader(chain consensus.ChainHeaderReader, header *types.H
 	if err := misc.VerifyNoWithdrawals(chain.Config(), header, "clique"); err != nil {
 		return err
 	}
+	if err := misc.VerifyNoCancun(chain.Config(), header, "clique"); err != nil {
+		return err
+	}
 	number := header.Number.Uint64()
 
 	// Don't waste time checking blocks from the future (adjusting for allowed threshold)

@@ -25,6 +25,7 @@ const (
 	EthashCategory     = "ETHASH"
 	StateCategory      = "STATE HISTORY MANAGEMENT"
 	TxPoolCategory     = "TRANSACTION POOL"
+	BlobPoolCategory   = "BLOB POOL"
 	PerfCategory       = "PERFORMANCE TUNING"
 	AccountCategory    = "ACCOUNT"
 	APICategory        = "API AND CONSOLE"

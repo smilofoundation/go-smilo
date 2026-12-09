@@ -18,7 +18,9 @@ package forkid
 
 import (
 	"bytes"
+	"hash/crc32"
 	"math"
+	"math/big"
 	"testing"
 
 	"go-smilo/src/blockchain/smilobft/params"
@@ -105,7 +107,7 @@ func TestCreation(t *testing.T) {
 	}
 	for i, tt := range tests {
 		for j, ttt := range tt.cases {
-			if have := NewID(tt.config, tt.genesis, ttt.head); have != ttt.want {
+			if have := newID(tt.config, tt.genesis, 0, ttt.head, 0); have != ttt.want {
 				t.Errorf("test %d, case %d: fork ID mismatch: have %x, want %x", i, j, have, ttt.want)
 			}
 		}
@@ -187,7 +189,7 @@ func TestValidation(t *testing.T) {
 		{7279999, ID{Hash: checksumToBytes(0xf4638df7), Next: 7279999}, ErrLocalIncompatibleOrStale},
 	}
 	for i, tt := range tests {
-		filter := newFilter(params.MainnetChainConfig, params.MainnetGenesisHash, func() uint64 { return tt.head })
+		filter := newFilter(params.MainnetChainConfig, params.MainnetGenesisHash, 0, func() (uint64, uint64) { return tt.head, 0 })
 		if err := filter(tt.id); err != tt.err {
 			t.Errorf("test %d: validation error mismatch: have %v, want %v", i, err, tt.err)
 		}
@@ -213,6 +215,119 @@ func TestEncoding(t *testing.T) {
 		}
 		if !bytes.Equal(have, tt.want) {
 			t.Errorf("test %d: RLP mismatch: have %x, want %x", i, have, tt.want)
+		}
+	}
+}
+
+// timeForkConfig is a chain with block forks up to London and two time forks, Shanghai and Cancun.
+func timeForkConfig() *params.ChainConfig {
+	config := *params.TestChainConfig
+	config.HomesteadBlock = big.NewInt(0)
+	config.IstanbulBlock = big.NewInt(100)
+	config.BerlinBlock = big.NewInt(200)
+	config.LondonBlock = big.NewInt(300)
+	shanghai, cancun := uint64(5000), uint64(9000)
+	config.ShanghaiTime = &shanghai
+	config.CancunTime = &cancun
+	return &config
+}
+
+// The time forks (Shanghai, Cancun) come after the block forks in the fork ID: the checksum covers their
+// timestamps, and the next fork is a timestamp once the last block fork has passed.
+func TestCreationWithTimeForks(t *testing.T) {
+	var (
+		config  = timeForkConfig()
+		genesis = common.HexToHash("0x0102030405060708")
+	)
+	// the checksums by hand, as EIP-2124 and EIP-6122 define them
+	sum := crc32.ChecksumIEEE(genesis[:])
+	var sums []uint32
+	for _, fork := range []uint64{100, 200, 300, 5000, 9000} {
+		sum = checksumUpdate(sum, fork)
+		sums = append(sums, sum)
+	}
+	start := crc32.ChecksumIEEE(genesis[:])
+
+	tests := []struct {
+		head, time uint64
+		want       ID
+	}{
+		{0, 0, ID{Hash: checksumToBytes(start), Next: 100}},
+		{99, 99999, ID{Hash: checksumToBytes(start), Next: 100}}, // the time does not count before the block forks pass
+		{100, 0, ID{Hash: checksumToBytes(sums[0]), Next: 200}},
+		{299, 0, ID{Hash: checksumToBytes(sums[1]), Next: 300}},
+		{300, 0, ID{Hash: checksumToBytes(sums[2]), Next: 5000}},
+		{300, 4999, ID{Hash: checksumToBytes(sums[2]), Next: 5000}},
+		{1000, 5000, ID{Hash: checksumToBytes(sums[3]), Next: 9000}},
+		{1000, 8999, ID{Hash: checksumToBytes(sums[3]), Next: 9000}},
+		{1000, 9000, ID{Hash: checksumToBytes(sums[4]), Next: 0}},
+		{1000, 99999, ID{Hash: checksumToBytes(sums[4]), Next: 0}},
+	}
+	for i, tt := range tests {
+		if have := newID(config, genesis, 0, tt.head, tt.time); have != tt.want {
+			t.Errorf("test %d (head %d, time %d): fork ID mismatch: have %x, want %x", i, tt.head, tt.time, have, tt.want)
+		}
+	}
+	// a time fork which is not scheduled leaves the ID alone, a chain without time forks has the ID it always had
+	without := *config
+	without.ShanghaiTime, without.CancunTime = nil, nil
+	if have := newID(&without, genesis, 0, 1000, 99999); have != (ID{Hash: checksumToBytes(sums[2]), Next: 0}) {
+		t.Errorf("a chain without time forks: have %x", have)
+	}
+	// Cancun alone (the Shanghai fork is not scheduled)
+	onlyCancun := *config
+	onlyCancun.ShanghaiTime = nil
+	sumCancun := checksumUpdate(sums[2], 9000)
+	if have := newID(&onlyCancun, genesis, 0, 1000, 8999); have != (ID{Hash: checksumToBytes(sums[2]), Next: 9000}) {
+		t.Errorf("Cancun alone, before: have %x", have)
+	}
+	if have := newID(&onlyCancun, genesis, 0, 1000, 9000); have != (ID{Hash: checksumToBytes(sumCancun), Next: 0}) {
+		t.Errorf("Cancun alone, after: have %x", have)
+	}
+	// a time fork at or before the genesis is part of its ruleset, as the block fork at block 0 is
+	atGenesis := *config
+	atGenesis.ShanghaiTime = new(uint64)
+	if have := newID(&atGenesis, genesis, 0, 1000, 8999); have != (ID{Hash: checksumToBytes(sums[2]), Next: 9000}) {
+		t.Errorf("Shanghai at the genesis: have %x", have)
+	}
+}
+
+// A node validates the fork ID of a peer across a time fork, as it does across a block fork.
+func TestValidationWithTimeForks(t *testing.T) {
+	var (
+		config  = timeForkConfig()
+		genesis = common.HexToHash("0x0102030405060708")
+	)
+	sum := crc32.ChecksumIEEE(genesis[:])
+	var sums []uint32
+	for _, fork := range []uint64{100, 200, 300, 5000, 9000} {
+		sum = checksumUpdate(sum, fork)
+		sums = append(sums, sum)
+	}
+	tests := []struct {
+		head, time uint64
+		id         ID
+		err        error
+	}{
+		// local and remote are before Shanghai, and agree on it
+		{1000, 4000, ID{Hash: checksumToBytes(sums[2]), Next: 5000}, nil},
+		// local is after Cancun, the remote is after Shanghai and knows Cancun: it is syncing
+		{1000, 9500, ID{Hash: checksumToBytes(sums[3]), Next: 9000}, nil},
+		// local is after Shanghai, the remote is after Cancun: the local node is out of sync
+		{1000, 6000, ID{Hash: checksumToBytes(sums[4]), Next: 0}, nil},
+		// local is after Shanghai and before Cancun, the remote is also, and does not know Cancun: it has not passed
+		{1000, 6000, ID{Hash: checksumToBytes(sums[3]), Next: 0}, nil},
+		// local is after Cancun, the remote is after Shanghai and does not know Cancun: it needs an update
+		{1000, 9500, ID{Hash: checksumToBytes(sums[3]), Next: 0}, ErrRemoteStale},
+		// the remote announces a fork at a time which passed for the local node: the chains are incompatible
+		{1000, 6000, ID{Hash: checksumToBytes(sums[3]), Next: 5500}, ErrLocalIncompatibleOrStale},
+		// a remote chain with other forks
+		{1000, 6000, ID{Hash: checksumToBytes(0xdeadbeef), Next: 0}, ErrLocalIncompatibleOrStale},
+	}
+	for i, tt := range tests {
+		filter := newFilter(config, genesis, 0, func() (uint64, uint64) { return tt.head, tt.time })
+		if err := filter(tt.id); err != tt.err {
+			t.Errorf("test %d: validation error mismatch: have %v, want %v", i, err, tt.err)
 		}
 	}
 }

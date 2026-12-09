@@ -252,6 +252,10 @@ func TestCopyHeaderKeepsEveryField(t *testing.T) {
 	header.BaseFee = big.NewInt(7)
 	withdrawalsHash := common.Hash{0x11}
 	header.WithdrawalsHash = &withdrawalsHash
+	blobGasUsed, excessBlobGas, beaconRoot := uint64(131072), uint64(262144), common.Hash{0x22}
+	header.BlobGasUsed = &blobGasUsed
+	header.ExcessBlobGas = &excessBlobGas
+	header.ParentBeaconRoot = &beaconRoot
 	header.Extra = []byte{9}
 
 	original := reflect.ValueOf(*header)

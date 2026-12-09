@@ -92,7 +92,7 @@ type BlockChain interface {
 }
 
 type txPool interface {
-	Add(txs []*txpool.Transaction, local bool, sync bool) []error
+	Add(txs []*types.Transaction, local bool, sync bool) []error
 	Status(hash common.Hash) txpool.TxStatus
 }
 
@@ -1072,7 +1072,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 					stats[i] = pm.txStatus(hash)
 					if stats[i].Status == txpool.TxStatusUnknown {
 						// Add txs synchronously for testing purpose
-						if errs := pm.txpool.Add([]*txpool.Transaction{{Tx: tx}}, false, pm.addTxsSync); errs[0] != nil {
+						if errs := pm.txpool.Add([]*types.Transaction{tx}, false, pm.addTxsSync); errs[0] != nil {
 							stats[i].Error = errs[0].Error()
 							continue
 						}

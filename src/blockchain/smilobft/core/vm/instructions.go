@@ -879,6 +879,30 @@ func opSelfdestruct(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext
 	return nil, errStopToken
 }
 
+func opSelfdestruct6780(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
+	if interpreter.smiloWriteProtected() {
+		return nil, errSmiloReadOnly
+	}
+	if interpreter.readOnly {
+		return nil, ErrWriteProtection
+	}
+	beneficiary := scope.Stack.pop()
+	// Quorum: get public/private state db based on addr
+	IsPrivateOnDB, db := getPrivateOrPublicStateDB(interpreter.evm, scope.Contract.Address())
+	if IsPrivate != IsPrivateOnDB {
+		log.Debug("instructions.opSelfdestruct6780, ErrIsPrivateDiffThenIsPrivateOnDB", "IsPrivate", IsPrivate, "IsPrivateOnDB", IsPrivateOnDB)
+	}
+	balance := db.GetBalance(scope.Contract.Address())
+	db.SubBalance(scope.Contract.Address(), balance, interpreter.evm.Context.BlockNumber)
+	db.AddBalance(beneficiary.Bytes20(), balance, interpreter.evm.Context.BlockNumber)
+	db.Selfdestruct6780(scope.Contract.Address())
+	if tracer := interpreter.evm.Config.Tracer; tracer != nil {
+		tracer.CaptureEnter(SELFDESTRUCT, scope.Contract.Address(), beneficiary.Bytes20(), []byte{}, 0, balance)
+		tracer.CaptureExit([]byte{}, 0, nil)
+	}
+	return nil, errStopToken
+}
+
 // following functions are used by the instruction jump  table
 
 // make log instruction function

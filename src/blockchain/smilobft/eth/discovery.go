@@ -60,8 +60,8 @@ func (eth *Smilo) startEthEntryUpdate(ln *enode.LocalNode) {
 }
 
 func (eth *Smilo) currentEthEntry() *ethEntry {
-	return &ethEntry{ForkID: forkid.NewID(eth.blockchain.Config(), eth.blockchain.Genesis().Hash(),
-		eth.blockchain.CurrentHeader().Number.Uint64())}
+	return &ethEntry{ForkID: forkid.NewID(eth.blockchain.Config(), eth.blockchain.Genesis(),
+		eth.blockchain.CurrentHeader().Number.Uint64(), eth.blockchain.CurrentHeader().Time)}
 }
 
 // setupDiscovery creates the node discovery source for the `eth` and `snap`

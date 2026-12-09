@@ -220,7 +220,8 @@ func (api *DebugAPI) traceChain(ctx context.Context, start, end *types.Block, co
 
 			// Fetch and execute the next block trace tasks
 			for task := range tasks {
-				signer := types.MakeSigner(api.eth.blockchain.Config(), task.block.Number())
+				api.processBeaconRoot(task.block, task.statedb)
+				signer := types.MakeSigner(api.eth.blockchain.Config(), task.block.Number(), task.block.Time())
 				blockCtx := core.NewEVMBlockContext(task.block.Header(), api.eth.blockchain, nil)
 				// Trace all the transactions contained within
 				for i, tx := range task.block.Transactions() {
@@ -469,6 +470,16 @@ func (api *DebugAPI) StandardTraceBadBlockToFile(ctx context.Context, hash commo
 // traceBlock configures a new tracer according to the provided configuration, and
 // executes all the transactions contained within. The return value will be one item
 // per transaction, dependent on the requestd tracer.
+// processBeaconRoot makes the call which a block of the Cancun fork makes to the beacon roots contract (EIP-4788)
+// before its transactions, on the state which the block starts from. A block without a beacon root makes none.
+func (api *DebugAPI) processBeaconRoot(block *types.Block, statedb *state.StateDB) {
+	if beaconRoot := block.BeaconRoot(); beaconRoot != nil {
+		context := core.NewEVMBlockContext(block.Header(), api.eth.blockchain, nil)
+		vmenv := vm.NewEVM(context, vm.TxContext{}, statedb, statedb, api.eth.blockchain.Config(), vm.Config{})
+		core.ProcessBeaconBlockRoot(*beaconRoot, vmenv, statedb)
+	}
+}
+
 func (api *DebugAPI) traceBlock(ctx context.Context, block *types.Block, config *TraceConfig) ([]*txTraceResult, error) {
 	// Create the parent state database
 	if err := api.eth.engine.VerifyHeader(api.eth.blockchain, block.Header(), true); err != nil {
@@ -486,6 +497,7 @@ func (api *DebugAPI) traceBlock(ctx context.Context, block *types.Block, config 
 	if err != nil {
 		return nil, err
 	}
+	api.processBeaconRoot(block, statedb)
 	// JS tracers have high overhead. In this case run a parallel process that
 	// generates states in one thread and traces txes in separate worker threads.
 	// Native tracers have low overhead: trace the txes one after the other.
@@ -494,7 +506,7 @@ func (api *DebugAPI) traceBlock(ctx context.Context, block *types.Block, config 
 			txs      = block.Transactions()
 			is158    = api.eth.blockchain.Config().IsEIP158(block.Number())
 			blockCtx = core.NewEVMBlockContext(block.Header(), api.eth.blockchain, nil)
-			signer   = types.MakeSigner(api.eth.blockchain.Config(), block.Number())
+			signer   = types.MakeSigner(api.eth.blockchain.Config(), block.Number(), block.Time())
 			results  = make([]*txTraceResult, len(txs))
 		)
 		for i, tx := range txs {
@@ -514,7 +526,7 @@ func (api *DebugAPI) traceBlock(ctx context.Context, block *types.Block, config 
 	}
 	// Execute all the transaction contained within the block concurrently
 	var (
-		signer = types.MakeSigner(api.eth.blockchain.Config(), block.Number())
+		signer = types.MakeSigner(api.eth.blockchain.Config(), block.Number(), block.Time())
 
 		txs     = block.Transactions()
 		results = make([]*txTraceResult, len(txs))
@@ -604,6 +616,7 @@ func (api *DebugAPI) standardTraceBlockToFile(ctx context.Context, block *types.
 	if err != nil {
 		return nil, err
 	}
+	api.processBeaconRoot(block, statedb)
 	// Retrieve the tracing configurations, or use default values
 	var (
 		logConfig logger.Config
@@ -617,7 +630,7 @@ func (api *DebugAPI) standardTraceBlockToFile(ctx context.Context, block *types.
 
 	// Execute transaction, either tracing all or just the requested one
 	var (
-		signer      = types.MakeSigner(api.eth.blockchain.Config(), block.Number())
+		signer      = types.MakeSigner(api.eth.blockchain.Config(), block.Number(), block.Time())
 		dumps       []string
 		chainConfig = api.eth.blockchain.Config()
 		vmctx       = core.NewEVMBlockContext(block.Header(), api.eth.blockchain, nil)
@@ -984,13 +997,14 @@ func (api *DebugAPI) computeTxEnv(block *types.Block, txIndex int, reexec uint64
 	if err != nil {
 		return nil, vm.BlockContext{}, nil, nil, err
 	}
+	api.processBeaconRoot(block, statedb)
 
 	if txIndex == 0 && len(block.Transactions()) == 0 {
 		return nil, vm.BlockContext{}, statedb, privateStateDb, nil
 	}
 
 	// Recompute transactions up to the target index.
-	signer := types.MakeSigner(api.eth.blockchain.Config(), block.Number())
+	signer := types.MakeSigner(api.eth.blockchain.Config(), block.Number(), block.Time())
 
 	for idx, tx := range block.Transactions() {
 		// Assemble the transaction call message and return if the requested offset

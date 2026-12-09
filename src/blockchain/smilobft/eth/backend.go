@@ -64,6 +64,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state/pruner"
 	"go-smilo/src/blockchain/smilobft/core/txpool"
+	"go-smilo/src/blockchain/smilobft/core/txpool/blobpool"
 	"go-smilo/src/blockchain/smilobft/core/txpool/legacypool"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -223,7 +224,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	// The genesis block is written with the preimages of its accounts. The trie database is the one of the
 	// scheme, and is closed once the genesis is in the database: the chain opens its own.
 	genesisTriedb := trie.NewDatabase(chainDb, &trie.Config{Preimages: true, HashDB: hashdb.Defaults})
-	chainConfig, genesisHash, genesisErr := core.SetupGenesisBlockWithOverride(chainDb, genesisTriedb, config.Genesis, config.OverrideLondon)
+	chainConfig, genesisHash, genesisErr := core.SetupGenesisBlockWithOverride(chainDb, genesisTriedb, config.Genesis, &core.ChainOverrides{OverrideLondon: config.OverrideLondon, OverrideCancun: config.OverrideCancun})
 	genesisTriedb.Close()
 	if _, ok := genesisErr.(*params.ConfigCompatError); genesisErr != nil && !ok {
 		return nil, genesisErr
@@ -372,13 +373,21 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	}
 
 	legacyPool := legacypool.New(config.TxPool, eth.blockchain)
-
-	eth.txPool, err = txpool.New(new(big.Int).SetUint64(config.TxPool.PriceLimit), eth.blockchain, []txpool.SubPool{legacyPool})
+	subpools := []txpool.SubPool{legacyPool}
+	// The blob pool (EIP-4844) only runs for a chain which has the Cancun fork in its configuration: the others do not
+	// get its database in their data directory.
+	if chainConfig.CancunTime != nil {
+		if config.BlobPool.Datadir != "" {
+			config.BlobPool.Datadir = stack.ResolvePath(config.BlobPool.Datadir)
+		}
+		subpools = append(subpools, blobpool.New(config.BlobPool, &blobPoolChain{eth.blockchain}))
+	}
+	eth.txPool, err = txpool.New(new(big.Int).SetUint64(config.TxPool.PriceLimit), eth.blockchain, subpools)
 	if err != nil {
 		return nil, err
 	}
 	*txSender = func(signedTx *types.Transaction) error {
-		return eth.txPool.Add([]*txpool.Transaction{{Tx: signedTx}}, true, false)[0]
+		return eth.txPool.Add([]*types.Transaction{signedTx}, true, false)[0]
 	}
 	// Permit the downloader to use the trie cache allowance during fast sync
 	cacheLimit := cacheConfig.TrieCleanLimit + cacheConfig.TrieDirtyLimit + cacheConfig.SnapshotLimit

@@ -215,6 +215,10 @@ func (sb *backend) verifyCascadingFields(chain consensus.ChainReader, header *ty
 	if parent.Time+sb.config.BlockPeriod > header.Time {
 		return errInvalidTimestamp
 	}
+	// the fields of the Cancun fork (EIP-4844, EIP-4788), only from the fork on
+	if err := misc.VerifyBFTCancunHeader(chain.Config(), parent, header); err != nil {
+		return err
+	}
 	// Verify fullnodes in extraData. Fullnodes in snapshot and extraData should be the same.
 	snap, err := sb.snapshot(chain, number-1, header.ParentHash, parents)
 	if err != nil {

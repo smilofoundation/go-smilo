@@ -48,6 +48,7 @@ type Config struct {
 	Debug       bool
 	EVMConfig   vm.Config
 	BaseFee     *big.Int
+	BlobHashes  []common.Hash
 	Random      *common.Hash
 
 	State     *state.StateDB

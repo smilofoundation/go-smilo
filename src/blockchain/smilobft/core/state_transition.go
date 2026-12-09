@@ -18,6 +18,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	stdmath "math"
 	"math/big"
@@ -28,6 +29,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
 
+	"go-smilo/src/blockchain/smilobft/consensus/misc/eip4844"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/params"
@@ -121,16 +123,18 @@ func IntrinsicGas(data []byte, accessList types.AccessList, isContractCreation b
 // A Message contains the data derived from a single transaction that is relevant to state
 // processing.
 type Message struct {
-	To         *common.Address
-	From       common.Address
-	Nonce      uint64
-	Value      *big.Int
-	GasLimit   uint64
-	GasPrice   *big.Int
-	GasFeeCap  *big.Int
-	GasTipCap  *big.Int
-	Data       []byte
-	AccessList types.AccessList
+	To            *common.Address
+	From          common.Address
+	Nonce         uint64
+	Value         *big.Int
+	GasLimit      uint64
+	GasPrice      *big.Int
+	GasFeeCap     *big.Int
+	GasTipCap     *big.Int
+	Data          []byte
+	AccessList    types.AccessList
+	BlobGasFeeCap *big.Int
+	BlobHashes    []common.Hash
 
 	// When SkipAccountChecks is true, the message nonce is not checked against the
 	// account nonce in state. It also disables checking that the sender is an EOA.
@@ -156,6 +160,8 @@ func TransactionToMessage(tx *types.Transaction, s types.Signer, baseFee *big.In
 		AccessList:        tx.AccessList(),
 		SkipAccountChecks: false,
 		IsPrivate:         tx.IsPrivate(),
+		BlobHashes:        tx.BlobHashes(),
+		BlobGasFeeCap:     tx.BlobGasFeeCap(),
 	}
 	// If baseFee provided, set gasPrice to effectiveGasPrice.
 	if baseFee != nil {
@@ -206,6 +212,13 @@ type StateTransition struct {
 	initialGas   uint64
 	state        vm.StateDB
 	evm          *vm.EVM
+
+	// blobFee is what the blob gas of the transaction costs at the blob gas price of the block (EIP-4844).
+	// It is part of what buyGas takes from the sender, in SmiloPay and in coin, as the fee of the gas is:
+	// it is never given back for unused gas. Where the coin of the gas goes is where the coin of the blob gas
+	// goes: to the Autonity contract on the chains which have it, back to the sender on the chains which
+	// refund the gas; on the other chains the blob fee is burned, as EIP-4844 has it.
+	blobFee *big.Int
 }
 
 // NewStateTransition initialises and returns a new state transition object.
@@ -229,11 +242,24 @@ func (st *StateTransition) to() common.Address {
 func (st *StateTransition) buyGas() error {
 	mgval := new(big.Int).SetUint64(st.msg.GasLimit)
 	mgval = mgval.Mul(mgval, st.msg.GasPrice)
-	balanceCheck := mgval
+	balanceCheck := new(big.Int).Set(mgval)
 	if st.msg.GasFeeCap != nil {
-		balanceCheck = new(big.Int).SetUint64(st.msg.GasLimit)
+		balanceCheck.SetUint64(st.msg.GasLimit)
 		balanceCheck = balanceCheck.Mul(balanceCheck, st.msg.GasFeeCap)
 		balanceCheck.Add(balanceCheck, st.msg.Value)
+	}
+	if st.evm.ChainConfig().IsCancun(st.evm.Context.BlockNumber, st.evm.Context.BlockTime()) {
+		if blobGas := st.blobGasUsed(); blobGas > 0 {
+			// Check that the user has enough funds to cover blobGasUsed * tx.BlobGasFeeCap
+			blobBalanceCheck := new(big.Int).SetUint64(blobGas)
+			blobBalanceCheck.Mul(blobBalanceCheck, st.msg.BlobGasFeeCap)
+			balanceCheck.Add(balanceCheck, blobBalanceCheck)
+			// Pay for blobGasUsed * actual blob fee
+			blobFee := new(big.Int).SetUint64(blobGas)
+			blobFee.Mul(blobFee, eip4844.CalcBlobFee(*st.evm.Context.ExcessBlobGas))
+			mgval.Add(mgval, blobFee)
+			st.blobFee = blobFee
+		}
 	}
 	//check if balance > cost for smilopay
 	if st.state.GetSmiloPay(st.msg.From, st.evm.Context.BlockNumber).Cmp(mgval) < 0 {
@@ -305,6 +331,29 @@ func (st *StateTransition) preCheck() error {
 			}
 		}
 	}
+	// Check the blob version validity
+	if msg.BlobHashes != nil {
+		if len(msg.BlobHashes) == 0 {
+			return errors.New("blob transaction missing blob hashes")
+		}
+		for i, hash := range msg.BlobHashes {
+			if hash[0] != params.BlobTxHashVersion {
+				return fmt.Errorf("blob %d hash version mismatch (have %d, supported %d)",
+					i, hash[0], params.BlobTxHashVersion)
+			}
+		}
+	}
+
+	if st.evm.ChainConfig().IsCancun(st.evm.Context.BlockNumber, st.evm.Context.BlockTime()) {
+		if st.blobGasUsed() > 0 {
+			// Check that the user is paying at least the current blob fee
+			blobFee := eip4844.CalcBlobFee(*st.evm.Context.ExcessBlobGas)
+			if st.msg.BlobGasFeeCap.Cmp(blobFee) < 0 {
+				return fmt.Errorf("%w: address %v have %v want %v", ErrBlobFeeCapTooLow, st.msg.From.Hex(), st.msg.BlobGasFeeCap, blobFee)
+			}
+		}
+	}
+
 	return st.buyGas()
 }
 
@@ -500,6 +549,10 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 			}
 		}
 		fee := new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.msg.GasPrice)
+		if st.blobFee != nil {
+			// the blob fee goes where the fee of the gas goes
+			fee.Add(fee, st.blobFee)
+		}
 		if st.evm.ChainConfig().Tendermint != nil && vmerr == nil && isReimbursable(st.msg) {
 			// A successful vote of a validator to the oracle contract, or a report of a fault to the accountability contract, is free: what it paid for the gas
 			// it used, in coin and in SmiloPay, goes back to the sender and not to the Autonity contract.
@@ -599,6 +652,10 @@ func (st *StateTransition) refundGasSmiloVersion() {
 	// Gas is free here: return the whole deposit, also the part for unused gas.
 	// Return ETH for deposited gas, exchanged at the original rate.
 	deposit := new(big.Int).Mul(new(big.Int).SetUint64(st.initialGas), st.msg.GasPrice)
+	if st.blobFee != nil {
+		// the blob gas is free here as the gas is: the coin of the blob fee goes back too, SmiloPay pays it
+		deposit.Add(deposit, st.blobFee)
+	}
 	//refund deposit gas
 	st.state.AddBalance(st.msg.From, deposit, st.evm.Context.BlockNumber)
 
@@ -635,4 +692,9 @@ func toWordSize(size uint64) uint64 {
 	}
 
 	return (size + 31) / 32
+}
+
+// blobGasUsed returns the amount of blob gas used by the message.
+func (st *StateTransition) blobGasUsed() uint64 {
+	return uint64(len(st.msg.BlobHashes) * params.BlobTxBlobGasPerBlob)
 }

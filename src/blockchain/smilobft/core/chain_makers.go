@@ -30,6 +30,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
+	"go-smilo/src/blockchain/smilobft/consensus/misc/eip4844"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 )
@@ -110,6 +111,22 @@ func (b *BlockGen) SetNonce(nonce types.BlockNonce) {
 // ethash tests, please use OffsetTime, which implicitly recalculates the diff.
 func (b *BlockGen) SetDifficulty(diff *big.Int) {
 	b.header.Difficulty = diff
+}
+
+// SetBlobGas sets the blob gas used by the blobs in the generated block.
+func (b *BlockGen) SetBlobGas(blobGasUsed uint64) {
+	b.header.BlobGasUsed = &blobGasUsed
+}
+
+// SetParentBeaconRoot sets the beacon root of the parent of the generated block (EIP-4788) and stores it in the
+// beacon roots contract. The block of a chain at the Cancun fork has the zero hash by default, which is stored
+// before the generator function runs: the same slots are written again, with the root.
+func (b *BlockGen) SetParentBeaconRoot(root common.Hash) {
+	b.header.ParentBeaconRoot = &root
+	chainreader := &fakeChainReader{config: b.config}
+	blockContext := NewEVMBlockContext(b.header, chainreader, &b.header.Coinbase)
+	vmenv := vm.NewEVM(blockContext, vm.TxContext{}, b.statedb, b.statedb, b.config, vm.Config{})
+	ProcessBeaconBlockRoot(root, vmenv, b.statedb)
 }
 
 // AddTx adds a transaction to the generated block. If no coinbase has
@@ -301,6 +318,12 @@ func GenerateChain(config *params.ChainConfig, parent *types.Block, engine conse
 		if config.DAOForkSupport && config.DAOForkBlock != nil && config.DAOForkBlock.Cmp(b.header.Number) == 0 {
 			misc.ApplyDAOHardFork(statedb, b.header.Number)
 		}
+		// EIP-4788: the beacon root of the parent goes to the beacon roots contract, before any transaction
+		if b.header.ParentBeaconRoot != nil {
+			blockContext := NewEVMBlockContext(b.header, chainreader, &b.header.Coinbase)
+			vmenv := vm.NewEVM(blockContext, vm.TxContext{}, statedb, statedb, b.config, vm.Config{})
+			ProcessBeaconBlockRoot(*b.header.ParentBeaconRoot, vmenv, statedb)
+		}
 		// Execute any user modifications to the block
 		if gen != nil {
 			gen(i, b)
@@ -368,6 +391,20 @@ func makeHeader(chain consensus.ChainReader, parent *types.Block, state *state.S
 			parentGasLimit = parent.GasLimit() * params.ElasticityMultiplier
 		}
 		header.GasLimit = CalcGasLimit1559(parentGasLimit, parentGasLimit)
+	}
+	if chain.Config().IsCancun(header.Number, header.Time) {
+		var (
+			parentExcessBlobGas uint64
+			parentBlobGasUsed   uint64
+		)
+		if parent.ExcessBlobGas() != nil {
+			parentExcessBlobGas = *parent.ExcessBlobGas()
+			parentBlobGasUsed = *parent.BlobGasUsed()
+		}
+		excessBlobGas := eip4844.CalcExcessBlobGas(parentExcessBlobGas, parentBlobGasUsed)
+		header.ExcessBlobGas = &excessBlobGas
+		header.BlobGasUsed = new(uint64)
+		header.ParentBeaconRoot = new(common.Hash)
 	}
 	return header
 }

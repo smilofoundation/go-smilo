@@ -78,6 +78,10 @@ type Genesis struct {
 	ParentHash common.Hash `json:"parentHash"`
 	BaseFee    *big.Int    `json:"baseFeePerGas"`
 
+	// EIP-4844 fields, set in the genesis block only when the Cancun fork is active at its time
+	ExcessBlobGas *uint64 `json:"excessBlobGas"`
+	BlobGasUsed   *uint64 `json:"blobGasUsed"`
+
 	mu sync.RWMutex
 }
 
@@ -188,6 +192,9 @@ func CommitGenesisState(db ethdb.Database, triedb *trie.Database, hash common.Ha
 		GasUsed:    header.GasUsed,
 		ParentHash: header.ParentHash,
 		BaseFee:    header.BaseFee,
+
+		ExcessBlobGas: header.ExcessBlobGas,
+		BlobGasUsed:   header.BlobGasUsed,
 	}
 	block, err := genesis.toBlock(db, triedb)
 	if err != nil {
@@ -222,6 +229,9 @@ type genesisSpecMarshaling struct {
 	Difficulty *math.HexOrDecimal256
 	BaseFee    *math.HexOrDecimal256
 	Alloc      map[common.UnprefixedAddress]GenesisAccount
+
+	ExcessBlobGas *math.HexOrDecimal64
+	BlobGasUsed   *math.HexOrDecimal64
 
 	Committee    []common.UnprefixedAddress
 	VotingPowers []math.HexOrDecimal64
@@ -285,7 +295,26 @@ func SetupGenesisBlock(db ethdb.Database, triedb *trie.Database, genesis *Genesi
 	return SetupGenesisBlockWithOverride(db, triedb, genesis, nil)
 }
 
-func SetupGenesisBlockWithOverride(db ethdb.Database, triedb *trie.Database, genesis *Genesis, overrideLondon *big.Int) (*params.ChainConfig, common.Hash, error) {
+// ChainOverrides are the fork switches which the node operator gives on the command line.
+type ChainOverrides struct {
+	OverrideLondon *big.Int
+	OverrideCancun *uint64
+}
+
+// apply sets the overrides in the chain configuration.
+func (o *ChainOverrides) apply(config *params.ChainConfig) {
+	if o == nil || config == nil {
+		return
+	}
+	if o.OverrideLondon != nil {
+		config.LondonBlock = o.OverrideLondon
+	}
+	if o.OverrideCancun != nil {
+		config.CancunTime = o.OverrideCancun
+	}
+}
+
+func SetupGenesisBlockWithOverride(db ethdb.Database, triedb *trie.Database, genesis *Genesis, overrides *ChainOverrides) (*params.ChainConfig, common.Hash, error) {
 	if genesis != nil && genesis.Config == nil {
 		return params.AllEthashProtocolChanges, common.Hash{}, errGenesisNoConfig
 	}
@@ -352,9 +381,7 @@ func SetupGenesisBlockWithOverride(db ethdb.Database, triedb *trie.Database, gen
 	}
 	// Get the existing chain configuration.
 	newcfg := genesis.configOrDefault(stored)
-	if overrideLondon != nil {
-		newcfg.LondonBlock = overrideLondon
-	}
+	overrides.apply(newcfg)
 	if err := newcfg.CheckConfigForkOrder(); err != nil {
 		return newcfg, common.Hash{}, err
 	}
@@ -371,9 +398,7 @@ func SetupGenesisBlockWithOverride(db ethdb.Database, triedb *trie.Database, gen
 	// apply the overrides.
 	if genesis == nil && stored != params.MainnetGenesisHash {
 		newcfg = storedcfg
-		if overrideLondon != nil {
-			newcfg.LondonBlock = overrideLondon
-		}
+		overrides.apply(newcfg)
 	}
 	// Check config compatibility and write the config. Compatibility errors
 	// are returned to the caller unless we're already at block zero.
@@ -560,9 +585,27 @@ func (g *Genesis) toBlock(db ethdb.Database, triedb *trie.Database) (*types.Bloc
 	}
 	// A genesis of a chain which has the Shanghai fork at its time has the (empty) withdrawals too.
 	var withdrawals []*types.Withdrawal
-	if g.Config != nil && g.Config.IsShanghai(big.NewInt(int64(g.Number)), g.Timestamp) {
-		head.WithdrawalsHash = &types.EmptyWithdrawalsHash
-		withdrawals = make([]*types.Withdrawal, 0)
+	if conf := g.Config; conf != nil {
+		num := big.NewInt(int64(g.Number))
+		if conf.IsShanghai(num, g.Timestamp) {
+			head.WithdrawalsHash = &types.EmptyWithdrawalsHash
+			withdrawals = make([]*types.Withdrawal, 0)
+		}
+		if conf.IsCancun(num, g.Timestamp) {
+			// EIP-4788: The parentBeaconBlockRoot of the genesis block is always
+			// the zero hash. This is because the genesis block does not have a parent
+			// by definition.
+			head.ParentBeaconRoot = new(common.Hash)
+			// EIP-4844 fields
+			head.ExcessBlobGas = g.ExcessBlobGas
+			head.BlobGasUsed = g.BlobGasUsed
+			if head.ExcessBlobGas == nil {
+				head.ExcessBlobGas = new(uint64)
+			}
+			if head.BlobGasUsed == nil {
+				head.BlobGasUsed = new(uint64)
+			}
+		}
 	}
 	statedb.Commit(0, false)
 	statedb.Database().TrieDB().Commit(root, true)

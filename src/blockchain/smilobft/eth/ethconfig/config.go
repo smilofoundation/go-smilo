@@ -31,6 +31,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/sportdao"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/config"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
+	"go-smilo/src/blockchain/smilobft/core/txpool/blobpool"
 
 	"go-smilo/src/blockchain/smilobft/miner"
 
@@ -101,6 +102,7 @@ var Defaults = Config{
 		Recommit: 3 * time.Second,
 	},
 	TxPool:        legacypool.DefaultConfig,
+	BlobPool:      blobpool.DefaultConfig,
 	GPO:           FullNodeGPO,
 	RPCEVMTimeout: 5 * time.Second,
 	RPCTxFeeCap:   1, // 1 coin
@@ -211,6 +213,9 @@ type Config struct {
 	// Transaction pool options
 	TxPool legacypool.Config
 
+	// Blob transaction pool (EIP-4844): it only runs for a chain with the Cancun fork in its configuration
+	BlobPool blobpool.Config
+
 	// Gas Price Oracle options
 	GPO gasprice.Config
 
@@ -254,6 +259,9 @@ type Config struct {
 
 	// Berlin block override (TODO: remove after the fork)
 	OverrideLondon *big.Int `toml:",omitempty"`
+
+	// OverrideCancun (TODO: remove after the fork)
+	OverrideCancun *uint64 `toml:",omitempty"`
 }
 
 type Mode uint

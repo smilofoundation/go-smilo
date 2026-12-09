@@ -90,6 +90,9 @@ type Work struct {
 	receipts      []*types.Receipt
 	vaultReceipts []*types.Receipt
 
+	sidecars []*types.BlobTxSidecar // the blobs of the blob transactions of the block (EIP-4844)
+	blobs    int                    // the number of blobs of the block
+
 	createdAt time.Time
 
 	// Leave this publicState named state, add privateState which most code paths can just ignore
@@ -496,7 +499,7 @@ func (self *worker) makeWork(parent *types.Block, header *types.Header) (*Work, 
 	work := &Work{
 		config:       self.config,
 		chainConfig:  self.chainConfig,
-		signer:       types.MakeSigner(self.chainConfig, header.Number),
+		signer:       types.MakeSigner(self.chainConfig, header.Number, header.Time),
 		state:        publicState,
 		ancestors:    mapset.NewSet(),
 		family:       mapset.NewSet(),
@@ -513,6 +516,8 @@ func (self *worker) makeWork(parent *types.Block, header *types.Header) (*Work, 
 		work.family.Add(ancestor.Hash())
 		work.ancestors.Add(ancestor.Hash())
 	}
+	// EIP-4788: the beacon root of the parent goes to the beacon roots contract, before any transaction
+	processBeaconRoot(self.chain, self.chainConfig, header, work.state)
 	// Keep track of transactions which return errors so they can be removed
 	work.tcount = 0
 	return work, nil
@@ -553,6 +558,8 @@ func (self *worker) commitNewWork(timestamp int64) {
 		header.Coinbase = self.coinbase
 	}
 	self.setBaseFee(header, parent)
+	// The blob gas and the beacon root of the Cancun fork. The BFT engines have no beacon chain: the root is the zero hash.
+	setCancunFields(self.chainConfig, header, parent.Header(), nil)
 	if err := self.engine.Prepare(self.chain, header); err != nil {
 		log.Error("Failed to prepare header for mining", "err", err)
 		return
@@ -582,7 +589,7 @@ func (self *worker) commitNewWork(timestamp int64) {
 		misc.ApplyDAOHardFork(work.state, header.Number)
 	}
 
-	pending := self.eth.TxPool().Pending(true)
+	pending := resolvePending(self.eth.TxPool().Pending(true))
 
 	//_, queued := self.eth.TxPool().Stats()
 	//if len(pending)+queued == 0 {
@@ -758,6 +765,18 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 }
 
 func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, coinbase common.Address, gp *core.GasPool) (error, []*types.Log) {
+	var sidecar *types.BlobTxSidecar
+	if tx.Type() == types.BlobTxType {
+		sidecar = tx.BlobTxSidecar()
+		if sidecar == nil {
+			return errors.New("blob transaction without blobs in miner"), nil
+		}
+		// Checking against the blob gas limit: it is checked at block validation time and not during the execution,
+		// so core.ApplyTransaction does not return an error if the transaction has too many blobs.
+		if (env.blobs+len(sidecar.Blobs))*params.BlobTxBlobGasPerBlob > params.MaxBlobGasPerBlock {
+			return errors.New("max data blobs reached"), nil
+		}
+	}
 	var (
 		snap      = env.state.Snapshot()
 		vaultSnap = env.privateState.Snapshot()
@@ -772,7 +791,15 @@ func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, c
 		gp.SetGas(gasLeft)
 		return err, nil
 	}
-	env.txs = append(env.txs, tx)
+	if sidecar != nil {
+		// the block has the blob transaction without its blobs
+		env.txs = append(env.txs, tx.WithoutBlobTxSidecar())
+		env.sidecars = append(env.sidecars, sidecar)
+		env.blobs += len(sidecar.Blobs)
+		*env.header.BlobGasUsed += receipt.BlobGasUsed
+	} else {
+		env.txs = append(env.txs, tx)
+	}
 	env.receipts = append(env.receipts, receipt)
 
 	logs := receipt.Logs
