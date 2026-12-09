@@ -17,10 +17,10 @@
 package filters
 
 import (
-	"go-smilo/src/blockchain/smilobft/triedb"
-	"errors"
 	"context"
+	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"math/rand"
 	"reflect"
@@ -338,7 +338,7 @@ func TestInvalidLogFilterCreation(t *testing.T) {
 
 	var (
 		db     = rawdb.NewMemoryDatabase()
-		_, sys = newTestFilterSystem(t, db, Config{})
+		_, sys = newTestFilterSystem(t, db, Config{LogQueryLimit: 1000})
 		api    = NewFilterAPI(sys, false)
 	)
 
@@ -349,7 +349,7 @@ func TestInvalidLogFilterCreation(t *testing.T) {
 		1: {FromBlock: big.NewInt(rpc.PendingBlockNumber.Int64()), ToBlock: big.NewInt(100)},
 		2: {FromBlock: big.NewInt(rpc.LatestBlockNumber.Int64()), ToBlock: big.NewInt(100)},
 		3: {Topics: [][]common.Hash{{}, {}, {}, {}, {}}},
-		4: {Addresses: make([]common.Address, maxAddresses+1)},
+		4: {Addresses: make([]common.Address, api.logQueryLimit+1)},
 	}
 
 	for i, test := range testCases {
@@ -365,7 +365,7 @@ func TestInvalidGetLogsRequest(t *testing.T) {
 
 	var (
 		db               = rawdb.NewMemoryDatabase()
-		_, sys           = newTestFilterSystem(t, db, Config{})
+		_, sys           = newTestFilterSystem(t, db, Config{LogQueryLimit: 10})
 		api              = NewFilterAPI(sys, false)
 		genesis          = (&core.Genesis{Config: params.TestChainConfig, BaseFee: big.NewInt(params.InitialBaseFee)}).MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 		blockHash        = genesis.Hash()
@@ -398,8 +398,8 @@ func TestInvalidGetLogsRequest(t *testing.T) {
 			err: errExceedMaxTopics,
 		},
 		{
-			f:   FilterCriteria{BlockHash: &blockHash, Addresses: make([]common.Address, maxAddresses+1)},
-			err: errExceedMaxAddresses,
+			f:   FilterCriteria{BlockHash: &blockHash, Addresses: make([]common.Address, api.logQueryLimit+1)},
+			err: errExceedLogQueryLimit,
 		},
 	}
 
@@ -423,6 +423,39 @@ func TestInvalidGetRangeLogsRequest(t *testing.T) {
 
 	if _, err := api.GetLogs(context.Background(), FilterCriteria{FromBlock: big.NewInt(2), ToBlock: big.NewInt(1)}); err != errInvalidBlockRange {
 		t.Errorf("Expected Logs for invalid range return error, but got: %v", err)
+	}
+}
+
+// TestExceedLogQueryLimit tests getLogs with too many addresses or topics.
+func TestExceedLogQueryLimit(t *testing.T) {
+	t.Parallel()
+
+	var (
+		db     = rawdb.NewMemoryDatabase()
+		_, sys = newTestFilterSystem(t, db, Config{LogQueryLimit: 5})
+		api    = NewFilterAPI(sys, false)
+	)
+	addresses := make([]common.Address, 6)
+	topics := make([]common.Hash, 6)
+	for i := range addresses {
+		addresses[i] = common.HexToAddress("0x1234567890123456789012345678901234567890")
+		topics[i] = common.HexToHash("0x123456789012345678901234567890123456789001234567890012345678901234")
+	}
+	for i, test := range []struct {
+		crit FilterCriteria
+		fail bool
+	}{
+		{FilterCriteria{Addresses: addresses[:5]}, false},
+		{FilterCriteria{Addresses: addresses}, true},
+		{FilterCriteria{Addresses: addresses[:1], Topics: [][]common.Hash{topics[:5]}}, false},
+		{FilterCriteria{Addresses: addresses[:1], Topics: [][]common.Hash{topics}}, true},
+	} {
+		crit := test.crit
+		crit.FromBlock, crit.ToBlock = big.NewInt(0), big.NewInt(100)
+		_, err := api.GetLogs(context.Background(), crit)
+		if got := errors.Is(err, errExceedLogQueryLimit); got != test.fail {
+			t.Errorf("case %d: errExceedLogQueryLimit is %v, want %v (error: %v)", i, got, test.fail, err)
+		}
 	}
 }
 

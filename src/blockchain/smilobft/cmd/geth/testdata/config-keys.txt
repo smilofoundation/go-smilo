@@ -28,6 +28,7 @@
 [Eth] SolcPath
 [Eth] SmiloCodeAnalysisPath
 [Eth] FilterLogCacheSize
+[Eth] LogQueryLimit
 [Eth.Miner] GasFloor
 [Eth.Miner] GasCeil
 [Eth.Miner] GasPrice
