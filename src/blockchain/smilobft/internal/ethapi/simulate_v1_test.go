@@ -184,6 +184,47 @@ func TestSimulateV1TwoBlocks(t *testing.T) {
 	}
 }
 
+// With full transactions the result has the sender of each call as "from": a transaction object keeps only the
+// signature (go-ethereum 1.15.11, #31480).
+func TestSimulateV1TxSender(t *testing.T) {
+	res, err := NewBlockChainAPI(newSimBackendMock(false)).SimulateV1(context.Background(), simOpts{
+		ReturnFullTransactions: true,
+		BlockStateCalls: []simBlock{
+			{Calls: []TransactionArgs{simCall(simSender, simBalance, 1), simCall(simPoor, simBalance, 0), simCall(simSender, simBalance, 2)}},
+			{Calls: []TransactionArgs{simCall(simPoor, simBalance, 0)}},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var summary []struct {
+		Transactions []struct {
+			From common.Address `json:"from"`
+		} `json:"transactions"`
+	}
+	if err := json.Unmarshal(enc, &summary); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]common.Address{{simSender, simPoor, simSender}, {simPoor}}
+	if len(summary) != len(want) {
+		t.Fatalf("have %d blocks, want %d", len(summary), len(want))
+	}
+	for i := range want {
+		if len(summary[i].Transactions) != len(want[i]) {
+			t.Fatalf("block %d: have %d transactions, want %d", i, len(summary[i].Transactions), len(want[i]))
+		}
+		for j, from := range want[i] {
+			if summary[i].Transactions[j].From != from {
+				t.Errorf("block %d transaction %d: from %v, want %v", i, j, summary[i].Transactions[j].From, from)
+			}
+		}
+	}
+}
+
 // A call in a block gets the same gas as the same call of eth_call: both run the state transition of the node.
 func TestSimulateV1GasMatchesCall(t *testing.T) {
 	b := newSimBackendMock(false)

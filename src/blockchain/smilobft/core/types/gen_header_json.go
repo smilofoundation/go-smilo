@@ -33,7 +33,7 @@ func (h Header) MarshalJSON() ([]byte, error) {
 		Time             hexutil.Uint64  `json:"timestamp"        gencodec:"required"`
 		Extra            hexutil.Bytes   `json:"extraData"        gencodec:"required"`
 		MixDigest        common.Hash     `json:"mixHash"          gencodec:"required"`
-		Nonce            BlockNonce      `json:"nonce"            gencodec:"required"`
+		Nonce            BlockNonce      `json:"nonce"`
 		BaseFee          *hexutil.Big    `json:"baseFeePerGas"`
 		WithdrawalsHash  *common.Hash    `json:"withdrawalsRoot"`
 		BlobGasUsed      *hexutil.Uint64 `json:"blobGasUsed"`
@@ -96,7 +96,7 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 		Time             *hexutil.Uint64 `json:"timestamp"        gencodec:"required"`
 		Extra            *hexutil.Bytes  `json:"extraData"        gencodec:"required"`
 		MixDigest        *common.Hash    `json:"mixHash"          gencodec:"required"`
-		Nonce            *BlockNonce     `json:"nonce"            gencodec:"required"`
+		Nonce            *BlockNonce     `json:"nonce"`
 		BaseFee          *hexutil.Big    `json:"baseFeePerGas"`
 		WithdrawalsHash  *common.Hash    `json:"withdrawalsRoot"`
 		BlobGasUsed      *hexutil.Uint64 `json:"blobGasUsed"`
@@ -163,10 +163,9 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 		return errors.New("missing required field 'mixHash' for Header")
 	}
 	h.MixDigest = *dec.MixDigest
-	if dec.Nonce == nil {
-		return errors.New("missing required field 'nonce' for Header")
+	if dec.Nonce != nil {
+		h.Nonce = *dec.Nonce
 	}
-	h.Nonce = *dec.Nonce
 	if dec.BaseFee != nil {
 		h.BaseFee = (*big.Int)(dec.BaseFee)
 	}

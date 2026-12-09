@@ -42,6 +42,7 @@ import (
 // message no matter the execution itself is successful or not.
 type ExecutionResult struct {
 	UsedGas     uint64 // Total used gas, not including the refunded gas
+	MaxUsedGas  uint64 // Maximum gas consumed during execution, excluding gas refunds (go-ethereum 1.15.11)
 	RefundedGas uint64 // Total gas refunded after execution
 	Err         error  // Any error encountered during the execution(listed in core/vm/errors.go)
 	ReturnData  []byte // Returned data from evm(function result or data supplied with revert opcode)
@@ -255,6 +256,10 @@ type StateTransition struct {
 	// What the transaction uses is never below it: the gas which is short of it is paid like the gas used is,
 	// in SmiloPay and coin as docs/fees.md says.
 	floorDataGas uint64
+
+	// peakGasUsed is the gas used before the refund, at least the floor of the data: the gas allowance the
+	// execution needed (ExecutionResult.MaxUsedGas). Set by the refund functions.
+	peakGasUsed uint64
 }
 
 // NewStateTransition initialises and returns a new state transition object.
@@ -663,7 +668,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 			st.state.AddBalance(addr, toU256(fee), st.evm.Context.BlockNumber, tracing.BalanceIncreaseRewardTransactionFee)
 		}
 
-		return &ExecutionResult{UsedGas: st.gasUsed(), RefundedGas: gasRefund, Err: vmerr, ReturnData: ret}, nil
+		return &ExecutionResult{UsedGas: st.gasUsed(), MaxUsedGas: st.peakGasUsed, RefundedGas: gasRefund, Err: vmerr, ReturnData: ret}, nil
 	} else {
 
 		// Pay gas used during contract creation or execution (st.gasRemaining tracks remaining gas)
@@ -690,7 +695,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		if isPrivate {
 			return &ExecutionResult{UsedGas: 0, Err: vmerr, ReturnData: ret}, nil
 		}
-		return &ExecutionResult{UsedGas: st.gasUsed(), RefundedGas: gasRefund, Err: vmerr, ReturnData: ret}, nil
+		return &ExecutionResult{UsedGas: st.gasUsed(), MaxUsedGas: st.peakGasUsed, RefundedGas: gasRefund, Err: vmerr, ReturnData: ret}, nil
 	}
 }
 
@@ -732,6 +737,7 @@ func (st *StateTransition) effectiveTip() *big.Int {
 }
 
 func (st *StateTransition) refundGas(refundQuotient uint64) uint64 {
+	st.recordPeakGas()
 	// Apply refund counter, capped to a refund quotient
 	refund := st.gasUsed() / refundQuotient
 	if refund > st.state.GetRefund() {
@@ -761,6 +767,14 @@ func (st *StateTransition) refundGas(refundQuotient uint64) uint64 {
 	st.gp.AddGas(st.gasRemaining)
 
 	return refund
+}
+
+// recordPeakGas keeps the gas used before any refund, raised to the floor of the data (EIP-7623, Prague).
+func (st *StateTransition) recordPeakGas() {
+	st.peakGasUsed = st.gasUsed()
+	if st.floorDataGas > st.peakGasUsed {
+		st.peakGasUsed = st.floorDataGas
+	}
 }
 
 // applyFloorDataGas makes the gas used at least the floor of the data (EIP-7623, Prague): data heavy
@@ -854,6 +868,7 @@ func (st *StateTransition) refundGasSmiloVersion() uint64 {
 	st.state.AddBalance(st.msg.From, toU256(deposit), st.evm.Context.BlockNumber, tracing.BalanceIncreaseGasReturn)
 
 	//calculate gas that was not used and return to GasPool
+	st.recordPeakGas()
 	refund := st.gasUsed() / st.refundQuotient()
 	if refund > st.state.GetRefund() {
 		refund = st.state.GetRefund()

@@ -179,15 +179,19 @@ func (b *LesApiBackend) GetPoolTransaction(txHash common.Hash) *types.Transactio
 	return b.eth.txPool.GetTransaction(txHash)
 }
 
-func (b *LesApiBackend) GetTransaction(ctx context.Context, txHash common.Hash) (bool, *types.Transaction, common.Hash, uint64, uint64, error) {
+// GetTransaction retrieves the transaction from the network. A transaction which cannot be
+// retrieved (an error, or not found) is reported as not found, as the full node backend does.
+func (b *LesApiBackend) GetTransaction(ctx context.Context, txHash common.Hash) (bool, *types.Transaction, common.Hash, uint64, uint64) {
 	tx, blockHash, blockNumber, index, err := light.GetTransaction(ctx, b.eth.odr, txHash)
-	if err != nil {
-		return false, nil, common.Hash{}, 0, 0, err
+	if err != nil || tx == nil {
+		return false, nil, common.Hash{}, 0, 0
 	}
-	if tx == nil {
-		return false, nil, common.Hash{}, 0, 0, nil
-	}
-	return true, tx, blockHash, blockNumber, index, nil
+	return true, tx, blockHash, blockNumber, index
+}
+
+// TxIndexDone is always true: a light client has no transaction indexer.
+func (b *LesApiBackend) TxIndexDone() bool {
+	return true
 }
 
 func (b *LesApiBackend) GetPoolNonce(ctx context.Context, addr common.Address) (uint64, error) {
@@ -237,7 +241,7 @@ func (b *LesApiBackend) SubscribeRemovedLogsEvent(ch chan<- core.RemovedLogsEven
 	return b.eth.blockchain.SubscribeRemovedLogsEvent(ch)
 }
 
-func (b *LesApiBackend) SyncProgress() smilobft.SyncProgress {
+func (b *LesApiBackend) SyncProgress(_ context.Context) smilobft.SyncProgress {
 	return b.eth.Downloader().Progress()
 }
 

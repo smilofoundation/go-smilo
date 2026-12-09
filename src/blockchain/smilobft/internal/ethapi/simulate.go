@@ -80,11 +80,25 @@ type simBlockResult struct {
 	chainConfig *params.ChainConfig
 	Block       *types.Block
 	Calls       []simCallResult
+	// senders is a map of transaction hashes to their senders.
+	senders map[common.Hash]common.Address
 }
 
 func (r *simBlockResult) MarshalJSON() ([]byte, error) {
 	blockData := RPCMarshalBlock(r.Block, true, r.fullTx, r.chainConfig)
 	blockData["calls"] = r.Calls
+	// Set tx sender if user requested full tx objects.
+	if r.fullTx {
+		if raw, ok := blockData["transactions"].([]any); ok {
+			for _, tx := range raw {
+				if tx, ok := tx.(*RPCTransaction); ok {
+					tx.From = r.senders[tx.Hash]
+				} else {
+					return nil, errors.New("simulated transaction result has invalid type")
+				}
+			}
+		}
+	}
 	return json.Marshal(blockData)
 }
 
@@ -142,20 +156,20 @@ func (sim *simulator) execute(ctx context.Context, blocks []simBlock) ([]*simBlo
 		parent  = sim.base
 	)
 	for bi, block := range blocks {
-		result, callResults, err := sim.processBlock(ctx, &block, headers[bi], parent, headers[:bi], timeout)
+		result, callResults, senders, err := sim.processBlock(ctx, &block, headers[bi], parent, headers[:bi], timeout)
 		if err != nil {
 			return nil, err
 		}
 		// The next block follows the header of the block which was made: it has the roots and the bloom of the
 		// block, which the header of the preliminary fields has not.
 		headers[bi] = result.Header()
-		results[bi] = &simBlockResult{fullTx: sim.fullTx, chainConfig: sim.chainConfig, Block: result, Calls: callResults}
+		results[bi] = &simBlockResult{fullTx: sim.fullTx, chainConfig: sim.chainConfig, Block: result, Calls: callResults, senders: senders}
 		parent = headers[bi]
 	}
 	return results, nil
 }
 
-func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header, parent *types.Header, headers []*types.Header, timeout time.Duration) (*types.Block, []simCallResult, error) {
+func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header, parent *types.Header, headers []*types.Header, timeout time.Duration) (*types.Block, []simCallResult, map[common.Hash]common.Address, error) {
 	// Set header fields that depend only on parent block.
 	// Parent hash is needed for evm.GetHashFn to work.
 	header.ParentHash = parent.Hash()
@@ -188,6 +202,9 @@ func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header,
 		txes                 = make([]*types.Transaction, len(block.Calls))
 		callResults          = make([]simCallResult, len(block.Calls))
 		receipts             = make([]*types.Receipt, len(block.Calls))
+		// senders maps the hash of each transaction to its sender: a transaction object keeps only the
+		// signature, and the sender is lost when the arguments become a transaction.
+		senders = make(map[common.Hash]common.Address)
 		// Block hash will be repaired after execution.
 		tracer   = newTracer(sim.traceTransfers, blockContext.BlockNumber.Uint64(), common.Hash{}, common.Hash{}, 0)
 		vmConfig = &vm.Config{
@@ -203,7 +220,7 @@ func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header,
 	// EVM bytecode, or move them to another address.
 	precompiles := evm.ActivePrecompiledContracts()
 	if err := block.StateOverrides.Apply(sim.state, header, precompiles); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	evm.SetPrecompiles(precompiles)
 	if sim.chainConfig.IsPrague(header.Number, header.Time) {
@@ -215,13 +232,14 @@ func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header,
 	var allLogs []*types.Log
 	for i, call := range block.Calls {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if err := sim.sanitizeCall(&call, sim.state, header, blockContext, &gasUsed); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		tx := call.ToTransaction(types.DynamicFeeTxType)
 		txes[i] = tx
+		senders[tx.Hash()] = call.from()
 		tracer.reset(tx.Hash(), uint(i))
 		sim.state.SetTxContext(tx.Hash(), i)
 		// EoA check is always skipped, even in validation mode.
@@ -230,7 +248,7 @@ func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header,
 		result, err := applyMessageWithEVM(ctx, evm, msg, sim.state, timeout, sim.gp)
 		if err != nil {
 			txErr := txValidationError(err)
-			return nil, nil, txErr
+			return nil, nil, nil, txErr
 		}
 		// Update the state with pending changes.
 		var root []byte
@@ -265,15 +283,15 @@ func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header,
 		requests = [][]byte{}
 		// EIP-6110
 		if err := core.ParseDepositLogs(&requests, allLogs, sim.chainConfig); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		// EIP-7002
 		if err := core.ProcessWithdrawalQueue(&requests, evm, sim.state); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		// EIP-7251
 		if err := core.ProcessConsolidationQueue(&requests, evm, sim.state); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 	header.GasUsed = gasUsed
@@ -287,7 +305,7 @@ func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header,
 			withdrawals = *block.BlockOverrides.Withdrawals
 		}
 	} else if block.BlockOverrides.Withdrawals != nil && len(*block.BlockOverrides.Withdrawals) > 0 {
-		return nil, nil, errors.New("withdrawals set before Shanghai activation")
+		return nil, nil, nil, errors.New("withdrawals set before Shanghai activation")
 	}
 	// The withdrawals are processed as the engine of the chain does: the amounts (in gwei) are credited.
 	for _, w := range withdrawals {
@@ -302,7 +320,7 @@ func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header,
 	header.Root = sim.state.IntermediateRoot(true)
 	b := types.NewBlock(header, &types.Body{Transactions: txes, Withdrawals: withdrawals}, receipts, trie.NewStackTrie(nil))
 	repairLogs(callResults, b.Hash())
-	return b, callResults, nil
+	return b, callResults, senders, nil
 }
 
 // repairLogs updates the block hash in the logs present in the result of
