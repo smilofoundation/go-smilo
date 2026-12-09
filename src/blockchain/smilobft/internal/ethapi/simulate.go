@@ -268,9 +268,13 @@ func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header,
 			return nil, nil, err
 		}
 		// EIP-7002
-		core.ProcessWithdrawalQueue(&requests, evm, sim.state)
+		if err := core.ProcessWithdrawalQueue(&requests, evm, sim.state); err != nil {
+			return nil, nil, err
+		}
 		// EIP-7251
-		core.ProcessConsolidationQueue(&requests, evm, sim.state)
+		if err := core.ProcessConsolidationQueue(&requests, evm, sim.state); err != nil {
+			return nil, nil, err
+		}
 	}
 	header.GasUsed = gasUsed
 	if sim.chainConfig.IsCancun(header.Number, header.Time) {

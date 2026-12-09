@@ -115,7 +115,6 @@ var (
 		utils.LightMaxPeersFlag,
 		utils.LegacyLightPeersFlag,
 		utils.LightKDFFlag,
-		utils.BloomFilterSizeFlag,
 		utils.UltraLightServersFlag,
 		utils.UltraLightFractionFlag,
 		utils.UltraLightOnlyAnnounceFlag,

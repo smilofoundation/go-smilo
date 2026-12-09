@@ -844,7 +844,7 @@ func (pool *LegacyPool) validateTx(tx *types.Transaction, local bool) error {
 			return core.ErrInvalidGasPrice
 		}
 	} else if !local && tx.GasTipCapIntCmp(pool.gasTip.Load().ToBig()) < 0 && !IsPrivate {
-		return txpool.ErrUnderpriced
+		return txpool.ErrTxGasPriceTooLow
 	}
 	// Ensure the transaction adheres to nonce ordering
 	if pool.currentState.GetNonce(from) > tx.Nonce() {

@@ -23,6 +23,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"go-smilo/src/blockchain/smilobft/triedb"
 	"io"
+	stdmath "math"
 	"math/big"
 	"sort"
 	"sync"
@@ -98,6 +99,10 @@ var (
 	errInsertionInterrupted = errors.New("insertion is interrupted")
 	errInvalidOldChain      = errors.New("invalid old chain")
 	errInvalidNewChain      = errors.New("invalid new chain")
+)
+
+var (
+	forkReadyInterval = 3 * time.Minute
 )
 
 const (
@@ -297,6 +302,8 @@ type BlockChain struct {
 	protocolContracts *autonity_tendermint_0130.ProtocolContracts
 
 	log log.Logger
+
+	lastForkReadyAlert time.Time // Last time there was a fork readiness print out
 
 	logger *tracing.Hooks // the tracing hooks of the live tracer (vm.Config.Tracer), nil without one
 }
@@ -2396,6 +2403,9 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 			lastCanon = block
 			continue
 		}
+		// Print confirmation that a future fork is scheduled, but not yet active.
+		bc.logForkReadiness(block)
+
 		// Retrieve the parent block and it's state to execute on top
 		start := time.Now()
 
@@ -3197,6 +3207,23 @@ func (bc *BlockChain) BadBlocks() []*types.Block {
 // HasBadBlock returns whether the block with the hash is a bad block
 func (bc *BlockChain) HasBadBlock(hash common.Hash) bool {
 	return rawdb.ReadBadBlock(bc.db, hash) != nil
+}
+
+// logForkReadiness will write a log when a future fork is scheduled, but not
+// active. This is useful so operators know their client is ready for the fork.
+func (bc *BlockChain) logForkReadiness(block *types.Block) {
+	c := bc.Config()
+	current, last := c.LatestFork(block.Time()), c.LatestFork(stdmath.MaxUint64)
+	t := c.Timestamp(last)
+	if t == nil {
+		return
+	}
+	at := time.Unix(int64(*t), 0)
+	if current < last && time.Now().After(bc.lastForkReadyAlert.Add(forkReadyInterval)) {
+		log.Info("Ready for fork activation", "fork", last, "date", at.Format(time.RFC822),
+			"remaining", time.Until(at).Round(time.Second), "timestamp", at.Unix())
+		bc.lastForkReadyAlert = time.Now()
+	}
 }
 
 // reportBlock logs a bad block error.

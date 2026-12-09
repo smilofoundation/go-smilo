@@ -355,8 +355,8 @@ func onSystemCallStart(tracer *tracing.Hooks, ctx *tracing.VMContext) {
 
 // systemCall runs a call of the system address (EIP-4788, EIP-2935, EIP-7002, EIP-7251) on the public state:
 // the contracts of the system live there and nowhere else. It is seen by a live tracer between OnSystemCallStart
-// and OnSystemCallEnd. A failing call is ignored, as it does not stop a block: a system contract which is not
-// deployed does nothing.
+// and OnSystemCallEnd. A failing call is ignored here (the beacon root call); the request calls of the
+// Prague fork fail the block (processRequestsSystemCall). A system contract which is not deployed does nothing.
 func systemCall(vmenv *vm.EVM, statedb *state.StateDB, to common.Address, data []byte) (ret []byte, err error) {
 	if tracer := vmenv.Config.Tracer; tracer != nil {
 		onSystemCallStart(tracer, vmenv.GetVMContext())
@@ -398,20 +398,23 @@ func ProcessParentBlockHash(prevHash common.Hash, vmenv *vm.EVM, statedb *state.
 
 // ProcessWithdrawalQueue calls the EIP-7002 withdrawal queue contract.
 // It appends the opaque request data returned by the contract.
-func ProcessWithdrawalQueue(requests *[][]byte, vmenv *vm.EVM, statedb *state.StateDB) {
-	processRequestsSystemCall(requests, vmenv, statedb, 0x01, params.WithdrawalQueueAddress)
+func ProcessWithdrawalQueue(requests *[][]byte, vmenv *vm.EVM, statedb *state.StateDB) error {
+	return processRequestsSystemCall(requests, vmenv, statedb, 0x01, params.WithdrawalQueueAddress)
 }
 
 // ProcessConsolidationQueue calls the EIP-7251 consolidation queue contract.
 // It appends the opaque request data returned by the contract.
-func ProcessConsolidationQueue(requests *[][]byte, vmenv *vm.EVM, statedb *state.StateDB) {
-	processRequestsSystemCall(requests, vmenv, statedb, 0x02, params.ConsolidationQueueAddress)
+func ProcessConsolidationQueue(requests *[][]byte, vmenv *vm.EVM, statedb *state.StateDB) error {
+	return processRequestsSystemCall(requests, vmenv, statedb, 0x02, params.ConsolidationQueueAddress)
 }
 
-func processRequestsSystemCall(requests *[][]byte, vmenv *vm.EVM, statedb *state.StateDB, requestType byte, addr common.Address) {
-	ret, _ := systemCall(vmenv, statedb, addr, nil)
+func processRequestsSystemCall(requests *[][]byte, vmenv *vm.EVM, statedb *state.StateDB, requestType byte, addr common.Address) error {
+	ret, err := systemCall(vmenv, statedb, addr, nil)
+	if err != nil {
+		return fmt.Errorf("system call failed to execute: %v", err)
+	}
 	if len(ret) == 0 {
-		return // skip empty output
+		return nil // skip empty output
 	}
 
 	// Append prefixed requestsData to the requests list.
@@ -419,6 +422,7 @@ func processRequestsSystemCall(requests *[][]byte, vmenv *vm.EVM, statedb *state
 	requestsData[0] = requestType
 	copy(requestsData[1:], ret)
 	*requests = append(*requests, requestsData)
+	return nil
 }
 
 var depositTopic = common.HexToHash("0x649bbc62d0e31342afea4e5cd82d4049e7e1ee912fc0889aa790803be39038c5")
@@ -453,8 +457,12 @@ func ProcessRequests(config *params.ChainConfig, vmenv *vm.EVM, statedb *state.S
 			return nil, err
 		}
 	}
-	ProcessWithdrawalQueue(&requests, vmenv, statedb)
-	ProcessConsolidationQueue(&requests, vmenv, statedb)
+	if err := ProcessWithdrawalQueue(&requests, vmenv, statedb); err != nil {
+		return nil, err
+	}
+	if err := ProcessConsolidationQueue(&requests, vmenv, statedb); err != nil {
+		return nil, err
+	}
 	return requests, nil
 }
 
