@@ -93,7 +93,7 @@ func TestCancunBlobTransactions(t *testing.T) {
 	require.Equal(t, uint64(0), *blocks[0].ExcessBlobGas())
 	require.NotNil(t, blocks[0].BeaconRoot())
 	require.Equal(t, uint64(params.BlobTxBlobGasPerBlob), *blocks[1].BlobGasUsed())
-	require.Equal(t, eip4844.CalcExcessBlobGas(0, 6*params.BlobTxBlobGasPerBlob), *blocks[1].ExcessBlobGas())
+	require.Equal(t, eip4844.CalcExcessBlobGas(config, &types.Header{ExcessBlobGas: new(uint64), BlobGasUsed: func() *uint64 { v := uint64(6 * params.BlobTxBlobGasPerBlob); return &v }()}, blocks[1].Time()), *blocks[1].ExcessBlobGas())
 	require.Equal(t, uint64(params.BlobTxTargetBlobGasPerBlock), *blocks[1].ExcessBlobGas())
 
 	// the chain is valid: the state root, the receipts root and the blob gas of the headers agree
@@ -111,7 +111,7 @@ func TestCancunBlobTransactions(t *testing.T) {
 		require.Len(t, stored, 1)
 		require.Equal(t, types.BlobTxType, int(stored[0].Type))
 		require.Equal(t, block.Transactions()[0].BlobGas(), stored[0].BlobGasUsed)
-		require.Equal(t, eip4844.CalcBlobFee(*block.ExcessBlobGas()).String(), stored[0].BlobGasPrice.String(), "block %d", i)
+		require.Equal(t, eip4844.CalcBlobFee(config, block.Header()).String(), stored[0].BlobGasPrice.String(), "block %d", i)
 		require.Equal(t, receipts[i][0].BlobGasUsed, stored[0].BlobGasUsed)
 	}
 

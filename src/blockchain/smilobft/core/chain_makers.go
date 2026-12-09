@@ -346,9 +346,26 @@ func GenerateChain(config *params.ChainConfig, parent *types.Block, engine conse
 			vmenv := vm.NewEVM(blockContext, vm.TxContext{}, statedb, statedb, config, vm.Config{})
 			ProcessBeaconBlockRoot(*b.header.ParentBeaconRoot, vmenv, statedb)
 		}
+		// EIP-2935: the hash of the parent goes to the history storage contract (Prague)
+		if config.IsPrague(b.header.Number, b.header.Time) {
+			blockContext := NewEVMBlockContext(b.header, cm, &b.header.Coinbase)
+			vmenv := vm.NewEVM(blockContext, vm.TxContext{}, statedb, statedb, config, vm.Config{})
+			ProcessParentBlockHash(b.header.ParentHash, vmenv, statedb)
+		}
 		// Execute any user modifications to the block
 		if gen != nil {
 			gen(i, b)
+		}
+		// EIP-7685: the requests of the block, which its header commits to (Prague)
+		if config.IsPrague(b.header.Number, b.header.Time) {
+			blockContext := NewEVMBlockContext(b.header, cm, &b.header.Coinbase)
+			vmenv := vm.NewEVM(blockContext, vm.TxContext{}, statedb, statedb, config, vm.Config{})
+			requests, err := ProcessRequests(config, vmenv, statedb, publicLogs(b.receipts))
+			if err != nil {
+				panic(fmt.Sprintf("requests: %v", err))
+			}
+			reqHash := types.CalcRequestsHash(requests)
+			b.header.RequestsHash = &reqHash
 		}
 
 		// Finalize and seal the block
@@ -390,7 +407,7 @@ func GenerateChain(config *params.ChainConfig, parent *types.Block, engine conse
 		}
 		var blobGasPrice *big.Int
 		if block.ExcessBlobGas() != nil {
-			blobGasPrice = eip4844.CalcBlobFee(*block.ExcessBlobGas())
+			blobGasPrice = eip4844.CalcBlobFee(config, block.Header())
 		}
 		if err := receipts.DeriveFields(config, block.Hash(), block.NumberU64(), block.Time(), block.BaseFee(), blobGasPrice, txs); err != nil {
 			panic(err)
@@ -439,15 +456,7 @@ func (cm *chainMaker) makeHeader(parent *types.Block, state *state.StateDB, engi
 		header.GasLimit = CalcGasLimit1559(parentGasLimit, parentGasLimit)
 	}
 	if cm.config.IsCancun(header.Number, header.Time) {
-		var (
-			parentExcessBlobGas uint64
-			parentBlobGasUsed   uint64
-		)
-		if parent.ExcessBlobGas() != nil {
-			parentExcessBlobGas = *parent.ExcessBlobGas()
-			parentBlobGasUsed = *parent.BlobGasUsed()
-		}
-		excessBlobGas := eip4844.CalcExcessBlobGas(parentExcessBlobGas, parentBlobGasUsed)
+		excessBlobGas := eip4844.CalcExcessBlobGas(cm.config, parent.Header(), time)
 		header.ExcessBlobGas = &excessBlobGas
 		header.BlobGasUsed = new(uint64)
 		header.ParentBeaconRoot = new(common.Hash)

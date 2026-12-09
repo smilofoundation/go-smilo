@@ -26,6 +26,7 @@ import (
 	"github.com/ethereum/go-ethereum/event"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/crypto/kzg4844"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/metrics"
 )
@@ -293,6 +294,28 @@ func (p *TxPool) Has(hash common.Hash) bool {
 		}
 	}
 	return false
+}
+
+// GetBlobs returns the blobs and the proofs of the pooled blob transactions for the given versioned hashes, nil for
+// the one which the pool does not have (engine_getBlobsV1). Only the blob pool has blobs.
+func (p *TxPool) GetBlobs(vhashes []common.Hash) ([]*kzg4844.Blob, []*kzg4844.Proof) {
+	blobs := make([]*kzg4844.Blob, len(vhashes))
+	proofs := make([]*kzg4844.Proof, len(vhashes))
+	for _, subpool := range p.subpools {
+		pool, ok := subpool.(interface {
+			GetBlobs(vhashes []common.Hash) ([]*kzg4844.Blob, []*kzg4844.Proof)
+		})
+		if !ok {
+			continue
+		}
+		b, pr := pool.GetBlobs(vhashes)
+		for i := range b {
+			if b[i] != nil && blobs[i] == nil {
+				blobs[i], proofs[i] = b[i], pr[i]
+			}
+		}
+	}
+	return blobs, proofs
 }
 
 // Get returns a transaction if it is contained in the pool, or nil otherwise.

@@ -7,7 +7,6 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
-	"go-smilo/src/blockchain/smilobft/consensus/misc/eip4844"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/params"
 )
@@ -20,7 +19,12 @@ func cancunConfig(time uint64) *params.ChainConfig {
 }
 
 func cancunHeader(parent *types.Header, time uint64, blobGasUsed uint64) *types.Header {
-	excess := eip4844.CalcExcessBlobGas(valueOf(parent.ExcessBlobGas), valueOf(parent.BlobGasUsed))
+	excess := valueOf(parent.ExcessBlobGas) + valueOf(parent.BlobGasUsed)
+	if target := uint64(3 * params.BlobTxBlobGasPerBlob); excess < target {
+		excess = 0
+	} else {
+		excess -= target
+	}
 	root := common.Hash{}
 	return &types.Header{Number: new(big.Int).Add(parent.Number, big.NewInt(1)), Time: time, BlobGasUsed: &blobGasUsed, ExcessBlobGas: &excess, ParentBeaconRoot: &root}
 }

@@ -253,7 +253,7 @@ func (self *worker) pendingFilter(header *types.Header) txpool.PendingFilter {
 		filter.BaseFee = uint256.MustFromBig(header.BaseFee)
 	}
 	if header.ExcessBlobGas != nil {
-		filter.BlobFee = uint256.MustFromBig(eip4844.CalcBlobFee(*header.ExcessBlobGas))
+		filter.BlobFee = uint256.MustFromBig(eip4844.CalcBlobFee(self.chainConfig, header))
 	}
 	return filter
 }
@@ -553,6 +553,8 @@ func (self *worker) makeWork(parent *types.Block, header *types.Header) (*Work, 
 	}
 	// EIP-4788: the beacon root of the parent goes to the beacon roots contract, before any transaction
 	processBeaconRoot(self.chain, self.chainConfig, header, work.state)
+	// EIP-2935: the hash of the parent goes to the history storage contract, before any transaction (Prague)
+	processParentBlockHash(self.chain, self.chainConfig, header, work.state)
 	// Keep track of transactions which return errors so they can be removed
 	work.tcount = 0
 	return work, nil
@@ -638,6 +640,12 @@ func (self *worker) commitNewWork(timestamp int64) {
 	txs := types.NewTransactionsByPriceAndNonce(self.current.signer, pending, header.BaseFee)
 
 	work.commitTransactions(&self.pendingLogsFeed, txs, self.chain, self.coinbase)
+
+	// The requests of the block (Prague): the system calls come after the transactions, the header commits to them
+	if _, err := setRequests(self.chain, self.chainConfig, header, work.state, work.receipts); err != nil {
+		log.Error("Failed to collect the requests for sealing", "err", err)
+		return
+	}
 
 	// compute uncles for the new block.
 	var (

@@ -331,3 +331,35 @@ func TestValidationWithTimeForks(t *testing.T) {
 		}
 	}
 }
+
+// The Prague fork is a time fork, after the Cancun one: it is in the fork id from its time on, and a chain
+// without it has the id it had.
+func TestCreationWithPragueFork(t *testing.T) {
+	var (
+		config  = timeForkConfig()
+		genesis = common.HexToHash("0x0102030405060708")
+	)
+	before := newID(config, genesis, 0, 1000, 99999)
+	withPrague := *config
+	prague := uint64(20000)
+	withPrague.PragueTime = &prague
+	withPrague.DepositContractAddress = common.Address{0xde, 0x90}
+	withPrague.BlobScheduleConfig = params.DefaultBlobSchedule
+	// until its time the chain has the id of the chain without it, and announces the fork
+	have := newID(&withPrague, genesis, 0, 1000, 9000)
+	if have.Hash != before.Hash || have.Next != 20000 {
+		t.Errorf("before the Prague fork: have %x, want the hash %x and the next fork 20000", have, before.Hash)
+	}
+	// from its time on the id has the fork in its checksum
+	want := checksumToBytes(checksumUpdate(binaryChecksum(before.Hash), 20000))
+	if have := newID(&withPrague, genesis, 0, 1000, 20000); have != (ID{Hash: want, Next: 0}) {
+		t.Errorf("at the Prague fork: have %x, want %x", have, ID{Hash: want})
+	}
+	if before.Next != 0 {
+		t.Errorf("the chain without the fork has a next fork: %x", before)
+	}
+}
+
+func binaryChecksum(b [4]byte) uint32 {
+	return uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
+}

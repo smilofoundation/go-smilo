@@ -36,6 +36,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/crypto/kzg4844"
 	"github.com/ethereum/go-ethereum/event"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/metrics"
@@ -92,6 +93,8 @@ type blobTxMeta struct {
 	id   uint64      // Storage ID in the pool's persistent store
 	size uint32      // Byte size in the pool's persistent store
 
+	vhashes []common.Hash // Blob versioned hashes of the transaction, to find the blobs by hash (engine_getBlobsV1)
+
 	nonce      uint64       // Needed to prioritize inclusion order within an account
 	costCap    *uint256.Int // Needed to validate cumulative balance sufficiency
 	execTipCap *uint256.Int // Needed to prioritize inclusion order across accounts and validate replacement price bump
@@ -115,6 +118,7 @@ func newBlobTxMeta(id uint64, size uint32, tx *types.Transaction) *blobTxMeta {
 		hash:       tx.Hash(),
 		id:         id,
 		size:       size,
+		vhashes:    tx.BlobHashes(),
 		nonce:      tx.Nonce(),
 		costCap:    uint256.MustFromBig(tx.Cost()),
 		execTipCap: uint256.MustFromBig(tx.GasTipCap()),
@@ -405,7 +409,7 @@ func (p *BlobPool) Init(gasTip uint64, head *types.Header, reserve txpool.Addres
 		blobfee = uint256.NewInt(params.BlobTxMinBlobGasprice)
 	)
 	if p.head.ExcessBlobGas != nil {
-		blobfee = uint256.MustFromBig(eip4844.CalcBlobFee(*p.head.ExcessBlobGas))
+		blobfee = uint256.MustFromBig(eip4844.CalcBlobFee(p.chain.Config(), p.head))
 	}
 	p.evict = newPriceHeap(basefee, blobfee, p.index)
 
@@ -826,7 +830,7 @@ func (p *BlobPool) Reset(oldHead, newHead *types.Header) {
 		blobfee = uint256.MustFromBig(big.NewInt(params.BlobTxMinBlobGasprice))
 	)
 	if newHead.ExcessBlobGas != nil {
-		blobfee = uint256.MustFromBig(eip4844.CalcBlobFee(*newHead.ExcessBlobGas))
+		blobfee = uint256.MustFromBig(eip4844.CalcBlobFee(p.chain.Config(), newHead))
 	}
 	p.evict.reinit(basefee, blobfee, false)
 
@@ -1222,6 +1226,77 @@ func (p *BlobPool) Get(hash common.Hash) *types.Transaction {
 		return nil
 	}
 	return item
+}
+
+// GetBlobs returns the blobs and the proofs of the blob transactions of the pool for the given versioned hashes
+// (engine_getBlobsV1): the entry of a hash which no transaction of the pool has is nil. The transactions which have a
+// blob asked for are read from the store, and give every blob which is asked for.
+func (p *BlobPool) GetBlobs(vhashes []common.Hash) ([]*kzg4844.Blob, []*kzg4844.Proof) {
+	var (
+		blobs  = make([]*kzg4844.Blob, len(vhashes))
+		proofs = make([]*kzg4844.Proof, len(vhashes))
+		index  = make(map[common.Hash][]int, len(vhashes))
+	)
+	for i, vhash := range vhashes {
+		index[vhash] = append(index[vhash], i)
+	}
+	// Find the transactions (in a short lock) which have what is asked for
+	type found struct {
+		hash common.Hash
+		id   uint64
+	}
+	var txs []found
+	p.lock.RLock()
+	for _, metas := range p.index {
+		for _, meta := range metas {
+			for _, vhash := range meta.vhashes {
+				if _, ok := index[vhash]; ok {
+					txs = append(txs, found{meta.hash, meta.id})
+					break
+				}
+			}
+		}
+	}
+	p.lock.RUnlock()
+
+	for _, tx := range txs {
+		// The transaction can have been dropped in between: its id is then gone from the store, or has another transaction
+		p.lock.RLock()
+		id, ok := p.lookup[tx.hash]
+		var data []byte
+		var err error
+		if ok {
+			data, err = p.store.Get(id)
+		}
+		p.lock.RUnlock()
+		if !ok {
+			continue
+		}
+		if err != nil {
+			log.Error("Tracked blob transaction missing from store", "hash", tx.hash, "id", id, "err", err)
+			continue
+		}
+		item := new(types.Transaction)
+		if err = rlp.DecodeBytes(data, item); err != nil {
+			log.Error("Blobs corrupted for traced transaction", "hash", tx.hash, "id", id, "err", err)
+			continue
+		}
+		sidecar := item.BlobTxSidecar()
+		if sidecar == nil {
+			continue
+		}
+		// Fill anything requested, not just the one which found the transaction
+		for j, blobhash := range item.BlobHashes() {
+			if j >= len(sidecar.Blobs) || j >= len(sidecar.Proofs) {
+				break
+			}
+			for _, idx := range index[blobhash] {
+				blobs[idx] = &sidecar.Blobs[j]
+				proofs[idx] = &sidecar.Proofs[j]
+			}
+		}
+	}
+	return blobs, proofs
 }
 
 // Add inserts a set of blob transactions into the pool if they pass validation (both

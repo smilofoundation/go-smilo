@@ -39,6 +39,7 @@ func (h Header) MarshalJSON() ([]byte, error) {
 		BlobGasUsed      *hexutil.Uint64 `json:"blobGasUsed"`
 		ExcessBlobGas    *hexutil.Uint64 `json:"excessBlobGas"`
 		ParentBeaconRoot *common.Hash    `json:"parentBeaconBlockRoot"`
+		RequestsHash     *common.Hash    `json:"requestsHash"`
 		Hash             common.Hash     `json:"hash"`
 	}
 	var enc Header
@@ -62,6 +63,7 @@ func (h Header) MarshalJSON() ([]byte, error) {
 	enc.BlobGasUsed = (*hexutil.Uint64)(h.BlobGasUsed)
 	enc.ExcessBlobGas = (*hexutil.Uint64)(h.ExcessBlobGas)
 	enc.ParentBeaconRoot = h.ParentBeaconRoot
+	enc.RequestsHash = h.RequestsHash
 	enc.Hash = h.Hash()
 	if h.MixDigest == TendermintDigest {
 		return json.Marshal(&struct {
@@ -100,6 +102,7 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 		BlobGasUsed      *hexutil.Uint64 `json:"blobGasUsed"`
 		ExcessBlobGas    *hexutil.Uint64 `json:"excessBlobGas"`
 		ParentBeaconRoot *common.Hash    `json:"parentBeaconBlockRoot"`
+		RequestsHash     *common.Hash    `json:"requestsHash"`
 	}
 	var dec Header
 	if err := json.Unmarshal(input, &dec); err != nil {
@@ -212,6 +215,9 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 	}
 	if dec.ParentBeaconRoot != nil {
 		h.ParentBeaconRoot = dec.ParentBeaconRoot
+	}
+	if dec.RequestsHash != nil {
+		h.RequestsHash = dec.RequestsHash
 	}
 	return nil
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/math"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip4844"
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 
 	// Force-load native and js packages, to trigger registration
@@ -48,8 +49,11 @@ func (c *callContext) toBlockContext(genesis *core.Genesis) vm.BlockContext {
 		context.BaseFee = (*big.Int)(c.BaseFee)
 	}
 	if genesis.ExcessBlobGas != nil && genesis.BlobGasUsed != nil {
-		excessBlobGas := eip4844.CalcExcessBlobGas(*genesis.ExcessBlobGas, *genesis.BlobGasUsed)
-		context.BlobBaseFee = eip4844.CalcBlobFee(excessBlobGas)
+		header := &types.Header{Number: genesis.Config.LondonBlock, Time: *genesis.Config.CancunTime,
+			ExcessBlobGas: genesis.ExcessBlobGas, BlobGasUsed: genesis.BlobGasUsed}
+		excess := eip4844.CalcExcessBlobGas(genesis.Config, header, genesis.Timestamp)
+		header.ExcessBlobGas = &excess
+		context.BlobBaseFee = eip4844.CalcBlobFee(genesis.Config, header)
 	}
 	return context
 }

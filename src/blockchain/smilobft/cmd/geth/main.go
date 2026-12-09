@@ -77,6 +77,7 @@ var (
 		utils.SmartCardDaemonPathFlag,
 		utils.OverrideLondonFlag,
 		utils.OverrideCancun,
+		utils.OverridePrague,
 		utils.EthashCacheDirFlag,
 		utils.EthashCachesInMemoryFlag,
 		utils.EthashCachesOnDiskFlag,

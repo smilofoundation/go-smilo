@@ -255,8 +255,8 @@ func (b *LesApiBackend) FeeHistory(ctx context.Context, blockCount uint64, lastB
 
 // BlobBaseFee is the blob base fee of the block after the head (EIP-4844), nil before the Cancun fork.
 func (b *LesApiBackend) BlobBaseFee(ctx context.Context) *big.Int {
-	if excess := b.CurrentHeader().ExcessBlobGas; excess != nil {
-		return eip4844.CalcBlobFee(*excess)
+	if header := b.CurrentHeader(); header.ExcessBlobGas != nil {
+		return eip4844.CalcBlobFee(b.ChainConfig(), header)
 	}
 	return nil
 }

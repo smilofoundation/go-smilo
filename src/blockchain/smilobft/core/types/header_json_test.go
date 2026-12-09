@@ -256,6 +256,8 @@ func TestCopyHeaderKeepsEveryField(t *testing.T) {
 	header.BlobGasUsed = &blobGasUsed
 	header.ExcessBlobGas = &excessBlobGas
 	header.ParentBeaconRoot = &beaconRoot
+	requestsHash := common.Hash{0x33}
+	header.RequestsHash = &requestsHash
 	header.Extra = []byte{9}
 
 	original := reflect.ValueOf(*header)

@@ -111,3 +111,34 @@ func TestStructLogMarshalingOmitEmpty(t *testing.T) {
 		})
 	}
 }
+
+// A system call (the call of the history storage contract at the start of a block of the Prague fork, for example)
+// is not in the logs of the transaction which follows.
+func TestStructLoggerSkipsSystemCalls(t *testing.T) {
+	var (
+		db       = &dummyStatedb{}
+		logger   = NewStructLogger(nil)
+		hooks    = logger.Hooks()
+		env      = vm.NewEVM(vm.BlockContext{}, vm.TxContext{}, db, db, params.TestChainConfig, vm.Config{Tracer: hooks})
+		contract = vm.NewContract(&dummyContractRef{}, &dummyContractRef{}, new(uint256.Int), 100000)
+	)
+	contract.Code = []byte{byte(vm.PUSH1), 0x1, byte(vm.PUSH1), 0x0, byte(vm.SSTORE)}
+	if hooks.OnSystemCallStartV2 == nil || hooks.OnSystemCallEnd == nil {
+		t.Fatal("the logger has no hooks for the system calls")
+	}
+	logger.OnTxStart(env.GetVMContext(), nil, common.Address{})
+	hooks.OnSystemCallStartV2(env.GetVMContext())
+	if _, err := env.Interpreter().Run(contract, []byte{}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	hooks.OnSystemCallEnd()
+	if len(logger.StructLogs()) != 0 {
+		t.Fatalf("the logger recorded a system call: %d logs", len(logger.StructLogs()))
+	}
+	if _, err := env.Interpreter().Run(contract, []byte{}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(logger.StructLogs()) == 0 {
+		t.Fatal("the logger does not record after the system call")
+	}
+}

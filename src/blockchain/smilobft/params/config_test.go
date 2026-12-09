@@ -369,3 +369,58 @@ func TestTimestampCompatError(t *testing.T) {
 	require.Equal(t, newTimestampCompatError(errWhat, newUint64(0), newUint64(1681338455)).Error(),
 		"mismatching Shanghai fork timestamp in database (have timestamp 0, want timestamp 1681338455, rewindto timestamp 0)")
 }
+
+// The Prague fork needs the Cancun fork before it, its blob schedule is checked, and the schedule of a chain which has
+// none is the default of its forks. A config without a Prague time is what it was.
+func TestPragueConfig(t *testing.T) {
+	zero := big.NewInt(0)
+	newConfig := func(cancun, prague *uint64) *ChainConfig {
+		return &ChainConfig{
+			ChainID: big.NewInt(1), HomesteadBlock: zero, EIP150Block: zero, EIP155Block: zero, EIP158Block: zero,
+			ByzantiumBlock: zero, ConstantinopleBlock: zero, PetersburgBlock: zero, IstanbulBlock: zero, BerlinBlock: zero,
+			LondonBlock: zero, ShanghaiTime: newUint64(0), CancunTime: cancun, PragueTime: prague,
+		}
+	}
+	if err := newConfig(nil, nil).CheckConfigForkOrder(); err != nil {
+		t.Errorf("a chain without the forks: %v", err)
+	}
+	if err := newConfig(newUint64(0), nil).CheckConfigForkOrder(); err != nil {
+		t.Errorf("a chain with Cancun and without a blob schedule: %v", err)
+	}
+	if err := newConfig(newUint64(0), newUint64(100)).CheckConfigForkOrder(); err != nil {
+		t.Errorf("a chain with Prague: %v", err)
+	}
+	if err := newConfig(nil, newUint64(100)).CheckConfigForkOrder(); err == nil {
+		t.Errorf("Prague without Cancun is accepted")
+	}
+	if err := newConfig(newUint64(100), newUint64(50)).CheckConfigForkOrder(); err == nil {
+		t.Errorf("Prague before Cancun is accepted")
+	}
+	bad := newConfig(newUint64(0), newUint64(100))
+	bad.BlobScheduleConfig = &BlobScheduleConfig{Prague: &BlobConfig{Target: 1, Max: 2}}
+	if err := bad.CheckConfigForkOrder(); err == nil {
+		t.Errorf("a blob schedule without an update fraction is accepted")
+	}
+	ok := newConfig(newUint64(0), newUint64(100))
+	ok.BlobScheduleConfig = DefaultBlobSchedule
+	if err := ok.CheckConfigForkOrder(); err != nil {
+		t.Errorf("the default blob schedule: %v", err)
+	}
+	// the rules follow the times, and the later fork has the earlier one
+	rules := ok.Rules(big.NewInt(1), true, 100)
+	if !rules.IsPrague || !rules.IsCancun || !rules.IsShanghai {
+		t.Errorf("rules at the fork: %+v", rules)
+	}
+	if rules := ok.Rules(big.NewInt(1), true, 99); rules.IsPrague || !rules.IsCancun {
+		t.Errorf("rules before the fork: %+v", rules)
+	}
+	// the fork is part of the fork id
+	compat := newConfig(newUint64(0), newUint64(100))
+	other := newConfig(newUint64(0), newUint64(200))
+	if err := compat.CheckCompatible(other, 1, 150, false); err == nil {
+		t.Errorf("a Prague time which moves after the fork is accepted")
+	}
+	if err := compat.CheckCompatible(other, 1, 50, false); err != nil {
+		t.Errorf("a Prague time which moves before the fork: %v", err)
+	}
+}

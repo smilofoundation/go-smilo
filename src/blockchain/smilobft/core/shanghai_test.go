@@ -26,16 +26,16 @@ func TestIntrinsicGasInitCode(t *testing.T) {
 	for i := range data {
 		data[i] = 1
 	}
-	without, err := IntrinsicGas(data, nil, true, true, true, false)
+	without, err := IntrinsicGas(data, nil, nil, true, true, true, false)
 	require.NoError(t, err)
-	with, err := IntrinsicGas(data, nil, true, true, true, true)
+	with, err := IntrinsicGas(data, nil, nil, true, true, true, true)
 	require.NoError(t, err)
 	require.Equal(t, 3*params.InitCodeWordGas, with-without)
 
 	// a call does not pay it
-	call, err := IntrinsicGas(data, nil, false, true, true, true)
+	call, err := IntrinsicGas(data, nil, nil, false, true, true, true)
 	require.NoError(t, err)
-	callWithout, err := IntrinsicGas(data, nil, false, true, true, false)
+	callWithout, err := IntrinsicGas(data, nil, nil, false, true, true, false)
 	require.NoError(t, err)
 	require.Equal(t, callWithout, call)
 }

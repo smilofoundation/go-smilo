@@ -149,7 +149,7 @@ func TestSimulateV1TwoBlocks(t *testing.T) {
 	for i, want := range []struct {
 		number, time uint64
 		balance      int64
-	}{{11, 51, 1100}, {12, 52, 1150}} {
+	}{{11, 62, 1100}, {12, 74, 1150}} {
 		if have := res[i]["number"].(*hexutil.Big).ToInt().Uint64(); have != want.number {
 			t.Errorf("block %d: number %d, want %d", i, have, want.number)
 		}

@@ -226,7 +226,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	// The genesis block is written with the preimages of its accounts. The trie database is the one of the
 	// scheme, and is closed once the genesis is in the database: the chain opens its own.
 	genesisTriedb := triedb.NewDatabase(chainDb, &triedb.Config{Preimages: true, HashDB: hashdb.Defaults})
-	chainConfig, genesisHash, genesisErr := core.SetupGenesisBlockWithOverride(chainDb, genesisTriedb, config.Genesis, &core.ChainOverrides{OverrideLondon: config.OverrideLondon, OverrideCancun: config.OverrideCancun})
+	chainConfig, genesisHash, genesisErr := core.SetupGenesisBlockWithOverride(chainDb, genesisTriedb, config.Genesis, &core.ChainOverrides{OverrideLondon: config.OverrideLondon, OverrideCancun: config.OverrideCancun, OverridePrague: config.OverridePrague})
 	genesisTriedb.Close()
 	if _, ok := genesisErr.(*params.ConfigCompatError); genesisErr != nil && !ok {
 		return nil, genesisErr

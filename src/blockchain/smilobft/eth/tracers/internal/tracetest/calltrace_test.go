@@ -139,8 +139,11 @@ func testCallTracer(tracerName string, dirPath string, t *testing.T) {
 			statedb.SetSmiloPay(origin, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
 			triedb.Close()
 			if test.Genesis.ExcessBlobGas != nil && test.Genesis.BlobGasUsed != nil {
-				excessBlobGas := eip4844.CalcExcessBlobGas(*test.Genesis.ExcessBlobGas, *test.Genesis.BlobGasUsed)
-				context.BlobBaseFee = eip4844.CalcBlobFee(excessBlobGas)
+				header := &types.Header{Number: test.Genesis.Config.LondonBlock, Time: *test.Genesis.Config.CancunTime,
+					ExcessBlobGas: test.Genesis.ExcessBlobGas, BlobGasUsed: test.Genesis.BlobGasUsed}
+				excess := eip4844.CalcExcessBlobGas(test.Genesis.Config, header, test.Genesis.Timestamp)
+				header.ExcessBlobGas = &excess
+				context.BlobBaseFee = eip4844.CalcBlobFee(test.Genesis.Config, header)
 			}
 
 			tracer, err := tracers.DefaultDirectory.New(tracerName, new(tracers.Context), test.TracerConfig, test.Genesis.Config)

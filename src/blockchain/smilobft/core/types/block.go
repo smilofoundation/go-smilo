@@ -18,6 +18,7 @@
 package types
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -169,6 +170,9 @@ type Header struct {
 	// ParentBeaconRoot was added by EIP-4788 and is ignored in legacy headers.
 	ParentBeaconRoot *common.Hash `json:"parentBeaconBlockRoot" rlp:"optional"`
 
+	// RequestsHash was added by EIP-7685 and is ignored in legacy headers.
+	RequestsHash *common.Hash `json:"requestsHash" rlp:"optional"`
+
 	// autonity custom fields
 	ProposerSeal       []byte `json:"proposerSeal"        gencodec:"required"`
 	Round              uint64 `json:"round"               gencodec:"required"`
@@ -273,6 +277,9 @@ type originalHeader struct {
 
 	// ParentBeaconRoot was added by EIP-4788 and is ignored in legacy headers.
 	ParentBeaconRoot *common.Hash `json:"parentBeaconBlockRoot" rlp:"optional"`
+
+	// RequestsHash was added by EIP-7685 and is ignored in legacy headers.
+	RequestsHash *common.Hash `json:"requestsHash" rlp:"optional"`
 }
 
 // if anything gets added here, check that the `maximumHeaderExtraLength` still makes sense
@@ -580,6 +587,7 @@ func (h *Header) DecodeRLP(s *rlp.Stream) error {
 	h.BlobGasUsed = origin.BlobGasUsed
 	h.ExcessBlobGas = origin.ExcessBlobGas
 	h.ParentBeaconRoot = origin.ParentBeaconRoot
+	h.RequestsHash = origin.RequestsHash
 
 	return nil
 }
@@ -641,6 +649,7 @@ func (h *Header) original() *originalHeader {
 		BlobGasUsed:      h.BlobGasUsed,
 		ExcessBlobGas:    h.ExcessBlobGas,
 		ParentBeaconRoot: h.ParentBeaconRoot,
+		RequestsHash:     h.RequestsHash,
 	}
 }
 
@@ -847,6 +856,10 @@ func CopyHeader(h *Header) *Header {
 		cpy.ParentBeaconRoot = new(common.Hash)
 		*cpy.ParentBeaconRoot = *h.ParentBeaconRoot
 	}
+	if h.RequestsHash != nil {
+		cpy.RequestsHash = new(common.Hash)
+		*cpy.RequestsHash = *h.RequestsHash
+	}
 
 	return cpy
 }
@@ -941,6 +954,9 @@ func (b *Block) String() string {
 }
 func (b *Block) BeaconRoot() *common.Hash { return b.header.ParentBeaconRoot }
 
+// RequestsHash returns the requests commitment of the header (EIP-7685), nil before Prague.
+func (b *Block) RequestsHash() *common.Hash { return b.header.RequestsHash }
+
 func (b *Block) ExcessBlobGas() *uint64 {
 	var excessBlobGas *uint64
 	if b.header.ExcessBlobGas != nil {
@@ -991,6 +1007,21 @@ func CalcUncleHash(uncles []*Header) common.Hash {
 		originalUncles[i] = uncles[i].original()
 	}
 	return rlpHash(originalUncles)
+}
+
+// CalcRequestsHash creates the block requestsHash value for a list of requests.
+func CalcRequestsHash(requests [][]byte) common.Hash {
+	h1, h2 := sha256.New(), sha256.New()
+	var buf common.Hash
+	for _, item := range requests {
+		if len(item) > 1 { // skip items with only requestType and no data.
+			h1.Reset()
+			h1.Write(item)
+			h2.Write(h1.Sum(buf[:0]))
+		}
+	}
+	h2.Sum(buf[:0])
+	return buf
 }
 
 // NewBlockWithHeader creates a block with the given header data. The

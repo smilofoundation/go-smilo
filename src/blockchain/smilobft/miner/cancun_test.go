@@ -12,7 +12,6 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/consensus/beacon"
-	"go-smilo/src/blockchain/smilobft/consensus/misc/eip4844"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
@@ -88,13 +87,21 @@ func TestWorkerBlockWithBlobTransaction(t *testing.T) {
 	pending := pool.Pending(txpool.PendingFilter{})
 	require.Len(t, pending[sender], 1)
 
+	// the blobs are given by their versioned hash (engine_getBlobsV1), the one the pool has not is nil
+	gotBlobs, gotProofs := pool.GetBlobs([]common.Hash{common.Hash{0x01, 0x02}, sidecar.BlobHashes()[0]})
+	require.Len(t, gotBlobs, 2)
+	require.Nil(t, gotBlobs[0])
+	require.NotNil(t, gotBlobs[1])
+	require.Equal(t, blob, *gotBlobs[1])
+	require.Equal(t, proof, *gotProofs[1])
+
 	backend := &testWorkerBackend{db: db, chain: chain, txPool: pool}
 	w := newWorker(testConfig, &config, engine, common.Address{}, backend, new(cmn.TypeMux), minBlocksEmptyMining)
 	defer w.close()
 
 	parent := chain.CurrentBlock()
 	beaconRoot := common.Hash{0xbe, 0xac}
-	block, fees, sidecars, err := w.getSealingBlock(parent.Hash(), parent.Time+12, common.Address{0xc0}, common.Hash{0x01}, types.Withdrawals{}, &beaconRoot, false)
+	block, fees, sidecars, _, err := w.getSealingBlock(parent.Hash(), parent.Time+12, common.Address{0xc0}, common.Hash{0x01}, types.Withdrawals{}, &beaconRoot, false)
 	require.NoError(t, err)
 	require.Len(t, block.Transactions(), 1)
 	require.Equal(t, tx.Hash(), block.Transactions()[0].Hash())
@@ -103,7 +110,7 @@ func TestWorkerBlockWithBlobTransaction(t *testing.T) {
 	require.Equal(t, sidecar.Commitments, sidecars[0].Commitments)
 	require.True(t, fees.Sign() > 0)
 	require.Equal(t, uint64(params.BlobTxBlobGasPerBlob), *block.BlobGasUsed())
-	require.Equal(t, eip4844.CalcExcessBlobGas(0, 0), *block.ExcessBlobGas())
+	require.Equal(t, uint64(0), *block.ExcessBlobGas())
 	require.Equal(t, beaconRoot, *block.BeaconRoot())
 
 	// the chain takes the block: the state root of the worker is the one of the processing
