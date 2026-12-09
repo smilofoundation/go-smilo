@@ -210,7 +210,8 @@ func odrContractCall(ctx context.Context, db ethdb.Database, bc *core.BlockChain
 			GasFeeCap:         new(big.Int),
 			GasTipCap:         new(big.Int),
 			Data:              data,
-			SkipAccountChecks: true,
+			SkipNonceChecks:  true,
+			SkipFromEOACheck: true,
 		}
 		txContext := core.NewEVMTxContext(msg)
 		context := core.NewEVMBlockContext(header, chain, nil)

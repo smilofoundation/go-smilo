@@ -725,10 +725,19 @@ func (b *SimulatedBackend) callContract(ctx context.Context, call smilobft.CallM
 		GasTipCap:         call.GasTipCap,
 		Data:              call.Data,
 		AccessList:        call.AccessList,
-		SkipAccountChecks: true,
+		SkipNonceChecks:  true,
+		SkipFromEOACheck: true,
 	}
 	txContext := core.NewEVMTxContext(msg)
 	evmContext := core.NewEVMBlockContext(header, b.blockchain, nil)
+	// Lower the base fee to 0 for a message which pays no gas price, and the blob base fee for one which pays no blob
+	// fee, to avoid breaking the EVM invariants (basefee <= feecap).
+	if msg.GasPrice.Sign() == 0 {
+		evmContext.BaseFee = new(big.Int)
+	}
+	if msg.BlobGasFeeCap != nil && msg.BlobGasFeeCap.BitLen() == 0 {
+		evmContext.BlobBaseFee = new(big.Int)
+	}
 
 	// Create a new environment which holds all relevant information
 	// about the transaction and calling mechanisms.

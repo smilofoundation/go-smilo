@@ -34,6 +34,15 @@ Only a chain with `cancunTime` in its configuration has blob transactions (EIP-4
 - Sport has no such rule: only each node's transaction pool has a floor. A block producer can include transactions at price 0.
 - Private transactions must have gas price 0, so SmiloPay does not limit them. An Autonity chain which takes them needs a minimum gas price of 0.
 
+## Simulated calls (`eth_call`, `eth_simulateV1`)
+
+A simulated call runs the same state transition as a transaction, so it pays in SmiloPay like one and gets the same gas used as `eth_call`.
+
+- **No gas price given:** the call is free, whatever the sender has. The base fee of its block is 0.
+- **A gas price (or fee cap) given:** the sender needs the SmiloPay and the coin for the gas limit at that price, also in a simulation. A state override can not give SmiloPay (it has no field for it).
+- **`eth_simulateV1` with `validation`:** the base fee is the one of the protocol (none before London) and the nonce, the fee cap and the funds are checked as for a block. Without it the base fee is 0 and the nonce is not checked.
+- **`eth_simulateV1` runs on the public state only.** A call with `privateFrom`, `privateFor` or `restriction` is refused with a clear error (code -32602). A contract which only exists in the private state is an empty account to it.
+
 ## Changes
 
 - Before `v1.9.7.4` a Sport chain with refunds destroyed the coin deposit of unused gas, no chain gave back SmiloPay for unused gas, and a block could carry a private transaction with a gas price, which splits the chain.

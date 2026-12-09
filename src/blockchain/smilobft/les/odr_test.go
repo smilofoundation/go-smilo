@@ -134,7 +134,8 @@ func odrContractCall(ctx context.Context, db ethdb.Database, config *params.Chai
 					GasFeeCap:         new(big.Int),
 					GasTipCap:         new(big.Int),
 					Data:              data,
-					SkipAccountChecks: true,
+					SkipNonceChecks:  true,
+					SkipFromEOACheck: true,
 				}
 
 				txContext := core.NewEVMTxContext(msg)
@@ -159,7 +160,8 @@ func odrContractCall(ctx context.Context, db ethdb.Database, config *params.Chai
 				GasFeeCap:         new(big.Int),
 				GasTipCap:         new(big.Int),
 				Data:              data,
-				SkipAccountChecks: true,
+				SkipNonceChecks:  true,
+				SkipFromEOACheck: true,
 			}
 			context := core.NewEVMBlockContext(header, lc, nil)
 			txContext := core.NewEVMTxContext(msg)

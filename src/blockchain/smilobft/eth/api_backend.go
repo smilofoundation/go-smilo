@@ -485,6 +485,11 @@ type EthAPIState struct {
 	state, privateState *state.StateDB
 }
 
+// PublicState returns the public state, without the private one: eth_simulateV1 runs on it.
+func (s EthAPIState) PublicState() *state.StateDB {
+	return s.state
+}
+
 // Copy returns an independent copy of both states (the gas estimation runs each try on a copy).
 func (s EthAPIState) Copy() vm.SmiloAPIState {
 	return EthAPIState{s.state.Copy(), s.privateState.Copy()}

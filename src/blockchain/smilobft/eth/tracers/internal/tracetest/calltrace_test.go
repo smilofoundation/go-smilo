@@ -376,7 +376,8 @@ func TestInternals(t *testing.T) {
 			GasPrice:          big.NewInt(0),
 			GasFeeCap:         big.NewInt(0),
 			GasTipCap:         big.NewInt(0),
-			SkipAccountChecks: false,
+			SkipNonceChecks:  false,
+			SkipFromEOACheck: false,
 		}
 		st := core.NewStateTransition(evm, msg, new(core.GasPool).AddGas(msg.GasLimit))
 		tc.tracer.OnTxStart(evm.GetVMContext(), types.NewTx(&types.LegacyTx{To: &to, Gas: msg.GasLimit}), msg.From)

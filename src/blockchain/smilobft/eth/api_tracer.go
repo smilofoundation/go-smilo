@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/triedb"
 	"io/ioutil"
+	"math/big"
 	"os"
 	"runtime"
 	"sync"
@@ -945,8 +946,8 @@ func (api *DebugAPI) TraceCall(ctx context.Context, args ethapi.CallArgs, blockN
 		return nil, err
 	}
 	var (
-		msg = args.ToMessage(header.BaseFee)
-		tx  = args.ToTransaction()
+		msg = args.ToMessage(header.BaseFee, true, true)
+		tx  = args.ToTransaction(types.LegacyTxType)
 	)
 	vmctx := core.NewEVMBlockContext(header, api.eth.blockchain, nil)
 	return api.traceTx(ctx, tx, msg, new(tracers.Context), vmctx, statedb, privateStateDb, traceConfig)
@@ -986,6 +987,14 @@ func (api *DebugAPI) traceTx(ctx context.Context, tx *types.Transaction, message
 	privateStateDb = api.privateStateFor(message, statedb, privateStateDb)
 
 	// Run the transaction with tracing enabled.
+	// Lower the base fee to 0 for a message which pays no gas price, and the blob base fee for one which pays no blob
+	// fee, to avoid breaking the EVM invariants (basefee <= feecap): the EVM does not do it any more.
+	if message.GasPrice.Sign() == 0 {
+		vmctx.BaseFee = new(big.Int)
+	}
+	if message.BlobGasFeeCap != nil && message.BlobGasFeeCap.BitLen() == 0 {
+		vmctx.BlobBaseFee = new(big.Int)
+	}
 	vmenv := vm.NewEVM(vmctx, vm.TxContext{GasPrice: message.GasPrice, BlobFeeCap: message.BlobGasFeeCap}, statedb, privateStateDb, api.eth.blockchain.Config(), vm.Config{Tracer: tracer.Hooks, NoBaseFee: true})
 	// The state changes of the public state go to the hooks. The private state only gives its logs to
 	// them (core.PrivateStateHooks), when it is a state of its own: a public message has the public state.

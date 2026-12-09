@@ -41,7 +41,7 @@ func TestRPCGasCap(t *testing.T) {
 
 func askGas(args ethapi.CallArgs, gasCap uint64) uint64 {
 	_ = args.CallDefaults(gasCap, nil, nil)
-	msg := args.ToMessage(nil)
+	msg := args.ToMessage(nil, true, true)
 	return msg.GasLimit
 }
 
