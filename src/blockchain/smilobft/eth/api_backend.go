@@ -608,6 +608,13 @@ func (s EthAPIState) GetCodeHash(addr common.Address) common.Hash {
 	return s.state.GetCodeHash(addr)
 }
 
+func (s EthAPIState) GetAccountStorageRoot(addr common.Address) common.Hash {
+	if s.privateState.Exist(addr) {
+		return s.privateState.GetAccountStorageRoot(addr)
+	}
+	return s.state.GetAccountStorageRoot(addr)
+}
+
 func (b *EthAPIBackend) IsSelfInWhitelist() error {
 	return b.eth.handler.IsSelfInWhitelist()
 }

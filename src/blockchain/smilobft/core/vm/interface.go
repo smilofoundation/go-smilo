@@ -50,6 +50,7 @@ type SmiloAPIState interface {
 	AddSmiloPay(common.Address, *big.Int)
 	GetSmiloPay(common.Address, *big.Int) *big.Int
 
+	GetAccountStorageRoot(addr common.Address) common.Hash
 	GetProof(common.Address) ([][]byte, error)
 	GetStorageProof(common.Address, common.Hash) ([][]byte, error)
 	StorageTrie(addr common.Address) (state.Trie, error)
