@@ -39,10 +39,11 @@ import (
 type prestateTrace = map[common.Address]*account
 
 type account struct {
-	Balance string                      `json:"balance"`
-	Code    string                      `json:"code"`
-	Nonce   uint64                      `json:"nonce"`
-	Storage map[common.Hash]common.Hash `json:"storage"`
+	Balance  string                      `json:"balance"`
+	Code     string                      `json:"code"`
+	CodeHash *common.Hash                `json:"codeHash,omitempty"`
+	Nonce    uint64                      `json:"nonce"`
+	Storage  map[common.Hash]common.Hash `json:"storage"`
 }
 
 // testcase defines a single test to check the stateDiff tracer against.

@@ -369,7 +369,7 @@ func (h *Header) HasCommitInformation() bool {
 	return h.QuorumCertificate != nil || h.Round != 0
 }
 
-var headerSize = common.StorageSize(reflect.TypeOf(Header{}).Size())
+var headerSize = common.StorageSize(reflect.TypeFor[Header]().Size())
 
 // Size returns the approximate memory used by all internal contents. It is used
 // to approximate and limit the memory consumption of various caches.

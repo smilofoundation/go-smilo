@@ -60,17 +60,17 @@ type peerSet struct {
 
 	// Smilo: the name of the protocol which the consensus engine uses for `eth`
 	ethProtocol string
-	quitCh chan struct{} // Quit channel to signal termination
+	quitCh      chan struct{} // Quit channel to signal termination
 }
 
 // newPeerSet creates a new peer set to track the active participants.
 func newPeerSet(ethProtocol string) *peerSet {
 	return &peerSet{
 		ethProtocol: ethProtocol,
-		peers:    make(map[string]*ethPeer),
-		snapWait: make(map[string]chan *snap.Peer),
-		snapPend: make(map[string]*snap.Peer),
-		quitCh:   make(chan struct{}),
+		peers:       make(map[string]*ethPeer),
+		snapWait:    make(map[string]chan *snap.Peer),
+		snapPend:    make(map[string]*snap.Peer),
+		quitCh:      make(chan struct{}),
 	}
 }
 
@@ -211,17 +211,14 @@ func (ps *peerSet) peersWithoutBlock(hash common.Hash) []*ethPeer {
 	return list
 }
 
-// peersWithoutTransaction retrieves a list of peers that do not have a given
-// transaction in their set of known hashes.
-func (ps *peerSet) peersWithoutTransaction(hash common.Hash) []*ethPeer {
+// all returns all current peers.
+func (ps *peerSet) all() []*ethPeer {
 	ps.lock.RLock()
 	defer ps.lock.RUnlock()
 
 	list := make([]*ethPeer, 0, len(ps.peers))
 	for _, p := range ps.peers {
-		if !p.KnownTransaction(hash) {
-			list = append(list, p)
-		}
+		list = append(list, p)
 	}
 	return list
 }

@@ -89,7 +89,7 @@ func newPrivateWorld(t *testing.T) *privateWorld {
 // returns the scope to read the result from.
 func (w *privateWorld) run(t *testing.T, op executionFunc, stack ...*uint256.Int) *ScopeContext {
 	t.Helper()
-	in := NewEVMInterpreter(w.evm, w.evm.Config)
+	in := w.evm
 	cc := &ScopeContext{
 		Memory:   NewMemory(),
 		Stack:    newstack(),
@@ -128,7 +128,7 @@ func TestPrivateContractCodeSize(t *testing.T) {
 
 func TestPrivateContractCodeCopy(t *testing.T) {
 	w := newPrivateWorld(t)
-	in := NewEVMInterpreter(w.evm, w.evm.Config)
+	in := w.evm
 	cc := &ScopeContext{
 		Memory:   NewMemory(),
 		Stack:    newstack(),

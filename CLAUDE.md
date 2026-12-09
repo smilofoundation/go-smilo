@@ -88,6 +88,7 @@
   - `v1.16.0.0`: go-ethereum 1.16.0, the node itself (Autonity stays 1.1.2)
   - `v1.16.1.0`: go-ethereum 1.16.1, the node itself (Autonity stays 1.1.2)
   - `v1.16.2.0`: go-ethereum 1.16.2, the node itself (Autonity stays 1.1.2)
+  - `v1.16.3.0`: go-ethereum 1.16.3, the node itself (Autonity stays 1.1.2)
 - Tags are annotated, with a message naming the Autonity version and the geth base.
 - Every tag gets a GitHub release, titled `Smilodon PoS - Autonity <version> (GETH <base>)`.
 - `params/version.go` holds the numbers:

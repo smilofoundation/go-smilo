@@ -55,7 +55,7 @@ func TestStoreCapture(t *testing.T) {
 	contract.Code = []byte{byte(vm.PUSH1), 0x1, byte(vm.PUSH1), 0x0, byte(vm.SSTORE)}
 	var index common.Hash
 	logger.OnTxStart(env.GetVMContext(), nil, common.Address{})
-	_, err := env.Interpreter().Run(contract, []byte{}, false, false)
+	_, err := env.Run(contract, []byte{}, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,14 +116,14 @@ func TestStructLoggerSkipsSystemCalls(t *testing.T) {
 	}
 	logger.OnTxStart(env.GetVMContext(), nil, common.Address{})
 	hooks.OnSystemCallStartV2(env.GetVMContext())
-	if _, err := env.Interpreter().Run(contract, []byte{}, false, false); err != nil {
+	if _, err := env.Run(contract, []byte{}, false, false); err != nil {
 		t.Fatal(err)
 	}
 	hooks.OnSystemCallEnd()
 	if len(logger.StructLogs()) != 0 {
 		t.Fatalf("the logger recorded a system call: %d logs", len(logger.StructLogs()))
 	}
-	if _, err := env.Interpreter().Run(contract, []byte{}, false, false); err != nil {
+	if _, err := env.Run(contract, []byte{}, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(logger.StructLogs()) == 0 {

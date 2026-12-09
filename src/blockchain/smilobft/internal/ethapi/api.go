@@ -58,6 +58,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/forkid"
 	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -979,15 +980,28 @@ func (s *BlockChainAPI) GetStorageAt(ctx context.Context, address common.Address
 
 // GetBlockReceipts returns the block receipts for the given block hash or number or tag.
 func (s *BlockChainAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash rpc.BlockNumberOrHash) ([]map[string]interface{}, error) {
-	block, err := s.b.BlockByNumberOrHash(ctx, blockNrOrHash)
-	if block == nil || err != nil {
-		// When the block doesn't exist, the RPC method should return JSON null
-		// as per specification.
-		return nil, nil
-	}
-	receipts, err := s.b.GetReceipts(ctx, block.Hash())
-	if err != nil {
-		return nil, err
+	var (
+		err      error
+		block    *types.Block
+		receipts types.Receipts
+	)
+	if blockNr, ok := blockNrOrHash.Number(); ok && blockNr == rpc.PendingBlockNumber {
+		// The pending block is not in the database: take it, with its receipts, from the miner.
+		block, receipts = s.b.PendingBlockAndReceipts()
+		if block == nil {
+			return nil, errors.New("pending receipts is not available")
+		}
+	} else {
+		block, err = s.b.BlockByNumberOrHash(ctx, blockNrOrHash)
+		if block == nil || err != nil {
+			// When the block doesn't exist, the RPC method should return JSON null
+			// as per specification.
+			return nil, nil
+		}
+		receipts, err = s.b.GetReceipts(ctx, block.Hash())
+		if err != nil {
+			return nil, err
+		}
 	}
 	txs := block.Transactions()
 	// A block of a Tendermint chain has one receipt more than it has transactions: the one of the finalize
@@ -1460,18 +1474,29 @@ func copyAPIState(ctx context.Context, b Backend, blockNrOrHash rpc.BlockNumberO
 	if fresh == nil || err != nil {
 		return nil, err
 	}
-	if err := overrides.Apply(fresh, header, nil); err != nil {
+	if err := overrides.Apply(fresh, header, estimatePrecompiles(ctx, b, header)); err != nil {
 		return nil, err
 	}
 	return fresh, nil
 }
 
+// estimatePrecompiles returns the precompiled contracts of the rules of a block which follows the header, to
+// apply the state overrides of a gas estimation with: an override may move a precompile (movePrecompileToAddress).
+func estimatePrecompiles(ctx context.Context, b Backend, header *types.Header) vm.PrecompiledContracts {
+	blockCtx := core.NewEVMBlockContext(header, NewChainContext(ctx, b), nil)
+	rules := b.ChainConfig().Rules(blockCtx.BlockNumber, blockCtx.Random != nil, blockCtx.BlockTime())
+	return vm.ActivePrecompiledContracts(rules)
+}
+
 // executeEstimate is a helper that executes the transaction under a given gas limit and returns
 // true if the transaction fails for a reason that might be related to not enough gas. A non-nil
 // error means execution failed due to reasons unrelated to the gas limit.
-func executeEstimate(ctx context.Context, b Backend, args TransactionArgs, state vm.SmiloAPIState, header *types.Header, gasCap uint64, gasLimit uint64) (bool, *core.ExecutionResult, error) {
+//
+// The state is a copy of the one the state overrides were applied to; they are given again for the precompiled
+// contracts of the EVM, which a override may move (applying them twice leaves the state as it is).
+func executeEstimate(ctx context.Context, b Backend, args TransactionArgs, state vm.SmiloAPIState, header *types.Header, overrides *StateOverride, gasCap uint64, gasLimit uint64) (bool, *core.ExecutionResult, error) {
 	args.Gas = (*hexutil.Uint64)(&gasLimit)
-	result, err := doCall(ctx, b, args, state, header, nil, nil, vm.Config{EstimateGas: true}, 0, gasCap)
+	result, err := doCall(ctx, b, args, state, header, overrides, nil, vm.Config{EstimateGas: true}, 0, gasCap)
 	if err != nil {
 		if errors.Is(err, core.ErrIntrinsicGas) {
 			return true, nil, nil // Special case, raise gas limit
@@ -1524,7 +1549,7 @@ func DoEstimateGas(ctx context.Context, b Backend, args TransactionArgs, blockNr
 	if state == nil || err != nil {
 		return 0, err
 	}
-	if err := overrides.Apply(state, header, nil); err != nil {
+	if err := overrides.Apply(state, header, estimatePrecompiles(ctx, b, header)); err != nil {
 		return 0, err
 	}
 
@@ -1572,7 +1597,7 @@ func DoEstimateGas(ctx context.Context, b Backend, args TransactionArgs, blockNr
 			if err != nil {
 				return 0, err
 			}
-			failed, _, err := executeEstimate(ctx, b, args, plain, header, gasCap, params.TxGas)
+			failed, _, err := executeEstimate(ctx, b, args, plain, header, overrides, gasCap, params.TxGas)
 			if !failed && err == nil {
 				hi, plainTransfer = params.TxGas, true
 			}
@@ -1585,7 +1610,7 @@ func DoEstimateGas(ctx context.Context, b Backend, args TransactionArgs, blockNr
 		if err != nil {
 			return 0, err
 		}
-		failed, result, err := executeEstimate(ctx, b, args, first, header, gasCap, hi)
+		failed, result, err := executeEstimate(ctx, b, args, first, header, overrides, gasCap, hi)
 		if err != nil {
 			return 0, err
 		}
@@ -1613,7 +1638,7 @@ func DoEstimateGas(ctx context.Context, b Backend, args TransactionArgs, blockNr
 			if err != nil {
 				return 0, err
 			}
-			failed, _, err = executeEstimate(ctx, b, args, s, header, gasCap, optimisticGasLimit)
+			failed, _, err = executeEstimate(ctx, b, args, s, header, overrides, gasCap, optimisticGasLimit)
 			if err != nil {
 				// This should not happen under normal conditions since if we make it this far the
 				// transaction had run without error at least once before.
@@ -1646,7 +1671,7 @@ func DoEstimateGas(ctx context.Context, b Backend, args TransactionArgs, blockNr
 				// range here is skewed to favor the low side.
 				mid = lo * 2
 			}
-			failed, _, err = executeEstimate(ctx, b, args, s, header, gasCap, mid)
+			failed, _, err = executeEstimate(ctx, b, args, s, header, overrides, gasCap, mid)
 			if err != nil {
 				// This should not happen under normal conditions since if we make it this far the
 				// transaction had run without error at least once before.
@@ -1970,6 +1995,75 @@ func newRPCRawTransactionFromBlockIndex(b *types.Block, index uint64) hexutil.By
 	}
 	blob, _ := txs[index].MarshalBinary()
 	return blob
+}
+
+type config struct {
+	ActivationTime  uint64                    `json:"activationTime"`
+	BlobSchedule    *params.BlobConfig        `json:"blobSchedule"`
+	ChainId         *hexutil.Big              `json:"chainId"`
+	ForkId          hexutil.Bytes             `json:"forkId"`
+	Precompiles     map[string]common.Address `json:"precompiles"`
+	SystemContracts map[string]common.Address `json:"systemContracts"`
+}
+
+type configResponse struct {
+	Current *config `json:"current"`
+	Next    *config `json:"next"`
+	Last    *config `json:"last"`
+}
+
+// Config implements the EIP-7910 eth_config method.
+func (api *BlockChainAPI) Config(ctx context.Context) (*configResponse, error) {
+	genesis, err := api.b.HeaderByNumber(ctx, 0)
+	if err != nil {
+		return nil, fmt.Errorf("unable to load genesis: %w", err)
+	}
+	assemble := func(c *params.ChainConfig, ts *uint64) *config {
+		if ts == nil {
+			return nil
+		}
+		t := *ts
+
+		var (
+			rules       = c.Rules(c.LondonBlock, true, t)
+			precompiles = make(map[string]common.Address)
+		)
+		for addr, c := range vm.ActivePrecompiledContracts(rules) {
+			// the precompiles of the Ethereum forks have a name (EIP-7910), the ones of go-smilo have no name
+			// and are not listed (they are not part of a fork)
+			if named, ok := c.(interface{ Name() string }); ok {
+				precompiles[named.Name()] = addr
+			}
+		}
+		// Activation time is required. If a fork is activated at genesis the value 0 is used
+		activationTime := t
+		if genesis.Time >= t {
+			activationTime = 0
+		}
+		forkid := forkid.NewID(c, types.NewBlockWithHeader(genesis), ^uint64(0), t).Hash
+		return &config{
+			ActivationTime:  activationTime,
+			BlobSchedule:    c.BlobConfig(c.LatestFork(t)),
+			ChainId:         (*hexutil.Big)(c.ChainID),
+			ForkId:          forkid[:],
+			Precompiles:     precompiles,
+			SystemContracts: c.ActiveSystemContracts(t),
+		}
+	}
+	var (
+		c = api.b.ChainConfig()
+		t = api.b.CurrentHeader().Time
+	)
+	resp := configResponse{
+		Next:    assemble(c, c.Timestamp(c.LatestFork(t)+1)),
+		Current: assemble(c, c.Timestamp(c.LatestFork(t))),
+		Last:    assemble(c, c.Timestamp(c.LatestFork(^uint64(0)))),
+	}
+	// Nil out last if no future-fork is configured.
+	if resp.Next == nil {
+		resp.Last = nil
+	}
+	return &resp, nil
 }
 
 // eth_createAccessList (go-ethereum 1.10.2) is not taken: it copies one state, and go-smilo's

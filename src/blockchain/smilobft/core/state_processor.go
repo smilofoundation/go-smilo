@@ -454,14 +454,14 @@ func ProcessRequests(config *params.ChainConfig, vmenv *vm.EVM, statedb *state.S
 	requests := [][]byte{}
 	if config.DepositContractAddress != (common.Address{}) {
 		if err := ParseDepositLogs(&requests, logs, config); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("failed to parse deposit logs: %w", err)
 		}
 	}
 	if err := ProcessWithdrawalQueue(&requests, vmenv, statedb); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to process withdrawal queue: %w", err)
 	}
 	if err := ProcessConsolidationQueue(&requests, vmenv, statedb); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to process consolidation queue: %w", err)
 	}
 	return requests, nil
 }

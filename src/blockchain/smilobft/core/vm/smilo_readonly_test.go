@@ -65,7 +65,7 @@ func runSmiloProgram(t *testing.T, code []byte, config Config, smiloReadOnly, st
 
 	contract := NewContract(common.Address{}, addr, new(uint256.Int), 1000000, nil)
 	contract.Code = code
-	_, err := evm.Interpreter().Run(contract, nil, staticCall, false)
+	_, err := evm.Run(contract, nil, staticCall, false)
 	return err
 }
 
