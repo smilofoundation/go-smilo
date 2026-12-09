@@ -190,6 +190,59 @@ func TestPragueSetCodePoolRestrictions(t *testing.T) {
 	}
 }
 
+// The hash of a replaced set code transaction is removed from the tracker of every authority it named, and an
+// authority which a transaction names twice is tracked once (go-ethereum #31249).
+func TestPragueSetCodeAuthorityTrackerRemoval(t *testing.T) {
+	config := pragueTestPoolConfig(new(uint64))
+	pool := newPraguePool(config)
+	defer pool.Stop()
+
+	var senders []*ecdsa.PrivateKey
+	for i := 0; i < 10; i++ {
+		var (
+			senderKey, _ = crypto.GenerateKey()
+			a, _         = crypto.GenerateKey()
+			b, _         = crypto.GenerateKey()
+			c, _         = crypto.GenerateKey()
+		)
+		pragueFund(pool, senderKey)
+		for _, k := range []*ecdsa.PrivateKey{a, b, c} {
+			pragueFund(pool, k)
+		}
+		// the authority a is named twice
+		if err := pool.addRemoteSync(setCodeTransaction(config, 0, 250000, senderKey, nil, a, b, c, a)); err != nil {
+			t.Fatalf("sender %d: %v", i, err)
+		}
+		senders = append(senders, senderKey)
+	}
+	for addr, hashes := range pool.all.auths {
+		if len(hashes) != 1 {
+			t.Fatalf("authority %v is tracked %d times, want 1", addr, len(hashes))
+		}
+	}
+	if len(pool.all.auths) != 30 {
+		t.Fatalf("tracked authorities: have %d, want 30", len(pool.all.auths))
+	}
+	// the transaction of the same nonce, with a higher price, replaces the first one
+	repl := dynamicFeeTx(0, 100000, big.NewInt(1000), big.NewInt(500), senders[0])
+	if err := pool.addRemoteSync(repl); err != nil {
+		t.Fatalf("replacement: %v", err)
+	}
+	if len(pool.all.auths) != 27 {
+		t.Fatalf("tracked authorities after the replacement: have %d, want 27", len(pool.all.auths))
+	}
+	for addr, hashes := range pool.all.auths {
+		for _, hash := range hashes {
+			if pool.all.Get(hash) == nil {
+				t.Fatalf("dangling authority %v, missing transaction %v", addr, hash)
+			}
+		}
+	}
+	if err := validateTxPoolInternals(pool); err != nil {
+		t.Fatalf("pool internal state corrupted: %v", err)
+	}
+}
+
 // A set code transaction which the chain has included changes the account of its sender: the nonce moves, and the
 // code is a delegation. The pool follows it on the reset, and the account has one transaction in flight only for as
 // long as the code is a delegation or an authorization of the pool names it (go-ethereum #31206).

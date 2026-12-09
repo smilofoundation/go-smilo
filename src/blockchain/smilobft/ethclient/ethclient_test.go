@@ -542,6 +542,14 @@ func testStatusFunctions(t *testing.T, client *rpc.Client) {
 		t.Fatalf("unexpected gas tip cap: %v", gasTipCap)
 	}
 
+	// BlobBaseFee
+	// The test chain of go-smilo has no Cancun fork (the fork is gated by CancunTime), so its headers have no excess
+	// blob gas, the node answers null and the client reports an error. Go-ethereum's test chain is Cancun from
+	// genesis and expects 1.
+	if blobBaseFee, err := ec.BlobBaseFee(context.Background()); err == nil {
+		t.Fatalf("a chain without Cancun has no blob base fee, have %v", blobBaseFee)
+	}
+
 	// FeeHistory
 	history, err := ec.FeeHistory(context.Background(), 1, big.NewInt(2), []float64{95, 99})
 	if err != nil {
