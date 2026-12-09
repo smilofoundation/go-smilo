@@ -90,6 +90,8 @@ make test-regression                                 # Docker specs
 ```
 
 - Run the consensus tests through the script: each test needs its own process.
+- **Requirement:** a pull request which ports go-ethereum, or changes the node (`core`, `eth`, `miner`, `consensus`, `trie`, `triedb`, the EVM), is only opened after the live consensus tests ran locally, on its head commit, through the script (the whole set `consensus-tests.sh test '.'`, or at least every group of the `consensus` matrix of `.github/workflows/ci.yml`: contract, topology, auto-mining, start-stop, byzantine-and-slow, base). `go test` of `consensus/test` times out, so never run it directly. The pull request says which tests ran and how they ended. CI runs the same tests on the pull request; the local run is what the notes of a release may claim for the commit, and it finds a failure before CI does.
+- A batch of releases is verified on its head commit only: say so in the release notes, and do not claim that each commit alone passed the live tests.
 - The Docker specs are a separate repository, cloned into `src/blockchain/regression`. Never add it to a go-smilo commit.
 - A change which needs new specs needs a branch of the same name there. CI picks it up. Merge it no later than the go-smilo branch.
 
