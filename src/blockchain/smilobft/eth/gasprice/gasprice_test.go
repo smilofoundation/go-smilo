@@ -206,7 +206,6 @@ func TestSuggestTipCap(t *testing.T) {
 	config := Config{
 		Blocks:     3,
 		Percentile: 60,
-		Default:    big.NewInt(params.GWei),
 	}
 	var cases = []struct {
 		fork   *big.Int // London fork number
@@ -220,7 +219,7 @@ func TestSuggestTipCap(t *testing.T) {
 	}
 	for _, c := range cases {
 		backend := newTestBackend(t, c.fork, false)
-		oracle := NewOracle(backend, config)
+		oracle := NewOracle(backend, config, big.NewInt(params.GWei))
 
 		// The gas price sampled is: 32G, 31G, 30G, 29G, 28G, 27G
 		got, err := oracle.SuggestTipCap(context.Background())
@@ -238,12 +237,12 @@ func TestSuggestTipCap(t *testing.T) {
 func TestIgnorePriceDefault(t *testing.T) {
 	backend := newTestBackend(t, nil, false)
 	for name, price := range map[string]*big.Int{"unset": nil, "zero": big.NewInt(0), "negative": big.NewInt(-1)} {
-		oracle := NewOracle(backend, Config{Blocks: 3, Percentile: 60, Default: big.NewInt(params.GWei), IgnorePrice: price})
+		oracle := NewOracle(backend, Config{Blocks: 3, Percentile: 60, IgnorePrice: price}, big.NewInt(params.GWei))
 		if oracle.ignorePrice.Cmp(DefaultIgnorePrice) != 0 {
 			t.Errorf("%s: ignore price %v, want the default %v", name, oracle.ignorePrice, DefaultIgnorePrice)
 		}
 	}
-	set := NewOracle(backend, Config{Blocks: 3, Percentile: 60, Default: big.NewInt(params.GWei), IgnorePrice: big.NewInt(7)})
+	set := NewOracle(backend, Config{Blocks: 3, Percentile: 60, IgnorePrice: big.NewInt(7)}, big.NewInt(params.GWei))
 	if set.ignorePrice.Cmp(big.NewInt(7)) != 0 {
 		t.Errorf("a set ignore price is kept: have %v", set.ignorePrice)
 	}
@@ -254,11 +253,11 @@ func TestIgnorePriceDefault(t *testing.T) {
 // keys (the release before refuses a key it does not know), so an unset limit is the default.
 func TestFeeHistoryLimitsDefault(t *testing.T) {
 	backend := newTestBackend(t, nil, false)
-	unset := NewOracle(backend, Config{Blocks: 3, Percentile: 60, Default: big.NewInt(params.GWei)})
+	unset := NewOracle(backend, Config{Blocks: 3, Percentile: 60}, big.NewInt(params.GWei))
 	if unset.maxHeaderHistory != DefaultMaxHeaderHistory || unset.maxBlockHistory != DefaultMaxBlockHistory {
 		t.Errorf("unset limits: header %d, block %d, want %d and %d", unset.maxHeaderHistory, unset.maxBlockHistory, DefaultMaxHeaderHistory, DefaultMaxBlockHistory)
 	}
-	set := NewOracle(backend, Config{Blocks: 3, Percentile: 60, Default: big.NewInt(params.GWei), MaxHeaderHistory: 300, MaxBlockHistory: 5})
+	set := NewOracle(backend, Config{Blocks: 3, Percentile: 60, MaxHeaderHistory: 300, MaxBlockHistory: 5}, big.NewInt(params.GWei))
 	if set.maxHeaderHistory != 300 || set.maxBlockHistory != 5 {
 		t.Errorf("set limits: header %d, block %d, want 300 and 5", set.maxHeaderHistory, set.maxBlockHistory)
 	}

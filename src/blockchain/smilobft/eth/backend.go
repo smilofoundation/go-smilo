@@ -19,6 +19,7 @@ package eth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/triedb"
@@ -73,6 +74,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/eth/gasprice"
 	"go-smilo/src/blockchain/smilobft/eth/protocols/eth"
 	"go-smilo/src/blockchain/smilobft/eth/protocols/snap"
+	"go-smilo/src/blockchain/smilobft/eth/tracers"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/internal/ethapi"
 	"go-smilo/src/blockchain/smilobft/internal/shutdowncheck"
@@ -247,6 +249,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	var (
 		vmConfig = vm.Config{
 			EnablePreimageRecording: config.EnablePreimageRecording,
+			EnableWitnessCollection: config.EnableWitnessCollection,
 		}
 		cacheConfig = &core.CacheConfig{
 			TrieCleanLimit: config.TrieCleanCache,
@@ -258,6 +261,20 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 			StateScheme:    config.StateScheme,
 		}
 	)
+	// The consensus engines run the contracts of the chain (Autonity) for the blocks, outside of any
+	// transaction: they get the config without the live tracer, the same as core/default_evm_provider.go does for the contract calls.
+	engineVMConfig := vmConfig
+	if config.VMTrace != "" {
+		traceConfig := json.RawMessage("{}")
+		if config.VMTraceJsonConfig != "" {
+			traceConfig = json.RawMessage(config.VMTraceJsonConfig)
+		}
+		t, err := tracers.LiveDirectory.New(config.VMTrace, traceConfig)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create tracer %s: %v", config.VMTrace, err)
+		}
+		vmConfig.Tracer = t
+	}
 
 	// The event mux is shared between the consensus engine and the fault detector such that both of them
 	// receive the messages from the p2p protocol manager layer, and so is the store of the consensus messages.
@@ -266,7 +283,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	// the messages which the engine gives to the fault detector (the fault detector needs the old and the new ones,
 	// so the channel has a double buffer)
 	afdDispatchCh := make(chan events.MessageEventer, 10000)
-	consEngine := CreateConsensusEngine(stack, chainConfig, config, config.Miner.Notify, config.Miner.Noverify, chainDb, &vmConfig, evMux, msgStore, afdDispatchCh)
+	consEngine := CreateConsensusEngine(stack, chainConfig, config, config.Miner.Notify, config.Miner.Noverify, chainDb, &engineVMConfig, evMux, msgStore, afdDispatchCh)
 	// A chain with a terminal total difficulty is driven by a consensus layer after it: wrap the engine (never for
 	// the BFT engines, and never for a chain without one).
 	consEngine = beacon.Wrap(chainConfig, consEngine)
@@ -401,6 +418,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		checkpoint = params.TrustedCheckpoints[genesisHash]
 	}
 	if eth.handler, err = newHandler(&handlerConfig{
+		NodeID:         eth.p2pServer.Self().ID(),
 		Database:       chainDb,
 		Chain:          eth.blockchain,
 		TxPool:         eth.txPool,
@@ -439,11 +457,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	if eth.APIBackend.allowUnprotectedTxs {
 		log.Info("Unprotected transactions allowed")
 	}
-	gpoParams := config.GPO
-	if gpoParams.Default == nil {
-		gpoParams.Default = config.Miner.GasPrice
-	}
-	eth.APIBackend.gpo = gasprice.NewOracle(eth.APIBackend, gpoParams)
+	eth.APIBackend.gpo = gasprice.NewOracle(eth.APIBackend, config.GPO, config.Miner.GasPrice)
 
 	if chainConfig.Tendermint != nil {
 		// Once the chain is initialised, load the precompiled contracts of the accountability in the EVM before
@@ -1039,7 +1053,7 @@ func (s *Smilo) chainHeadEventLoop(server *p2p.Server) {
 		case event := <-s.chainHeadCh:
 			// the number of the head is cached in the server: the peers which sent invalid messages are
 			// suspended for a number of blocks
-			s.p2pServer.SetCurrentBlockNumber(event.Block.NumberU64())
+			s.p2pServer.SetCurrentBlockNumber(event.Header.Number.Uint64())
 		case ev := <-epochHeadCh:
 			// an epoch head comes with the rotation of the committee
 			committee = ev.Header.Epoch.Committee

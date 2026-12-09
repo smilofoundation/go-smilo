@@ -5,9 +5,10 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/params"
 )
@@ -39,21 +40,21 @@ func TestCreateCarriesTheValue(t *testing.T) {
 				Value:  value,
 			}
 		)
-		cfg.State, _ = state.New(types.EmptyRootHash, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
-		cfg.State.SetBalance(origin, big.NewInt(100), new(big.Int))
+		cfg.State, _ = state.New(types.EmptyRootHash, state.NewDatabaseForTesting())
+		cfg.State.SetBalance(origin, uint256.NewInt(100), new(big.Int), tracing.BalanceChangeUnspecified)
 
 		// The deployment code is a single STOP: the creation succeeds with an empty contract.
 		_, address, _, err := Create([]byte{0x00}, cfg, false)
 		if err != nil {
 			t.Fatalf("isSmilo=%v: create failed: %v", isSmilo, err)
 		}
-		if have := cfg.State.GetBalance(address); have.Cmp(value) != 0 {
+		if have := cfg.State.GetBalance(address); have.Cmp(uint256.MustFromBig(value)) != 0 {
 			t.Errorf("isSmilo=%v: the contract holds %v, want %v", isSmilo, have, value)
 		}
 		if have := cfg.State.GetBalance(common.Address{}); have.Sign() != 0 {
 			t.Errorf("isSmilo=%v: the zero address holds %v, want 0", isSmilo, have)
 		}
-		if have, want := cfg.State.GetBalance(origin), big.NewInt(95); have.Cmp(want) != 0 {
+		if have, want := cfg.State.GetBalance(origin), uint256.NewInt(95); have.Cmp(want) != 0 {
 			t.Errorf("isSmilo=%v: the creator holds %v, want %v", isSmilo, have, want)
 		}
 	}

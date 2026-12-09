@@ -17,6 +17,8 @@
 package legacypool
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"github.com/holiman/uint256"
 	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"crypto/ecdsa"
@@ -90,7 +92,7 @@ func (bc *testBlockChain) CurrentBlock() *types.Header {
 }
 
 func (bc *testBlockChain) GetBlock(hash common.Hash, number uint64) *types.Block {
-	return types.NewBlock(bc.CurrentBlock(), nil, nil, nil, trie.NewStackTrie(nil))
+	return types.NewBlock(bc.CurrentBlock(), nil, nil, trie.NewStackTrie(nil))
 }
 
 func (bc *testBlockChain) StateAt(common.Hash) (*state.StateDB, *state.StateDB, error) {
@@ -159,7 +161,7 @@ func setupTxPool() (*LegacyPool, *ecdsa.PrivateKey) {
 }
 
 func setupTxPoolWithConfig(config *params.ChainConfig) (*LegacyPool, *ecdsa.PrivateKey) {
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	blockchain := newTestBlockChain(10000000, statedb, new(event.Feed))
 
 	key, _ := crypto.GenerateKey()
@@ -172,7 +174,7 @@ func setupTxPoolWithConfig(config *params.ChainConfig) (*LegacyPool, *ecdsa.Priv
 
 func setupSmiloTxPool() (*LegacyPool, *ecdsa.PrivateKey) {
 	db := rawdb.NewMemoryDatabase()
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(db), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 	blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
 
 	key, _ := crypto.GenerateKey()
@@ -259,10 +261,10 @@ func (c *testChain) State() (*state.StateDB, *state.StateDB, error) {
 	// a state change between those fetches.
 	stdb := c.statedb
 	if *c.trigger {
-		c.statedb, _ = state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		c.statedb, _ = state.New(common.Hash{}, state.NewDatabaseForTesting())
 		// simulate that the new head block included tx0 and tx1
 		c.statedb.SetNonce(c.address, 2)
-		c.statedb.SetBalance(c.address, new(big.Int).SetUint64(params.Ether), big.NewInt(0))
+		c.statedb.SetBalance(c.address, uint256.MustFromBig(new(big.Int).SetUint64(params.Ether)), big.NewInt(0), tracing.BalanceChangeUnspecified)
 		*c.trigger = false
 	}
 	return stdb, stdb, nil
@@ -277,12 +279,12 @@ func TestStateChangeDuringTransactionPoolReset(t *testing.T) {
 	var (
 		key, _     = crypto.GenerateKey()
 		address    = crypto.PubkeyToAddress(key.PublicKey)
-		statedb, _ = state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		statedb, _ = state.New(common.Hash{}, state.NewDatabaseForTesting())
 		trigger    = false
 	)
 
 	// setup testChain
-	statedb.SetBalance(address, minBalanceForSmiloPay, big.NewInt(0))
+	statedb.SetBalance(address, uint256.MustFromBig(minBalanceForSmiloPay), big.NewInt(0), tracing.BalanceChangeUnspecified)
 	statedb.SetSmiloPay(address, minBalanceForSmiloPay)
 	blockchain := &testChain{newTestBlockChain(1000000000, statedb, new(event.Feed)), address, &trigger}
 
@@ -316,7 +318,7 @@ func TestStateChangeDuringTransactionPoolReset(t *testing.T) {
 
 func testAddBalance(pool *LegacyPool, addr common.Address, amount *big.Int) {
 	pool.mu.Lock()
-	pool.currentState.AddBalance(addr, amount, big.NewInt(1))
+	pool.currentState.AddBalance(addr, uint256.MustFromBig(amount), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	pool.mu.Unlock()
 }
 
@@ -337,7 +339,7 @@ func TestInvalidTransactions(t *testing.T) {
 	from, _ := deriveSender(tx)
 
 	// Intrinsic gas too low
-	pool.currentState.AddBalance(from, big.NewInt(1), big.NewInt(1))
+	pool.currentState.AddBalance(from, uint256.NewInt(1), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	if err := pool.AddRemote(tx); !errors.Is(err, core.ErrIntrinsicGas) {
 		t.Error("expected", core.ErrIntrinsicGas, "; got", err)
 	}
@@ -349,7 +351,7 @@ func TestInvalidTransactions(t *testing.T) {
 	}
 
 	pool.currentState.SetNonce(from, 1)
-	pool.currentState.AddBalance(from, big.NewInt(0xffffffffffffff), big.NewInt(1))
+	pool.currentState.AddBalance(from, uint256.NewInt(uint64(0xffffffffffffff)), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	tx = transaction(0, 100000, key)
 	if err := pool.AddRemote(tx); !errors.Is(err, core.ErrNonceTooLow) {
 		t.Error("expected", core.ErrNonceTooLow, "; got", err)
@@ -381,7 +383,7 @@ func TestInvalidTransactions(t *testing.T) {
 	balance := new(big.Int).Add(tx3.Value(), new(big.Int).Mul(new(big.Int).SetUint64(tx3.Gas()), tx3.GasPrice()))
 
 	from, _ = deriveSender(tx3)
-	pool.currentState.AddBalance(from, balance, big.NewInt(1))
+	pool.currentState.AddBalance(from, uint256.MustFromBig(balance), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	tx3.SetPrivate()
 	if err := pool.AddRemote(tx3); err != txpool.ErrEtherValueUnsupported {
 		t.Error("expected", txpool.ErrEtherValueUnsupported, "; got", err)
@@ -397,12 +399,12 @@ func TestInvalidTransactionsCustomTransactionSizeLimit(t *testing.T) {
 	tx := transaction(0, 100, key)
 	from, _ := deriveSender(tx)
 
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
 	params.TestChainConfig.CustomTransactionSizeLimit = 128
 	pool2 := NewTxPool(testTxPoolConfig, params.TestChainConfig, blockchain)
 
-	pool2.currentState.AddBalance(from, big.NewInt(0xffffffffffffff), big.NewInt(1))
+	pool2.currentState.AddBalance(from, uint256.NewInt(uint64(0xffffffffffffff)), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	data2 := make([]byte, 127*1024)
 
 	tx4, _ := types.SignTx(types.NewTransaction(2, common.Address{}, big.NewInt(100), 100000, big.NewInt(1), data2), types.HomesteadSigner{}, key)
@@ -420,7 +422,7 @@ func TestInvalidTransactionsCustomTransactionSizeLimit(t *testing.T) {
 	balance := new(big.Int).Add(tx6.Value(), new(big.Int).Mul(new(big.Int).SetUint64(tx5.Gas()), tx5.GasPrice()))
 
 	from, _ = deriveSender(tx6)
-	pool.currentState.AddBalance(from, balance, big.NewInt(1))
+	pool.currentState.AddBalance(from, uint256.MustFromBig(balance), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	tx6.SetPrivate()
 	if err := pool.AddRemote(tx6); err != txpool.ErrEtherValueUnsupported {
 		t.Error("expected", txpool.ErrEtherValueUnsupported, "; got", err)
@@ -447,7 +449,7 @@ func TestTransactionQueue(t *testing.T) {
 
 	tx := transaction(0, 100, key)
 	from, _ := deriveSender(tx)
-	pool.currentState.AddBalance(from, big.NewInt(1000), big.NewInt(1))
+	pool.currentState.AddBalance(from, uint256.NewInt(1000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	<-pool.requestReset(nil, nil)
 
 	pool.enqueueTx(tx.Hash(), tx, false, true) // nolint
@@ -480,7 +482,7 @@ func TestTransactionQueue2(t *testing.T) {
 	tx2 := transaction(10, 100, key)
 	tx3 := transaction(11, 100, key)
 	from, _ := deriveSender(tx1)
-	pool.currentState.AddBalance(from, big.NewInt(1000), big.NewInt(1))
+	pool.currentState.AddBalance(from, uint256.NewInt(1000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	pool.reset(nil, nil)
 
 	pool.enqueueTx(tx1.Hash(), tx1, false, true) // nolint
@@ -504,7 +506,7 @@ func TestTransactionNegativeValue(t *testing.T) {
 
 	tx, _ := types.SignTx(types.NewTransaction(0, common.Address{}, big.NewInt(-1), 100, big.NewInt(1), nil), types.HomesteadSigner{}, key)
 	from, _ := deriveSender(tx)
-	pool.currentState.AddBalance(from, big.NewInt(1), big.NewInt(0))
+	pool.currentState.AddBalance(from, uint256.NewInt(1), big.NewInt(0), tracing.BalanceChangeUnspecified)
 	if err := pool.AddRemote(tx); err != txpool.ErrNegativeValue {
 		t.Error("expected", txpool.ErrNegativeValue, "got", err)
 	}
@@ -551,8 +553,8 @@ func TestTransactionChainFork(t *testing.T) {
 
 	addr := crypto.PubkeyToAddress(key.PublicKey)
 	resetState := func() {
-		statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
-		statedb.AddBalance(addr, big.NewInt(100000000000000), big.NewInt(1))
+		statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
+		statedb.AddBalance(addr, uint256.NewInt(100000000000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 
 		pool.chain = newTestBlockChain(1000000, statedb, new(event.Feed))
 		<-pool.requestReset(nil, nil)
@@ -580,8 +582,8 @@ func TestTransactionDoubleNonce(t *testing.T) {
 
 	addr := crypto.PubkeyToAddress(key.PublicKey)
 	resetState := func() {
-		statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
-		statedb.AddBalance(addr, big.NewInt(100000000000000), big.NewInt(1))
+		statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
+		statedb.AddBalance(addr, uint256.NewInt(100000000000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 
 		pool.chain = newTestBlockChain(1000000, statedb, new(event.Feed))
 		<-pool.requestReset(nil, nil)
@@ -630,7 +632,7 @@ func TestTransactionMissingNonce(t *testing.T) {
 	defer pool.Stop()
 
 	addr := crypto.PubkeyToAddress(key.PublicKey)
-	pool.currentState.AddBalance(addr, big.NewInt(100000000000000), big.NewInt(1))
+	pool.currentState.AddBalance(addr, uint256.NewInt(100000000000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 
 	tx := transaction(1, 100000, key)
 	if _, err := pool.add(tx, false); err != nil {
@@ -656,7 +658,7 @@ func TestTransactionNonceRecovery(t *testing.T) {
 
 	addr := crypto.PubkeyToAddress(key.PublicKey)
 	pool.currentState.SetNonce(addr, n)
-	pool.currentState.AddBalance(addr, big.NewInt(100000000000000), big.NewInt(1))
+	pool.currentState.AddBalance(addr, uint256.NewInt(100000000000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	<-pool.requestReset(nil, nil)
 
 	tx := transaction(n, 100000, key)
@@ -681,7 +683,7 @@ func TestTransactionDropping(t *testing.T) {
 	defer pool.Stop()
 
 	account, _ := deriveSender(transaction(0, 0, key))
-	pool.currentState.AddBalance(account, big.NewInt(1000), big.NewInt(1))
+	pool.currentState.AddBalance(account, uint256.NewInt(1000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 
 	// Add some pending and some queued transactions
 	var (
@@ -729,7 +731,7 @@ func TestTransactionDropping(t *testing.T) {
 		t.Errorf("total transaction mismatch: have %d, want %d", pool.all.Count(), 6)
 	}
 	// Reduce the balance of the account, and check that invalidated transactions are dropped
-	pool.currentState.AddBalance(account, big.NewInt(-650), big.NewInt(1))
+	pool.currentState.SubBalance(account, uint256.NewInt(650), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	<-pool.requestReset(nil, nil)
 
 	if _, ok := pool.pending[account].txs.items[tx0.Nonce()]; !ok {
@@ -781,7 +783,7 @@ func TestTransactionPostponing(t *testing.T) {
 	t.Parallel()
 
 	// Create the pool to test the postponing with
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
 
 	pool := NewTxPool(testTxPoolConfig, params.TestChainConfig, blockchain)
@@ -795,7 +797,7 @@ func TestTransactionPostponing(t *testing.T) {
 		keys[i], _ = crypto.GenerateKey()
 		accs[i] = crypto.PubkeyToAddress(keys[i].PublicKey)
 
-		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), big.NewInt(50100), big.NewInt(1))
+		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), uint256.NewInt(50100), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	}
 	// Add a batch consecutive pending transactions for validation
 	txs := []*types.Transaction{}
@@ -837,7 +839,7 @@ func TestTransactionPostponing(t *testing.T) {
 	}
 	// Reduce the balance of the account, and check that transactions are reorganised
 	for _, addr := range accs {
-		pool.currentState.AddBalance(addr, big.NewInt(-1), big.NewInt(1))
+		pool.currentState.SubBalance(addr, uint256.NewInt(1), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	}
 	<-pool.requestReset(nil, nil)
 
@@ -898,7 +900,7 @@ func TestTransactionGapFilling(t *testing.T) {
 	defer pool.Stop()
 
 	account, _ := deriveSender(transaction(0, 0, key))
-	pool.currentState.AddBalance(account, big.NewInt(1000000), big.NewInt(0))
+	pool.currentState.AddBalance(account, uint256.NewInt(1000000), big.NewInt(0), tracing.BalanceChangeUnspecified)
 	pool.currentState.SetSmiloPay(account, big.NewInt(1000000000))
 
 	// Keep track of transaction events to ensure all executables get announced
@@ -953,7 +955,7 @@ func TestTransactionQueueAccountLimiting(t *testing.T) {
 	defer pool.Stop()
 
 	account, _ := deriveSender(transaction(0, 0, key))
-	pool.currentState.AddBalance(account, big.NewInt(1000000), big.NewInt(1))
+	pool.currentState.AddBalance(account, uint256.NewInt(1000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 
 	// Keep queuing up transactions and make sure all above a limit are dropped
 	for i := uint64(1); i <= testTxPoolConfig.AccountQueue+5; i++ {
@@ -994,7 +996,7 @@ func testTransactionQueueGlobalLimiting(t *testing.T, nolocals bool) {
 	//t.Parallel()
 
 	// Create the pool to test the limit enforcement with
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
 
 	config := testTxPoolConfig
@@ -1008,7 +1010,7 @@ func testTransactionQueueGlobalLimiting(t *testing.T, nolocals bool) {
 	keys := make([]*ecdsa.PrivateKey, 5)
 	for i := 0; i < len(keys); i++ {
 		keys[i], _ = crypto.GenerateKey()
-		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), big.NewInt(1000000), big.NewInt(1))
+		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), uint256.NewInt(1000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	}
 	local := keys[len(keys)-1]
 
@@ -1084,7 +1086,7 @@ func testTransactionQueueTimeLimiting(t *testing.T, nolocals bool) {
 	evictionInterval = time.Millisecond * 100
 
 	// Create the pool to test the non-expiration enforcement
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
 
 	config := testTxPoolConfig
@@ -1101,10 +1103,10 @@ func testTransactionQueueTimeLimiting(t *testing.T, nolocals bool) {
 	localAddress := crypto.PubkeyToAddress(local.PublicKey)
 	remoteAddress := crypto.PubkeyToAddress(remote.PublicKey)
 
-	pool.currentState.AddBalance(localAddress, big.NewInt(10000000000000000), big.NewInt(1))
+	pool.currentState.AddBalance(localAddress, uint256.NewInt(10000000000000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	pool.currentState.SetSmiloPay(localAddress, big.NewInt(2000000000))
 
-	pool.currentState.AddBalance(remoteAddress, big.NewInt(10000000000000000), big.NewInt(1))
+	pool.currentState.AddBalance(remoteAddress, uint256.NewInt(10000000000000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	pool.currentState.SetSmiloPay(remoteAddress, big.NewInt(2000000000))
 
 	// Add the two transactions and ensure they both are queued up
@@ -1238,7 +1240,7 @@ func TestTransactionPendingLimiting(t *testing.T) {
 	defer pool.Stop()
 
 	account, _ := deriveSender(transaction(0, 0, key))
-	pool.currentState.AddBalance(account, big.NewInt(1000000000000), big.NewInt(1))
+	pool.currentState.AddBalance(account, uint256.NewInt(1000000000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 
 	// Keep track of transaction events to ensure all executables get announced
 	events := make(chan core.NewTxsEvent, testTxPoolConfig.AccountQueue+5)
@@ -1283,7 +1285,7 @@ func testTransactionLimitingEquivalency(t *testing.T, origin uint64) {
 	defer pool1.Stop()
 
 	account1, _ := deriveSender(transaction(0, 0, key1))
-	pool1.currentState.AddBalance(account1, big.NewInt(10000000000000000), big.NewInt(1))
+	pool1.currentState.AddBalance(account1, uint256.NewInt(10000000000000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 
 	pool1.currentState.SetSmiloPay(account1, big.NewInt(1000000000))
 
@@ -1297,7 +1299,7 @@ func testTransactionLimitingEquivalency(t *testing.T, origin uint64) {
 	defer pool2.Stop()
 
 	account2, _ := deriveSender(transaction(0, 0, key2))
-	pool2.currentState.AddBalance(account2, big.NewInt(1000000), big.NewInt(1))
+	pool2.currentState.AddBalance(account2, uint256.NewInt(1000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 
 	var txs []*types.Transaction
 	for i := uint64(0); i < testTxPoolConfig.AccountQueue+5; i++ {
@@ -1332,7 +1334,7 @@ func TestTransactionPendingGlobalLimiting(t *testing.T) {
 	//t.Parallel()
 
 	// Create the pool to test the limit enforcement with
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
 
 	config := testTxPoolConfig
@@ -1345,7 +1347,7 @@ func TestTransactionPendingGlobalLimiting(t *testing.T) {
 	keys := make([]*ecdsa.PrivateKey, 5)
 	for i := 0; i < len(keys); i++ {
 		keys[i], _ = crypto.GenerateKey()
-		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), big.NewInt(1000000), big.NewInt(0))
+		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), uint256.NewInt(1000000), big.NewInt(0), tracing.BalanceChangeUnspecified)
 	}
 	// Generate and queue a batch of transactions
 	nonces := make(map[common.Address]uint64)
@@ -1384,7 +1386,7 @@ func TestTransactionAllowedTxSize(t *testing.T) {
 	defer pool.Stop()
 
 	account := crypto.PubkeyToAddress(key.PublicKey)
-	pool.currentState.AddBalance(account, big.NewInt(1000000000), big.NewInt(0))
+	pool.currentState.AddBalance(account, uint256.NewInt(1000000000), big.NewInt(0), tracing.BalanceChangeUnspecified)
 	pool.currentState.SetSmiloPay(account, big.NewInt(1000000000))
 
 	// go-smilo's chains set their own limit (Quorum), go-ethereum's is fixed
@@ -1439,7 +1441,7 @@ func TestTransactionCapClearsFromAll(t *testing.T) {
 	//t.Parallel()
 
 	// Create the pool to test the limit enforcement with
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
 
 	config := testTxPoolConfig
@@ -1453,7 +1455,7 @@ func TestTransactionCapClearsFromAll(t *testing.T) {
 	// Create a number of test accounts and fund them
 	key, _ := crypto.GenerateKey()
 	addr := crypto.PubkeyToAddress(key.PublicKey)
-	pool.currentState.AddBalance(addr, big.NewInt(1000000), big.NewInt(0))
+	pool.currentState.AddBalance(addr, uint256.NewInt(1000000), big.NewInt(0), tracing.BalanceChangeUnspecified)
 
 	txs := types.Transactions{}
 	for j := 0; j < int(config.GlobalSlots)*2; j++ {
@@ -1473,7 +1475,7 @@ func TestTransactionPendingMinimumAllowance(t *testing.T) {
 	//t.Parallel()
 
 	// Create the pool to test the limit enforcement with
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
 
 	config := testTxPoolConfig
@@ -1486,7 +1488,7 @@ func TestTransactionPendingMinimumAllowance(t *testing.T) {
 	keys := make([]*ecdsa.PrivateKey, 5)
 	for i := 0; i < len(keys); i++ {
 		keys[i], _ = crypto.GenerateKey()
-		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), big.NewInt(1000000), big.NewInt(0))
+		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), uint256.NewInt(1000000), big.NewInt(0), tracing.BalanceChangeUnspecified)
 	}
 	// Generate and queue a batch of transactions
 	nonces := make(map[common.Address]uint64)
@@ -1521,7 +1523,7 @@ func TestTransactionPoolRepricing(t *testing.T) {
 	//t.Parallel()
 
 	// Create the pool to test the pricing enforcement with
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
 
 	pool := NewTxPool(testTxPoolConfig, params.TestChainConfig, blockchain)
@@ -1536,7 +1538,7 @@ func TestTransactionPoolRepricing(t *testing.T) {
 	keys := make([]*ecdsa.PrivateKey, 4)
 	for i := 0; i < len(keys); i++ {
 		keys[i], _ = crypto.GenerateKey()
-		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), big.NewInt(1000000), big.NewInt(1))
+		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), uint256.NewInt(1000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	}
 	// Generate and queue a batch of transactions, both pending and queued
 	txs := types.Transactions{}
@@ -1638,7 +1640,7 @@ func TestTransactionPoolRepricing(t *testing.T) {
 
 func TestMinGasPriceEnforced(t *testing.T) {
 	// Create the pool to test the pricing enforcement with
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	blockchain := newTestBlockChain(10000000, statedb, new(event.Feed))
 
 	txPoolConfig := testTxPoolConfig
@@ -1647,7 +1649,7 @@ func TestMinGasPriceEnforced(t *testing.T) {
 	defer pool.Stop()
 
 	key, _ := crypto.GenerateKey()
-	pool.currentState.AddBalance(crypto.PubkeyToAddress(key.PublicKey), big.NewInt(1000000), big.NewInt(1))
+	pool.currentState.AddBalance(crypto.PubkeyToAddress(key.PublicKey), uint256.NewInt(1000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 
 	tx := pricedTransaction(0, 100000, big.NewInt(2), key)
 	pool.SetGasTip(big.NewInt(tx.GasPrice().Int64() + 1))
@@ -1810,7 +1812,7 @@ func TestTransactionPoolRepricingKeepsLocals(t *testing.T) {
 	//t.Parallel()
 
 	// Create the pool to test the pricing enforcement with
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
 
 	pool := NewTxPool(testTxPoolConfig, eip1559Config, blockchain)
@@ -1820,7 +1822,7 @@ func TestTransactionPoolRepricingKeepsLocals(t *testing.T) {
 	keys := make([]*ecdsa.PrivateKey, 3)
 	for i := 0; i < len(keys); i++ {
 		keys[i], _ = crypto.GenerateKey()
-		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), big.NewInt(100000*1000000), big.NewInt(1))
+		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), uint256.NewInt(100000*1000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	}
 	// Create transaction (both pending and queued) with a linearly growing gasprice
 	for i := uint64(0); i < 500; i++ {
@@ -1883,7 +1885,7 @@ func TestTransactionPoolUnderpricing(t *testing.T) {
 	//t.Parallel()
 
 	// Create the pool to test the pricing enforcement with
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
 
 	config := testTxPoolConfig
@@ -1902,7 +1904,7 @@ func TestTransactionPoolUnderpricing(t *testing.T) {
 	keys := make([]*ecdsa.PrivateKey, 5)
 	for i := 0; i < len(keys); i++ {
 		keys[i], _ = crypto.GenerateKey()
-		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), big.NewInt(1000000), big.NewInt(1))
+		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), uint256.NewInt(1000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	}
 	// Generate and queue a batch of transactions, both pending and queued
 	txs := types.Transactions{}
@@ -1997,7 +1999,7 @@ func TestTransactionPoolStableUnderpricing(t *testing.T) {
 	//t.Parallel()
 
 	// Create the pool to test the pricing enforcement with
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
 
 	config := testTxPoolConfig
@@ -2016,7 +2018,7 @@ func TestTransactionPoolStableUnderpricing(t *testing.T) {
 	keys := make([]*ecdsa.PrivateKey, 2)
 	for i := 0; i < len(keys); i++ {
 		keys[i], _ = crypto.GenerateKey()
-		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), big.NewInt(1000000), big.NewInt(1))
+		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), uint256.NewInt(1000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	}
 	// Fill up the entire queue with the same transaction price points
 	txs := types.Transactions{}
@@ -2229,7 +2231,7 @@ func TestTransactionDeduplication(t *testing.T) {
 	t.Parallel()
 
 	// Create the pool to test the pricing enforcement with
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
 
 	pool := NewTxPool(testTxPoolConfig, params.TestChainConfig, blockchain)
@@ -2237,7 +2239,7 @@ func TestTransactionDeduplication(t *testing.T) {
 
 	// Create a test account to add transactions with
 	key, _ := crypto.GenerateKey()
-	pool.currentState.AddBalance(crypto.PubkeyToAddress(key.PublicKey), big.NewInt(1000000000), big.NewInt(1))
+	pool.currentState.AddBalance(crypto.PubkeyToAddress(key.PublicKey), uint256.NewInt(1000000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 
 	// Create a batch of transactions and add a few of them
 	txs := make([]*types.Transaction, 16)
@@ -2295,7 +2297,7 @@ func TestTransactionReplacement(t *testing.T) {
 	//t.Parallel()
 
 	// Create the pool to test the pricing enforcement with
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
 
 	pool := NewTxPool(testTxPoolConfig, params.TestChainConfig, blockchain)
@@ -2308,7 +2310,7 @@ func TestTransactionReplacement(t *testing.T) {
 
 	// Create a test account to add transactions with
 	key, _ := crypto.GenerateKey()
-	pool.currentState.AddBalance(crypto.PubkeyToAddress(key.PublicKey), big.NewInt(1000000000), big.NewInt(1))
+	pool.currentState.AddBalance(crypto.PubkeyToAddress(key.PublicKey), uint256.NewInt(1000000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 
 	// Add pending transactions, ensuring the minimum price bump is enforced for replacement (for ultra low prices too)
 	price := int64(100)
@@ -2500,7 +2502,7 @@ func testTransactionJournaling(t *testing.T, nolocals bool) {
 	os.Remove(journal)
 
 	// Create the original pool to inject transaction into the journal
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
 
 	config := testTxPoolConfig
@@ -2514,8 +2516,8 @@ func testTransactionJournaling(t *testing.T, nolocals bool) {
 	local, _ := crypto.GenerateKey()
 	remote, _ := crypto.GenerateKey()
 
-	pool.currentState.AddBalance(crypto.PubkeyToAddress(local.PublicKey), big.NewInt(1000000000), big.NewInt(1))
-	pool.currentState.AddBalance(crypto.PubkeyToAddress(remote.PublicKey), big.NewInt(1000000000), big.NewInt(1))
+	pool.currentState.AddBalance(crypto.PubkeyToAddress(local.PublicKey), uint256.NewInt(1000000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
+	pool.currentState.AddBalance(crypto.PubkeyToAddress(remote.PublicKey), uint256.NewInt(1000000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 
 	// Add three local and a remote transactions and ensure they are queued up
 	if err := pool.AddLocal(pricedTransaction(0, 100000, big.NewInt(1), local)); err != nil {
@@ -2598,7 +2600,7 @@ func TestTransactionStatusCheck(t *testing.T) {
 	//t.Parallel()
 
 	// Create the pool to test the status retrievals with
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
 
 	pool := NewTxPool(testTxPoolConfig, params.TestChainConfig, blockchain)
@@ -2608,7 +2610,7 @@ func TestTransactionStatusCheck(t *testing.T) {
 	keys := make([]*ecdsa.PrivateKey, 3)
 	for i := 0; i < len(keys); i++ {
 		keys[i], _ = crypto.GenerateKey()
-		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), big.NewInt(1000000), big.NewInt(1))
+		pool.currentState.AddBalance(crypto.PubkeyToAddress(keys[i].PublicKey), uint256.NewInt(1000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	}
 	// Generate and queue a batch of transactions, both pending and queued
 	txs := types.Transactions{}
@@ -2681,7 +2683,7 @@ func benchmarkPendingDemotion(b *testing.B, size int) {
 	defer pool.Stop()
 
 	account, _ := deriveSender(transaction(0, 0, key))
-	pool.currentState.AddBalance(account, big.NewInt(1000000000000000000), big.NewInt(0))
+	pool.currentState.AddBalance(account, uint256.NewInt(1000000000000000000), big.NewInt(0), tracing.BalanceChangeUnspecified)
 
 	for i := 0; i < size; i++ {
 		tx := transaction(uint64(i), 100000, key)
@@ -2706,7 +2708,7 @@ func benchmarkFuturePromotion(b *testing.B, size int) {
 	defer pool.Stop()
 
 	account, _ := deriveSender(transaction(0, 0, key))
-	pool.currentState.AddBalance(account, big.NewInt(1000000000000000000), big.NewInt(0))
+	pool.currentState.AddBalance(account, uint256.NewInt(1000000000000000000), big.NewInt(0), tracing.BalanceChangeUnspecified)
 
 	for i := 0; i < size; i++ {
 		tx := transaction(uint64(1+i), 100000, key)
@@ -2734,7 +2736,7 @@ func benchmarkPoolBatchInsert(b *testing.B, size int, local bool) {
 	defer pool.Stop()
 
 	account, _ := deriveSender(transaction(0, 0, key))
-	pool.currentState.AddBalance(account, big.NewInt(1000000000000000000), big.NewInt(0))
+	pool.currentState.AddBalance(account, uint256.NewInt(1000000000000000000), big.NewInt(0), tracing.BalanceChangeUnspecified)
 
 	batches := make([]types.Transactions, b.N)
 	for i := 0; i < b.N; i++ {
@@ -2775,7 +2777,7 @@ func TestEIP155SignerOnTxPool(t *testing.T) {
 	for _, tt := range flagtests {
 		t.Run("", func(t *testing.T) {
 			db := rawdb.NewMemoryDatabase()
-			statedb, _ := state.New(common.Hash{}, state.NewDatabase(db), nil)
+			statedb, _ := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 			blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
 
 			chainconfig := &params.ChainConfig{
@@ -2808,7 +2810,7 @@ func BenchmarkPoolMultiAccountBatchInsert(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		key, _ := crypto.GenerateKey()
 		account := crypto.PubkeyToAddress(key.PublicKey)
-		pool.currentState.AddBalance(account, big.NewInt(1000000), big.NewInt(1))
+		pool.currentState.AddBalance(account, uint256.NewInt(1000000), big.NewInt(1), tracing.BalanceChangeUnspecified)
 		tx := transaction(uint64(0), 100000, key)
 		batches[i] = tx
 	}

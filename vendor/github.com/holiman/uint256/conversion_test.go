@@ -19,15 +19,27 @@ var (
 )
 
 func TestFromBig(t *testing.T) {
-	a := new(big.Int)
+	var a *big.Int
 	b, o := FromBig(a)
+	if o {
+		t.Fatalf("nil conversion overflowed! big.Int %x", b)
+	}
+	if b != nil {
+		t.Fatalf("got %x, exp %v", b, nil)
+	}
+	b2 := MustFromBig(a)
+	if b2 != nil {
+		t.Fatalf("got %x, exp %v", b2, nil)
+	}
+	a = new(big.Int)
+	b, o = FromBig(a)
 	if o {
 		t.Fatalf("conversion overflowed! big.Int %x", a.Bytes())
 	}
 	if exp, got := a.Bytes(), b.Bytes(); !bytes.Equal(got, exp) {
 		t.Fatalf("got %x exp %x", got, exp)
 	}
-	b2 := MustFromBig(a)
+	b2 = MustFromBig(a)
 	if exp, got := a.Bytes(), b2.Bytes(); !bytes.Equal(got, exp) {
 		t.Fatalf("got %x exp %x", got, exp)
 	}
@@ -211,7 +223,10 @@ func TestFromBigOverflow(t *testing.T) {
 }
 
 func TestToBig(t *testing.T) {
-
+	var uint256Nil *Int
+	if bigNil := uint256Nil.ToBig(); bigNil != nil {
+		t.Errorf("want big.Int <nil>, have %x", bigNil)
+	}
 	if bigZero := new(Int).ToBig(); bigZero.Cmp(new(big.Int)) != 0 {
 		t.Errorf("expected big.Int 0, got %x", bigZero)
 	}
@@ -1181,10 +1196,12 @@ func TestDecode(t *testing.T) {
 		Foo *Int
 	}
 	var jsonDecoded jsonStruct
-	if err := json.Unmarshal([]byte(`{"Foo":0x1}`), &jsonDecoded); err == nil {
-		t.Fatal("Expected error")
+	// This test was previously an "expected error", The U256 behaviour has now
+	// changed, to be compatible with big.Int
+	if err := json.Unmarshal([]byte(`{"Foo":1}`), &jsonDecoded); err != nil {
+		t.Fatalf("Expected no error, have %v", err)
 	}
-	if err := json.Unmarshal([]byte(`{"Foo":1}`), &jsonDecoded); err == nil {
+	if err := json.Unmarshal([]byte(`{"Foo":0x1}`), &jsonDecoded); err == nil {
 		t.Fatal("Expected error")
 	}
 	if err := json.Unmarshal([]byte(`{"Foo":""}`), &jsonDecoded); err == nil {
@@ -1201,38 +1218,61 @@ func TestEnDecode(t *testing.T) {
 	type jsonStruct struct {
 		Foo *Int
 	}
+	type jsonBigStruct struct {
+		Foo *big.Int
+	}
 	var testSample = func(i int, bigSample big.Int, intSample Int) {
 		// Encoding
 		wantHex := fmt.Sprintf("0x%s", bigSample.Text(16))
 		wantDec := bigSample.Text(10)
 
-		if got := intSample.Hex(); wantHex != got {
-			t.Fatalf("test %d #1, got %v, exp %v", i, got, wantHex)
+		if have, want := intSample.Hex(), fmt.Sprintf("0x%s", bigSample.Text(16)); have != want {
+			t.Fatalf("test %d #1, have %v, want %v", i, have, want)
 		}
-		if got := intSample.String(); wantHex != got {
-			t.Fatalf("test %d #2, got %v, exp %v", i, got, wantHex)
+		if have, want := intSample.String(), bigSample.String(); have != want {
+			t.Fatalf("test %d String(), have %v, want %v", i, have, want)
 		}
-		if got, _ := intSample.MarshalText(); wantHex != string(got) {
-			t.Fatalf("test %d #3, got %v, exp %v", i, got, wantHex)
+		{
+			have, _ := intSample.MarshalText()
+			want, _ := bigSample.MarshalText()
+			if !bytes.Equal(have, want) {
+				t.Fatalf("test %d MarshalText, have %q, want %q", i, have, want)
+			}
 		}
-		if got, _ := intSample.Value(); wantDec != got.(string) {
-			t.Fatalf("test %d #4, got %v, exp %v", i, got, wantHex)
+		{
+			have, _ := intSample.MarshalJSON()
+			want := []byte(fmt.Sprintf(`"%s"`, bigSample.Text(10)))
+			if !bytes.Equal(have, want) {
+				t.Fatalf("test %d MarshalJSON, have %q, want %q", i, have, want)
+			}
 		}
-		if got := intSample.Dec(); wantDec != got {
-			t.Fatalf("test %d #5, got %v, exp %v", i, got, wantHex)
+		if have, _ := intSample.Value(); wantDec != have.(string) {
+			t.Fatalf("test %d #4, got %v, exp %v", i, have, wantHex)
+		}
+		if have, want := intSample.Dec(), wantDec; have != want {
+			t.Fatalf("test %d Dec(), have %v, want %v", i, have, want)
 		}
 		{ // Json
 			jsonEncoded, err := json.Marshal(&jsonStruct{&intSample})
 			if err != nil {
-				t.Fatalf("test %d #6, err: %v", i, err)
+				t.Fatalf("test %d: json encoding err: %v", i, err)
 			}
+			jsonEncodedBig, _ := json.Marshal(&jsonBigStruct{&bigSample})
 			var jsonDecoded jsonStruct
 			err = json.Unmarshal(jsonEncoded, &jsonDecoded)
 			if err != nil {
-				t.Fatalf("test %d #7, err: %v", i, err)
+				t.Fatalf("test %d error unmarshaling: %v", i, err)
 			}
 			if jsonDecoded.Foo.Cmp(&intSample) != 0 {
-				t.Fatalf("test %d #8, got %v, exp %v", i, jsonDecoded.Foo, intSample)
+				t.Fatalf("test %d #8, have %v, want %v", i, jsonDecoded.Foo, intSample)
+			}
+			// See if we can also unmarshal from big.Int's non-string format
+			err = json.Unmarshal(jsonEncodedBig, &jsonDecoded)
+			if err != nil {
+				t.Fatalf("test %d unmarshalling from big.Int err: %v", i, err)
+			}
+			if jsonDecoded.Foo.Cmp(&intSample) != 0 {
+				t.Fatalf("test %d have %v, want %v", i, jsonDecoded.Foo, intSample)
 			}
 		}
 		// Decoding
@@ -1459,6 +1499,14 @@ func BenchmarkDecimal(b *testing.B) {
 			}
 		}
 	})
+	b.Run("ToDecimal/big", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			for _, z := range bigints {
+				_ = z.Text(10)
+			}
+		}
+	})
 	b.Run("ToPrettyDecimal/uint256", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
@@ -1467,11 +1515,60 @@ func BenchmarkDecimal(b *testing.B) {
 			}
 		}
 	})
-	b.Run("ToDecimal/big", func(b *testing.B) {
+	b.Run("ToPrettyDecimal/big", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			for _, z := range bigints {
-				_ = z.Text(10)
+				_ = prettyFmtBigInt(z)
+			}
+		}
+	})
+}
+
+func testFloat64(t *testing.T, z *Int) {
+	bigF, _ := new(big.Float).SetInt(z.ToBig()).Float64()
+	_ = z.Float64() // Op must not modify the z
+	if have, want := z.Float64(), bigF; have != want {
+		t.Errorf("%s: have %f want %f", z.Hex(), have, want)
+	}
+}
+
+func TestFloat64(t *testing.T) {
+	for i := uint(0); i < 255; i++ {
+		z := NewInt(1)
+		testFloat64(t, z.Lsh(z, i))
+	}
+}
+
+func FuzzFloat64(f *testing.F) {
+	f.Fuzz(func(t *testing.T, aa, bb, cc, dd uint64) {
+		testFloat64(t, &Int{aa, bb, cc, dd})
+	})
+}
+
+func BenchmarkFloat64(b *testing.B) {
+	var u256Ints []*Int
+	var bigints []*big.Int
+
+	for i := uint(0); i < 255; i++ {
+		a := NewInt(1)
+		a.Lsh(a, i)
+		u256Ints = append(u256Ints, a)
+		bigints = append(bigints, a.ToBig())
+	}
+	b.Run("Float64/uint256", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			for _, z := range u256Ints {
+				_ = z.Float64()
+			}
+		}
+	})
+	b.Run("Float64/big", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			for _, z := range bigints {
+				_, _ = new(big.Float).SetInt(z).Float64()
 			}
 		}
 	})

@@ -21,11 +21,13 @@ import (
 	"math/big"
 
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip4844"
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core/types"
 
 	"go-smilo/src/blockchain/smilobft/core/vm"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 )
@@ -137,13 +139,13 @@ func GetHashFn(ref *types.Header, chain ChainContext) func(n uint64) common.Hash
 
 // CanTransfer checks whether there are enough funds in the address' account to make a transfer.
 // This does not take the necessary gas in to account to make the transfer valid.
-func CanTransfer(db vm.StateDB, addr common.Address, amount *big.Int) bool {
+func CanTransfer(db vm.StateDB, addr common.Address, amount *uint256.Int) bool {
 	//log.Debug("core.evm, CanTransfer, ", "balance", db.GetBalance(addr), "amount", amount, "addr", addr)
 	return db.GetBalance(addr).Cmp(amount) >= 0
 }
 
 // Transfer subtracts amount from sender and adds amount to recipient using the given Db
-func Transfer(db vm.StateDB, sender, recipient common.Address, amount, blockNumber *big.Int) {
-	db.SubBalance(sender, amount, blockNumber)
-	db.AddBalance(recipient, amount, blockNumber)
+func Transfer(db vm.StateDB, sender, recipient common.Address, amount *uint256.Int, blockNumber *big.Int) {
+	db.SubBalance(sender, amount, blockNumber, tracing.BalanceChangeTransfer)
+	db.AddBalance(recipient, amount, blockNumber, tracing.BalanceChangeTransfer)
 }

@@ -1,6 +1,7 @@
 package autonity_tendermint_0130
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -13,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ethereum/go-ethereum/common"
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
+	"github.com/holiman/uint256"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/internal/testrand"
@@ -23,15 +24,15 @@ import (
 
 func TestGenesisSteps(t *testing.T) {
 	newEVM := func() *vm.EVM {
-		stateDB, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		stateDB, err := state.New(common.Hash{}, state.NewDatabaseForTesting())
 		require.NoError(t, err)
 
 		vmBlockContext := vm.BlockContext{
-			Transfer: func(db vm.StateDB, sender, recipient common.Address, amount, blockNumber *big.Int) {
-				db.SubBalance(sender, amount, blockNumber)
-				db.AddBalance(recipient, amount, blockNumber)
+			Transfer: func(db vm.StateDB, sender, recipient common.Address, amount *uint256.Int, blockNumber *big.Int) {
+				db.SubBalance(sender, amount, blockNumber, tracing.BalanceChangeUnspecified)
+				db.AddBalance(recipient, amount, blockNumber, tracing.BalanceChangeUnspecified)
 			},
-			CanTransfer: func(db vm.StateDB, addr common.Address, amount *big.Int) bool {
+			CanTransfer: func(db vm.StateDB, addr common.Address, amount *uint256.Int) bool {
 				return db.GetBalance(addr).Cmp(amount) >= 0
 			},
 			BlockNumber: common.Big0,

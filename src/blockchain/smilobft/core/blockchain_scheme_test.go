@@ -7,6 +7,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -85,7 +86,7 @@ func TestChainRestartInStateSchemes(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the state of the head is missing: %v", err)
 			}
-			if have, want := state.GetBalance(to), big.NewInt(8000); have.Cmp(want) != 0 {
+			if have, want := state.GetBalance(to), big.NewInt(8000); have.Cmp(uint256.MustFromBig(want)) != 0 {
 				t.Fatalf("balance mismatch: have %v, want %v", have, want)
 			}
 		})

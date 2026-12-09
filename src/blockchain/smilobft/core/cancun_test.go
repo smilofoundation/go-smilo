@@ -124,7 +124,7 @@ func TestCancunBlobTransactions(t *testing.T) {
 	price := new(big.Int).Add(baseFee, big.NewInt(2))                  // tip 2 on top of the base fee, under the fee cap
 	blobFee := new(big.Int).SetUint64(6 * params.BlobTxBlobGasPerBlob) // at the price 1
 	spent := new(big.Int).Add(new(big.Int).Mul(new(big.Int).SetUint64(gasUsed), price), blobFee)
-	require.Equal(t, spent.String(), new(big.Int).Sub(funds, statedb.GetBalance(sender)).String(), "coin the sender lost")
+	require.Equal(t, spent.String(), new(big.Int).Sub(funds, statedb.GetBalance(sender).ToBig()).String(), "coin the sender lost")
 	require.Equal(t, new(big.Int).Mul(new(big.Int).SetUint64(gasUsed), big.NewInt(2)).String(), statedb.GetBalance(common.Address{0xcc}).String(), "the block producer only gets the tip")
 	require.Equal(t, "0", statedb.GetBalance(to).String(), "a blob transaction carries no value here")
 	pre, err := state0(chain, genesis)

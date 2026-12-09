@@ -3783,7 +3783,10 @@ require=(function e(t,n,r){function s(o,u){if(!n[o]){if(!t[o]){var a=typeof requ
             tx.nonce = utils.toDecimal(tx.nonce);
             tx.gas = utils.toDecimal(tx.gas);
             tx.gasPrice = utils.toBigNumber(tx.gasPrice);
-            tx.value = utils.toBigNumber(tx.value);
+            if(tx.maxFeePerBlobGas !== undefined) {
+      tx.maxFeePerBlobGas = utils.toBigNumber(tx.maxFeePerBlobGas);
+    }
+    tx.value = utils.toBigNumber(tx.value);
             return tx;
         };
 
@@ -3802,7 +3805,13 @@ require=(function e(t,n,r){function s(o,u){if(!n[o]){if(!t[o]){var a=typeof requ
             receipt.cumulativeGasUsed = utils.toDecimal(receipt.cumulativeGasUsed);
             receipt.gasUsed = utils.toDecimal(receipt.gasUsed);
 
-            if(utils.isArray(receipt.logs)) {
+            if(receipt.blobGasPrice !== undefined) {
+      receipt.blobGasPrice = utils.toBigNumber(receipt.blobGasPrice);
+    }
+    if(receipt.blobGasUsed !== undefined) {
+      receipt.blobGasUsed = utils.toBigNumber(receipt.blobGasUsed);
+    }
+    if(utils.isArray(receipt.logs)) {
                 receipt.logs = receipt.logs.map(function(log){
                     return outputLogFormatter(log);
                 });
@@ -3821,7 +3830,13 @@ require=(function e(t,n,r){function s(o,u){if(!n[o]){if(!t[o]){var a=typeof requ
         var outputBlockFormatter = function(block) {
 
             // transform to number
-            block.gasLimit = utils.toDecimal(block.gasLimit);
+            if (block.blobGasUsed !== undefined) {
+      block.blobGasUsed = utils.toBigNumber(block.blobGasUsed);
+    }
+    if (block.excessBlobGas !== undefined) {
+      block.excessBlobGas = utils.toBigNumber(block.excessBlobGas);
+    }
+    block.gasLimit = utils.toDecimal(block.gasLimit);
             block.gasUsed = utils.toDecimal(block.gasUsed);
             block.size = utils.toDecimal(block.size);
             block.timestamp = utils.toDecimal(block.timestamp);
@@ -3829,7 +3844,6 @@ require=(function e(t,n,r){function s(o,u){if(!n[o]){if(!t[o]){var a=typeof requ
                 block.number = utils.toDecimal(block.number);
 
             block.difficulty = utils.toBigNumber(block.difficulty);
-            block.totalDifficulty = utils.toBigNumber(block.totalDifficulty);
 
             if (utils.isArray(block.transactions)) {
                 block.transactions.forEach(function(item){

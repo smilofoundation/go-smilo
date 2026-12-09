@@ -1,6 +1,7 @@
 package autonity_tendermint_0130
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"bytes"
 	"crypto/ecdsa"
 	"errors"
@@ -30,6 +31,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 )
 
 // testChainConfig is a Tendermint chain: only there the Autonity contract, deployed by the protocol, may be
@@ -269,8 +271,8 @@ func deployAutonityTest(
 
 func initializeEvm(abi *abi.ABI) (*state.StateDB, *vm.EVM, *evmContract, error) {
 	ethDb := rawdb.NewMemoryDatabase()
-	db := state.NewDatabase(ethDb)
-	stateDB, err := state.New(common.Hash{}, db, nil)
+	db := state.NewDatabase(triedb.NewDatabase(ethDb, nil), nil)
+	stateDB, err := state.New(common.Hash{}, db)
 	if err != nil {
 		return new(state.StateDB), new(vm.EVM), new(evmContract), err
 	}
@@ -283,7 +285,7 @@ func deployContract(byteCode []byte, args []byte, deployer common.Address, evm *
 	gas := uint64(stdmath.MaxUint64)
 	value := common.Big0
 	data := append(byteCode, args...)
-	_, contractAddress, _, err := evm.Create(vm.AccountRef(deployer), data, gas, value, false)
+	_, contractAddress, _, err := evm.Create(vm.AccountRef(deployer), data, gas, uint256.MustFromBig(value), false)
 	return contractAddress, err
 }
 
@@ -404,8 +406,8 @@ func createTestVM(state vm.StateDB) *vm.EVM {
 	vmBlockContext := vm.BlockContext{
 		// some calls fail when time is nil
 		Time:        common.Big1,
-		Transfer:    func(vm.StateDB, common.Address, common.Address, *big.Int, *big.Int) {},
-		CanTransfer: func(vm.StateDB, common.Address, *big.Int) bool { return true },
+		Transfer:    func(vm.StateDB, common.Address, common.Address, *uint256.Int, *big.Int) {},
+		CanTransfer: func(vm.StateDB, common.Address, *uint256.Int) bool { return true },
 		BlockNumber: common.Big0,
 	}
 	txContext := vm.TxContext{
@@ -419,8 +421,8 @@ func createTestVM(state vm.StateDB) *vm.EVM {
 func testEVMProvider() func(header *types.Header, origin common.Address, stateDB vm.StateDB) *vm.EVM {
 	return func(header *types.Header, origin common.Address, stateDB vm.StateDB) *vm.EVM {
 		vmBlockContext := vm.BlockContext{
-			Transfer:    func(vm.StateDB, common.Address, common.Address, *big.Int, *big.Int) {},
-			CanTransfer: func(vm.StateDB, common.Address, *big.Int) bool { return true },
+			Transfer:    func(vm.StateDB, common.Address, common.Address, *uint256.Int, *big.Int) {},
+			CanTransfer: func(vm.StateDB, common.Address, *uint256.Int) bool { return true },
 			BlockNumber: common.Big0,
 			// some calls fail when time is nil
 			Time: common.Big1,

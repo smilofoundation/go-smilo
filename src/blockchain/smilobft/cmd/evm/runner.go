@@ -18,6 +18,7 @@
 package main
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/triedb"
 	"go-smilo/src/blockchain/smilobft/triedb/hashdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -125,7 +126,7 @@ func runCmd(ctx *cli.Context) error {
 	var IsPrivateFlag = ctx.Bool(IsPrivateFlag.Name)
 
 	var (
-		tracer        vm.EVMLogger
+		tracer        *tracing.Hooks
 		debugLogger   *logger.StructLogger
 		statedb       *state.StateDB
 		chainConfig   *params.ChainConfig
@@ -138,7 +139,7 @@ func runCmd(ctx *cli.Context) error {
 		tracer = logger.NewJSONLogger(logconfig, os.Stdout)
 	} else if ctx.Bool(DebugFlag.Name) {
 		debugLogger = logger.NewStructLogger(logconfig)
-		tracer = debugLogger
+		tracer = debugLogger.Hooks()
 	} else {
 		debugLogger = logger.NewStructLogger(logconfig)
 	}
@@ -152,8 +153,8 @@ func runCmd(ctx *cli.Context) error {
 		})
 		defer triedb.Close()
 		genesis := gen.MustCommit(db, triedb)
-		sdb := state.NewDatabaseWithNodeDB(db, triedb)
-		statedb, _ = state.New(genesis.Root(), sdb, nil)
+		sdb := state.NewDatabase(triedb, nil)
+		statedb, _ = state.New(genesis.Root(), sdb)
 		chainConfig = gen.Config
 	} else {
 		db := rawdb.NewMemoryDatabase()
@@ -162,14 +163,13 @@ func runCmd(ctx *cli.Context) error {
 			HashDB:    hashdb.Defaults,
 		})
 		defer triedb.Close()
-		sdb := state.NewDatabaseWithNodeDB(db, triedb)
-		statedb, _ = state.New(types.EmptyRootHash, sdb, nil)
+		sdb := state.NewDatabase(triedb, nil)
+		statedb, _ = state.New(types.EmptyRootHash, sdb)
 		genesisConfig = new(core.Genesis)
 	}
 	if ctx.String(SenderFlag.Name) != "" {
 		sender = common.HexToAddress(ctx.String(SenderFlag.Name))
 	}
-	statedb.CreateAccount(sender)
 
 	if ctx.String(ReceiverFlag.Name) != "" {
 		receiver = common.HexToAddress(ctx.String(ReceiverFlag.Name))
@@ -233,6 +233,7 @@ func runCmd(ctx *cli.Context) error {
 		Time:        new(big.Int).SetUint64(genesisConfig.Timestamp),
 		Coinbase:    genesisConfig.Coinbase,
 		BlockNumber: new(big.Int).SetUint64(genesisConfig.Number),
+		BaseFee:     genesisConfig.BaseFee,
 		EVMConfig: vm.Config{
 			Tracer: tracer,
 		},

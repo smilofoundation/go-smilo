@@ -17,6 +17,8 @@
 package les
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"bytes"
 	"context"
 	stdmath "math"
@@ -27,6 +29,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -92,7 +95,7 @@ func odrAccounts(ctx context.Context, db ethdb.Database, config *params.ChainCon
 	for _, addr := range acc {
 		if bc != nil {
 			header := bc.GetHeaderByHash(bhash)
-			st, err = state.New(header.Root, state.NewDatabase(db), nil)
+			st, err = state.New(header.Root, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 		} else {
 			header := lc.GetHeaderByHash(bhash)
 			st = light.NewState(ctx, header, lc.Odr())
@@ -116,11 +119,11 @@ func odrContractCall(ctx context.Context, db ethdb.Database, config *params.Chai
 		data[35] = byte(i)
 		if bc != nil {
 			header := bc.GetHeaderByHash(bhash)
-			statedb, err := state.New(header.Root, state.NewDatabase(db), nil)
+			statedb, err := state.New(header.Root, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 
 			if err == nil {
 				from := statedb.GetOrNewStateObject(bankAddr)
-				from.SetBalance(math.MaxBig256, big.NewInt(0))
+				from.SetBalance(uint256.MustFromBig(math.MaxBig256), big.NewInt(0), tracing.BalanceChangeUnspecified)
 
 				msg := &core.Message{
 					From:              from.Address(),
@@ -131,7 +134,8 @@ func odrContractCall(ctx context.Context, db ethdb.Database, config *params.Chai
 					GasFeeCap:         new(big.Int),
 					GasTipCap:         new(big.Int),
 					Data:              data,
-					SkipAccountChecks: true,
+					SkipNonceChecks:  true,
+					SkipFromEOACheck: true,
 				}
 
 				txContext := core.NewEVMTxContext(msg)
@@ -146,7 +150,7 @@ func odrContractCall(ctx context.Context, db ethdb.Database, config *params.Chai
 		} else {
 			header := lc.GetHeaderByHash(bhash)
 			state := light.NewState(ctx, header, lc.Odr())
-			state.SetBalance(bankAddr, math.MaxBig256, big.NewInt(0))
+			state.SetBalance(bankAddr, uint256.MustFromBig(math.MaxBig256), big.NewInt(0), tracing.BalanceChangeUnspecified)
 			msg := &core.Message{
 				From:              bankAddr,
 				To:                &testContractAddr,
@@ -156,7 +160,8 @@ func odrContractCall(ctx context.Context, db ethdb.Database, config *params.Chai
 				GasFeeCap:         new(big.Int),
 				GasTipCap:         new(big.Int),
 				Data:              data,
-				SkipAccountChecks: true,
+				SkipNonceChecks:  true,
+				SkipFromEOACheck: true,
 			}
 			context := core.NewEVMBlockContext(header, lc, nil)
 			txContext := core.NewEVMTxContext(msg)

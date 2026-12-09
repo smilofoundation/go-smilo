@@ -17,6 +17,7 @@
 package main
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"bytes"
 	"context"
 	"fmt"
@@ -49,6 +50,7 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
 
+	"github.com/holiman/uint256"
 	"github.com/urfave/cli/v2"
 )
 
@@ -224,11 +226,11 @@ func (e *NoRewardEngine) Prepare(chain consensus.ChainHeaderReader, header *type
 
 func (e *NoRewardEngine) accumulateRewards(config *params.ChainConfig, state *state.StateDB, header *types.Header, uncles []*types.Header) {
 	// Simply touch miner and uncle coinbase accounts
-	reward := big.NewInt(0)
+	reward := new(uint256.Int)
 	for _, uncle := range uncles {
-		state.AddBalance(uncle.Coinbase, reward, header.Number)
+		state.AddBalance(uncle.Coinbase, reward, header.Number, tracing.BalanceIncreaseRewardMineUncle)
 	}
-	state.AddBalance(header.Coinbase, reward, header.Number)
+	state.AddBalance(header.Coinbase, reward, header.Number, tracing.BalanceIncreaseRewardMineBlock)
 }
 
 func (e *NoRewardEngine) Finalize(chain consensus.ChainReader, header *types.Header, statedb *state.StateDB, txs []*types.Transaction, uncles []*types.Header, receipts []*types.Receipt, withdrawals []*types.Withdrawal) (*types.Block, error) {
@@ -244,7 +246,7 @@ func (e *NoRewardEngine) Finalize(chain consensus.ChainReader, header *types.Hea
 		header.Root = statedb.IntermediateRoot(chain.Config().IsEIP158(header.Number))
 
 		// Header seems complete, assemble into a block and return
-		block = types.NewBlock(header, txs, uncles, receipts, trie.NewStackTrie(nil))
+		block = types.NewBlock(header, &types.Body{Transactions: txs, Uncles: uncles}, receipts, trie.NewStackTrie(nil))
 	}
 
 	return block, err
@@ -378,9 +380,9 @@ func (api *RetestethAPI) SetChainParams(ctx context.Context, chainParams ChainPa
 		ParentHash: chainParams.Genesis.ParentHash,
 		Alloc:      accounts,
 	}
-	triedb := triedb.NewDatabase(ethDb, &triedb.Config{Preimages: true, HashDB: hashdb.Defaults})
-	chainConfig, genesisHash, err := core.SetupGenesisBlock(ethDb, triedb, genesis)
-	triedb.Close()
+	trdb := triedb.NewDatabase(ethDb, &triedb.Config{Preimages: true, HashDB: hashdb.Defaults})
+	chainConfig, genesisHash, err := core.SetupGenesisBlock(ethDb, trdb, genesis)
+	trdb.Close()
 	if err != nil {
 		return false, err
 	}
@@ -417,7 +419,7 @@ func (api *RetestethAPI) SetChainParams(ctx context.Context, chainParams ChainPa
 	api.ethDb = ethDb
 	api.engine = engine
 	api.blockchain = blockchain
-	api.db = state.NewDatabase(api.ethDb)
+	api.db = state.NewDatabase(triedb.NewDatabase(api.ethDb, nil), nil)
 	api.txMap = make(map[common.Address]map[uint64]*types.Transaction)
 	api.txSenders = make(map[common.Address]struct{})
 	api.blockInterval = 0
@@ -732,7 +734,7 @@ func (api *RetestethAPI) GetBalance(ctx context.Context, address common.Address,
 	if err != nil {
 		return nil, err
 	}
-	return (*math.HexOrDecimal256)(statedb.GetBalance(address)), nil
+	return (*math.HexOrDecimal256)(statedb.GetBalance(address).ToBig()), nil
 }
 
 func (api *RetestethAPI) GetCode(ctx context.Context, address common.Address, blockNr math.HexOrDecimal64) (hexutil.Bytes, error) {

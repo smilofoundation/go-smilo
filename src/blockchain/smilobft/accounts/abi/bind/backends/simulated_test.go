@@ -33,6 +33,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 )
 
 func TestSimulatedBackend(t *testing.T) {
@@ -129,7 +130,7 @@ func TestNewSimulatedBackend(t *testing.T) {
 
 	statedb, _, _ := sim.blockchain.State()
 	bal := statedb.GetBalance(testAddr)
-	if bal.Cmp(expectedBal) != 0 {
+	if bal.Cmp(uint256.MustFromBig(expectedBal)) != 0 {
 		t.Errorf("expected balance for test address not received. expected: %v actual: %v", expectedBal, bal)
 	}
 }

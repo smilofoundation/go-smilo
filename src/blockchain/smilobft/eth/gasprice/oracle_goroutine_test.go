@@ -36,7 +36,7 @@ func TestOracleStopsFollowingTheChainWhenTheSubscriptionEnds(t *testing.T) {
 	backend := newTestBackend(t, nil, false)
 	before := oracleGoroutines()
 
-	NewOracle(backend, Config{})
+	NewOracle(backend, Config{}, nil)
 	if have := oracleGoroutines(); have != before+1 {
 		t.Fatalf("goroutines of the oracle after it is made: have %d, want %d", have, before+1)
 	}

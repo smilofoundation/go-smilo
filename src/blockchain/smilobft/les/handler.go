@@ -721,7 +721,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 					// Refuse to search stale state data in the database since looking for
 					// a non-exist key is kind of expensive.
 					local := pm.blockchain.CurrentHeader().Number.Uint64()
-					if !pm.server.archiveMode && header.Number.Uint64()+core.TriesInMemory <= local {
+					if !pm.server.archiveMode && header.Number.Uint64()+state.TriesInMemory <= local {
 						p.Log().Debug("Reject stale code request", "number", header.Number.Uint64(), "head", local)
 						atomic.AddUint32(&p.invalidCount, 1)
 						continue
@@ -891,7 +891,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 						// Refuse to search stale state data in the database since looking for
 						// a non-exist key is kind of expensive.
 						local := pm.blockchain.CurrentHeader().Number.Uint64()
-						if !pm.server.archiveMode && header.Number.Uint64()+core.TriesInMemory <= local {
+						if !pm.server.archiveMode && header.Number.Uint64()+state.TriesInMemory <= local {
 							p.Log().Debug("Reject stale trie request", "number", header.Number.Uint64(), "head", local)
 							atomic.AddUint32(&p.invalidCount, 1)
 							continue
@@ -939,7 +939,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 						break
 					}
 				}
-				sendResponse(req.ReqID, uint64(reqCnt), p.ReplyProofsV2(req.ReqID, nodes.List()), task.done())
+				sendResponse(req.ReqID, uint64(reqCnt), p.ReplyProofsV2(req.ReqID, proofList(nodes.List())), task.done())
 			}()
 		}
 
@@ -1024,7 +1024,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 						break
 					}
 				}
-				sendResponse(req.ReqID, uint64(reqCnt), p.ReplyHelperTrieProofs(req.ReqID, HelperTrieResps{Proofs: nodes.List(), AuxData: auxData}), task.done())
+				sendResponse(req.ReqID, uint64(reqCnt), p.ReplyHelperTrieProofs(req.ReqID, HelperTrieResps{Proofs: proofList(nodes.List()), AuxData: auxData}), task.done())
 			}()
 		}
 
@@ -1302,4 +1302,13 @@ func (d *downloaderPeerNotify) registerPeer(p *peer) {
 func (d *downloaderPeerNotify) unregisterPeer(p *peer) {
 	pm := (*ProtocolManager)(d)
 	pm.downloader.UnregisterPeer(p.id)
+}
+
+// proofList converts a list of trie nodes into the ProofList of a reply.
+func proofList(nodes [][]byte) trienode.ProofList {
+	list := make(trienode.ProofList, len(nodes))
+	for i, blob := range nodes {
+		list[i] = blob
+	}
+	return list
 }

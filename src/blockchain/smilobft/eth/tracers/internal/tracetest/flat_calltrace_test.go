@@ -1,6 +1,7 @@
 package tracetest
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -16,11 +17,9 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
+	"go-smilo/src/blockchain/smilobft/eth/tracers"
 	"github.com/ethereum/go-ethereum/rlp"
 	"go-smilo/src/blockchain/smilobft/tests"
-
-	// Force-load the native, to trigger registration
-	"go-smilo/src/blockchain/smilobft/eth/tracers"
 )
 
 // flatCallTrace is the result of a callTracerParity run.
@@ -63,8 +62,8 @@ type flatCallTraceResult struct {
 
 // flatCallTracerTest defines a single test to check the call tracer against.
 type flatCallTracerTest struct {
-	Genesis      core.Genesis    `json:"genesis"`
-	Context      callContext     `json:"context"`
+	Genesis      *core.Genesis   `json:"genesis"`
+	Context      *callContext    `json:"context"`
 	Input        string          `json:"input"`
 	TracerConfig json.RawMessage `json:"tracerConfig"`
 	Result       []flatCallTrace `json:"result"`
@@ -103,15 +102,16 @@ func flatCallTracerTestRunner(tracerName string, filename string, dirPath string
 	triedb, _, statedb := tests.MakePreState(rawdb.NewMemoryDatabase(), test.Genesis.Alloc, false, rawdb.HashScheme)
 	defer triedb.Close()
 	// gas is paid with SmiloPay, as in the call tracer test: the sender has what it needs
-	statedb.SetBalance(origin, statedb.GetBalance(origin), context.BlockNumber)
+	statedb.SetBalance(origin, statedb.GetBalance(origin), context.BlockNumber, tracing.BalanceChangeUnspecified)
 	statedb.SetSmiloPay(origin, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
 
 	// Create the tracer, the EVM environment and run it
-	tracer, err := tracers.DefaultDirectory.New(tracerName, new(tracers.Context), test.TracerConfig)
+	tracer, err := tracers.DefaultDirectory.New(tracerName, new(tracers.Context), test.TracerConfig, test.Genesis.Config)
 	if err != nil {
 		return fmt.Errorf("failed to create call tracer: %v", err)
 	}
-	evm := vm.NewEVM(context, txContext, statedb, statedb, test.Genesis.Config, vm.Config{Tracer: tracer})
+	evm := vm.NewEVM(context, txContext, statedb, statedb, test.Genesis.Config, vm.Config{Tracer: tracer.Hooks})
+	statedb.SetLogger(tracer.Hooks)
 
 	msg, err := core.TransactionToMessage(tx, signer, context.BaseFee)
 	if err != nil {
@@ -119,9 +119,12 @@ func flatCallTracerTestRunner(tracerName string, filename string, dirPath string
 	}
 	st := core.NewStateTransition(evm, msg, new(core.GasPool).AddGas(tx.Gas()))
 
-	if _, err = st.TransitionDb(); err != nil {
+	tracer.OnTxStart(evm.GetVMContext(), tx, msg.From)
+	vmRet, err := st.TransitionDb()
+	if err != nil {
 		return fmt.Errorf("failed to execute transaction: %v", err)
 	}
+	tracer.OnTxEnd(&types.Receipt{GasUsed: vmRet.UsedGas}, nil)
 
 	// Retrieve the trace result and compare against the etalon
 	res, err := tracer.GetResult()
@@ -133,7 +136,7 @@ func flatCallTracerTestRunner(tracerName string, filename string, dirPath string
 		return fmt.Errorf("failed to unmarshal trace result: %v", err)
 	}
 	if !jsonEqualFlat(ret, test.Result) {
-		t.Logf("tracer name: %s", tracerName)
+		t.Logf("test %s failed", filename)
 
 		// uncomment this for easier debugging
 		// have, _ := json.MarshalIndent(ret, "", " ")
@@ -179,7 +182,7 @@ func testFlatCallTracer(tracerName string, dirPath string, t *testing.T) {
 	}
 }
 
-// jsonEqual is similar to reflect.DeepEqual, but does a 'bounce' via json prior to
+// jsonEqualFlat is similar to reflect.DeepEqual, but does a 'bounce' via json prior to
 // comparison
 func jsonEqualFlat(x, y interface{}) bool {
 	xTrace := new([]flatCallTrace)

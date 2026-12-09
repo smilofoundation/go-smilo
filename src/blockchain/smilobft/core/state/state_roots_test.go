@@ -1,22 +1,23 @@
 package state
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 )
 
 // The roots below are those of go-smilo v1.9.10.0. A state root which comes out
 // differently splits a chain. The accounts are the kinds which have, or have not,
 // storage of their own.
 func TestStateRootsAreUnchanged(t *testing.T) {
-	db := NewDatabase(rawdb.NewMemoryDatabase())
-	state, err := New(common.Hash{}, db, nil)
+	db := NewDatabaseForTesting()
+	state, err := New(common.Hash{}, db)
 	require.NoError(t, err)
 
 	var (
@@ -36,11 +37,11 @@ func TestStateRootsAreUnchanged(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, db.TrieDB().Commit(root, false))
 		roots = append(roots, root)
-		state, err = New(root, db, nil)
+		state, err = New(root, db)
 		require.NoError(t, err)
 	}
 
-	state.AddBalance(plain, big.NewInt(1), block)
+	state.AddBalance(plain, uint256.NewInt(1), block, tracing.BalanceChangeUnspecified)
 	state.SetSmiloPay(smilopay, big.NewInt(2))
 	state.SetCode(contract, []byte{0x60, 0x00})
 	state.SetState(storage, key, common.HexToHash("0x22"))
@@ -50,14 +51,14 @@ func TestStateRootsAreUnchanged(t *testing.T) {
 	state.SetState(cleared, key, common.Hash{})
 	state.GetOrNewStateObject(empty)
 	snapshot := state.Snapshot()
-	state.AddBalance(reverted, big.NewInt(1), block)
+	state.AddBalance(reverted, uint256.NewInt(1), block, tracing.BalanceChangeUnspecified)
 	state.RevertToSnapshot(snapshot)
 	assert.NotEqual(t, common.Hash{}, state.IntermediateRoot(false))
 	commit(false)
 
 	// accounts read back, changed without touching their storage
-	state.AddBalance(storage, big.NewInt(5), big.NewInt(2))
-	state.AddBalance(contract, big.NewInt(5), big.NewInt(2))
+	state.AddBalance(storage, uint256.NewInt(5), big.NewInt(2), tracing.BalanceChangeUnspecified)
+	state.AddBalance(contract, uint256.NewInt(5), big.NewInt(2), tracing.BalanceChangeUnspecified)
 	state.GetState(cleared, key)
 	state.SetNonce(cleared, 2)
 	commit(true)

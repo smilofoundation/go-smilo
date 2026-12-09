@@ -67,11 +67,8 @@ type tcpDialer struct {
 }
 
 func (t tcpDialer) Dial(ctx context.Context, dest *enode.Node) (net.Conn, error) {
-	return t.d.DialContext(ctx, "tcp", nodeAddr(dest).String())
-}
-
-func nodeAddr(n *enode.Node) net.Addr {
-	return &net.TCPAddr{IP: n.IP(), Port: n.TCP()}
+	addr, _ := dest.TCPEndpoint()
+	return t.d.DialContext(ctx, "tcp", addr.String())
 }
 
 // checkDial errors:
@@ -255,7 +252,7 @@ loop:
 		select {
 		case node := <-nodesCh:
 			if err := d.checkDial(node); err != nil {
-				d.log.Trace("Discarding dial candidate", "id", node.ID(), "ip", node.IP(), "reason", err, "server", d.net.String())
+				d.log.Trace("Discarding dial candidate", "id", node.ID(), "ip", node.IPAddr(), "reason", err, "server", d.net.String())
 			} else {
 				d.startDial(newDialTask(node, dynDialedConn))
 			}
@@ -289,7 +286,7 @@ loop:
 		case node := <-d.addStaticCh:
 			id := node.ID()
 			_, exists := d.static[id]
-			d.log.Trace("Adding static node", "id", id, "ip", node.IP(), "added", !exists, "server", d.net.String())
+			d.log.Trace("Adding static node", "id", id, "ip", node.IPAddr(), "added", !exists, "server", d.net.String())
 			if exists {
 				continue loop
 			}
@@ -394,7 +391,7 @@ func (d *dialScheduler) checkDial(n *enode.Node) error {
 	if n.ID() == d.self {
 		return errSelf
 	}
-	if n.IP() != nil && n.TCP() == 0 {
+	if n.IPAddr().IsValid() && n.TCP() == 0 {
 		// This check can trigger if a non-TCP node is found
 		// by discovery. If there is no IP, the node is a static
 		// node and the actual endpoint will be resolved later in dialTask.
@@ -406,10 +403,10 @@ func (d *dialScheduler) checkDial(n *enode.Node) error {
 	if _, ok := d.peers[n.ID()]; ok {
 		return errAlreadyConnected
 	}
-	if d.netRestrict != nil && !d.netRestrict.Contains(n.IP()) {
+	if d.netRestrict != nil && !d.netRestrict.ContainsAddr(n.IPAddr()) {
 		if d.trusted == nil {
 			return errNetRestrict
-		} else if !isTrustedIP(d.trusted, n.IP()) {
+		} else if !isTrustedIP(d.trusted, n.IPAddr()) {
 			return errNetRestrict
 		}
 	}
@@ -463,7 +460,7 @@ func (d *dialScheduler) removeFromStaticPool(idx int) {
 
 // startDial runs the given dial task in a separate goroutine.
 func (d *dialScheduler) startDial(task *dialTask) {
-	d.log.Trace("Starting p2p dial", "id", task.dest.ID(), "ip", task.dest.IP(), "flag", task.flags, "server", d.net.String())
+	d.log.Trace("Starting p2p dial", "id", task.dest.ID(), "ip", task.dest.IPAddr(), "flag", task.flags, "server", d.net.String())
 	hkey := string(task.dest.ID().Bytes())
 	randomDelay := time.Duration(mrand.Intn(1000)) * time.Millisecond
 	if d.net == Consensus {
@@ -517,7 +514,7 @@ func (t *dialTask) run(d *dialScheduler) {
 }
 
 func (t *dialTask) needResolve() bool {
-	return t.flags&staticDialedConn != 0 && t.dest.IP() == nil
+	return t.flags&staticDialedConn != 0 && !t.dest.IPAddr().IsValid()
 }
 
 // resolve attempts to find the current endpoint for the destination
@@ -551,7 +548,8 @@ func (t *dialTask) resolve(d *dialScheduler) bool {
 	t.lock.Lock()
 	t.dest = resolved
 	t.lock.Unlock()
-	d.log.Debug("Resolved node", "id", t.dest.ID(), "addr", &net.TCPAddr{IP: t.dest.IP(), Port: t.dest.TCP()}, "server", d.net.String())
+	resAddr, _ := resolved.TCPEndpoint()
+	d.log.Debug("Resolved node", "id", t.dest.ID(), "addr", resAddr, "server", d.net.String())
 	return true
 }
 
@@ -560,6 +558,7 @@ func (t *dialTask) dial(d *dialScheduler, dest *enode.Node) error {
 	dialMeter.Mark(1)
 	fd, err := d.dialer.Dial(d.ctx, t.dest)
 	if err != nil {
+		addr, _ := t.dest.TCPEndpoint()
 		var customLogFn func(msg string, ctx ...interface{})
 		// raise verbosity to warn if a dial fails in the ACN network
 		if d.net == Consensus {
@@ -567,7 +566,7 @@ func (t *dialTask) dial(d *dialScheduler, dest *enode.Node) error {
 		} else {
 			customLogFn = d.log.Trace
 		}
-		customLogFn("Dial error", "id", t.dest.ID(), "addr", nodeAddr(t.dest), "conn", t.flags, "err", cleanupDialErr(err), "server", d.net.String())
+		customLogFn("Dial error", "id", t.dest.ID(), "addr", addr, "conn", t.flags, "err", cleanupDialErr(err), "server", d.net.String())
 		dialConnectionError.Mark(1)
 		return &dialError{err}
 	}
@@ -577,7 +576,7 @@ func (t *dialTask) dial(d *dialScheduler, dest *enode.Node) error {
 
 func (t *dialTask) String() string {
 	id := t.dest.ID()
-	return fmt.Sprintf("%v %x %v:%d", t.flags, id[:8], t.dest.IP(), t.dest.TCP())
+	return fmt.Sprintf("%v %x %v:%d", t.flags, id[:8], t.dest.IPAddr(), t.dest.TCP())
 }
 
 func cleanupDialErr(err error) error {

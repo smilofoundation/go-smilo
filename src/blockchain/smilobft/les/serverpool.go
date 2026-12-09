@@ -173,7 +173,7 @@ func (pool *serverPool) start(server *p2p.Server, topic discv5.Topic) {
 	pool.loadNodes()
 	pool.connectToTrustedNodes()
 
-	if pool.server.DiscV5 != nil {
+	if pool.server.DiscoveryV5() != nil {
 		pool.discSetPeriod = make(chan time.Duration, 1)
 		pool.discNodes = make(chan *enode.Node, 100)
 		pool.discLookups = make(chan bool, 100)

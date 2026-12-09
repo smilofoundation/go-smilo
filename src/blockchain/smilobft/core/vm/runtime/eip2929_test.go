@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/params"
 )
@@ -31,7 +30,7 @@ func TestEIP2929SloadGas(t *testing.T) {
 		if yolo {
 			config.BerlinBlock = big.NewInt(0)
 		}
-		statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		statedb, err := state.New(common.Hash{}, state.NewDatabaseForTesting())
 		require.NoError(t, err)
 		statedb.SetCode(contract, code)
 		cfg := &Config{ChainConfig: config, State: statedb, GasLimit: 100000, BlockNumber: big.NewInt(1)}

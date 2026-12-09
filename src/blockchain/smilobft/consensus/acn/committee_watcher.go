@@ -60,7 +60,7 @@ func (acn *ACN) watchCommittee(ctx context.Context) {
 		for {
 			select {
 			case ev := <-chainHeadCh:
-				acn.server.SetCurrentBlockNumber(ev.Block.NumberU64())
+				acn.server.SetCurrentBlockNumber(ev.Header.Number.Uint64())
 			case ev := <-epochHeadCh:
 				committee = ev.Header.Epoch.Committee
 				// check if the local node belongs to the consensus committee.

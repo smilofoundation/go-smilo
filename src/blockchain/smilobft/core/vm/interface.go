@@ -22,23 +22,26 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/core/state"
+	"go-smilo/src/blockchain/smilobft/core/stateless"
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
 // Smilo uses a cut-down StateDB, MinimalApiState. We leave the methods in StateDB commented out so they'll produce a
 // conflict when upstream changes.
 type SmiloAPIState interface {
-	SubBalance(common.Address, *big.Int, *big.Int)
-	AddBalance(common.Address, *big.Int, *big.Int)
+	SubBalance(common.Address, *uint256.Int, *big.Int, tracing.BalanceChangeReason)
+	AddBalance(common.Address, *uint256.Int, *big.Int, tracing.BalanceChangeReason)
 
-	GetBalance(addr common.Address) *big.Int
+	GetBalance(addr common.Address) *uint256.Int
 	GetCode(addr common.Address) []byte
 	SetCode(common.Address, []byte)
 
 	SetState(addr common.Address, key, value common.Hash)
-	SetBalance(addr common.Address, amount, blockNumber *big.Int)
+	SetBalance(addr common.Address, amount *uint256.Int, blockNumber *big.Int, reason tracing.BalanceChangeReason)
 	SetStorage(addr common.Address, storage map[common.Hash]common.Hash)
 
 	GetState(a common.Address, b common.Hash) common.Hash
@@ -62,6 +65,7 @@ type SmiloAPIState interface {
 type StateDB interface {
 	SmiloAPIState
 	CreateAccount(common.Address)
+	CreateContract(common.Address)
 
 	//SubBalance(common.Address, *big.Int)
 	//AddBalance(common.Address, *big.Int)
@@ -115,6 +119,8 @@ type StateDB interface {
 
 	TxIndex() int
 	GetLogs(hash common.Hash, blockNumber uint64, blockHash common.Hash) []*types.Log
+
+	Witness() *stateless.Witness
 }
 
 // CallContext provides a basic interface for the EVM calling conventions. The EVM

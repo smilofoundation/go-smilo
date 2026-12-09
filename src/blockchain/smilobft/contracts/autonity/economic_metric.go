@@ -116,7 +116,7 @@ func (em *EconomicMetrics) SubmitEconomicMetrics(v *EconomicMetaData, stateDB *s
 
 	em.recordMetric(GlobalMetricIDGasPrice, v.Mingasprice, true)
 	em.recordMetric(GlobalMetricIDStakeSupply, v.Stakesupply, false)
-	em.recordMetric(GlobalOperatorBalanceMetricID, stateDB.GetBalance(operator), true)
+	em.recordMetric(GlobalOperatorBalanceMetricID, stateDB.GetBalance(operator).ToBig(), true)
 
 	// measure user metrics
 	if len(v.Accounts) != len(v.Usertypes) || len(v.Accounts) != len(v.Stakes) ||
@@ -142,7 +142,7 @@ func (em *EconomicMetrics) SubmitEconomicMetrics(v *EconomicMetaData, stateDB *s
 		}
 
 		em.recordMetric(stakeID, stake, false)
-		em.recordMetric(balanceID, balance, true)
+		em.recordMetric(balanceID, balance.ToBig(), true)
 		em.recordMetric(commmissionRateID, rate, false)
 	}
 

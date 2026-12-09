@@ -46,6 +46,7 @@ import (
 
 	// Force-load the tracer engines to trigger registration
 	_ "go-smilo/src/blockchain/smilobft/eth/tracers/js"
+	_ "go-smilo/src/blockchain/smilobft/eth/tracers/live"
 	_ "go-smilo/src/blockchain/smilobft/eth/tracers/native"
 )
 
@@ -169,6 +170,8 @@ var (
 		utils.DeveloperGasLimitFlag,
 		utils.DeveloperPeriodFlag,
 		utils.VMEnableDebugFlag,
+		utils.VMTraceFlag,
+		utils.VMTraceJsonConfigFlag,
 		utils.NetworkIdFlag,
 		utils.EthStatsURLFlag,
 		utils.FakePoWFlag,
@@ -201,6 +204,7 @@ var (
 		utils.PluginLocalVerifyFlag,
 		utils.PluginPublicKeyFlag,
 		utils.AllowedFutureBlockTimeFlag,
+		utils.CollectWitnessFlag,
 		// End-Quorum
 	}, utils.NetworkFlags, utils.DatabaseFlags)
 

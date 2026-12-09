@@ -17,8 +17,6 @@
 package core
 
 import (
-	"github.com/ethereum/go-ethereum/common"
-
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
 
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -34,16 +32,16 @@ type NewMinedBlockEvent struct{ Block *types.Block }
 type RemovedLogsEvent struct{ Logs []*types.Log }
 
 type ChainEvent struct {
-	Block *types.Block
-	Hash  common.Hash
-	Logs  []*types.Log
+	Header *types.Header
 }
 
 type ChainSideEvent struct {
 	Block *types.Block
 }
 
-type ChainHeadEvent struct{ Block *types.Block }
+type ChainHeadEvent struct {
+	Header *types.Header
+}
 
 // WhitelistEvent is posted when the list of authorized enodes is updated.
 type WhitelistEvent struct{ Whitelist []*enode.Node }

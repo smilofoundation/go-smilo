@@ -17,6 +17,7 @@
 package backend
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"bytes"
 	"context"
@@ -33,6 +34,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
@@ -426,10 +428,10 @@ func AccumulateRewards(communityAddress string, state *state.StateDB, header *ty
 		// Accumulate the rewards to community
 		if communityAddress != "" {
 			rewardForCommunity := new(big.Int).Div(blockReward, big.NewInt(4))
-			state.AddBalance(common.HexToAddress(communityAddress), rewardForCommunity, header.Number)
+			state.AddBalance(common.HexToAddress(communityAddress), uint256.MustFromBig(rewardForCommunity), header.Number, tracing.BalanceIncreaseRewardMineBlock)
 			log.Info("$$$$$$$$$$$$$$$$$$$$$ AccumulateRewards, adding reward to community ", "rewardForCommunity", rewardForCommunity, "communityAddress", communityAddress)
 		}
-		state.AddBalance(header.Coinbase, reward, header.Number)
+		state.AddBalance(header.Coinbase, uint256.MustFromBig(reward), header.Number, tracing.BalanceIncreaseRewardMineBlock)
 	}
 }
 
@@ -473,7 +475,7 @@ func (sb *Backend) Finalize(chain consensus.ChainReader, header *types.Header, s
 	header.UncleHash = nilUncleHash
 
 	// Assemble and return the final block for sealing
-	return types.NewBlockWithWithdrawals(header, txs, nil, receipts, withdrawals, trie.NewStackTrie(nil)), nil
+	return types.NewBlock(header, &types.Body{Transactions: txs, Withdrawals: withdrawals}, receipts, trie.NewStackTrie(nil)), nil
 }
 
 func (sb *Backend) getValidators(header *types.Header, chain consensus.ChainReader, state *state.StateDB) ([]common.Address, error) {

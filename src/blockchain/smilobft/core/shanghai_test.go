@@ -1,16 +1,17 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"errors"
 	"math"
 	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -51,9 +52,9 @@ func TestShanghaiInitCodeLimit(t *testing.T) {
 		c.LondonBlock = new(big.Int) // the timestamp forks need London
 	})
 	apply := func(time int64, size int) error {
-		statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		statedb, err := state.New(common.Hash{}, state.NewDatabaseForTesting())
 		require.NoError(t, err)
-		statedb.SetBalance(from, new(big.Int).Mul(big.NewInt(1000000), big.NewInt(params.Ether)), big.NewInt(0))
+		statedb.SetBalance(from, uint256.MustFromBig(new(big.Int).Mul(big.NewInt(1000000), big.NewInt(params.Ether))), big.NewInt(0), tracing.BalanceChangeUnspecified)
 		evm := vm.NewEVM(vm.BlockContext{
 			CanTransfer: CanTransfer, Transfer: Transfer, GetHash: func(uint64) common.Hash { return common.Hash{} },
 			Coinbase: coinbase, BlockNumber: big.NewInt(1000), Time: big.NewInt(time), GasLimit: math.MaxUint64,
@@ -91,18 +92,18 @@ func TestValidateBodyWithdrawals(t *testing.T) {
 	wrong := common.Hash{9}
 
 	// not a Shanghai block: no list allowed
-	block := types.NewBlockWithHeader(header(nil)).WithWithdrawals([]*types.Withdrawal{})
+	block := types.NewBlockWithHeader(header(nil)).WithBody(types.Body{Withdrawals: []*types.Withdrawal{}})
 	require.EqualError(t, blockchain.validator.ValidateBody(block), "withdrawals present in block body")
 	// a Shanghai block without the list
 	block = types.NewBlockWithHeader(header(&listHash))
 	require.EqualError(t, blockchain.validator.ValidateBody(block), "missing withdrawals in block body")
 	// a list which is not the one of the header
-	block = types.NewBlockWithHeader(header(&wrong)).WithWithdrawals(list)
+	block = types.NewBlockWithHeader(header(&wrong)).WithBody(types.Body{Withdrawals: list})
 	err = blockchain.validator.ValidateBody(block)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "withdrawals root hash mismatch")
 	// the list of the header: the withdrawals are not what is wrong
-	block = types.NewBlockWithHeader(header(&listHash)).WithWithdrawals(list)
+	block = types.NewBlockWithHeader(header(&listHash)).WithBody(types.Body{Withdrawals: list})
 	if err := blockchain.validator.ValidateBody(block); err != nil {
 		require.NotContains(t, err.Error(), "withdrawals")
 	}

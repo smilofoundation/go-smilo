@@ -1,6 +1,7 @@
 package autonity_tendermint_0130
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"errors"
 	"fmt"
 	stdmath "math"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/holiman/uint256"
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/params"
@@ -93,12 +95,16 @@ func executeGenesisSequence(genesisConfig *params.ChainConfig, genesisBonds Gene
 		if err != nil {
 			return fmt.Errorf("failed to pack parameters: %w", err)
 		}
-		if value.BitLen() != 0 && evm.StateDB.GetBalance(params.DeployerAddress).Cmp(value) < 0 {
-			evm.StateDB.AddBalance(params.DeployerAddress, value, big.NewInt(0))
+		valueU256, overflow := uint256.FromBig(value)
+		if overflow {
+			return fmt.Errorf("value of the contract at %s exceeds 256 bits", address.Hex())
+		}
+		if !valueU256.IsZero() && evm.StateDB.GetBalance(params.DeployerAddress).Cmp(valueU256) < 0 {
+			evm.StateDB.AddBalance(params.DeployerAddress, valueU256, big.NewInt(0), tracing.BalanceIncreaseGenesisBalance)
 		}
 		data := append(bytecode, constructorParams...)
 		gas := uint64(stdmath.MaxUint64)
-		ret, addr, _, err := evm.Create(vm.AccountRef(params.DeployerAddress), data, gas, value, false)
+		ret, addr, _, err := evm.Create(vm.AccountRef(params.DeployerAddress), data, gas, valueU256, false)
 		if err != nil {
 			// a constructor which reverts says why
 			return newErrorWithRevertReason(err, ret)
@@ -121,7 +127,7 @@ func executeGenesisSequence(genesisConfig *params.ChainConfig, genesisBonds Gene
 			return nil, fmt.Errorf("failed to pack parameters for method: %s %w", method, err)
 		}
 		gas := uint64(stdmath.MaxUint64)
-		packedResult, _, err := evm.Call(vm.AccountRef(origin), contractAddress, packedArgs, gas, common.Big0, false)
+		packedResult, _, err := evm.Call(vm.AccountRef(origin), contractAddress, packedArgs, gas, new(uint256.Int), false)
 		return packedResult, err
 	}
 

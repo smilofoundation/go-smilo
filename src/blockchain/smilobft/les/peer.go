@@ -31,7 +31,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common/mclock"
 
-	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/params"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -593,7 +593,7 @@ func (p *peer) Handshake(td *big.Int, head common.Hash, headNum uint64, genesis 
 
 			// If local ethereum node is running in archive mode, advertise ourselves we have
 			// all version state data. Otherwise only recent state is available.
-			stateRecent := uint64(core.TriesInMemory - 4)
+			stateRecent := uint64(state.TriesInMemory - 4)
 			if server.archiveMode {
 				stateRecent = 0
 			}

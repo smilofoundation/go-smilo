@@ -10,6 +10,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/metrics"
+	"github.com/holiman/uint256"
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130/bindings"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -80,7 +81,7 @@ func AutonityContractCall(autonityAbi *abi.ABI, evm *vm.EVM, function string, re
 		params.AutonityContractAddress,
 		packedArgs,
 		stdmath.MaxUint64,
-		common.Big0,
+		new(uint256.Int),
 		false,
 	)
 	if err != nil {

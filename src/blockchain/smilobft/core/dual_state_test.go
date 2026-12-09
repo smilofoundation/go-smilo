@@ -17,6 +17,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 
@@ -24,6 +25,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/core/state"
@@ -134,8 +136,8 @@ func TestDualState(t *testing.T) {
 
 			db := rawdb.NewMemoryDatabase()
 
-			privateState, _ := state.New(common.Hash{}, state.NewDatabase(db), nil)
-			publicState, _ := state.New(common.Hash{}, state.NewDatabase(db), nil)
+			privateState, _ := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
+			publicState, _ := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 
 			if test.firstState == "vault" {
 				privateState.SetCode(common.Address{2}, common.Hex2Bytes(test.firstStateCode))
@@ -155,7 +157,7 @@ func TestDualState(t *testing.T) {
 			ctx := NewEVMBlockContext(&dualStateTestHeader, nil, &author)
 			txCtx := NewEVMTxContext(msg.message())
 			env := vm.NewEVM(ctx, txCtx, publicState, privateState, &params.ChainConfig{}, vm.Config{})
-			env.Call(vm.AccountRef(author), callAddr, msg.data, msg.gas, new(big.Int), true)
+			env.Call(vm.AccountRef(author), callAddr, msg.data, msg.gas, new(uint256.Int), true)
 
 			if test.expectedState == "vault" {
 				value := privateState.GetState(test.expectedStateAddr, common.Hash{})
@@ -205,7 +207,7 @@ func verifyStaticCall(t *testing.T, privateState *state.StateDB, publicState *st
 		ByzantiumBlock: new(big.Int),
 	}, vm.Config{})
 
-	ret, _, err := env.Call(vm.AccountRef(author), callerAddress, msg.data, msg.gas, new(big.Int), true)
+	ret, _, err := env.Call(vm.AccountRef(author), callerAddress, msg.data, msg.gas, new(uint256.Int), true)
 
 	if err != nil {
 		t.Fatalf("Call error: %s", err)
@@ -219,7 +221,7 @@ func verifyStaticCall(t *testing.T, privateState *state.StateDB, publicState *st
 func TestStaticCall_whenPublicToPublic(t *testing.T) {
 	db := rawdb.NewMemoryDatabase()
 
-	publicState, _ := state.New(common.Hash{}, state.NewDatabase(db), nil)
+	publicState, _ := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 	publicState.SetCode(callerAddress, common.Hex2Bytes(callerContractCode))
 	publicState.SetCode(calleeAddress, common.Hex2Bytes(calleeContractCode))
 
@@ -229,10 +231,10 @@ func TestStaticCall_whenPublicToPublic(t *testing.T) {
 func TestStaticCall_whenPublicToPrivateInTheParty(t *testing.T) {
 	db := rawdb.NewMemoryDatabase()
 
-	privateState, _ := state.New(common.Hash{}, state.NewDatabase(db), nil)
+	privateState, _ := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 	privateState.SetCode(calleeAddress, common.Hex2Bytes(calleeContractCode))
 
-	publicState, _ := state.New(common.Hash{}, state.NewDatabase(db), nil)
+	publicState, _ := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 	publicState.SetCode(callerAddress, common.Hex2Bytes(callerContractCode))
 
 	verifyStaticCall(t, privateState, publicState, common.Hash{10})
@@ -242,9 +244,9 @@ func TestStaticCall_whenPublicToPrivateNotInTheParty(t *testing.T) {
 
 	db := rawdb.NewMemoryDatabase()
 
-	privateState, _ := state.New(common.Hash{}, state.NewDatabase(db), nil)
+	privateState, _ := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 
-	publicState, _ := state.New(common.Hash{}, state.NewDatabase(db), nil)
+	publicState, _ := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 	publicState.SetCode(callerAddress, common.Hex2Bytes(callerContractCode))
 
 	verifyStaticCall(t, privateState, publicState, common.Hash{0})
@@ -253,10 +255,10 @@ func TestStaticCall_whenPublicToPrivateNotInTheParty(t *testing.T) {
 func TestStaticCall_whenPrivateToPublic(t *testing.T) {
 	db := rawdb.NewMemoryDatabase()
 
-	privateState, _ := state.New(common.Hash{}, state.NewDatabase(db), nil)
+	privateState, _ := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 	privateState.SetCode(callerAddress, common.Hex2Bytes(callerContractCode))
 
-	publicState, _ := state.New(common.Hash{}, state.NewDatabase(db), nil)
+	publicState, _ := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 	publicState.SetCode(calleeAddress, common.Hex2Bytes(calleeContractCode))
 
 	verifyStaticCall(t, privateState, publicState, common.Hash{10})

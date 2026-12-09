@@ -9,6 +9,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
 	"go-smilo/src/blockchain/smilobft/cmn"
@@ -21,8 +22,8 @@ import (
 
 func NewAutonityContract(
 	bc Blockchainer,
-	canTransfer func(db vm.StateDB, addr common.Address, amount *big.Int) bool,
-	transfer func(db vm.StateDB, sender, recipient common.Address, amount, blockNumber *big.Int),
+	canTransfer func(db vm.StateDB, addr common.Address, amount *uint256.Int) bool,
+	transfer func(db vm.StateDB, sender, recipient common.Address, amount *uint256.Int, blockNumber *big.Int),
 	GetHashFn func(ref *types.Header, chain ChainContext) func(n uint64) common.Hash,
 ) *Contract {
 	return &Contract{
@@ -60,8 +61,8 @@ type Contract struct {
 	SavedValidatorsRetriever func(i uint64) ([]common.Address, error)
 	metrics                  EconomicMetrics
 
-	canTransfer func(db vm.StateDB, addr common.Address, amount *big.Int) bool
-	transfer    func(db vm.StateDB, sender, recipient common.Address, amount, blockNumber *big.Int)
+	canTransfer func(db vm.StateDB, addr common.Address, amount *uint256.Int) bool
+	transfer    func(db vm.StateDB, sender, recipient common.Address, amount *uint256.Int, blockNumber *big.Int)
 	GetHashFn   func(ref *types.Header, chain ChainContext) func(n uint64) common.Hash
 	sync.RWMutex
 }
@@ -91,7 +92,7 @@ func (ac *Contract) MeasureMetricsOfNetworkEconomic(header *types.Header, stateD
 	}
 
 	// call evm.
-	value := new(big.Int).SetUint64(0x00)
+	value := new(uint256.Int)
 	ret, _, vmerr := evm.Call(sender, ac.Address(), input, gas, value, false)
 	log.Debug("bytes return from contract: ", ret)
 	if vmerr != nil {
@@ -130,6 +131,9 @@ func (ac *Contract) getEVM(header *types.Header, origin common.Address, statedb 
 		GasPrice: new(big.Int).SetUint64(0x0),
 	}
 	vmConfig := *ac.bc.GetVMConfig()
+	// The contract calls of the blocks (Finalize, the protocol contracts) belong to no transaction: the tracing
+	// hooks of the live tracer, which have a start and an end for a transaction only, are not called for them.
+	vmConfig.Tracer = nil
 	evm := vm.NewEVM(evmContext, txContext, statedb, statedb, ac.bc.Config(), vmConfig)
 	return evm
 }
@@ -175,7 +179,7 @@ func (ac *Contract) DeployAutonityContract(chain consensus.ChainHeaderReader, he
 	//We need to append to data the constructor's parameters
 	data := append(contractBytecode, constructorParams...)
 	gas := uint64(0xFFFFFFFF)
-	value := new(big.Int).SetUint64(0x00)
+	value := new(uint256.Int)
 
 	// Deploy the Autonity contract
 	_, contractAddress, _, vmerr := evm.Create(sender, data, gas, value, false)
@@ -208,7 +212,7 @@ func (ac *Contract) ContractGetValidators(chain consensus.ChainHeaderReader, hea
 		return nil, err
 	}
 
-	value := new(big.Int).SetUint64(0x00)
+	value := new(uint256.Int)
 
 	log.Debug("Autonity Contract GetValidators",
 		"header Number", header.Number.Int64(),
@@ -332,7 +336,7 @@ func (ac *Contract) callGetMinimumGasPrice(state *state.StateDB, header *types.H
 		return 0, err
 	}
 
-	value := new(big.Int).SetUint64(0x00)
+	value := new(uint256.Int)
 	ret, _, vmerr := evm.Call(sender, ac.Address(), input, gas, value, false)
 	if vmerr != nil {
 		log.Error("Error Autonity Contract getMinimumGasPrice()")
@@ -365,7 +369,11 @@ func (ac *Contract) callSetMinimumGasPrice(state, vaultstate *state.StateDB, hea
 		return err
 	}
 
-	_, _, vmerr := evm.Call(sender, ac.Address(), input, gas, price, false)
+	priceU256, overflow := uint256.FromBig(price)
+	if overflow {
+		return vm.ErrInsufficientBalance
+	}
+	_, _, vmerr := evm.Call(sender, ac.Address(), input, gas, priceU256, false)
 	if vmerr != nil {
 		log.Error("Error Autonity Contract getMinimumGasPrice()")
 		return vmerr
@@ -399,7 +407,7 @@ func (ac *Contract) callPerformRedistribution(state *state.StateDB, header *type
 		return err
 	}
 
-	value := new(big.Int).SetUint64(0x00)
+	value := new(uint256.Int)
 
 	ret, _, vmerr := evm.Call(sender, ac.Address(), input, gas, value, false)
 	if vmerr != nil {

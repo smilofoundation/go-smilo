@@ -80,3 +80,54 @@ func TestRegisteringTendermintPrecompilesWhileEVMsRun(t *testing.T) {
 	}
 	PrecompiledContractRWMutex.Unlock()
 }
+
+// An EVM which has its precompiled contracts set (eth_simulateV1) has only those. The set it gives for that is
+// the one it has: on a Tendermint chain the contracts of the protocol are in it, so that the calls to the
+// Autonity contracts still work when the set is passed back.
+func TestSetPrecompiles(t *testing.T) {
+	address := common.BytesToAddress([]byte{251})
+	RegisterTendermintPrecompiles(map[common.Address]PrecompiledContract{address: fakePrecompile{}})
+	defer func() {
+		PrecompiledContractRWMutex.Lock()
+		delete(tendermintPrecompiles, address)
+		PrecompiledContractRWMutex.Unlock()
+	}()
+	newEVM := func(config *params.ChainConfig) *EVM {
+		return NewEVM(BlockContext{BlockNumber: big.NewInt(1), Time: big.NewInt(1)}, TxContext{}, nil, nil, config, Config{})
+	}
+	tendermint := *params.TestChainConfig
+	tendermint.Tendermint = &params.TendermintConfig{}
+	other := *params.TestChainConfig
+
+	ecrecover := common.BytesToAddress([]byte{1})
+	for name, config := range map[string]*params.ChainConfig{"tendermint": &tendermint, "other": &other} {
+		evm := newEVM(config)
+		set := evm.ActivePrecompiledContracts()
+		_, has := set[ecrecover]
+		require.True(t, has, "%s: ecrecover is in the set", name)
+		_, has = set[address]
+		require.Equal(t, config.Tendermint != nil, has, "%s: contract of the protocol in the set", name)
+		_, has = set[checkEnodeAddress]
+		require.Equal(t, config.Tendermint != nil, has, "%s: checkEnode in the set", name)
+		// it is a copy
+		delete(set, ecrecover)
+		_, ok := evm.precompile(ecrecover)
+		require.True(t, ok, "%s: the set is a copy", name)
+		// the same set gives the same precompiled contracts
+		evm.SetPrecompiles(evm.ActivePrecompiledContracts())
+		for addr := range evm.ActivePrecompiledContracts() {
+			_, ok := evm.precompile(addr)
+			require.True(t, ok, "%s: %x after SetPrecompiles", name, addr)
+		}
+		_, ok = evm.precompile(address)
+		require.Equal(t, config.Tendermint != nil, ok, "%s: contract of the protocol after SetPrecompiles", name)
+		// a set which has less has less, also for the contracts of the protocol
+		evm.SetPrecompiles(PrecompiledContracts{ecrecover: &ecrecover_{}})
+		_, ok = evm.precompile(address)
+		require.False(t, ok, "%s: removed contract is gone", name)
+		_, ok = evm.precompile(common.BytesToAddress([]byte{2}))
+		require.False(t, ok, "%s: sha256 is gone", name)
+	}
+}
+
+type ecrecover_ = ecrecover

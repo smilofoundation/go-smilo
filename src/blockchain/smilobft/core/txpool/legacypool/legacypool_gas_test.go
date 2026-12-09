@@ -1,6 +1,7 @@
 package legacypool
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core"
 	"math/big"
 	"testing"
@@ -8,9 +9,9 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/event"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/params"
 )
@@ -24,7 +25,7 @@ type configuredChain struct {
 func (c configuredChain) Config() *params.ChainConfig { return c.config }
 
 func poolWithConfig(config *params.ChainConfig) (*LegacyPool, *state.StateDB) {
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	chain := configuredChain{newTestBlockChain(1000000, statedb, new(event.Feed)), config}
 	return NewTxPool(testTxPoolConfig, config, chain), statedb
 }
@@ -39,7 +40,7 @@ func TestPoolChecksSmiloPayOnAutonityChains(t *testing.T) {
 
 	key, _ := crypto.GenerateKey()
 	from := crypto.PubkeyToAddress(key.PublicKey)
-	statedb.AddBalance(from, big.NewInt(1000000000), big.NewInt(0))
+	statedb.AddBalance(from, uint256.NewInt(1000000000), big.NewInt(0), tracing.BalanceChangeUnspecified)
 
 	tx := pricedTransaction(0, 100000, big.NewInt(1), key)
 	require.Equal(t, core.ErrInsufficientSmiloPay, pool.AddRemote(tx))
@@ -56,7 +57,7 @@ func TestPoolWithoutGas(t *testing.T) {
 	defer pool.Stop()
 
 	key, _ := crypto.GenerateKey()
-	statedb.AddBalance(crypto.PubkeyToAddress(key.PublicKey), big.NewInt(1000), big.NewInt(0))
+	statedb.AddBalance(crypto.PubkeyToAddress(key.PublicKey), uint256.NewInt(1000), big.NewInt(0), tracing.BalanceChangeUnspecified)
 
 	require.Equal(t, core.ErrInvalidGasPrice, pool.AddRemote(pricedTransaction(0, 100000, big.NewInt(1), key)))
 	require.NoError(t, pool.AddRemote(pricedTransaction(0, 100000, big.NewInt(0), key)))

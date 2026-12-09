@@ -1,15 +1,16 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"errors"
 	"math"
 	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -25,7 +26,7 @@ func TestInsufficientFundsErrorNamesTheAccount(t *testing.T) {
 		sender     = common.HexToAddress("0x1111")
 		gasPrice   = big.NewInt(1000)
 		gasLimit   = uint64(21000)
-		statedb, _ = state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		statedb, _ = state.New(common.Hash{}, state.NewDatabaseForTesting())
 	)
 	statedb.SetSmiloPay(sender, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
 	require.Equal(t, 0, statedb.GetBalance(sender).Sign())
@@ -55,9 +56,9 @@ func TestBalanceCoversGasAndValueTogether(t *testing.T) {
 		header   = &types.Header{Number: big.NewInt(100), Time: 1, Difficulty: big.NewInt(1), GasLimit: 1000000}
 	)
 	apply := func(balance *big.Int) error {
-		statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 		statedb.SetSmiloPay(sender, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
-		statedb.SetBalance(sender, balance, big.NewInt(0))
+		statedb.SetBalance(sender, uint256.MustFromBig(balance), big.NewInt(0), tracing.BalanceChangeUnspecified)
 		msg := newTestMessage(sender, &common.Address{2}, 0, value, gasLimit, gasPrice, gasPrice, gasPrice, nil, nil, true)
 		evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})
 		_, err := ApplyMessage(evm, msg, new(GasPool).AddGas(header.GasLimit))
@@ -83,7 +84,7 @@ func TestSenderWithCodeIsRefused(t *testing.T) {
 		header = &types.Header{Number: big.NewInt(100), Time: 1, Difficulty: big.NewInt(1), GasLimit: 1000000}
 	)
 	apply := func(isFake bool) error {
-		statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 		statedb.SetCode(sender, []byte{0xB0, 0xB0, 0xFA, 0xCE})
 		msg := newTestMessage(sender, &common.Address{2}, 0, new(big.Int), 21000, new(big.Int), new(big.Int), new(big.Int), nil, nil, isFake)
 		evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})
@@ -112,9 +113,9 @@ func TestNonceMaxIsRefused(t *testing.T) {
 		header   = &types.Header{Number: big.NewInt(100), Time: 1, Difficulty: big.NewInt(1), GasLimit: 1000000}
 	)
 	apply := func(nonce uint64) error {
-		statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 		statedb.SetSmiloPay(sender, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
-		statedb.SetBalance(sender, big.NewInt(1e9), big.NewInt(0))
+		statedb.SetBalance(sender, uint256.NewInt(uint64(1e9)), big.NewInt(0), tracing.BalanceChangeUnspecified)
 		statedb.SetNonce(sender, nonce)
 		msg := newTestMessage(sender, &common.Address{2}, nonce, new(big.Int), 21000, gasPrice, gasPrice, gasPrice, nil, nil, false)
 		evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})
@@ -133,10 +134,10 @@ func TestCreateFromNonceMaxOverflows(t *testing.T) {
 		sender = common.HexToAddress("0x1111")
 		header = &types.Header{Number: big.NewInt(100), Time: 1, Difficulty: big.NewInt(1), GasLimit: 1000000}
 	)
-	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	statedb.SetNonce(sender, math.MaxUint64)
 	evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), vm.TxContext{Origin: sender}, statedb, statedb, params.TestChainConfig, vm.Config{})
-	_, _, _, err := evm.Create(vm.AccountRef(sender), []byte{0x00}, 100000, new(big.Int), false)
+	_, _, _, err := evm.Create(vm.AccountRef(sender), []byte{0x00}, 100000, new(uint256.Int), false)
 	require.Equal(t, vm.ErrNonceUintOverflow, err)
 	require.Equal(t, uint64(math.MaxUint64), statedb.GetNonce(sender), "the nonce did not wrap")
 }

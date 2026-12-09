@@ -373,6 +373,7 @@ func newTestMessage(from common.Address, to *common.Address, nonce uint64, amoun
 		GasTipCap:         gasTipCap,
 		Data:              data,
 		AccessList:        accessList,
-		SkipAccountChecks: skipAccountChecks,
+		SkipNonceChecks:  skipAccountChecks,
+		SkipFromEOACheck: skipAccountChecks,
 	}
 }

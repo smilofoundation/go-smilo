@@ -33,6 +33,7 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"go-smilo/src/blockchain/smilobft/core/txpool/legacypool"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -291,7 +292,7 @@ func TestGetStaleCodeLes2(t *testing.T) { testGetStaleCode(t, 2) }
 func TestGetStaleCodeLes3(t *testing.T) { testGetStaleCode(t, 3) }
 
 func testGetStaleCode(t *testing.T, protocol int) {
-	server, tearDown := newServerEnv(t, core.TriesInMemory+4, protocol, nil)
+	server, tearDown := newServerEnv(t, state.TriesInMemory+4, protocol, nil)
 	defer tearDown()
 	bc := server.pm.blockchain.(*core.BlockChain)
 
@@ -366,7 +367,7 @@ func testGetProofs(t *testing.T, protocol int) {
 	// Send the proof request and verify the response
 	cost := server.tPeer.GetRequestCost(GetProofsV2Msg, len(proofreqs))
 	sendRequest(server.tPeer.app, GetProofsV2Msg, 42, cost, proofreqs)
-	if err := expectResponse(server.tPeer.app, ProofsV2Msg, 42, testBufLimit, proofsV2.List()); err != nil {
+	if err := expectResponse(server.tPeer.app, ProofsV2Msg, 42, testBufLimit, proofList(proofsV2.List())); err != nil {
 		t.Errorf("proofs mismatch: %v", err)
 	}
 }
@@ -402,7 +403,7 @@ func testGetProofsSameBlockMissingAccount(t *testing.T, protocol int) {
 
 	cost := server.tPeer.GetRequestCost(GetProofsV2Msg, len(reqs))
 	sendRequest(server.tPeer.app, GetProofsV2Msg, 42, cost, reqs)
-	if err := expectResponse(server.tPeer.app, ProofsV2Msg, 42, testBufLimit, expected.List()); err != nil {
+	if err := expectResponse(server.tPeer.app, ProofsV2Msg, 42, testBufLimit, proofList(expected.List())); err != nil {
 		t.Errorf("proofs mismatch: %v", err)
 	}
 }
@@ -412,7 +413,7 @@ func TestGetStaleProofLes2(t *testing.T) { testGetStaleProof(t, 2) }
 func TestGetStaleProofLes3(t *testing.T) { testGetStaleProof(t, 3) }
 
 func testGetStaleProof(t *testing.T, protocol int) {
-	server, tearDown := newServerEnv(t, core.TriesInMemory+4, protocol, nil)
+	server, tearDown := newServerEnv(t, state.TriesInMemory+4, protocol, nil)
 	defer tearDown()
 	bc := server.pm.blockchain.(*core.BlockChain)
 
@@ -433,7 +434,7 @@ func testGetStaleProof(t *testing.T, protocol int) {
 			proofsV2 := trienode.NewProofSet()
 			t, _ := trie.New(trie.StateTrieID(header.Root), server.backend.Blockchain().TrieDB())
 			t.Prove(account, proofsV2)
-			expected = proofsV2.List()
+			expected = proofList(proofsV2.List())
 		}
 		if err := expectResponse(server.tPeer.app, ProofsV2Msg, 42, testBufLimit, expected); err != nil {
 			t.Errorf("codes mismatch: %v", err)

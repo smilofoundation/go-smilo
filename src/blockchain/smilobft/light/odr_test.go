@@ -17,6 +17,7 @@
 package light
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"bytes"
 	"context"
 	"errors"
@@ -30,6 +31,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/core"
@@ -160,7 +162,7 @@ func odrAccounts(ctx context.Context, db ethdb.Database, bc *core.BlockChain, lc
 		st = NewState(ctx, header, lc.Odr())
 	} else {
 		header := bc.GetHeaderByHash(bhash)
-		st, _ = state.New(header.Root, state.NewDatabase(db), nil)
+		st, _ = state.New(header.Root, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 	}
 
 	var res []byte
@@ -194,11 +196,11 @@ func odrContractCall(ctx context.Context, db ethdb.Database, bc *core.BlockChain
 		} else {
 			chain = bc
 			header = bc.GetHeaderByHash(bhash)
-			st, _ = state.New(header.Root, state.NewDatabase(db), nil)
+			st, _ = state.New(header.Root, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 		}
 
 		// Perform read-only call.
-		st.SetBalance(testBankAddress, math.MaxBig256, header.Number)
+		st.SetBalance(testBankAddress, uint256.MustFromBig(math.MaxBig256), header.Number, tracing.BalanceChangeUnspecified)
 		msg := &core.Message{
 			From:              testBankAddress,
 			To:                &testContractAddr,
@@ -208,7 +210,8 @@ func odrContractCall(ctx context.Context, db ethdb.Database, bc *core.BlockChain
 			GasFeeCap:         new(big.Int),
 			GasTipCap:         new(big.Int),
 			Data:              data,
-			SkipAccountChecks: true,
+			SkipNonceChecks:  true,
+			SkipFromEOACheck: true,
 		}
 		txContext := core.NewEVMTxContext(msg)
 		context := core.NewEVMBlockContext(header, chain, nil)

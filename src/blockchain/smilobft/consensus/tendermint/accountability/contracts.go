@@ -23,6 +23,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/holiman/uint256"
 )
 
 // precompiled contracts to be call by autonity contract to verify on-chain proofs of accountability events, they are
@@ -998,7 +999,7 @@ func committeeByHeight(height uint64, evm *vm.EVM, caller common.Address) (*type
 		return nil, err
 	}
 	// Todo(scott): consider using the existing call on the for callEpochByHeight from the autonity package
-	ret, _, err := evm.Call(vm.AccountRef(caller), params.AutonityContractAddress, packedArgs, gas, new(big.Int), false)
+	ret, _, err := evm.Call(vm.AccountRef(caller), params.AutonityContractAddress, packedArgs, gas, new(uint256.Int), false)
 	if err != nil {
 		return nil, err
 	}

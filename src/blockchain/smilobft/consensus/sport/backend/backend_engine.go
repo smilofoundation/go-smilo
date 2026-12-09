@@ -326,7 +326,7 @@ func (sb *backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 			if snap.checkVote(address, authorize) {
 
 				//check that the address have 10k smilos in it
-				if statedb.GetBalance(address).Cmp(big.NewInt(sb.config.MinFunds)) < 0 {
+				if statedb.GetBalance(address).ToBig().Cmp(big.NewInt(sb.config.MinFunds)) < 0 {
 					log.Error("Could not Prepare candidate, failed to check that the address have enough smilos in it",
 						"error", core.ErrInsufficientFunds.Error(), "address", address)
 				} else {
@@ -406,7 +406,7 @@ func (sb *backend) Finalize(chain consensus.ChainReader, header *types.Header, s
 	header.UncleHash = nilUncleHash
 
 	// Assemble and return the final block for sealing
-	return types.NewBlockWithWithdrawals(header, txs, nil, receipts, withdrawals, trie.NewStackTrie(nil)), nil
+	return types.NewBlock(header, &types.Body{Transactions: txs, Withdrawals: withdrawals}, receipts, trie.NewStackTrie(nil)), nil
 }
 
 // Seal (clique override) generates a new block for the given input block with the local miner's seal place on top.

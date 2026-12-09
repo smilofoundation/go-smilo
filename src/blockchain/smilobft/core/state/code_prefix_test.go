@@ -1,6 +1,7 @@
 package state
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -23,7 +24,7 @@ func TestContractCodeKeyLayouts(t *testing.T) {
 	legacyHash := crypto.Keccak256Hash(legacy)
 	require.NoError(t, disk.Put(legacyHash.Bytes(), legacy))
 
-	db := NewDatabase(disk)
+	db := NewDatabase(triedb.NewDatabase(disk, nil), nil)
 	code, err := db.ContractCode(common.Address{}, legacyHash)
 	require.NoError(t, err)
 	assert.Equal(t, legacy, code, "code under the bare hash is read")
@@ -34,7 +35,7 @@ func TestContractCodeKeyLayouts(t *testing.T) {
 	// code written now
 	fresh := []byte{0x60, 0x02, 0x60, 0x00}
 	freshHash := crypto.Keccak256Hash(fresh)
-	statedb, err := New(common.Hash{}, db, nil)
+	statedb, err := New(common.Hash{}, db)
 	require.NoError(t, err)
 	addr := common.Address{0xaa}
 	statedb.SetCode(addr, fresh)
@@ -47,7 +48,7 @@ func TestContractCodeKeyLayouts(t *testing.T) {
 	assert.False(t, bare, "new code has no key of the bare hash")
 
 	// a database opened again on the same disk reads both
-	again := NewDatabase(disk)
+	again := NewDatabase(triedb.NewDatabase(disk, nil), nil)
 	for _, want := range [][]byte{legacy, fresh} {
 		got, err := again.ContractCode(common.Address{}, crypto.Keccak256Hash(want))
 		require.NoError(t, err)

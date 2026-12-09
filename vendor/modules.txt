@@ -211,7 +211,7 @@ github.com/holiman/billy
 # github.com/holiman/bloomfilter/v2 v2.0.3
 ## explicit
 github.com/holiman/bloomfilter/v2
-# github.com/holiman/uint256 v1.2.2
+# github.com/holiman/uint256 v1.2.4
 ## explicit
 github.com/holiman/uint256
 # github.com/howeyc/fsnotify v0.9.0

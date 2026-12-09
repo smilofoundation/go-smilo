@@ -1,15 +1,16 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"math"
 	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -67,10 +68,10 @@ func TestFeeRules(t *testing.T) {
 	for _, c := range cases {
 		c := c
 		t.Run(c.name, func(t *testing.T) {
-			statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+			statedb, err := state.New(common.Hash{}, state.NewDatabaseForTesting())
 			require.NoError(t, err)
 			start := new(big.Int).Mul(big.NewInt(1000000), big.NewInt(params.Ether))
-			statedb.SetBalance(from, start, big.NewInt(0))
+			statedb.SetBalance(from, uint256.MustFromBig(start), big.NewInt(0), tracing.BalanceChangeUnspecified)
 			if c.reverts {
 				statedb.SetCode(to, []byte{0x60, 0x00, 0x60, 0x00, 0xfd}) // REVERT
 			}
@@ -91,7 +92,7 @@ func TestFeeRules(t *testing.T) {
 			require.True(t, used >= 21000 && used < gasLimit, "used %d", used)
 
 			cost := new(big.Int).Mul(new(big.Int).SetUint64(used), big.NewInt(price))
-			lost := new(big.Int).Sub(start, statedb.GetBalance(from))
+			lost := new(big.Int).Sub(start, statedb.GetBalance(from).ToBig())
 			spent := new(big.Int).Sub(payBefore, statedb.GetSmiloPay(from, block))
 
 			// SmiloPay pays for the gas which was used, never for the whole limit
@@ -121,7 +122,7 @@ func TestFeeRules(t *testing.T) {
 func TestPrivateTransactionWithGasPriceRefused(t *testing.T) {
 	config := feeTestConfig(func(c *params.ChainConfig) { c.Sport = &params.SportConfig{} })
 	apply := func(price int64) error {
-		statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		statedb, err := state.New(common.Hash{}, state.NewDatabaseForTesting())
 		require.NoError(t, err)
 		tx := types.NewTransaction(0, common.Address{2}, new(big.Int), 100000, big.NewInt(price), make([]byte, 64))
 		tx.SetPrivate()

@@ -593,12 +593,13 @@ func (self *worker) commitNewWork(timestamp int64) {
 		header.Coinbase = self.coinbase
 	}
 	self.setBaseFee(header, parent)
-	// The blob gas and the beacon root of the Cancun fork. The BFT engines have no beacon chain: the root is the zero hash.
-	setCancunFields(self.chainConfig, header, parent.Header(), nil)
 	if err := self.engine.Prepare(self.chain, header); err != nil {
 		log.Error("Failed to prepare header for mining", "err", err)
 		return
 	}
+	// The blob gas and the beacon root of the Cancun fork. The BFT engines have no beacon chain: the root is the zero hash.
+	// The engine may change header.Time, so the fork is checked after the preparation.
+	setCancunFields(self.chainConfig, header, parent.Header(), nil)
 	// If we are care about TheDAO hard-fork check whether to override the extra-data or not
 	if daoBlock := self.chainConfig.DAOForkBlock; daoBlock != nil {
 		// Check whether the block is among the fork extra-override range
@@ -708,8 +709,7 @@ func (self *worker) updateSnapshot() {
 
 	self.snapshotBlock = types.NewBlock(
 		self.current.header,
-		self.current.txs,
-		nil,
+		&types.Body{Transactions: self.current.txs},
 		self.current.receipts,
 		trie.NewStackTrie(nil),
 	)

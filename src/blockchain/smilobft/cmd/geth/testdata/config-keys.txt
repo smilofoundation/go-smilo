@@ -121,3 +121,5 @@
 [Node] BatchRequestLimit
 [Node] BatchResponseMaxSize
 [Node.P2P] DiscoveryV4
+[Eth] VMTrace
+[Eth] VMTraceJsonConfig

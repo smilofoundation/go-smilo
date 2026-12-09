@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
+	"maps"
 	"math/big"
 	"net"
 
@@ -115,46 +116,69 @@ func TendermintPrecompile(address common.Address) (PrecompiledContract, bool) {
 	return p, ok
 }
 
-// precompile returns the precompiled contract at addr under the active rules.
+// precompile returns the precompiled contract at addr under the active rules. An EVM whose
+// precompiled contracts were set (SetPrecompiles, eth_simulateV1) only has those.
 func (evm *EVM) precompile(addr common.Address) (PrecompiledContract, bool) {
-	var precompiles map[common.Address]PrecompiledContract
-	switch {
-	case evm.chainRules.IsCancun:
-		precompiles = PrecompiledContractsCancun
-	case evm.chainRules.IsBerlin:
-		precompiles = PrecompiledContractsBerlin
-	case evm.chainRules.IsIstanbul:
-		precompiles = PrecompiledContractsIstanbul
-	case evm.chainRules.IsByzantium:
-		precompiles = PrecompiledContractsByzantium
-	default:
-		precompiles = PrecompiledContractsHomestead
+	if evm.precompiles != nil {
+		p, ok := evm.precompiles[addr]
+		return p, ok
 	}
-	if p, ok := precompiles[addr]; ok {
+	if p, ok := activePrecompiledContracts(evm.chainRules)[addr]; ok {
 		return p, true
 	}
 	// Only Tendermint chains run the Autonity Contract version that needs this.
 	// Enabling it elsewhere would change the state transition of existing chains.
 	if evm.chainConfig.Tendermint != nil {
-		switch addr {
-		case checkEnodeAddress:
-			return &checkEnode{}, true
-		case absenteesComputerAddress:
-			return &absenteesComputer{}, true
-		case upgraderAddress:
-			return &Upgrader{}, true
-		case committeeSelectorAddress:
-			return &CommitteeSelector{}, true
-		case popVerifierAddress:
-			return &POPVerifier{}, true
-		}
-		PrecompiledContractRWMutex.RLock()
-		defer PrecompiledContractRWMutex.RUnlock()
-		if p, ok := tendermintPrecompiles[addr]; ok {
+		if p, ok := tendermintOnlyPrecompile(addr); ok {
 			return p, true
 		}
 	}
 	return nil, false
+}
+
+// tendermintOnlyPrecompile is the precompiled contract the Tendermint chains have at the address, and the
+// other chains do not.
+func tendermintOnlyPrecompile(addr common.Address) (PrecompiledContract, bool) {
+	switch addr {
+	case checkEnodeAddress:
+		return &checkEnode{}, true
+	case absenteesComputerAddress:
+		return &absenteesComputer{}, true
+	case upgraderAddress:
+		return &Upgrader{}, true
+	case committeeSelectorAddress:
+		return &CommitteeSelector{}, true
+	case popVerifierAddress:
+		return &POPVerifier{}, true
+	}
+	return TendermintPrecompile(addr)
+}
+
+// SetPrecompiles sets the precompiled contracts of the EVM, in place of the ones of its rules. It is only
+// used through RPC calls (eth_simulateV1), and it is not thread-safe.
+func (evm *EVM) SetPrecompiles(precompiles PrecompiledContracts) {
+	evm.precompiles = precompiles
+}
+
+// ActivePrecompiledContracts returns a copy of the precompiled contracts the EVM has now: the ones of its
+// rules, and the ones of a Tendermint chain.
+func (evm *EVM) ActivePrecompiledContracts() PrecompiledContracts {
+	if evm.precompiles != nil {
+		return maps.Clone(evm.precompiles)
+	}
+	res := ActivePrecompiledContracts(evm.chainRules)
+	if evm.chainConfig.Tendermint != nil {
+		for _, addr := range []common.Address{checkEnodeAddress, absenteesComputerAddress, upgraderAddress, committeeSelectorAddress, popVerifierAddress} {
+			p, _ := tendermintOnlyPrecompile(addr)
+			res[addr] = p
+		}
+		PrecompiledContractRWMutex.RLock()
+		for addr, p := range tendermintPrecompiles {
+			res[addr] = p
+		}
+		PrecompiledContractRWMutex.RUnlock()
+	}
+	return res
 }
 
 // ---- the protocol only precompiled contracts of Autonity 0.13.0 ----

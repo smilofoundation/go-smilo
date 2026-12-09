@@ -1,0 +1,524 @@
+package ethapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/holiman/uint256"
+
+	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/ethash"
+	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/state"
+	"go-smilo/src/blockchain/smilobft/core/tracing"
+	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/core/vm"
+	"go-smilo/src/blockchain/smilobft/params"
+	"go-smilo/src/blockchain/smilobft/rpc"
+)
+
+// The tests of eth_simulateV1 run on a backend with one fixed state, made by newSimState.
+var (
+	simSender   = common.HexToAddress("0xaa00000000000000000000000000000000000001")
+	simPoor     = common.HexToAddress("0xaa00000000000000000000000000000000000002")
+	simBalance  = common.HexToAddress("0xcc00000000000000000000000000000000000001") // returns its own balance
+	simReverter = common.HexToAddress("0xcc00000000000000000000000000000000000002") // reverts
+	simCoinbase = common.HexToAddress("0xcc00000000000000000000000000000000000003") // returns COINBASE
+	simLogger   = common.HexToAddress("0xcc00000000000000000000000000000000000004") // emits a log
+	simBaseFee  = common.HexToAddress("0xcc00000000000000000000000000000000000005") // returns BASEFEE
+	simFeeTo    = common.HexToAddress("0xee00000000000000000000000000000000000001")
+)
+
+func newSimState() *state.StateDB {
+	st, _ := state.New(types.EmptyRootHash, state.NewDatabaseForTesting())
+	zero := big.NewInt(0)
+	st.SetBalance(simSender, uint256.NewInt(1e18), zero, tracing.BalanceChangeUnspecified)
+	st.SetSmiloPay(simSender, big.NewInt(1e18))
+	st.SetBalance(simBalance, uint256.NewInt(1000), zero, tracing.BalanceChangeUnspecified)
+	st.SetCode(simBalance, common.FromHex("4760005260206000f3"))  // SELFBALANCE, return it
+	st.SetCode(simReverter, common.FromHex("60006000fd"))         // REVERT
+	st.SetCode(simCoinbase, common.FromHex("4160005260206000f3")) // COINBASE, return it
+	st.SetCode(simLogger, common.FromHex("60006000a0"))           // LOG0
+	st.SetCode(simBaseFee, common.FromHex("4860005260206000f3"))  // BASEFEE, return it
+	return st
+}
+
+// simBackendMock is a backend with a base block (number 10, time 50) and a fresh state for every request.
+type simBackendMock struct {
+	Backend // the methods which the tests do not use (a call of one panics)
+	config  *params.ChainConfig
+	base    *types.Header
+	engine  consensus.Engine
+}
+
+func newSimBackendMock(london bool) *simBackendMock {
+	config := &params.ChainConfig{
+		ChainID:             big.NewInt(42),
+		HomesteadBlock:      big.NewInt(0),
+		EIP150Block:         big.NewInt(0),
+		EIP155Block:         big.NewInt(0),
+		EIP158Block:         big.NewInt(0),
+		ByzantiumBlock:      big.NewInt(0),
+		ConstantinopleBlock: big.NewInt(0),
+		PetersburgBlock:     big.NewInt(0),
+		IstanbulBlock:       big.NewInt(0),
+		BerlinBlock:         big.NewInt(0),
+		IsGas:               true,
+	}
+	base := &types.Header{
+		Number:     big.NewInt(10),
+		Time:       50,
+		Difficulty: big.NewInt(1),
+		GasLimit:   30_000_000,
+		Extra:      make([]byte, 32),
+		Coinbase:   common.HexToAddress("0xdd00000000000000000000000000000000000001"),
+	}
+	if london {
+		config.LondonBlock = big.NewInt(0)
+		base.BaseFee = big.NewInt(params.InitialBaseFee)
+	}
+	return &simBackendMock{config: config, base: base, engine: ethash.NewFaker()}
+}
+
+func (b *simBackendMock) ChainConfig() *params.ChainConfig { return b.config }
+func (b *simBackendMock) RPCGasCap() uint64                { return 50_000_000 }
+func (b *simBackendMock) RPCEVMTimeout() time.Duration     { return 10 * time.Second }
+func (b *simBackendMock) Engine() consensus.Engine         { return b.engine }
+func (b *simBackendMock) GetTd(context.Context, common.Hash) *big.Int {
+	return big.NewInt(1)
+}
+func (b *simBackendMock) HeaderByNumber(_ context.Context, number rpc.BlockNumber) (*types.Header, error) {
+	if uint64(number) == b.base.Number.Uint64() {
+		return b.base, nil
+	}
+	return nil, errors.New("header not found")
+}
+func (b *simBackendMock) StateAndHeaderByNumberOrHash(context.Context, rpc.BlockNumberOrHash) (vm.SmiloAPIState, *types.Header, error) {
+	return newSimState(), b.base, nil
+}
+func (b *simBackendMock) GetEVM(_ context.Context, msg *core.Message, apiState vm.SmiloAPIState, header *types.Header, vmCfg vm.Config, blockCtx *vm.BlockContext) *vm.EVM {
+	st := apiState.(*state.StateDB)
+	blockContext := core.NewEVMBlockContext(header, NewChainContext(context.Background(), b), nil)
+	if blockCtx != nil {
+		blockContext = *blockCtx
+	}
+	return vm.NewEVM(blockContext, core.NewEVMTxContext(msg), st, st, b.config, vmCfg)
+}
+
+func simCall(from, to common.Address, value int64) TransactionArgs {
+	v := (*hexutil.Big)(big.NewInt(value))
+	return TransactionArgs{From: &from, To: &to, Value: v}
+}
+
+func simulate(t *testing.T, b *simBackendMock, opts simOpts) ([]map[string]interface{}, error) {
+	t.Helper()
+	return NewBlockChainAPI(b).SimulateV1(context.Background(), opts, nil)
+}
+
+func callResults(t *testing.T, block map[string]interface{}) []simCallResult {
+	t.Helper()
+	calls, ok := block["calls"].([]simCallResult)
+	if !ok {
+		t.Fatalf("calls of the block have type %T", block["calls"])
+	}
+	return calls
+}
+
+func word(n int64) hexutil.Bytes { return common.BigToHash(big.NewInt(n)).Bytes() }
+
+// Two blocks with one call each: the second block sees the state which the first made, the blocks follow the base
+// block, and the result has the fields of a block.
+func TestSimulateV1TwoBlocks(t *testing.T) {
+	res, err := simulate(t, newSimBackendMock(false), simOpts{BlockStateCalls: []simBlock{
+		{Calls: []TransactionArgs{simCall(simSender, simBalance, 100)}},
+		{Calls: []TransactionArgs{simCall(simSender, simBalance, 50)}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 2 {
+		t.Fatalf("have %d blocks, want 2", len(res))
+	}
+	for i, want := range []struct {
+		number, time uint64
+		balance      int64
+	}{{11, 51, 1100}, {12, 52, 1150}} {
+		if have := res[i]["number"].(*hexutil.Big).ToInt().Uint64(); have != want.number {
+			t.Errorf("block %d: number %d, want %d", i, have, want.number)
+		}
+		if have := uint64(res[i]["timestamp"].(hexutil.Uint64)); have != want.time {
+			t.Errorf("block %d: time %d, want %d", i, have, want.time)
+		}
+		calls := callResults(t, res[i])
+		if len(calls) != 1 || calls[0].Status != 1 || calls[0].Error != nil {
+			t.Fatalf("block %d: calls %+v", i, calls)
+		}
+		if have := new(big.Int).SetBytes(calls[0].ReturnValue); have.Int64() != want.balance {
+			t.Errorf("block %d: returned balance %v, want %d", i, have, want.balance)
+		}
+	}
+	// the second block has the first one as its parent
+	if res[1]["parentHash"] != res[0]["hash"] {
+		t.Errorf("parent hash of block 2 %v, hash of block 1 %v", res[1]["parentHash"], res[0]["hash"])
+	}
+	// the whole result is encodable
+	if _, err := json.Marshal(res); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A call in a block gets the same gas as the same call of eth_call: both run the state transition of the node.
+func TestSimulateV1GasMatchesCall(t *testing.T) {
+	b := newSimBackendMock(false)
+	args := simCall(simSender, simBalance, 7)
+	res, err := simulate(t, b, simOpts{BlockStateCalls: []simBlock{{Calls: []TransactionArgs{args}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rpcNum := rpc.BlockNumberOrHashWithNumber(rpc.LatestBlockNumber)
+	want, err := DoCall(context.Background(), b, args, rpcNum, nil, nil, vm.Config{}, time.Second, b.RPCGasCap())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if have := uint64(callResults(t, res[0])[0].GasUsed); have != want.UsedGas || have == 0 {
+		t.Errorf("simulated gas %d, eth_call gas %d", have, want.UsedGas)
+	}
+	if have := uint64(res[0]["gasUsed"].(hexutil.Uint64)); have != want.UsedGas {
+		t.Errorf("gas used of the block %d, eth_call gas %d", have, want.UsedGas)
+	}
+}
+
+// State overrides are applied before the block, and they stay for the next blocks.
+func TestSimulateV1StateOverride(t *testing.T) {
+	balance := (*hexutil.Big)(big.NewInt(5000))
+	res, err := simulate(t, newSimBackendMock(false), simOpts{BlockStateCalls: []simBlock{
+		{
+			StateOverrides: &StateOverride{simBalance: OverrideAccount{Balance: balance}},
+			Calls:          []TransactionArgs{simCall(simSender, simBalance, 1)},
+		},
+		{Calls: []TransactionArgs{simCall(simSender, simBalance, 1)}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []int64{5001, 5002} {
+		if have := new(big.Int).SetBytes(callResults(t, res[i])[0].ReturnValue); have.Int64() != want {
+			t.Errorf("block %d: returned balance %v, want %d", i, have, want)
+		}
+	}
+}
+
+// A precompile can be moved to another address by a state override (movePrecompileToAddress): the old address is
+// then empty, the new one runs the precompile.
+func TestSimulateV1MovePrecompile(t *testing.T) {
+	var (
+		identity = common.BytesToAddress([]byte{4})
+		moved    = common.HexToAddress("0xdd00000000000000000000000000000000000100")
+		data     = hexutil.Bytes{1, 2, 3}
+	)
+	call := func(to common.Address) TransactionArgs {
+		args := simCall(simSender, to, 0)
+		args.Data = &data
+		return args
+	}
+	res, err := simulate(t, newSimBackendMock(false), simOpts{BlockStateCalls: []simBlock{{
+		StateOverrides: &StateOverride{identity: OverrideAccount{MovePrecompileTo: &moved}},
+		Calls:          []TransactionArgs{call(identity), call(moved)},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := callResults(t, res[0])
+	if len(calls[0].ReturnValue) != 0 {
+		t.Errorf("the old address returned %x, want nothing", []byte(calls[0].ReturnValue))
+	}
+	if string(calls[1].ReturnValue) != string(data) {
+		t.Errorf("the new address returned %x, want %x", []byte(calls[1].ReturnValue), []byte(data))
+	}
+	// a state override can not move what is not a precompile
+	_, err = simulate(t, newSimBackendMock(false), simOpts{BlockStateCalls: []simBlock{{
+		StateOverrides: &StateOverride{simSender: OverrideAccount{MovePrecompileTo: &moved}},
+	}}})
+	if err == nil || !strings.Contains(err.Error(), "is not a precompile") {
+		t.Errorf("moving an account which is no precompile: error %v", err)
+	}
+}
+
+// A call which reverts has a status of 0 and the error of the revert, the other calls of the block run.
+func TestSimulateV1Revert(t *testing.T) {
+	res, err := simulate(t, newSimBackendMock(false), simOpts{BlockStateCalls: []simBlock{{
+		Calls: []TransactionArgs{simCall(simSender, simReverter, 0), simCall(simSender, simBalance, 0)},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := callResults(t, res[0])
+	if calls[0].Status != 0 || calls[0].Error == nil || calls[0].Error.Code != errCodeReverted {
+		t.Errorf("revert call: %+v", calls[0])
+	}
+	if calls[1].Status != 1 || calls[1].Error != nil {
+		t.Errorf("call after the revert: %+v", calls[1])
+	}
+}
+
+// Errors of the request are errors of the method, with the codes of the specification.
+func TestSimulateV1Errors(t *testing.T) {
+	nonce := hexutil.Uint64(5)
+	badNonce := simCall(simSender, simBalance, 0)
+	badNonce.Nonce = &nonce
+	eleven := (*hexutil.Big)(big.NewInt(11))
+	four := (*hexutil.Big)(big.NewInt(4))
+
+	for name, test := range map[string]struct {
+		opts simOpts
+		code int
+	}{
+		"no blocks":            {simOpts{}, errCodeInvalidParams},
+		"nonce too high":       {simOpts{Validation: true, BlockStateCalls: []simBlock{{Calls: []TransactionArgs{badNonce}}}}, errCodeNonceTooHigh},
+		"block number too low": {simOpts{BlockStateCalls: []simBlock{{BlockOverrides: &BlockOverrides{Number: four}}}}, errCodeBlockNumberInvalid},
+		"blocks out of order": {simOpts{BlockStateCalls: []simBlock{
+			{BlockOverrides: &BlockOverrides{Number: eleven}}, {BlockOverrides: &BlockOverrides{Number: eleven}}}}, errCodeBlockNumberInvalid},
+		"too many blocks": {simOpts{BlockStateCalls: []simBlock{{BlockOverrides: &BlockOverrides{Number: (*hexutil.Big)(big.NewInt(10 + maxSimulateBlocks + 1))}}}}, errCodeClientLimitExceeded},
+	} {
+		_, err := simulate(t, newSimBackendMock(false), test.opts)
+		var coded interface{ ErrorCode() int }
+		if !errors.As(err, &coded) {
+			t.Errorf("%s: error %v has no code", name, err)
+			continue
+		}
+		if coded.ErrorCode() != test.code {
+			t.Errorf("%s: error code %d (%v), want %d", name, coded.ErrorCode(), err, test.code)
+		}
+	}
+	// without validation the nonce of the call is not checked against the state
+	if _, err := simulate(t, newSimBackendMock(false), simOpts{BlockStateCalls: []simBlock{{Calls: []TransactionArgs{badNonce}}}}); err != nil {
+		t.Errorf("a call with another nonce without validation: %v", err)
+	}
+}
+
+// A private transaction is refused: the simulation runs on the public state only. The refusal is before anything
+// runs, wherever in the request the call is.
+func TestSimulateV1RefusesPrivate(t *testing.T) {
+	privateFor := simCall(simSender, simBalance, 0)
+	privateFor.PrivateFor = []string{"key"}
+	privateFrom := simCall(simSender, simBalance, 0)
+	privateFrom.PrivateFrom = "key"
+	restriction := simCall(simSender, simBalance, 0)
+	restriction.PrivateTxType = "restricted"
+
+	for name, args := range map[string]TransactionArgs{"privateFor": privateFor, "privateFrom": privateFrom, "restriction": restriction} {
+		_, err := simulate(t, newSimBackendMock(false), simOpts{BlockStateCalls: []simBlock{
+			{Calls: []TransactionArgs{simCall(simSender, simBalance, 1)}},
+			{Calls: []TransactionArgs{simCall(simSender, simBalance, 1), args}},
+		}})
+		var invalid *invalidParamsError
+		if !errors.As(err, &invalid) || !strings.Contains(err.Error(), "public transactions only") {
+			t.Errorf("%s: error %v", name, err)
+		}
+	}
+}
+
+// The block overrides of go-ethereum 1.14.10 (feeRecipient, prevRandao, baseFeePerGas) and the names of earlier
+// releases (coinbase, random, baseFee) both work, in eth_call and eth_simulateV1.
+func TestBlockOverrideNames(t *testing.T) {
+	for name, test := range map[string]struct {
+		json    string
+		wantErr bool
+	}{
+		"new names":     {`{"feeRecipient":"0xee00000000000000000000000000000000000001","prevRandao":"0x0000000000000000000000000000000000000000000000000000000000000001","baseFeePerGas":"0x7"}`, false},
+		"old names":     {`{"coinbase":"0xee00000000000000000000000000000000000001","random":"0x0000000000000000000000000000000000000000000000000000000000000001","baseFee":"0x7"}`, false},
+		"both coinbase": {`{"feeRecipient":"0xee00000000000000000000000000000000000001","coinbase":"0xee00000000000000000000000000000000000001"}`, true},
+		"both random":   {`{"prevRandao":"0x0000000000000000000000000000000000000000000000000000000000000001","random":"0x0000000000000000000000000000000000000000000000000000000000000001"}`, true},
+		"both basefee":  {`{"baseFeePerGas":"0x7","baseFee":"0x7"}`, true},
+	} {
+		var o BlockOverrides
+		err := json.Unmarshal([]byte(test.json), &o)
+		if (err != nil) != test.wantErr {
+			t.Errorf("%s: error %v, want error %v", name, err, test.wantErr)
+			continue
+		}
+		if test.wantErr {
+			continue
+		}
+		if o.FeeRecipient == nil || *o.FeeRecipient != simFeeTo {
+			t.Errorf("%s: fee recipient %v", name, o.FeeRecipient)
+		}
+		if o.PrevRandao == nil || *o.PrevRandao != common.BigToHash(big.NewInt(1)) {
+			t.Errorf("%s: prev randao %v", name, o.PrevRandao)
+		}
+		if o.BaseFeePerGas == nil || o.BaseFeePerGas.ToInt().Int64() != 7 {
+			t.Errorf("%s: base fee %v", name, o.BaseFeePerGas)
+		}
+	}
+	// the fields which did not change their names
+	var o BlockOverrides
+	if err := json.Unmarshal([]byte(`{"number":"0x5","difficulty":"0x6","time":"0x7","gasLimit":"0x8","blobBaseFee":"0x9"}`), &o); err != nil {
+		t.Fatal(err)
+	}
+	if o.Number.ToInt().Int64() != 5 || o.Difficulty.ToInt().Int64() != 6 || uint64(*o.Time) != 7 || uint64(*o.GasLimit) != 8 || o.BlobBaseFee.ToInt().Int64() != 9 {
+		t.Errorf("overrides %+v", o)
+	}
+
+	// eth_call with each of the names gives the contract the fee recipient
+	b := newSimBackendMock(false)
+	api := NewBlockChainAPI(b)
+	for _, raw := range []string{`{"feeRecipient":"0xee00000000000000000000000000000000000001"}`, `{"coinbase":"0xee00000000000000000000000000000000000001"}`} {
+		var o BlockOverrides
+		if err := json.Unmarshal([]byte(raw), &o); err != nil {
+			t.Fatal(err)
+		}
+		out, err := api.Call(context.Background(), simCall(simSender, simCoinbase, 0), nil, nil, &o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if have := common.BytesToAddress(out); have != simFeeTo {
+			t.Errorf("%s: COINBASE %v, want %v", raw, have, simFeeTo)
+		}
+	}
+	// and so does eth_simulateV1
+	res, err := simulate(t, b, simOpts{BlockStateCalls: []simBlock{{
+		BlockOverrides: &BlockOverrides{FeeRecipient: &simFeeTo},
+		Calls:          []TransactionArgs{simCall(simSender, simCoinbase, 0)},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if have := common.BytesToAddress(callResults(t, res[0])[0].ReturnValue); have != simFeeTo {
+		t.Errorf("simulated COINBASE %v, want %v", have, simFeeTo)
+	}
+	if have := res[0]["miner"]; have != simFeeTo {
+		t.Errorf("miner of the simulated block %v, want %v", have, simFeeTo)
+	}
+}
+
+// The simulated gas price: without validation a call is free (base fee 0, gas price 0, as in eth_call) and needs no
+// SmiloPay; a call which has a gas price pays it in SmiloPay, as a transaction does, with or without validation.
+func TestSimulateV1SmiloPay(t *testing.T) {
+	paid := func(from common.Address) TransactionArgs {
+		args := simCall(from, simBalance, 0)
+		args.GasPrice = (*hexutil.Big)(big.NewInt(1))
+		return args
+	}
+	b := newSimBackendMock(false)
+	// a sender without SmiloPay and coin runs a free call
+	if _, err := simulate(t, b, simOpts{BlockStateCalls: []simBlock{{Calls: []TransactionArgs{simCall(simPoor, simBalance, 0)}}}}); err != nil {
+		t.Fatalf("free call of a poor sender: %v", err)
+	}
+	for _, validation := range []bool{false, true} {
+		// with a gas price a poor sender can not pay
+		_, err := simulate(t, b, simOpts{Validation: validation, BlockStateCalls: []simBlock{{Calls: []TransactionArgs{paid(simPoor)}}}})
+		var coded interface{ ErrorCode() int }
+		if !errors.As(err, &coded) || coded.ErrorCode() != errCodeInsufficientFunds || !strings.Contains(err.Error(), "SmiloPay") {
+			t.Errorf("validation %v: poor sender with a gas price: error %v", validation, err)
+		}
+		// a sender with SmiloPay and coin can, and the call is as the same one of eth_call
+		res, err := simulate(t, b, simOpts{Validation: validation, BlockStateCalls: []simBlock{{Calls: []TransactionArgs{paid(simSender)}}}})
+		if err != nil {
+			t.Errorf("validation %v: sender with SmiloPay: %v", validation, err)
+			continue
+		}
+		rpcNum := rpc.BlockNumberOrHashWithNumber(rpc.LatestBlockNumber)
+		want, err := DoCall(context.Background(), b, paid(simSender), rpcNum, nil, nil, vm.Config{}, time.Second, b.RPCGasCap())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if have := uint64(callResults(t, res[0])[0].GasUsed); have != want.UsedGas {
+			t.Errorf("validation %v: simulated gas %d, eth_call gas %d", validation, have, want.UsedGas)
+		}
+	}
+}
+
+// Before London a simulated block has no base fee. After London it has none without validation (it would break the
+// EVM when the gas price is lower), unless the block overrides it, and the base fee of the protocol with validation.
+func TestSimulateV1BaseFee(t *testing.T) {
+	baseFee := func(res []map[string]interface{}) *big.Int {
+		if v, ok := res[0]["baseFeePerGas"].(*hexutil.Big); ok {
+			return v.ToInt()
+		}
+		return nil
+	}
+	// a call which pays: a validated call has to have a fee cap over the base fee
+	call := simCall(simSender, simBaseFee, 0)
+	call.MaxFeePerGas = (*hexutil.Big)(big.NewInt(2 * params.InitialBaseFee))
+	call.Gas = newUint64(100_000) // the SmiloPay of the sender pays for it
+	opts := func(validation bool, override *hexutil.Big) simOpts {
+		return simOpts{Validation: validation, BlockStateCalls: []simBlock{{
+			BlockOverrides: &BlockOverrides{BaseFeePerGas: override},
+			Calls:          []TransactionArgs{call},
+		}}}
+	}
+	// no London: no base fee
+	res, err := simulate(t, newSimBackendMock(false), opts(false, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := baseFee(res); v != nil {
+		t.Errorf("base fee before London: %v", v)
+	}
+	london := newSimBackendMock(true)
+	res, err = simulate(t, london, opts(false, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := baseFee(res); v == nil || v.Sign() != 0 {
+		t.Errorf("base fee without validation: %v, want 0", v)
+	}
+	// the base fee of the protocol follows the parent, which used no gas: it falls by an eighth
+	res, err = simulate(t, london, opts(true, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := new(big.Int).Sub(big.NewInt(params.InitialBaseFee), big.NewInt(params.InitialBaseFee/8))
+	if v := baseFee(res); v == nil || v.Cmp(want) != 0 {
+		t.Errorf("base fee with validation: %v, want %v", v, want)
+	}
+	// an override wins, and the call sees it
+	res, err = simulate(t, london, opts(false, (*hexutil.Big)(big.NewInt(77))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := baseFee(res); v == nil || v.Int64() != 77 {
+		t.Errorf("overridden base fee: %v, want 77", v)
+	}
+	if have := new(big.Int).SetBytes(callResults(t, res[0])[0].ReturnValue); have.Int64() != 77 {
+		t.Errorf("BASEFEE seen by the call: %v, want 77", have)
+	}
+}
+
+// Logs of a call are in the result, and so are the transfers of coin when they are asked for.
+func TestSimulateV1LogsAndTransfers(t *testing.T) {
+	res, err := simulate(t, newSimBackendMock(false), simOpts{TraceTransfers: true, BlockStateCalls: []simBlock{{
+		Calls: []TransactionArgs{simCall(simSender, simLogger, 0), simCall(simSender, simBalance, 9)},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := callResults(t, res[0])
+	if len(calls[0].Logs) != 1 || calls[0].Logs[0].Address != simLogger {
+		t.Fatalf("logs of the logger call: %+v", calls[0].Logs)
+	}
+	if calls[0].Logs[0].BlockHash != res[0]["hash"] {
+		t.Errorf("block hash of the log %v, hash of the block %v", calls[0].Logs[0].BlockHash, res[0]["hash"])
+	}
+	if len(calls[1].Logs) != 1 || calls[1].Logs[0].Address != transferAddress || calls[1].Logs[0].Topics[0] != transferTopic {
+		t.Fatalf("logs of the transfer call: %+v", calls[1].Logs)
+	}
+	if got := new(big.Int).SetBytes(calls[1].Logs[0].Data); got.Int64() != 9 {
+		t.Errorf("transfer of %v, want 9", got)
+	}
+	// no transfers when they are not asked for
+	res, err = simulate(t, newSimBackendMock(false), simOpts{BlockStateCalls: []simBlock{{Calls: []TransactionArgs{simCall(simSender, simBalance, 9)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if logs := callResults(t, res[0])[0].Logs; len(logs) != 0 {
+		t.Errorf("transfer logs without traceTransfers: %+v", logs)
+	}
+}

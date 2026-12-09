@@ -18,7 +18,18 @@ package state
 
 import (
 	"math/big"
+
+	"github.com/holiman/uint256"
 )
+
+// calculateSmiloPay is CalculateSmiloPay for a balance held as a uint256 (the state keeps balances so).
+// It converts the balance only when the block changed, as CalculateSmiloPay returns early otherwise.
+func calculateSmiloPay(prevBlock, newBlock, prevSmiloPay *big.Int, balance *uint256.Int) *big.Int {
+	if prevBlock.Cmp(newBlock) >= 0 {
+		return prevSmiloPay
+	}
+	return CalculateSmiloPay(prevBlock, newBlock, prevSmiloPay, balance.ToBig())
+}
 
 func CalculateSmiloPay(prevBlock, newBlock, prevSmiloPay, balance *big.Int) *big.Int {
 	//if balance.Cmp(big.NewInt(1e+16)) < 0 {

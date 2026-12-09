@@ -419,8 +419,8 @@ func (lc *LightChain) postChainEvents(events []interface{}) {
 	for _, event := range events {
 		switch ev := event.(type) {
 		case core.ChainEvent:
-			if lc.CurrentHeader().Hash() == ev.Hash {
-				lc.chainHeadFeed.Send(core.ChainHeadEvent{Block: ev.Block})
+			if lc.CurrentHeader().Hash() == ev.Header.Hash() {
+				lc.chainHeadFeed.Send(core.ChainHeadEvent{Header: ev.Header})
 			}
 			lc.chainFeed.Send(ev)
 		case core.ChainSideEvent:
@@ -472,7 +472,7 @@ func (lc *LightChain) InsertHeaderChain(chain []*types.Header, checkFreq int) (i
 	switch status {
 	case core.CanonStatTy:
 		log.Debug("Inserted new header", "number", header.Number, "hash", header.Hash())
-		events = append(events, core.ChainEvent{Block: block, Hash: block.Hash()})
+		events = append(events, core.ChainEvent{Header: header})
 
 	case core.SideStatTy:
 		log.Debug("Inserted forked header", "number", header.Number, "hash", header.Hash())

@@ -97,7 +97,7 @@ var Defaults = Config{
 	Miner: miner.Config{
 		GasFloor: 190000000,
 		GasCeil:  230000000,
-		GasPrice: big.NewInt(params.GWei),
+		GasPrice: big.NewInt(params.GWei / 1000),
 		Recommit: 3 * time.Second,
 	},
 	TxPool:        legacypool.DefaultConfig,
@@ -145,7 +145,7 @@ type Config struct {
 	SyncMode  downloader.SyncMode
 
 	// This can be set to list of enrtree:// URLs which will be queried for
-	// for nodes to connect to.
+	// nodes to connect to.
 	EthDiscoveryURLs  []string
 	SnapDiscoveryURLs []string
 
@@ -229,6 +229,13 @@ type Config struct {
 	EnableNodePermissionFlag bool
 	// Sport options
 	Sport sport.Config
+
+	// Enables prefetching trie nodes for read operations too
+	EnableWitnessCollection bool `toml:"-"`
+
+	// Enables VM tracing
+	VMTrace           string
+	VMTraceJsonConfig string
 
 	// Miscellaneous options
 	DocRoot                string `toml:"-"`

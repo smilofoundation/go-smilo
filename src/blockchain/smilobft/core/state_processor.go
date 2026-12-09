@@ -82,6 +82,7 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 
 		privateReceipts types.Receipts
 	)
+
 	// Mutate the block and state according to any hard-fork specs
 	if p.config.DAOForkSupport && p.config.DAOForkBlock != nil && p.config.DAOForkBlock.Cmp(block.Number()) == 0 {
 		misc.ApplyDAOHardFork(statedb, block.Number())
@@ -105,10 +106,9 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 	}
 	// EIP-4788: the beacon block root of the parent goes to the beacon roots contract, before any transaction.
 	if beaconRoot := block.BeaconRoot(); beaconRoot != nil {
-		var (
-			context = NewEVMBlockContext(header, p.bc, nil)
-			vmenv   = vm.NewEVM(context, vm.TxContext{}, statedb, statedb, p.config, cfg)
-		)
+		// A live tracer sees the call between OnSystemCallStart and OnSystemCallEnd (go-ethereum 1.14.2).
+		context := NewEVMBlockContext(header, p.bc, nil)
+		vmenv := vm.NewEVM(context, vm.TxContext{}, statedb, statedb, p.config, cfg)
 		ProcessBeaconBlockRoot(*beaconRoot, vmenv, statedb)
 	}
 	// Iterate over and process the individual transactions
@@ -184,7 +184,7 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 // and uses the input parameters for its environment. It returns the receipt
 // for the transaction, gas used and an error if the transaction failed,
 // indicating the block was invalid.
-func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common.Address, gp *GasPool, statedb, privateState *state.StateDB, header *types.Header, tx *types.Transaction, usedGas *uint64, cfg vm.Config) (*types.Receipt, *types.Receipt, error) {
+func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common.Address, gp *GasPool, statedb, privateState *state.StateDB, header *types.Header, tx *types.Transaction, usedGas *uint64, cfg vm.Config) (receipt *types.Receipt, privateReceipt *types.Receipt, err error) {
 	//if Smilo is enabled and transaction is Private, set the PrivateStateDB = StateDB
 	if !config.IsSmilo || !tx.IsPrivate() {
 		privateState = statedb
@@ -213,6 +213,18 @@ func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common
 	// prepared by the state transition.
 	vmenv := vm.NewEVM(blockContext, txContext, statedb, privateState, config, cfg)
 
+	// The tracer is told about the start and the end of the transaction, private ones included: the
+	// execution of the node which runs a private transaction is traced as any other. The receipt which
+	// is passed to OnTxEnd is the public one.
+	if vmenv.Config.Tracer != nil && vmenv.Config.Tracer.OnTxStart != nil {
+		vmenv.Config.Tracer.OnTxStart(vmenv.GetVMContext(), tx, msg.From)
+		if vmenv.Config.Tracer.OnTxEnd != nil {
+			defer func() {
+				vmenv.Config.Tracer.OnTxEnd(receipt, err)
+			}()
+		}
+	}
+
 	// Apply the transaction to the current state (included in the env)
 	result, err := ApplyMessage(vmenv, msg, gp)
 	if err != nil {
@@ -234,33 +246,8 @@ func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common
 
 	// Create a new receipt for the transaction, storing the intermediate root and gas used
 	// by the tx.
-	receipt := &types.Receipt{Type: tx.Type(), PostState: root, CumulativeGasUsed: *usedGas}
-	if publicFailed {
-		receipt.Status = types.ReceiptStatusFailed
-	} else {
-		receipt.Status = types.ReceiptStatusSuccessful
-	}
-	receipt.TxHash = tx.Hash()
-	receipt.GasUsed = result.UsedGas
+	receipt = makeReceipt(vmenv, result, publicFailed, statedb, blockNumber, blockHash, tx, *usedGas, root)
 
-	if tx.Type() == types.BlobTxType {
-		receipt.BlobGasUsed = uint64(len(tx.BlobHashes()) * params.BlobTxBlobGasPerBlob)
-		receipt.BlobGasPrice = vmenv.Context.BlobBaseFee
-	}
-
-	// If the transaction created a contract, store the creation address in the receipt.
-	if msg.To == nil {
-		receipt.ContractAddress = crypto.CreateAddress(vmenv.TxContext.Origin, tx.Nonce())
-	}
-
-	// Set the receipt logs and create the bloom filter.
-	receipt.Logs = statedb.GetLogs(tx.Hash(), blockNumber.Uint64(), blockHash)
-	receipt.Bloom = types.CreateBloom(types.Receipts{receipt})
-	receipt.BlockHash = blockHash
-	receipt.BlockNumber = blockNumber
-	receipt.TransactionIndex = uint(statedb.TxIndex())
-
-	var privateReceipt *types.Receipt
 	// If Smilo is enabled and transaction is Vault, generate Vault Receipt data
 	if config.IsSmilo && tx.IsPrivate() {
 		var privateRoot []byte
@@ -283,9 +270,53 @@ func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common
 	return receipt, privateReceipt, err
 }
 
+// MakeReceipt generates the receipt object for a transaction given its execution result. It is the receipt of a
+// public transaction: the status is the result of the execution.
+func MakeReceipt(evm *vm.EVM, result *ExecutionResult, statedb *state.StateDB, blockNumber *big.Int, blockHash common.Hash, tx *types.Transaction, usedGas uint64, root []byte) *types.Receipt {
+	return makeReceipt(evm, result, result.Failed(), statedb, blockNumber, blockHash, tx, usedGas, root)
+}
+
+// makeReceipt generates the public receipt of a transaction. The status is failed if failed is set: a private
+// transaction is always successful in the public state.
+func makeReceipt(evm *vm.EVM, result *ExecutionResult, failed bool, statedb *state.StateDB, blockNumber *big.Int, blockHash common.Hash, tx *types.Transaction, usedGas uint64, root []byte) *types.Receipt {
+	receipt := &types.Receipt{Type: tx.Type(), PostState: root, CumulativeGasUsed: usedGas}
+	if failed {
+		receipt.Status = types.ReceiptStatusFailed
+	} else {
+		receipt.Status = types.ReceiptStatusSuccessful
+	}
+	receipt.TxHash = tx.Hash()
+	receipt.GasUsed = result.UsedGas
+
+	if tx.Type() == types.BlobTxType {
+		receipt.BlobGasUsed = uint64(len(tx.BlobHashes()) * params.BlobTxBlobGasPerBlob)
+		receipt.BlobGasPrice = evm.Context.BlobBaseFee
+	}
+
+	// If the transaction created a contract, store the creation address in the receipt.
+	if tx.To() == nil {
+		receipt.ContractAddress = crypto.CreateAddress(evm.TxContext.Origin, tx.Nonce())
+	}
+
+	// Set the receipt logs and create the bloom filter.
+	receipt.Logs = statedb.GetLogs(tx.Hash(), blockNumber.Uint64(), blockHash)
+	receipt.Bloom = types.CreateBloom(types.Receipts{receipt})
+	receipt.BlockHash = blockHash
+	receipt.BlockNumber = blockNumber
+	receipt.TransactionIndex = uint(statedb.TxIndex())
+	return receipt
+}
+
 // ProcessBeaconBlockRoot applies the EIP-4788 system call to the beacon block root
 // contract. This method is exported to be used in tests.
 func ProcessBeaconBlockRoot(beaconRoot common.Hash, vmenv *vm.EVM, statedb *state.StateDB) {
+	if vmenv.Config.Tracer != nil && vmenv.Config.Tracer.OnSystemCallStart != nil {
+		vmenv.Config.Tracer.OnSystemCallStart()
+	}
+	if vmenv.Config.Tracer != nil && vmenv.Config.Tracer.OnSystemCallEnd != nil {
+		defer vmenv.Config.Tracer.OnSystemCallEnd()
+	}
+
 	// If EIP-4788 is enabled, we need to invoke the beaconroot storage contract with
 	// the new root
 	msg := &Message{
@@ -294,11 +325,11 @@ func ProcessBeaconBlockRoot(beaconRoot common.Hash, vmenv *vm.EVM, statedb *stat
 		GasPrice:  common.Big0,
 		GasFeeCap: common.Big0,
 		GasTipCap: common.Big0,
-		To:        &params.BeaconRootsStorageAddress,
+		To:        &params.BeaconRootsAddress,
 		Data:      beaconRoot[:],
 	}
 	vmenv.Reset(NewEVMTxContext(msg), statedb)
-	statedb.AddAddressToAccessList(params.BeaconRootsStorageAddress)
-	_, _, _ = vmenv.Call(vm.AccountRef(msg.From), *msg.To, msg.Data, 30_000_000, common.Big0, false)
+	statedb.AddAddressToAccessList(params.BeaconRootsAddress)
+	_, _, _ = vmenv.Call(vm.AccountRef(msg.From), *msg.To, msg.Data, 30_000_000, common.U2560, false)
 	statedb.Finalise(true)
 }

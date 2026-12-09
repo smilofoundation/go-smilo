@@ -119,5 +119,5 @@ func (c *core) proposalToSend(proposal sport.BlockProposal) sport.BlockProposal 
 	c.logger.Warn("Faulty node proposes a block with a bad body", "number", block.Number())
 	extra := types.NewTransaction(0, common.Address{}, new(big.Int), 0, new(big.Int), nil)
 	txs := append(append([]*types.Transaction{}, block.Transactions()...), extra)
-	return block.WithBody(txs, block.Uncles()).WithWithdrawals(block.Withdrawals())
+	return block.WithBody(types.Body{Transactions: txs, Uncles: block.Uncles(), Withdrawals: block.Withdrawals()})
 }

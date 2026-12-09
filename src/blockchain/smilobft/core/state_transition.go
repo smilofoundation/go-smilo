@@ -27,7 +27,9 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/holiman/uint256"
 
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/crypto/kzg4844"
@@ -136,10 +138,13 @@ type Message struct {
 	BlobGasFeeCap *big.Int
 	BlobHashes    []common.Hash
 
-	// When SkipAccountChecks is true, the message nonce is not checked against the
-	// account nonce in state. It also disables checking that the sender is an EOA.
+	// When SkipNonceChecks is true, the message nonce is not checked against the
+	// account nonce in state.
 	// This field will be set to true for operations like RPC eth_call.
-	SkipAccountChecks bool
+	SkipNonceChecks bool
+
+	// When SkipFromEOACheck is true, the message sender is not checked to be an EOA.
+	SkipFromEOACheck bool
 
 	// IsPrivate is set for a private transaction of Smilo (the data of the transaction is
 	// the hash of the payload in the vault).
@@ -149,19 +154,20 @@ type Message struct {
 // TransactionToMessage converts a transaction into a Message.
 func TransactionToMessage(tx *types.Transaction, s types.Signer, baseFee *big.Int) (*Message, error) {
 	msg := &Message{
-		Nonce:             tx.Nonce(),
-		GasLimit:          tx.Gas(),
-		GasPrice:          new(big.Int).Set(tx.GasPrice()),
-		GasFeeCap:         new(big.Int).Set(tx.GasFeeCap()),
-		GasTipCap:         new(big.Int).Set(tx.GasTipCap()),
-		To:                tx.To(),
-		Value:             tx.Value(),
-		Data:              tx.Data(),
-		AccessList:        tx.AccessList(),
-		SkipAccountChecks: false,
-		IsPrivate:         tx.IsPrivate(),
-		BlobHashes:        tx.BlobHashes(),
-		BlobGasFeeCap:     tx.BlobGasFeeCap(),
+		Nonce:            tx.Nonce(),
+		GasLimit:         tx.Gas(),
+		GasPrice:         new(big.Int).Set(tx.GasPrice()),
+		GasFeeCap:        new(big.Int).Set(tx.GasFeeCap()),
+		GasTipCap:        new(big.Int).Set(tx.GasTipCap()),
+		To:               tx.To(),
+		Value:            tx.Value(),
+		Data:             tx.Data(),
+		AccessList:       tx.AccessList(),
+		SkipNonceChecks:  false,
+		SkipFromEOACheck: false,
+		IsPrivate:        tx.IsPrivate(),
+		BlobHashes:       tx.BlobHashes(),
+		BlobGasFeeCap:    tx.BlobGasFeeCap(),
 	}
 	// If baseFee provided, set gasPrice to effectiveGasPrice.
 	if baseFee != nil {
@@ -241,13 +247,14 @@ func (st *StateTransition) to() common.Address {
 
 func (st *StateTransition) buyGas() error {
 	mgval := new(big.Int).SetUint64(st.msg.GasLimit)
-	mgval = mgval.Mul(mgval, st.msg.GasPrice)
+	mgval.Mul(mgval, st.msg.GasPrice)
 	balanceCheck := new(big.Int).Set(mgval)
 	if st.msg.GasFeeCap != nil {
 		balanceCheck.SetUint64(st.msg.GasLimit)
 		balanceCheck = balanceCheck.Mul(balanceCheck, st.msg.GasFeeCap)
-		balanceCheck.Add(balanceCheck, st.msg.Value)
 	}
+	balanceCheck.Add(balanceCheck, st.msg.Value)
+
 	if st.evm.ChainConfig().IsCancun(st.evm.Context.BlockNumber, st.evm.Context.BlockTime()) {
 		if blobGas := st.blobGasUsed(); blobGas > 0 {
 			// Check that the user has enough funds to cover blobGasUsed * tx.BlobGasFeeCap
@@ -266,27 +273,37 @@ func (st *StateTransition) buyGas() error {
 		return ErrInsufficientSmiloPay
 	}
 	//check if balance > cost for gas
-	if have, want := st.state.GetBalance(st.msg.From), balanceCheck; have.Cmp(want) < 0 {
+	balanceCheckU256, overflow := uint256.FromBig(balanceCheck)
+	if overflow {
+		return fmt.Errorf("%w: address %v required balance exceeds 256 bits", ErrInsufficientFunds, st.msg.From.Hex())
+	}
+	if have, want := st.state.GetBalance(st.msg.From), balanceCheckU256; have.Cmp(want) < 0 {
 		return fmt.Errorf("%w: address %v have %v want %v", ErrInsufficientFunds, st.msg.From.Hex(), have, want)
 	}
 	//subtract gas
 	if err := st.gp.SubGas(st.msg.GasLimit); err != nil {
 		return err
 	}
-	st.gasRemaining += st.msg.GasLimit
+
+	if st.evm.Config.Tracer != nil && st.evm.Config.Tracer.OnGasChange != nil {
+		st.evm.Config.Tracer.OnGasChange(0, st.msg.GasLimit, tracing.GasChangeTxInitialBalance)
+	}
+	st.gasRemaining = st.msg.GasLimit
+
 	st.initialGas = st.msg.GasLimit
 
 	//subtract smilopay
 	st.state.SubSmiloPay(st.msg.From, mgval, st.evm.Context.BlockNumber)
 	//subtract balance to pay for gas (deposit)
-	st.state.SubBalance(st.msg.From, mgval, st.evm.Context.BlockNumber)
+	mgvalU256, _ := uint256.FromBig(mgval)
+	st.state.SubBalance(st.msg.From, mgvalU256, st.evm.Context.BlockNumber, tracing.BalanceDecreaseGasBuy)
 	return nil
 }
 
 func (st *StateTransition) preCheck() error {
 	// Only check transactions that are not fake
 	msg := st.msg
-	if !msg.SkipAccountChecks {
+	if !msg.SkipNonceChecks {
 		// Make sure this transaction's nonce is correct.
 		stNonce := st.state.GetNonce(msg.From)
 		if msgNonce := msg.Nonce; stNonce < msgNonce {
@@ -299,6 +316,8 @@ func (st *StateTransition) preCheck() error {
 			return fmt.Errorf("%w: address %v, nonce: %d", ErrNonceMax,
 				msg.From.Hex(), stNonce)
 		}
+	}
+	if !msg.SkipFromEOACheck {
 		// Make sure the sender is an EOA
 		codeHash := st.state.GetCodeHash(msg.From)
 		if codeHash != (common.Hash{}) && codeHash != types.EmptyCodeHash {
@@ -423,13 +442,6 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 	if err = st.preCheck(); err != nil {
 		return nil, err
 	}
-	if tracer := st.evm.Config.Tracer; tracer != nil {
-		tracer.CaptureTxStart(st.initialGas)
-		defer func() {
-			tracer.CaptureTxEnd(st.gasRemaining)
-		}()
-	}
-
 	msg := st.msg
 	sender := vm.AccountRef(msg.From)
 	homestead := st.evm.ChainConfig().IsHomestead(st.evm.Context.BlockNumber)
@@ -479,6 +491,9 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 	if st.gasRemaining < gas {
 		return nil, fmt.Errorf("%w: have %d, want %d", ErrIntrinsicGas, st.gasRemaining, gas)
 	}
+	if t := st.evm.Config.Tracer; t != nil && t.OnGasChange != nil {
+		t.OnGasChange(st.gasRemaining, st.gasRemaining-gas, tracing.GasChangeTxIntrinsicGas)
+	}
 	st.gasRemaining -= gas
 
 	// Check whether the init code size has been exceeded.
@@ -487,7 +502,11 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 	}
 
 	// Check clause 6
-	if msg.Value.Sign() > 0 && !st.evm.Context.CanTransfer(st.state, msg.From, msg.Value) {
+	value, overflow := uint256.FromBig(msg.Value)
+	if overflow {
+		return nil, fmt.Errorf("%w: address %v", ErrInsufficientFundsForTransfer, msg.From.Hex())
+	}
+	if !value.IsZero() && !st.evm.Context.CanTransfer(st.state, msg.From, value) {
 		return nil, fmt.Errorf("%w: address %v", ErrInsufficientFundsForTransfer, msg.From.Hex())
 	}
 
@@ -502,7 +521,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		gasRefund   uint64
 	)
 	if contractCreation {
-		ret, _, leftoverGas, vmerr = evm.Create(sender, data, st.gasRemaining, msg.Value, isPrivate)
+		ret, _, leftoverGas, vmerr = evm.Create(sender, data, st.gasRemaining, value, isPrivate)
 	} else {
 		// Increment the account nonce only if the transaction isn't private.
 		// If the transaction is private it has already been incremented on
@@ -522,13 +541,13 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 				st.refundGasSmiloVersion()
 			} else {
 				st.refundGas(st.refundQuotient())
-				st.state.AddBalance(st.evm.Context.Coinbase, new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.effectiveTip()), st.evm.Context.BlockNumber)
+				st.state.AddBalance(st.evm.Context.Coinbase, st.tipFee(), st.evm.Context.BlockNumber, tracing.BalanceIncreaseRewardTransactionFee)
 			}
 			return &ExecutionResult{}, nil
 		}
 
 		log.Debug("############### state_transition, will execute evm.Call, ", "isPrivate", isPrivate)
-		ret, leftoverGas, vmerr = evm.Call(sender, to, data, st.gasRemaining, msg.Value, isPrivate)
+		ret, leftoverGas, vmerr = evm.Call(sender, to, data, st.gasRemaining, value, isPrivate)
 	}
 	if vmerr != nil {
 		log.Info("VM returned with error", "err", vmerr)
@@ -566,12 +585,12 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		if st.evm.ChainConfig().Tendermint != nil && vmerr == nil && isReimbursable(st.msg) {
 			// A successful vote of a validator to the oracle contract, or a report of a fault to the accountability contract, is free: what it paid for the gas
 			// it used, in coin and in SmiloPay, goes back to the sender and not to the Autonity contract.
-			st.state.AddBalance(st.msg.From, fee, st.evm.Context.BlockNumber)
+			st.state.AddBalance(st.msg.From, toU256(fee), st.evm.Context.BlockNumber, tracing.BalanceIncreaseGasReturn)
 			if fee.Sign() > 0 {
 				st.state.AddSmiloPay(st.msg.From, fee)
 			}
 		} else {
-			st.state.AddBalance(addr, fee, st.evm.Context.BlockNumber)
+			st.state.AddBalance(addr, toU256(fee), st.evm.Context.BlockNumber, tracing.BalanceIncreaseRewardTransactionFee)
 		}
 
 		return &ExecutionResult{UsedGas: st.gasUsed(), RefundedGas: gasRefund, Err: vmerr, ReturnData: ret}, nil
@@ -595,7 +614,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		} else {
 			log.Debug("############### state_transition, refund gas left if err on EVM after executing evm.Call, ", "contractCreation", contractCreation, "isPrivate", isPrivate, "leftoverGas", leftoverGas, "len(ret)", len(ret), "st.gasUsed()", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice)
 			gasRefund = st.refundGas(st.refundQuotient())
-			st.state.AddBalance(st.evm.Context.Coinbase, new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.effectiveTip()), st.evm.Context.BlockNumber)
+			st.state.AddBalance(st.evm.Context.Coinbase, st.tipFee(), st.evm.Context.BlockNumber, tracing.BalanceIncreaseRewardTransactionFee)
 		}
 
 		if isPrivate {
@@ -612,6 +631,18 @@ func (st *StateTransition) refundQuotient() uint64 {
 		return params.RefundQuotientEIP3529
 	}
 	return params.RefundQuotient
+}
+
+// toU256 converts a fee to the uint256 the balances of the state are. The fees of a transaction
+// have been checked by buyGas against a balance, so they fit 256 bits.
+func toU256(b *big.Int) *uint256.Int {
+	v, _ := uint256.FromBig(b)
+	return v
+}
+
+// tipFee is the fee for the gas used, at the effective tip: what the block producer gets.
+func (st *StateTransition) tipFee() *uint256.Int {
+	return toU256(new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.effectiveTip()))
 }
 
 // effectiveTip is what the block producer gets for each gas used: the gas price, and since
@@ -636,14 +667,23 @@ func (st *StateTransition) refundGas(refundQuotient uint64) uint64 {
 	if refund > st.state.GetRefund() {
 		refund = st.state.GetRefund()
 	}
+
+	if st.evm.Config.Tracer != nil && st.evm.Config.Tracer.OnGasChange != nil && refund > 0 {
+		st.evm.Config.Tracer.OnGasChange(st.gasRemaining, st.gasRemaining+refund, tracing.GasChangeTxRefunds)
+	}
+
 	st.gasRemaining += refund
 
 	// Return ETH for remaining gas, exchanged at the original rate.
 	remaining := new(big.Int).Mul(new(big.Int).SetUint64(st.gasRemaining), st.msg.GasPrice)
 
 	//refund gas, only what was not used for the transaction, if any
-	st.state.AddBalance(st.msg.From, remaining, st.evm.Context.BlockNumber)
+	st.state.AddBalance(st.msg.From, toU256(remaining), st.evm.Context.BlockNumber, tracing.BalanceIncreaseGasReturn)
 	st.refundSmiloPay()
+
+	if st.evm.Config.Tracer != nil && st.evm.Config.Tracer.OnGasChange != nil && st.gasRemaining > 0 {
+		st.evm.Config.Tracer.OnGasChange(st.gasRemaining, 0, tracing.GasChangeTxLeftOverReturned)
+	}
 
 	// Also return remaining gas to the block gas counter so it is
 	// available for the next transaction.
@@ -669,15 +709,21 @@ func (st *StateTransition) refundGasSmiloVersion() uint64 {
 		deposit.Add(deposit, st.blobFee)
 	}
 	//refund deposit gas
-	st.state.AddBalance(st.msg.From, deposit, st.evm.Context.BlockNumber)
+	st.state.AddBalance(st.msg.From, toU256(deposit), st.evm.Context.BlockNumber, tracing.BalanceIncreaseGasReturn)
 
 	//calculate gas that was not used and return to GasPool
 	refund := st.gasUsed() / st.refundQuotient()
 	if refund > st.state.GetRefund() {
 		refund = st.state.GetRefund()
 	}
+	if st.evm.Config.Tracer != nil && st.evm.Config.Tracer.OnGasChange != nil && refund > 0 {
+		st.evm.Config.Tracer.OnGasChange(st.gasRemaining, st.gasRemaining+refund, tracing.GasChangeTxRefunds)
+	}
 	st.gasRemaining += refund
 	st.refundSmiloPay()
+	if st.evm.Config.Tracer != nil && st.evm.Config.Tracer.OnGasChange != nil && st.gasRemaining > 0 {
+		st.evm.Config.Tracer.OnGasChange(st.gasRemaining, 0, tracing.GasChangeTxLeftOverReturned)
+	}
 	// Also return remaining gas to the block gas counter so it is
 	// available for the next transaction.
 	st.gp.AddGas(st.gasRemaining)

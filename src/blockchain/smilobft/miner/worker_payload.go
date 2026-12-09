@@ -49,10 +49,11 @@ func (w *worker) getSealingBlock(parentHash common.Hash, timestamp uint64, coinb
 		header.MixDigest = random
 	}
 	w.setBaseFee(header, parent)
-	setCancunFields(w.chainConfig, header, parent.Header(), beaconRoot)
 	if err := w.engine.Prepare(w.chain, header); err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to prepare header: %w", err)
 	}
+	// The engine may change header.Time, so the Cancun fields are set after the preparation.
+	setCancunFields(w.chainConfig, header, parent.Header(), beaconRoot)
 	work, err := w.makeWork(parent, header)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to create the work: %w", err)

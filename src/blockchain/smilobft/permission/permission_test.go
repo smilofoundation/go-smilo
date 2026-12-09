@@ -543,18 +543,13 @@ func typicalPermissionCtrl(t *testing.T) *PermissionCtrl {
 	return testObject
 }
 
-func tmpKeyStore(encrypted bool) (string, *keystore.KeyStore, error) {
+func tmpKeyStore(_ bool) (string, *keystore.KeyStore, error) {
 	d, err := ioutil.TempDir("", "eth-keystore-test")
 	if err != nil {
 		return "", nil, err
 	}
-	newKs := keystore.NewPlaintextKeyStore
-	if encrypted {
-		newKs = func(kd string) *keystore.KeyStore {
-			return keystore.NewKeyStore(kd, keystore.LightScryptN, keystore.LightScryptP)
-		}
-	}
-	return d, newKs(d), err
+	// NewPlaintextKeyStore is gone upstream: use a light scrypt keystore for both cases
+	return d, keystore.NewKeyStore(d, keystore.LightScryptN, keystore.LightScryptP), err
 }
 
 func TestPermissionCtrl_whenUpdateFile(t *testing.T) {

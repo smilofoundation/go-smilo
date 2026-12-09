@@ -119,8 +119,8 @@ func TestACGasFeesReachTheContract(t *testing.T) {
 			}
 			change := new(big.Int)
 			for address := range accounts {
-				change.Add(change, st.GetBalance(address))
-				change.Sub(change, genesisState.GetBalance(address))
+				change.Add(change, st.GetBalance(address).ToBig())
+				change.Sub(change, genesisState.GetBalance(address).ToBig())
 			}
 			moved := new(big.Int)
 			for number := uint64(1); number <= head; number++ {
