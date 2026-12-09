@@ -27,8 +27,8 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/eth/protocols/snap"
 	"go-smilo/src/blockchain/smilobft/internal/utesting"
-	"go-smilo/src/blockchain/smilobft/light"
 	"go-smilo/src/blockchain/smilobft/trie"
+	"go-smilo/src/blockchain/smilobft/trie/trienode"
 	"golang.org/x/crypto/sha3"
 )
 
@@ -500,11 +500,11 @@ func (s *Suite) snapGetAccountRange(t *utesting.T, tc *accRangeTest) error {
 	for i, key := range hashes {
 		keys[i] = common.CopyBytes(key[:])
 	}
-	nodes := make(light.NodeList, len(proof))
+	nodes := make(trienode.ProofList, len(proof))
 	for i, node := range proof {
 		nodes[i] = node
 	}
-	proofdb := nodes.NodeSet()
+	proofdb := nodes.Set()
 
 	var end []byte
 	if len(keys) > 0 {

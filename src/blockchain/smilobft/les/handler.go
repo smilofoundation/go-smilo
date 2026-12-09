@@ -17,6 +17,7 @@
 package les
 
 import (
+	"go-smilo/src/blockchain/smilobft/trie/trienode"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -862,7 +863,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 		reqCnt := len(req.Reqs)
 		if accept(req.ReqID, uint64(reqCnt), MaxProofsFetch) {
 			go func() {
-				nodes := light.NewNodeSet()
+				nodes := trienode.NewProofSet()
 
 				for i, request := range req.Reqs {
 					if i != 0 && !task.waitOrStop() {
@@ -937,7 +938,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 						break
 					}
 				}
-				sendResponse(req.ReqID, uint64(reqCnt), p.ReplyProofsV2(req.ReqID, nodes.NodeList()), task.done())
+				sendResponse(req.ReqID, uint64(reqCnt), p.ReplyProofsV2(req.ReqID, nodes.List()), task.done())
 			}()
 		}
 
@@ -950,7 +951,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 		// A batch of merkle proofs arrived to one of our previous requests
 		var resp struct {
 			ReqID, BV uint64
-			Data      light.NodeList
+			Data      trienode.ProofList
 		}
 		if err := msg.Decode(&resp); err != nil {
 			return errResp(ErrDecode, "msg %v: %v", msg, err)
@@ -987,7 +988,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 					root     common.Hash
 					auxTrie  *trie.Trie
 				)
-				nodes := light.NewNodeSet()
+				nodes := trienode.NewProofSet()
 				for i, request := range req.Reqs {
 					if i != 0 && !task.waitOrStop() {
 						sendResponse(req.ReqID, 0, nil, task.servingTime)
@@ -1022,7 +1023,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 						break
 					}
 				}
-				sendResponse(req.ReqID, uint64(reqCnt), p.ReplyHelperTrieProofs(req.ReqID, HelperTrieResps{Proofs: nodes.NodeList(), AuxData: auxData}), task.done())
+				sendResponse(req.ReqID, uint64(reqCnt), p.ReplyHelperTrieProofs(req.ReqID, HelperTrieResps{Proofs: nodes.List(), AuxData: auxData}), task.done())
 			}()
 		}
 

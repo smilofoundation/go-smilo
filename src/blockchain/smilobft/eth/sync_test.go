@@ -28,8 +28,8 @@ import (
 )
 
 // Tests that snap sync is disabled after a successful sync cycle.
-func TestSnapSyncDisabling66(t *testing.T) { testSnapSyncDisabling(t, eth.ETH66, snap.SNAP1) }
 func TestSnapSyncDisabling67(t *testing.T) { testSnapSyncDisabling(t, eth.ETH67, snap.SNAP1) }
+func TestSnapSyncDisabling68(t *testing.T) { testSnapSyncDisabling(t, eth.ETH68, snap.SNAP1) }
 
 // A node which has one peer ahead of it syncs at once, it does not wait for the forced sync
 // (10 seconds, forceSyncCycle).
@@ -39,12 +39,12 @@ func TestSyncStartsWithOnePeer(t *testing.T) {
 	full := newTestHandlerWithBlocks(64)
 	defer full.close()
 
-	caps := []p2p.Cap{{Name: "eth", Version: eth.ETH66}, {Name: "snap", Version: snap.SNAP1}}
+	caps := []p2p.Cap{{Name: "eth", Version: eth.ETH67}, {Name: "snap", Version: snap.SNAP1}}
 	emptyPipeEth, fullPipeEth := p2p.MsgPipe()
 	defer emptyPipeEth.Close()
 	defer fullPipeEth.Close()
-	emptyPeerEth := eth.NewPeer(eth.ETH66, p2p.NewPeer(enode.ID{1}, "", caps), emptyPipeEth, empty.txpool)
-	fullPeerEth := eth.NewPeer(eth.ETH66, p2p.NewPeer(enode.ID{2}, "", caps), fullPipeEth, full.txpool)
+	emptyPeerEth := eth.NewPeer(eth.ETH67, p2p.NewPeer(enode.ID{1}, "", caps), emptyPipeEth, empty.txpool)
+	fullPeerEth := eth.NewPeer(eth.ETH67, p2p.NewPeer(enode.ID{2}, "", caps), fullPipeEth, full.txpool)
 	defer emptyPeerEth.Close()
 	defer fullPeerEth.Close()
 	go empty.handler.runEthPeer(emptyPeerEth, func(peer *eth.Peer) error {

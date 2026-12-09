@@ -82,10 +82,8 @@ func TestCancunBlobTransactions(t *testing.T) {
 	blocks, receipts := GenerateChain(config, genesis, engine, gendb, 2, func(i int, gen *BlockGen) {
 		gen.SetCoinbase(common.Address{0xcc})
 		if i == 0 {
-			gen.SetBlobGas(6 * params.BlobTxBlobGasPerBlob)
 			gen.AddTx(blobTx(0, 6))
 		} else {
-			gen.SetBlobGas(params.BlobTxBlobGasPerBlob)
 			gen.AddTx(blobTx(1, 1))
 		}
 	})

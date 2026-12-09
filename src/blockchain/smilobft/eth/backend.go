@@ -213,12 +213,12 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	}
 	// The state scheme: go-smilo runs the hash-based scheme only (the path-based one is in the tree, and
 	// refused here, see ethconfig.CheckStateScheme).
-	scheme, err := ethconfig.CheckStateScheme(config.StateScheme)
+	scheme, err := rawdb.ParseStateScheme(config.StateScheme, chainDb)
 	if err != nil {
 		return nil, err
 	}
-	if stored := rawdb.ReadStateScheme(chainDb); stored != "" && stored != scheme {
-		return nil, fmt.Errorf("incompatible state scheme, stored: %s, provided: %s", stored, scheme)
+	if scheme, err = ethconfig.CheckStateScheme(scheme); err != nil {
+		return nil, err
 	}
 	config.StateScheme = scheme
 	// The genesis block is written with the preimages of its accounts. The trie database is the one of the
@@ -275,7 +275,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	}
 
 	// Try to recover offline state pruning only in hash-based.
-	if config.StateScheme == rawdb.HashScheme {
+	if scheme == rawdb.HashScheme {
 		if err := pruner.RecoverPruning(stack.ResolvePath(""), chainDb); err != nil {
 			log.Error("Failed to recover state", "error", err)
 		}

@@ -295,6 +295,7 @@ func (d *Downloader) Progress() smilobft.SyncProgress {
 }
 
 // Synchronising returns whether the downloader is currently retrieving blocks.
+// (Quorum: the permission service waits for the end of the first sync.)
 func (d *Downloader) Synchronising() bool {
 	return d.synchronising.Load()
 }
@@ -315,11 +316,6 @@ func (d *Downloader) RegisterPeer(id string, version uint, peer Peer) error {
 		return err
 	}
 	return nil
-}
-
-// RegisterLightPeer injects a light client peer, wrapping it so it appears as a regular peer.
-func (d *Downloader) RegisterLightPeer(id string, version uint, peer LightPeer) error {
-	return d.RegisterPeer(id, version, &lightPeerWrapper{peer})
 }
 
 // UnregisterPeer remove a peer from the known list, preventing any action from

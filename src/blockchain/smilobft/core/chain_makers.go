@@ -44,10 +44,11 @@ type BlockGen struct {
 	header  *types.Header
 	statedb *state.StateDB
 
-	gasPool  *GasPool
-	txs      []*types.Transaction
-	receipts []*types.Receipt
-	uncles   []*types.Header
+	gasPool    *GasPool
+	blobGasSet bool // the blob gas of the header was set by SetBlobGas
+	txs        []*types.Transaction
+	receipts   []*types.Receipt
+	uncles     []*types.Header
 
 	withdrawals []*types.Withdrawal
 
@@ -113,9 +114,12 @@ func (b *BlockGen) SetDifficulty(diff *big.Int) {
 	b.header.Difficulty = diff
 }
 
-// SetBlobGas sets the blob gas used by the blobs in the generated block.
+// SetBlobGas sets the blob gas used by the blobs in the generated block. Without it the blob gas
+// is the sum of the blob gas of the blob transactions which are added (go-ethereum 1.13.3), so it
+// is for the tests of blocks whose header does not match their body.
 func (b *BlockGen) SetBlobGas(blobGasUsed uint64) {
 	b.header.BlobGasUsed = &blobGasUsed
+	b.blobGasSet = true
 }
 
 // SetParentBeaconRoot sets the beacon root of the parent of the generated block (EIP-4788) and stores it in the
@@ -160,6 +164,9 @@ func (b *BlockGen) AddTxWithChain(bc *BlockChain, tx *types.Transaction) {
 	}
 	b.txs = append(b.txs, tx)
 	b.receipts = append(b.receipts, receipt)
+	if b.header.BlobGasUsed != nil && !b.blobGasSet {
+		*b.header.BlobGasUsed += receipt.BlobGasUsed
+	}
 }
 
 // GetBalance returns the balance of the given address at the generated block.

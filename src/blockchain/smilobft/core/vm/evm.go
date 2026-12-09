@@ -91,7 +91,7 @@ type BlockContext struct {
 	Difficulty    *big.Int       // Provides information for DIFFICULTY
 	BaseFee       *big.Int       // Provides information for BASEFEE
 	Random        *common.Hash   // Provides information for RANDOM
-	ExcessBlobGas *uint64        // ExcessBlobGas field in the header, needed to compute the data
+	BlobBaseFee   *big.Int       // Provides information for BLOBBASEFEE
 
 	ActivityProof      *types.AggregateSignature
 	ActivityProofRound uint64

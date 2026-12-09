@@ -20,6 +20,7 @@ package core
 import (
 	"math/big"
 
+	"go-smilo/src/blockchain/smilobft/consensus/misc/eip4844"
 	"go-smilo/src/blockchain/smilobft/core/types"
 
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -44,6 +45,7 @@ func NewEVMBlockContext(header *types.Header, chain ChainContext, author *common
 	var (
 		beneficiary common.Address
 		baseFee     *big.Int
+		blobBaseFee *big.Int
 	)
 
 	// If we don't have an explicit author (i.e. not mining), extract from the header
@@ -55,6 +57,9 @@ func NewEVMBlockContext(header *types.Header, chain ChainContext, author *common
 	if header.BaseFee != nil {
 		baseFee = new(big.Int).Set(header.BaseFee)
 	}
+	if header.ExcessBlobGas != nil {
+		blobBaseFee = eip4844.CalcBlobFee(*header.ExcessBlobGas)
+	}
 	return vm.BlockContext{
 		CanTransfer:   CanTransfer,
 		Transfer:      Transfer,
@@ -65,7 +70,7 @@ func NewEVMBlockContext(header *types.Header, chain ChainContext, author *common
 		Difficulty:    new(big.Int).Set(header.Difficulty),
 		BaseFee:       baseFee,
 		GasLimit:      header.GasLimit,
-		ExcessBlobGas: header.ExcessBlobGas,
+		BlobBaseFee:   blobBaseFee,
 
 		// the activity proof of the header, which the omission accountability reads (Autonity 1.1.1)
 		ActivityProof:      header.ActivityProof,

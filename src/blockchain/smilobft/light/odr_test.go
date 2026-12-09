@@ -39,6 +39,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/trie"
+	"go-smilo/src/blockchain/smilobft/trie/trienode"
 )
 
 var (
@@ -91,7 +92,7 @@ func (odr *testOdr) Retrieve(ctx context.Context, req OdrRequest) error {
 			id = trie.StateTrieID(req.Id.Root)
 		}
 		t, _ := trie.New(id, trie.NewDatabase(odr.sdb, nil))
-		nodes := NewNodeSet()
+		nodes := trienode.NewProofSet()
 		t.Prove(req.Key, nodes)
 		req.Proof = nodes
 	case *CodeRequest:

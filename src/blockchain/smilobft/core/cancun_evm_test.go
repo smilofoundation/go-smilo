@@ -105,7 +105,6 @@ func TestCancunOpcodes(t *testing.T) {
 		return cancunChainTest(t, config, GenesisAlloc{sender: {Balance: funds}, contract: {Balance: common.Big0, Code: code}}, 1, func(i int, gen *BlockGen) {
 			var tx *types.Transaction
 			if inFork {
-				gen.SetBlobGas(params.BlobTxBlobGasPerBlob)
 				tx, _ = types.SignTx(types.NewTx(&types.BlobTx{
 					ChainID: uint256.MustFromBig(config.ChainID), GasTipCap: uint256.NewInt(2), GasFeeCap: uint256.NewInt(10 * params.InitialBaseFee),
 					Gas: 200000, To: contract, Value: new(uint256.Int), BlobFeeCap: uint256.NewInt(100), BlobHashes: []common.Hash{blobTestHash(7)},

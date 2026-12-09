@@ -17,6 +17,7 @@
 package les
 
 import (
+	"go-smilo/src/blockchain/smilobft/trie/trienode"
 	"errors"
 	"fmt"
 	"math/big"
@@ -427,7 +428,7 @@ func (p *peer) ReplyReceiptsRLP(reqID uint64, receipts []rlp.RawValue) *reply {
 }
 
 // ReplyProofsV2 creates a reply with a batch of merkle proofs, corresponding to the ones requested.
-func (p *peer) ReplyProofsV2(reqID uint64, proofs light.NodeList) *reply {
+func (p *peer) ReplyProofsV2(reqID uint64, proofs trienode.ProofList) *reply {
 	data, _ := rlp.EncodeToBytes(proofs)
 	return &reply{p.rw, ProofsV2Msg, reqID, data}
 }

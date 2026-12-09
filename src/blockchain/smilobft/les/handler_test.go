@@ -18,6 +18,7 @@
 package les
 
 import (
+	"go-smilo/src/blockchain/smilobft/trie/trienode"
 	"encoding/binary"
 	"math/big"
 	"math/rand"
@@ -345,7 +346,7 @@ func testGetProofs(t *testing.T, protocol int) {
 	bc := server.pm.blockchain.(*core.BlockChain)
 
 	var proofreqs []ProofReq
-	proofsV2 := light.NewNodeSet()
+	proofsV2 := trienode.NewProofSet()
 
 	accounts := []common.Address{bankAddr, userAddr1, userAddr2, {}}
 	for i := uint64(0); i <= bc.CurrentBlock().Number.Uint64(); i++ {
@@ -364,7 +365,7 @@ func testGetProofs(t *testing.T, protocol int) {
 	// Send the proof request and verify the response
 	cost := server.tPeer.GetRequestCost(GetProofsV2Msg, len(proofreqs))
 	sendRequest(server.tPeer.app, GetProofsV2Msg, 42, cost, proofreqs)
-	if err := expectResponse(server.tPeer.app, ProofsV2Msg, 42, testBufLimit, proofsV2.NodeList()); err != nil {
+	if err := expectResponse(server.tPeer.app, ProofsV2Msg, 42, testBufLimit, proofsV2.List()); err != nil {
 		t.Errorf("proofs mismatch: %v", err)
 	}
 }
@@ -394,13 +395,13 @@ func testGetProofsSameBlockMissingAccount(t *testing.T, protocol int) {
 		{BHash: header.Hash(), AccKey: missing, Key: crypto.Keccak256([]byte("another slot"))},
 	}
 	// The one proof is of the first request: the others find no account.
-	expected := light.NewNodeSet()
+	expected := trienode.NewProofSet()
 	tr, _ := trie.New(trie.StateTrieID(header.Root), trie.NewDatabase(server.db, nil))
 	tr.Prove(reqs[0].Key, expected)
 
 	cost := server.tPeer.GetRequestCost(GetProofsV2Msg, len(reqs))
 	sendRequest(server.tPeer.app, GetProofsV2Msg, 42, cost, reqs)
-	if err := expectResponse(server.tPeer.app, ProofsV2Msg, 42, testBufLimit, expected.NodeList()); err != nil {
+	if err := expectResponse(server.tPeer.app, ProofsV2Msg, 42, testBufLimit, expected.List()); err != nil {
 		t.Errorf("proofs mismatch: %v", err)
 	}
 }
@@ -428,10 +429,10 @@ func testGetStaleProof(t *testing.T, protocol int) {
 
 		var expected []rlp.RawValue
 		if wantOK {
-			proofsV2 := light.NewNodeSet()
+			proofsV2 := trienode.NewProofSet()
 			t, _ := trie.New(trie.StateTrieID(header.Root), server.backend.Blockchain().TrieDB())
 			t.Prove(account, proofsV2)
-			expected = proofsV2.NodeList()
+			expected = proofsV2.List()
 		}
 		if err := expectResponse(server.tPeer.app, ProofsV2Msg, 42, testBufLimit, expected); err != nil {
 			t.Errorf("codes mismatch: %v", err)

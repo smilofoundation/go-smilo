@@ -29,7 +29,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
-	"go-smilo/src/blockchain/smilobft/consensus/misc/eip4844"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -246,7 +245,7 @@ func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common
 
 	if tx.Type() == types.BlobTxType {
 		receipt.BlobGasUsed = uint64(len(tx.BlobHashes()) * params.BlobTxBlobGasPerBlob)
-		receipt.BlobGasPrice = eip4844.CalcBlobFee(*vmenv.Context.ExcessBlobGas)
+		receipt.BlobGasPrice = vmenv.Context.BlobBaseFee
 	}
 
 	// If the transaction created a contract, store the creation address in the receipt.
