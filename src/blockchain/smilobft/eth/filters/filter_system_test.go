@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/event"
 	"go-smilo/src/blockchain/smilobft"
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
@@ -825,4 +826,113 @@ func flattenLogs(pl [][]*types.Log) []*types.Log {
 		logs = append(logs, l...)
 	}
 	return logs
+}
+
+// TestTransactionReceiptsSubscription tests the transaction receipts subscription functionality
+func TestTransactionReceiptsSubscription(t *testing.T) {
+	t.Parallel()
+
+	const txNum = 5
+
+	// Setup test environment
+	var (
+		db           = rawdb.NewMemoryDatabase()
+		backend, sys = newTestFilterSystem(t, db, Config{})
+		api          = NewFilterAPI(sys, false)
+		key1, _      = crypto.HexToECDSA("b71c71a67e1177ad4e901695e1b4b9ee17ae16c6668d313eac2f96dbcda3f291")
+		signer       = types.NewLondonSigner(big.NewInt(1))
+		header       = &types.Header{Number: big.NewInt(1)}
+		txs          = make([]*types.Transaction, txNum)
+		receipts     = make([]*types.Receipt, txNum)
+		txHashes     = make([]common.Hash, txNum)
+	)
+	for j := 0; j < txNum; j++ {
+		toAddr := common.HexToAddress("0xb794f5ea0ba39494ce83a213fffba74279579268")
+		tx, _ := types.SignTx(types.NewTx(&types.LegacyTx{
+			Nonce:    uint64(j),
+			GasPrice: big.NewInt(params.InitialBaseFee),
+			Gas:      21000,
+			To:       &toAddr,
+			Value:    big.NewInt(1000),
+		}), signer, key1)
+		txs[j] = tx
+		txHashes[j] = tx.Hash()
+		receipts[j] = &types.Receipt{
+			Status:           types.ReceiptStatusSuccessful,
+			TxHash:           tx.Hash(),
+			BlockHash:        header.Hash(),
+			BlockNumber:      header.Number,
+			TransactionIndex: uint(j),
+		}
+	}
+
+	// A Tendermint block has one receipt more than it has transactions: it is not delivered.
+	chainEvent := core.ChainEvent{
+		Header:       header,
+		Receipts:     append(append([]*types.Receipt{}, receipts...), &types.Receipt{TransactionIndex: txNum}),
+		Transactions: txs,
+	}
+
+	testCases := []struct {
+		name                    string
+		filterTxHashes          []common.Hash
+		expectedReceiptTxHashes []common.Hash
+	}{
+		{
+			name:                    "no filter - should return all receipts",
+			filterTxHashes:          nil,
+			expectedReceiptTxHashes: txHashes,
+		},
+		{
+			name:                    "single tx hash filter",
+			filterTxHashes:          []common.Hash{txHashes[0]},
+			expectedReceiptTxHashes: []common.Hash{txHashes[0]},
+		},
+		{
+			name:                    "multiple tx hashes filter",
+			filterTxHashes:          []common.Hash{txHashes[0], txHashes[1], txHashes[2]},
+			expectedReceiptTxHashes: []common.Hash{txHashes[0], txHashes[1], txHashes[2]},
+		},
+	}
+
+	// Run test cases
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			receiptsChan := make(chan []*ReceiptWithTx)
+			sub := api.events.SubscribeTransactionReceipts(tc.filterTxHashes, receiptsChan)
+
+			// Send chain event
+			backend.chainFeed.Send(chainEvent)
+
+			// Wait for receipts
+			timeout := time.After(1 * time.Second)
+			var received []*types.Receipt
+			for len(received) < len(tc.expectedReceiptTxHashes) {
+				select {
+				case receiptsWithTx := <-receiptsChan:
+					for _, receiptWithTx := range receiptsWithTx {
+						received = append(received, receiptWithTx.Receipt)
+					}
+				case <-timeout:
+					t.Fatalf("timeout waiting for receipts")
+				}
+			}
+			if len(received) != len(tc.expectedReceiptTxHashes) {
+				t.Errorf("Expected %d receipts, got %d", len(tc.expectedReceiptTxHashes), len(received))
+			}
+			receivedHashes := make(map[common.Hash]bool)
+			for _, receipt := range received {
+				receivedHashes[receipt.TxHash] = true
+			}
+			for _, expectedHash := range tc.expectedReceiptTxHashes {
+				if !receivedHashes[expectedHash] {
+					t.Errorf("Expected receipt for tx %x not found", expectedHash)
+				}
+			}
+
+			// Cleanup
+			sub.Unsubscribe()
+			<-sub.Err()
+		})
+	}
 }

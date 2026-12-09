@@ -2003,7 +2003,11 @@ func (bc *BlockChain) writeBlockAndSetHead(block *types.Block, receipts []*types
 	bc.futureBlocks.Remove(block.Hash())
 
 	if status == CanonStatTy {
-		bc.chainFeed.Send(ChainEvent{Header: block.Header()})
+		bc.chainFeed.Send(ChainEvent{
+			Header:       block.Header(),
+			Receipts:     receipts,
+			Transactions: block.Transactions(),
+		})
 		if len(logs) > 0 {
 			bc.logsFeed.Send(logs)
 		}
@@ -2973,8 +2977,14 @@ func (bc *BlockChain) SetCanonical(head *types.Block) (common.Hash, error) {
 	bc.writeHeadBlock(head)
 
 	// Emit events
-	logs := bc.collectLogs(head.Hash(), false)
-	bc.chainFeed.Send(ChainEvent{Header: head.Header()})
+	receipts, logs := bc.collectReceiptsAndLogs(head.Hash(), false)
+
+	bc.chainFeed.Send(ChainEvent{
+		Header:       head.Header(),
+		Receipts:     receipts,
+		Transactions: head.Transactions(),
+	})
+
 	if len(logs) > 0 {
 		bc.logsFeed.Send(logs)
 	}
@@ -2997,13 +3007,20 @@ func (bc *BlockChain) SetCanonical(head *types.Block) (common.Hash, error) {
 // the processing of the block that corresponds with the given hash.
 // These logs are later announced as deleted or reborn.
 func (bc *BlockChain) collectLogs(hash common.Hash, removed bool) []*types.Log {
+	_, logs := bc.collectReceiptsAndLogs(hash, removed)
+	return logs
+}
+
+// collectReceiptsAndLogs retrieves receipts from the database and returns both receipts and logs.
+// This avoids duplicate database reads when both are needed.
+func (bc *BlockChain) collectReceiptsAndLogs(hash common.Hash, removed bool) ([]*types.Receipt, []*types.Log) {
 	number, ok := bc.hc.GetBlockNumber(hash)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	header := bc.hc.GetHeader(hash, number)
 	if header == nil {
-		return nil
+		return nil, nil
 	}
 	receipts := rawdb.ReadReceipts(bc.db, hash, number, header.Time, bc.chainConfig)
 
@@ -3016,7 +3033,7 @@ func (bc *BlockChain) collectLogs(hash common.Hash, removed bool) []*types.Log {
 			logs = append(logs, log)
 		}
 	}
-	return logs
+	return receipts, logs
 }
 
 // reorg takes two blocks, an old chain and a new chain and will reconstruct the

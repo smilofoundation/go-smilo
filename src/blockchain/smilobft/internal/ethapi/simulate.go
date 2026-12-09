@@ -206,7 +206,7 @@ func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header,
 		// signature, and the sender is lost when the arguments become a transaction.
 		senders = make(map[common.Hash]common.Address)
 		// Block hash will be repaired after execution.
-		tracer   = newTracer(sim.traceTransfers, blockContext.BlockNumber.Uint64(), common.Hash{}, common.Hash{}, 0)
+		tracer   = newTracer(sim.traceTransfers, blockContext.BlockNumber.Uint64(), blockContext.BlockTime(), common.Hash{}, common.Hash{}, 0)
 		vmConfig = &vm.Config{
 			NoBaseFee: !sim.validate,
 			Tracer:    tracer.Hooks(),

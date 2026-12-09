@@ -364,6 +364,15 @@ func (ec *Client) IsMining(ctx context.Context) (bool, error) {
 	return mining, nil
 }
 
+// SubscribeTransactionReceipts subscribes to notifications about transaction receipts.
+func (ec *Client) SubscribeTransactionReceipts(ctx context.Context, q *smilobft.TransactionReceiptsQuery, ch chan<- []*types.Receipt) (smilobft.Subscription, error) {
+	sub, err := ec.c.EthSubscribe(ctx, ch, "transactionReceipts", q)
+	if err != nil {
+		return nil, err
+	}
+	return sub, nil
+}
+
 // SyncProgress retrieves the current progress of the sync algorithm. If there's
 // no sync currently running, it returns nil.
 func (ec *Client) SyncProgress(ctx context.Context) (*smilobft.SyncProgress, error) {
