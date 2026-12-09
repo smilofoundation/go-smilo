@@ -751,7 +751,7 @@ func (pool *LegacyPool) checkDelegationLimit(tx *types.Transaction) error {
 
 	// Short circuit if the sender has neither delegation nor pending delegation.
 	_, delegated := types.ParseDelegation(pool.currentState.GetCode(from))
-	if !delegated && len(pool.all.auths[from]) == 0 {
+	if !delegated && pool.all.delegationTxsCount(from) == 0 {
 		return nil
 	}
 	pending := pool.pending[from]
@@ -2332,6 +2332,13 @@ func (t *lookup) RemotesBelowTip(threshold *big.Int) types.Transactions {
 		return true
 	}, false, true) // Only iterate remotes
 	return found
+}
+
+// delegationTxsCount returns the number of pending authorizations for the specified address.
+func (t *lookup) delegationTxsCount(addr common.Address) int {
+	t.lock.RLock()
+	defer t.lock.RUnlock()
+	return len(t.auths[addr])
 }
 
 // numSlots calculates the number of slots needed for a single transaction.
