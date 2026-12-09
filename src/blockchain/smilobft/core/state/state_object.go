@@ -640,7 +640,8 @@ func (s *stateObject) CodeSize() int {
 func (s *stateObject) SetCode(codeHash common.Hash, code []byte) {
 	prevcode := s.Code()
 	s.db.journal.setCode(s.address, s.CodeHash(), prevcode)
-	if s.db.logger != nil && s.db.logger.OnCodeChange != nil {
+	// Invoke the hook only if the contract code is changed.
+	if s.db.logger != nil && s.db.logger.OnCodeChange != nil && !bytes.Equal(s.CodeHash(), codeHash[:]) {
 		s.db.logger.OnCodeChange(s.address, common.BytesToHash(s.CodeHash()), prevcode, codeHash, code)
 	}
 	s.setCode(codeHash, code)

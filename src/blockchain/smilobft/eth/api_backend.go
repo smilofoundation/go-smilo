@@ -675,3 +675,11 @@ func (b *EthAPIBackend) StartMining(threads int) error {
 func (b *EthAPIBackend) Smilo() *Smilo {
 	return b.eth
 }
+
+func (b *EthAPIBackend) RPCTxSyncDefaultTimeout() time.Duration {
+	return b.eth.config.TxSyncDefaultTimeout
+}
+
+func (b *EthAPIBackend) RPCTxSyncMaxTimeout() time.Duration {
+	return b.eth.config.TxSyncMaxTimeout
+}

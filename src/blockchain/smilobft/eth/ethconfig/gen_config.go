@@ -81,11 +81,13 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		PowMode                  Mode
 		SolcPath                 string
 		SmiloCodeAnalysisPath    string
-		OverrideIstanbul         *big.Int `toml:",omitempty"`
-		OverrideMuirGlacier      *big.Int `toml:",omitempty"`
-		OverrideLondon           *big.Int `toml:",omitempty"`
-		OverrideCancun           *uint64  `toml:",omitempty"`
-		OverridePrague           *uint64  `toml:",omitempty"`
+		OverrideIstanbul         *big.Int      `toml:",omitempty"`
+		OverrideMuirGlacier      *big.Int      `toml:",omitempty"`
+		OverrideLondon           *big.Int      `toml:",omitempty"`
+		OverrideCancun           *uint64       `toml:",omitempty"`
+		OverridePrague           *uint64       `toml:",omitempty"`
+		TxSyncDefaultTimeout     time.Duration `toml:",omitempty"`
+		TxSyncMaxTimeout         time.Duration `toml:",omitempty"`
 	}
 	var enc Config
 	enc.Genesis = c.Genesis
@@ -147,6 +149,8 @@ func (c Config) MarshalTOML() (interface{}, error) {
 	enc.OverrideLondon = c.OverrideLondon
 	enc.OverrideCancun = c.OverrideCancun
 	enc.OverridePrague = c.OverridePrague
+	enc.TxSyncDefaultTimeout = c.TxSyncDefaultTimeout
+	enc.TxSyncMaxTimeout = c.TxSyncMaxTimeout
 	return &enc, nil
 }
 
@@ -209,11 +213,13 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		PowMode                  *Mode
 		SolcPath                 *string
 		SmiloCodeAnalysisPath    *string
-		OverrideIstanbul         *big.Int `toml:",omitempty"`
-		OverrideMuirGlacier      *big.Int `toml:",omitempty"`
-		OverrideLondon           *big.Int `toml:",omitempty"`
-		OverrideCancun           *uint64  `toml:",omitempty"`
-		OverridePrague           *uint64  `toml:",omitempty"`
+		OverrideIstanbul         *big.Int       `toml:",omitempty"`
+		OverrideMuirGlacier      *big.Int       `toml:",omitempty"`
+		OverrideLondon           *big.Int       `toml:",omitempty"`
+		OverrideCancun           *uint64        `toml:",omitempty"`
+		OverridePrague           *uint64        `toml:",omitempty"`
+		TxSyncDefaultTimeout     *time.Duration `toml:",omitempty"`
+		TxSyncMaxTimeout         *time.Duration `toml:",omitempty"`
 	}
 	var dec Config
 	if err := unmarshal(&dec); err != nil {
@@ -395,6 +401,12 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	}
 	if dec.OverridePrague != nil {
 		c.OverridePrague = dec.OverridePrague
+	}
+	if dec.TxSyncDefaultTimeout != nil {
+		c.TxSyncDefaultTimeout = *dec.TxSyncDefaultTimeout
+	}
+	if dec.TxSyncMaxTimeout != nil {
+		c.TxSyncMaxTimeout = *dec.TxSyncMaxTimeout
 	}
 	return nil
 }

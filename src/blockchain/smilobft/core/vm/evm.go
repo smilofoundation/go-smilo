@@ -678,7 +678,9 @@ func (evm *EVM) initNewContract(contract *Contract, address, creator common.Addr
 		return ret, ErrCodeStoreOutOfGas
 	}
 
-	evm.StateDB.SetCode(address, ret)
+	if len(ret) > 0 {
+		evm.StateDB.SetCode(address, ret)
+	}
 	return ret, nil
 }
 

@@ -87,10 +87,12 @@ func newSimBackendMock(london bool) *simBackendMock {
 	return &simBackendMock{config: config, base: base, engine: ethash.NewFaker()}
 }
 
-func (b *simBackendMock) ChainConfig() *params.ChainConfig { return b.config }
-func (b *simBackendMock) RPCGasCap() uint64                { return 50_000_000 }
-func (b *simBackendMock) RPCEVMTimeout() time.Duration     { return 10 * time.Second }
-func (b *simBackendMock) Engine() consensus.Engine         { return b.engine }
+func (b *simBackendMock) ChainConfig() *params.ChainConfig       { return b.config }
+func (b *simBackendMock) RPCGasCap() uint64                      { return 50_000_000 }
+func (b *simBackendMock) RPCEVMTimeout() time.Duration           { return 10 * time.Second }
+func (b *simBackendMock) RPCTxSyncDefaultTimeout() time.Duration { return 20 * time.Second }
+func (b *simBackendMock) RPCTxSyncMaxTimeout() time.Duration     { return time.Minute }
+func (b *simBackendMock) Engine() consensus.Engine               { return b.engine }
 func (b *simBackendMock) GetTd(context.Context, common.Hash) *big.Int {
 	return big.NewInt(1)
 }

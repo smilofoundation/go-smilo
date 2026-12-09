@@ -25,6 +25,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/params"
+	"go-smilo/src/blockchain/smilobft/params/forks"
 	"github.com/ethereum/go-ethereum/rlp"
 )
 
@@ -186,5 +187,16 @@ func createTestLegacyTxInner() *LegacyTx {
 		Gas:      params.TxGas,
 		GasPrice: big.NewInt(params.GWei),
 		Data:     nil,
+	}
+}
+
+func Benchmark_modernSigner_Equal(b *testing.B) {
+	signer1 := newModernSigner(big.NewInt(1), forks.Prague)
+	signer2 := newModernSigner(big.NewInt(1), forks.Prague)
+
+	for i := 0; i < b.N; i++ {
+		if !signer1.Equal(signer2) {
+			b.Fatal("expected signers to be equal")
+		}
 	}
 }

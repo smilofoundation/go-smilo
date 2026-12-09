@@ -107,6 +107,9 @@ var Defaults = Config{
 	RPCEVMTimeout: 5 * time.Second,
 	RPCTxFeeCap:   1, // 1 coin
 
+	TxSyncDefaultTimeout: 20 * time.Second,
+	TxSyncMaxTimeout:     1 * time.Minute,
+
 	Sport:    *sport.DefaultConfig,
 	Istanbul: *istanbul.DefaultConfig,
 }
@@ -281,6 +284,10 @@ type Config struct {
 
 	// OverridePrague (TODO: remove after the fork)
 	OverridePrague *uint64 `toml:",omitempty"`
+
+	// EIP-7966: eth_sendRawTransactionSync timeouts
+	TxSyncDefaultTimeout time.Duration `toml:",omitempty"`
+	TxSyncMaxTimeout     time.Duration `toml:",omitempty"`
 }
 
 type Mode uint

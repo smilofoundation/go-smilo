@@ -881,3 +881,296 @@ type privateTransactionManagerStubClient struct {
 func (s *privateTransactionManagerStubClient) storeRaw(data []byte, privateFrom string) ([]byte, error) {
 	return s.expectedData, nil
 }
+
+func TestSimulateV1(t *testing.T) {
+	backend, _ := newTestBackend(t)
+	defer backend.Close()
+
+	client := NewClient(backend.Attach())
+	defer client.Close()
+
+	ctx := context.Background()
+
+	// Get current base fee
+	header, err := client.HeaderByNumber(ctx, nil)
+	if err != nil {
+		t.Fatalf("Failed to get header: %v", err)
+	}
+
+	// Simple test: transfer ETH from one account to another
+	from := testAddr
+	to := common.HexToAddress("0x0000000000000000000000000000000000000001")
+	value := big.NewInt(100)
+	gas := uint64(100000)
+	// The test chain of go-smilo has no London fork: no base fee, no fee cap.
+	var maxFeePerGas *big.Int
+	if header.BaseFee != nil {
+		maxFeePerGas = new(big.Int).Mul(header.BaseFee, big.NewInt(2))
+	}
+
+	opts := SimulateOptions{
+		BlockStateCalls: []SimulateBlock{
+			{
+				Calls: []ethereum.CallMsg{
+					{
+						From:      from,
+						To:        &to,
+						Value:     value,
+						Gas:       gas,
+						GasFeeCap: maxFeePerGas,
+					},
+				},
+			},
+		},
+		Validation: true,
+	}
+
+	results, err := client.SimulateV1(ctx, opts, nil)
+	if err != nil {
+		t.Fatalf("SimulateV1 failed: %v", err)
+	}
+
+	if len(results) != 1 {
+		t.Fatalf("expected 1 block result, got %d", len(results))
+	}
+
+	if len(results[0].Calls) != 1 {
+		t.Fatalf("expected 1 call result, got %d", len(results[0].Calls))
+	}
+
+	// Check that the transaction succeeded
+	if results[0].Calls[0].Status != 1 {
+		t.Errorf("expected status 1 (success), got %d", results[0].Calls[0].Status)
+	}
+
+	if results[0].Calls[0].Error != nil {
+		t.Errorf("expected no error, got %v", results[0].Calls[0].Error)
+	}
+}
+
+func TestSimulateV1WithBlockOverrides(t *testing.T) {
+	backend, _ := newTestBackend(t)
+	defer backend.Close()
+
+	client := NewClient(backend.Attach())
+	defer client.Close()
+
+	ctx := context.Background()
+
+	// Get current base fee
+	header, err := client.HeaderByNumber(ctx, nil)
+	if err != nil {
+		t.Fatalf("Failed to get header: %v", err)
+	}
+
+	from := testAddr
+	to := common.HexToAddress("0x0000000000000000000000000000000000000001")
+	value := big.NewInt(100)
+	gas := uint64(100000)
+	// The test chain of go-smilo has no London fork: no base fee, no fee cap.
+	var maxFeePerGas *big.Int
+	if header.BaseFee != nil {
+		maxFeePerGas = new(big.Int).Mul(header.BaseFee, big.NewInt(2))
+	}
+
+	// Override timestamp only
+	timestamp := uint64(1234567890)
+
+	opts := SimulateOptions{
+		BlockStateCalls: []SimulateBlock{
+			{
+				BlockOverrides: &ethereum.BlockOverrides{
+					Time: timestamp,
+				},
+				Calls: []ethereum.CallMsg{
+					{
+						From:      from,
+						To:        &to,
+						Value:     value,
+						Gas:       gas,
+						GasFeeCap: maxFeePerGas,
+					},
+				},
+			},
+		},
+		Validation: true,
+	}
+
+	results, err := client.SimulateV1(ctx, opts, nil)
+	if err != nil {
+		t.Fatalf("SimulateV1 with block overrides failed: %v", err)
+	}
+
+	if len(results) != 1 {
+		t.Fatalf("expected 1 block result, got %d", len(results))
+	}
+
+	// Verify the timestamp was overridden
+	if results[0].Timestamp != timestamp {
+		t.Errorf("expected timestamp %d, got %d", timestamp, results[0].Timestamp)
+	}
+}
+
+func TestSimulateV1WithStateOverrides(t *testing.T) {
+	backend, _ := newTestBackend(t)
+	defer backend.Close()
+
+	client := NewClient(backend.Attach())
+	defer client.Close()
+
+	ctx := context.Background()
+
+	// Get current base fee
+	header, err := client.HeaderByNumber(ctx, nil)
+	if err != nil {
+		t.Fatalf("Failed to get header: %v", err)
+	}
+
+	from := testAddr
+	to := common.HexToAddress("0x0000000000000000000000000000000000000001")
+	value := big.NewInt(1000000000000000000) // 1 ETH
+	gas := uint64(100000)
+	// The test chain of go-smilo has no London fork: no base fee, no fee cap.
+	var maxFeePerGas *big.Int
+	if header.BaseFee != nil {
+		maxFeePerGas = new(big.Int).Mul(header.BaseFee, big.NewInt(2))
+	}
+
+	// Override the balance of the 'from' address
+	balanceStr := "1000000000000000000000"
+	balance := new(big.Int)
+	balance.SetString(balanceStr, 10)
+
+	stateOverrides := map[common.Address]ethereum.OverrideAccount{
+		from: {
+			Balance: balance,
+		},
+	}
+
+	opts := SimulateOptions{
+		BlockStateCalls: []SimulateBlock{
+			{
+				StateOverrides: stateOverrides,
+				Calls: []ethereum.CallMsg{
+					{
+						From:      from,
+						To:        &to,
+						Value:     value,
+						Gas:       gas,
+						GasFeeCap: maxFeePerGas,
+					},
+				},
+			},
+		},
+		Validation: true,
+	}
+
+	results, err := client.SimulateV1(ctx, opts, nil)
+	if err != nil {
+		t.Fatalf("SimulateV1 with state overrides failed: %v", err)
+	}
+
+	if len(results) != 1 {
+		t.Fatalf("expected 1 block result, got %d", len(results))
+	}
+
+	if results[0].Calls[0].Status != 1 {
+		t.Errorf("expected status 1 (success), got %d", results[0].Calls[0].Status)
+	}
+}
+
+func TestSimulateV1WithBlockNumberOrHash(t *testing.T) {
+	backend, _ := newTestBackend(t)
+	defer backend.Close()
+
+	client := NewClient(backend.Attach())
+	defer client.Close()
+
+	ctx := context.Background()
+
+	// Get current base fee
+	header, err := client.HeaderByNumber(ctx, nil)
+	if err != nil {
+		t.Fatalf("Failed to get header: %v", err)
+	}
+
+	from := testAddr
+	to := common.HexToAddress("0x0000000000000000000000000000000000000001")
+	value := big.NewInt(100)
+	gas := uint64(100000)
+	// The test chain of go-smilo has no London fork: no base fee, no fee cap.
+	var maxFeePerGas *big.Int
+	if header.BaseFee != nil {
+		maxFeePerGas = new(big.Int).Mul(header.BaseFee, big.NewInt(2))
+	}
+
+	opts := SimulateOptions{
+		BlockStateCalls: []SimulateBlock{
+			{
+				Calls: []ethereum.CallMsg{
+					{
+						From:      from,
+						To:        &to,
+						Value:     value,
+						Gas:       gas,
+						GasFeeCap: maxFeePerGas,
+					},
+				},
+			},
+		},
+		Validation: true,
+	}
+
+	// Simulate on the latest block
+	latest := rpc.BlockNumberOrHashWithNumber(rpc.LatestBlockNumber)
+	results, err := client.SimulateV1(ctx, opts, &latest)
+	if err != nil {
+		t.Fatalf("SimulateV1 with latest block failed: %v", err)
+	}
+
+	if len(results) != 1 {
+		t.Fatalf("expected 1 block result, got %d", len(results))
+	}
+}
+
+// TestSendTransactionSyncTimeout sends a transaction to a node which does not mine: the pool takes it,
+// no block comes, so the call must return the sync timeout error of EIP-7966 (code 4, data the hash).
+func TestSendTransactionSyncTimeout(t *testing.T) {
+	backend, _ := newTestBackend(t)
+	defer backend.Close()
+
+	client := NewClient(backend.Attach())
+	defer client.Close()
+
+	ctx := context.Background()
+	nonce, err := client.PendingNonceAt(ctx, testAddr)
+	if err != nil {
+		t.Fatalf("can't get the nonce: %v", err)
+	}
+	tx := types.MustSignNewTx(testKey, types.LatestSigner(genesis.Config), &types.LegacyTx{
+		Nonce:    nonce,
+		Value:    big.NewInt(1),
+		GasPrice: big.NewInt(1),
+		Gas:      params.TxGas,
+		To:       &common.Address{3},
+	})
+	timeout := 200 * time.Millisecond
+	receipt, err := client.SendTransactionSync(ctx, tx, &timeout)
+	if err == nil {
+		t.Fatalf("expected the timeout error, have receipt %v", receipt)
+	}
+	rpcErr, ok := err.(rpc.DataError)
+	if !ok {
+		t.Fatalf("expected an rpc.DataError, have %T: %v", err, err)
+	}
+	if code := err.(rpc.Error).ErrorCode(); code != 4 {
+		t.Fatalf("expected error code 4, have %d", code)
+	}
+	if have, want := rpcErr.ErrorData(), tx.Hash().Hex(); have != want {
+		t.Fatalf("expected the hash %v as error data, have %v", want, have)
+	}
+	// The transaction stays in the pool.
+	if _, isPending, err := client.TransactionByHash(ctx, tx.Hash()); err != nil || !isPending {
+		t.Fatalf("expected a pending transaction, have pending=%v err=%v", isPending, err)
+	}
+}

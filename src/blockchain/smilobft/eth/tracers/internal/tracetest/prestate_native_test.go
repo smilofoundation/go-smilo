@@ -117,6 +117,10 @@ func testPrestateDiffTracer(tracerName string, dirPath string, t *testing.T) {
 				triedb, _, statedb = tests.MakePreState(rawdb.NewMemoryDatabase(), test.Genesis.Alloc, false, rawdb.HashScheme)
 			)
 			defer triedb.Close()
+			// the block of the test case has a base fee when its context says so (a dynamic fee transaction needs it)
+			if test.Context.BaseFee != nil && test.Genesis.Config.IsLondon(context.BlockNumber) {
+				context.BaseFee = (*big.Int)(test.Context.BaseFee)
+			}
 			// gas is paid with SmiloPay, as in the call tracer test: the sender has what it needs
 			statedb.SetBalance(origin, statedb.GetBalance(origin), context.BlockNumber, tracing.BalanceChangeUnspecified)
 			statedb.SetSmiloPay(origin, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
