@@ -18,6 +18,7 @@ package node
 
 import (
 	"crypto/ecdsa"
+	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 	"go-smilo/src/blockchain/smilobft/params"
@@ -658,6 +659,21 @@ func (c *Config) IsPermissionEnabled() bool {
 		return true
 	}
 	return false
+}
+
+// NewAccountManager creates an account manager with the backends of the configuration, without
+// a node: the account commands of geth do not read the chain data, so they need no lock on the data
+// directory and can run while another geth process runs. It needs a keystore directory.
+func NewAccountManager(conf *Config) (*accounts.Manager, error) {
+	_, _, keydir, err := conf.AccountConfig()
+	if err != nil {
+		return nil, err
+	}
+	if keydir == "" {
+		return nil, errors.New("can't use an ephemeral directory as keystore path")
+	}
+	am, _, err := makeAccountManager(conf)
+	return am, err
 }
 
 func makeAccountManager(conf *Config) (*accounts.Manager, string, error) {

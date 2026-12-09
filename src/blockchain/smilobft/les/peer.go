@@ -108,7 +108,7 @@ type peer struct {
 	responseErrors int
 	updateCounter  uint64
 	updateTime     mclock.AbsTime
-	frozen         uint32 // 1 if client is in frozen state
+	frozen         atomic.Bool // true if client is in frozen state
 
 	fcClient       *flowcontrol.ClientNode // nil if the peer is server only
 	fcServer       *flowcontrol.ServerNode // nil if the peer is client only
@@ -184,11 +184,11 @@ func (p *peer) freezeClient() {
 	if p.version < lpv3 {
 		// if Stop/Resume is not supported then just drop the peer after setting
 		// its frozen status permanently
-		atomic.StoreUint32(&p.frozen, 1)
+		p.frozen.Store(true)
 		p.Peer.Disconnect(p2p.DiscUselessPeer)
 		return
 	}
-	if atomic.SwapUint32(&p.frozen, 1) == 0 {
+	if !p.frozen.Swap(true) {
 		go func() {
 			p.SendStop()
 			time.Sleep(freezeTimeBase + time.Duration(rand.Int63n(int64(freezeTimeRandom))))
@@ -200,7 +200,7 @@ func (p *peer) freezeClient() {
 				if bufValue <= bufLimit/8 {
 					time.Sleep(freezeCheckPeriod)
 				} else {
-					atomic.StoreUint32(&p.frozen, 0)
+					p.frozen.Store(false)
 					p.SendResume(bufValue)
 					break
 				}
@@ -211,11 +211,7 @@ func (p *peer) freezeClient() {
 
 // freezeServer processes Stop/Resume messages from the given server
 func (p *peer) freezeServer(frozen bool) {
-	var f uint32
-	if frozen {
-		f = 1
-	}
-	if atomic.SwapUint32(&p.frozen, f) != f && frozen {
+	if p.frozen.Swap(frozen) != frozen && frozen {
 		p.sendQueue.clear()
 	}
 }
@@ -223,7 +219,7 @@ func (p *peer) freezeServer(frozen bool) {
 // isFrozen returns true if the client is frozen or the server has put our
 // client in frozen state
 func (p *peer) isFrozen() bool {
-	return atomic.LoadUint32(&p.frozen) != 0
+	return p.frozen.Load()
 }
 
 func (p *peer) canQueue() bool {

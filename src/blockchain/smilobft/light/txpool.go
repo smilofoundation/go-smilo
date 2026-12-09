@@ -315,7 +315,7 @@ func (pool *TxPool) setNewHead(head *types.Header) {
 	m, r := txc.getLists()
 	pool.relay.NewHead(pool.head, m, r)
 	pool.homestead = pool.config.IsHomestead(head.Number)
-	pool.shanghai = pool.config.IsShanghai(head.Time)
+	pool.shanghai = pool.config.IsShanghai(new(big.Int).Add(head.Number, big.NewInt(1)), head.Time)
 	pool.signer = types.MakeSigner(pool.config, head.Number)
 
 	// Update fork indicator by next pending block number

@@ -146,7 +146,7 @@ func (b *EthAPIBackend) BlockByNumber(_ context.Context, number rpc.BlockNumber)
 		}
 		header := b.eth.blockchain.CurrentFinalBlock()
 		if header == nil {
-			return nil, nil
+			return nil, errors.New("finalized block not found")
 		}
 		return b.eth.blockchain.GetBlock(header.Hash(), header.Number.Uint64()), nil
 	}
@@ -156,7 +156,7 @@ func (b *EthAPIBackend) BlockByNumber(_ context.Context, number rpc.BlockNumber)
 		}
 		header := b.eth.blockchain.CurrentSafeBlock()
 		if header == nil {
-			return nil, nil
+			return nil, errors.New("safe block not found")
 		}
 		return b.eth.blockchain.GetBlock(header.Hash(), header.Number.Uint64()), nil
 	}
@@ -256,11 +256,16 @@ func (b *EthAPIBackend) GetTd(ctx context.Context, hash common.Hash) *big.Int {
 	return nil
 }
 
-func (b *EthAPIBackend) GetEVM(_ context.Context, msg *core.Message, state vm.SmiloAPIState, header *types.Header, vmCfg vm.Config) (*vm.EVM, func() error, error) {
+func (b *EthAPIBackend) GetEVM(_ context.Context, msg *core.Message, state vm.SmiloAPIState, header *types.Header, vmCfg vm.Config, blockCtx *vm.BlockContext) (*vm.EVM, func() error) {
 	statedb := state.(EthAPIState)
 	vmError := func() error { return nil }
 	txContext := core.NewEVMTxContext(msg)
-	context := core.NewEVMBlockContext(header, b.eth.BlockChain(), nil)
+	var context vm.BlockContext
+	if blockCtx != nil {
+		context = *blockCtx
+	} else {
+		context = core.NewEVMBlockContext(header, b.eth.BlockChain(), nil)
+	}
 
 	// Set the private state to public state if contract address is not present in the private state.
 	// Against an empty private state, a transfer to a new account fails: the sender has nothing there.
@@ -275,7 +280,7 @@ func (b *EthAPIBackend) GetEVM(_ context.Context, msg *core.Message, state vm.Sm
 		privateState = statedb.state
 	}
 
-	return vm.NewEVM(context, txContext, statedb.state, privateState, b.eth.chainConfig, vmCfg), vmError, nil
+	return vm.NewEVM(context, txContext, statedb.state, privateState, b.eth.chainConfig, vmCfg), vmError
 }
 
 func (b *EthAPIBackend) SubscribeRemovedLogsEvent(ch chan<- core.RemovedLogsEvent) event.Subscription {

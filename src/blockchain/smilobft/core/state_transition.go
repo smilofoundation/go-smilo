@@ -376,7 +376,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 	sender := vm.AccountRef(msg.From)
 	homestead := st.evm.ChainConfig().IsHomestead(st.evm.Context.BlockNumber)
 	istanbul := st.evm.ChainConfig().IsIstanbul(st.evm.Context.BlockNumber)
-	shanghai := st.evm.ChainConfig().IsShanghai(st.evm.Context.BlockTime())
+	shanghai := st.evm.ChainConfig().IsShanghai(st.evm.Context.BlockNumber, st.evm.Context.BlockTime())
 
 	contractCreation := msg.To == nil
 	isSmilo := st.evm.ChainConfig().IsSmilo

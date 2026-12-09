@@ -42,7 +42,7 @@ func resultBackend(t *testing.T) (*EthAPIBackend, *core.BlockChain, common.Addre
 	require.NoError(t, err)
 	_, err = chain.InsertChain(blocks)
 	require.NoError(t, err)
-	backend := &EthAPIBackend{eth: &Smilo{blockchain: chain, chainConfig: gspec.Config, chainDb: db, config: &Config{}}}
+	backend := &EthAPIBackend{eth: &Smilo{blockchain: chain, chainConfig: gspec.Config, chainDb: db, config: &Config{}, engine: ethash.NewFaker()}}
 	return backend, chain, holder, reverter
 }
 
@@ -60,7 +60,7 @@ func TestRevertReason(t *testing.T) {
 			"6e6f000000000000000000000000000000000000000000000000000000000000")...))
 	args := ethapi.CallArgs{From: &holder, To: &reverter, Data: &data}
 
-	_, err := ethapi.NewBlockChainAPI(backend).Call(context.Background(), args, latest, nil)
+	_, err := ethapi.NewBlockChainAPI(backend).Call(context.Background(), args, latest, nil, nil)
 	require.Error(t, err)
 	assert.Equal(t, "execution reverted: no", err.Error())
 	withData, ok := err.(rpc.DataError)

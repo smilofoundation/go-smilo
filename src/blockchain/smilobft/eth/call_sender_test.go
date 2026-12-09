@@ -59,25 +59,26 @@ func TestCallWithoutSender(t *testing.T) {
 		chainDb:        db,
 		accountManager: manager,
 		config:         &Config{},
+		engine:         ethash.NewFaker(),
 	}})
 	latest := rpc.BlockNumberOrHashWithNumber(rpc.LatestBlockNumber)
 
-	caller, err := api.Call(context.Background(), ethapi.CallArgs{To: &contract}, latest, nil)
+	caller, err := api.Call(context.Background(), ethapi.CallArgs{To: &contract}, latest, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, common.Hash{}.Bytes(), []byte(caller))
 
 	// a sender which is given is used
-	caller, err = api.Call(context.Background(), ethapi.CallArgs{From: &account.Address, To: &contract}, latest, nil)
+	caller, err = api.Call(context.Background(), ethapi.CallArgs{From: &account.Address, To: &contract}, latest, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, common.BytesToHash(account.Address[:]).Bytes(), []byte(caller))
 
 	// the caller's balance is what it is
-	got, err := api.Call(context.Background(), ethapi.CallArgs{From: &account.Address, To: &balance}, latest, nil)
+	got, err := api.Call(context.Background(), ethapi.CallArgs{From: &account.Address, To: &balance}, latest, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, common.Hash{}.Bytes(), []byte(got))
 
 	// and a gas price has to be paid for
-	_, err = api.Call(context.Background(), ethapi.CallArgs{From: &account.Address, To: &contract, GasPrice: (*hexutil.Big)(big.NewInt(1))}, latest, nil)
+	_, err = api.Call(context.Background(), ethapi.CallArgs{From: &account.Address, To: &contract, GasPrice: (*hexutil.Big)(big.NewInt(1))}, latest, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "insufficient")
 }

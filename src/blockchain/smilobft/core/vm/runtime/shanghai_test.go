@@ -15,6 +15,7 @@ func shanghaiConfig(at uint64) *params.ChainConfig {
 	cfg := *params.AllEthashProtocolChanges
 	cfg.ShanghaiTime = &at
 	cfg.BerlinBlock = big.NewInt(0) // the access list is a Berlin feature
+	cfg.LondonBlock = big.NewInt(0) // the timestamp forks need London
 	return &cfg
 }
 

@@ -271,7 +271,7 @@ func GenerateChain(config *params.ChainConfig, parent *types.Block, engine conse
 		b.header = makeHeader(chainreader, parent, statedb, b.engine)
 
 		// The block of a Shanghai chain has a (possibly empty) list of withdrawals
-		if config.IsShanghai(b.header.Time) {
+		if config.IsShanghai(b.header.Number, b.header.Time) {
 			b.withdrawals = []*types.Withdrawal{}
 		}
 

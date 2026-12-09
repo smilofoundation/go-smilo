@@ -26,7 +26,6 @@ import (
 	"math/big"
 	"runtime"
 	"sync"
-	"sync/atomic"
 
 	"github.com/ethereum/go-ethereum/event"
 
@@ -751,7 +750,7 @@ func (s *Smilo) StartMining(threads int) error {
 		}
 		// If mining is started, we can disable the transaction rejection mechanism
 		// introduced to speed sync times.
-		atomic.StoreUint32(&s.handler.acceptTxs, 1)
+		s.handler.acceptTxs.Store(true)
 
 		go s.miner.ForceStart(eb)
 	}
@@ -787,8 +786,8 @@ func (s *Smilo) EthVersion() int                    { return int(eth.ProtocolVer
 func (s *Smilo) NetVersion() uint64                 { return s.networkID }
 func (s *Smilo) BloomIndexer() *core.ChainIndexer   { return s.bloomIndexer }
 func (s *Smilo) Downloader() *downloader.Downloader { return s.handler.downloader }
-func (s *Smilo) Synced() bool                       { return atomic.LoadUint32(&s.handler.acceptTxs) == 1 }
-func (s *Smilo) SetSynced()                         { atomic.StoreUint32(&s.handler.acceptTxs, 1) }
+func (s *Smilo) Synced() bool                       { return s.handler.acceptTxs.Load() }
+func (s *Smilo) SetSynced()                         { s.handler.acceptTxs.Store(true) }
 func (s *Smilo) Merger() *consensus.Merger          { return s.merger }
 func (s *Smilo) SyncMode() downloader.SyncMode {
 	mode, _ := s.handler.chainSync.modeAndLocalHead()
@@ -924,7 +923,7 @@ func (s *Smilo) chainHeadEventLoop(server *p2p.Server) {
 	startMining := func() {
 		// the same as StartMining, for a node which has no etherbase: the engine sets the coinbase. The miner
 		// starts the consensus engine when the node is in sync with its peers.
-		atomic.StoreUint32(&s.handler.acceptTxs, 1)
+		s.handler.acceptTxs.Store(true)
 		go s.miner.Start(localAddress)
 	}
 

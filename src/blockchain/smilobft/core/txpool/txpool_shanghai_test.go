@@ -18,6 +18,7 @@ func TestShanghaiInitCodeSize(t *testing.T) {
 	zero := uint64(0)
 	config := *params.TestChainConfig
 	config.ShanghaiTime = &zero
+	config.LondonBlock = new(big.Int) // the timestamp forks need London
 	// the size limit of a transaction (32 KB by default) is smaller than the init code limit (48 KB)
 	config.CustomTransactionSizeLimit = 128
 

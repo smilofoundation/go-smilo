@@ -355,7 +355,7 @@ func (self *worker) update() {
 			// be automatically eliminated.
 			if atomic.LoadInt32(&self.mining) == 0 {
 				self.currentMu.Lock()
-				txs := make(map[common.Address]types.Transactions)
+				txs := make(map[common.Address]types.Transactions, len(ev.Txs))
 				for _, tx := range ev.Txs {
 					acc, _ := types.Sender(self.current.signer, tx)
 					txs[acc] = append(txs[acc], tx)
@@ -621,7 +621,7 @@ func (self *worker) commitNewWork(timestamp int64) {
 	log.Debug("****************** worker.commitNewWork, Create the new block to seal with the consensus engine", "txs", len(work.txs))
 	// The block of a Shanghai chain has an empty list of withdrawals: no engine of go-smilo pays any
 	var withdrawals []*types.Withdrawal
-	if self.chainConfig.IsShanghai(header.Time) {
+	if self.chainConfig.IsShanghai(header.Number, header.Time) {
 		withdrawals = []*types.Withdrawal{}
 	}
 	if epochEngine, ok := self.engine.(consensus.EpochEngine); ok && self.chainConfig.Tendermint != nil {
