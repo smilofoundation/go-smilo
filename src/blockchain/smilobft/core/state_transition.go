@@ -38,9 +38,10 @@ import (
 // ExecutionResult includes all output after executing given evm
 // message no matter the execution itself is successful or not.
 type ExecutionResult struct {
-	UsedGas    uint64 // Total used gas but include the refunded gas
-	Err        error  // Any error encountered during the execution(listed in core/vm/errors.go)
-	ReturnData []byte // Returned data from evm(function result or data supplied with revert opcode)
+	UsedGas     uint64 // Total used gas, not including the refunded gas
+	RefundedGas uint64 // Total gas refunded after execution
+	Err         error  // Any error encountered during the execution(listed in core/vm/errors.go)
+	ReturnData  []byte // Returned data from evm(function result or data supplied with revert opcode)
 }
 
 // Unwrap returns the internal evm error which allows us for further
@@ -493,6 +494,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		evm         = st.evm
 		ret         []byte
 		vmerr       error // vm errors do not effect consensus and are therefore not assigned to err
+		gasRefund   uint64
 	)
 	if contractCreation {
 		ret, _, leftoverGas, vmerr = evm.Create(sender, data, st.gasRemaining, msg.Value, isPrivate)
@@ -540,7 +542,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		// Charge what the execution used, not only the intrinsic gas. Blocks produced
 		// before this on Istanbul or SportDAO chains don't replay to the same state.
 		st.gasRemaining = leftoverGas
-		st.refundGas(st.refundQuotient())
+		gasRefund = st.refundGas(st.refundQuotient())
 		// Autonity 0.6.0 (Tendermint) has a fixed contract address, the older
 		// versions derive it from the configured deployer.
 		addr := params.AutonityContractAddress
@@ -567,7 +569,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 			st.state.AddBalance(addr, fee, st.evm.Context.BlockNumber)
 		}
 
-		return &ExecutionResult{UsedGas: st.gasUsed(), Err: vmerr, ReturnData: ret}, nil
+		return &ExecutionResult{UsedGas: st.gasUsed(), RefundedGas: gasRefund, Err: vmerr, ReturnData: ret}, nil
 	} else {
 
 		// Pay gas used during contract creation or execution (st.gasRemaining tracks remaining gas)
@@ -581,20 +583,20 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		//give back gas if no err on EVM && IsSmilo=true,IsGas=true,IsGasRefund=true
 		if vmerr == nil && isSmilo && isGas && isGasRefunded {
 			log.Debug("############### state_transition, give back gas if no err on EVM after executing evm.Call, isSmilo && isGas && isGasRefunded", "contractCreation", contractCreation, "isPrivate", isPrivate, "leftoverGas", leftoverGas, "len(ret)", len(ret), "st.gasUsed()", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice)
-			st.refundGasSmiloVersion()
+			gasRefund = st.refundGasSmiloVersion()
 			// miners do not get reward in gas for transactions on smilo
 			//st.state.AddBalance(st.evm.Context.Coinbase, new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.effectiveTip()), st.evm.Context.BlockNumber)
 			//running normal node should do the default
 		} else {
 			log.Debug("############### state_transition, refund gas left if err on EVM after executing evm.Call, ", "contractCreation", contractCreation, "isPrivate", isPrivate, "leftoverGas", leftoverGas, "len(ret)", len(ret), "st.gasUsed()", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice)
-			st.refundGas(st.refundQuotient())
+			gasRefund = st.refundGas(st.refundQuotient())
 			st.state.AddBalance(st.evm.Context.Coinbase, new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.effectiveTip()), st.evm.Context.BlockNumber)
 		}
 
 		if isPrivate {
 			return &ExecutionResult{UsedGas: 0, Err: vmerr, ReturnData: ret}, nil
 		}
-		return &ExecutionResult{UsedGas: st.gasUsed(), Err: vmerr, ReturnData: ret}, nil
+		return &ExecutionResult{UsedGas: st.gasUsed(), RefundedGas: gasRefund, Err: vmerr, ReturnData: ret}, nil
 	}
 }
 
@@ -623,7 +625,7 @@ func (st *StateTransition) effectiveTip() *big.Int {
 	return st.msg.GasPrice
 }
 
-func (st *StateTransition) refundGas(refundQuotient uint64) {
+func (st *StateTransition) refundGas(refundQuotient uint64) uint64 {
 	// Apply refund counter, capped to a refund quotient
 	refund := st.gasUsed() / refundQuotient
 	if refund > st.state.GetRefund() {
@@ -641,10 +643,12 @@ func (st *StateTransition) refundGas(refundQuotient uint64) {
 	// Also return remaining gas to the block gas counter so it is
 	// available for the next transaction.
 	st.gp.AddGas(st.gasRemaining)
+
+	return refund
 }
 
 // TODO: smilopay
-func (st *StateTransition) refundGasSmiloVersion() {
+func (st *StateTransition) refundGasSmiloVersion() uint64 {
 	//refund := st.gasUsed()
 	// if GetRefund > gasUsed, then refund what is on GetRefund (GetRefund is used for contract suicide params.SuicideRefundGas)
 	// TODO: I'm not sure, if you do not pay smilo to deploy but get smilo back on suicide calls, you could earn smilo by doing this many times ?
@@ -672,6 +676,8 @@ func (st *StateTransition) refundGasSmiloVersion() {
 	// Also return remaining gas to the block gas counter so it is
 	// available for the next transaction.
 	st.gp.AddGas(st.gasRemaining)
+
+	return refund
 }
 
 func (st *StateTransition) refundSmiloPay() {

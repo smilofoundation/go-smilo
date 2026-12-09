@@ -70,6 +70,15 @@ type TraceConfig struct {
 	TracerConfig json.RawMessage
 }
 
+// TraceCallConfig is the config for traceCall API. It holds one more
+// field to specify the state of the chain the call is traced on.
+type TraceCallConfig struct {
+	TraceConfig
+	// TxIndex is the index of a transaction of the block: the call is traced on the
+	// state before this transaction, and not on the state after the block.
+	TxIndex *hexutil.Uint
+}
+
 // StdTraceConfig holds extra parameters to standard-json trace functions.
 type StdTraceConfig struct {
 	logger.Config
@@ -866,14 +875,30 @@ func (api *DebugAPI) TraceTransaction(ctx context.Context, hash common.Hash, con
 // TraceCall lets you trace a given eth_call. It collects the structured logs created during the execution of EVM
 // if the given transaction was added on top of the provided block and returns them as a JSON object.
 // You can provide -2 as a block number to trace on top of the pending block.
-func (api *DebugAPI) TraceCall(ctx context.Context, args ethapi.CallArgs, blockNrOrHash rpc.BlockNumberOrHash, config *TraceConfig) (interface{}, error) {
+// If no transaction index is specified, the trace will be conducted on the state
+// after executing the specified block. However, if a transaction index is provided,
+// the trace will be conducted on the state before executing that transaction
+// within the specified block (the state the transaction ran on).
+func (api *DebugAPI) TraceCall(ctx context.Context, args ethapi.CallArgs, blockNrOrHash rpc.BlockNumberOrHash, config *TraceCallConfig) (interface{}, error) {
+	var traceConfig *TraceConfig
+	if config != nil {
+		traceConfig = &config.TraceConfig
+	}
 	// First try to retrieve the state, public and private
-	var statedb, privateStateDb *state.StateDB
-	apiState, header, err := api.eth.APIBackend.StateAndHeaderByNumberOrHash(ctx, blockNrOrHash)
-	if err == nil {
-		ethState := apiState.(EthAPIState)
-		statedb, privateStateDb = ethState.state, ethState.privateState
-	} else {
+	var (
+		statedb, privateStateDb *state.StateDB
+		header                  *types.Header
+		err                     error
+	)
+	if config == nil || config.TxIndex == nil {
+		var apiState vm.SmiloAPIState
+		apiState, header, err = api.eth.APIBackend.StateAndHeaderByNumberOrHash(ctx, blockNrOrHash)
+		if err == nil {
+			ethState := apiState.(EthAPIState)
+			statedb, privateStateDb = ethState.state, ethState.privateState
+		}
+	}
+	if statedb == nil {
 		// Try to retrieve the specified block
 		var block *types.Block
 		if hash, ok := blockNrOrHash.Hash(); ok {
@@ -884,12 +909,16 @@ func (api *DebugAPI) TraceCall(ctx context.Context, args ethapi.CallArgs, blockN
 		if block == nil {
 			return nil, fmt.Errorf("block %v not found: %v", blockNrOrHash, err)
 		}
-		// try to recompute the state
+		// try to recompute the state, at the start of the block or before the asked transaction
 		reexec := defaultTraceReexec
-		if config != nil && config.Reexec != nil {
-			reexec = *config.Reexec
+		if traceConfig != nil && traceConfig.Reexec != nil {
+			reexec = *traceConfig.Reexec
 		}
-		_, _, statedb, privateStateDb, err = api.computeTxEnv(block, 0, reexec)
+		txIndex := 0
+		if config != nil && config.TxIndex != nil {
+			txIndex = int(*config.TxIndex)
+		}
+		_, _, statedb, privateStateDb, err = api.computeTxEnv(block, txIndex, reexec)
 		if err != nil {
 			return nil, err
 		}
@@ -903,7 +932,7 @@ func (api *DebugAPI) TraceCall(ctx context.Context, args ethapi.CallArgs, blockN
 		return nil, err
 	}
 	vmctx := core.NewEVMBlockContext(header, api.eth.blockchain, nil)
-	return api.traceTx(ctx, msg, new(tracers.Context), vmctx, statedb, privateStateDb, config)
+	return api.traceTx(ctx, msg, new(tracers.Context), vmctx, statedb, privateStateDb, traceConfig)
 }
 
 // traceTx configures a new tracer according to the provided configuration, and

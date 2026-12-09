@@ -232,7 +232,7 @@ func TestGraphQLBlockSerialization(t *testing.T) {
 			body: `{"query": "{block{ estimateGas(data:{}) }}"}`,
 			// go-ethereum has 53000: go-smilo adds what a private transaction costs more (the 64 bytes
 			// of the hash of its payload) to the estimate of a transaction without value.
-			want: `{"data":{"block":{"estimateGas":"0xe008"}}}`,
+			want: `{"data":{"block":{"estimateGas":"0xe321"}}}`,
 			code: 200,
 		},
 		// should return `status` as decimal

@@ -71,6 +71,10 @@ const (
 	maxPrivateIntrinsicDataHex = "11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"
 )
 
+// estimateGasErrorRatio is the amount of overestimation eth_estimateGas is
+// allowed to produce in order to speed up calculations.
+const estimateGasErrorRatio = 0.015
+
 // EthereumAPI provides an API to access Ethereum related information.
 // It offers only methods that operate on public data that is freely available to anyone.
 type EthereumAPI struct {
@@ -1125,7 +1129,7 @@ func doCall(ctx context.Context, b Backend, args TransactionArgs, state vm.Smilo
 	if blockOverrides != nil {
 		blockOverrides.Apply(&blockCtx)
 	}
-	evm, vmError := b.GetEVM(ctx, msg, state, header, vmCfg, &blockCtx)
+	evm := b.GetEVM(ctx, msg, state, header, vmCfg, &blockCtx)
 	// Wait for the context to be done and cancel the evm. Even if the
 	// EVM has finished, cancelling may be done (repeatedly)
 	go func() {
@@ -1136,7 +1140,7 @@ func doCall(ctx context.Context, b Backend, args TransactionArgs, state vm.Smilo
 	// Execute the message.
 	gp := new(core.GasPool).AddGas(stdmath.MaxUint64)
 	result, err := core.ApplyMessage(evm, msg, gp)
-	if err := vmError(); err != nil {
+	if err := state.Error(); err != nil {
 		return nil, err
 	}
 
@@ -1161,15 +1165,16 @@ func DoCall(ctx context.Context, b Backend, args TransactionArgs, blockNrOrHash 
 	return doCall(ctx, b, args, state, header, overrides, blockOverrides, vmCfg, timeout, globalGasCap)
 }
 
-func newRevertError(result *core.ExecutionResult) *revertError {
-	reason, errUnpack := abi.UnpackRevert(result.Revert())
-	err := errors.New("execution reverted")
+func newRevertError(revert []byte) *revertError {
+	err := vm.ErrExecutionReverted
+
+	reason, errUnpack := abi.UnpackRevert(revert)
 	if errUnpack == nil {
-		err = fmt.Errorf("execution reverted: %v", reason)
+		err = fmt.Errorf("%w: %v", vm.ErrExecutionReverted, reason)
 	}
 	return &revertError{
 		error:  err,
-		reason: hexutil.Encode(result.Revert()),
+		reason: hexutil.Encode(revert),
 	}
 }
 
@@ -1209,7 +1214,7 @@ func (s *BlockChainAPI) Call(ctx context.Context, args TransactionArgs, blockNrO
 	}
 	// If the result contains a revert reason, try to unpack and return it.
 	if len(result.Revert()) > 0 {
-		return nil, newRevertError(result)
+		return nil, newRevertError(result.Revert())
 	}
 	return result.Return(), result.Err
 }
@@ -1321,65 +1326,113 @@ func DoEstimateGas(ctx context.Context, b Backend, args TransactionArgs, blockNr
 			if transfer == nil {
 				transfer = new(hexutil.Big)
 			}
-			log.Warn("Gas estimation capped by limited funds", "original", hi, "balance", balance, "smilopay", smiloPay,
+			log.Debug("Gas estimation capped by limited funds", "original", hi, "balance", balance, "smilopay", smiloPay,
 				"sent", transfer.ToInt(), "maxFeePerGas", feeCap, "fundable", allowance)
 			hi = allowance.Uint64()
 		}
 	}
 	// Recap the highest gas allowance with specified gascap.
 	if gasCap != 0 && hi > gasCap {
-		log.Warn("Caller gas above allowance, capping", "requested", hi, "cap", gasCap)
+		log.Debug("Caller gas above allowance, capping", "requested", hi, "cap", gasCap)
 		hi = gasCap
 	}
-	// We first execute the transaction at the highest allowable gas limit, since if this fails we
-	// can return error immediately.
-	first, err := copyAPIState(ctx, b, blockNrOrHash, overrides, state)
-	if err != nil {
-		return 0, err
-	}
-	failed, result, err := executeEstimate(ctx, b, args, first, header, gasCap, hi)
-	if err != nil {
-		return 0, err
-	}
-	if failed {
-		if result != nil && !errors.Is(result.Err, vm.ErrOutOfGas) {
-			if len(result.Revert()) > 0 {
-				return 0, newRevertError(result)
+	// If the transaction is a plain value transfer, short circuit estimation and
+	// directly try 21000. Returning 21000 without any execution is dangerous as
+	// some tx field combos might bump the price up even for plain transfers (e.g.
+	// unused access list items). Ever so slightly wasteful, but safer overall.
+	plainTransfer := false
+	if args.Data == nil || len(*args.Data) == 0 {
+		if args.To != nil && len(state.GetCode(*args.To)) == 0 {
+			plain, err := copyAPIState(ctx, b, blockNrOrHash, overrides, state)
+			if err != nil {
+				return 0, err
 			}
-			return 0, result.Err
+			failed, _, err := executeEstimate(ctx, b, args, plain, header, gasCap, params.TxGas)
+			if !failed && err == nil {
+				hi, plainTransfer = params.TxGas, true
+			}
 		}
-		return 0, fmt.Errorf("gas required exceeds allowance (%d)", hi)
 	}
-	// For almost any transaction, the gas consumed by the unconstrained execution above
-	// lower-bounds the gas limit required for it to succeed. One exception is those txs that
-	// explicitly check gas remaining in order to successfully execute within a given limit, but we
-	// probably don't want to return a lowest possible gas limit for these cases anyway.
-	lo = result.UsedGas - 1
-
-	// Binary search for the smallest gas limit that allows the tx to execute successfully.
-	for lo+1 < hi {
-		s, err := copyAPIState(ctx, b, blockNrOrHash, overrides, state)
+	if !plainTransfer {
+		// We first execute the transaction at the highest allowable gas limit, since if this fails we
+		// can return error immediately.
+		first, err := copyAPIState(ctx, b, blockNrOrHash, overrides, state)
 		if err != nil {
 			return 0, err
 		}
-		mid := (hi + lo) / 2
-		if mid > lo*2 {
-			// Most txs don't need much higher gas limit than their gas used, and most txs don't
-			// require near the full block limit of gas, so the selection of where to bisect the
-			// range here is skewed to favor the low side.
-			mid = lo * 2
-		}
-		failed, _, err = executeEstimate(ctx, b, args, s, header, gasCap, mid)
+		failed, result, err := executeEstimate(ctx, b, args, first, header, gasCap, hi)
 		if err != nil {
-			// This should not happen under normal conditions since if we make it this far the
-			// transaction had run without error at least once before.
-			log.Error("execution error in estimate gas", "err", err)
 			return 0, err
 		}
 		if failed {
-			lo = mid
-		} else {
-			hi = mid
+			if result != nil && !errors.Is(result.Err, vm.ErrOutOfGas) {
+				if len(result.Revert()) > 0 {
+					return 0, newRevertError(result.Revert())
+				}
+				return 0, result.Err
+			}
+			return 0, fmt.Errorf("gas required exceeds allowance (%d)", hi)
+		}
+		// For almost any transaction, the gas consumed by the unconstrained execution above
+		// lower-bounds the gas limit required for it to succeed. One exception is those txs that
+		// explicitly check gas remaining in order to successfully execute within a given limit, but we
+		// probably don't want to return a lowest possible gas limit for these cases anyway.
+		lo = result.UsedGas - 1
+
+		// There's a fairly high chance for the transaction to execute successfully
+		// with gasLimit set to the first execution's usedGas + gasRefund. Explicitly
+		// check that gas amount and use as a limit for the binary search.
+		optimisticGasLimit := (result.UsedGas + result.RefundedGas + params.CallStipend) * 64 / 63
+		if optimisticGasLimit < hi {
+			s, err := copyAPIState(ctx, b, blockNrOrHash, overrides, state)
+			if err != nil {
+				return 0, err
+			}
+			failed, _, err = executeEstimate(ctx, b, args, s, header, gasCap, optimisticGasLimit)
+			if err != nil {
+				// This should not happen under normal conditions since if we make it this far the
+				// transaction had run without error at least once before.
+				log.Error("execution error in estimate gas", "err", err)
+				return 0, err
+			}
+			if failed {
+				lo = optimisticGasLimit
+			} else {
+				hi = optimisticGasLimit
+			}
+		}
+		// Binary search for the smallest gas limit that allows the tx to execute successfully.
+		for lo+1 < hi {
+			// It is a bit pointless to return a perfect estimation, as changing
+			// network conditions require the caller to bump it up anyway. Since
+			// wallets tend to use 20-25% bump, allowing a small approximation
+			// error is fine (as long as it's upwards).
+			if float64(hi-lo)/float64(hi) < estimateGasErrorRatio {
+				break
+			}
+			s, err := copyAPIState(ctx, b, blockNrOrHash, overrides, state)
+			if err != nil {
+				return 0, err
+			}
+			mid := (hi + lo) / 2
+			if mid > lo*2 {
+				// Most txs don't need much higher gas limit than their gas used, and most txs don't
+				// require near the full block limit of gas, so the selection of where to bisect the
+				// range here is skewed to favor the low side.
+				mid = lo * 2
+			}
+			failed, _, err = executeEstimate(ctx, b, args, s, header, gasCap, mid)
+			if err != nil {
+				// This should not happen under normal conditions since if we make it this far the
+				// transaction had run without error at least once before.
+				log.Error("execution error in estimate gas", "err", err)
+				return 0, err
+			}
+			if failed {
+				lo = mid
+			} else {
+				hi = mid
+			}
 		}
 	}
 

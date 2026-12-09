@@ -268,9 +268,8 @@ func (b *EthAPIBackend) GetTd(ctx context.Context, hash common.Hash) *big.Int {
 	return nil
 }
 
-func (b *EthAPIBackend) GetEVM(_ context.Context, msg *core.Message, state vm.SmiloAPIState, header *types.Header, vmCfg vm.Config, blockCtx *vm.BlockContext) (*vm.EVM, func() error) {
+func (b *EthAPIBackend) GetEVM(_ context.Context, msg *core.Message, state vm.SmiloAPIState, header *types.Header, vmCfg vm.Config, blockCtx *vm.BlockContext) *vm.EVM {
 	statedb := state.(EthAPIState)
-	vmError := func() error { return nil }
 	txContext := core.NewEVMTxContext(msg)
 	var context vm.BlockContext
 	if blockCtx != nil {
@@ -292,7 +291,7 @@ func (b *EthAPIBackend) GetEVM(_ context.Context, msg *core.Message, state vm.Sm
 		privateState = statedb.state
 	}
 
-	return vm.NewEVM(context, txContext, statedb.state, privateState, b.eth.chainConfig, vmCfg), vmError
+	return vm.NewEVM(context, txContext, statedb.state, privateState, b.eth.chainConfig, vmCfg)
 }
 
 func (b *EthAPIBackend) SubscribeRemovedLogsEvent(ch chan<- core.RemovedLogsEvent) event.Subscription {

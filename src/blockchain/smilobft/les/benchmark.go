@@ -341,7 +341,7 @@ func (pm *ProtocolManager) measure(setup *benchmarkSetup, count int) error {
 	case <-pm.quitSync:
 		clientPipe.Close()
 		serverPipe.Close()
-		return errors.New("Benchmark cancelled")
+		return errors.New("benchmark cancelled")
 	}
 
 	setup.totalTime += time.Duration(mclock.Now() - start)
