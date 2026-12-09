@@ -37,7 +37,7 @@ func cancunTestConfig(cancunTime *uint64) *params.ChainConfig {
 // blobTestHash is the versioned hash of a blob, as a blob transaction gives it.
 func blobTestHash(seed byte) common.Hash {
 	hash := common.Hash{seed}
-	hash[0] = params.BlobTxHashVersion
+	hash[0] = 0x01
 	hash[1] = seed
 	return hash
 }
