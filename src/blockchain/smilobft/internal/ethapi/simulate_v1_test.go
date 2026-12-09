@@ -119,7 +119,17 @@ func simCall(from, to common.Address, value int64) TransactionArgs {
 
 func simulate(t *testing.T, b *simBackendMock, opts simOpts) ([]map[string]interface{}, error) {
 	t.Helper()
-	return NewBlockChainAPI(b).SimulateV1(context.Background(), opts, nil)
+	res, err := NewBlockChainAPI(b).SimulateV1(context.Background(), opts, nil)
+	if err != nil {
+		return nil, err
+	}
+	// the tests read the blocks as the marshaling makes them (see simBlockResult.MarshalJSON)
+	blocks := make([]map[string]interface{}, len(res))
+	for i, r := range res {
+		blocks[i] = RPCMarshalBlock(r.Block, true, r.fullTx, r.chainConfig)
+		blocks[i]["calls"] = r.Calls
+	}
+	return blocks, nil
 }
 
 func callResults(t *testing.T, block map[string]interface{}) []simCallResult {
@@ -149,7 +159,7 @@ func TestSimulateV1TwoBlocks(t *testing.T) {
 	for i, want := range []struct {
 		number, time uint64
 		balance      int64
-	}{{11, 51, 1100}, {12, 52, 1150}} {
+	}{{11, 62, 1100}, {12, 74, 1150}} {
 		if have := res[i]["number"].(*hexutil.Big).ToInt().Uint64(); have != want.number {
 			t.Errorf("block %d: number %d, want %d", i, have, want.number)
 		}
@@ -171,6 +181,47 @@ func TestSimulateV1TwoBlocks(t *testing.T) {
 	// the whole result is encodable
 	if _, err := json.Marshal(res); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// With full transactions the result has the sender of each call as "from": a transaction object keeps only the
+// signature (go-ethereum 1.15.11, #31480).
+func TestSimulateV1TxSender(t *testing.T) {
+	res, err := NewBlockChainAPI(newSimBackendMock(false)).SimulateV1(context.Background(), simOpts{
+		ReturnFullTransactions: true,
+		BlockStateCalls: []simBlock{
+			{Calls: []TransactionArgs{simCall(simSender, simBalance, 1), simCall(simPoor, simBalance, 0), simCall(simSender, simBalance, 2)}},
+			{Calls: []TransactionArgs{simCall(simPoor, simBalance, 0)}},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var summary []struct {
+		Transactions []struct {
+			From common.Address `json:"from"`
+		} `json:"transactions"`
+	}
+	if err := json.Unmarshal(enc, &summary); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]common.Address{{simSender, simPoor, simSender}, {simPoor}}
+	if len(summary) != len(want) {
+		t.Fatalf("have %d blocks, want %d", len(summary), len(want))
+	}
+	for i := range want {
+		if len(summary[i].Transactions) != len(want[i]) {
+			t.Fatalf("block %d: have %d transactions, want %d", i, len(summary[i].Transactions), len(want[i]))
+		}
+		for j, from := range want[i] {
+			if summary[i].Transactions[j].From != from {
+				t.Errorf("block %d transaction %d: from %v, want %v", i, j, summary[i].Transactions[j].From, from)
+			}
+		}
 	}
 }
 
@@ -520,5 +571,43 @@ func TestSimulateV1LogsAndTransfers(t *testing.T) {
 	}
 	if logs := callResults(t, res[0])[0].Logs; len(logs) != 0 {
 		t.Errorf("transfer logs without traceTransfers: %+v", logs)
+	}
+}
+
+// The withdrawals override of a simulated block credits the balances (in gwei) as the engine of the chain does, and
+// the block carries the withdrawals; a block without the override has none.
+func TestSimulateV1Withdrawals(t *testing.T) {
+	b := newSimBackendMock(true)
+	zero := uint64(0)
+	b.config.ShanghaiTime = &zero
+	b.base.Time = 50
+	b.base.WithdrawalsHash = &types.EmptyWithdrawalsHash
+	res, err := simulate(t, b, simOpts{BlockStateCalls: []simBlock{
+		{BlockOverrides: &BlockOverrides{Withdrawals: &types.Withdrawals{{Index: 1, Validator: 2, Address: simBalance, Amount: 5}}}},
+		{Calls: []TransactionArgs{simCall(simSender, simBalance, 0)}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws, ok := res[0]["withdrawals"].(types.Withdrawals); !ok || len(ws) != 1 || ws[0].Amount != 5 {
+		t.Fatalf("withdrawals of the first block: %v", res[0]["withdrawals"])
+	}
+	if ws, ok := res[1]["withdrawals"].(types.Withdrawals); !ok || len(ws) != 0 {
+		t.Fatalf("withdrawals of the second block: %v", res[1]["withdrawals"])
+	}
+	calls := callResults(t, res[1])
+	if len(calls) != 1 || calls[0].Status != 1 {
+		t.Fatalf("calls %+v", calls)
+	}
+	if have, want := new(big.Int).SetBytes(calls[0].ReturnValue), big.NewInt(1000+5*params.GWei); have.Cmp(want) != 0 {
+		t.Errorf("balance after the withdrawal %v, want %v", have, want)
+	}
+	// the beacon root of a Cancun block can be given
+	c := newSimBackendMock(true)
+	c.config.ShanghaiTime, c.config.CancunTime = &zero, &zero
+	c.base.WithdrawalsHash = &types.EmptyWithdrawalsHash
+	root := common.Hash{0xbe, 0xac}
+	if _, err := simulate(t, c, simOpts{BlockStateCalls: []simBlock{{BlockOverrides: &BlockOverrides{BeaconRoot: &root}}}}); err != nil {
+		t.Fatal(err)
 	}
 }

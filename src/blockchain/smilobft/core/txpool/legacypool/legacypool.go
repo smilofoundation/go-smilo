@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -32,6 +33,7 @@ import (
 	"github.com/ethereum/go-ethereum/event"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/metrics"
+	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/holiman/uint256"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity"
@@ -66,6 +68,19 @@ var (
 	// ErrTxPoolOverflow is returned if the transaction pool is full and can't accept
 	// another remote transaction.
 	ErrTxPoolOverflow = errors.New("txpool is full")
+
+	// ErrOutOfOrderTxFromDelegated is returned when the transaction with gapped
+	// nonce received from the accounts with delegation or pending delegation.
+	ErrOutOfOrderTxFromDelegated = errors.New("gapped-nonce tx from delegated accounts")
+
+	// ErrAuthorityReserved is returned if a transaction has an authorization
+	// signed by an address which already has in-flight transactions known to the
+	// pool.
+	ErrAuthorityReserved = errors.New("authority already reserved")
+
+	// ErrFutureReplacePending is returned if a future transaction replaces a pending
+	// one. Future transactions should only be able to replace other future transactions.
+	ErrFutureReplacePending = errors.New("future transaction tries to replace pending")
 )
 
 var (
@@ -233,6 +248,7 @@ type LegacyPool struct {
 
 	istanbul atomic.Bool // Fork indicator whether we are in the istanbul stage.
 	shanghai atomic.Bool // Fork indicator whether we are in the Shanghai stage.
+	prague   atomic.Bool // Fork indicator whether we are in the Prague stage (set code transactions).
 	eip2718  atomic.Bool // Fork indicator whether we are using EIP-2718 type transactions.
 	eip1559  atomic.Bool // Fork indicator whether we are using EIP-1559 type transactions.
 
@@ -243,7 +259,7 @@ type LegacyPool struct {
 	locals  *accountSet // Set of local transaction to exempt from eviction rules
 	journal *journal    // Journal of local transaction to back up to disk
 
-	reserve      txpool.AddressReserver       // Address reserver to ensure exclusivity across subpools
+	reserver     txpool.Reserver              // Address reserver to ensure exclusivity across subpools
 	totalPending atomic.Int64                 // counter to track the entries in pending map
 	pending      map[common.Address]*list     // All currently processable transactions
 	queue        map[common.Address]*list     // Queued but non-processable transactions
@@ -306,7 +322,7 @@ func New(config Config, chain BlockChain) *LegacyPool {
 // pool, specifically, whether it is a Legacy, AccessList or Dynamic transaction.
 func (pool *LegacyPool) Filter(tx *types.Transaction) bool {
 	switch tx.Type() {
-	case types.LegacyTxType, types.AccessListTxType, types.DynamicFeeTxType:
+	case types.LegacyTxType, types.AccessListTxType, types.DynamicFeeTxType, types.SetCodeTxType:
 		return true
 	default:
 		return false
@@ -317,9 +333,9 @@ func (pool *LegacyPool) Filter(tx *types.Transaction) bool {
 // head to allow balance / nonce checks. The transaction journal will be loaded
 // from disk and filtered based on the provided starting settings. The internal
 // goroutines will be spun up and the pool deemed operational afterwards.
-func (pool *LegacyPool) Init(gasTip uint64, head *types.Header, reserve txpool.AddressReserver) error {
+func (pool *LegacyPool) Init(gasTip uint64, head *types.Header, reserver txpool.Reserver) error {
 	// Set the address reserver to request exclusive access to pooled accounts
-	pool.reserve = reserve
+	pool.reserver = reserver
 
 	// Set the basic pool parameters
 	pool.gasTip.Store(uint256.NewInt(gasTip))
@@ -345,6 +361,7 @@ func (pool *LegacyPool) Init(gasTip uint64, head *types.Header, reserve txpool.A
 	pool.shanghai.Store(pool.chainconfig.IsShanghai(next, uint64(time.Now().Unix())))
 	pool.eip2718.Store(pool.chainconfig.IsBerlin(next))
 	pool.eip1559.Store(pool.chainconfig.IsLondon(next))
+	pool.prague.Store(pool.chainconfig.IsPrague(next, uint64(time.Now().Unix())))
 
 	// Start the reorg loop early, so it can handle requests generated during
 	// journal loading.
@@ -633,11 +650,11 @@ func (pool *LegacyPool) local() map[common.Address]types.Transactions {
 	return txs
 }
 
-// validateTxBasics checks whether a transaction is valid according to the consensus
+// ValidateTxBasics checks whether a transaction is valid according to the consensus
 // rules, but does not check state-dependent validation such as sufficient balance.
 // This check is meant as an early check which only needs to be performed once,
 // and does not require the pool mutex to be held.
-func (pool *LegacyPool) validateTxBasics(tx *types.Transaction, local bool) error {
+func (pool *LegacyPool) ValidateTxBasics(tx *types.Transaction) error {
 	// Accept only legacy transactions until EIP-2718/2930 activates.
 	if !pool.eip2718.Load() && tx.Type() != types.LegacyTxType {
 		return core.ErrTxTypeNotSupported
@@ -646,6 +663,14 @@ func (pool *LegacyPool) validateTxBasics(tx *types.Transaction, local bool) erro
 	// Reject dynamic fee transactions until EIP-1559 activates.
 	if !pool.eip1559.Load() && tx.Type() == types.DynamicFeeTxType {
 		return core.ErrTxTypeNotSupported
+	}
+	// Reject set code transactions until Prague (EIP-7702) activates.
+	if !pool.prague.Load() && tx.Type() == types.SetCodeTxType {
+		return core.ErrTxTypeNotSupported
+	}
+	// A set code transaction has at least one authorization (it is the point of it).
+	if tx.Type() == types.SetCodeTxType && len(tx.SetCodeAuthorizations()) == 0 {
+		return core.ErrEmptyAuthList
 	}
 	// Quorum
 	sizeLimit := pool.chainconfig.CustomTransactionSizeLimit
@@ -690,13 +715,89 @@ func (pool *LegacyPool) validateTxBasics(tx *types.Transaction, local bool) erro
 		return txpool.ErrInvalidSender
 	}
 	// Ensure the transaction has more gas than the basic tx fee.
-	intrGas, err := core.IntrinsicGas(tx.Data(), tx.AccessList(), tx.To() == nil, true, pool.istanbul.Load(), pool.shanghai.Load())
+	intrGas, err := core.IntrinsicGas(tx.Data(), tx.AccessList(), tx.SetCodeAuthorizations(), tx.To() == nil, true, pool.istanbul.Load(), pool.shanghai.Load())
 	if err != nil {
 		return err
 	}
 	if tx.Gas() < intrGas {
 		log.Error("core.ErrIntrinsicGas", "from", from.String(), "TX GAS", tx.Gas(), "intrGas", intrGas, "TX-Hash", tx.Hash().Hex(), "value", tx.Value(), "GasPrice", tx.GasPrice(), "Gas", tx.Gas(), "pool.gasTip.Load()", pool.gasTip.Load())
 		return core.ErrIntrinsicGas
+	}
+	// Ensure the transaction can cover the floor data gas (EIP-7623, Prague). A private transaction has the hash
+	// of its payload as data and no floor.
+	if pool.prague.Load() && !tx.IsPrivate() {
+		floorDataGas, err := core.FloorDataGas(tx.Data())
+		if err != nil {
+			return err
+		}
+		if tx.Gas() < floorDataGas {
+			return fmt.Errorf("%w: gas %v, minimum needed %v", core.ErrFloorDataGas, tx.Gas(), floorDataGas)
+		}
+	}
+	return nil
+}
+
+// checkDelegationLimit determines if the tx sender is delegated or has a pending delegation, and if so, ensures it
+// has at most one in-flight **executable** transaction: stacked and gapped transactions from the account are
+// refused. A gapped transaction could not be unlocked by the sender any more, since only one transaction in flight
+// is allowed.
+func (pool *LegacyPool) checkDelegationLimit(tx *types.Transaction) error {
+	from, _ := types.Sender(pool.signer, tx) // validated
+
+	// Short circuit if the sender has neither delegation nor pending delegation.
+	_, delegated := types.ParseDelegation(pool.currentState.GetCode(from))
+	if !delegated && !pool.all.hasAuth(from) {
+		return nil
+	}
+	pending := pool.pending[from]
+	if pending == nil {
+		// A transaction with a gapped nonce is not supported for delegated accounts.
+		if pool.pendingNonces.get(from) != tx.Nonce() {
+			return ErrOutOfOrderTxFromDelegated
+		}
+		return nil
+	}
+	// Replacing the existing in-flight transaction is allowed.
+	if pending.Contains(tx.Nonce()) {
+		return nil
+	}
+	return txpool.ErrInflightTxLimitReached
+}
+
+// validateAuth verifies that the transaction complies with the restrictions on code authorization which the set
+// code transaction type (EIP-7702) brings: an account which delegates its code, or which has a pending
+// authorization, can not have more than one transaction in flight (and no gapped one), and an authority of a
+// transaction can not have transactions in the pool. Otherwise a transaction can change what pays for the others of
+// the account: the authorization sets the code and the nonce of the authority.
+func (pool *LegacyPool) validateAuth(tx *types.Transaction) error {
+	// Allow at most one in-flight tx for delegated accounts or those with a pending authorization.
+	if err := pool.checkDelegationLimit(tx); err != nil {
+		return err
+	}
+	// For symmetry, allow at most one in-flight tx for any authority with a
+	// pending transaction.
+	for _, auth := range tx.SetCodeAuthorities() {
+		var count int
+		if pending := pool.pending[auth]; pending != nil {
+			count += pending.Len()
+		}
+		if queue := pool.queue[auth]; queue != nil {
+			count += queue.Len()
+		}
+		if count > 1 {
+			return ErrAuthorityReserved
+		}
+		// Because there is no exclusive lock held between different subpools
+		// when processing transactions, the SetCode transaction may be accepted
+		// while other transactions with the same sender address are also
+		// accepted simultaneously in the other pools.
+		//
+		// This scenario is considered acceptable, as the rule primarily ensures
+		// that attackers cannot easily stack a SetCode transaction when the sender
+		// is reserved by other pools.
+		if pool.reserver.Has(auth) {
+			return ErrAuthorityReserved
+		}
 	}
 	return nil
 }
@@ -743,11 +844,17 @@ func (pool *LegacyPool) validateTx(tx *types.Transaction, local bool) error {
 			return core.ErrInvalidGasPrice
 		}
 	} else if !local && tx.GasTipCapIntCmp(pool.gasTip.Load().ToBig()) < 0 && !IsPrivate {
-		return txpool.ErrUnderpriced
+		return txpool.ErrTxGasPriceTooLow
 	}
 	// Ensure the transaction adheres to nonce ordering
 	if pool.currentState.GetNonce(from) > tx.Nonce() {
 		return core.ErrNonceTooLow
+	}
+	// Ensure the transaction respects the restrictions of the code authorizations (EIP-7702, Prague)
+	if pool.prague.Load() {
+		if err := pool.validateAuth(tx); err != nil {
+			return err
+		}
 	}
 	// Ether value is not supported for vault transactions
 	if tx.IsPrivate() && (len(tx.Data()) == 0 || tx.Value().Sign() != 0) {
@@ -878,7 +985,7 @@ func (pool *LegacyPool) add(tx *types.Transaction, local bool) (replaced bool, e
 		_, hasQueued  = pool.queue[from]
 	)
 	if !hasPending && !hasQueued {
-		if err := pool.reserve(from, true); err != nil {
+		if err := pool.reserver.Hold(from); err != nil {
 			return false, err
 		}
 		defer func() {
@@ -889,7 +996,7 @@ func (pool *LegacyPool) add(tx *types.Transaction, local bool) (replaced bool, e
 			// by a return statement before running deferred methods. Take care with
 			// removing or subscoping err as it will break this clause.
 			if err != nil {
-				pool.reserve(from, false)
+				pool.reserver.Release(from)
 			}
 		}()
 	}
@@ -940,7 +1047,7 @@ func (pool *LegacyPool) add(tx *types.Transaction, local bool) (replaced bool, e
 					pool.priced.Put(dropTx, false)
 				}
 				log.Trace("Discarding future transaction replacing pending tx", "hash", hash)
-				return false, txpool.ErrFutureReplacePending
+				return false, ErrFutureReplacePending
 			}
 		}
 
@@ -1182,7 +1289,7 @@ func (pool *LegacyPool) Add(txs []*types.Transaction, local, sync bool) []error 
 		// Exclude transactions with basic errors, e.g invalid signatures and
 		// insufficient intrinsic gas as soon as possible and cache senders
 		// in transactions before obtaining lock
-		if err := pool.validateTxBasics(tx, local); err != nil {
+		if err := pool.ValidateTxBasics(tx); err != nil {
 			errs[i] = err
 			log.Trace("Discarding invalid transaction", "hash", tx.Hash(), "err", err)
 			invalidTxMeter.Mark(1)
@@ -1266,6 +1373,33 @@ func (pool *LegacyPool) get(hash common.Hash) *types.Transaction {
 	return pool.all.Get(hash)
 }
 
+// GetMetadata returns the transaction type and transaction size with the
+// given transaction hash.
+func (pool *LegacyPool) GetMetadata(hash common.Hash) *txpool.TxMetadata {
+	tx := pool.all.Get(hash)
+	if tx == nil {
+		return nil
+	}
+	return &txpool.TxMetadata{
+		Type: tx.Type(),
+		Size: uint64(tx.Size()),
+	}
+}
+
+// GetRLP returns a RLP-encoded transaction if it is contained in the pool.
+func (pool *LegacyPool) GetRLP(hash common.Hash) []byte {
+	tx := pool.all.Get(hash)
+	if tx == nil {
+		return nil
+	}
+	encoded, err := rlp.EncodeToBytes(tx)
+	if err != nil {
+		log.Error("Failed to encoded transaction in legacy pool", "hash", hash, "err", err)
+		return nil
+	}
+	return encoded
+}
+
 // Has returns an indicator whether txpool has a transaction cached with the
 // given hash.
 func (pool *LegacyPool) Has(hash common.Hash) bool {
@@ -1299,7 +1433,7 @@ func (pool *LegacyPool) removeTx(hash common.Hash, outofbound bool, unreserve bo
 				_, hasQueued  = pool.queue[addr]
 			)
 			if !hasPending && !hasQueued {
-				pool.reserve(addr, false)
+				pool.reserver.Release(addr)
 			}
 		}()
 	}
@@ -1633,6 +1767,7 @@ func (pool *LegacyPool) reset(oldHead, newHead *types.Header) {
 	pool.shanghai.Store(pool.chainconfig.IsShanghai(next, uint64(time.Now().Unix())))
 	pool.eip2718.Store(pool.chainconfig.IsBerlin(next))
 	pool.eip1559.Store(pool.chainconfig.IsLondon(next))
+	pool.prague.Store(pool.chainconfig.IsPrague(next, uint64(time.Now().Unix())))
 }
 
 // promoteExecutables moves transactions that have become processable from the
@@ -1706,7 +1841,7 @@ func (pool *LegacyPool) promoteExecutables(accounts []common.Address) []*types.T
 			delete(pool.queue, addr)
 			delete(pool.beats, addr)
 			if _, ok := pool.pending[addr]; !ok {
-				pool.reserve(addr, false)
+				pool.reserver.Release(addr)
 			}
 		}
 	}
@@ -1897,7 +2032,8 @@ func (pool *LegacyPool) demoteUnexecutables() {
 			gapped := list.Cap(0)
 			for _, tx := range gapped {
 				hash := tx.Hash()
-				log.Error("$$$$$$$$$$$$$$$$$ demoteUnexecutables, Demoting invalidated transaction", "hash", hash)
+				log.Warn("Demoting invalidated transaction", "hash", hash)
+
 				// Internal shuffle shouldn't touch the lookup set.
 				pool.enqueueTx(hash, tx, false, false) // nolint
 			}
@@ -1908,7 +2044,7 @@ func (pool *LegacyPool) demoteUnexecutables() {
 		if list.Empty() {
 			delete(pool.pending, addr)
 			if _, ok := pool.queue[addr]; !ok {
-				pool.reserve(addr, false)
+				pool.reserver.Release(addr)
 			}
 		}
 	}
@@ -2013,6 +2149,7 @@ type lookup struct {
 	lock    sync.RWMutex
 	locals  map[common.Hash]*types.Transaction
 	remotes map[common.Hash]*types.Transaction
+	auths   map[common.Address][]common.Hash // All accounts with a pooled authorization
 }
 
 // newLookup returns a new lookup structure.
@@ -2020,6 +2157,7 @@ func newLookup() *lookup {
 	return &lookup{
 		locals:  make(map[common.Hash]*types.Transaction),
 		remotes: make(map[common.Hash]*types.Transaction),
+		auths:   make(map[common.Address][]common.Hash),
 	}
 }
 
@@ -2118,6 +2256,7 @@ func (t *lookup) Add(tx *types.Transaction, local bool) {
 	} else {
 		t.remotes[tx.Hash()] = tx
 	}
+	t.addAuthorities(tx)
 }
 
 // Remove removes a transaction from the lookup.
@@ -2133,11 +2272,44 @@ func (t *lookup) Remove(hash common.Hash) {
 		log.Error("No transaction found to be deleted", "hash", hash)
 		return
 	}
+	t.removeAuthorities(tx)
 	t.slots -= numSlots(tx)
 	slotsGauge.Update(int64(t.slots))
 
 	delete(t.locals, hash)
 	delete(t.remotes, hash)
+}
+
+// addAuthorities tracks the supplied tx in relation to each authority it specifies.
+func (t *lookup) addAuthorities(tx *types.Transaction) {
+	for _, addr := range tx.SetCodeAuthorities() {
+		list := t.auths[addr]
+		if slices.Contains(list, tx.Hash()) {
+			// Don't add duplicates.
+			continue
+		}
+		t.auths[addr] = append(list, tx.Hash())
+	}
+}
+
+// removeAuthorities stops tracking the supplied tx in relation to its specified authorities.
+func (t *lookup) removeAuthorities(tx *types.Transaction) {
+	hash := tx.Hash()
+	for _, addr := range tx.SetCodeAuthorities() {
+		list := t.auths[addr]
+		// Remove tx from tracker.
+		if i := slices.Index(list, hash); i >= 0 {
+			list = append(list[:i], list[i+1:]...)
+		} else {
+			log.Error("Authority with untracked tx", "addr", addr, "hash", hash)
+		}
+		if len(list) == 0 {
+			// If list is newly empty, delete it entirely.
+			delete(t.auths, addr)
+			continue
+		}
+		t.auths[addr] = list
+	}
 }
 
 // RemoteToLocals migrates the transactions belongs to the given locals to locals
@@ -2189,6 +2361,15 @@ func (t *lookup) RemotesBelowTip(threshold *big.Int) types.Transactions {
 	return found
 }
 
+// hasAuth returns a flag indicating whether there are pending authorizations
+// from the specified address.
+func (t *lookup) hasAuth(addr common.Address) bool {
+	t.lock.RLock()
+	defer t.lock.RUnlock()
+
+	return len(t.auths[addr]) > 0
+}
+
 // numSlots calculates the number of slots needed for a single transaction.
 func numSlots(tx *types.Transaction) int {
 	return int((tx.Size() + txSlotSize - 1) / txSlotSize)
@@ -2203,4 +2384,10 @@ func txPoolSigner(config *params.ChainConfig) types.Signer {
 		return types.LatestSigner(config)
 	}
 	return types.NewEIP155Signer(config.ChainID)
+}
+
+// HasPendingAuth returns a flag indicating whether there are pending
+// authorizations from the specific address cached in the pool.
+func (pool *LegacyPool) HasPendingAuth(addr common.Address) bool {
+	return pool.all.hasAuth(addr)
 }

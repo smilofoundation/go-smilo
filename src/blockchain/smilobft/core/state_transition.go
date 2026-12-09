@@ -18,6 +18,7 @@
 package core
 
 import (
+	"bytes"
 	"fmt"
 	stdmath "math"
 	"math/big"
@@ -41,6 +42,7 @@ import (
 // message no matter the execution itself is successful or not.
 type ExecutionResult struct {
 	UsedGas     uint64 // Total used gas, not including the refunded gas
+	MaxUsedGas  uint64 // Maximum gas consumed during execution, excluding gas refunds (go-ethereum 1.15.11)
 	RefundedGas uint64 // Total gas refunded after execution
 	Err         error  // Any error encountered during the execution(listed in core/vm/errors.go)
 	ReturnData  []byte // Returned data from evm(function result or data supplied with revert opcode)
@@ -74,7 +76,7 @@ func (result *ExecutionResult) Revert() []byte {
 }
 
 // IntrinsicGas computes the 'intrinsic gas' for a message with the given data.
-func IntrinsicGas(data []byte, accessList types.AccessList, isContractCreation bool, isHomestead, isEIP2028, isEIP3860 bool) (uint64, error) {
+func IntrinsicGas(data []byte, accessList types.AccessList, authList []types.SetCodeAuthorization, isContractCreation bool, isHomestead, isEIP2028, isEIP3860 bool) (uint64, error) {
 	// Set the starting gas for the raw transaction
 	var gas uint64
 	if isContractCreation && isHomestead {
@@ -119,7 +121,25 @@ func IntrinsicGas(data []byte, accessList types.AccessList, isContractCreation b
 		gas += uint64(len(accessList)) * params.TxAccessListAddressGas
 		gas += uint64(accessList.StorageKeys()) * params.TxAccessListStorageKeyGas
 	}
+	if authList != nil {
+		gas += uint64(len(authList)) * params.CallNewAccountGas
+	}
 	return gas, nil
+}
+
+// FloorDataGas computes the minimum gas required for a transaction based on its data tokens (EIP-7623).
+func FloorDataGas(data []byte) (uint64, error) {
+	var (
+		z      = uint64(bytes.Count(data, []byte{0}))
+		nz     = uint64(len(data)) - z
+		tokens = nz*params.TxTokenPerNonZeroByte + z
+	)
+	// Check for overflow
+	if (stdmath.MaxUint64-params.TxGas)/params.TxCostFloorPerToken < tokens {
+		return 0, ErrGasUintOverflow
+	}
+	// Minimum gas required for a transaction based on its data tokens (EIP-7623).
+	return params.TxGas + tokens*params.TxCostFloorPerToken, nil
 }
 
 // A Message contains the data derived from a single transaction that is relevant to state
@@ -137,6 +157,10 @@ type Message struct {
 	AccessList    types.AccessList
 	BlobGasFeeCap *big.Int
 	BlobHashes    []common.Hash
+
+	// SetCodeAuthorizations is the authorization list of a set code transaction (EIP-7702, Prague): the
+	// delegations are applied to the public state. A private transaction can not have one.
+	SetCodeAuthorizations []types.SetCodeAuthorization
 
 	// When SkipNonceChecks is true, the message nonce is not checked against the
 	// account nonce in state.
@@ -168,6 +192,8 @@ func TransactionToMessage(tx *types.Transaction, s types.Signer, baseFee *big.In
 		IsPrivate:        tx.IsPrivate(),
 		BlobHashes:       tx.BlobHashes(),
 		BlobGasFeeCap:    tx.BlobGasFeeCap(),
+
+		SetCodeAuthorizations: tx.SetCodeAuthorizations(),
 	}
 	// If baseFee provided, set gasPrice to effectiveGasPrice.
 	if baseFee != nil {
@@ -225,6 +251,15 @@ type StateTransition struct {
 	// goes: to the Autonity contract on the chains which have it, back to the sender on the chains which
 	// refund the gas; on the other chains the blob fee is burned, as EIP-4844 has it.
 	blobFee *big.Int
+
+	// floorDataGas is the least gas a transaction of Prague pays for its data (EIP-7623), 0 when it has none.
+	// What the transaction uses is never below it: the gas which is short of it is paid like the gas used is,
+	// in SmiloPay and coin as docs/fees.md says.
+	floorDataGas uint64
+
+	// peakGasUsed is the gas used before the refund, at least the floor of the data: the gas allowance the
+	// execution needed (ExecutionResult.MaxUsedGas). Set by the refund functions.
+	peakGasUsed uint64
 }
 
 // NewStateTransition initialises and returns a new state transition object.
@@ -321,8 +356,15 @@ func (st *StateTransition) preCheck() error {
 		// Make sure the sender is an EOA
 		codeHash := st.state.GetCodeHash(msg.From)
 		if codeHash != (common.Hash{}) && codeHash != types.EmptyCodeHash {
-			return fmt.Errorf("%w: address %v, codehash: %s", ErrSenderNoEOA,
-				msg.From.Hex(), codeHash)
+			// An account which delegates its code (EIP-7702) is still an EOA after Prague.
+			delegated := false
+			if st.evm.ChainConfig().IsPrague(st.evm.Context.BlockNumber, st.evm.Context.BlockTime()) {
+				_, delegated = types.ParseDelegation(st.state.GetCode(msg.From))
+			}
+			if !delegated {
+				return fmt.Errorf("%w: address %v, codehash: %s", ErrSenderNoEOA,
+					msg.From.Hex(), codeHash)
+			}
 		}
 	}
 	// Make sure that transaction gasFeeCap is greater than the baseFee (post london)
@@ -380,6 +422,15 @@ func (st *StateTransition) preCheck() error {
 						msg.From.Hex(), msg.BlobGasFeeCap, st.evm.Context.BlobBaseFee)
 				}
 			}
+		}
+	}
+	// Check that EIP-7702 authorization list signatures are well formed.
+	if msg.SetCodeAuthorizations != nil {
+		if msg.To == nil {
+			return fmt.Errorf("%w (sender %v)", ErrSetCodeTxCreate, msg.From)
+		}
+		if len(msg.SetCodeAuthorizations) == 0 {
+			return fmt.Errorf("%w (sender %v)", ErrEmptyAuthList, msg.From)
 		}
 	}
 	return st.buyGas()
@@ -443,7 +494,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		return nil, err
 	}
 	msg := st.msg
-	sender := vm.AccountRef(msg.From)
+	sender := msg.From
 	homestead := st.evm.ChainConfig().IsHomestead(st.evm.Context.BlockNumber)
 	istanbul := st.evm.ChainConfig().IsIstanbul(st.evm.Context.BlockNumber)
 	shanghai := st.evm.ChainConfig().IsShanghai(st.evm.Context.BlockNumber, st.evm.Context.BlockTime())
@@ -458,8 +509,8 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 	publicState := st.state
 	if isSmilo && msg.IsPrivate {
 		if private.VaultInstance == nil {
-			log.Error("&*&*&*&*& state_transition TransitionDb, Got Vault message but Vault is offline. Please report to SystemAdmin. ", "msg.Data", cmn.Bytes2Hex(msg.Data), "contractCreation", contractCreation, "isPrivate", isPrivate, "st.gasUsed", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice, "sender.Address", sender.Address())
-			publicState.SetNonce(sender.Address(), publicState.GetNonce(sender.Address())+1)
+			log.Error("&*&*&*&*& state_transition TransitionDb, Got Vault message but Vault is offline. Please report to SystemAdmin. ", "msg.Data", cmn.Bytes2Hex(msg.Data), "contractCreation", contractCreation, "isPrivate", isPrivate, "st.gasUsed", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice, "sender.Address", sender)
+			publicState.SetNonce(sender, publicState.GetNonce(sender)+1)
 			return &ExecutionResult{}, nil
 		} else {
 			isPrivate = true
@@ -468,11 +519,11 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 			// 1. Tx is private and *not* a participant of the group and either call or create
 			// 2. Tx is private we are part of the group and is a call
 			if err != nil || !contractCreation {
-				publicState.SetNonce(sender.Address(), publicState.GetNonce(sender.Address())+1)
+				publicState.SetNonce(sender, publicState.GetNonce(sender)+1)
 			}
 
 			if err != nil {
-				log.Error("&*&*&*&*& state_transition TransitionDb, Got Vault message but Vault failed. Please report to SystemAdmin. ", "msg.Data", cmn.Bytes2Hex(msg.Data), "contractCreation", contractCreation, "isPrivate", isPrivate, "st.gasUsed", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice, "sender.Address", sender.Address())
+				log.Error("&*&*&*&*& state_transition TransitionDb, Got Vault message but Vault failed. Please report to SystemAdmin. ", "msg.Data", cmn.Bytes2Hex(msg.Data), "contractCreation", contractCreation, "isPrivate", isPrivate, "st.gasUsed", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice, "sender.Address", sender)
 				return &ExecutionResult{}, nil
 			}
 		}
@@ -484,12 +535,23 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 	// not the private data retrieved above. This is because we need any (participant) validator
 	// node to get the same result as a (non-participant) minter node, to avoid out-of-gas issues.
 	// Check clauses 4-5, subtract intrinsic gas if everything is correct
-	gas, err := IntrinsicGas(msg.Data, msg.AccessList, contractCreation, homestead, istanbul, shanghai)
+	gas, err := IntrinsicGas(msg.Data, msg.AccessList, msg.SetCodeAuthorizations, contractCreation, homestead, istanbul, shanghai)
 	if err != nil {
 		return nil, err
 	}
 	if st.gasRemaining < gas {
 		return nil, fmt.Errorf("%w: have %d, want %d", ErrIntrinsicGas, st.gasRemaining, gas)
+	}
+	// Gas limit suffices for the floor data cost (EIP-7623, Prague). A private transaction has the hash of its
+	// payload as data and pays no gas: it has no floor.
+	if st.evm.ChainConfig().IsPrague(st.evm.Context.BlockNumber, st.evm.Context.BlockTime()) && !isPrivate {
+		st.floorDataGas, err = FloorDataGas(msg.Data)
+		if err != nil {
+			return nil, err
+		}
+		if msg.GasLimit < st.floorDataGas {
+			return nil, fmt.Errorf("%w: have %d, want %d", ErrFloorDataGas, msg.GasLimit, st.floorDataGas)
+		}
 	}
 	if t := st.evm.Config.Tracer; t != nil && t.OnGasChange != nil {
 		t.OnGasChange(st.gasRemaining, st.gasRemaining-gas, tracing.GasChangeTxIntrinsicGas)
@@ -527,7 +589,20 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		// If the transaction is private it has already been incremented on
 		// the public state.
 		if !isPrivate {
-			publicState.SetNonce(msg.From, publicState.GetNonce(sender.Address())+1)
+			publicState.SetNonce(msg.From, publicState.GetNonce(sender)+1)
+		}
+		// Apply the EIP-7702 authorizations (Prague). Errors are ignored: an invalid authorization is skipped.
+		if msg.SetCodeAuthorizations != nil {
+			for _, auth := range msg.SetCodeAuthorizations {
+				st.applyAuthorization(&auth)
+			}
+		}
+		// Perform convenience warming of the delegation target of the recipient. The recipient is already
+		// warmed in Prepare, but a delegation to it can have been set by the authorizations just applied.
+		if rules.IsPrague {
+			if addr, ok := types.ParseDelegation(st.state.GetCode(*msg.To)); ok {
+				st.state.AddAddressToAccessList(addr)
+			}
 		}
 		var to common.Address
 		if isSmilo {
@@ -593,7 +668,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 			st.state.AddBalance(addr, toU256(fee), st.evm.Context.BlockNumber, tracing.BalanceIncreaseRewardTransactionFee)
 		}
 
-		return &ExecutionResult{UsedGas: st.gasUsed(), RefundedGas: gasRefund, Err: vmerr, ReturnData: ret}, nil
+		return &ExecutionResult{UsedGas: st.gasUsed(), MaxUsedGas: st.peakGasUsed, RefundedGas: gasRefund, Err: vmerr, ReturnData: ret}, nil
 	} else {
 
 		// Pay gas used during contract creation or execution (st.gasRemaining tracks remaining gas)
@@ -620,7 +695,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		if isPrivate {
 			return &ExecutionResult{UsedGas: 0, Err: vmerr, ReturnData: ret}, nil
 		}
-		return &ExecutionResult{UsedGas: st.gasUsed(), RefundedGas: gasRefund, Err: vmerr, ReturnData: ret}, nil
+		return &ExecutionResult{UsedGas: st.gasUsed(), MaxUsedGas: st.peakGasUsed, RefundedGas: gasRefund, Err: vmerr, ReturnData: ret}, nil
 	}
 }
 
@@ -662,6 +737,7 @@ func (st *StateTransition) effectiveTip() *big.Int {
 }
 
 func (st *StateTransition) refundGas(refundQuotient uint64) uint64 {
+	st.recordPeakGas()
 	// Apply refund counter, capped to a refund quotient
 	refund := st.gasUsed() / refundQuotient
 	if refund > st.state.GetRefund() {
@@ -673,6 +749,7 @@ func (st *StateTransition) refundGas(refundQuotient uint64) uint64 {
 	}
 
 	st.gasRemaining += refund
+	st.applyFloorDataGas()
 
 	// Return ETH for remaining gas, exchanged at the original rate.
 	remaining := new(big.Int).Mul(new(big.Int).SetUint64(st.gasRemaining), st.msg.GasPrice)
@@ -690,6 +767,85 @@ func (st *StateTransition) refundGas(refundQuotient uint64) uint64 {
 	st.gp.AddGas(st.gasRemaining)
 
 	return refund
+}
+
+// recordPeakGas keeps the gas used before any refund, raised to the floor of the data (EIP-7623, Prague).
+func (st *StateTransition) recordPeakGas() {
+	st.peakGasUsed = st.gasUsed()
+	if st.floorDataGas > st.peakGasUsed {
+		st.peakGasUsed = st.floorDataGas
+	}
+}
+
+// applyFloorDataGas makes the gas used at least the floor of the data (EIP-7623, Prague): data heavy
+// transactions pay the floor gas. What the transaction used is paid as before, so the SmiloPay and the
+// coin the sender gets back for the unused gas are the ones of the floor.
+func (st *StateTransition) applyFloorDataGas() {
+	if st.floorDataGas > 0 && st.gasUsed() < st.floorDataGas {
+		prev := st.gasRemaining
+		st.gasRemaining = st.initialGas - st.floorDataGas
+		if t := st.evm.Config.Tracer; t != nil && t.OnGasChange != nil {
+			t.OnGasChange(prev, st.gasRemaining, tracing.GasChangeTxDataFloor)
+		}
+	}
+}
+
+// validateAuthorization validates an EIP-7702 authorization against the state.
+func (st *StateTransition) validateAuthorization(auth *types.SetCodeAuthorization) (authority common.Address, err error) {
+	// Verify chain ID is null or equal to current chain ID.
+	if !auth.ChainID.IsZero() && auth.ChainID.CmpBig(st.evm.ChainConfig().ChainID) != 0 {
+		return authority, ErrAuthorizationWrongChainID
+	}
+	// Limit nonce to 2^64-1 per EIP-2681.
+	if auth.Nonce+1 < auth.Nonce {
+		return authority, ErrAuthorizationNonceOverflow
+	}
+	// Validate signature values and recover authority.
+	authority, err = auth.Authority()
+	if err != nil {
+		return authority, fmt.Errorf("%w: %v", ErrAuthorizationInvalidSignature, err)
+	}
+	// Check the authority account
+	//  1) doesn't have code or has exisiting delegation
+	//  2) matches the auth's nonce
+	//
+	// Note it is added to the access list even if the authorization is invalid.
+	st.state.AddAddressToAccessList(authority)
+	code := st.state.GetCode(authority)
+	if _, ok := types.ParseDelegation(code); len(code) != 0 && !ok {
+		return authority, ErrAuthorizationDestinationHasCode
+	}
+	if have := st.state.GetNonce(authority); have != auth.Nonce {
+		return authority, ErrAuthorizationNonceMismatch
+	}
+	return authority, nil
+}
+
+// applyAuthorization applies an EIP-7702 code delegation to the (public) state.
+func (st *StateTransition) applyAuthorization(auth *types.SetCodeAuthorization) error {
+	authority, err := st.validateAuthorization(auth)
+	if err != nil {
+		return err
+	}
+
+	// If the account already exists in state, refund the new account cost
+	// charged in the intrinsic calculation.
+	if st.state.Exist(authority) {
+		st.state.AddRefund(params.CallNewAccountGas - params.TxAuthTupleGas)
+	}
+
+	// Update nonce and account code.
+	st.state.SetNonce(authority, auth.Nonce+1)
+	if auth.Address == (common.Address{}) {
+		// Delegation to zero address means clear.
+		st.state.SetCode(authority, nil)
+		return nil
+	}
+
+	// Otherwise install delegation to auth.Address.
+	st.state.SetCode(authority, types.AddressToDelegation(auth.Address))
+
+	return nil
 }
 
 // TODO: smilopay
@@ -712,6 +868,7 @@ func (st *StateTransition) refundGasSmiloVersion() uint64 {
 	st.state.AddBalance(st.msg.From, toU256(deposit), st.evm.Context.BlockNumber, tracing.BalanceIncreaseGasReturn)
 
 	//calculate gas that was not used and return to GasPool
+	st.recordPeakGas()
 	refund := st.gasUsed() / st.refundQuotient()
 	if refund > st.state.GetRefund() {
 		refund = st.state.GetRefund()
@@ -720,6 +877,7 @@ func (st *StateTransition) refundGasSmiloVersion() uint64 {
 		st.evm.Config.Tracer.OnGasChange(st.gasRemaining, st.gasRemaining+refund, tracing.GasChangeTxRefunds)
 	}
 	st.gasRemaining += refund
+	st.applyFloorDataGas()
 	st.refundSmiloPay()
 	if st.evm.Config.Tracer != nil && st.evm.Config.Tracer.OnGasChange != nil && st.gasRemaining > 0 {
 		st.evm.Config.Tracer.OnGasChange(st.gasRemaining, 0, tracing.GasChangeTxLeftOverReturned)

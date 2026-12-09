@@ -708,7 +708,7 @@ func opCreate(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, IsPr
 
 	scope.Contract.UseGas(gas, interpreter.evm.Config.Tracer, tracing.GasChangeCallContractCreation)
 
-	res, addr, returnGas, suberr := interpreter.evm.Create(scope.Contract, input, gas, &value, IsPrivate)
+	res, addr, returnGas, suberr := interpreter.evm.Create(scope.Contract.Address(), input, gas, &value, IsPrivate)
 	// Push item on the stack based on the returned error. If the ruleset is
 	// homestead we must check for CodeStoreOutOfGasError (homestead only
 	// rule) and treat as an error, if the ruleset is frontier we must
@@ -752,7 +752,7 @@ func opCreate2(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, IsP
 	scope.Contract.UseGas(gas, interpreter.evm.Config.Tracer, tracing.GasChangeCallContractCreation2)
 	// reuse size int for stackvalue
 	stackvalue := size
-	res, addr, returnGas, suberr := interpreter.evm.Create2(scope.Contract, input, gas,
+	res, addr, returnGas, suberr := interpreter.evm.Create2(scope.Contract.Address(), input, gas,
 		&endowment, &salt, IsPrivate)
 	// Push item on the stack based on the returned error.
 	if suberr != nil {
@@ -790,7 +790,7 @@ func opCall(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, IsPriv
 	if !value.IsZero() {
 		gas += params.CallStipend
 	}
-	ret, returnGas, err := interpreter.evm.Call(scope.Contract, toAddr, args, gas, &value, IsPrivate)
+	ret, returnGas, err := interpreter.evm.Call(scope.Contract.Address(), toAddr, args, gas, &value, IsPrivate)
 
 	if err != nil {
 		temp.Clear()
@@ -825,7 +825,7 @@ func opCallCode(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, Is
 		gas += params.CallStipend
 	}
 
-	ret, returnGas, err := interpreter.evm.CallCode(scope.Contract, toAddr, args, gas, &value, IsPrivate)
+	ret, returnGas, err := interpreter.evm.CallCode(scope.Contract.Address(), toAddr, args, gas, &value, IsPrivate)
 	if err != nil {
 		temp.Clear()
 	} else {
@@ -855,7 +855,7 @@ func opDelegateCall(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext
 	// Get arguments from the memory.
 	args := scope.Memory.GetPtr(inOffset.Uint64(), inSize.Uint64())
 
-	ret, returnGas, err := interpreter.evm.DelegateCall(scope.Contract, toAddr, args, gas, IsPrivate)
+	ret, returnGas, err := interpreter.evm.DelegateCall(scope.Contract.Caller(), scope.Contract.Address(), toAddr, args, gas, scope.Contract.value, IsPrivate)
 	if err != nil {
 		temp.Clear()
 	} else {
@@ -885,7 +885,7 @@ func opStaticCall(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, 
 	// Get arguments from the memory.
 	args := scope.Memory.GetPtr(inOffset.Uint64(), inSize.Uint64())
 
-	ret, returnGas, err := interpreter.evm.StaticCall(scope.Contract, toAddr, args, gas, IsPrivate)
+	ret, returnGas, err := interpreter.evm.StaticCall(scope.Contract.Address(), toAddr, args, gas, IsPrivate)
 	if err != nil {
 		temp.Clear()
 	} else {
@@ -1026,6 +1026,23 @@ func opPush1(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, IsPri
 	} else {
 		scope.Stack.push(integer.Clear())
 	}
+	return nil, nil
+}
+
+// opPush2 is a specialized version of pushN
+func opPush2(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
+	var (
+		codeLen = uint64(len(scope.Contract.Code))
+		integer = new(uint256.Int)
+	)
+	if *pc+2 < codeLen {
+		scope.Stack.push(integer.SetBytes2(scope.Contract.Code[*pc+1 : *pc+3]))
+	} else if *pc+1 < codeLen {
+		scope.Stack.push(integer.SetUint64(uint64(scope.Contract.Code[*pc+1]) << 8))
+	} else {
+		scope.Stack.push(integer.Clear())
+	}
+	*pc += 2
 	return nil, nil
 }
 

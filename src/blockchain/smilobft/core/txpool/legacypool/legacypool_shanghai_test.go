@@ -33,10 +33,10 @@ func TestShanghaiInitCodeSize(t *testing.T) {
 		tx, _ := types.SignTx(types.NewContractCreation(0, big.NewInt(0), 10_000_000, big.NewInt(1), make([]byte, size)), types.HomesteadSigner{}, key)
 		return tx
 	}
-	if err := pool.validateTxBasics(creation(params.MaxInitCodeSize+1), true); !errors.Is(err, core.ErrMaxInitCodeSizeExceeded) {
+	if err := pool.ValidateTxBasics(creation(params.MaxInitCodeSize+1)); !errors.Is(err, core.ErrMaxInitCodeSizeExceeded) {
 		t.Fatalf("init code above the limit: got %v, want ErrMaxInitCodeSizeExceeded", err)
 	}
-	if err := pool.validateTxBasics(creation(params.MaxInitCodeSize), true); errors.Is(err, core.ErrMaxInitCodeSizeExceeded) {
+	if err := pool.ValidateTxBasics(creation(params.MaxInitCodeSize)); errors.Is(err, core.ErrMaxInitCodeSizeExceeded) {
 		t.Fatalf("init code at the limit must not be refused for its size: %v", err)
 	}
 
@@ -50,7 +50,7 @@ func TestShanghaiInitCodeSize(t *testing.T) {
 	}
 	testAddBalance(old, crypto.PubkeyToAddress(oldKey.PublicKey), big.NewInt(1000000000000000000))
 	tx, _ := types.SignTx(types.NewContractCreation(0, big.NewInt(0), 10_000_000, big.NewInt(1), make([]byte, params.MaxInitCodeSize+1)), types.HomesteadSigner{}, oldKey)
-	if err := old.validateTxBasics(tx, true); errors.Is(err, core.ErrMaxInitCodeSizeExceeded) {
+	if err := old.ValidateTxBasics(tx); errors.Is(err, core.ErrMaxInitCodeSizeExceeded) {
 		t.Fatalf("before the fork the size of the init code is not checked: %v", err)
 	}
 }

@@ -160,7 +160,7 @@ func GetBlockReceipts(ctx context.Context, odr OdrBackend, hash common.Hash, num
 		var blobGasPrice *big.Int
 		excessBlobGas := block.ExcessBlobGas()
 		if excessBlobGas != nil {
-			blobGasPrice = eip4844.CalcBlobFee(*excessBlobGas)
+			blobGasPrice = eip4844.CalcBlobFee(config, block.Header())
 		}
 
 		if err := receipts.DeriveFields(config, block.Hash(), block.NumberU64(), block.Time(), block.BaseFee(), blobGasPrice, block.Transactions()); err != nil {

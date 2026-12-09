@@ -39,6 +39,9 @@ type ChainContext interface {
 	// Engine retrieves the chain's consensus engine.
 	Engine() consensus.Engine
 
+	// Config returns the chain's configuration.
+	Config() *params.ChainConfig
+
 	// GetHeader returns the hash corresponding to their hash.
 	GetHeader(common.Hash, uint64) *types.Header
 }
@@ -75,7 +78,7 @@ func (ac *Contract) MeasureMetricsOfNetworkEconomic(header *types.Header, stateD
 
 	// prepare abi and evm context
 	deployer := ac.bc.Config().AutonityContractConfig.Deployer
-	sender := vm.AccountRef(deployer)
+	sender := deployer
 	gas := uint64(0xFFFFFFFF)
 	evm := ac.getEVM(header, deployer, stateDB)
 
@@ -143,7 +146,7 @@ func (ac *Contract) DeployAutonityContract(chain consensus.ChainHeaderReader, he
 	// Convert the contract bytecode from hex into bytes
 	contractBytecode := common.Hex2Bytes(chain.Config().AutonityContractConfig.Bytecode)
 	evm := ac.getEVM(header, chain.Config().AutonityContractConfig.Deployer, statedb)
-	sender := vm.AccountRef(chain.Config().AutonityContractConfig.Deployer)
+	sender := chain.Config().AutonityContractConfig.Deployer
 
 	contractABI, err := ac.abi()
 	if err != nil {
@@ -199,7 +202,7 @@ func (ac *Contract) ContractGetValidators(chain consensus.ChainHeaderReader, hea
 	if header.Number.Cmp(big.NewInt(1)) == 0 && ac.SavedValidatorsRetriever != nil {
 		return ac.SavedValidatorsRetriever(1)
 	}
-	sender := vm.AccountRef(chain.Config().AutonityContractConfig.Deployer)
+	sender := chain.Config().AutonityContractConfig.Deployer
 	gas := uint64(0xFFFFFFFF)
 	evm := ac.getEVM(header, chain.Config().AutonityContractConfig.Deployer, statedb)
 	contractABI, err := ac.abi()
@@ -274,7 +277,7 @@ func (ac *Contract) GetWhitelist(header *types.Header, db *state.StateDB) (*type
 func (ac *Contract) callGetWhitelist(state *state.StateDB, header *types.Header) (*types.Nodes, error) {
 	// Needs to be refactored somehow
 	deployer := ac.bc.Config().AutonityContractConfig.Deployer
-	sender := vm.AccountRef(deployer)
+	sender := deployer
 	gas := uint64(0xFFFFFFFF)
 	evm := ac.getEVM(header, deployer, state)
 
@@ -322,7 +325,7 @@ func (ac *Contract) SetMinimumGasPrice(block *types.Block, db, vaultstate *state
 func (ac *Contract) callGetMinimumGasPrice(state *state.StateDB, header *types.Header) (uint64, error) {
 	// Needs to be refactored somehow
 	deployer := ac.bc.Config().AutonityContractConfig.Deployer
-	sender := vm.AccountRef(deployer)
+	sender := deployer
 	gas := uint64(0xFFFFFFFF)
 	evm := ac.getEVM(header, deployer, state)
 
@@ -355,7 +358,7 @@ func (ac *Contract) callGetMinimumGasPrice(state *state.StateDB, header *types.H
 func (ac *Contract) callSetMinimumGasPrice(state, vaultstate *state.StateDB, header *types.Header, price *big.Int) error {
 	// Needs to be refactored somehow
 	deployer := ac.bc.Config().AutonityContractConfig.Deployer
-	sender := vm.AccountRef(deployer)
+	sender := deployer
 	gas := uint64(0xFFFFFFFF)
 	evm := ac.getEVM(header, deployer, state)
 
@@ -392,7 +395,7 @@ func (ac *Contract) callPerformRedistribution(state *state.StateDB, header *type
 	// Needs to be refactored somehow
 	deployer := ac.bc.Config().AutonityContractConfig.Deployer
 
-	sender := vm.AccountRef(deployer)
+	sender := deployer
 	gas := uint64(0xFFFFFFFF)
 	evm := ac.getEVM(header, deployer, state)
 

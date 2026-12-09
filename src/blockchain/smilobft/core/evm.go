@@ -30,6 +30,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/params"
 )
 
 // ChainContext supports retrieving headers and consensus parameters from the
@@ -37,6 +38,9 @@ import (
 type ChainContext interface {
 	// Engine retrieves the chain's consensus engine.
 	Engine() consensus.Engine
+
+	// Config returns the chain's configuration.
+	Config() *params.ChainConfig
 
 	// GetHeader returns the header corresponding to the hash/number argument pair.
 	GetHeader(common.Hash, uint64) *types.Header
@@ -60,7 +64,7 @@ func NewEVMBlockContext(header *types.Header, chain ChainContext, author *common
 		baseFee = new(big.Int).Set(header.BaseFee)
 	}
 	if header.ExcessBlobGas != nil {
-		blobBaseFee = eip4844.CalcBlobFee(*header.ExcessBlobGas)
+		blobBaseFee = eip4844.CalcBlobFee(chain.Config(), header)
 	}
 	return vm.BlockContext{
 		CanTransfer:   CanTransfer,

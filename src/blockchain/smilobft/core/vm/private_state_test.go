@@ -93,7 +93,7 @@ func (w *privateWorld) run(t *testing.T, op executionFunc, stack ...*uint256.Int
 	cc := &ScopeContext{
 		Memory:   NewMemory(),
 		Stack:    newstack(),
-		Contract: NewContract(AccountRef(common.Address{}), AccountRef(w.contract), new(uint256.Int), 100000),
+		Contract: NewContract(common.Address{}, w.contract, new(uint256.Int), 100000, nil),
 	}
 	for _, item := range stack {
 		cc.Stack.push(item)
@@ -132,7 +132,7 @@ func TestPrivateContractCodeCopy(t *testing.T) {
 	cc := &ScopeContext{
 		Memory:   NewMemory(),
 		Stack:    newstack(),
-		Contract: NewContract(AccountRef(common.Address{}), AccountRef(common.Address{}), new(uint256.Int), 100000),
+		Contract: NewContract(common.Address{}, common.Address{}, new(uint256.Int), 100000, nil),
 	}
 	cc.Memory.Resize(32)
 	// length, code offset, memory offset, address

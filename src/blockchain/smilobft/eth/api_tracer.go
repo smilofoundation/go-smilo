@@ -482,12 +482,19 @@ func (api *DebugAPI) StandardTraceBadBlockToFile(ctx context.Context, hash commo
 // executes all the transactions contained within. The return value will be one item
 // per transaction, dependent on the requestd tracer.
 // processBeaconRoot makes the call which a block of the Cancun fork makes to the beacon roots contract (EIP-4788)
-// before its transactions, on the state which the block starts from. A block without a beacon root makes none.
+// before its transactions, on the state which the block starts from. A block without a beacon root makes none. A
+// block of the Prague fork also makes the call to the history storage contract (EIP-2935).
 func (api *DebugAPI) processBeaconRoot(block *types.Block, statedb *state.StateDB) {
 	if beaconRoot := block.BeaconRoot(); beaconRoot != nil {
 		context := core.NewEVMBlockContext(block.Header(), api.eth.blockchain, nil)
 		vmenv := vm.NewEVM(context, vm.TxContext{}, statedb, statedb, api.eth.blockchain.Config(), vm.Config{})
 		core.ProcessBeaconBlockRoot(*beaconRoot, vmenv, statedb)
+	}
+	// EIP-2935 (Prague): the hash of the parent goes to the history storage contract, after the beacon root.
+	if api.eth.blockchain.Config().IsPrague(block.Number(), block.Time()) {
+		context := core.NewEVMBlockContext(block.Header(), api.eth.blockchain, nil)
+		vmenv := vm.NewEVM(context, vm.TxContext{}, statedb, statedb, api.eth.blockchain.Config(), vm.Config{})
+		core.ProcessParentBlockHash(block.ParentHash(), vmenv, statedb)
 	}
 }
 

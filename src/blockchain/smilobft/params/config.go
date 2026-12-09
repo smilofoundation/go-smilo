@@ -568,6 +568,15 @@ type ChainConfig struct {
 	CancunTime   *uint64 `json:"cancunTime,omitempty"`   // Cancun switch time (nil = no fork, 0 = already on cancun)
 	PragueTime   *uint64 `json:"pragueTime,omitempty"`   // Prague switch time (nil = no fork, 0 = already on prague)
 
+	// DepositContractAddress is the address of the deposit contract of EIP-6110: a Prague block
+	// turns the logs it emits into deposit requests. The zero address (the default) means no
+	// deposit contract, so a Prague block of a chain without one has no deposit requests.
+	DepositContractAddress common.Address `json:"depositContractAddress,omitempty"`
+
+	// BlobScheduleConfig is the target and the maximum number of blobs per block of each fork
+	// with blobs (EIP-7840). Missing entries mean the defaults of the fork.
+	BlobScheduleConfig *BlobScheduleConfig `json:"blobSchedule,omitempty"`
+
 	// TerminalTotalDifficulty is the amount of total difficulty reached by the network that triggers the consensus upgrade.
 	TerminalTotalDifficulty *big.Int `json:"terminalTotalDifficulty,omitempty"`
 
@@ -878,6 +887,39 @@ func (c *ChainConfig) IsValid() error {
 	return nil
 }
 
+// BlobConfig specifies the target and max blobs per block for the associated fork.
+type BlobConfig struct {
+	Target         int    `json:"target"`
+	Max            int    `json:"max"`
+	UpdateFraction uint64 `json:"baseFeeUpdateFraction"`
+}
+
+// BlobScheduleConfig determines target and max number of blobs allow per fork.
+type BlobScheduleConfig struct {
+	Cancun *BlobConfig `json:"cancun,omitempty"`
+	Prague *BlobConfig `json:"prague,omitempty"`
+}
+
+var (
+	// DefaultCancunBlobConfig is the default blob configuration for the Cancun fork.
+	DefaultCancunBlobConfig = &BlobConfig{
+		Target:         3,
+		Max:            6,
+		UpdateFraction: 3338477,
+	}
+	// DefaultPragueBlobConfig is the default blob configuration for the Prague fork (EIP-7691).
+	DefaultPragueBlobConfig = &BlobConfig{
+		Target:         6,
+		Max:            9,
+		UpdateFraction: 5007716,
+	}
+	// DefaultBlobSchedule is the latest configured blob schedule for Ethereum mainnet.
+	DefaultBlobSchedule = &BlobScheduleConfig{
+		Cancun: DefaultCancunBlobConfig,
+		Prague: DefaultPragueBlobConfig,
+	}
+)
+
 // IsHomestead returns whether num is either equal to the homestead block or greater.
 func (c *ChainConfig) IsHomestead(num *big.Int) bool {
 	return isForked(c.HomesteadBlock, num)
@@ -1135,6 +1177,19 @@ func (c *ChainConfig) CheckCompatible(newcfg *ChainConfig, height uint64, time u
 	return lasterr
 }
 
+func (bc *BlobConfig) validate() error {
+	if bc.Max < 0 {
+		return errors.New("max < 0")
+	}
+	if bc.Target < 0 {
+		return errors.New("target < 0")
+	}
+	if bc.UpdateFraction == 0 {
+		return errors.New("update fraction must be defined and non-zero")
+	}
+	return nil
+}
+
 // CheckConfigForkOrder checks that we don't "skip" any forks, geth isn't pluggable enough
 // to guarantee that forks can be implemented in a different order than on official networks
 func (c *ChainConfig) CheckConfigForkOrder() error {
@@ -1197,6 +1252,30 @@ func (c *ChainConfig) CheckConfigForkOrder() error {
 		// If it was optional and not set, then ignore it
 		if !cur.optional || (cur.block != nil || cur.timestamp != nil) {
 			lastFork = cur
+		}
+	}
+
+	// The Prague fork builds on the Cancun fork (the blobs and the beacon root of the header): it can not be
+	// scheduled without it.
+	if c.PragueTime != nil && c.CancunTime == nil {
+		return errors.New("unsupported fork ordering: cancunTime not enabled, but pragueTime enabled")
+	}
+
+	// The blob schedule entries which are given must be valid. An entry which is missing is
+	// not an error here (upstream asks for one): the fork takes its default.
+	if bsc := c.BlobScheduleConfig; bsc != nil {
+		for _, cur := range []struct {
+			name   string
+			config *BlobConfig
+		}{
+			{name: "cancun", config: bsc.Cancun},
+			{name: "prague", config: bsc.Prague},
+		} {
+			if cur.config != nil {
+				if err := cur.config.validate(); err != nil {
+					return fmt.Errorf("invalid blob configuration for fork %s: %v", cur.name, err)
+				}
+			}
 		}
 	}
 	return nil
@@ -1413,6 +1492,21 @@ func (c *ChainConfig) LatestFork(time uint64) forks.Fork {
 		return forks.Shanghai
 	default:
 		return forks.Paris
+	}
+}
+
+// Timestamp returns the timestamp associated with the fork or returns nil if
+// the fork isn't defined or isn't a time-based fork.
+func (c *ChainConfig) Timestamp(fork forks.Fork) *uint64 {
+	switch {
+	case fork == forks.Prague:
+		return c.PragueTime
+	case fork == forks.Cancun:
+		return c.CancunTime
+	case fork == forks.Shanghai:
+		return c.ShanghaiTime
+	default:
+		return nil
 	}
 }
 

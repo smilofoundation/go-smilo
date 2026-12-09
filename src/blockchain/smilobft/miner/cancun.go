@@ -43,10 +43,7 @@ func setCancunFields(config *params.ChainConfig, header, parent *types.Header, b
 	}
 	var excessBlobGas uint64
 	if config.IsCancun(parent.Number, parent.Time) && parent.ExcessBlobGas != nil && parent.BlobGasUsed != nil {
-		excessBlobGas = eip4844.CalcExcessBlobGas(*parent.ExcessBlobGas, *parent.BlobGasUsed)
-	} else {
-		// For the first block of the fork, both the blob gas used and the excess blob gas of the parent count as 0
-		excessBlobGas = eip4844.CalcExcessBlobGas(0, 0)
+		excessBlobGas = eip4844.CalcExcessBlobGas(config, parent, header.Time)
 	}
 	header.BlobGasUsed = new(uint64)
 	header.ExcessBlobGas = &excessBlobGas
@@ -65,4 +62,37 @@ func processBeaconRoot(chain *core.BlockChain, config *params.ChainConfig, heade
 	context := core.NewEVMBlockContext(header, chain, nil)
 	vmenv := vm.NewEVM(context, vm.TxContext{}, statedb, statedb, config, vm.Config{})
 	core.ProcessBeaconBlockRoot(*header.ParentBeaconRoot, vmenv, statedb)
+}
+
+// processParentBlockHash runs the system call of EIP-2935 which stores the hash of the parent in the history
+// storage contract, at the start of a block of the Prague fork.
+func processParentBlockHash(chain *core.BlockChain, config *params.ChainConfig, header *types.Header, statedb *state.StateDB) {
+	if !config.IsPrague(header.Number, header.Time) {
+		return
+	}
+	context := core.NewEVMBlockContext(header, chain, nil)
+	vmenv := vm.NewEVM(context, vm.TxContext{}, statedb, statedb, config, vm.Config{})
+	core.ProcessParentBlockHash(header.ParentHash, vmenv, statedb)
+}
+
+// setRequests runs the system calls which end a block of the Prague fork (EIP-6110, EIP-7002, EIP-7251) on the
+// public state and sets the requests hash (EIP-7685) of the header, it gives the requests: it has to be done before the block is
+// finalized, the finalization commits to the state and to the header.
+func setRequests(chain *core.BlockChain, config *params.ChainConfig, header *types.Header, statedb *state.StateDB, receipts []*types.Receipt) ([][]byte, error) {
+	if !config.IsPrague(header.Number, header.Time) {
+		return nil, nil
+	}
+	var logs []*types.Log
+	for _, receipt := range receipts {
+		logs = append(logs, receipt.Logs...)
+	}
+	context := core.NewEVMBlockContext(header, chain, nil)
+	vmenv := vm.NewEVM(context, vm.TxContext{}, statedb, statedb, config, vm.Config{})
+	requests, err := core.ProcessRequests(config, vmenv, statedb, logs)
+	if err != nil {
+		return nil, err
+	}
+	hash := types.CalcRequestsHash(requests)
+	header.RequestsHash = &hash
+	return requests, nil
 }

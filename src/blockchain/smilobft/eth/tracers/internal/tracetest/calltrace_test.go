@@ -65,11 +65,8 @@ type callTrace struct {
 
 // callTracerTest defines a single test to check the call tracer against.
 type callTracerTest struct {
-	Genesis      *core.Genesis   `json:"genesis"`
-	Context      *callContext    `json:"context"`
-	Input        string          `json:"input"`
-	TracerConfig json.RawMessage `json:"tracerConfig"`
-	Result       *callTrace      `json:"result"`
+	tracerTestEnv
+	Result *callTrace `json:"result"`
 }
 
 // Iterates over all the input-output datasets in the tracer test harness and
@@ -139,8 +136,11 @@ func testCallTracer(tracerName string, dirPath string, t *testing.T) {
 			statedb.SetSmiloPay(origin, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
 			triedb.Close()
 			if test.Genesis.ExcessBlobGas != nil && test.Genesis.BlobGasUsed != nil {
-				excessBlobGas := eip4844.CalcExcessBlobGas(*test.Genesis.ExcessBlobGas, *test.Genesis.BlobGasUsed)
-				context.BlobBaseFee = eip4844.CalcBlobFee(excessBlobGas)
+				header := &types.Header{Number: test.Genesis.Config.LondonBlock, Time: *test.Genesis.Config.CancunTime,
+					ExcessBlobGas: test.Genesis.ExcessBlobGas, BlobGasUsed: test.Genesis.BlobGasUsed}
+				excess := eip4844.CalcExcessBlobGas(test.Genesis.Config, header, test.Genesis.Timestamp)
+				header.ExcessBlobGas = &excess
+				context.BlobBaseFee = eip4844.CalcBlobFee(test.Genesis.Config, header)
 			}
 
 			tracer, err := tracers.DefaultDirectory.New(tracerName, new(tracers.Context), test.TracerConfig, test.Genesis.Config)

@@ -123,6 +123,7 @@ type Smilo struct {
 
 	blockchain         *core.BlockChain
 	handler            *handler
+	dropper            *dropper
 	merger             *consensus.Merger // The manager for the eth1/2 transition
 	lesServer          LesServer
 	ethDialCandidates  enode.Iterator
@@ -226,7 +227,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	// The genesis block is written with the preimages of its accounts. The trie database is the one of the
 	// scheme, and is closed once the genesis is in the database: the chain opens its own.
 	genesisTriedb := triedb.NewDatabase(chainDb, &triedb.Config{Preimages: true, HashDB: hashdb.Defaults})
-	chainConfig, genesisHash, genesisErr := core.SetupGenesisBlockWithOverride(chainDb, genesisTriedb, config.Genesis, &core.ChainOverrides{OverrideLondon: config.OverrideLondon, OverrideCancun: config.OverrideCancun})
+	chainConfig, genesisHash, genesisErr := core.SetupGenesisBlockWithOverride(chainDb, genesisTriedb, config.Genesis, &core.ChainOverrides{OverrideLondon: config.OverrideLondon, OverrideCancun: config.OverrideCancun, OverridePrague: config.OverridePrague})
 	genesisTriedb.Close()
 	if _, ok := genesisErr.(*params.ConfigCompatError); genesisErr != nil && !ok {
 		return nil, genesisErr
@@ -402,7 +403,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		if config.BlobPool.Datadir != "" {
 			config.BlobPool.Datadir = stack.ResolvePath(config.BlobPool.Datadir)
 		}
-		subpools = append(subpools, blobpool.New(config.BlobPool, &blobPoolChain{eth.blockchain}))
+		subpools = append(subpools, blobpool.New(config.BlobPool, &blobPoolChain{eth.blockchain}, legacyPool.HasPendingAuth))
 	}
 	eth.txPool, err = txpool.New(config.TxPool.PriceLimit, eth.blockchain, subpools)
 	if err != nil {
@@ -441,6 +442,8 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		MinBlocksEmptyMining = config.Sport.MinBlocksEmptyMining
 		log.Warn("Will set MinBlocksEmptyMining", "MinBlocksEmptyMining", MinBlocksEmptyMining)
 	}
+
+	eth.dropper = newDropper(eth.p2pServer.MaxDialedConns(), eth.p2pServer.MaxInboundConns())
 
 	eth.miner = miner.New(eth, &config.Miner, chainConfig, eth.EventMux(), eth.engine, eth.isLocalBlock, MinBlocksEmptyMining)
 	log.Info("$$$$$$ Prepare extradata", "Miner", config.Miner, "chainConfig", eth.chainConfig)
@@ -887,6 +890,9 @@ func (s *Smilo) Start() error {
 	}
 	eth.StartENRUpdater(s.blockchain, srvr.LocalNode())
 
+	// Start the connection manager
+	s.dropper.Start(s.p2pServer, func() bool { return !s.Synced() })
+
 	// Start the bloom bits servicing goroutines
 	s.startBloomHandlers(params.BloomBitsBlocks)
 
@@ -1105,6 +1111,7 @@ func (s *Smilo) Stop() error {
 	if s.snapDialCandidates != nil {
 		s.snapDialCandidates.Close()
 	}
+	s.dropper.Stop()
 	s.handler.Stop()
 	if s.lesServer != nil {
 		s.lesServer.Stop()

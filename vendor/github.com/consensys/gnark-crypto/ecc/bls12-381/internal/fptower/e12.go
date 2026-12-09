@@ -1,4 +1,4 @@
-// Copyright 2020 ConsenSys Software Inc.
+// Copyright 2020 Consensys Software Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -36,7 +36,7 @@ type E12 struct {
 	C0, C1 E6
 }
 
-// Equal returns true if z equals x, fasle otherwise
+// Equal returns true if z equals x, false otherwise
 func (z *E12) Equal(x *E12) bool {
 	return z.C0.Equal(&x.C0) && z.C1.Equal(&x.C1)
 }
@@ -67,14 +67,14 @@ func (z *E12) SetOne() *E12 {
 	return z
 }
 
-// Add set z=x+y in E12 and return z
+// Add sets z=x+y in E12 and returns z
 func (z *E12) Add(x, y *E12) *E12 {
 	z.C0.Add(&x.C0, &y.C0)
 	z.C1.Add(&x.C1, &y.C1)
 	return z
 }
 
-// Sub sets z to x sub y and return z
+// Sub sets z to x-y and returns z
 func (z *E12) Sub(x, y *E12) *E12 {
 	z.C0.Sub(&x.C0, &y.C0)
 	z.C1.Sub(&x.C1, &y.C1)
@@ -99,16 +99,17 @@ func (z *E12) SetRandom() (*E12, error) {
 	return z, nil
 }
 
-// IsZero returns true if the two elements are equal, fasle otherwise
+// IsZero returns true if z is zero, false otherwise
 func (z *E12) IsZero() bool {
 	return z.C0.IsZero() && z.C1.IsZero()
 }
 
+// IsOne returns true if z is one, false otherwise
 func (z *E12) IsOne() bool {
 	return z.C0.IsOne() && z.C1.IsZero()
 }
 
-// Mul set z=x*y in E12 and return z
+// Mul sets z=x*y in E12 and returns z
 func (z *E12) Mul(x, y *E12) *E12 {
 	var a, b, c E6
 	a.Add(&x.C0, &x.C1)
@@ -121,7 +122,7 @@ func (z *E12) Mul(x, y *E12) *E12 {
 	return z
 }
 
-// Square set z=x*x in E12 and return z
+// Square sets z=x*x in E12 and returns z
 func (z *E12) Square(x *E12) *E12 {
 
 	//Algorithm 22 from https://eprint.iacr.org/2010/354.pdf
@@ -230,15 +231,17 @@ func (z *E12) DecompressKarabina(x *E12) *E12 {
 	var one E2
 	one.SetOne()
 
-	// g3 == 0
-	if x.C1.B2.IsZero() {
+	if x.C1.B2.IsZero() /* g3 == 0 */ {
 		t[0].Mul(&x.C0.B1, &x.C1.B2).
 			Double(&t[0])
 		// t1 = g2
 		t[1].Set(&x.C0.B2)
 
-		// g3 != 0
-	} else {
+		if t[1].IsZero() /* g2 == g3 == 0 */ {
+			return z.SetOne()
+		}
+	} else /* g3 != 0 */ {
+
 		// t0 = g1^2
 		t[0].Square(&x.C0.B1)
 		// t1 = 3 * g1^2 - 2 * g2
@@ -302,20 +305,24 @@ func BatchDecompressKarabina(x []E12) []E12 {
 	t0 := make([]E2, n)
 	t1 := make([]E2, n)
 	t2 := make([]E2, n)
+	zeroes := make([]bool, n)
 
 	var one E2
 	one.SetOne()
 
 	for i := 0; i < n; i++ {
-		// g3 == 0
-		if x[i].C1.B2.IsZero() {
+		if x[i].C1.B2.IsZero() /* g3 == 0 */ {
 			t0[i].Mul(&x[i].C0.B1, &x[i].C1.B2).
 				Double(&t0[i])
 			// t1 = g2
 			t1[i].Set(&x[i].C0.B2)
 
-			// g3 != 0
-		} else {
+			if t1[i].IsZero() /* g3 == g2 == 0 */ {
+				x[i].SetOne()
+				zeroes[i] = true
+				continue
+			}
+		} else /* g3 != 0 */ {
 			// t0 = g1^2
 			t0[i].Square(&x[i].C0.B1)
 			// t1 = 3 * g1^2 - 2 * g2
@@ -335,6 +342,10 @@ func BatchDecompressKarabina(x []E12) []E12 {
 	t1 = BatchInvertE2(t1) // costs 1 inverse
 
 	for i := 0; i < n; i++ {
+		if zeroes[i] {
+			continue
+		}
+
 		// z4 = g4
 		x[i].C1.B1.Mul(&t0[i], &t1[i])
 
@@ -396,7 +407,7 @@ func (z *E12) CyclotomicSquare(x *E12) *E12 {
 	return z
 }
 
-// Inverse set z to the inverse of x in E12 and return z
+// Inverse sets z to the inverse of x in E12 and returns z
 //
 // if x == 0, sets and returns z = x
 func (z *E12) Inverse(x *E12) *E12 {
@@ -414,8 +425,8 @@ func (z *E12) Inverse(x *E12) *E12 {
 	return z
 }
 
-// BatchInvertE12 returns a new slice with every element inverted.
-// Uses Montgomery batch inversion trick
+// BatchInvertE12 returns a new slice with every element in a inverted.
+// It uses Montgomery batch inversion trick.
 //
 // if a[i] == 0, returns result[i] = a[i]
 func BatchInvertE12(a []E12) []E12 {
@@ -600,8 +611,14 @@ func (z *E12) ExpGLV(x E12, k *big.Int) *E12 {
 	s1 = s1.SetBigInt(&s[0]).Bits()
 	s2 = s2.SetBigInt(&s[1]).Bits()
 
+	maxBit := s1.BitLen()
+	if s2.BitLen() > maxBit {
+		maxBit = s2.BitLen()
+	}
+	hiWordIndex := (maxBit - 1) / 64
+
 	// loop starts from len(s1)/2 due to the bounds
-	for i := len(s1) / 2; i >= 0; i-- {
+	for i := hiWordIndex; i >= 0; i-- {
 		mask := uint64(3) << 62
 		for j := 0; j < 32; j++ {
 			res.CyclotomicSquare(&res).CyclotomicSquare(&res)
@@ -619,12 +636,12 @@ func (z *E12) ExpGLV(x E12, k *big.Int) *E12 {
 	return z
 }
 
-// InverseUnitary inverse a unitary element
+// InverseUnitary inverses a unitary element
 func (z *E12) InverseUnitary(x *E12) *E12 {
 	return z.Conjugate(x)
 }
 
-// Conjugate set z to x conjugated and return z
+// Conjugate sets z to x conjugated and returns z
 func (z *E12) Conjugate(x *E12) *E12 {
 	*z = *x
 	z.C1.Neg(&z.C1)
@@ -640,7 +657,7 @@ func (z *E12) Marshal() []byte {
 	return b[:]
 }
 
-// Unmarshal is an allias to SetBytes()
+// Unmarshal is an alias to SetBytes()
 func (z *E12) Unmarshal(buf []byte) error {
 	return z.SetBytes(buf)
 }
@@ -713,11 +730,11 @@ func (z *E12) SetBytes(e []byte) error {
 	return nil
 }
 
-// IsInSubGroup ensures GT/E12 is in correct sugroup
+// IsInSubGroup ensures GT/E12 is in correct subgroup
 func (z *E12) IsInSubGroup() bool {
 	var a, b E12
 
-	// check z^(Phi_k(p)) == 1
+	// check z^(phi_k(p)) == 1
 	a.FrobeniusSquare(z)
 	b.FrobeniusSquare(&a).Mul(&b, z)
 
@@ -830,6 +847,8 @@ func BatchDecompressTorus(x []E6) ([]E12, error) {
 	return res, nil
 }
 
+// Select is conditional move.
+// If cond = 0, it sets z to caseZ and returns it. otherwise caseNz.
 func (z *E12) Select(cond int, caseZ *E12, caseNz *E12) *E12 {
 	//Might be able to save a nanosecond or two by an aggregate implementation
 
@@ -839,6 +858,7 @@ func (z *E12) Select(cond int, caseZ *E12, caseNz *E12) *E12 {
 	return z
 }
 
+// Div divides an element in E12 by an element in E12
 func (z *E12) Div(x *E12, y *E12) *E12 {
 	var r E12
 	r.Inverse(y).Mul(x, &r)

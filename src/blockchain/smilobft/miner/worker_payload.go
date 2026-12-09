@@ -22,16 +22,16 @@ import (
 //
 // go-smilo takes the miner of the Tendermint and Sport chains through agents; this is only for the chains whose
 // engine is wrapped by the beacon engine (a terminal total difficulty is set), which no existing chain is.
-func (w *worker) getSealingBlock(parentHash common.Hash, timestamp uint64, coinbase common.Address, random common.Hash, withdrawals types.Withdrawals, beaconRoot *common.Hash, noTxs bool) (*types.Block, *big.Int, []*types.BlobTxSidecar, error) {
+func (w *worker) getSealingBlock(parentHash common.Hash, timestamp uint64, coinbase common.Address, random common.Hash, withdrawals types.Withdrawals, beaconRoot *common.Hash, noTxs bool) (*types.Block, *big.Int, []*types.BlobTxSidecar, [][]byte, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
 	parent := w.chain.GetBlockByHash(parentHash)
 	if parent == nil {
-		return nil, nil, nil, fmt.Errorf("missing parent %x", parentHash)
+		return nil, nil, nil, nil, fmt.Errorf("missing parent %x", parentHash)
 	}
 	if parent.Time() >= timestamp {
-		return nil, nil, nil, fmt.Errorf("invalid timestamp, parent %d given %d", parent.Time(), timestamp)
+		return nil, nil, nil, nil, fmt.Errorf("invalid timestamp, parent %d given %d", parent.Time(), timestamp)
 	}
 	num := new(big.Int).Set(parent.Number())
 	header := &types.Header{
@@ -50,13 +50,13 @@ func (w *worker) getSealingBlock(parentHash common.Hash, timestamp uint64, coinb
 	}
 	w.setBaseFee(header, parent)
 	if err := w.engine.Prepare(w.chain, header); err != nil {
-		return nil, nil, nil, fmt.Errorf("failed to prepare header: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("failed to prepare header: %w", err)
 	}
 	// The engine may change header.Time, so the Cancun fields are set after the preparation.
 	setCancunFields(w.chainConfig, header, parent.Header(), beaconRoot)
 	work, err := w.makeWork(parent, header)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("failed to create the work: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("failed to create the work: %w", err)
 	}
 	if !noTxs {
 		pending := resolvePending(w.eth.TxPool().Pending(w.pendingFilter(header)))
@@ -64,11 +64,16 @@ func (w *worker) getSealingBlock(parentHash common.Hash, timestamp uint64, coinb
 		work.commitTransactions(new(event.Feed), txs, w.chain, coinbase)
 	}
 	if _, ok := w.engine.(consensus.EpochEngine); ok && w.chainConfig.Tendermint != nil {
-		return nil, nil, nil, errors.New("the Engine API does not build the blocks of a Tendermint chain")
+		return nil, nil, nil, nil, errors.New("the Engine API does not build the blocks of a Tendermint chain")
+	}
+	// The requests of the block (Prague): the header commits to them
+	requests, err := setRequests(w.chain, w.chainConfig, header, work.state, work.receipts)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("failed to collect the requests: %w", err)
 	}
 	block, err := w.engine.Finalize(w.chain, header, work.state, work.txs, nil, work.receipts, withdrawals)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("failed to finalize the block: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("failed to finalize the block: %w", err)
 	}
 	// The fees: the tips of the transactions
 	fees := new(big.Int)
@@ -80,7 +85,7 @@ func (w *worker) getSealingBlock(parentHash common.Hash, timestamp uint64, coinb
 		fees.Add(fees, tip)
 	}
 	log.Debug("Built a sealing block for the consensus layer", "number", block.Number(), "txs", len(work.txs), "fees", fees)
-	return block, fees, work.sidecars, nil
+	return block, fees, work.sidecars, requests, nil
 }
 
 // setBaseFee gives the header of a London chain its base fee, and the gas limit which the first London block

@@ -21,36 +21,47 @@ import (
 	"math/big"
 	"testing"
 
+	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
 func TestCalcExcessBlobGas(t *testing.T) {
+	var (
+		config        = &params.ChainConfig{LondonBlock: big.NewInt(0), CancunTime: newUint64(0), BlobScheduleConfig: params.DefaultBlobSchedule}
+		targetBlobs   = targetBlobsPerBlock(config, *config.CancunTime)
+		targetBlobGas = uint64(targetBlobs) * params.BlobTxBlobGasPerBlob
+	)
 	var tests = []struct {
 		excess uint64
-		blobs  uint64
+		blobs  int
 		want   uint64
 	}{
 		// The excess blob gas should not increase from zero if the used blob
 		// slots are below - or equal - to the target.
 		{0, 0, 0},
 		{0, 1, 0},
-		{0, params.BlobTxTargetBlobGasPerBlock / params.BlobTxBlobGasPerBlob, 0},
+		{0, targetBlobs, 0},
 
 		// If the target blob gas is exceeded, the excessBlobGas should increase
 		// by however much it was overshot
-		{0, (params.BlobTxTargetBlobGasPerBlock / params.BlobTxBlobGasPerBlob) + 1, params.BlobTxBlobGasPerBlob},
-		{1, (params.BlobTxTargetBlobGasPerBlock / params.BlobTxBlobGasPerBlob) + 1, params.BlobTxBlobGasPerBlob + 1},
-		{1, (params.BlobTxTargetBlobGasPerBlock / params.BlobTxBlobGasPerBlob) + 2, 2*params.BlobTxBlobGasPerBlob + 1},
+		{0, targetBlobs + 1, params.BlobTxBlobGasPerBlob},
+		{1, targetBlobs + 1, params.BlobTxBlobGasPerBlob + 1},
+		{1, targetBlobs + 2, 2*params.BlobTxBlobGasPerBlob + 1},
 
 		// The excess blob gas should decrease by however much the target was
 		// under-shot, capped at zero.
-		{params.BlobTxTargetBlobGasPerBlock, params.BlobTxTargetBlobGasPerBlock / params.BlobTxBlobGasPerBlob, params.BlobTxTargetBlobGasPerBlock},
-		{params.BlobTxTargetBlobGasPerBlock, (params.BlobTxTargetBlobGasPerBlock / params.BlobTxBlobGasPerBlob) - 1, params.BlobTxTargetBlobGasPerBlock - params.BlobTxBlobGasPerBlob},
-		{params.BlobTxTargetBlobGasPerBlock, (params.BlobTxTargetBlobGasPerBlock / params.BlobTxBlobGasPerBlob) - 2, params.BlobTxTargetBlobGasPerBlock - (2 * params.BlobTxBlobGasPerBlob)},
-		{params.BlobTxBlobGasPerBlob - 1, (params.BlobTxTargetBlobGasPerBlock / params.BlobTxBlobGasPerBlob) - 1, 0},
+		{targetBlobGas, targetBlobs, targetBlobGas},
+		{targetBlobGas, targetBlobs - 1, targetBlobGas - params.BlobTxBlobGasPerBlob},
+		{targetBlobGas, targetBlobs - 2, targetBlobGas - (2 * params.BlobTxBlobGasPerBlob)},
+		{params.BlobTxBlobGasPerBlob - 1, targetBlobs - 1, 0},
 	}
 	for i, tt := range tests {
-		result := CalcExcessBlobGas(tt.excess, tt.blobs*params.BlobTxBlobGasPerBlob)
+		blobGasUsed := uint64(tt.blobs) * params.BlobTxBlobGasPerBlob
+		header := &types.Header{
+			ExcessBlobGas: &tt.excess,
+			BlobGasUsed:   &blobGasUsed,
+		}
+		result := CalcExcessBlobGas(config, header, *config.CancunTime)
 		if result != tt.want {
 			t.Errorf("test %d: excess blob gas mismatch: have %v, want %v", i, result, tt.want)
 		}
@@ -58,6 +69,8 @@ func TestCalcExcessBlobGas(t *testing.T) {
 }
 
 func TestCalcBlobFee(t *testing.T) {
+	zero := uint64(0)
+
 	tests := []struct {
 		excessBlobGas uint64
 		blobfee       int64
@@ -68,7 +81,9 @@ func TestCalcBlobFee(t *testing.T) {
 		{10 * 1024 * 1024, 23},
 	}
 	for i, tt := range tests {
-		have := CalcBlobFee(tt.excessBlobGas)
+		config := &params.ChainConfig{LondonBlock: big.NewInt(0), CancunTime: &zero, BlobScheduleConfig: params.DefaultBlobSchedule}
+		header := &types.Header{ExcessBlobGas: &tt.excessBlobGas}
+		have := CalcBlobFee(config, header)
 		if have.Int64() != tt.blobfee {
 			t.Errorf("test %d: blobfee mismatch: have %v want %v", i, have, tt.blobfee)
 		}
@@ -110,5 +125,50 @@ func TestFakeExponential(t *testing.T) {
 		if original != later {
 			t.Errorf("test %d: fake exponential modified arguments: have\n%v\nwant\n%v", i, later, original)
 		}
+	}
+}
+
+func newUint64(v uint64) *uint64 { return &v }
+
+// A chain config without a blob schedule has the defaults of its forks; with Prague the maximum is 9 blobs
+// and the target 6 (EIP-7691), and a chain without Prague behaves as before.
+func TestBlobScheduleDefaults(t *testing.T) {
+	cancun := &params.ChainConfig{LondonBlock: big.NewInt(0), CancunTime: newUint64(0)}
+	if have := MaxBlobsPerBlock(cancun, 10); have != 6 {
+		t.Fatalf("cancun max blobs: have %d, want 6", have)
+	}
+	if have := targetBlobsPerBlock(cancun, 10); have != 3 {
+		t.Fatalf("cancun target blobs: have %d, want 3", have)
+	}
+	if have := MaxBlobGasPerBlock(cancun, 10); have != params.MaxBlobGasPerBlock {
+		t.Fatalf("cancun max blob gas: have %d, want %d", have, params.MaxBlobGasPerBlock)
+	}
+	prague := &params.ChainConfig{LondonBlock: big.NewInt(0), CancunTime: newUint64(0), PragueTime: newUint64(100)}
+	if have := MaxBlobsPerBlock(prague, 99); have != 6 {
+		t.Fatalf("pre prague max blobs: have %d, want 6", have)
+	}
+	if have := MaxBlobsPerBlock(prague, 100); have != 9 {
+		t.Fatalf("prague max blobs: have %d, want 9", have)
+	}
+	if have := targetBlobsPerBlock(prague, 100); have != 6 {
+		t.Fatalf("prague target blobs: have %d, want 6", have)
+	}
+	if have := LatestMaxBlobsPerBlock(prague); have != 9 {
+		t.Fatalf("latest max blobs: have %d, want 9", have)
+	}
+	if have := MaxBlobsPerBlock(&params.ChainConfig{LondonBlock: big.NewInt(0)}, 100); have != 0 {
+		t.Fatalf("no cancun max blobs: have %d, want 0", have)
+	}
+	excess := uint64(0)
+	h := &types.Header{ExcessBlobGas: &excess, Time: 100}
+	// At excess 0 the fee is the minimum, with either fraction.
+	if fee := CalcBlobFee(prague, h); fee.Int64() != 1 {
+		t.Fatalf("prague blob fee at no excess: have %v, want 1", fee)
+	}
+	// A schedule with a custom entry is used.
+	custom := &params.ChainConfig{LondonBlock: big.NewInt(0), CancunTime: newUint64(0),
+		BlobScheduleConfig: &params.BlobScheduleConfig{Cancun: &params.BlobConfig{Target: 1, Max: 2, UpdateFraction: 1000}}}
+	if have := MaxBlobsPerBlock(custom, 1); have != 2 {
+		t.Fatalf("custom max blobs: have %d, want 2", have)
 	}
 }

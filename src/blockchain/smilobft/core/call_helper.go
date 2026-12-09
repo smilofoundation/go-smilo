@@ -79,7 +79,7 @@ func (cg *callHelper) MakeCall(private bool, key *ecdsa.PrivateKey, to common.Ad
 	context := NewEVMBlockContext(&cg.header, bc, &from)
 	txContext := NewEVMTxContext(msg)
 	vmenv := vm.NewEVM(context, txContext, publicState, privateState, params.SmiloTestChainConfig, vm.Config{})
-	sender := vm.AccountRef(msg.From)
+	sender := msg.From
 	_, _, err = vmenv.Call(sender, to, msg.Data, 100000000, new(uint256.Int), tx.IsPrivate())
 	return err
 }

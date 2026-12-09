@@ -14,6 +14,10 @@ import (
 // VerifyCancunHeader checks the fields which the Cancun fork gives the header (EIP-4844 and EIP-4788): before the
 // fork the header has none of them, from the fork on it has all of them, and the blob gas follows the parent.
 func VerifyCancunHeader(config *params.ChainConfig, parent, header *types.Header) error {
+	// the field of the Prague fork, which comes after the ones of the Cancun fork in the header
+	if err := VerifyPragueHeader(config, header); err != nil {
+		return err
+	}
 	if !config.IsCancun(header.Number, header.Time) {
 		switch {
 		case header.ExcessBlobGas != nil:
@@ -28,7 +32,7 @@ func VerifyCancunHeader(config *params.ChainConfig, parent, header *types.Header
 	if header.ParentBeaconRoot == nil {
 		return errors.New("header is missing beaconRoot")
 	}
-	return eip4844.VerifyEIP4844Header(parent, header)
+	return eip4844.VerifyEIP4844Header(config, parent, header)
 }
 
 // VerifyBFTCancunHeader is VerifyCancunHeader for the engines of go-smilo (Tendermint, Sport, SportDAO and
@@ -47,6 +51,9 @@ func VerifyBFTCancunHeader(config *params.ChainConfig, parent, header *types.Hea
 // VerifyNoCancun is the check of the engines which do not support the Cancun fork at all (ethash and clique): the
 // fork must not be scheduled for the header and the header has none of its fields.
 func VerifyNoCancun(config *params.ChainConfig, header *types.Header, engine string) error {
+	if err := VerifyNoPrague(config, header, engine); err != nil {
+		return err
+	}
 	if config.IsCancun(header.Number, header.Time) {
 		return fmt.Errorf("%s does not support the cancun fork", engine)
 	}

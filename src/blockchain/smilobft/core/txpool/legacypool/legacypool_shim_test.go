@@ -2,9 +2,7 @@ package legacypool
 
 import (
 	"math/big"
-	"sync"
 
-	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/core/txpool"
 
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -21,7 +19,7 @@ func NewTxPool(config Config, chainconfig *params.ChainConfig, chain BlockChain)
 	for _, addr := range pool.config.Locals {
 		pool.locals.add(addr)
 	}
-	if err := pool.Init(config.PriceLimit, chain.CurrentBlock(), makeAddressReserver()); err != nil {
+	if err := pool.Init(config.PriceLimit, chain.CurrentBlock(), newReserver()); err != nil {
 		panic(err)
 	}
 	return pool
@@ -45,29 +43,8 @@ func (pool *LegacyPool) AddRemotesSync(txs []*types.Transaction) []error {
 
 func (pool *LegacyPool) SetGasPrice(price *big.Int) { pool.SetGasTip(price) }
 
-// makeAddressReserver gives a pool the address reservations of the main pool, for the tests: an address is
-// reserved by one pool at a time.
-func makeAddressReserver() txpool.AddressReserver {
-	var (
-		reserved = make(map[common.Address]struct{})
-		lock     sync.Mutex
-	)
-	return func(addr common.Address, reserve bool) error {
-		lock.Lock()
-		defer lock.Unlock()
-
-		_, exists := reserved[addr]
-		if reserve {
-			if exists {
-				panic("already reserved")
-			}
-			reserved[addr] = struct{}{}
-			return nil
-		}
-		if !exists {
-			panic("not reserved")
-		}
-		delete(reserved, addr)
-		return nil
-	}
+// newReserver gives a pool the address reservations of the main pool, for the tests: an address is reserved by one
+// pool at a time.
+func newReserver() txpool.Reserver {
+	return txpool.NewReservationTracker().NewHandle(42)
 }

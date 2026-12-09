@@ -234,7 +234,7 @@ func (u *Upgrader) Run(input []byte, _ uint64, evm *EVM, caller common.Address) 
 		return nil, errBadUpgradeTarget
 	}
 	// input is TARGET_ADDRESS + DEPLOY_CALLDATA
-	_, _, _, err := evm.Replace(AccountRef(params.DeployerAddress), code, targetContract)
+	_, _, _, err := evm.Replace(params.DeployerAddress, code, targetContract)
 	return nil, err
 }
 

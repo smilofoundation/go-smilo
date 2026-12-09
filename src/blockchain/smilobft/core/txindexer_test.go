@@ -218,9 +218,8 @@ func TestTxIndexer(t *testing.T) {
 
 		// Index the initial blocks from ancient store
 		indexer := &txIndexer{
-			limit:    c.limitA,
-			db:       db,
-			progress: make(chan chan TxIndexProgress),
+			limit: c.limitA,
+			db:    db,
 		}
 		indexer.run(nil, 128, make(chan struct{}), make(chan struct{}))
 		verify(db, c.tailA, indexer)

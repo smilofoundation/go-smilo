@@ -30,22 +30,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
-type dummyContractRef struct {
-	calledForEach bool
-}
-
-func (dummyContractRef) Address() common.Address     { return common.Address{} }
-func (dummyContractRef) Value() *big.Int             { return new(big.Int) }
-func (dummyContractRef) SetCode(common.Hash, []byte) {}
-func (d *dummyContractRef) ForEachStorage(callback func(key, value common.Hash) bool) {
-	d.calledForEach = true
-}
-func (d *dummyContractRef) SubBalance(amount *big.Int) {}
-func (d *dummyContractRef) AddBalance(amount *big.Int) {}
-func (d *dummyContractRef) SetBalance(*big.Int)        {}
-func (d *dummyContractRef) SetNonce(uint64)            {}
-func (d *dummyContractRef) Balance() *big.Int          { return new(big.Int) }
-
 type dummyStatedb struct {
 	state.StateDB
 }
@@ -62,7 +46,7 @@ func TestStoreCapture(t *testing.T) {
 		db       = &dummyStatedb{}
 		logger   = NewStructLogger(nil)
 		env      = vm.NewEVM(vm.BlockContext{}, vm.TxContext{}, db, db, params.TestChainConfig, vm.Config{Tracer: logger.Hooks()})
-		contract = vm.NewContract(&dummyContractRef{}, &dummyContractRef{}, new(uint256.Int), 100000)
+		contract = vm.NewContract(common.Address{}, common.Address{}, new(uint256.Int), 100000, nil)
 	)
 	contract.Code = []byte{byte(vm.PUSH1), 0x1, byte(vm.PUSH1), 0x0, byte(vm.SSTORE)}
 	var index common.Hash
@@ -109,5 +93,36 @@ func TestStructLogMarshalingOmitEmpty(t *testing.T) {
 				t.Fatalf("mismatched results\n\thave: %v\n\twant: %v", have, want)
 			}
 		})
+	}
+}
+
+// A system call (the call of the history storage contract at the start of a block of the Prague fork, for example)
+// is not in the logs of the transaction which follows.
+func TestStructLoggerSkipsSystemCalls(t *testing.T) {
+	var (
+		db       = &dummyStatedb{}
+		logger   = NewStructLogger(nil)
+		hooks    = logger.Hooks()
+		env      = vm.NewEVM(vm.BlockContext{}, vm.TxContext{}, db, db, params.TestChainConfig, vm.Config{Tracer: hooks})
+		contract = vm.NewContract(common.Address{}, common.Address{}, new(uint256.Int), 100000, nil)
+	)
+	contract.Code = []byte{byte(vm.PUSH1), 0x1, byte(vm.PUSH1), 0x0, byte(vm.SSTORE)}
+	if hooks.OnSystemCallStartV2 == nil || hooks.OnSystemCallEnd == nil {
+		t.Fatal("the logger has no hooks for the system calls")
+	}
+	logger.OnTxStart(env.GetVMContext(), nil, common.Address{})
+	hooks.OnSystemCallStartV2(env.GetVMContext())
+	if _, err := env.Interpreter().Run(contract, []byte{}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	hooks.OnSystemCallEnd()
+	if len(logger.StructLogs()) != 0 {
+		t.Fatalf("the logger recorded a system call: %d logs", len(logger.StructLogs()))
+	}
+	if _, err := env.Interpreter().Run(contract, []byte{}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(logger.StructLogs()) == 0 {
+		t.Fatal("the logger does not record after the system call")
 	}
 }

@@ -84,6 +84,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		OverrideMuirGlacier      *big.Int `toml:",omitempty"`
 		OverrideLondon           *big.Int `toml:",omitempty"`
 		OverrideCancun           *uint64  `toml:",omitempty"`
+		OverridePrague           *uint64  `toml:",omitempty"`
 	}
 	var enc Config
 	enc.Genesis = c.Genesis
@@ -143,6 +144,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 	enc.OverrideMuirGlacier = c.OverrideMuirGlacier
 	enc.OverrideLondon = c.OverrideLondon
 	enc.OverrideCancun = c.OverrideCancun
+	enc.OverridePrague = c.OverridePrague
 	return &enc, nil
 }
 
@@ -208,6 +210,7 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		OverrideMuirGlacier      *big.Int `toml:",omitempty"`
 		OverrideLondon           *big.Int `toml:",omitempty"`
 		OverrideCancun           *uint64  `toml:",omitempty"`
+		OverridePrague           *uint64  `toml:",omitempty"`
 	}
 	var dec Config
 	if err := unmarshal(&dec); err != nil {
@@ -383,6 +386,9 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	}
 	if dec.OverrideCancun != nil {
 		c.OverrideCancun = dec.OverrideCancun
+	}
+	if dec.OverridePrague != nil {
+		c.OverridePrague = dec.OverridePrague
 	}
 	return nil
 }

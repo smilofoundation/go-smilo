@@ -35,8 +35,8 @@ github.com/apilayer/freegeoip
 # github.com/aristanetworks/goarista v0.0.0-20181002214814-33151c4543a7
 ## explicit
 github.com/aristanetworks/goarista/monotime
-# github.com/bits-and-blooms/bitset v1.5.0
-## explicit; go 1.14
+# github.com/bits-and-blooms/bitset v1.14.2
+## explicit; go 1.16
 github.com/bits-and-blooms/bitset
 # github.com/btcsuite/btcd v0.0.0-20180924021209-2a560b2036be
 ## explicit
@@ -53,8 +53,8 @@ github.com/cloudflare/cloudflare-go
 # github.com/consensys/bavard v0.1.13
 ## explicit; go 1.15
 github.com/consensys/bavard
-# github.com/consensys/gnark-crypto v0.10.0
-## explicit; go 1.18
+# github.com/consensys/gnark-crypto v0.14.0
+## explicit; go 1.22
 github.com/consensys/gnark-crypto/ecc
 github.com/consensys/gnark-crypto/ecc/bls12-381
 github.com/consensys/gnark-crypto/ecc/bls12-381/fp
@@ -69,7 +69,7 @@ github.com/consensys/gnark-crypto/internal/parallel
 # github.com/cpuguy83/go-md2man/v2 v2.0.2
 ## explicit
 github.com/cpuguy83/go-md2man/v2/md2man
-# github.com/crate-crypto/go-kzg-4844 v0.7.0
+# github.com/crate-crypto/go-kzg-4844 v1.1.0
 ## explicit; go 1.20
 github.com/crate-crypto/go-kzg-4844
 github.com/crate-crypto/go-kzg-4844/internal/kzg

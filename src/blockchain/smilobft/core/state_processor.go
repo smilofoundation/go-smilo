@@ -30,6 +30,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/contracts/autonity"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"go-smilo/src/blockchain/smilobft/core/state"
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/params"
@@ -111,6 +112,12 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 		vmenv := vm.NewEVM(context, vm.TxContext{}, statedb, statedb, p.config, cfg)
 		ProcessBeaconBlockRoot(*beaconRoot, vmenv, statedb)
 	}
+	// EIP-2935: the hash of the parent goes to the history storage contract, before any transaction (Prague).
+	if p.config.IsPrague(block.Number(), block.Time()) {
+		context := NewEVMBlockContext(header, p.bc, nil)
+		vmenv := vm.NewEVM(context, vm.TxContext{}, statedb, statedb, p.config, cfg)
+		ProcessParentBlockHash(block.ParentHash(), vmenv, statedb)
+	}
 	// Iterate over and process the individual transactions
 	for i, tx := range block.Transactions() {
 		statedb.SetTxContext(tx.Hash(), i)
@@ -148,6 +155,24 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 			privateReceipts = append(privateReceipts, privateReceipt)
 			allLogs = append(allLogs, privateReceipt.Logs...)
 		}
+	}
+	// The requests of Prague (EIP-7685): the deposit logs and the queues of the withdrawal (EIP-7002) and
+	// consolidation (EIP-7251) contracts. They are committed to by the header: it has the hash of them.
+	if p.config.IsPrague(block.Number(), block.Time()) {
+		context := NewEVMBlockContext(header, p.bc, nil)
+		vmenv := vm.NewEVM(context, vm.TxContext{}, statedb, statedb, p.config, cfg)
+		requests, err := ProcessRequests(p.config, vmenv, statedb, publicLogs(receipts))
+		if err != nil {
+			return nil, nil, nil, 0, nil, nil, err
+		}
+		if header.RequestsHash == nil {
+			return nil, nil, nil, 0, nil, nil, errors.New("block of the Prague fork has no requests hash")
+		}
+		if have, want := types.CalcRequestsHash(requests), *header.RequestsHash; have != want {
+			return nil, nil, nil, 0, nil, nil, fmt.Errorf("invalid requests hash (remote: %x local: %x)", want, have)
+		}
+	} else if header.RequestsHash != nil {
+		return nil, nil, nil, 0, nil, nil, errors.New("block has a requests hash before the Prague fork")
 	}
 	if (p.bc.chainConfig.Istanbul != nil || p.bc.chainConfig.SportDAO != nil) && p.autonityContract != nil {
 		err := p.autonityContract.ApplyPerformRedistribution(block.Transactions(), receipts, block.Header(), statedb)
@@ -206,7 +231,12 @@ func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common
 	}
 	blockNumber, blockHash := header.Number, header.Hash()
 	// Create a new context to be used in the EVM environment
-	blockContext := NewEVMBlockContext(header, bc, author)
+	var chain ChainContext = bc
+	if bc == nil {
+		// The generator of chains has no chain: it gives the configuration, and no header for BLOCKHASH.
+		chain = &noChain{config: config}
+	}
+	blockContext := NewEVMBlockContext(header, chain, author)
 	txContext := NewEVMTxContext(msg)
 	// Create a new environment which holds all relevant information
 	// about the transaction and calling mechanisms. The access list of Berlin is
@@ -264,11 +294,18 @@ func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common
 		}
 
 		privateReceipt.Logs = privateState.GetLogs(tx.Hash(), blockNumber.Uint64(), blockHash)
-		privateReceipt.Bloom = types.CreateBloom(types.Receipts{privateReceipt})
+		privateReceipt.Bloom = types.CreateBloom(privateReceipt)
 	}
 
 	return receipt, privateReceipt, err
 }
+
+// noChain is the chain context of a transaction which runs without a chain (the generator of chains).
+type noChain struct{ config *params.ChainConfig }
+
+func (c *noChain) Engine() consensus.Engine                    { return nil }
+func (c *noChain) Config() *params.ChainConfig                 { return c.config }
+func (c *noChain) GetHeader(common.Hash, uint64) *types.Header { return nil }
 
 // MakeReceipt generates the receipt object for a transaction given its execution result. It is the receipt of a
 // public transaction: the status is the result of the execution.
@@ -300,36 +337,140 @@ func makeReceipt(evm *vm.EVM, result *ExecutionResult, failed bool, statedb *sta
 
 	// Set the receipt logs and create the bloom filter.
 	receipt.Logs = statedb.GetLogs(tx.Hash(), blockNumber.Uint64(), blockHash)
-	receipt.Bloom = types.CreateBloom(types.Receipts{receipt})
+	receipt.Bloom = types.CreateBloom(receipt)
 	receipt.BlockHash = blockHash
 	receipt.BlockNumber = blockNumber
 	receipt.TransactionIndex = uint(statedb.TxIndex())
 	return receipt
 }
 
-// ProcessBeaconBlockRoot applies the EIP-4788 system call to the beacon block root
-// contract. This method is exported to be used in tests.
-func ProcessBeaconBlockRoot(beaconRoot common.Hash, vmenv *vm.EVM, statedb *state.StateDB) {
-	if vmenv.Config.Tracer != nil && vmenv.Config.Tracer.OnSystemCallStart != nil {
-		vmenv.Config.Tracer.OnSystemCallStart()
+// onSystemCallStart tells a live tracer about a system call (the hook with the context of the VM when it has one).
+func onSystemCallStart(tracer *tracing.Hooks, ctx *tracing.VMContext) {
+	if tracer.OnSystemCallStartV2 != nil {
+		tracer.OnSystemCallStartV2(ctx)
+	} else if tracer.OnSystemCallStart != nil {
+		tracer.OnSystemCallStart()
 	}
-	if vmenv.Config.Tracer != nil && vmenv.Config.Tracer.OnSystemCallEnd != nil {
-		defer vmenv.Config.Tracer.OnSystemCallEnd()
-	}
+}
 
-	// If EIP-4788 is enabled, we need to invoke the beaconroot storage contract with
-	// the new root
+// systemCall runs a call of the system address (EIP-4788, EIP-2935, EIP-7002, EIP-7251) on the public state:
+// the contracts of the system live there and nowhere else. It is seen by a live tracer between OnSystemCallStart
+// and OnSystemCallEnd. A failing call is ignored here (the beacon root call); the request calls of the
+// Prague fork fail the block (processRequestsSystemCall). A system contract which is not deployed does nothing.
+func systemCall(vmenv *vm.EVM, statedb *state.StateDB, to common.Address, data []byte) (ret []byte, err error) {
+	if tracer := vmenv.Config.Tracer; tracer != nil {
+		onSystemCallStart(tracer, vmenv.GetVMContext())
+		if tracer.OnSystemCallEnd != nil {
+			defer tracer.OnSystemCallEnd()
+		}
+	}
 	msg := &Message{
 		From:      params.SystemAddress,
 		GasLimit:  30_000_000,
 		GasPrice:  common.Big0,
 		GasFeeCap: common.Big0,
 		GasTipCap: common.Big0,
-		To:        &params.BeaconRootsAddress,
-		Data:      beaconRoot[:],
+		To:        &to,
+		Data:      data,
 	}
 	vmenv.Reset(NewEVMTxContext(msg), statedb)
-	statedb.AddAddressToAccessList(params.BeaconRootsAddress)
-	_, _, _ = vmenv.Call(vm.AccountRef(msg.From), *msg.To, msg.Data, 30_000_000, common.U2560, false)
+	statedb.AddAddressToAccessList(to)
+	ret, _, err = vmenv.Call(msg.From, *msg.To, msg.Data, 30_000_000, common.U2560, false)
 	statedb.Finalise(true)
+	return ret, err
+}
+
+// ProcessBeaconBlockRoot applies the EIP-4788 system call to the beacon block root
+// contract. This method is exported to be used in tests.
+func ProcessBeaconBlockRoot(beaconRoot common.Hash, vmenv *vm.EVM, statedb *state.StateDB) {
+	// If EIP-4788 is enabled, we need to invoke the beaconroot storage contract with
+	// the new root
+	_, _ = systemCall(vmenv, statedb, params.BeaconRootsAddress, beaconRoot[:])
+}
+
+// ProcessParentBlockHash stores the parent block hash in the history storage contract
+// as per EIP-2935.
+func ProcessParentBlockHash(prevHash common.Hash, vmenv *vm.EVM, statedb *state.StateDB) {
+	if _, err := systemCall(vmenv, statedb, params.HistoryStorageAddress, prevHash.Bytes()); err != nil {
+		panic(err)
+	}
+}
+
+// ProcessWithdrawalQueue calls the EIP-7002 withdrawal queue contract.
+// It appends the opaque request data returned by the contract.
+func ProcessWithdrawalQueue(requests *[][]byte, vmenv *vm.EVM, statedb *state.StateDB) error {
+	return processRequestsSystemCall(requests, vmenv, statedb, 0x01, params.WithdrawalQueueAddress)
+}
+
+// ProcessConsolidationQueue calls the EIP-7251 consolidation queue contract.
+// It appends the opaque request data returned by the contract.
+func ProcessConsolidationQueue(requests *[][]byte, vmenv *vm.EVM, statedb *state.StateDB) error {
+	return processRequestsSystemCall(requests, vmenv, statedb, 0x02, params.ConsolidationQueueAddress)
+}
+
+func processRequestsSystemCall(requests *[][]byte, vmenv *vm.EVM, statedb *state.StateDB, requestType byte, addr common.Address) error {
+	ret, err := systemCall(vmenv, statedb, addr, nil)
+	if err != nil {
+		return fmt.Errorf("system call failed to execute: %v", err)
+	}
+	if len(ret) == 0 {
+		return nil // skip empty output
+	}
+
+	// Append prefixed requestsData to the requests list.
+	requestsData := make([]byte, len(ret)+1)
+	requestsData[0] = requestType
+	copy(requestsData[1:], ret)
+	*requests = append(*requests, requestsData)
+	return nil
+}
+
+var depositTopic = common.HexToHash("0x649bbc62d0e31342afea4e5cd82d4049e7e1ee912fc0889aa790803be39038c5")
+
+// ParseDepositLogs extracts the EIP-6110 deposit values from logs emitted by
+// BeaconDepositContract.
+func ParseDepositLogs(requests *[][]byte, logs []*types.Log, config *params.ChainConfig) error {
+	deposits := make([]byte, 1) // note: first byte is 0x00 (== deposit request type)
+	for _, log := range logs {
+		if log.Address == config.DepositContractAddress && len(log.Topics) > 0 && log.Topics[0] == depositTopic {
+			request, err := types.DepositLogToRequest(log.Data)
+			if err != nil {
+				return fmt.Errorf("unable to parse deposit data: %v", err)
+			}
+			deposits = append(deposits, request...)
+		}
+	}
+	if len(deposits) > 1 {
+		*requests = append(*requests, deposits)
+	}
+	return nil
+}
+
+// ProcessRequests collects the requests of a block of the Prague fork (EIP-7685) at its end: the deposits of
+// the logs (EIP-6110, only if the chain has a deposit contract), then what the queue contracts of the withdrawal
+// (EIP-7002) and of the consolidation (EIP-7251) hand out. The system calls change the public state. The result is
+// not nil, also when there are no requests: its hash is types.EmptyRequestsHash then.
+func ProcessRequests(config *params.ChainConfig, vmenv *vm.EVM, statedb *state.StateDB, logs []*types.Log) ([][]byte, error) {
+	requests := [][]byte{}
+	if config.DepositContractAddress != (common.Address{}) {
+		if err := ParseDepositLogs(&requests, logs, config); err != nil {
+			return nil, err
+		}
+	}
+	if err := ProcessWithdrawalQueue(&requests, vmenv, statedb); err != nil {
+		return nil, err
+	}
+	if err := ProcessConsolidationQueue(&requests, vmenv, statedb); err != nil {
+		return nil, err
+	}
+	return requests, nil
+}
+
+// publicLogs is the logs of the public receipts: the deposit contract is a public contract.
+func publicLogs(receipts types.Receipts) []*types.Log {
+	var logs []*types.Log
+	for _, receipt := range receipts {
+		logs = append(logs, receipt.Logs...)
+	}
+	return logs
 }

@@ -55,7 +55,15 @@ func WritePrivateStateRoot(db ethdb.Database, blockRoot, root common.Hash) error
 // WritePrivateBlockBloom creates a bloom filter for the given receipts and saves it to the database
 // with the number given as identifier (i.e. block number).
 func WritePrivateBlockBloom(db ethdb.Database, number uint64, receipts types.Receipts) error {
-	rbloom := types.CreateBloom(receipts)
+	// The bloom of each receipt is derived from its logs: the stored value of a private receipt
+	// is not trusted to be set.
+	var rbloom types.Bloom
+	for _, receipt := range receipts {
+		bloom := types.CreateBloom(receipt)
+		for i := range rbloom {
+			rbloom[i] |= bloom[i]
+		}
+	}
 	return db.Put(append(privateBloomPrefix, encodeNumber(number)...), rbloom[:])
 }
 

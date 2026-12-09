@@ -17,7 +17,6 @@
 package vm
 
 import (
-	"errors"
 
 	"go-smilo/src/blockchain/smilobft/params"
 )
@@ -27,7 +26,7 @@ import (
 func LookupInstructionSet(rules params.Rules) (JumpTable, error) {
 	switch {
 	case rules.IsPrague:
-		return newCancunInstructionSet(), errors.New("prague-fork not defined yet")
+		return newPragueInstructionSet(), nil
 	case rules.IsCancun:
 		return newCancunInstructionSet(), nil
 	case rules.IsShanghai:

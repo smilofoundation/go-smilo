@@ -256,6 +256,7 @@ func SetupGenesisBlock(db ethdb.Database, triedb *triedb.Database, genesis *Gene
 type ChainOverrides struct {
 	OverrideLondon *big.Int
 	OverrideCancun *uint64
+	OverridePrague *uint64
 }
 
 // apply sets the overrides in the chain configuration.
@@ -268,6 +269,9 @@ func (o *ChainOverrides) apply(config *params.ChainConfig) {
 	}
 	if o.OverrideCancun != nil {
 		config.CancunTime = o.OverrideCancun
+	}
+	if o.OverridePrague != nil {
+		config.PragueTime = o.OverridePrague
 	}
 }
 
@@ -565,6 +569,10 @@ func (g *Genesis) toBlock(db ethdb.Database, tdb *triedb.Database) (*types.Block
 			if head.BlobGasUsed == nil {
 				head.BlobGasUsed = new(uint64)
 			}
+		}
+		if conf.IsPrague(num, g.Timestamp) {
+			// EIP-7685: the genesis block has no requests
+			head.RequestsHash = &types.EmptyRequestsHash
 		}
 	}
 	statedb.Commit(0, false)
