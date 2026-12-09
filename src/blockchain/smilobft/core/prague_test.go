@@ -263,10 +263,17 @@ func TestPragueRequests(t *testing.T) {
 		byte(vm.CODECOPY),
 		byte(vm.PUSH2), 0x02, 0x40, // length
 		byte(vm.PUSH1), 0x00,
-		byte(vm.LOG0),
-		byte(vm.STOP),
+		byte(vm.LOG0), // a log without topic of the deposit contract is no deposit
+		byte(vm.PUSH32),
 	}
-	// patch the offset: the code is 15 bytes
+	code = append(code, depositTopic[:]...) // the topic of the deposit event
+	code = append(code,
+		byte(vm.PUSH2), 0x02, 0x40, // length
+		byte(vm.PUSH1), 0x00,
+		byte(vm.LOG1),
+		byte(vm.STOP),
+	)
+	// patch the offset of the data: it follows the code
 	code[4] = byte(len(code))
 	code = append(code, data...)
 
@@ -309,7 +316,7 @@ func TestPragueRequests(t *testing.T) {
 	want := types.CalcRequestsHash([][]byte{append([]byte{0x00}, depositRequest...), queued})
 	require.Equal(t, want, *blocks[1].RequestsHash(), "the requests of the block")
 	require.NotEqual(t, types.EmptyRequestsHash, *blocks[1].RequestsHash())
-	require.Len(t, chain.GetReceiptsByHash(blocks[1].Hash())[0].Logs, 1, "the deposit log")
+	require.Len(t, chain.GetReceiptsByHash(blocks[1].Hash())[0].Logs, 2, "the deposit log and the log without topic")
 
 	// a block which commits to other requests than the ones it makes is refused, and so is one of a chain before the fork
 	// which has the field
