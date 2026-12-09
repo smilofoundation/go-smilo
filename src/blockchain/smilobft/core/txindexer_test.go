@@ -88,7 +88,7 @@ func TestTxIndexer(t *testing.T) {
 		for number := *tail; number <= chainHead; number += 1 {
 			verifyIndexes(db, number, true)
 		}
-		progress := indexer.report(chainHead)
+		progress := indexer.report(chainHead, tail)
 		if !progress.Done() {
 			t.Fatalf("Expect fully indexed")
 		}
@@ -250,7 +250,7 @@ func TestTxIndexer(t *testing.T) {
 func TestTxIndexerFreshChain(t *testing.T) {
 	for _, limit := range []uint64{0, 1, 2350000} {
 		indexer := &txIndexer{limit: limit, db: rawdb.NewMemoryDatabase()}
-		if progress := indexer.report(0); !progress.Done() {
+		if progress := indexer.report(0, nil); !progress.Done() {
 			t.Fatalf("limit %d: a chain at genesis is reported as indexing: %+v", limit, progress)
 		}
 	}
