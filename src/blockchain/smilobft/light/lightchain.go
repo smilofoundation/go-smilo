@@ -372,6 +372,17 @@ func (lc *LightChain) StopInsert() {
 	lc.procInterrupt.Store(true)
 }
 
+// InterruptInsert interrupts all insertion methods, causing them to return
+// errInsertionInterrupted as soon as possible, or resumes the chain insertion
+// (not for a stopped chain).
+func (lc *LightChain) InterruptInsert(on bool) {
+	if on {
+		lc.procInterrupt.Store(true)
+	} else if !lc.stopped.Load() {
+		lc.procInterrupt.Store(false)
+	}
+}
+
 // Rollback is designed to remove a chain of links from the database that aren't
 // certain enough to be valid.
 func (lc *LightChain) Rollback(chain []common.Hash) {

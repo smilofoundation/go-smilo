@@ -621,11 +621,11 @@ func TestStopClearsTheWebsocketHandler(t *testing.T) {
 	assert.NoError(t, srv.enableWS(nil, wsConfig{Origins: []string{"*"}}))
 	assert.NoError(t, srv.setListenAddr("localhost", 0))
 	assert.NoError(t, srv.start())
-	if srv.wsHandler.Load().(*rpcHandler) == nil {
+	if srv.wsHandler.Load() == nil {
 		t.Fatal("the websocket handler is not there after the start")
 	}
 	srv.stop()
-	if srv.wsHandler.Load().(*rpcHandler) != nil {
+	if srv.wsHandler.Load() != nil {
 		t.Fatal("the websocket handler is still there after the stop")
 	}
 }

@@ -95,7 +95,7 @@ type StateDB interface {
 	Selfdestruct6780(common.Address)
 
 	// Exist reports whether the given account exists in state.
-	// Notably this should also return true for self-destructed accounts.
+	// Notably this also returns true for self-destructed accounts within the current transaction.
 	Exist(common.Address) bool
 	// Empty returns whether the given account is empty. Empty
 	// is defined according to EIP161 (balance = nonce = code = 0).
@@ -118,7 +118,7 @@ type StateDB interface {
 	AddPreimage(common.Hash, []byte)
 
 	TxIndex() int
-	GetLogs(hash common.Hash, blockNumber uint64, blockHash common.Hash) []*types.Log
+	GetLogs(hash common.Hash, blockNumber uint64, blockHash common.Hash, blockTime uint64) []*types.Log
 
 	Witness() *stateless.Witness
 }

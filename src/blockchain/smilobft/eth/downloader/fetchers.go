@@ -17,9 +17,11 @@
 package downloader
 
 import (
+	"errors"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/log"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/eth/protocols/eth"
 )
@@ -112,4 +114,32 @@ func (d *Downloader) fetchHeadersByNumber(p *peerConnection, number uint64, amou
 
 		return *res.Res.(*eth.BlockHeadersRequest), res.Meta.([]common.Hash), nil
 	}
+}
+
+// GetHeader tries to retrieve the header with a given hash from a random peer
+// (go-ethereum 1.16.0), it is used by the Engine API to resolve a forkchoice head
+// which no newPayload request announced.
+func (d *Downloader) GetHeader(hash common.Hash) (*types.Header, error) {
+	d.peers.lock.RLock()
+	defer d.peers.lock.RUnlock()
+
+	for _, peer := range d.peers.peers {
+		if peer == nil {
+			return nil, errors.New("could not find peer")
+		}
+		// Found a peer, attempt to retrieve the header whilst blocking and
+		// retry with the next one if it fails for whatever reason
+		log.Debug("Attempting to retrieve sync target", "peer", peer.id, "hash", hash)
+		headers, metas, err := d.fetchHeadersByHash(peer, hash, 1, 0, false)
+		if err != nil || len(headers) != 1 {
+			continue
+		}
+		// Head header retrieved, if the hash matches, use it
+		if metas[0] != hash {
+			log.Warn("Received invalid sync target", "peer", peer.id, "want", hash, "have", metas[0])
+			continue
+		}
+		return headers[0], nil
+	}
+	return nil, errors.New("failed to fetch sync target")
 }

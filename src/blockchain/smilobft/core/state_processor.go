@@ -276,7 +276,7 @@ func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common
 
 	// Create a new receipt for the transaction, storing the intermediate root and gas used
 	// by the tx.
-	receipt = makeReceipt(vmenv, result, publicFailed, statedb, blockNumber, blockHash, tx, *usedGas, root)
+	receipt = makeReceipt(vmenv, result, publicFailed, statedb, blockNumber, blockHash, header.Time, tx, *usedGas, root)
 
 	// If Smilo is enabled and transaction is Vault, generate Vault Receipt data
 	if config.IsSmilo && tx.IsPrivate() {
@@ -293,7 +293,7 @@ func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common
 			privateReceipt.ContractAddress = crypto.CreateAddress(vmenv.TxContext.Origin, tx.Nonce())
 		}
 
-		privateReceipt.Logs = privateState.GetLogs(tx.Hash(), blockNumber.Uint64(), blockHash)
+		privateReceipt.Logs = privateState.GetLogs(tx.Hash(), blockNumber.Uint64(), blockHash, header.Time)
 		privateReceipt.Bloom = types.CreateBloom(privateReceipt)
 	}
 
@@ -309,13 +309,13 @@ func (c *noChain) GetHeader(common.Hash, uint64) *types.Header { return nil }
 
 // MakeReceipt generates the receipt object for a transaction given its execution result. It is the receipt of a
 // public transaction: the status is the result of the execution.
-func MakeReceipt(evm *vm.EVM, result *ExecutionResult, statedb *state.StateDB, blockNumber *big.Int, blockHash common.Hash, tx *types.Transaction, usedGas uint64, root []byte) *types.Receipt {
-	return makeReceipt(evm, result, result.Failed(), statedb, blockNumber, blockHash, tx, usedGas, root)
+func MakeReceipt(evm *vm.EVM, result *ExecutionResult, statedb *state.StateDB, blockNumber *big.Int, blockHash common.Hash, blockTime uint64, tx *types.Transaction, usedGas uint64, root []byte) *types.Receipt {
+	return makeReceipt(evm, result, result.Failed(), statedb, blockNumber, blockHash, blockTime, tx, usedGas, root)
 }
 
 // makeReceipt generates the public receipt of a transaction. The status is failed if failed is set: a private
 // transaction is always successful in the public state.
-func makeReceipt(evm *vm.EVM, result *ExecutionResult, failed bool, statedb *state.StateDB, blockNumber *big.Int, blockHash common.Hash, tx *types.Transaction, usedGas uint64, root []byte) *types.Receipt {
+func makeReceipt(evm *vm.EVM, result *ExecutionResult, failed bool, statedb *state.StateDB, blockNumber *big.Int, blockHash common.Hash, blockTime uint64, tx *types.Transaction, usedGas uint64, root []byte) *types.Receipt {
 	receipt := &types.Receipt{Type: tx.Type(), PostState: root, CumulativeGasUsed: usedGas}
 	if failed {
 		receipt.Status = types.ReceiptStatusFailed
@@ -336,7 +336,7 @@ func makeReceipt(evm *vm.EVM, result *ExecutionResult, failed bool, statedb *sta
 	}
 
 	// Set the receipt logs and create the bloom filter.
-	receipt.Logs = statedb.GetLogs(tx.Hash(), blockNumber.Uint64(), blockHash)
+	receipt.Logs = statedb.GetLogs(tx.Hash(), blockNumber.Uint64(), blockHash, blockTime)
 	receipt.Bloom = types.CreateBloom(receipt)
 	receipt.BlockHash = blockHash
 	receipt.BlockNumber = blockNumber

@@ -1069,8 +1069,10 @@ func (api *DebugAPI) computeTxEnv(block *types.Block, txIndex int, reexec uint64
 	}
 	api.processBeaconRoot(block, statedb)
 
+	// The block context of the empty block is returned with the state of the
+	// block after the pre-block operations (go-ethereum 1.16.0).
 	if txIndex == 0 && len(block.Transactions()) == 0 {
-		return nil, vm.BlockContext{}, statedb, privateStateDb, nil
+		return nil, core.NewEVMBlockContext(block.Header(), api.eth.blockchain, nil), statedb, privateStateDb, nil
 	}
 
 	// Recompute transactions up to the target index.
