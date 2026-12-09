@@ -53,7 +53,7 @@ func TestLoopInterrupt(t *testing.T) {
 		timeout := make(chan bool)
 
 		go func(evm *EVM) {
-			_, _, err := evm.Call(AccountRef(common.Address{}), address, nil, stdmath.MaxUint64, new(uint256.Int), false)
+			_, _, err := evm.Call(common.Address{}, address, nil, stdmath.MaxUint64, new(uint256.Int), false)
 			errChannel <- err
 		}(evm)
 

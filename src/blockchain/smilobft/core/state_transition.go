@@ -489,7 +489,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		return nil, err
 	}
 	msg := st.msg
-	sender := vm.AccountRef(msg.From)
+	sender := msg.From
 	homestead := st.evm.ChainConfig().IsHomestead(st.evm.Context.BlockNumber)
 	istanbul := st.evm.ChainConfig().IsIstanbul(st.evm.Context.BlockNumber)
 	shanghai := st.evm.ChainConfig().IsShanghai(st.evm.Context.BlockNumber, st.evm.Context.BlockTime())
@@ -504,8 +504,8 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 	publicState := st.state
 	if isSmilo && msg.IsPrivate {
 		if private.VaultInstance == nil {
-			log.Error("&*&*&*&*& state_transition TransitionDb, Got Vault message but Vault is offline. Please report to SystemAdmin. ", "msg.Data", cmn.Bytes2Hex(msg.Data), "contractCreation", contractCreation, "isPrivate", isPrivate, "st.gasUsed", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice, "sender.Address", sender.Address())
-			publicState.SetNonce(sender.Address(), publicState.GetNonce(sender.Address())+1)
+			log.Error("&*&*&*&*& state_transition TransitionDb, Got Vault message but Vault is offline. Please report to SystemAdmin. ", "msg.Data", cmn.Bytes2Hex(msg.Data), "contractCreation", contractCreation, "isPrivate", isPrivate, "st.gasUsed", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice, "sender.Address", sender)
+			publicState.SetNonce(sender, publicState.GetNonce(sender)+1)
 			return &ExecutionResult{}, nil
 		} else {
 			isPrivate = true
@@ -514,11 +514,11 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 			// 1. Tx is private and *not* a participant of the group and either call or create
 			// 2. Tx is private we are part of the group and is a call
 			if err != nil || !contractCreation {
-				publicState.SetNonce(sender.Address(), publicState.GetNonce(sender.Address())+1)
+				publicState.SetNonce(sender, publicState.GetNonce(sender)+1)
 			}
 
 			if err != nil {
-				log.Error("&*&*&*&*& state_transition TransitionDb, Got Vault message but Vault failed. Please report to SystemAdmin. ", "msg.Data", cmn.Bytes2Hex(msg.Data), "contractCreation", contractCreation, "isPrivate", isPrivate, "st.gasUsed", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice, "sender.Address", sender.Address())
+				log.Error("&*&*&*&*& state_transition TransitionDb, Got Vault message but Vault failed. Please report to SystemAdmin. ", "msg.Data", cmn.Bytes2Hex(msg.Data), "contractCreation", contractCreation, "isPrivate", isPrivate, "st.gasUsed", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice, "sender.Address", sender)
 				return &ExecutionResult{}, nil
 			}
 		}
@@ -584,7 +584,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		// If the transaction is private it has already been incremented on
 		// the public state.
 		if !isPrivate {
-			publicState.SetNonce(msg.From, publicState.GetNonce(sender.Address())+1)
+			publicState.SetNonce(msg.From, publicState.GetNonce(sender)+1)
 		}
 		// Apply the EIP-7702 authorizations (Prague). Errors are ignored: an invalid authorization is skipped.
 		if msg.SetCodeAuthorizations != nil {

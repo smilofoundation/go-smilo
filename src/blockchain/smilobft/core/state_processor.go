@@ -375,7 +375,7 @@ func systemCall(vmenv *vm.EVM, statedb *state.StateDB, to common.Address, data [
 	}
 	vmenv.Reset(NewEVMTxContext(msg), statedb)
 	statedb.AddAddressToAccessList(to)
-	ret, _, err = vmenv.Call(vm.AccountRef(msg.From), *msg.To, msg.Data, 30_000_000, common.U2560, false)
+	ret, _, err = vmenv.Call(msg.From, *msg.To, msg.Data, 30_000_000, common.U2560, false)
 	statedb.Finalise(true)
 	return ret, err
 }

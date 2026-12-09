@@ -137,7 +137,7 @@ func TestCreateFromNonceMaxOverflows(t *testing.T) {
 	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	statedb.SetNonce(sender, math.MaxUint64)
 	evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), vm.TxContext{Origin: sender}, statedb, statedb, params.TestChainConfig, vm.Config{})
-	_, _, _, err := evm.Create(vm.AccountRef(sender), []byte{0x00}, 100000, new(uint256.Int), false)
+	_, _, _, err := evm.Create(sender, []byte{0x00}, 100000, new(uint256.Int), false)
 	require.Equal(t, vm.ErrNonceUintOverflow, err)
 	require.Equal(t, uint64(math.MaxUint64), statedb.GetNonce(sender), "the nonce did not wrap")
 }

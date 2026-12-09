@@ -14,7 +14,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/tracing"
-	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/params"
 )
@@ -142,8 +141,8 @@ func TestPragueSetCodePoolRestrictions(t *testing.T) {
 	if err := pool.addRemoteSync(authTx); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.addRemoteSync(setCodeTransaction(config, 0, 100000, senderKey, nil, authKey)); !errors.Is(err, txpool.ErrAuthorityReserved) {
-		t.Fatalf("an authority with a transaction in the pool: have %v, want %v", err, txpool.ErrAuthorityReserved)
+	if err := pool.addRemoteSync(setCodeTransaction(config, 0, 100000, senderKey, nil, authKey)); !errors.Is(err, ErrAuthorityReserved) {
+		t.Fatalf("an authority with a transaction in the pool: have %v, want %v", err, ErrAuthorityReserved)
 	}
 	// an authority which has no transaction: accepted, and the pool tracks it
 	freshKey, _ := crypto.GenerateKey()
@@ -161,8 +160,8 @@ func TestPragueSetCodePoolRestrictions(t *testing.T) {
 	if err := pool.addRemoteSync(first); err != nil {
 		t.Fatalf("the first transaction of an authority: %v", err)
 	}
-	if err := pool.addRemoteSync(dynamicFeeTx(1, 100000, big.NewInt(100), big.NewInt(2), freshKey)); !errors.Is(err, txpool.ErrInflightTxLimitReached) {
-		t.Fatalf("a second transaction of an authority: have %v, want %v", err, txpool.ErrInflightTxLimitReached)
+	if err := pool.addRemoteSync(dynamicFeeTx(1, 100000, big.NewInt(100), big.NewInt(2), freshKey)); !errors.Is(err, ErrInflightTxLimitReached) {
+		t.Fatalf("a second transaction of an authority: have %v, want %v", err, ErrInflightTxLimitReached)
 	}
 	if err := pool.addRemoteSync(dynamicFeeTx(0, 100000, big.NewInt(1000), big.NewInt(500), freshKey)); err != nil {
 		t.Fatalf("the replacement of the transaction in flight: %v", err)
@@ -182,11 +181,67 @@ func TestPragueSetCodePoolRestrictions(t *testing.T) {
 	if err := pool.addRemoteSync(dynamicFeeTx(0, 100000, big.NewInt(100), big.NewInt(2), delegatedKey)); err != nil {
 		t.Fatalf("the first transaction of a delegated account: %v", err)
 	}
-	if err := pool.addRemoteSync(dynamicFeeTx(1, 100000, big.NewInt(100), big.NewInt(2), delegatedKey)); !errors.Is(err, txpool.ErrInflightTxLimitReached) {
-		t.Fatalf("a second transaction of a delegated account: have %v, want %v", err, txpool.ErrInflightTxLimitReached)
+	if err := pool.addRemoteSync(dynamicFeeTx(1, 100000, big.NewInt(100), big.NewInt(2), delegatedKey)); !errors.Is(err, ErrInflightTxLimitReached) {
+		t.Fatalf("a second transaction of a delegated account: have %v, want %v", err, ErrInflightTxLimitReached)
 	}
 	_ = authority
 	if err := validateTxPoolInternals(pool); err != nil {
 		t.Fatalf("pool internal state corrupted: %v", err)
+	}
+}
+
+// A set code transaction which the chain has included changes the account of its sender: the nonce moves, and the
+// code is a delegation. The pool follows it on the reset, and the account has one transaction in flight only for as
+// long as the code is a delegation or an authorization of the pool names it (go-ethereum #31206).
+func TestPragueSetCodeTransactionsReorg(t *testing.T) {
+	config := pragueTestPoolConfig(new(uint64))
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
+	blockchain := newTestBlockChain(1000000, statedb, new(event.Feed))
+	pool := NewTxPool(testTxPoolConfig, config, blockchain)
+	defer pool.Stop()
+
+	keyA, _ := crypto.GenerateKey()
+	addrA := pragueFund(pool, keyA)
+	sign := func(address common.Address, nonce uint64) types.SetCodeAuthorization {
+		auth, _ := types.SignSetCode(keyA, types.SetCodeAuthorization{
+			ChainID: *uint256.MustFromBig(config.ChainID), Address: address, Nonce: nonce,
+		})
+		return auth
+	}
+	setCode := func(nonce uint64, auths []types.SetCodeAuthorization) *types.Transaction {
+		return types.MustSignNewTx(keyA, types.LatestSignerForChainID(config.ChainID), &types.SetCodeTx{
+			ChainID: uint256.MustFromBig(config.ChainID), Nonce: nonce, GasTipCap: uint256.NewInt(3), GasFeeCap: uint256.NewInt(100),
+			Gas: 250000, To: common.Address{}, Value: uint256.NewInt(100), AuthList: auths,
+		})
+	}
+	// an authorization for 0x42
+	auth := sign(common.Address{0x42}, 0)
+	authList := []types.SetCodeAuthorization{auth}
+	if err := pool.addRemoteSync(setCode(0, authList)); err != nil {
+		t.Fatalf("failed to add the set code transaction: %v", err)
+	}
+	// the chain moves: the transaction is included
+	blockchain.statedb.SetNonce(addrA, 1)
+	blockchain.statedb.SetCode(addrA, types.AddressToDelegation(auth.Address))
+	<-pool.requestReset(nil, nil)
+	// an authorization for 0x00
+	authList = append(authList, sign(common.Address{}, 0))
+	if err := pool.addRemoteSync(setCode(1, authList)); err != nil {
+		t.Fatalf("failed to add the second set code transaction: %v", err)
+	}
+	// the account delegates its code and has a transaction in flight
+	if err := pool.addRemoteSync(pricedTransaction(2, 100000, big.NewInt(1000), keyA)); !errors.Is(err, ErrInflightTxLimitReached) {
+		t.Fatalf("unexpected error %v, expecting %v", err, ErrInflightTxLimitReached)
+	}
+	// the chain moves: the delegation is cleared
+	blockchain.statedb.SetNonce(addrA, 2)
+	blockchain.statedb.SetCode(addrA, nil)
+	<-pool.requestReset(nil, nil)
+	// now the account can have two transactions
+	if err := pool.addRemoteSync(pricedTransaction(2, 100000, big.NewInt(1000), keyA)); err != nil {
+		t.Fatalf("failed to add a transaction: %v", err)
+	}
+	if err := pool.addRemoteSync(pricedTransaction(3, 100000, big.NewInt(1000), keyA)); err != nil {
+		t.Fatalf("failed to add a transaction: %v", err)
 	}
 }

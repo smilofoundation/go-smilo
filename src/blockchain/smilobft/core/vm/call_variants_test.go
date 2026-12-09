@@ -19,7 +19,7 @@ func TestCallVariants(t *testing.T) {
 		reverts    = common.FromHex("0x60006000fd")           // REVERT with no data: 6 gas
 		invalid    = common.FromHex("0xfe")                   // INVALID: all gas
 		identity   = common.BytesToAddress([]byte{4})         // precompile: 15 + 3 per word
-		caller     = AccountRef(common.HexToAddress("0xca11e5"))
+		caller     = common.HexToAddress("0xca11e5")
 		noCode     = common.HexToAddress("0x0c0de0")
 		private    = map[string][]byte{"0xaa01": returns42, "0xaa02": reverts, "0xaa03": invalid}
 		input      = []byte{1, 2, 3}
@@ -35,10 +35,9 @@ func TestCallVariants(t *testing.T) {
 			return w.evm.CallCode(caller, to, in, startGas, new(uint256.Int), w.isPrivate(to))
 		},
 		"DELEGATECALL": func(w *privateWorld, to common.Address, in []byte) ([]byte, uint64, error) {
-			// a delegated call takes the caller of the contract which calls, so that is a contract
-			parent := NewContract(caller, caller, new(uint256.Int), startGas)
-			calling := NewContract(parent, AccountRef(common.HexToAddress("0xca11ee")), new(uint256.Int), startGas)
-			return w.evm.DelegateCall(calling, to, in, startGas, w.isPrivate(to))
+			// a delegated call takes the caller of the contract which calls (the origin caller)
+			// and its value
+			return w.evm.DelegateCall(caller, common.HexToAddress("0xca11ee"), to, in, startGas, new(uint256.Int), w.isPrivate(to))
 		},
 		"STATICCALL": func(w *privateWorld, to common.Address, in []byte) ([]byte, uint64, error) {
 			return w.evm.StaticCall(caller, to, in, startGas, w.isPrivate(to))

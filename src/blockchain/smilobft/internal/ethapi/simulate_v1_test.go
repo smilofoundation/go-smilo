@@ -119,7 +119,17 @@ func simCall(from, to common.Address, value int64) TransactionArgs {
 
 func simulate(t *testing.T, b *simBackendMock, opts simOpts) ([]map[string]interface{}, error) {
 	t.Helper()
-	return NewBlockChainAPI(b).SimulateV1(context.Background(), opts, nil)
+	res, err := NewBlockChainAPI(b).SimulateV1(context.Background(), opts, nil)
+	if err != nil {
+		return nil, err
+	}
+	// the tests read the blocks as the marshaling makes them (see simBlockResult.MarshalJSON)
+	blocks := make([]map[string]interface{}, len(res))
+	for i, r := range res {
+		blocks[i] = RPCMarshalBlock(r.Block, true, r.fullTx, r.chainConfig)
+		blocks[i]["calls"] = r.Calls
+	}
+	return blocks, nil
 }
 
 func callResults(t *testing.T, block map[string]interface{}) []simCallResult {

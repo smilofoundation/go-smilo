@@ -104,7 +104,7 @@ func executeGenesisSequence(genesisConfig *params.ChainConfig, genesisBonds Gene
 		}
 		data := append(bytecode, constructorParams...)
 		gas := uint64(stdmath.MaxUint64)
-		ret, addr, _, err := evm.Create(vm.AccountRef(params.DeployerAddress), data, gas, valueU256, false)
+		ret, addr, _, err := evm.Create(params.DeployerAddress, data, gas, valueU256, false)
 		if err != nil {
 			// a constructor which reverts says why
 			return newErrorWithRevertReason(err, ret)
@@ -127,7 +127,7 @@ func executeGenesisSequence(genesisConfig *params.ChainConfig, genesisBonds Gene
 			return nil, fmt.Errorf("failed to pack parameters for method: %s %w", method, err)
 		}
 		gas := uint64(stdmath.MaxUint64)
-		packedResult, _, err := evm.Call(vm.AccountRef(origin), contractAddress, packedArgs, gas, new(uint256.Int), false)
+		packedResult, _, err := evm.Call(origin, contractAddress, packedArgs, gas, new(uint256.Int), false)
 		return packedResult, err
 	}
 

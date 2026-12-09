@@ -285,7 +285,7 @@ func deployContract(byteCode []byte, args []byte, deployer common.Address, evm *
 	gas := uint64(stdmath.MaxUint64)
 	value := common.Big0
 	data := append(byteCode, args...)
-	_, contractAddress, _, err := evm.Create(vm.AccountRef(deployer), data, gas, uint256.MustFromBig(value), false)
+	_, contractAddress, _, err := evm.Create(deployer, data, gas, uint256.MustFromBig(value), false)
 	return contractAddress, err
 }
 

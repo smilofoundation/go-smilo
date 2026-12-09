@@ -67,6 +67,20 @@ var (
 	// ErrTxPoolOverflow is returned if the transaction pool is full and can't accept
 	// another remote transaction.
 	ErrTxPoolOverflow = errors.New("txpool is full")
+
+	// ErrInflightTxLimitReached is returned when the maximum number of in-flight
+	// transactions is reached for specific accounts: an account which delegates its
+	// code (EIP-7702), or has a pending authorization, has one transaction in flight.
+	ErrInflightTxLimitReached = errors.New("in-flight transaction limit reached for delegated accounts")
+
+	// ErrAuthorityReserved is returned if a transaction has an authorization
+	// signed by an address which already has in-flight transactions known to the
+	// pool.
+	ErrAuthorityReserved = errors.New("authority already reserved")
+
+	// ErrFutureReplacePending is returned if a future transaction replaces a pending
+	// one. Future transactions should only be able to replace other future transactions.
+	ErrFutureReplacePending = errors.New("future transaction tries to replace pending")
 )
 
 var (
@@ -747,13 +761,13 @@ func (pool *LegacyPool) validateAuth(tx *types.Transaction) error {
 		}
 		// Replacing the existing in-flight transaction of a delegated account is allowed.
 		if count >= 1 && !exists {
-			return txpool.ErrInflightTxLimitReached
+			return ErrInflightTxLimitReached
 		}
 	}
 	// Authorities cannot conflict with any pending or queued transactions.
 	for _, auth := range tx.SetCodeAuthorities() {
 		if pool.pending[auth] != nil || pool.queue[auth] != nil {
-			return txpool.ErrAuthorityReserved
+			return ErrAuthorityReserved
 		}
 	}
 	return nil
@@ -1004,7 +1018,7 @@ func (pool *LegacyPool) add(tx *types.Transaction, local bool) (replaced bool, e
 					pool.priced.Put(dropTx, false)
 				}
 				log.Trace("Discarding future transaction replacing pending tx", "hash", hash)
-				return false, txpool.ErrFutureReplacePending
+				return false, ErrFutureReplacePending
 			}
 		}
 
