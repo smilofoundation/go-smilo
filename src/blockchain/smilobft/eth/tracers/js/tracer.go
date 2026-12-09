@@ -22,46 +22,47 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"strings"
 	"sync/atomic"
-	"time"
-	"unicode"
 	"unsafe"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
-	tracers2 "go-smilo/src/blockchain/smilobft/eth/tracers"
-	"go-smilo/src/blockchain/smilobft/eth/tracers/js/internal/tracers"
+	"go-smilo/src/blockchain/smilobft/eth/tracers"
+	jsassets "go-smilo/src/blockchain/smilobft/eth/tracers/js/internal/tracers"
 	"github.com/ethereum/go-ethereum/log"
 	duktape "gopkg.in/olebedev/go-duktape.v3"
 )
 
-// camel converts a snake cased input string into a camel cased output.
-func camel(str string) string {
-	pieces := strings.Split(str, "_")
-	for i := 1; i < len(pieces); i++ {
-		pieces[i] = string(unicode.ToUpper(rune(pieces[i][0]))) + pieces[i][1:]
-	}
-	return strings.Join(pieces, "")
-}
+const (
+	memoryPadLimit = 1024 * 1024
+)
 
 var assetTracers = make(map[string]string)
 
 // init retrieves the JavaScript transaction tracers included in go-ethereum.
 func init() {
-	for _, file := range tracers.AssetNames() {
-		name := camel(strings.TrimSuffix(file, ".js"))
-		assetTracers[name] = string(tracers.MustAsset(file))
+	var err error
+	assetTracers, err = jsassets.Load()
+	if err != nil {
+		panic(err)
 	}
 	// go-ethereum 1.10.16 renames this tracer `prestateTracerLegacy` and registers a native Go one as
 	// `prestateTracer`, which gives other results than the JavaScript one on 3 of the 12 transactions
 	// of the call tracer's test data (see TestPrestateTracerIsStillTheJavaScriptOne): go-smilo keeps
 	// `prestateTracer` as it was.
 	assetTracers["prestateTracer"] = assetTracers["prestateTracerLegacy"]
-	tracers2.RegisterLookup(true, newJsTracer)
+	type ctorFn = func(*tracers.Context, json.RawMessage) (tracers.Tracer, error)
+	lookup := func(code string) ctorFn {
+		return func(ctx *tracers.Context, cfg json.RawMessage) (tracers.Tracer, error) {
+			return newJsTracer(code, ctx, cfg)
+		}
+	}
+	for name, code := range assetTracers {
+		tracers.DefaultDirectory.Register(name, lookup(code), true)
+	}
+	tracers.DefaultDirectory.RegisterJSEval(newJsTracer)
 }
 
 // makeSlice convert an unsafe memory pointer with the given type into a Go byte
@@ -119,7 +120,8 @@ type memoryWrapper struct {
 	memory *vm.Memory
 }
 
-// slice returns the requested range of memory as a byte slice.
+// slice returns the requested range of memory as a byte slice. A range which
+// ends beyond the memory is padded with zeros, up to memoryPadLimit.
 func (mw *memoryWrapper) slice(begin, end int64) []byte {
 	if end == begin {
 		return []byte{}
@@ -130,13 +132,24 @@ func (mw *memoryWrapper) slice(begin, end int64) []byte {
 		log.Warn("Tracer accessed out of bound memory", "offset", begin, "end", end)
 		return nil
 	}
-	if mw.memory.Len() < int(end) {
-		// TODO(karalabe): We can't js-throw from Go inside duktape inside Go. The Go
-		// runtime goes belly up https://github.com/golang/go/issues/15639.
-		log.Warn("Tracer accessed out of bound memory", "available", mw.memory.Len(), "offset", begin, "size", end-begin)
+	mlen := mw.memory.Len()
+	if end-int64(mlen) > memoryPadLimit {
+		log.Warn("Tracer reached limit for padding memory slice", "end", end, "memorySize", mlen)
 		return nil
 	}
-	return mw.memory.GetCopy(begin, end-begin)
+	slice := make([]byte, end-begin)
+	end = min(end, int64(mlen))
+	if begin < end {
+		copy(slice, mw.memory.GetPtr(begin, end-begin))
+	}
+	return slice
+}
+
+func min(a, b int64) int64 {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 // getUint returns the 32 bytes at the specified address interpreted as a uint.
@@ -421,6 +434,7 @@ type jsTracer struct {
 	interrupt uint32 // Atomic flag to signal execution interruption
 	reason    error  // Textual reason for the interruption
 
+	gasLimit          uint64           // Amount of gas bought for the whole tx
 	activePrecompiles []common.Address // Updated on CaptureStart based on given rules
 	traceSteps        bool             // When true, will invoke step() on each opcode
 	traceCallFrames   bool             // When true, will invoke enter() and exit() js funcs
@@ -429,12 +443,9 @@ type jsTracer struct {
 // New instantiates a new tracer instance. code specifies a Javascript snippet,
 // which must evaluate to an expression returning an object with 'step', 'fault'
 // and 'result' functions.
-func newJsTracer(code string, ctx *tracers2.Context, cfg json.RawMessage) (tracers2.Tracer, error) {
-	if c, ok := assetTracers[code]; ok {
-		code = c
-	}
+func newJsTracer(code string, ctx *tracers.Context, cfg json.RawMessage) (tracers.Tracer, error) {
 	if ctx == nil {
-		ctx = new(tracers2.Context)
+		ctx = new(tracers.Context)
 	}
 	tracer := &jsTracer{
 		vm:              duktape.New(),
@@ -702,11 +713,17 @@ func wrapError(context string, err error) error {
 	return fmt.Errorf("%v    in server-side tracer function '%v'", err, context)
 }
 
-// CaptureTxStart implements the Tracer interface: nothing of the duktape tracer needs it.
-func (jst *jsTracer) CaptureTxStart(gasLimit uint64) {}
+// CaptureTxStart implements the Tracer interface and is invoked at the beginning of
+// transaction processing.
+func (jst *jsTracer) CaptureTxStart(gasLimit uint64) {
+	jst.gasLimit = gasLimit
+}
 
-// CaptureTxEnd implements the Tracer interface: nothing of the duktape tracer needs it.
-func (jst *jsTracer) CaptureTxEnd(restGas uint64) {}
+// CaptureTxEnd implements the Tracer interface and is invoked at the end of
+// transaction processing: the gas used of the whole transaction, intrinsic gas included.
+func (jst *jsTracer) CaptureTxEnd(restGas uint64) {
+	jst.ctx["gasUsed"] = uint64(jst.gasLimit - restGas)
+}
 
 // CaptureStart implements the Tracer interface to initialize the tracing operation.
 func (jst *jsTracer) CaptureStart(env *vm.EVM, from common.Address, to common.Address, create bool, input []byte, gas uint64, value *big.Int) {
@@ -718,7 +735,7 @@ func (jst *jsTracer) CaptureStart(env *vm.EVM, from common.Address, to common.Ad
 	jst.ctx["from"] = from
 	jst.ctx["to"] = to
 	jst.ctx["input"] = input
-	jst.ctx["gas"] = gas
+	jst.ctx["gas"] = jst.gasLimit
 	jst.ctx["gasPrice"] = env.TxContext.GasPrice
 	jst.ctx["value"] = value
 
@@ -728,16 +745,6 @@ func (jst *jsTracer) CaptureStart(env *vm.EVM, from common.Address, to common.Ad
 	// Update list of precompiles based on current block
 	rules := env.ChainConfig().Rules(env.Context.BlockNumber, env.Context.Random != nil, env.Context.BlockTime())
 	jst.activePrecompiles = vm.ActivePrecompiles(rules)
-
-	// Compute intrinsic gas
-	isHomestead := env.ChainConfig().IsHomestead(env.Context.BlockNumber)
-	isIstanbul := env.ChainConfig().IsIstanbul(env.Context.BlockNumber)
-	isShanghai := env.ChainConfig().IsShanghai(env.Context.BlockTime())
-	intrinsicGas, err := core.IntrinsicGas(input, nil, jst.ctx["type"] == "CREATE", isHomestead, isIstanbul, isShanghai)
-	if err != nil {
-		return
-	}
-	jst.ctx["intrinsicGas"] = intrinsicGas
 }
 
 // CaptureState implements the Tracer interface to trace a single step of VM execution.
@@ -791,10 +798,8 @@ func (jst *jsTracer) CaptureFault(pc uint64, op vm.OpCode, gas, cost uint64, sco
 }
 
 // CaptureEnd is called after the call finishes to finalize the tracing.
-func (jst *jsTracer) CaptureEnd(output []byte, gasUsed uint64, t time.Duration, err error) {
+func (jst *jsTracer) CaptureEnd(output []byte, gasUsed uint64, err error) {
 	jst.ctx["output"] = output
-	jst.ctx["time"] = t.String()
-	jst.ctx["gasUsed"] = gasUsed
 
 	if err != nil {
 		jst.ctx["error"] = err.Error()

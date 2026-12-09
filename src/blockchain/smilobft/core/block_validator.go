@@ -126,7 +126,7 @@ func (v *BlockValidator) ValidateState(block, parent *types.Block, statedb *stat
 	receivedStateRoot := header.Root
 
 	if receivedStateRoot != actualStateRoot {
-		return fmt.Errorf("invalid merkle root (receivedStateRoot: %x actualStateRoot: %x)", receivedStateRoot, actualStateRoot)
+		return fmt.Errorf("invalid merkle root (receivedStateRoot: %x actualStateRoot: %x) dberr: %w", receivedStateRoot, actualStateRoot, statedb.Error())
 	}
 	return nil
 }

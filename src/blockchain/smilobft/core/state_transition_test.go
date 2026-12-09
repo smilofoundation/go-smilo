@@ -60,12 +60,12 @@ func verifyGasPoolCalculation(t *testing.T, pm private.BlackboxVault) {
 		},
 	}
 	ctx := NewEVMBlockContext(&dualStateTestHeader, nil, &common.Address{})
-	evm := vm.NewEVM(ctx, NewEVMTxContext(msg), publicState, privateState, params.SmiloTestChainConfig, vm.Config{})
+	evm := vm.NewEVM(ctx, NewEVMTxContext(msg.message()), publicState, privateState, params.SmiloTestChainConfig, vm.Config{})
 	arbitraryBalance := big.NewInt(100000000)
 	publicState.SetBalance(evm.Context.Coinbase, arbitraryBalance, big.NewInt(1))
-	publicState.SetBalance(msg.From(), arbitraryBalance, big.NewInt(1))
+	publicState.SetBalance(msg.addr, arbitraryBalance, big.NewInt(1))
 
-	testObject := NewStateTransition(evm, msg, gasPool)
+	testObject := NewStateTransition(evm, msg.message(), gasPool)
 
 	result, err := testObject.TransitionDb()
 
@@ -74,7 +74,7 @@ func verifyGasPoolCalculation(t *testing.T, pm private.BlackboxVault) {
 
 	require.Equal(t, new(big.Int).SetUint64(expectedGasPool.Gas()), new(big.Int).SetUint64(gasPool.Gas()), "gas pool must be calculated correctly")
 	require.Equal(t, arbitraryBalance, publicState.GetBalance(evm.Context.Coinbase), "balance must not be changed")
-	require.Equal(t, arbitraryBalance, publicState.GetBalance(msg.From()), "balance must not be changed")
+	require.Equal(t, arbitraryBalance, publicState.GetBalance(msg.addr), "balance must not be changed")
 }
 
 func TestStateTransitionPrivate(t *testing.T) {
@@ -116,7 +116,11 @@ type privateCallMsg struct {
 	callmsg
 }
 
-func (pm privateCallMsg) IsPrivate() bool { return true }
+func (pm privateCallMsg) message() *Message {
+	msg := pm.callmsg.message()
+	msg.IsPrivate = true
+	return msg
+}
 
 type StubPrivateTransactionManager struct {
 	responses map[string][]interface{}

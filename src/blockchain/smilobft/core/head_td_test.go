@@ -26,10 +26,10 @@ func TestHeadTdIsCached(t *testing.T) {
 	require.NoError(t, err)
 
 	head := chain.CurrentBlock()
-	want := rawdb.ReadTd(db, head.Hash(), head.NumberU64())
+	want := rawdb.ReadTd(db, head.Hash(), head.Number.Uint64())
 	require.NotNil(t, want)
 
 	// what is left once the database can't be read
-	rawdb.DeleteTd(db, head.Hash(), head.NumberU64())
-	require.Equal(t, want, chain.GetTd(head.Hash(), head.NumberU64()))
+	rawdb.DeleteTd(db, head.Hash(), head.Number.Uint64())
+	require.Equal(t, want, chain.GetTd(head.Hash(), head.Number.Uint64()))
 }

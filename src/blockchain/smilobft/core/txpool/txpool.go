@@ -100,6 +100,14 @@ var (
 	// ErrEtherValueUnsupported is returned if a transaction specifies an Ether Value
 	// for a private Quorum transaction.
 	ErrEtherValueUnsupported = errors.New("ether value is not supported for private transactions")
+
+	// ErrFutureReplacePending is returned if a future transaction replaces a pending
+	// transaction. Future transactions should only be able to replace other future transactions.
+	ErrFutureReplacePending = errors.New("future transaction tries to replace pending")
+
+	// ErrOverdraft is returned if a transaction would cause the senders balance to go negative
+	// thus invalidating a potential large number of transactions.
+	ErrOverdraft = errors.New("transaction would cause overdraft")
 )
 
 var (
@@ -157,7 +165,7 @@ const (
 // blockChain provides the state of blockchain and current gas limit to do
 // some pre checks in tx pool and event subscribers.
 type blockChain interface {
-	CurrentBlock() *types.Block
+	CurrentBlock() *types.Header
 	GetBlock(hash common.Hash, number uint64) *types.Block
 	StateAt(root common.Hash) (*state.StateDB, *state.StateDB, error)
 
@@ -267,14 +275,14 @@ type TxPool struct {
 	signer      types.Signer
 	mu          sync.RWMutex
 
-	istanbul bool // Fork indicator whether we are in the istanbul stage.
-	shanghai bool // Fork indicator whether we are in the Shanghai stage.
-	eip2718  bool // Fork indicator whether we are using EIP-2718 type transactions.
-	eip1559  bool // Fork indicator whether we are using EIP-1559 type transactions.
+	istanbul atomic.Bool // Fork indicator whether we are in the istanbul stage.
+	shanghai atomic.Bool // Fork indicator whether we are in the Shanghai stage.
+	eip2718  atomic.Bool // Fork indicator whether we are using EIP-2718 type transactions.
+	eip1559  atomic.Bool // Fork indicator whether we are using EIP-1559 type transactions.
 
 	currentState  *state.StateDB // Current state in the blockchain head
 	pendingNonces *noncer        // Pending state tracking virtual nonces
-	currentMaxGas uint64         // Current gas limit for transaction caps
+	currentMaxGas atomic.Uint64  // Current gas limit for transaction caps
 
 	locals  *accountSet // Set of local transaction to exempt from eviction rules
 	journal *journal    // Journal of local transaction to back up to disk
@@ -334,7 +342,7 @@ func NewTxPool(config Config, chainconfig *params.ChainConfig, chain blockChain)
 		pool.locals.add(addr)
 	}
 	pool.priced = newPricedList(pool.all)
-	pool.reset(nil, chain.CurrentBlock().Header())
+	pool.reset(nil, chain.CurrentBlock())
 
 	// Start the reorg loop early so it can handle requests generated during journal loading.
 	pool.wg.Add(1)
@@ -386,8 +394,8 @@ func (pool *TxPool) loop() {
 		// Handle core.ChainHeadEvent
 		case ev := <-pool.chainHeadCh:
 			if ev.Block != nil {
-				pool.requestReset(head.Header(), ev.Block.Header())
-				head = ev.Block
+				pool.requestReset(head, ev.Block.Header())
+				head = ev.Block.Header()
 			}
 
 		// System shutdown.
@@ -400,7 +408,7 @@ func (pool *TxPool) loop() {
 			pool.mu.RLock()
 			pending, queued := pool.stats()
 			pool.mu.RUnlock()
-			stales := int(atomic.LoadInt64(&pool.priced.stales))
+			stales := int(pool.priced.stales.Load())
 
 			if pending != prevPending || queued != prevQueued || stales != prevStales {
 				log.Debug("Transaction pool status report", "executable", pending, "queued", queued, "stales", stales)
@@ -607,19 +615,18 @@ func (pool *TxPool) local() map[common.Address]types.Transactions {
 	return txs
 }
 
-// validateTx checks whether a transaction is valid according to the consensus
-// rules and adheres to some heuristic limits of the local node (price and size).
-func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
+// validateTxBasics checks whether a transaction is valid according to the consensus
+// rules, but does not check state-dependent validation such as sufficient balance.
+// This check is meant as an early check which only needs to be performed once,
+// and does not require the pool mutex to be held.
+func (pool *TxPool) validateTxBasics(tx *types.Transaction, local bool) error {
 	// Accept only legacy transactions until EIP-2718/2930 activates.
-	if !pool.eip2718 && tx.Type() != types.LegacyTxType {
+	if !pool.eip2718.Load() && tx.Type() != types.LegacyTxType {
 		return core.ErrTxTypeNotSupported
 	}
 	isGas := pool.chainconfig.IsGas
-	IsPrivate := tx.IsPrivate()
-	gasPrice := tx.GasPrice()
-	gas := tx.Gas()
 	// Reject dynamic fee transactions until EIP-1559 activates.
-	if !pool.eip1559 && tx.Type() == types.DynamicFeeTxType {
+	if !pool.eip1559.Load() && tx.Type() == types.DynamicFeeTxType {
 		return core.ErrTxTypeNotSupported
 	}
 	// Quorum
@@ -640,12 +647,12 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 		return ErrNegativeValue
 	}
 	// Check whether the init code size has been exceeded.
-	if pool.shanghai && tx.To() == nil && len(tx.Data()) > params.MaxInitCodeSize {
+	if pool.shanghai.Load() && tx.To() == nil && len(tx.Data()) > params.MaxInitCodeSize {
 		return fmt.Errorf("%w: code size %v limit %v", core.ErrMaxInitCodeSizeExceeded, len(tx.Data()), params.MaxInitCodeSize)
 	}
 	// Ensure the transaction doesn't exceed the current block limit gas.
-	if pool.currentMaxGas < tx.Gas() {
-		log.Debug("############### validateTx, exceeds block gas limit ", "pool.currentMaxGas", pool.currentMaxGas, "tx.Gas", tx.Gas(), "isGas", isGas, "TX-Hash", tx.Hash().Hex(), "GasPrice", tx.GasPrice())
+	if pool.currentMaxGas.Load() < tx.Gas() {
+		log.Debug("############### validateTx, exceeds block gas limit ", "pool.currentMaxGas", pool.currentMaxGas.Load(), "tx.Gas", tx.Gas(), "isGas", isGas, "TX-Hash", tx.Hash().Hex(), "GasPrice", tx.GasPrice())
 		return ErrGasLimit
 	}
 	// Sanity check for extremely large numbers
@@ -664,6 +671,27 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 	if err != nil {
 		return ErrInvalidSender
 	}
+	// Ensure the transaction has more gas than the basic tx fee.
+	intrGas, err := core.IntrinsicGas(tx.Data(), tx.AccessList(), tx.To() == nil, true, pool.istanbul.Load(), pool.shanghai.Load())
+	if err != nil {
+		return err
+	}
+	if tx.Gas() < intrGas {
+		log.Error("core.ErrIntrinsicGas", "from", from.String(), "TX GAS", tx.Gas(), "intrGas", intrGas, "TX-Hash", tx.Hash().Hex(), "value", tx.Value(), "GasPrice", tx.GasPrice(), "Gas", tx.Gas(), "pool.gasPrice", pool.gasPrice)
+		return core.ErrIntrinsicGas
+	}
+	return nil
+}
+
+// validateTx checks whether a transaction is valid according to the consensus
+// rules and adheres to some heuristic limits of the local node (price and size).
+func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
+	isGas := pool.chainconfig.IsGas
+	IsPrivate := tx.IsPrivate()
+	gasPrice := tx.GasPrice()
+	gas := tx.Gas()
+	// Signature has been checked already, this cannot error.
+	from, _ := types.Sender(pool.signer, tx)
 
 	// Quorum permissioned smart contracts check
 	if pool.chainconfig.IsSmilo {
@@ -709,17 +737,27 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 	}
 	// Transactor should have enough funds to cover the costs
 	// cost == V + GP * GL
-	if pool.currentState.GetBalance(from).Cmp(tx.Cost()) < 0 {
+	balance := pool.currentState.GetBalance(from)
+	if balance.Cmp(tx.Cost()) < 0 {
 		log.Error("core.ErrInsufficientFunds", "from", from.String(), "TX COST", tx.Cost(), "TX-Hash", tx.Hash().Hex(), "balance", pool.currentState.GetBalance(from), "tx.Value()", tx.Value())
 		return core.ErrInsufficientFunds
 	}
-	if (pool.chain.Config().Istanbul != nil || pool.chain.Config().SportDAO != nil) && pool.chain.GetAutonityContract() != nil {
-		// Ensure the transaction has more gas than the basic tx fee.
-		intrGas, err := core.IntrinsicGas(tx.Data(), tx.AccessList(), tx.To() == nil, true, pool.istanbul, pool.shanghai)
-		if err != nil {
-			return err
-		}
 
+	// Verify that replacing transactions will not result in overdraft
+	list := pool.pending[from]
+	if list != nil { // Sender already has pending txs
+		sum := new(big.Int).Add(tx.Cost(), list.totalcost)
+		if repl := list.txs.Get(tx.Nonce()); repl != nil {
+			// Deduct the cost of a transaction replaced by this
+			sum.Sub(sum, repl.Cost())
+		}
+		if balance.Cmp(sum) < 0 {
+			log.Trace("Replacing transactions would overdraft", "sender", from, "balance", pool.currentState.GetBalance(from), "required", sum)
+			return ErrOverdraft
+		}
+	}
+
+	if (pool.chain.Config().Istanbul != nil || pool.chain.Config().SportDAO != nil) && pool.chain.GetAutonityContract() != nil {
 		if pool.chain.GetAutonityContract() != nil {
 			if gp, err := pool.chain.GetAutonityContract().GetMinimumGasPrice(pool.chain.CurrentBlock(), pool.currentState); err == nil {
 				if new(big.Int).SetUint64(gp).Cmp(tx.GasPrice()) > 0 {
@@ -733,20 +771,10 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 		if err := pool.checkSmiloPay(from, tx); err != nil {
 			return err
 		}
-
-		if tx.Gas() < intrGas {
-			return core.ErrIntrinsicGas
-		}
 	} else if pool.chain.Config().Tendermint != nil || pool.chain.ProtocolContracts() != nil {
-		// Ensure the transaction has more gas than the basic tx fee.
-		intrGas, err := core.IntrinsicGas(tx.Data(), tx.AccessList(), tx.To() == nil, true, pool.istanbul, pool.shanghai)
-		if err != nil {
-			return err
-		}
-
 		if pool.chain.ProtocolContracts() != nil {
 			// the minimum base fee of the contracts config (Autonity 1.1.1)
-			currentCoreHeight := pool.chain.CurrentBlock().NumberU64() + 1
+			currentCoreHeight := pool.chain.CurrentBlock().Number.Uint64() + 1
 			if eip1559Params, err := pool.chain.Eip1559ParamsByHeight(currentCoreHeight); err == nil {
 				if eip1559Params.MinBaseFee.Cmp(tx.GasPrice()) > 0 {
 					return errors.New("too low gas price from autonity config")
@@ -761,10 +789,6 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 		if err := pool.checkSmiloPay(from, tx); err != nil {
 			return err
 		}
-
-		if tx.Gas() < intrGas {
-			return core.ErrIntrinsicGas
-		}
 	} else {
 		// BEGIN SMILO SPECIFICS
 		requireSmilos := new(big.Int).Mul(big.NewInt(pool.chainconfig.RequiredMinFunds), big.NewInt(1e16))
@@ -778,16 +802,6 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 			return err
 		}
 		// END SMILO SPECIFICS
-
-		// Ensure the transaction has more gas than the basic tx fee.
-		intrGas, err := core.IntrinsicGas(tx.Data(), tx.AccessList(), tx.To() == nil, true, pool.istanbul, pool.shanghai)
-		if err != nil {
-			return err
-		}
-		if tx.Gas() < intrGas {
-			log.Error("core.ErrIntrinsicGas", "from", from.String(), "TX GAS", tx.Gas(), "intrGas", intrGas, "TX-Hash", tx.Hash().Hex(), "value", tx.Value(), "GasPrice", gasPrice, "Gas", gas, "pool.gasPrice", pool.gasPrice)
-			return core.ErrIntrinsicGas
-		}
 	}
 	log.Debug("Transaction passed validateTx with no errors. ", "from", from.String(), "TX COST", tx.Cost(), "TX-Hash", tx.Hash().Hex(), "balance", pool.currentState.GetBalance(from), "value", tx.Value(), "GasPrice", gasPrice, "Gas", gas, "pool.gasPrice", pool.gasPrice)
 	return nil
@@ -797,7 +811,7 @@ func (pool *TxPool) validateTx(tx *types.Transaction, local bool) error {
 // SmiloPay. Execution enforces it on every chain, so the pool would otherwise keep
 // a transaction which is never mined.
 func (pool *TxPool) checkSmiloPay(from common.Address, tx *types.Transaction) error {
-	blockNumber := pool.chain.CurrentBlock().Number()
+	blockNumber := pool.chain.CurrentBlock().Number
 	available := pool.currentState.GetSmiloPay(from, blockNumber)
 	cost := new(big.Int).Mul(tx.GasPrice(), new(big.Int).SetUint64(tx.Gas()))
 	if available.Cmp(cost) < 0 {
@@ -836,6 +850,9 @@ func (pool *TxPool) add(tx *types.Transaction, local bool) (replaced bool, err e
 		return false, err
 	}
 
+	// already validated by this point
+	from, _ := types.Sender(pool.signer, tx)
+
 	// If the transaction pool is full, discard underpriced transactions
 	if uint64(pool.all.Slots()+numSlots(tx)) > pool.config.GlobalSlots+pool.config.GlobalQueue {
 		// If smilo node and isGas true
@@ -845,6 +862,7 @@ func (pool *TxPool) add(tx *types.Transaction, local bool) (replaced bool, err e
 			underpricedTxMeter.Mark(1)
 			return false, ErrUnderpriced
 		}
+
 		// We're about to replace a transaction. The reorg does a more thorough
 		// analysis of what to remove and how, but it runs async. We don't want to
 		// do too many replacements between reorg-runs, so we cap the number of
@@ -865,18 +883,38 @@ func (pool *TxPool) add(tx *types.Transaction, local bool) (replaced bool, err e
 			overflowedTxMeter.Mark(1)
 			return false, ErrTxPoolOverflow
 		}
-		// Bump the counter of rejections-since-reorg
-		pool.changesSinceReorg += len(drop)
+
+		// If the new transaction is a future transaction it should never churn pending transactions
+		if !isLocal && pool.isGapped(from, tx) {
+			var replacesPending bool
+			for _, dropTx := range drop {
+				dropSender, _ := types.Sender(pool.signer, dropTx)
+				if list := pool.pending[dropSender]; list != nil && list.Contains(dropTx.Nonce()) {
+					replacesPending = true
+					break
+				}
+			}
+			// Add all transactions back to the priced queue
+			if replacesPending {
+				for _, dropTx := range drop {
+					pool.priced.Put(dropTx, false)
+				}
+				log.Trace("Discarding future transaction replacing pending tx", "hash", hash)
+				return false, ErrFutureReplacePending
+			}
+		}
+
 		// Kick out the underpriced remote transactions.
 		for _, tx := range drop {
 			log.Trace("Discarding freshly underpriced transaction", "hash", tx.Hash(), "gasTipCap", tx.GasTipCap(), "gasFeeCap", tx.GasFeeCap())
 			underpricedTxMeter.Mark(1)
-			pool.removeTx(tx.Hash(), false)
+			dropped := pool.removeTx(tx.Hash(), false)
+			pool.changesSinceReorg += dropped
 		}
 	}
+
 	// Try to replace an existing transaction in the pending pool
-	from, _ := types.Sender(pool.signer, tx) // already validated
-	if list := pool.pending[from]; list != nil && list.Overlaps(tx) {
+	if list := pool.pending[from]; list != nil && list.Contains(tx.Nonce()) {
 		// Nonce already pending, check if required price bump is met
 		inserted, old := list.Add(tx, pool.config.PriceBump)
 		if !inserted {
@@ -917,6 +955,28 @@ func (pool *TxPool) add(tx *types.Transaction, local bool) (replaced bool, err e
 
 	log.Trace("Pooled new future transaction", "hash", hash, "from", from, "to", tx.To())
 	return replaced, nil
+}
+
+// isGapped reports whether the given transaction is immediately executable.
+func (pool *TxPool) isGapped(from common.Address, tx *types.Transaction) bool {
+	// Short circuit if transaction matches pending nonce and can be promoted
+	// to pending list as an executable transaction.
+	next := pool.pendingNonces.get(from)
+	if tx.Nonce() == next {
+		return false
+	}
+	// The transaction has a nonce gap with pending list, it's only considered
+	// as executable if transactions in queue can fill up the nonce gap.
+	queue, ok := pool.queue[from]
+	if !ok {
+		return true
+	}
+	for nonce := next; nonce < tx.Nonce(); nonce++ {
+		if !queue.Contains(nonce) {
+			return true // txs in queue can't fill up the nonce gap
+		}
+	}
+	return false
 }
 
 // enqueueTx inserts a new transaction into the non-executable transaction queue.
@@ -1067,12 +1127,11 @@ func (pool *TxPool) addTxs(txs []*types.Transaction, local, sync bool) []error {
 			knownTxMeter.Mark(1)
 			continue
 		}
-		// Exclude transactions with invalid signatures as soon as
-		// possible and cache senders in transactions before
-		// obtaining lock
-		_, err := types.Sender(pool.signer, tx)
-		if err != nil {
-			errs[i] = ErrInvalidSender
+		// Exclude transactions with basic errors, e.g invalid signatures and
+		// insufficient intrinsic gas as soon as possible and cache senders
+		// in transactions before obtaining lock
+		if err := pool.validateTxBasics(tx, local); err != nil {
+			errs[i] = err
 			invalidTxMeter.Mark(1)
 			continue
 		}
@@ -1156,11 +1215,12 @@ func (pool *TxPool) Has(hash common.Hash) bool {
 
 // removeTx removes a single transaction from the queue, moving all subsequent
 // transactions back to the future queue.
-func (pool *TxPool) removeTx(hash common.Hash, outofbound bool) {
+// Returns the number of transactions removed from the pending queue.
+func (pool *TxPool) removeTx(hash common.Hash, outofbound bool) int {
 	// Fetch the transaction we wish to delete
 	tx := pool.all.Get(hash)
 	if tx == nil {
-		return
+		return 0
 	}
 	addr, _ := types.Sender(pool.signer, tx) // already validated during insertion
 
@@ -1189,7 +1249,7 @@ func (pool *TxPool) removeTx(hash common.Hash, outofbound bool) {
 			// Reduce the pending counter
 			pendingGauge.Dec(int64(1 + len(invalids)))
 			pool.totalPending.Add(-int64(1 + len(invalids)))
-			return
+			return 1 + len(invalids)
 		}
 	}
 	// Transaction is in the future queue
@@ -1203,6 +1263,7 @@ func (pool *TxPool) removeTx(hash common.Hash, outofbound bool) {
 			delete(pool.beats, addr)
 		}
 	}
+	return 0
 }
 
 // requestReset requests a pool reset to the new head block.
@@ -1452,7 +1513,7 @@ func (pool *TxPool) reset(oldHead, newHead *types.Header) {
 	}
 	// Initialize the internal state to the current head
 	if newHead == nil {
-		newHead = pool.chain.CurrentBlock().Header() // Special case during testing
+		newHead = pool.chain.CurrentBlock() // Special case during testing
 	}
 	statedb, _, err := pool.chain.StateAt(newHead.Root)
 	if err != nil {
@@ -1461,7 +1522,7 @@ func (pool *TxPool) reset(oldHead, newHead *types.Header) {
 	}
 	pool.currentState = statedb
 	pool.pendingNonces = newNoncer(statedb)
-	pool.currentMaxGas = newHead.GasLimit
+	pool.currentMaxGas.Store(newHead.GasLimit)
 
 	// Inject any transactions discarded due to reorgs
 	log.Debug("Reinjecting stale transactions", "count", len(reinject))
@@ -1470,10 +1531,10 @@ func (pool *TxPool) reset(oldHead, newHead *types.Header) {
 
 	// Update all fork indicator by next pending block number.
 	next := new(big.Int).Add(newHead.Number, big.NewInt(1))
-	pool.istanbul = pool.chainconfig.IsIstanbul(next)
-	pool.shanghai = pool.chainconfig.IsShanghai(uint64(time.Now().Unix()))
-	pool.eip2718 = pool.chainconfig.IsBerlin(next)
-	pool.eip1559 = pool.chainconfig.IsLondon(next)
+	pool.istanbul.Store(pool.chainconfig.IsIstanbul(next))
+	pool.shanghai.Store(pool.chainconfig.IsShanghai(uint64(time.Now().Unix())))
+	pool.eip2718.Store(pool.chainconfig.IsBerlin(next))
+	pool.eip1559.Store(pool.chainconfig.IsLondon(next))
 }
 
 // promoteExecutables moves transactions that have become processable from the
@@ -1504,7 +1565,7 @@ func (pool *TxPool) promoteExecutables(accounts []common.Address) []*types.Trans
 		var drops types.Transactions
 		if !isSmilo {
 			// Drop all transactions that are too costly (low balance or out of gas)
-			drops, _ = list.Filter(pool.currentState.GetBalance(addr), pool.currentMaxGas)
+			drops, _ = list.Filter(pool.currentState.GetBalance(addr), pool.currentMaxGas.Load())
 			for _, tx := range drops {
 				hash := tx.Hash()
 				pool.all.Remove(hash)
@@ -1704,13 +1765,13 @@ func (pool *TxPool) demoteUnexecutables() {
 		// Drop all transactions that are too costly (low balance or out of gas), and queue any invalids back for later
 
 		costLimit := pool.currentState.GetBalance(addr)
-		gasLimit := pool.currentMaxGas
-		blockNum := pool.chain.CurrentBlock().Number()
+		gasLimit := pool.currentMaxGas.Load()
+		blockNum := pool.chain.CurrentBlock().Number
 		smiloPayLimit := pool.currentState.GetSmiloPay(addr, blockNum)
 
 		//TODO: smilopay
 		// Drop all transactions that are too costly (low balance or out of smiloPay), and queue any invalids back for later
-		drops, invalids := list.Filter(pool.currentState.GetBalance(addr), pool.currentMaxGas)
+		drops, invalids := list.Filter(pool.currentState.GetBalance(addr), pool.currentMaxGas.Load())
 
 		for _, tx := range drops {
 			hash := tx.Hash()

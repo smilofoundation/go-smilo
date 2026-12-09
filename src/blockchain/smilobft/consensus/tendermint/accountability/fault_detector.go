@@ -34,7 +34,7 @@ import (
 
 type ChainContext interface {
 	consensus.ChainReader
-	CurrentBlock() *types.Block
+	CurrentBlock() *types.Header
 	SubscribeChainEvent(ch chan<- core.ChainEvent) event.Subscription
 	ProtocolContracts() *autonity.ProtocolContracts
 	StateAt(root common.Hash) (*state.StateDB, *state.StateDB, error)
@@ -191,7 +191,7 @@ tendermintMsgLoop:
 			if !ok {
 				break tendermintMsgLoop
 			}
-			currentCoreHeight := fd.blockchain.CurrentBlock().NumberU64() + 1
+			currentCoreHeight := fd.blockchain.CurrentBlock().Number.Uint64() + 1
 			accountabilityParams, err := fd.blockchain.AccountabilityParamsByHeight(currentCoreHeight)
 			if err != nil {
 				fd.logger.Error("cannot fetch accountability params", "block", currentCoreHeight, "err", err)
@@ -258,7 +258,7 @@ tendermintMsgLoop:
 
 			// on every 60 blocks, reset Peer Justified Accusations and height accusations counters.
 			if e.Block.NumberU64()%msgGCInterval == 0 {
-				currentCoreHeight := fd.blockchain.CurrentBlock().NumberU64() + 1
+				currentCoreHeight := fd.blockchain.CurrentBlock().Number.Uint64() + 1
 				accountabilityParams, err := fd.blockchain.AccountabilityParamsByHeight(currentCoreHeight)
 				if err != nil {
 					fd.logger.Error("cannot fetch accountability params", "block", currentCoreHeight, "err", err)

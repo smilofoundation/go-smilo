@@ -487,7 +487,7 @@ func (sb *Backend) CoreState() interfaces.CoreState {
 
 // CommitteeEnodes retrieve the list of validators enodes for the current block
 func (sb *Backend) CommitteeEnodes() []string {
-	header := sb.blockchain.CurrentBlock().Header()
+	header := sb.blockchain.CurrentBlock()
 	stateDB, _, err := sb.blockchain.StateAt(header.Root)
 	if err != nil {
 		sb.logger.Error("Failed to get state", "err", err, "height", header.Number.Uint64())

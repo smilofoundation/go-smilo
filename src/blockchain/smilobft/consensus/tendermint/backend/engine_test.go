@@ -155,7 +155,7 @@ func TestVerifyHeader(t *testing.T) {
 		}
 
 		// empty proof should still be accepted
-		block, err = makeBlockWithoutSeal(chain, engine, chain.CurrentBlock())
+		block, err = makeBlockWithoutSeal(chain, engine, chain.CurrentFullBlock())
 		require.NoError(t, err)
 		sealedBlock, err = engine.AddSeal(block)
 		require.NoError(t, err)
@@ -164,7 +164,7 @@ func TestVerifyHeader(t *testing.T) {
 		require.NoError(t, err)
 
 		// not empty valid activity proof should be accepted as well
-		block, err = makeBlockWithoutSeal(chain, engine, chain.CurrentBlock())
+		block, err = makeBlockWithoutSeal(chain, engine, chain.CurrentFullBlock())
 		require.NoError(t, err)
 		header = block.Header()
 		targetHeight := engine.core.Height().Uint64() - delta
@@ -177,7 +177,7 @@ func TestVerifyHeader(t *testing.T) {
 		require.NoError(t, err)
 
 		// invalid proof (signers information too big) should cause error
-		block, err = makeBlockWithoutSeal(chain, engine, chain.CurrentBlock())
+		block, err = makeBlockWithoutSeal(chain, engine, chain.CurrentFullBlock())
 		require.NoError(t, err)
 		header = block.Header()
 		header.ActivityProof = chain.GetHeaderByNumber(targetHeight).QuorumCertificate.Copy()
@@ -190,7 +190,7 @@ func TestVerifyHeader(t *testing.T) {
 		require.True(t, errors.Is(err, errInvalidActivityProof))
 
 		// invalid proof (invalid sig) should cause error
-		block, err = makeBlockWithoutSeal(chain, engine, chain.CurrentBlock())
+		block, err = makeBlockWithoutSeal(chain, engine, chain.CurrentFullBlock())
 		require.NoError(t, err)
 		header = block.Header()
 		header.ActivityProof = chain.GetHeaderByNumber(targetHeight).QuorumCertificate.Copy()
@@ -228,7 +228,7 @@ func TestVerifyHeader(t *testing.T) {
 		log.SetDefault(log.NewLogger(log.NewTerminalHandlerWithLevel(os.Stderr, log.LevelTrace, true)))
 		chain, err := core.NewBlockChain(memDB, nil, genesis.Config, engine, vm.Config{}, nil, nil, backends.NewInternalBackend(nil), log.Root())
 		require.NoError(t, err)
-		err = engine.Start(context.Background(), chain, chain.CurrentBlock, chain.HasBadBlock)
+		err = engine.Start(context.Background(), chain, chain.CurrentFullBlock, chain.HasBadBlock)
 		require.NoError(t, err)
 
 		// advance the chain of delta blocks
@@ -240,7 +240,7 @@ func TestVerifyHeader(t *testing.T) {
 		}
 
 		// invalid proof (no quorum power) should cause error
-		block, err := makeBlockWithoutSeal(chain, engine, chain.CurrentBlock())
+		block, err := makeBlockWithoutSeal(chain, engine, chain.CurrentFullBlock())
 		require.NoError(t, err)
 		header := block.Header()
 		// insert only signature from validator[1] in activity proof

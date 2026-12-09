@@ -23,7 +23,7 @@ func TestTransactionCustomSizeLimit(t *testing.T) {
 
 	statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 	require.NoError(t, err)
-	pool := NewTxPool(testTxPoolConfig, &config, &testBlockChain{10000000, statedb, statedb, new(event.Feed)})
+	pool := NewTxPool(testTxPoolConfig, &config, newTestBlockChain(10000000, statedb, new(event.Feed)))
 	defer pool.Stop()
 
 	key, err := crypto.GenerateKey()
@@ -33,9 +33,9 @@ func TestTransactionCustomSizeLimit(t *testing.T) {
 	pool.currentState.SetSmiloPay(account, big.NewInt(1000000000))
 
 	// above go-ethereum's 64KB, below the chain's 128KB
-	require.NoError(t, pool.addRemoteSync(pricedDataTransaction(0, pool.currentMaxGas, big.NewInt(1), key, 100*1024)))
+	require.NoError(t, pool.addRemoteSync(pricedDataTransaction(0, pool.currentMaxGas.Load(), big.NewInt(1), key, 100*1024)))
 	assert.Equal(t, 4, pool.all.Slots())
 
-	err = pool.addRemoteSync(pricedDataTransaction(1, pool.currentMaxGas, big.NewInt(1), key, 128*1024))
+	err = pool.addRemoteSync(pricedDataTransaction(1, pool.currentMaxGas.Load(), big.NewInt(1), key, 128*1024))
 	assert.Equal(t, ErrOversizedData, err)
 }

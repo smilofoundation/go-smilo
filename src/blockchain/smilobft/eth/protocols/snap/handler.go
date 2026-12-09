@@ -19,11 +19,11 @@ package snap
 import (
 	"bytes"
 	"fmt"
-	"go-smilo/src/blockchain/smilobft/core/types"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/light"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/metrics"

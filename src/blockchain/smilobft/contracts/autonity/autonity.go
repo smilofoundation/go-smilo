@@ -238,7 +238,7 @@ func (ac *Contract) ContractGetValidators(chain consensus.ChainHeaderReader, hea
 var ErrAutonityContract = errors.New("could not call Autonity contract")
 
 func (ac *Contract) UpdateEnodesWhitelist(state *state.StateDB, block *types.Block) error {
-	newWhitelist, err := ac.GetWhitelist(block, state)
+	newWhitelist, err := ac.GetWhitelist(block.Header(), state)
 	if err != nil {
 		log.Error("could not call contract", "err", err)
 		return ErrAutonityContract
@@ -248,18 +248,18 @@ func (ac *Contract) UpdateEnodesWhitelist(state *state.StateDB, block *types.Blo
 	return nil
 }
 
-func (ac *Contract) GetWhitelist(block *types.Block, db *state.StateDB) (*types.Nodes, error) {
+func (ac *Contract) GetWhitelist(header *types.Header, db *state.StateDB) (*types.Nodes, error) {
 	var (
 		newWhitelist *types.Nodes
 		err          error
 	)
 
-	if block.Number().Uint64() == 1 {
+	if header.Number.Uint64() == 1 {
 		// use genesis block whitelist
 		newWhitelist = ac.bc.ReadEnodeWhitelist(false)
 	} else {
 		// call retrieveWhitelist contract function
-		newWhitelist, err = ac.callGetWhitelist(db, block.Header())
+		newWhitelist, err = ac.callGetWhitelist(db, header)
 	}
 
 	return newWhitelist, err
@@ -299,12 +299,12 @@ func (ac *Contract) callGetWhitelist(state *state.StateDB, header *types.Header)
 	return types.NewNodes(returnedEnodes, false), nil
 }
 
-func (ac *Contract) GetMinimumGasPrice(block *types.Block, db *state.StateDB) (uint64, error) {
-	if block.Number().Uint64() <= 1 {
+func (ac *Contract) GetMinimumGasPrice(header *types.Header, db *state.StateDB) (uint64, error) {
+	if header.Number.Uint64() <= 1 {
 		return ac.bc.Config().AutonityContractConfig.MinGasPrice, nil
 	}
 
-	return ac.callGetMinimumGasPrice(db, block.Header())
+	return ac.callGetMinimumGasPrice(db, header)
 }
 
 func (ac *Contract) SetMinimumGasPrice(block *types.Block, db, vaultstate *state.StateDB, price *big.Int) error {

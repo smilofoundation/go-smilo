@@ -77,7 +77,7 @@ func TestACGasFeesReachTheContract(t *testing.T) {
 		afterHooks:    map[string]hook{"V0": sender("V0"), "V1": sender("V1")},
 		finalAssert: func(t *testing.T, validators map[string]*testNode) {
 			chain := validators["V2"].service.BlockChain()
-			head := chain.CurrentBlock().NumberU64()
+			head := chain.CurrentBlock().Number.Uint64()
 
 			// what the mined transactions paid, from the receipts of the chain
 			paid := new(big.Int)

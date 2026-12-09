@@ -85,8 +85,8 @@ func TestInsertWithoutSetHeadThenSetCanonical(t *testing.T) {
 			t.Fatalf("insert %d: %v", block.NumberU64(), err)
 		}
 	}
-	if head := chain.CurrentBlock(); head.NumberU64() != 0 {
-		t.Fatalf("the head moved to %d, want 0", head.NumberU64())
+	if head := chain.CurrentBlock(); head.Number.Uint64() != 0 {
+		t.Fatalf("the head moved to %d, want 0", head.Number.Uint64())
 	}
 	for _, block := range blocks {
 		if !chain.HasBlockAndState(block.Hash(), block.NumberU64()) {
@@ -98,7 +98,7 @@ func TestInsertWithoutSetHeadThenSetCanonical(t *testing.T) {
 		t.Fatalf("SetCanonical: %x, %v", hash, err)
 	}
 	if head := chain.CurrentBlock(); head.Hash() != blocks[3].Hash() {
-		t.Fatalf("head %d, want 4", head.NumberU64())
+		t.Fatalf("head %d, want 4", head.Number.Uint64())
 	}
 	for _, block := range blocks {
 		if chain.GetCanonicalHash(block.NumberU64()) != block.Hash() {

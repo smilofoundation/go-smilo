@@ -454,7 +454,7 @@ func (api *RetestethAPI) MineBlocks(ctx context.Context, number uint64) (bool, e
 
 func (api *RetestethAPI) currentNumber() uint64 {
 	if current := api.blockchain.CurrentBlock(); current != nil {
-		return current.NumberU64()
+		return current.Number.Uint64()
 	}
 	return 0
 }
@@ -676,7 +676,7 @@ func (api *RetestethAPI) AccountRange(ctx context.Context,
 		signer := types.MakeSigner(api.blockchain.Config(), block.Number())
 		for idx, tx := range block.Transactions() {
 			// Assemble the transaction call message and return if the requested offset
-			msg, _ := tx.AsMessage(signer, block.BaseFee())
+			msg, _ := core.TransactionToMessage(tx, signer, block.BaseFee())
 			txContext := core.NewEVMTxContext(msg)
 			context := core.NewEVMBlockContext(block.Header(), api.blockchain, nil)
 			// Not yet the searched for transaction, execute on top of the current state
@@ -791,7 +791,7 @@ func (api *RetestethAPI) StorageRangeAt(ctx context.Context,
 		signer := types.MakeSigner(api.blockchain.Config(), block.Number())
 		for idx, tx := range block.Transactions() {
 			// Assemble the transaction call message and return if the requested offset
-			msg, _ := tx.AsMessage(signer, block.BaseFee())
+			msg, _ := core.TransactionToMessage(tx, signer, block.BaseFee())
 			txContext := core.NewEVMTxContext(msg)
 			context := core.NewEVMBlockContext(block.Header(), api.blockchain, nil)
 			// Not yet the searched for transaction, execute on top of the current state

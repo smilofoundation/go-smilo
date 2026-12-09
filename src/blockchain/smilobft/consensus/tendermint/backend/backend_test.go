@@ -466,7 +466,7 @@ func newBlockChainWithConfig(n int, modify func(config *params.ChainConfig)) (*c
 	if err != nil {
 		panic(err)
 	}
-	err = b.Start(context.Background(), blockchain, blockchain.CurrentBlock, blockchain.HasBadBlock)
+	err = b.Start(context.Background(), blockchain, blockchain.CurrentFullBlock, blockchain.HasBadBlock)
 	if err != nil {
 		panic(err)
 	}

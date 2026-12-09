@@ -58,7 +58,7 @@ func TestShanghaiInitCodeLimit(t *testing.T) {
 			Coinbase: coinbase, BlockNumber: big.NewInt(1000), Time: big.NewInt(time), GasLimit: math.MaxUint64,
 			Difficulty: big.NewInt(1),
 		}, vm.TxContext{Origin: from, GasPrice: big.NewInt(0)}, statedb, statedb, config, vm.Config{})
-		msg := types.NewMessage(from, nil, 0, new(big.Int), 30_000_000, big.NewInt(0), big.NewInt(0), big.NewInt(0), make([]byte, size), nil, true)
+		msg := newTestMessage(from, nil, 0, new(big.Int), 30_000_000, big.NewInt(0), big.NewInt(0), big.NewInt(0), make([]byte, size), nil, true)
 		_, err = ApplyMessage(evm, msg, new(GasPool).AddGas(30_000_000))
 		return err
 	}
@@ -80,8 +80,8 @@ func TestValidateBodyWithdrawals(t *testing.T) {
 	parent := blockchain.CurrentBlock()
 	header := func(hash *common.Hash) *types.Header {
 		return &types.Header{
-			ParentHash: parent.Hash(), Number: new(big.Int).Add(parent.Number(), big.NewInt(1)), Difficulty: big.NewInt(1),
-			GasLimit: parent.GasLimit(), Time: parent.Time() + 1, UncleHash: types.EmptyUncleHash, TxHash: types.EmptyRootHash,
+			ParentHash: parent.Hash(), Number: new(big.Int).Add(parent.Number, big.NewInt(1)), Difficulty: big.NewInt(1),
+			GasLimit: parent.GasLimit, Time: parent.Time + 1, UncleHash: types.EmptyUncleHash, TxHash: types.EmptyRootHash,
 			WithdrawalsHash: hash,
 		}
 	}

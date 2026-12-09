@@ -69,12 +69,12 @@ func TestSyncStartsWithOnePeer(t *testing.T) {
 	// well before forceSyncCycle: only the peer's arrival can have started it
 	deadline := time.Now().Add(forceSyncCycle / 2)
 	for time.Now().Before(deadline) {
-		if empty.chain.CurrentBlock().NumberU64() == 64 {
+		if empty.chain.CurrentBlock().Number.Uint64() == 64 {
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Fatalf("one peer ahead, the node is at block %d after %v: it waits for the forced sync", empty.chain.CurrentBlock().NumberU64(), forceSyncCycle/2)
+	t.Fatalf("one peer ahead, the node is at block %d after %v: it waits for the forced sync", empty.chain.CurrentBlock().Number.Uint64(), forceSyncCycle/2)
 }
 
 // Tests that snap sync gets disabled as soon as a real block is successfully
