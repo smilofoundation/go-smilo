@@ -150,7 +150,7 @@ func Execute(code, input []byte, cfg *Config, IsPrivate bool) ([]byte, *state.St
 	// set the receiver's (the executing contract) code for execution.
 	cfg.State.SetCode(address, code)
 	// Call the code with the given configuration.
-	ret, _, err := vmenv.Call(
+	ret, leftOverGas, err := vmenv.Call(
 		sender,
 		common.BytesToAddress([]byte("contract")),
 		input,
@@ -158,7 +158,9 @@ func Execute(code, input []byte, cfg *Config, IsPrivate bool) ([]byte, *state.St
 		uint256.MustFromBig(cfg.Value),
 		IsPrivate,
 	)
-
+	if cfg.EVMConfig.Tracer != nil && cfg.EVMConfig.Tracer.OnTxEnd != nil {
+		cfg.EVMConfig.Tracer.OnTxEnd(&types.Receipt{GasUsed: cfg.GasLimit - leftOverGas}, err)
+	}
 	return ret, cfg.State, err
 }
 
@@ -189,6 +191,9 @@ func Create(input []byte, cfg *Config, IsPrivate bool) ([]byte, common.Address, 
 		uint256.MustFromBig(cfg.Value),
 		IsPrivate,
 	)
+	if cfg.EVMConfig.Tracer != nil && cfg.EVMConfig.Tracer.OnTxEnd != nil {
+		cfg.EVMConfig.Tracer.OnTxEnd(&types.Receipt{GasUsed: cfg.GasLimit - leftOverGas}, err)
+	}
 	return code, address, leftOverGas, err
 }
 
@@ -219,5 +224,8 @@ func Call(address common.Address, input []byte, cfg *Config, IsPrivate bool) ([]
 		uint256.MustFromBig(cfg.Value),
 		IsPrivate,
 	)
+	if cfg.EVMConfig.Tracer != nil && cfg.EVMConfig.Tracer.OnTxEnd != nil {
+		cfg.EVMConfig.Tracer.OnTxEnd(&types.Receipt{GasUsed: cfg.GasLimit - leftOverGas}, err)
+	}
 	return ret, leftOverGas, err
 }

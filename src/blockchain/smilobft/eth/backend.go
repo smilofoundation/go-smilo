@@ -265,7 +265,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	// transaction: they get the config without the live tracer, the same as core/default_evm_provider.go does for the contract calls.
 	engineVMConfig := vmConfig
 	if config.VMTrace != "" {
-		var traceConfig json.RawMessage
+		traceConfig := json.RawMessage("{}")
 		if config.VMTraceJsonConfig != "" {
 			traceConfig = json.RawMessage(config.VMTraceJsonConfig)
 		}
@@ -1053,7 +1053,7 @@ func (s *Smilo) chainHeadEventLoop(server *p2p.Server) {
 		case event := <-s.chainHeadCh:
 			// the number of the head is cached in the server: the peers which sent invalid messages are
 			// suspended for a number of blocks
-			s.p2pServer.SetCurrentBlockNumber(event.Block.NumberU64())
+			s.p2pServer.SetCurrentBlockNumber(event.Header.Number.Uint64())
 		case ev := <-epochHeadCh:
 			// an epoch head comes with the rotation of the committee
 			committee = ev.Header.Epoch.Committee

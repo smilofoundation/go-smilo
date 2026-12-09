@@ -294,7 +294,7 @@ func (p *PermissionCtrl) monitorQIP714Block() error {
 		for {
 			select {
 			case head := <-chainHeadCh:
-				if p.eth.BlockChain().Config().IsQIP714(head.Block.Number()) {
+				if p.eth.BlockChain().Config().IsQIP714(head.Header.Number) {
 					types.SetDefaultAccess()
 					return
 				}

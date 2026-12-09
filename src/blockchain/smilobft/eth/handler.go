@@ -19,7 +19,6 @@ package eth
 import (
 	"crypto/ecdsa"
 	"errors"
-	"go-smilo/src/blockchain/smilobft/triedb/pathdb"
 	"math"
 	"math/big"
 	"sync"
@@ -958,8 +957,4 @@ func (h *handler) CommitteeEnodes() []*enode.Node {
 func (h *handler) enableSyncedFeatures() {
 	// Mark the local node as synced.
 	h.synced.Store(true)
-
-	if h.chain.TrieDB().Scheme() == rawdb.PathScheme {
-		h.chain.TrieDB().SetBufferSize(pathdb.DefaultBufferSize)
-	}
 }

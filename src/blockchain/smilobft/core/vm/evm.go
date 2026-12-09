@@ -285,9 +285,6 @@ func (evm *EVM) Call(caller ContractRef, addr common.Address, input []byte, gas 
 		// Initialise a new contract and set the code that is to be used by the EVM.
 		// The contract is a scoped environment for this execution context only.
 		code := evm.StateDB.GetCode(addr)
-		if witness := evm.StateDB.Witness(); witness != nil {
-			witness.AddCode(code)
-		}
 		if len(code) == 0 {
 			ret, err = nil, nil // gas is unchanged
 		} else {
@@ -361,9 +358,6 @@ func (evm *EVM) CallCode(caller ContractRef, addr common.Address, input []byte, 
 		// Initialise a new contract and set the code that is to be used by the EVM.
 		// The contract is a scoped environment for this execution context only.
 		contract := NewContract(caller, AccountRef(caller.Address()), value, gas)
-		if witness := evm.StateDB.Witness(); witness != nil {
-			witness.AddCode(evm.StateDB.GetCode(addrCopy))
-		}
 		contract.SetCallCode(&addrCopy, evm.StateDB.GetCodeHash(addrCopy), evm.StateDB.GetCode(addrCopy))
 		ret, err = evm.interpreter.Run(contract, input, false, IsPrivate)
 		gas = contract.Gas
@@ -419,9 +413,6 @@ func (evm *EVM) DelegateCall(caller ContractRef, addr common.Address, input []by
 		addrCopy := addr
 		// Initialise a new contract and make initialise the delegate values
 		contract := NewContract(caller, AccountRef(caller.Address()), nil, gas).AsDelegate()
-		if witness := evm.StateDB.Witness(); witness != nil {
-			witness.AddCode(evm.StateDB.GetCode(addrCopy))
-		}
 		contract.SetCallCode(&addrCopy, evm.StateDB.GetCodeHash(addrCopy), evm.StateDB.GetCode(addrCopy))
 		ret, err = evm.interpreter.Run(contract, input, false, IsPrivate)
 		gas = contract.Gas
@@ -484,9 +475,6 @@ func (evm *EVM) StaticCall(caller ContractRef, addr common.Address, input []byte
 		// Initialise a new contract and set the code that is to be used by the EVM.
 		// The contract is a scoped environment for this execution context only.
 		contract := NewContract(caller, AccountRef(addrCopy), new(uint256.Int), gas)
-		if witness := stateDB.Witness(); witness != nil {
-			witness.AddCode(stateDB.GetCode(addrCopy))
-		}
 		contract.SetCallCode(&addrCopy, stateDB.GetCodeHash(addrCopy), stateDB.GetCode(addrCopy))
 		// When an error was returned by the EVM or when setting the creation code
 		// above we revert to the snapshot and consume any gas remaining. Additionally
@@ -863,7 +851,6 @@ func (evm *EVM) GetVMContext() *tracing.VMContext {
 		Time:        evm.Context.BlockTime(),
 		Random:      evm.Context.Random,
 		GasPrice:    evm.TxContext.GasPrice,
-		ChainConfig: evm.ChainConfig(),
 		StateDB:     tracerState{evm},
 	}
 }
@@ -886,6 +873,9 @@ func (t tracerState) GetNonce(a common.Address) uint64         { return t.stateO
 func (t tracerState) GetCode(a common.Address) []byte          { return t.stateOf(a).GetCode(a) }
 func (t tracerState) GetState(a common.Address, k common.Hash) common.Hash {
 	return t.stateOf(a).GetState(a, k)
+}
+func (t tracerState) GetTransientState(a common.Address, k common.Hash) common.Hash {
+	return t.stateOf(a).GetTransientState(a, k)
 }
 func (t tracerState) Exist(a common.Address) bool { return t.stateOf(a).Exist(a) }
 func (t tracerState) GetRefund() uint64           { return t.evm.StateDB.GetRefund() }

@@ -237,6 +237,11 @@ wgLoop:
 	for {
 		select {
 		case ev := <-peer.eventChan:
+			// the chain events carry the header: the test looks at the block
+			evBlock := peer.service.BlockChain().GetBlock(ev.Header.Hash(), ev.Header.Number.Uint64())
+			if evBlock == nil {
+				continue
+			}
 
 			if test.topology != nil && test.topology.WithChanges() {
 				err = test.topology.ConnectNodesForIndex(index, peers)
@@ -245,12 +250,12 @@ wgLoop:
 				}
 			}
 
-			if _, ok := peer.blocks[ev.Block.NumberU64()]; ok {
+			if _, ok := peer.blocks[evBlock.NumberU64()]; ok {
 				continue
 			}
 
 			// before hook
-			err = runHook(test.getBeforeHook(index), test, ev.Block, peer, index)
+			err = runHook(test.getBeforeHook(index), test, evBlock, peer, index)
 			if err != nil {
 				return err
 			}
@@ -261,12 +266,12 @@ wgLoop:
 				return nil
 			}
 
-			peer.blocks[ev.Block.NumberU64()] = block{ev.Block.Hash(), len(ev.Block.Transactions())}
-			peer.lastBlock = ev.Block.NumberU64()
+			peer.blocks[evBlock.NumberU64()] = block{evBlock.Hash(), len(evBlock.Transactions())}
+			peer.lastBlock = evBlock.NumberU64()
 
 			logger.Info("last mined block", "peer", index,
-				"num", peer.lastBlock, "hash", peer.blocks[ev.Block.NumberU64()].hash,
-				"txCount", peer.blocks[ev.Block.NumberU64()].txs)
+				"num", peer.lastBlock, "hash", peer.blocks[evBlock.NumberU64()].hash,
+				"txCount", peer.blocks[evBlock.NumberU64()].txs)
 
 			if atomic.LoadUint32(testCanBeStopped) == 1 {
 				if atomic.LoadInt64(test.validatorsCanBeStopped) == int64(len(peers)) {
@@ -279,7 +284,7 @@ wgLoop:
 			}
 
 			// after hook
-			err = runHook(test.getAfterHook(index), test, ev.Block, peer, index)
+			err = runHook(test.getAfterHook(index), test, evBlock, peer, index)
 			if err != nil {
 				return err
 			}
@@ -314,10 +319,10 @@ wgLoop:
 					pending, queued := peer.service.TxPool().Stats()
 					// log warnings of leftover transactions rather than to fail the test since we have test case to verify TX get mined.
 					if pending > 0 {
-						log.Warn("after a new block it should be 0 pending transactions got %d. block %d", pending, ev.Block.Number().Uint64())
+						log.Warn("after a new block it should be 0 pending transactions got %d. block %d", pending, evBlock.Number().Uint64())
 					}
 					if queued > 0 {
-						log.Warn("after a new block it should be 0 queued transactions got %d. block %d", queued, ev.Block.Number().Uint64())
+						log.Warn("after a new block it should be 0 queued transactions got %d. block %d", queued, evBlock.Number().Uint64())
 					}
 
 					peer.transactionsMu.Lock()
@@ -332,7 +337,7 @@ wgLoop:
 						}
 						log.Warn("a peer %s still have transactions to be mined %d. block %d. Total sent %d, total mined %d",
 							index,
-							pendingTransactions, ev.Block.Number().Uint64(),
+							pendingTransactions, evBlock.Number().Uint64(),
 							atomic.LoadInt64(peer.txsSendCount), txsChainCount)
 					}
 				}
@@ -340,7 +345,7 @@ wgLoop:
 
 			if isExternalUser {
 				return fmt.Errorf("external user %v got a block %d, topology %v",
-					index, ev.Block.NumberU64(), test.topology.DumpTopology(peers))
+					index, evBlock.NumberU64(), test.topology.DumpTopology(peers))
 			}
 		case innerErr := <-peer.subscription.Err():
 			if innerErr != nil {

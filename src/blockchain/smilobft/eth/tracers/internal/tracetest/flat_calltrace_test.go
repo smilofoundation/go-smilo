@@ -106,7 +106,7 @@ func flatCallTracerTestRunner(tracerName string, filename string, dirPath string
 	statedb.SetSmiloPay(origin, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
 
 	// Create the tracer, the EVM environment and run it
-	tracer, err := tracers.DefaultDirectory.New(tracerName, new(tracers.Context), test.TracerConfig)
+	tracer, err := tracers.DefaultDirectory.New(tracerName, new(tracers.Context), test.TracerConfig, test.Genesis.Config)
 	if err != nil {
 		return fmt.Errorf("failed to create call tracer: %v", err)
 	}

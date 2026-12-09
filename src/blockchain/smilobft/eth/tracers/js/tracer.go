@@ -34,6 +34,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/eth/tracers"
+	"go-smilo/src/blockchain/smilobft/params"
 	jsassets "go-smilo/src/blockchain/smilobft/eth/tracers/js/internal/tracers"
 	"github.com/ethereum/go-ethereum/log"
 	duktape "gopkg.in/olebedev/go-duktape.v3"
@@ -57,10 +58,10 @@ func init() {
 	// of the call tracer's test data (see TestPrestateTracerIsStillTheJavaScriptOne): go-smilo keeps
 	// `prestateTracer` as it was.
 	assetTracers["prestateTracer"] = assetTracers["prestateTracerLegacy"]
-	type ctorFn = func(*tracers.Context, json.RawMessage) (*tracers.Tracer, error)
+	type ctorFn = func(*tracers.Context, json.RawMessage, *params.ChainConfig) (*tracers.Tracer, error)
 	lookup := func(code string) ctorFn {
-		return func(ctx *tracers.Context, cfg json.RawMessage) (*tracers.Tracer, error) {
-			return newJsTracer(code, ctx, cfg)
+		return func(ctx *tracers.Context, cfg json.RawMessage, chainConfig *params.ChainConfig) (*tracers.Tracer, error) {
+			return newJsTracer(code, ctx, cfg, chainConfig)
 		}
 	}
 	for name, code := range assetTracers {
@@ -413,6 +414,8 @@ type jsTracer struct {
 	vm  *duktape.Context // Javascript VM instance
 	env *tracing.VMContext // Context of the transaction being traced: the block and the state
 
+	chainConfig *params.ChainConfig // The rules of the chain, for the precompiles
+
 	tracerObject int // Stack index of the tracer JavaScript object
 	stateObject  int // Stack index of the global state to pull arguments from
 
@@ -446,12 +449,13 @@ type jsTracer struct {
 // New instantiates a new tracer instance. code specifies a Javascript snippet,
 // which must evaluate to an expression returning an object with 'step', 'fault'
 // and 'result' functions.
-func newJsTracer(code string, ctx *tracers.Context, cfg json.RawMessage) (*tracers.Tracer, error) {
+func newJsTracer(code string, ctx *tracers.Context, cfg json.RawMessage, chainConfig *params.ChainConfig) (*tracers.Tracer, error) {
 	if ctx == nil {
 		ctx = new(tracers.Context)
 	}
 	tracer := &jsTracer{
 		vm:              duktape.New(),
+		chainConfig:     chainConfig,
 		ctx:             make(map[string]interface{}),
 		opWrapper:       new(opWrapper),
 		stackWrapper:    new(stackWrapper),
@@ -733,7 +737,7 @@ func (jst *jsTracer) OnTxStart(env *tracing.VMContext, tx *types.Transaction, fr
 	// the db object reads the state of the context
 	jst.dbWrapper.db = env.StateDB
 	// Update list of precompiles based on current block
-	rules := env.ChainConfig.Rules(env.BlockNumber, env.Random != nil, env.Time)
+	rules := jst.chainConfig.Rules(env.BlockNumber, env.Random != nil, env.Time)
 	jst.activePrecompiles = vm.ActivePrecompiles(rules)
 	jst.ctx["block"] = env.BlockNumber.Uint64()
 	jst.ctx["gas"] = tx.Gas()

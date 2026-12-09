@@ -265,7 +265,7 @@ func (pm *ProtocolManager) blockLoop() {
 			case ev := <-headCh:
 				peers := pm.peers.AllPeers()
 				if len(peers) > 0 {
-					header := ev.Block.Header()
+					header := ev.Header
 					hash := header.Hash()
 					number := header.Number.Uint64()
 					td := rawdb.ReadTd(pm.chainDb, hash, number)

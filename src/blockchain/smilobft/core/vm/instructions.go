@@ -354,9 +354,6 @@ func opExtCodeSize(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext,
 	if IsPrivate != IsPrivateOnDB {
 		log.Debug("instructions.opExtCodeSize, ErrIsPrivateDiffThenIsPrivateOnDB", "IsPrivate", IsPrivate, "IsPrivateOnDB", IsPrivateOnDB)
 	}
-	if witness := thisstate.Witness(); witness != nil {
-		witness.AddCode(thisstate.GetCode(addr))
-	}
 	slot.SetUint64(uint64(thisstate.GetCodeSize(addr)))
 	return nil, nil
 }
@@ -403,9 +400,6 @@ func opExtCodeCopy(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext,
 		log.Error("instructions.opExtCodeCopy, ErrIsPrivateDiffThenIsPrivateOnDB", "IsPrivate", IsPrivate, "IsPrivateOnDB", IsPrivateOnDB)
 	}
 	code := thisstate.GetCode(addr)
-	if witness := thisstate.Witness(); witness != nil {
-		witness.AddCode(code)
-	}
 	codeCopy := getData(code, uint64CodeOffset, length.Uint64())
 	scope.Memory.Set(memOffset.Uint64(), length.Uint64(), codeCopy)
 
@@ -1043,12 +1037,13 @@ func makePush(size uint64, pushByteSize int) executionFunc {
 			start   = min(codeLen, int(*pc+1))
 			end     = min(codeLen, start+pushByteSize)
 		)
-		scope.Stack.push(new(uint256.Int).SetBytes(
-			common.RightPadBytes(
-				scope.Contract.Code[start:end],
-				pushByteSize,
-			)),
-		)
+		a := new(uint256.Int).SetBytes(scope.Contract.Code[start:end])
+
+		// Missing bytes: pushByteSize - len(pushData)
+		if missing := pushByteSize - (end - start); missing > 0 {
+			a.Lsh(a, uint(8*missing))
+		}
+		scope.Stack.push(a)
 		*pc += size
 		return nil, nil
 	}

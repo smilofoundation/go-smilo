@@ -979,7 +979,7 @@ func (api *DebugAPI) traceTx(ctx context.Context, tx *types.Transaction, message
 		}
 	} else {
 		// Construct the tracer to execute with: a built-in one, or the JavaScript code of the caller
-		if tracer, err = tracers.DefaultDirectory.New(*config.Tracer, txctx, config.TracerConfig); err != nil {
+		if tracer, err = tracers.DefaultDirectory.New(*config.Tracer, txctx, config.TracerConfig, api.eth.blockchain.Config()); err != nil {
 			return nil, err
 		}
 	}

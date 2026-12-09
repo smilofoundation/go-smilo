@@ -34,6 +34,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/eth/tracers"
+	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/tests"
 )
 
@@ -43,11 +44,11 @@ import (
 // price is not 0, the beneficiary of a self destruct, ...), and upstream has no test of it in this release.
 // `prestateTracer` is the JavaScript tracer, as it was, and `prestateTracerLegacy` is the same.
 func TestPrestateTracerIsStillTheJavaScriptOne(t *testing.T) {
-	have, err := tracers.DefaultDirectory.New("prestateTracer", new(tracers.Context), nil)
+	have, err := tracers.DefaultDirectory.New("prestateTracer", new(tracers.Context), nil, params.MainnetChainConfig)
 	if err != nil {
 		t.Fatalf("prestateTracer: %v", err)
 	}
-	want, err := tracers.DefaultDirectory.New("prestateTracerLegacy", new(tracers.Context), nil)
+	want, err := tracers.DefaultDirectory.New("prestateTracerLegacy", new(tracers.Context), nil, params.MainnetChainConfig)
 	if err != nil {
 		t.Fatalf("prestateTracerLegacy: %v", err)
 	}
@@ -109,7 +110,7 @@ func TestPrestateTracerIsStillTheJavaScriptOne(t *testing.T) {
 					context.BlobBaseFee = eip4844.CalcBlobFee(excessBlobGas)
 				}
 
-				tracer, err := tracers.DefaultDirectory.New(name, new(tracers.Context), nil)
+				tracer, err := tracers.DefaultDirectory.New(name, new(tracers.Context), nil, test.Genesis.Config)
 				if err != nil {
 					t.Fatalf("failed to create %s: %v", name, err)
 				}

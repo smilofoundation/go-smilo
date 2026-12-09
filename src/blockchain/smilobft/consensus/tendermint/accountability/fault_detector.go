@@ -257,7 +257,7 @@ tendermintMsgLoop:
 			}
 
 			// on every 60 blocks, reset Peer Justified Accusations and height accusations counters.
-			if e.Block.NumberU64()%msgGCInterval == 0 {
+			if e.Header.Number.Uint64()%msgGCInterval == 0 {
 				currentCoreHeight := fd.blockchain.CurrentBlock().Number.Uint64() + 1
 				accountabilityParams, err := fd.blockchain.AccountabilityParamsByHeight(currentCoreHeight)
 				if err != nil {
@@ -265,7 +265,7 @@ tendermintMsgLoop:
 					continue tendermintMsgLoop
 				}
 				btl := accountabilityParams.Range.Uint64() //nolint:typecheck
-				fd.accusationRateLimiter.Cleanup(e.Block.NumberU64(), btl)
+				fd.accusationRateLimiter.Cleanup(e.Header.Number.Uint64(), btl)
 			}
 		case err, ok := <-fd.chainEventSub.Err():
 			if ok {
@@ -349,7 +349,7 @@ loop:
 				break loop
 			}
 
-			number := ev.Block.Number()
+			number := ev.Header.Number
 
 			// try to escalate expired off chain accusation on chain.
 			fd.escalateExpiredAccusations(number.Uint64() + 1)
