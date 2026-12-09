@@ -557,6 +557,7 @@ func (t *dialTask) resolve(d *dialScheduler) bool {
 
 // dial performs the actual connection attempt.
 func (t *dialTask) dial(d *dialScheduler, dest *enode.Node) error {
+	dialMeter.Mark(1)
 	fd, err := d.dialer.Dial(d.ctx, t.dest)
 	if err != nil {
 		var customLogFn func(msg string, ctx ...interface{})
@@ -567,6 +568,7 @@ func (t *dialTask) dial(d *dialScheduler, dest *enode.Node) error {
 			customLogFn = d.log.Trace
 		}
 		customLogFn("Dial error", "id", t.dest.ID(), "addr", nodeAddr(t.dest), "conn", t.flags, "err", cleanupDialErr(err), "server", d.net.String())
+		dialConnectionError.Mark(1)
 		return &dialError{err}
 	}
 	mfd := newMeteredConn(fd, false, &net.TCPAddr{IP: dest.IP(), Port: dest.TCP()}, d.net)

@@ -240,11 +240,7 @@ func (p *PermissionCtrl) asyncStart() {
 
 	log.Debug("permission service: waiting for all dependencies to be ready")
 	p.startWaitGroup.Wait()
-	client, err := p.node.Attach()
-	if err != nil {
-		p.errorChan <- fmt.Errorf("unable to create rpc client: %v", err)
-		return
-	}
+	client := p.node.Attach()
 	p.ethClnt = ethclient.NewClient(client)
 	p.eth = ethereum
 }

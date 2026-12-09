@@ -54,15 +54,15 @@ func TestEstimateGasCap(t *testing.T) {
 	value := (*hexutil.Big)(big.NewInt(1))
 	args := ethapi.CallArgs{From: &holder, To: &to, Value: value}
 
-	gas, err := ethapi.DoEstimateGas(context.Background(), backend, args, latest, 0)
+	gas, err := ethapi.DoEstimateGas(context.Background(), backend, args, latest, nil, 0)
 	require.NoError(t, err)
 	assert.Equal(t, hexutil.Uint64(params.TxGas), gas)
 
-	gas, err = ethapi.DoEstimateGas(context.Background(), backend, args, latest, params.TxGas)
+	gas, err = ethapi.DoEstimateGas(context.Background(), backend, args, latest, nil, params.TxGas)
 	require.NoError(t, err)
 	assert.Equal(t, hexutil.Uint64(params.TxGas), gas)
 
-	_, err = ethapi.DoEstimateGas(context.Background(), backend, args, latest, params.TxGas-1)
+	_, err = ethapi.DoEstimateGas(context.Background(), backend, args, latest, nil, params.TxGas-1)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "gas required exceeds allowance (20999)")
 }
@@ -152,7 +152,7 @@ func TestEstimateWithGasPriceBeyondUint64(t *testing.T) {
 	to := common.HexToAddress("0xaa")
 	value := (*hexutil.Big)(big.NewInt(1))
 	price := (*hexutil.Big)(new(big.Int).Lsh(big.NewInt(1), 64))
-	_, err := ethapi.DoEstimateGas(context.Background(), backend, ethapi.CallArgs{From: &holder, To: &to, Value: value, GasPrice: price}, latest, 0)
+	_, err := ethapi.DoEstimateGas(context.Background(), backend, ethapi.CallArgs{From: &holder, To: &to, Value: value, GasPrice: price}, latest, nil, 0)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "gas required exceeds allowance")
 }

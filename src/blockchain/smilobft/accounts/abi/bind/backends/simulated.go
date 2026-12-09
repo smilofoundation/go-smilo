@@ -869,6 +869,13 @@ type filterBackend struct {
 
 func (fb *filterBackend) ChainDb() ethdb.Database { return fb.db }
 
+func (fb *filterBackend) GetBody(ctx context.Context, hash common.Hash, number rpc.BlockNumber) (*types.Body, error) {
+	if body := fb.bc.GetBody(hash); body != nil {
+		return body, nil
+	}
+	return nil, errors.New("block body not found")
+}
+
 func (fb *filterBackend) CurrentHeader() *types.Header { return fb.bc.CurrentHeader() }
 
 func (fb *filterBackend) ChainConfig() *params.ChainConfig { return fb.bc.Config() }

@@ -112,3 +112,6 @@
 [Node.ConsensusP2P] ListenAddr
 [Node.ConsensusP2P] DiscAddr
 [Node.ConsensusP2P] EnableMsgEvents
+[Node] BatchRequestLimit
+[Node] BatchResponseMaxSize
+[Node.P2P] DiscoveryV4

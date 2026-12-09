@@ -17,6 +17,7 @@
 package filters
 
 import (
+	"errors"
 	"context"
 	"fmt"
 	"math/big"
@@ -86,6 +87,13 @@ func (b *testBackend) HeaderByHash(ctx context.Context, hash common.Hash) (*type
 		return nil, nil
 	}
 	return rawdb.ReadHeader(b.db, hash, *number), nil
+}
+
+func (b *testBackend) GetBody(ctx context.Context, hash common.Hash, number rpc.BlockNumber) (*types.Body, error) {
+	if body := rawdb.ReadBody(b.db, hash, uint64(number)); body != nil {
+		return body, nil
+	}
+	return nil, errors.New("block body not found")
 }
 
 func (b *testBackend) GetReceipts(ctx context.Context, hash common.Hash) (types.Receipts, error) {

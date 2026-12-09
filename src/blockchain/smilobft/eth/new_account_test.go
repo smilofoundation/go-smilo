@@ -59,7 +59,7 @@ func TestValueToNewAccount(t *testing.T) {
 
 	_, err = ethapi.NewBlockChainAPI(backend).Call(context.Background(), args, latest, nil, nil)
 	assert.NoError(t, err, "eth_call")
-	gas, err := ethapi.DoEstimateGas(context.Background(), backend, args, latest, 0)
+	gas, err := ethapi.DoEstimateGas(context.Background(), backend, args, latest, nil, 0)
 	assert.NoError(t, err, "eth_estimateGas")
 	assert.Equal(t, hexutil.Uint64(params.TxGas), gas)
 

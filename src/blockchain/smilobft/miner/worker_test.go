@@ -35,6 +35,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/txpool"
+	"go-smilo/src/blockchain/smilobft/core/txpool/legacypool"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/ethdb"
@@ -43,7 +44,7 @@ import (
 
 var (
 	// Test chain configurations
-	testTxPoolConfig  txpool.Config
+	testTxPoolConfig  legacypool.Config
 	ethashChainConfig *params.ChainConfig
 	cliqueChainConfig *params.ChainConfig
 
@@ -56,8 +57,8 @@ var (
 	testUserAddress = crypto.PubkeyToAddress(testUserKey.PublicKey)
 
 	// Test transactions
-	pendingTxs []*types.Transaction
-	newTxs     []*types.Transaction
+	pendingTxs []*txpool.Transaction
+	newTxs     []*txpool.Transaction
 
 	minBlocksEmptyMining *big.Int
 
@@ -69,7 +70,7 @@ var (
 )
 
 func init() {
-	testTxPoolConfig = txpool.DefaultConfig
+	testTxPoolConfig = legacypool.DefaultConfig
 	testTxPoolConfig.Journal = ""
 	ethashChainConfig = new(params.ChainConfig)
 	*ethashChainConfig = *params.TestChainConfig
@@ -88,7 +89,7 @@ func init() {
 		Value: big.NewInt(1000),
 		Gas:   params.TxGas,
 	})
-	pendingTxs = append(pendingTxs, tx1)
+	pendingTxs = append(pendingTxs, &txpool.Transaction{Tx: tx1})
 
 	tx2 := types.MustSignNewTx(testBankKey, signer, &types.LegacyTx{
 		Nonce: 1,
@@ -96,7 +97,7 @@ func init() {
 		Value: big.NewInt(1000),
 		Gas:   params.TxGas,
 	})
-	newTxs = append(newTxs, tx2)
+	newTxs = append(newTxs, &txpool.Transaction{Tx: tx2})
 
 	minBlocksEmptyMining = big.NewInt(20000000)
 }
@@ -131,7 +132,8 @@ func newTestWorkerBackend(t *testing.T, chainConfig *params.ChainConfig, engine 
 	genesis := gspec.MustCommit(db)
 
 	chain, _ := core.NewBlockChain(db, nil, gspec.Config, engine, vm.Config{}, nil, nil, nil, nil)
-	txpool := txpool.NewTxPool(testTxPoolConfig, chainConfig, chain)
+	legacyPool := legacypool.New(testTxPoolConfig, chain)
+	pool, _ := txpool.New(new(big.Int).SetUint64(testTxPoolConfig.PriceLimit), chain, []txpool.SubPool{legacyPool})
 
 	// Generate a small n-block chain and an uncle block for it
 	if n > 0 {
@@ -153,7 +155,7 @@ func newTestWorkerBackend(t *testing.T, chainConfig *params.ChainConfig, engine 
 	return &testWorkerBackend{
 		db:         db,
 		chain:      chain,
-		txPool:     txpool,
+		txPool:     pool,
 		uncleBlock: blocks[0],
 	}
 }
@@ -165,7 +167,7 @@ func (b *testWorkerBackend) AccountManager() *accounts.Manager { return b.accoun
 
 func newTestWorker(t *testing.T, chainConfig *params.ChainConfig, engine consensus.Engine, blocks int) (*worker, *testWorkerBackend) {
 	backend := newTestWorkerBackend(t, chainConfig, engine, blocks)
-	backend.txPool.AddLocals(pendingTxs)
+	backend.txPool.Add(pendingTxs, true, false)
 	w := newWorker(testConfig, chainConfig, engine, common.Address{}, backend, new(cmn.TypeMux), minBlocksEmptyMining)
 	w.setEtherbase(testBankAddress)
 	return w, backend
@@ -193,7 +195,7 @@ func testPendingStateAndBlock(t *testing.T, chainConfig *params.ChainConfig, eng
 	if balance := state.GetBalance(testUserAddress); balance.Cmp(big.NewInt(1000)) != 0 {
 		t.Errorf("account balance mismatch: have %d, want %d", balance, 1000)
 	}
-	b.txPool.AddLocals(newTxs)
+	b.txPool.Add(newTxs, true, false)
 
 	// Ensure the new tx events has been processed
 	time.Sleep(100 * time.Millisecond)
@@ -374,7 +376,7 @@ func testPendingStateAndBlock(t *testing.T, chainConfig *params.ChainConfig, eng
 //			t.Error("new task timeout")
 //		}
 //	}
-//	b.txPool.AddLocals(newTxs)
+//	b.txPool.Add(newTxs, true, false)
 //	time.Sleep(time.Second)
 //
 //	select {

@@ -1,4 +1,4 @@
-package txpool
+package legacypool
 
 import (
 	"go-smilo/src/blockchain/smilobft/core"
@@ -23,7 +23,7 @@ type configuredChain struct {
 
 func (c configuredChain) Config() *params.ChainConfig { return c.config }
 
-func poolWithConfig(config *params.ChainConfig) (*TxPool, *state.StateDB) {
+func poolWithConfig(config *params.ChainConfig) (*LegacyPool, *state.StateDB) {
 	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 	chain := configuredChain{newTestBlockChain(1000000, statedb, new(event.Feed)), config}
 	return NewTxPool(testTxPoolConfig, config, chain), statedb

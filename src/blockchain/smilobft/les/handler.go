@@ -92,9 +92,8 @@ type BlockChain interface {
 }
 
 type txPool interface {
-	AddRemotes(txs []*types.Transaction) []error
-	AddRemotesSync(txs []*types.Transaction) []error
-	Status(hashes []common.Hash) []txpool.TxStatus
+	Add(txs []*txpool.Transaction, local bool, sync bool) []error
+	Status(hash common.Hash) txpool.TxStatus
 }
 
 type ProtocolManager struct {
@@ -1072,12 +1071,8 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 					hash := tx.Hash()
 					stats[i] = pm.txStatus(hash)
 					if stats[i].Status == txpool.TxStatusUnknown {
-						addFn := pm.txpool.AddRemotes
 						// Add txs synchronously for testing purpose
-						if pm.addTxsSync {
-							addFn = pm.txpool.AddRemotesSync
-						}
-						if errs := addFn([]*types.Transaction{tx}); errs[0] != nil {
+						if errs := pm.txpool.Add([]*txpool.Transaction{{Tx: tx}}, false, pm.addTxsSync); errs[0] != nil {
 							stats[i].Error = errs[0].Error()
 							continue
 						}
@@ -1222,7 +1217,7 @@ func (pm *ProtocolManager) getHelperTrieAuxData(req HelperTrieReq) []byte {
 
 func (pm *ProtocolManager) txStatus(hash common.Hash) light.TxStatus {
 	var stat light.TxStatus
-	stat.Status = pm.txpool.Status([]common.Hash{hash})[0]
+	stat.Status = pm.txpool.Status(hash)
 	// If the transaction is unknown to the pool, try looking it up locally
 	if stat.Status == txpool.TxStatusUnknown {
 		if tx, blockHash, blockNumber, txIndex := rawdb.ReadTransaction(pm.chainDb, hash); tx != nil {

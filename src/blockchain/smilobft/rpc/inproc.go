@@ -31,7 +31,8 @@ type InProcServerReadyEvent struct {
 // DialInProc attaches an in-process connection to the given RPC server.
 func DialInProc(handler *Server) *Client {
 	initctx := context.Background()
-	c, _ := newClient(initctx, func(context.Context) (ServerCodec, error) {
+	cfg := new(clientConfig)
+	c, _ := newClient(initctx, cfg, func(context.Context) (ServerCodec, error) {
 		p1, p2 := net.Pipe()
 		go handler.ServeCodec(NewCodec(p1), 0)
 		return NewCodec(p2), nil
@@ -45,7 +46,8 @@ func DialInProcWithRate(handler *Server, rate, capacity int64) *Client {
 
 func DialInProcWithRateClock(handler *Server, rate, capacity int64, clock ratelimit.Clock) *Client {
 	initctx := context.Background()
-	c, _ := newClient(initctx, func(context.Context) (ServerCodec, error) {
+	cfg := new(clientConfig)
+	c, _ := newClient(initctx, cfg, func(context.Context) (ServerCodec, error) {
 		p1, p2 := ratelimit.NewPipesWithClock(float64(rate), capacity, clock)
 
 		go handler.ServeCodec(NewCodec(p1), 0)

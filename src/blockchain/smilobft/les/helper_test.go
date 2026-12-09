@@ -42,6 +42,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/txpool"
+	"go-smilo/src/blockchain/smilobft/core/txpool/legacypool"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/les/flowcontrol"
@@ -196,9 +197,9 @@ func newTestProtocolManager(lightSync bool, blocks int, odr *LesOdr, indexers []
 		chain, _ = light.NewLightChain(odr, gspec.Config, engine, nil)
 	} else {
 		chain = simulation.Blockchain()
-		config := txpool.DefaultConfig
+		config := legacypool.DefaultConfig
 		config.Journal = ""
-		pool = txpool.NewTxPool(config, gspec.Config, simulation.Blockchain())
+		pool = newTestTxPool(simulation.Blockchain(), config)
 	}
 
 	// Create contract registrar
@@ -511,4 +512,14 @@ func newClientServerEnv(t *testing.T, blocks int, protocol int, waitIndexers fun
 			b.Close()
 			lb.Close()
 		}
+}
+
+// newTestTxPool creates a transaction pool (with the legacy pool only) on top of the chain.
+func newTestTxPool(chain *core.BlockChain, config legacypool.Config) *txpool.TxPool {
+	legacy := legacypool.New(config, chain)
+	pool, err := txpool.New(new(big.Int).SetUint64(config.PriceLimit), chain, []txpool.SubPool{legacy})
+	if err != nil {
+		panic(err)
+	}
+	return pool
 }

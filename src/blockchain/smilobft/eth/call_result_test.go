@@ -67,7 +67,7 @@ func TestRevertReason(t *testing.T) {
 	require.True(t, ok, "%T has no data", err)
 	assert.Equal(t, hexutil.Encode(data), withData.ErrorData())
 
-	_, err = ethapi.DoEstimateGas(context.Background(), backend, args, latest, 0)
+	_, err = ethapi.DoEstimateGas(context.Background(), backend, args, latest, nil, 0)
 	require.Error(t, err)
 	assert.Equal(t, "execution reverted: no", err.Error())
 }
@@ -91,12 +91,12 @@ func TestEstimateWithinSmiloPay(t *testing.T) {
 	to := common.HexToAddress("0xaa")
 	// with a value it can't be private: no room is added for a payload hash
 	value := (*hexutil.Big)(big.NewInt(1))
-	gas, err := ethapi.DoEstimateGas(context.Background(), backend, ethapi.CallArgs{From: &holder, To: &to, Value: value, GasPrice: (*hexutil.Big)(price)}, latest, 0)
+	gas, err := ethapi.DoEstimateGas(context.Background(), backend, ethapi.CallArgs{From: &holder, To: &to, Value: value, GasPrice: (*hexutil.Big)(price)}, latest, nil, 0)
 	require.NoError(t, err)
 	assert.Equal(t, hexutil.Uint64(params.TxGas), gas)
 
 	// too little SmiloPay for any transaction is still an error
 	tooDear := (*hexutil.Big)(new(big.Int).Div(smiloPay, big.NewInt(1000)))
-	_, err = ethapi.DoEstimateGas(context.Background(), backend, ethapi.CallArgs{From: &holder, To: &to, GasPrice: tooDear}, latest, 0)
+	_, err = ethapi.DoEstimateGas(context.Background(), backend, ethapi.CallArgs{From: &holder, To: &to, GasPrice: tooDear}, latest, nil, 0)
 	require.Error(t, err)
 }

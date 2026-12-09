@@ -26,7 +26,7 @@ func TestEstimateGasOnABlock(t *testing.T) {
 	args := ethapi.CallArgs{From: &holder, To: &to, Value: (*hexutil.Big)(big.NewInt(1))}
 	api := ethapi.NewBlockChainAPI(backend)
 	estimate := func(ref rpc.BlockNumberOrHash) (hexutil.Uint64, error) {
-		return api.EstimateGas(context.Background(), args, &ref)
+		return api.EstimateGas(context.Background(), args, &ref, nil)
 	}
 
 	for name, ref := range map[string]rpc.BlockNumberOrHash{

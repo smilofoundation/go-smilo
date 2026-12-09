@@ -32,7 +32,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 	"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
 	"go-smilo/src/blockchain/smilobft/core"
-	"go-smilo/src/blockchain/smilobft/core/txpool"
+	"go-smilo/src/blockchain/smilobft/core/txpool/legacypool"
 	"go-smilo/src/blockchain/smilobft/node"
 	pbind "go-smilo/src/blockchain/smilobft/permission/bind"
 
@@ -142,7 +142,7 @@ func setup() {
 		SyncMode:        downloader.FullSync,
 		DatabaseCache:   256,
 		DatabaseHandles: 256,
-		TxPool:          txpool.DefaultConfig,
+		TxPool:          legacypool.DefaultConfig,
 		GPO:             eth.DefaultConfig.GPO,
 		Ethash:          eth.DefaultConfig.Ethash,
 

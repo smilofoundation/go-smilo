@@ -1,6 +1,7 @@
-package txpool
+package legacypool
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"math/big"
 	"testing"
 
@@ -37,5 +38,5 @@ func TestTransactionCustomSizeLimit(t *testing.T) {
 	assert.Equal(t, 4, pool.all.Slots())
 
 	err = pool.addRemoteSync(pricedDataTransaction(1, pool.currentMaxGas.Load(), big.NewInt(1), key, 128*1024))
-	assert.Equal(t, ErrOversizedData, err)
+	assert.Equal(t, txpool.ErrOversizedData, err)
 }

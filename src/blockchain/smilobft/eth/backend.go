@@ -18,7 +18,6 @@
 package eth
 
 import (
-	"time"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +25,7 @@ import (
 	"math/big"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/ethereum/go-ethereum/event"
 
@@ -58,10 +58,11 @@ import (
 	tendermintcore "go-smilo/src/blockchain/smilobft/consensus/tendermint/core"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	"go-smilo/src/blockchain/smilobft/core"
-	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"go-smilo/src/blockchain/smilobft/core/bloombits"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state/pruner"
+	"go-smilo/src/blockchain/smilobft/core/txpool"
+	"go-smilo/src/blockchain/smilobft/core/txpool/legacypool"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/eth/downloader"
@@ -113,7 +114,8 @@ type Smilo struct {
 	consensusServer  *p2p.Server
 
 	// Handlers
-	txPool             *txpool.TxPool
+	txPool *txpool.TxPool
+
 	blockchain         *core.BlockChain
 	handler            *handler
 	merger             *consensus.Merger // The manager for the eth1/2 transition
@@ -230,13 +232,11 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 			EnablePreimageRecording: config.EnablePreimageRecording,
 		}
 		cacheConfig = &core.CacheConfig{
-			TrieCleanLimit:     config.TrieCleanCache,
-			TrieCleanJournal:   stack.ResolvePath(config.TrieCleanCacheJournal),
-			TrieCleanRejournal: config.TrieCleanCacheRejournal,
-			TrieDirtyLimit:     config.TrieDirtyCache,
-			TrieTimeLimit:      config.TrieTimeout,
-			SnapshotLimit:      config.SnapshotCache,
-			Preimages:          config.Preimages,
+			TrieCleanLimit: config.TrieCleanCache,
+			TrieDirtyLimit: config.TrieDirtyCache,
+			TrieTimeLimit:  config.TrieTimeout,
+			SnapshotLimit:  config.SnapshotCache,
+			Preimages:      config.Preimages,
 		}
 	)
 
@@ -350,9 +350,15 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		config.TxPool.Blacklist = stack.ResolvePath(config.TxPool.Blacklist)
 	}
 
-	eth.txPool = txpool.NewTxPool(config.TxPool, chainConfig, eth.blockchain)
-	*txSender = eth.txPool.AddLocal
+	legacyPool := legacypool.New(config.TxPool, eth.blockchain)
 
+	eth.txPool, err = txpool.New(new(big.Int).SetUint64(config.TxPool.PriceLimit), eth.blockchain, []txpool.SubPool{legacyPool})
+	if err != nil {
+		return nil, err
+	}
+	*txSender = func(signedTx *types.Transaction) error {
+		return eth.txPool.Add([]*txpool.Transaction{{Tx: signedTx}}, true, false)[0]
+	}
 	// Permit the downloader to use the trie cache allowance during fast sync
 	cacheLimit := cacheConfig.TrieCleanLimit + cacheConfig.TrieDirtyLimit + cacheConfig.SnapshotLimit
 	checkpoint := config.Checkpoint
@@ -360,16 +366,16 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		checkpoint = params.TrustedCheckpoints[genesisHash]
 	}
 	if eth.handler, err = newHandler(&handlerConfig{
-		Database:           chainDb,
-		Chain:              eth.blockchain,
-		TxPool:             eth.txPool,
-		Network:            config.NetworkId,
-		Sync:               config.SyncMode,
-		BloomCache:         uint64(cacheLimit),
-		EventMux:           eth.eventMux,
-		Checkpoint:         checkpoint,
-		RequiredBlocks:     config.RequiredBlocks,
-		Merger:             eth.merger,
+		Database:       chainDb,
+		Chain:          eth.blockchain,
+		TxPool:         eth.txPool,
+		Network:        config.NetworkId,
+		Sync:           config.SyncMode,
+		BloomCache:     uint64(cacheLimit),
+		EventMux:       eth.eventMux,
+		Checkpoint:     checkpoint,
+		RequiredBlocks: config.RequiredBlocks,
+		Merger:         eth.merger,
 
 		PublicKey:                &stack.GetNodeKey().PublicKey,
 		EnableNodePermissionFlag: config.EnableNodePermissionFlag,
@@ -732,7 +738,7 @@ func (s *Smilo) StartMining(threads int) error {
 		s.lock.RLock()
 		price := s.gasPrice
 		s.lock.RUnlock()
-		s.txPool.SetGasPrice(price)
+		s.txPool.SetGasTip(price)
 
 		// Configure the local mining address
 		eb, err := s.Etherbase()
@@ -777,7 +783,7 @@ func (s *Smilo) Miner() *miner.Miner               { return s.miner }
 
 func (s *Smilo) AccountManager() *accounts.Manager  { return s.accountManager }
 func (s *Smilo) BlockChain() *core.BlockChain       { return s.blockchain }
-func (s *Smilo) TxPool() *txpool.TxPool               { return s.txPool }
+func (s *Smilo) TxPool() *txpool.TxPool             { return s.txPool }
 func (s *Smilo) EventMux() *cmn.TypeMux             { return s.eventMux }
 func (s *Smilo) Engine() consensus.Engine           { return s.engine }
 func (s *Smilo) ChainDb() ethdb.Database            { return s.chainDb }
@@ -793,7 +799,7 @@ func (s *Smilo) SyncMode() downloader.SyncMode {
 	mode, _ := s.handler.chainSync.modeAndLocalHead()
 	return mode
 }
-func (s *Smilo) ArchiveMode() bool                  { return s.config.NoPruning }
+func (s *Smilo) ArchiveMode() bool { return s.config.NoPruning }
 
 // Protocols implements node.Service, returning all the currently configured
 // network protocols to start.
@@ -1065,7 +1071,7 @@ func (s *Smilo) Stop() error {
 	if s.chainHeadSub != nil {
 		s.chainHeadSub.Unsubscribe()
 	}
-	s.txPool.Stop()
+	s.txPool.Close()
 	s.blockchain.Stop()
 	// Clean shutdown marker as the last thing before closing db
 	s.shutdownTracker.Stop()
