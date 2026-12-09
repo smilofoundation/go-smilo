@@ -398,13 +398,13 @@ func TestEth2DeepReorg(t *testing.T) {
 	// TODO (MariusVanDerWijden) TestEth2DeepReorg is currently broken, because it tries to reorg
 	// before the totalTerminalDifficulty threshold
 	/*
-		genesis, preMergeBlocks := generateMergeChain(core.TriesInMemory * 2, false)
+		genesis, preMergeBlocks := generateMergeChain(state.TriesInMemory * 2, false)
 		n, ethservice := startEthService(t, genesis, preMergeBlocks)
 		defer n.Close()
 
 		var (
 			api    = NewConsensusAPI(ethservice, nil)
-			parent = preMergeBlocks[len(preMergeBlocks)-core.TriesInMemory-1]
+			parent = preMergeBlocks[len(preMergeBlocks)-state.TriesInMemory-1]
 			head   = ethservice.BlockChain().CurrentBlock().Number.Uint64()
 		)
 		if ethservice.BlockChain().HasBlockAndState(parent.Hash(), parent.NumberU64()) {

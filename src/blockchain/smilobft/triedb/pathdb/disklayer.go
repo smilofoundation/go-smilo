@@ -138,14 +138,17 @@ func (dl *diskLayer) Node(owner common.Hash, path []byte, hash common.Hash) ([]b
 		cleanMissMeter.Mark(1)
 	}
 	// Try to retrieve the trie node from the disk.
-	var (
-		nBlob []byte
-		nHash common.Hash
-	)
+	var nBlob []byte
 	if owner == (common.Hash{}) {
-		nBlob, nHash = rawdb.ReadAccountTrieNode(dl.db.diskdb, path)
+		nBlob = rawdb.ReadAccountTrieNode(dl.db.diskdb, path)
 	} else {
-		nBlob, nHash = rawdb.ReadStorageTrieNode(dl.db.diskdb, owner, path)
+		nBlob = rawdb.ReadStorageTrieNode(dl.db.diskdb, owner, path)
+	}
+	var nHash common.Hash // the zero hash tells a missing node
+	if len(nBlob) > 0 {
+		h := newHasher()
+		nHash = h.hash(nBlob)
+		h.release()
 	}
 	if nHash != hash {
 		diskFalseMeter.Mark(1)

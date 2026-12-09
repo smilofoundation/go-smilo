@@ -74,7 +74,6 @@ var (
 	accountCommitTimer = metrics.NewRegisteredTimer("chain/account/commits", nil)
 
 	storageReadTimer   = metrics.NewRegisteredTimer("chain/storage/reads", nil)
-	storageHashTimer   = metrics.NewRegisteredTimer("chain/storage/hashes", nil)
 	storageUpdateTimer = metrics.NewRegisteredTimer("chain/storage/updates", nil)
 	storageCommitTimer = metrics.NewRegisteredTimer("chain/storage/commits", nil)
 
@@ -106,7 +105,6 @@ const (
 	txLookupCacheLimit        = 1024
 	maxFutureBlocks           = 256
 	maxTimeFutureBlocks       = 30
-	TriesInMemory             = 128
 
 	// BlockChainVersion ensures that an incompatible database forces a resync from scratch.
 	//
@@ -966,7 +964,7 @@ func (bc *BlockChain) setHeadBeyondRoot(head uint64, root common.Hash, repair bo
 		if num+1 <= frozen {
 			// Truncate all relative data(header, total difficulty, body, receipt
 			// and canonical hash) from ancient store.
-			if err := bc.db.TruncateHead(num); err != nil {
+			if _, err := bc.db.TruncateHead(num); err != nil {
 				bc.log.Crit("Failed to truncate ancient data", "number", num, "err", err)
 			}
 			// Remove the hash <-> number mapping from the active store.
@@ -1739,7 +1737,7 @@ func (bc *BlockChain) InsertReceiptChain(blockChain types.Blocks, receiptChain [
 		if !updateHead(blockChain[len(blockChain)-1]) {
 			// We end up here if the header chain has reorg'ed, and the blocks/receipts
 			// don't match the canonical chain.
-			if err := bc.db.TruncateHead(previousSnapBlock + 1); err != nil {
+			if _, err := bc.db.TruncateHead(previousSnapBlock + 1); err != nil {
 				bc.log.Error("Can't truncate ancient store after failed insert", "err", err)
 			}
 			return 0, errSideChainReceipts
@@ -1962,7 +1960,7 @@ func (bc *BlockChain) writeBlockAndSetHead(block *types.Block, receipts []*types
 
 // writeBlockWithState writes block, metadata and corresponding state data to the
 // database, but is expects the chain mutex to be held. It does not touch the head.
-func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.Receipt, logs []*types.Log, state, privateState *state.StateDB, contractsConfig *types.ContractsConfig) (err error) {
+func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.Receipt, logs []*types.Log, statedb, privateState *state.StateDB, contractsConfig *types.ContractsConfig) (err error) {
 	bc.wg.Add(1)
 	defer bc.wg.Done()
 
@@ -1976,13 +1974,13 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 
 	log.Debug("Call network permissioning logic before committing the state, UpdateEnodesWhitelist")
 	if bc.chainConfig.Istanbul != nil || bc.chainConfig.SportDAO != nil {
-		err = bc.GetAutonityContract().UpdateEnodesWhitelist(state, block)
+		err = bc.GetAutonityContract().UpdateEnodesWhitelist(statedb, block)
 		if err != nil && err != autonity.ErrAutonityContract {
 			log.Error("Could not UpdateEnodesWhitelist with SmartContract, ", "err", err)
 			return err
 		}
 	} else if bc.chainConfig.Tendermint != nil && bc.ProtocolContracts() != nil {
-		err = bc.updateEnodesWhitelist(state, block)
+		err = bc.updateEnodesWhitelist(statedb, block)
 		if err != nil && err != autonity_tendermint_0130.ErrAutonityContract {
 			log.Error("Could not UpdateEnodesWhitelist with SmartContract, ", "err", err)
 			return err
@@ -2001,7 +1999,7 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 	rawdb.WriteTd(blockBatch, block.Hash(), block.NumberU64(), externTd)
 	rawdb.WriteBlock(blockBatch, block)
 	rawdb.WriteReceipts(blockBatch, block.Hash(), block.NumberU64(), receipts)
-	rawdb.WritePreimages(blockBatch, state.Preimages())
+	rawdb.WritePreimages(blockBatch, statedb.Preimages())
 	if contractsConfig != nil {
 		rawdb.WriteContractsConfig(blockBatch, block.NumberU64(), contractsConfig)
 	}
@@ -2012,7 +2010,7 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 	// ask for the head's once the database is closed.
 	bc.hc.tdCache.Add(block.Hash(), new(big.Int).Set(externTd))
 	// Commit all cached state changes into underlying memory database.
-	root, err := state.Commit(block.NumberU64(), bc.chainConfig.IsEIP158(block.Number()))
+	root, err := statedb.Commit(block.NumberU64(), bc.chainConfig.IsEIP158(block.Number()))
 	if err != nil {
 		return err
 	}
@@ -2047,7 +2045,7 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 		triedb.Reference(root, common.Hash{}) // metadata reference to keep trie alive
 		bc.triegc.Push(root, -int64(block.NumberU64()))
 
-		if current := block.NumberU64(); current > TriesInMemory {
+		if current := block.NumberU64(); current > state.TriesInMemory {
 			// If we exceeded our memory allowance, flush matured singleton nodes to disk
 			var (
 				_, nodes, imgs = triedb.Size() // all memory is contained within the nodes return for hashdb
@@ -2057,7 +2055,7 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 				triedb.Cap(limit - ethdb.IdealBatchSize) // nolint
 			}
 			// Find the next state trie we need to commit
-			chosen := current - TriesInMemory
+			chosen := current - state.TriesInMemory
 
 			// If we exceeded out time allowance, flush an entire trie to disk
 			if bc.gcproc > bc.cacheConfig.TrieTimeLimit {
@@ -2069,8 +2067,8 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 				} else {
 					// If we're exceeding limits but haven't reached a large enough memory gap,
 					// warn the user that the system is becoming unstable.
-					if chosen < lastWrite+TriesInMemory && bc.gcproc >= 2*bc.cacheConfig.TrieTimeLimit {
-						bc.log.Info("State in memory for too long, committing", "time", bc.gcproc, "allowance", bc.cacheConfig.TrieTimeLimit, "optimum", float64(chosen-lastWrite)/TriesInMemory)
+					if chosen < lastWrite+state.TriesInMemory && bc.gcproc >= 2*bc.cacheConfig.TrieTimeLimit {
+						bc.log.Info("State in memory for too long, committing", "time", bc.gcproc, "allowance", bc.cacheConfig.TrieTimeLimit, "optimum", float64(chosen-lastWrite)/state.TriesInMemory)
 					}
 					// Flush an entire trie and restart the counters
 					triedb.Commit(header.Root, true) // nolint
@@ -2579,8 +2577,7 @@ func (bc *BlockChain) processBlock(block *types.Block, parent *types.Header, pub
 	accountUpdateTimer.Update(thisstate.AccountUpdates)                 // Account updates are complete(in validation)
 	storageUpdateTimer.Update(thisstate.StorageUpdates)                 // Storage updates are complete(in validation)
 	accountHashTimer.Update(thisstate.AccountHashes)                    // Account hashes are complete(in validation)
-	storageHashTimer.Update(thisstate.StorageHashes)                    // Storage hashes are complete(in validation)
-	triehash := thisstate.AccountHashes + thisstate.StorageHashes       // The time spent on tries hashing
+	triehash := thisstate.AccountHashes                                 // The time spent on tries hashing
 	trieUpdate := thisstate.AccountUpdates + thisstate.StorageUpdates   // The time spent on tries update
 	trieRead := thisstate.SnapshotAccountReads + thisstate.AccountReads // The time spent on account read
 	trieRead += thisstate.SnapshotStorageReads + thisstate.StorageReads // The time spent on storage read
@@ -2621,7 +2618,7 @@ func (bc *BlockChain) processBlock(block *types.Block, parent *types.Header, pub
 	storageCommitTimer.Update(thisstate.StorageCommits)   // Storage commits are complete, we can mark them
 	snapshotCommitTimer.Update(thisstate.SnapshotCommits) // Snapshot commits are complete, we can mark them
 
-	blockWriteTimer.Update(time.Since(wstart) - thisstate.AccountCommits - thisstate.StorageCommits - thisstate.SnapshotCommits)
+	blockWriteTimer.Update(time.Since(wstart) - max(thisstate.AccountCommits, thisstate.StorageCommits) /* concurrent */ - thisstate.SnapshotCommits)
 	blockInsertTimer.UpdateSince(start)
 
 	return &blockProcessingResult{usedGas: usedGas, procTime: proctime, status: status}, nil

@@ -721,7 +721,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 					// Refuse to search stale state data in the database since looking for
 					// a non-exist key is kind of expensive.
 					local := pm.blockchain.CurrentHeader().Number.Uint64()
-					if !pm.server.archiveMode && header.Number.Uint64()+core.TriesInMemory <= local {
+					if !pm.server.archiveMode && header.Number.Uint64()+state.TriesInMemory <= local {
 						p.Log().Debug("Reject stale code request", "number", header.Number.Uint64(), "head", local)
 						atomic.AddUint32(&p.invalidCount, 1)
 						continue
@@ -891,7 +891,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 						// Refuse to search stale state data in the database since looking for
 						// a non-exist key is kind of expensive.
 						local := pm.blockchain.CurrentHeader().Number.Uint64()
-						if !pm.server.archiveMode && header.Number.Uint64()+core.TriesInMemory <= local {
+						if !pm.server.archiveMode && header.Number.Uint64()+state.TriesInMemory <= local {
 							p.Log().Debug("Reject stale trie request", "number", header.Number.Uint64(), "head", local)
 							atomic.AddUint32(&p.invalidCount, 1)
 							continue

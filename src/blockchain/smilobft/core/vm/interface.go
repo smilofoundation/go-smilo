@@ -64,6 +64,7 @@ type SmiloAPIState interface {
 type StateDB interface {
 	SmiloAPIState
 	CreateAccount(common.Address)
+	CreateContract(common.Address)
 
 	//SubBalance(common.Address, *big.Int)
 	//AddBalance(common.Address, *big.Int)
