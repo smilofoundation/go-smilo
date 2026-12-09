@@ -1,0 +1,42 @@
+package legacypool
+
+import (
+	"math/big"
+
+	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/params"
+)
+
+// NewTxPool creates and starts the pool of a test. The tests give the chain configuration of the pool apart from
+// the one of the chain (which is the testnet configuration, as it was before the pool took it from the chain).
+func NewTxPool(config Config, chainconfig *params.ChainConfig, chain BlockChain) *LegacyPool {
+	pool := New(config, chain)
+	pool.chainconfig = chainconfig
+	pool.signer = txPoolSigner(chainconfig)
+	pool.locals = newAccountSet(pool.signer)
+	for _, addr := range pool.config.Locals {
+		pool.locals.add(addr)
+	}
+	if err := pool.Init(new(big.Int).SetUint64(config.PriceLimit), chain.CurrentBlock()); err != nil {
+		panic(err)
+	}
+	return pool
+}
+
+// The methods of the pool before it became a sub pool of the main pool, for the tests.
+
+func (pool *LegacyPool) Stop() { pool.Close() }
+
+func (pool *LegacyPool) AddLocal(tx *types.Transaction) error { return pool.addLocal(tx) }
+
+func (pool *LegacyPool) AddLocals(txs []*types.Transaction) []error { return pool.addLocals(txs) }
+
+func (pool *LegacyPool) AddRemote(tx *types.Transaction) error { return pool.addRemote(tx) }
+
+func (pool *LegacyPool) AddRemotes(txs []*types.Transaction) []error { return pool.addRemotes(txs) }
+
+func (pool *LegacyPool) AddRemotesSync(txs []*types.Transaction) []error {
+	return pool.addRemotesSync(txs)
+}
+
+func (pool *LegacyPool) SetGasPrice(price *big.Int) { pool.SetGasTip(price) }

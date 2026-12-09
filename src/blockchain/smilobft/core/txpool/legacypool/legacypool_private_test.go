@@ -1,6 +1,7 @@
-package txpool
+package legacypool
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"crypto/ecdsa"
 	"math/big"
 	"testing"
@@ -38,7 +39,7 @@ func TestVaultTransactions(t *testing.T) {
 			gasPrice:      common.Big0,
 			data:          nil,
 			addBalance:    big.NewInt(0),
-			expectedError: ErrEtherValueUnsupported,
+			expectedError: txpool.ErrEtherValueUnsupported,
 		},
 		{
 			name:          "vault signed transfer of value 3 is not allowed due to double spending issues",
@@ -47,7 +48,7 @@ func TestVaultTransactions(t *testing.T) {
 			gasPrice:      common.Big0,
 			data:          nil,
 			addBalance:    big.NewInt(0),
-			expectedError: ErrEtherValueUnsupported,
+			expectedError: txpool.ErrEtherValueUnsupported,
 		},
 	}
 
@@ -82,8 +83,8 @@ func TestValidateTx_whenValueNonZeroTransferForVaultTransaction(t *testing.T) {
 	arbitraryTx, balance, from := createVaultTx(arbitraryValue, common.Big0, nil, key)
 	pool.currentState.AddBalance(from, balance, big.NewInt(0))
 
-	if err := pool.AddRemote(arbitraryTx); err != ErrEtherValueUnsupported {
-		t.Error("expected: ", ErrEtherValueUnsupported, "; got:", err)
+	if err := pool.AddRemote(arbitraryTx); err != txpool.ErrEtherValueUnsupported {
+		t.Error("expected: ", txpool.ErrEtherValueUnsupported, "; got:", err)
 	}
 }
 
@@ -94,7 +95,7 @@ func TestValidateTx_whenValueNonZeroWithSmartContractForVaultTransaction(t *test
 	arbitraryTx, balance, from := createVaultTx(arbitraryValue, common.Big0, []byte("arbitrary bytecode"), key)
 	pool.currentState.AddBalance(from, balance, big.NewInt(0))
 
-	if err := pool.AddRemote(arbitraryTx); err != ErrEtherValueUnsupported {
-		t.Error("expected: ", ErrEtherValueUnsupported, "; got:", err)
+	if err := pool.AddRemote(arbitraryTx); err != txpool.ErrEtherValueUnsupported {
+		t.Error("expected: ", txpool.ErrEtherValueUnsupported, "; got:", err)
 	}
 }

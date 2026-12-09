@@ -42,7 +42,7 @@ func resultBackend(t *testing.T) (*EthAPIBackend, *core.BlockChain, common.Addre
 	require.NoError(t, err)
 	_, err = chain.InsertChain(blocks)
 	require.NoError(t, err)
-	backend := &EthAPIBackend{eth: &Smilo{blockchain: chain, chainConfig: gspec.Config, chainDb: db, config: &Config{}}}
+	backend := &EthAPIBackend{eth: &Smilo{blockchain: chain, chainConfig: gspec.Config, chainDb: db, config: &Config{}, engine: ethash.NewFaker()}}
 	return backend, chain, holder, reverter
 }
 
@@ -60,14 +60,14 @@ func TestRevertReason(t *testing.T) {
 			"6e6f000000000000000000000000000000000000000000000000000000000000")...))
 	args := ethapi.CallArgs{From: &holder, To: &reverter, Data: &data}
 
-	_, err := ethapi.NewBlockChainAPI(backend).Call(context.Background(), args, latest, nil)
+	_, err := ethapi.NewBlockChainAPI(backend).Call(context.Background(), args, latest, nil, nil)
 	require.Error(t, err)
 	assert.Equal(t, "execution reverted: no", err.Error())
 	withData, ok := err.(rpc.DataError)
 	require.True(t, ok, "%T has no data", err)
 	assert.Equal(t, hexutil.Encode(data), withData.ErrorData())
 
-	_, err = ethapi.DoEstimateGas(context.Background(), backend, args, latest, 0)
+	_, err = ethapi.DoEstimateGas(context.Background(), backend, args, latest, nil, 0)
 	require.Error(t, err)
 	assert.Equal(t, "execution reverted: no", err.Error())
 }
@@ -91,12 +91,12 @@ func TestEstimateWithinSmiloPay(t *testing.T) {
 	to := common.HexToAddress("0xaa")
 	// with a value it can't be private: no room is added for a payload hash
 	value := (*hexutil.Big)(big.NewInt(1))
-	gas, err := ethapi.DoEstimateGas(context.Background(), backend, ethapi.CallArgs{From: &holder, To: &to, Value: value, GasPrice: (*hexutil.Big)(price)}, latest, 0)
+	gas, err := ethapi.DoEstimateGas(context.Background(), backend, ethapi.CallArgs{From: &holder, To: &to, Value: value, GasPrice: (*hexutil.Big)(price)}, latest, nil, 0)
 	require.NoError(t, err)
 	assert.Equal(t, hexutil.Uint64(params.TxGas), gas)
 
 	// too little SmiloPay for any transaction is still an error
 	tooDear := (*hexutil.Big)(new(big.Int).Div(smiloPay, big.NewInt(1000)))
-	_, err = ethapi.DoEstimateGas(context.Background(), backend, ethapi.CallArgs{From: &holder, To: &to, GasPrice: tooDear}, latest, 0)
+	_, err = ethapi.DoEstimateGas(context.Background(), backend, ethapi.CallArgs{From: &holder, To: &to, GasPrice: tooDear}, latest, nil, 0)
 	require.Error(t, err)
 }

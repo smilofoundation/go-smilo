@@ -37,7 +37,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/consensus/sport"
 	"go-smilo/src/blockchain/smilobft/core"
-	"go-smilo/src/blockchain/smilobft/core/txpool"
+	"go-smilo/src/blockchain/smilobft/core/txpool/legacypool"
 	"go-smilo/src/blockchain/smilobft/eth/downloader"
 	"go-smilo/src/blockchain/smilobft/eth/gasprice"
 	"go-smilo/src/blockchain/smilobft/params"
@@ -94,7 +94,7 @@ var Defaults = Config{
 		GasPrice: big.NewInt(params.GWei),
 		Recommit: 3 * time.Second,
 	},
-	TxPool:        txpool.DefaultConfig,
+	TxPool:        legacypool.DefaultConfig,
 	GPO:           FullNodeGPO,
 	RPCEVMTimeout: 5 * time.Second,
 	RPCTxFeeCap:   1, // 1 coin
@@ -173,8 +173,8 @@ type Config struct {
 	DatabaseFreezer    string
 
 	TrieCleanCache          int
-	TrieCleanCacheJournal   string        `toml:",omitempty"` // Disk journal directory for trie cache to survive node restarts
-	TrieCleanCacheRejournal time.Duration `toml:",omitempty"` // Time interval to regenerate the journal for clean cache
+	TrieCleanCacheJournal   string        `toml:",omitempty"` // Deprecated, no effect (go-ethereum 1.12): kept so that the configuration files load
+	TrieCleanCacheRejournal time.Duration `toml:",omitempty"` // Deprecated, no effect (go-ethereum 1.12): kept so that the configuration files load
 	TrieDirtyCache          int
 	TrieTimeout             time.Duration
 	SnapshotCache           int
@@ -199,7 +199,7 @@ type Config struct {
 	Tendermint config.Config
 
 	// Transaction pool options
-	TxPool txpool.Config
+	TxPool legacypool.Config
 
 	// Gas Price Oracle options
 	GPO gasprice.Config

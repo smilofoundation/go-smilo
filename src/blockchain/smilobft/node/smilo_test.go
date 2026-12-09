@@ -52,8 +52,7 @@ func TestPluginManagerOfNode(t *testing.T) {
 	assert.True(t, stack.PluginManager() == replacement)
 
 	require.NoError(t, stack.Start())
-	client, err := stack.Attach()
-	require.NoError(t, err)
+	client := stack.Attach()
 	defer client.Close()
 	var info map[string]interface{}
 	require.NoError(t, client.Call(&info, "admin_nodeInfo"))

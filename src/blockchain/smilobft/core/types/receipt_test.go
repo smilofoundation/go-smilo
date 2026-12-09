@@ -554,3 +554,54 @@ func clearComputedFieldsOnLogs(logs []*Log) []*Log {
 	}
 	return l
 }
+
+func receiptForJSONTests() *Receipt {
+	return &Receipt{
+		Type:              LegacyTxType,
+		Status:            ReceiptStatusSuccessful,
+		CumulativeGasUsed: 1,
+		Logs: []*Log{
+			{
+				Address: common.BytesToAddress([]byte{0x11}),
+				Topics:  []common.Hash{common.HexToHash("dead"), common.HexToHash("beef")},
+				Data:    []byte{0x01, 0x00, 0xff},
+			},
+		},
+		TxHash:            common.HexToHash("0x1234"),
+		ContractAddress:   common.BytesToAddress([]byte{0x01, 0x11, 0x11}),
+		GasUsed:           111111,
+		EffectiveGasPrice: big.NewInt(1000),
+		BlockHash:         common.BytesToHash([]byte{0x03, 0x14}),
+		BlockNumber:       big.NewInt(1),
+		TransactionIndex:  0,
+	}
+}
+
+// Test that we can marshal/unmarshal receipts to/from json without errors.
+// This also confirms that our test receipts contain all the required fields.
+func TestReceiptJSON(t *testing.T) {
+	r := receiptForJSONTests()
+	b, err := r.MarshalJSON()
+	if err != nil {
+		t.Fatal("error marshaling receipt to json:", err)
+	}
+	r2 := Receipt{}
+	if err := r2.UnmarshalJSON(b); err != nil {
+		t.Fatal("error unmarshaling receipt from json:", err)
+	}
+}
+
+// Test we can still parse receipt without EffectiveGasPrice for backwards compatibility, even
+// though it is required per the spec.
+func TestEffectiveGasPriceNotRequired(t *testing.T) {
+	r := receiptForJSONTests()
+	r.EffectiveGasPrice = nil
+	b, err := r.MarshalJSON()
+	if err != nil {
+		t.Fatal("error marshaling receipt to json:", err)
+	}
+	r2 := Receipt{}
+	if err := r2.UnmarshalJSON(b); err != nil {
+		t.Fatal("error unmarshaling receipt from json:", err)
+	}
+}

@@ -57,9 +57,9 @@ func TestValueToNewAccount(t *testing.T) {
 	nobody := common.HexToAddress("0x0b0d")
 	args := ethapi.CallArgs{From: &sender, To: &nobody, Value: (*hexutil.Big)(big.NewInt(1))}
 
-	_, err = ethapi.NewBlockChainAPI(backend).Call(context.Background(), args, latest, nil)
+	_, err = ethapi.NewBlockChainAPI(backend).Call(context.Background(), args, latest, nil, nil)
 	assert.NoError(t, err, "eth_call")
-	gas, err := ethapi.DoEstimateGas(context.Background(), backend, args, latest, 0)
+	gas, err := ethapi.DoEstimateGas(context.Background(), backend, args, latest, nil, 0)
 	assert.NoError(t, err, "eth_estimateGas")
 	assert.Equal(t, hexutil.Uint64(params.TxGas), gas)
 

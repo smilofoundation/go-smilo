@@ -32,6 +32,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/txpool"
+	"go-smilo/src/blockchain/smilobft/core/txpool/legacypool"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/les/downloader"
 	"go-smilo/src/blockchain/smilobft/light"
@@ -546,9 +547,9 @@ func TestTransactionStatusLes2(t *testing.T) {
 	if _, err := chain.InsertChain(first); err != nil {
 		t.Fatal(err)
 	}
-	config := txpool.DefaultConfig
+	config := legacypool.DefaultConfig
 	config.Journal = ""
-	pool := txpool.NewTxPool(config, params.TestChainConfig, chain)
+	pool := newTestTxPool(chain, config)
 	server.pm.txpool = pool
 	peer, _ := newTestPeer(t, "peer", 2, server.pm, true, 0)
 	defer peer.close()

@@ -12,7 +12,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/sportdao"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/config"
 	"go-smilo/src/blockchain/smilobft/core"
-	"go-smilo/src/blockchain/smilobft/core/txpool"
+	"go-smilo/src/blockchain/smilobft/core/txpool/legacypool"
 	"go-smilo/src/blockchain/smilobft/eth/downloader"
 	"go-smilo/src/blockchain/smilobft/eth/gasprice"
 	"go-smilo/src/blockchain/smilobft/miner"
@@ -58,7 +58,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		Istanbul                 istanbul.Config
 		SportDAO                 sportdao.Config
 		Tendermint               config.Config
-		TxPool                   txpool.Config
+		TxPool                   legacypool.Config
 		GPO                      gasprice.Config
 		EnablePreimageRecording  bool
 		EnableNodePermissionFlag bool
@@ -99,8 +99,6 @@ func (c Config) MarshalTOML() (interface{}, error) {
 	enc.DatabaseCache = c.DatabaseCache
 	enc.DatabaseFreezer = c.DatabaseFreezer
 	enc.TrieCleanCache = c.TrieCleanCache
-	enc.TrieCleanCacheJournal = c.TrieCleanCacheJournal
-	enc.TrieCleanCacheRejournal = c.TrieCleanCacheRejournal
 	enc.TrieDirtyCache = c.TrieDirtyCache
 	enc.TrieTimeout = c.TrieTimeout
 	enc.SnapshotCache = c.SnapshotCache
@@ -168,7 +166,7 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		Istanbul                 *istanbul.Config
 		SportDAO                 *sportdao.Config
 		Tendermint               *config.Config
-		TxPool                   *txpool.Config
+		TxPool                   *legacypool.Config
 		GPO                      *gasprice.Config
 		EnablePreimageRecording  *bool
 		EnableNodePermissionFlag *bool
@@ -255,12 +253,6 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	}
 	if dec.TrieCleanCache != nil {
 		c.TrieCleanCache = *dec.TrieCleanCache
-	}
-	if dec.TrieCleanCacheJournal != nil {
-		c.TrieCleanCacheJournal = *dec.TrieCleanCacheJournal
-	}
-	if dec.TrieCleanCacheRejournal != nil {
-		c.TrieCleanCacheRejournal = *dec.TrieCleanCacheRejournal
 	}
 	if dec.TrieDirtyCache != nil {
 		c.TrieDirtyCache = *dec.TrieDirtyCache

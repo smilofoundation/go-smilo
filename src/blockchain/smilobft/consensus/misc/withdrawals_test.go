@@ -12,7 +12,7 @@ import (
 
 func TestVerifyWithdrawalsHash(t *testing.T) {
 	forkTime := uint64(100)
-	config := &params.ChainConfig{ChainID: big.NewInt(1), ShanghaiTime: &forkTime}
+	config := &params.ChainConfig{ChainID: big.NewInt(1), LondonBlock: new(big.Int), ShanghaiTime: &forkTime}
 	other := common.Hash{1}
 	cases := []struct {
 		name    string
@@ -27,27 +27,27 @@ func TestVerifyWithdrawalsHash(t *testing.T) {
 		{"at the fork, another root", 100, &other, true},
 	}
 	for _, c := range cases {
-		err := VerifyWithdrawalsHash(config, &types.Header{Time: c.time, WithdrawalsHash: c.hash})
+		err := VerifyWithdrawalsHash(config, &types.Header{Number: big.NewInt(1), Time: c.time, WithdrawalsHash: c.hash})
 		if (err != nil) != c.wantErr {
 			t.Errorf("%s: got %v, want error %v", c.name, err, c.wantErr)
 		}
 	}
 	// a chain without the fork never has the hash
 	nofork := &params.ChainConfig{ChainID: big.NewInt(1)}
-	if err := VerifyWithdrawalsHash(nofork, &types.Header{Time: 1 << 40}); err != nil {
+	if err := VerifyWithdrawalsHash(nofork, &types.Header{Number: big.NewInt(1), Time: 1 << 40}); err != nil {
 		t.Errorf("no fork, no hash: %v", err)
 	}
-	if err := VerifyWithdrawalsHash(nofork, &types.Header{Time: 1 << 40, WithdrawalsHash: &types.EmptyRootHash}); err == nil {
+	if err := VerifyWithdrawalsHash(nofork, &types.Header{Number: big.NewInt(1), Time: 1 << 40, WithdrawalsHash: &types.EmptyRootHash}); err == nil {
 		t.Error("no fork, a hash: want an error")
 	}
 	// the engines which have no Shanghai at all
-	if err := VerifyNoWithdrawals(config, &types.Header{Time: 100}, "clique"); err == nil {
+	if err := VerifyNoWithdrawals(config, &types.Header{Number: big.NewInt(1), Time: 100}, "clique"); err == nil {
 		t.Error("clique at the fork: want an error")
 	}
-	if err := VerifyNoWithdrawals(config, &types.Header{Time: 99, WithdrawalsHash: &types.EmptyRootHash}, "clique"); err == nil {
+	if err := VerifyNoWithdrawals(config, &types.Header{Number: big.NewInt(1), Time: 99, WithdrawalsHash: &types.EmptyRootHash}, "clique"); err == nil {
 		t.Error("clique with a hash: want an error")
 	}
-	if err := VerifyNoWithdrawals(config, &types.Header{Time: 99}, "clique"); err != nil {
+	if err := VerifyNoWithdrawals(config, &types.Header{Number: big.NewInt(1), Time: 99}, "clique"); err != nil {
 		t.Errorf("clique before the fork: %v", err)
 	}
 }

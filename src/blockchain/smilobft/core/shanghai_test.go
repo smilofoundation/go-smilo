@@ -48,6 +48,7 @@ func TestShanghaiInitCodeLimit(t *testing.T) {
 	config := feeTestConfig(func(c *params.ChainConfig) {
 		c.Sport = &params.SportConfig{}
 		c.ShanghaiTime = &forkTime
+		c.LondonBlock = new(big.Int) // the timestamp forks need London
 	})
 	apply := func(time int64, size int) error {
 		statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
@@ -56,7 +57,7 @@ func TestShanghaiInitCodeLimit(t *testing.T) {
 		evm := vm.NewEVM(vm.BlockContext{
 			CanTransfer: CanTransfer, Transfer: Transfer, GetHash: func(uint64) common.Hash { return common.Hash{} },
 			Coinbase: coinbase, BlockNumber: big.NewInt(1000), Time: big.NewInt(time), GasLimit: math.MaxUint64,
-			Difficulty: big.NewInt(1),
+			Difficulty: big.NewInt(1), BaseFee: big.NewInt(0),
 		}, vm.TxContext{Origin: from, GasPrice: big.NewInt(0)}, statedb, statedb, config, vm.Config{})
 		msg := newTestMessage(from, nil, 0, new(big.Int), 30_000_000, big.NewInt(0), big.NewInt(0), big.NewInt(0), make([]byte, size), nil, true)
 		_, err = ApplyMessage(evm, msg, new(GasPool).AddGas(30_000_000))
@@ -80,7 +81,7 @@ func TestValidateBodyWithdrawals(t *testing.T) {
 	parent := blockchain.CurrentBlock()
 	header := func(hash *common.Hash) *types.Header {
 		return &types.Header{
-			ParentHash: parent.Hash(), Number: new(big.Int).Add(parent.Number, big.NewInt(1)), Difficulty: big.NewInt(1),
+			ParentHash: parent.Hash(), Number: new(big.Int).Add(parent.Number, big.NewInt(1)), Difficulty: big.NewInt(1), BaseFee: big.NewInt(0),
 			GasLimit: parent.GasLimit, Time: parent.Time + 1, UncleHash: types.EmptyUncleHash, TxHash: types.EmptyRootHash,
 			WithdrawalsHash: hash,
 		}

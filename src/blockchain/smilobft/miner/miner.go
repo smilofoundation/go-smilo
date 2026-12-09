@@ -264,7 +264,8 @@ func (self *Miner) Pending() (*types.Block, *state.StateDB, *state.StateDB) {
 	return self.worker.pending()
 }
 
-// PendingBlock returns the currently pending block.
+// PendingBlock returns the currently pending block. The returned block can be
+// nil in case the pending block is not initialized.
 //
 // Note, to access both the pending block and the pending state
 // simultaneously, please use Pending(), as the pending state can

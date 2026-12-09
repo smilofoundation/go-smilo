@@ -18,11 +18,13 @@ package node
 
 import (
 	"crypto/ecdsa"
+	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/plugin"
 	"io/ioutil"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -238,6 +240,12 @@ type Config struct {
 	// AllowUnprotectedTxs allows non EIP-155 protected transactions to be send over RPC.
 	AllowUnprotectedTxs bool `toml:",omitempty"`
 
+	// BatchRequestLimit is the maximum number of requests in a batch.
+	BatchRequestLimit int `toml:",omitempty"`
+
+	// BatchResponseMaxSize is the maximum number of bytes returned from a batched rpc call.
+	BatchResponseMaxSize int `toml:",omitempty"`
+
 	// JWTSecret is the path to the hex-encoded jwt secret.
 	JWTSecret string `toml:",omitempty"`
 
@@ -348,7 +356,7 @@ func (c *Config) HTTPEndpoint() string {
 	if c.HTTPHost == "" {
 		return ""
 	}
-	return fmt.Sprintf("%s:%d", c.HTTPHost, c.HTTPPort)
+	return net.JoinHostPort(c.HTTPHost, fmt.Sprintf("%d", c.HTTPPort))
 }
 
 // DefaultHTTPEndpoint returns the HTTP endpoint used by default.
@@ -363,7 +371,7 @@ func (c *Config) WSEndpoint() string {
 	if c.WSHost == "" {
 		return ""
 	}
-	return fmt.Sprintf("%s:%d", c.WSHost, c.WSPort)
+	return net.JoinHostPort(c.WSHost, fmt.Sprintf("%d", c.WSPort))
 }
 
 // DefaultWSEndpoint returns the websocket endpoint used by default.
@@ -658,6 +666,21 @@ func (c *Config) IsPermissionEnabled() bool {
 		return true
 	}
 	return false
+}
+
+// NewAccountManager creates an account manager with the backends of the configuration, without
+// a node: the account commands of geth do not read the chain data, so they need no lock on the data
+// directory and can run while another geth process runs. It needs a keystore directory.
+func NewAccountManager(conf *Config) (*accounts.Manager, error) {
+	_, _, keydir, err := conf.AccountConfig()
+	if err != nil {
+		return nil, err
+	}
+	if keydir == "" {
+		return nil, errors.New("can't use an ephemeral directory as keystore path")
+	}
+	am, _, err := makeAccountManager(conf)
+	return am, err
 }
 
 func makeAccountManager(conf *Config) (*accounts.Manager, string, error) {

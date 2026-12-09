@@ -140,8 +140,7 @@ func TestAutoMiningForRemovedValidator(t *testing.T) {
 }
 
 func miningChecker(t *testing.T, autonity *testNode, isMining bool) {
-	c, err := autonity.node.Attach()
-	require.NoError(t, err)
+	c := autonity.node.Attach()
 	client := ethclient.NewClient(c)
 	defer client.Close()
 	mining, err := client.IsMining(context.Background())

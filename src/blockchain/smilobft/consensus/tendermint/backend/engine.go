@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	"bytes"
 	"context"
 	"errors"
@@ -172,7 +173,7 @@ func (sb *Backend) verifyHeader(config *params.ChainConfig, header *types.Header
 	// Autonity runs with London from genesis. go-smilo has London off in every network (SmiloPay pays the
 	// gas), so the EIP-1559 attributes are checked only where a chain config turns the fork on.
 	if config.IsLondon(header.Number) {
-		if err := misc.VerifyEip1559Header(config, parent, header); err != nil {
+		if err := eip1559.VerifyEIP1559Header(config, parent, header); err != nil {
 			// Verify the header's EIP-1559 attributes.
 			return err
 		}

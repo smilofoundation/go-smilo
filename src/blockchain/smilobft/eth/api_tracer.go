@@ -79,6 +79,7 @@ type StdTraceConfig struct {
 
 // txTraceResult is the result of a single transaction trace.
 type txTraceResult struct {
+	TxHash common.Hash `json:"txHash"`           // transaction hash
 	Result interface{} `json:"result,omitempty"` // Trace results produced by the tracer
 	Error  string      `json:"error,omitempty"`  // Trace failure produced by the tracer
 }
@@ -219,14 +220,14 @@ func (api *DebugAPI) traceChain(ctx context.Context, start, end *types.Block, co
 					msg, _ := core.TransactionToMessage(tx, signer, task.block.BaseFee())
 					res, err := api.traceTx(ctx, msg, &tracers.Context{BlockHash: task.block.Hash(), BlockNumber: task.block.Number(), TxIndex: i, TxHash: tx.Hash()}, blockCtx, task.statedb, task.privateStateDb, config)
 					if err != nil {
-						task.results[i] = &txTraceResult{Error: err.Error()}
+						task.results[i] = &txTraceResult{TxHash: tx.Hash(), Error: err.Error()}
 						log.Warn("Tracing failed", "hash", tx.Hash(), "block", task.block.NumberU64(), "err", err)
 						break
 					}
 					// Only delete empty objects if EIP158/161 (a.k.a Spurious Dragon) is in effect
 					task.statedb.Finalise(api.eth.blockchain.Config().IsEIP158(task.block.Number()))
 					task.privateStateDb.Finalise(api.eth.blockchain.Config().IsEIP158(task.block.Number()))
-					task.results[i] = &txTraceResult{Result: res}
+					task.results[i] = &txTraceResult{TxHash: tx.Hash(), Result: res}
 				}
 				// Stream the result back to the user or abort on teardown
 				select {
@@ -496,7 +497,7 @@ func (api *DebugAPI) traceBlock(ctx context.Context, block *types.Block, config 
 			if err != nil {
 				return nil, err
 			}
-			results[i] = &txTraceResult{Result: res}
+			results[i] = &txTraceResult{TxHash: tx.Hash(), Result: res}
 			// Finalize the state so any modifications are written to the trie
 			// Only delete empty objects if EIP158/161 (a.k.a Spurious Dragon) is in effect
 			statedb.Finalise(is158)
@@ -528,10 +529,10 @@ func (api *DebugAPI) traceBlock(ctx context.Context, block *types.Block, config 
 				msg, _ := core.TransactionToMessage(txs[task.index], signer, block.BaseFee())
 				res, err := api.traceTx(ctx, msg, &tracers.Context{BlockHash: block.Hash(), BlockNumber: block.Number(), TxIndex: task.index, TxHash: txs[task.index].Hash()}, blockCtx, task.statedb, task.privateStateDb, config)
 				if err != nil {
-					results[task.index] = &txTraceResult{Error: err.Error()}
+					results[task.index] = &txTraceResult{TxHash: txs[task.index].Hash(), Error: err.Error()}
 					continue
 				}
-				results[task.index] = &txTraceResult{Result: res}
+				results[task.index] = &txTraceResult{TxHash: txs[task.index].Hash(), Result: res}
 			}
 		}()
 	}

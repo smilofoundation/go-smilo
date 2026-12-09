@@ -130,6 +130,29 @@ func defaultNodeConfig() node.Config {
 	return cfg
 }
 
+// loadBaseConfig loads the gethConfig based on the given command line
+// parameters and config file.
+func loadBaseConfig(ctx *cli.Context) gethConfig {
+	// Load defaults.
+	cfg := gethConfig{
+		Eth:     ethconfig.Defaults,
+		Shh:     whisper.DefaultConfig,
+		Node:    defaultNodeConfig(),
+		Metrics: metrics.DefaultConfig,
+	}
+
+	// Load config file.
+	if file := ctx.String(configFileFlag.Name); file != "" {
+		if err := loadConfig(file, &cfg); err != nil {
+			utils.Fatalf("%v", err)
+		}
+	}
+
+	// Apply flags.
+	utils.SetNodeConfig(ctx, &cfg.Node)
+	return cfg
+}
+
 // makeConfigNode loads geth configuration and creates a blank node instance.
 func makeConfigNode(ctx *cli.Context) (*node.Node, gethConfig) {
 
@@ -149,29 +172,13 @@ func makeConfigNode(ctx *cli.Context) (*node.Node, gethConfig) {
                                                                               
 `)
 
-	// Load defaults.
-	cfg := gethConfig{
-		Eth:     ethconfig.Defaults,
-		Shh:     whisper.DefaultConfig,
-		Node:    defaultNodeConfig(),
-		Metrics: metrics.DefaultConfig,
-	}
-
-	// Load config file.
-	if file := ctx.String(configFileFlag.Name); file != "" {
-		if err := loadConfig(file, &cfg); err != nil {
-			utils.Fatalf("%v", err)
-		}
-	}
-
 	if !ctx.Bool(utils.SportFlag.Name) && !ctx.Bool(utils.TestnetFlag.Name) {
 		log.Error("Failed to start Smilo network. Please use --sport (mainnet) or --testnet (testnet)")
 	} else {
 		log.Info("Starting Smilo network, ", "sport", ctx.String(utils.SportFlag.Name), "testnet", ctx.String(utils.TestnetFlag.Name))
 	}
 
-	// Apply flags.
-	utils.SetNodeConfig(ctx, &cfg.Node)
+	cfg := loadBaseConfig(ctx)
 	stack, err := node.New(&cfg.Node)
 	if err != nil {
 		utils.Fatalf("Failed to create the protocol stack: %v", err)
@@ -348,6 +355,10 @@ func deprecated(field string) bool {
 	case "ethconfig.Config.EVMInterpreter":
 		return true
 	case "ethconfig.Config.EWASMInterpreter":
+		return true
+	case "ethconfig.Config.TrieCleanCacheJournal":
+		return true
+	case "ethconfig.Config.TrieCleanCacheRejournal":
 		return true
 	default:
 		return false

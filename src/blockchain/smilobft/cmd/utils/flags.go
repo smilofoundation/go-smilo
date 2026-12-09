@@ -31,6 +31,7 @@ import (
 	"io"
 	"math"
 	"math/big"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -60,8 +61,8 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/clique"
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/core"
-	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
+	"go-smilo/src/blockchain/smilobft/core/txpool/legacypool"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/eth"
 	ethcatalyst "go-smilo/src/blockchain/smilobft/eth/catalyst"
@@ -279,49 +280,41 @@ var (
 	}
 	// Ethash settings
 	EthashCacheDirFlag = &flags.DirectoryFlag{
-		Name:     "ethash.cachedir",
-		Usage:    "Directory to store the ethash verification caches (default = inside the datadir)",
-		Category: flags.EthashCategory,
+		Name:  "ethash.cachedir",
+		Usage: "Directory to store the ethash verification caches (default = inside the datadir)",
 	}
 	EthashCachesInMemoryFlag = &cli.IntFlag{
-		Name:     "ethash.cachesinmem",
-		Usage:    "Number of recent ethash caches to keep in memory (16MB each)",
-		Value:    ethconfig.Defaults.Ethash.CachesInMem,
-		Category: flags.EthashCategory,
+		Name:  "ethash.cachesinmem",
+		Usage: "Number of recent ethash caches to keep in memory (16MB each)",
+		Value: ethconfig.Defaults.Ethash.CachesInMem,
 	}
 	EthashCachesOnDiskFlag = &cli.IntFlag{
-		Name:     "ethash.cachesondisk",
-		Usage:    "Number of recent ethash caches to keep on disk (16MB each)",
-		Value:    ethconfig.Defaults.Ethash.CachesOnDisk,
-		Category: flags.EthashCategory,
+		Name:  "ethash.cachesondisk",
+		Usage: "Number of recent ethash caches to keep on disk (16MB each)",
+		Value: ethconfig.Defaults.Ethash.CachesOnDisk,
 	}
 	EthashCachesLockMmapFlag = &cli.BoolFlag{
-		Name:     "ethash.cacheslockmmap",
-		Usage:    "Lock memory maps of recent ethash caches",
-		Category: flags.EthashCategory,
+		Name:  "ethash.cacheslockmmap",
+		Usage: "Lock memory maps of recent ethash caches",
 	}
 	EthashDatasetDirFlag = &flags.DirectoryFlag{
-		Name:     "ethash.dagdir",
-		Usage:    "Directory to store the ethash mining DAGs",
-		Value:    flags.DirectoryString(ethconfig.Defaults.Ethash.DatasetDir),
-		Category: flags.EthashCategory,
+		Name:  "ethash.dagdir",
+		Usage: "Directory to store the ethash mining DAGs",
+		Value: flags.DirectoryString(ethconfig.Defaults.Ethash.DatasetDir),
 	}
 	EthashDatasetsInMemoryFlag = &cli.IntFlag{
-		Name:     "ethash.dagsinmem",
-		Usage:    "Number of recent ethash mining DAGs to keep in memory (1+GB each)",
-		Value:    ethconfig.Defaults.Ethash.DatasetsInMem,
-		Category: flags.EthashCategory,
+		Name:  "ethash.dagsinmem",
+		Usage: "Number of recent ethash mining DAGs to keep in memory (1+GB each)",
+		Value: ethconfig.Defaults.Ethash.DatasetsInMem,
 	}
 	EthashDatasetsOnDiskFlag = &cli.IntFlag{
-		Name:     "ethash.dagsondisk",
-		Usage:    "Number of recent ethash mining DAGs to keep on disk (1+GB each)",
-		Value:    ethconfig.Defaults.Ethash.DatasetsOnDisk,
-		Category: flags.EthashCategory,
+		Name:  "ethash.dagsondisk",
+		Usage: "Number of recent ethash mining DAGs to keep on disk (1+GB each)",
+		Value: ethconfig.Defaults.Ethash.DatasetsOnDisk,
 	}
 	EthashDatasetsLockMmapFlag = &cli.BoolFlag{
-		Name:     "ethash.dagslockmmap",
-		Usage:    "Lock memory maps for recent ethash mining DAGs",
-		Category: flags.EthashCategory,
+		Name:  "ethash.dagslockmmap",
+		Usage: "Lock memory maps for recent ethash mining DAGs",
 	}
 
 	// Transaction pool settings
@@ -336,7 +329,7 @@ var (
 	TxPoolJournalFlag = &cli.StringFlag{
 		Name:  "txpool.journal",
 		Usage: "Disk journal for local transaction to survive node restarts",
-		Value: txpool.DefaultConfig.Journal,
+		Value: legacypool.DefaultConfig.Journal,
 	}
 	TxPoolBlacklistFlag = &cli.StringFlag{
 		Name:  "txpool.blacklist",
@@ -345,7 +338,7 @@ var (
 	TxPoolRejournalFlag = &cli.DurationFlag{
 		Name:  "txpool.rejournal",
 		Usage: "Time interval to regenerate the local transaction journal",
-		Value: txpool.DefaultConfig.Rejournal,
+		Value: legacypool.DefaultConfig.Rejournal,
 	}
 	TxPoolPriceLimitFlag = &cli.Uint64Flag{
 		Name:  "txpool.pricelimit",
@@ -382,70 +375,48 @@ var (
 		Usage: "Maximum amount of time non-executable transaction are queued",
 		Value: ethconfig.Defaults.TxPool.Lifetime,
 	}
-
 	// Performance tuning settings
 	CacheFlag = &cli.IntFlag{
-		Name:     "cache",
-		Usage:    "Megabytes of memory allocated to internal caching (default = 4096 mainnet full node, 128 light mode)",
-		Value:    1024,
-		Category: flags.PerfCategory,
+		Name:  "cache",
+		Usage: "Megabytes of memory allocated to internal caching (default = 4096 mainnet full node, 128 light mode)",
+		Value: 1024,
 	}
 	CacheDatabaseFlag = &cli.IntFlag{
-		Name:     "cache.database",
-		Usage:    "Percentage of cache memory allowance to use for database io",
-		Value:    50,
-		Category: flags.PerfCategory,
+		Name:  "cache.database",
+		Usage: "Percentage of cache memory allowance to use for database io",
+		Value: 50,
 	}
 	CacheTrieFlag = &cli.IntFlag{
-		Name:     "cache.trie",
-		Usage:    "Percentage of cache memory allowance to use for trie caching (default = 15% full mode, 30% archive mode)",
-		Value:    15,
-		Category: flags.PerfCategory,
-	}
-	CacheTrieJournalFlag = &cli.StringFlag{
-		Name:     "cache.trie.journal",
-		Usage:    "Disk journal directory for trie cache to survive node restarts",
-		Value:    ethconfig.Defaults.TrieCleanCacheJournal,
-		Category: flags.PerfCategory,
-	}
-	CacheTrieRejournalFlag = &cli.DurationFlag{
-		Name:     "cache.trie.rejournal",
-		Usage:    "Time interval to regenerate the trie cache journal",
-		Value:    ethconfig.Defaults.TrieCleanCacheRejournal,
-		Category: flags.PerfCategory,
+		Name:  "cache.trie",
+		Usage: "Percentage of cache memory allowance to use for trie caching (default = 15% full mode, 30% archive mode)",
+		Value: 15,
 	}
 	CacheGCFlag = &cli.IntFlag{
-		Name:     "cache.gc",
-		Usage:    "Percentage of cache memory allowance to use for trie pruning (default = 25% full mode, 0% archive mode)",
-		Value:    25,
-		Category: flags.PerfCategory,
+		Name:  "cache.gc",
+		Usage: "Percentage of cache memory allowance to use for trie pruning (default = 25% full mode, 0% archive mode)",
+		Value: 25,
 	}
 	CacheSnapshotFlag = &cli.IntFlag{
-		Name:     "cache.snapshot",
-		Usage:    "Percentage of cache memory allowance to use for snapshot caching (default = 10% full mode, 20% archive mode)",
-		Value:    10,
-		Category: flags.PerfCategory,
+		Name:  "cache.snapshot",
+		Usage: "Percentage of cache memory allowance to use for snapshot caching (default = 10% full mode, 20% archive mode)",
+		Value: 10,
 	}
 	CacheNoPrefetchFlag = &cli.BoolFlag{
-		Name:     "cache.noprefetch",
-		Usage:    "Disable heuristic state prefetch during block import (less CPU and disk IO, more time waiting for data)",
-		Category: flags.PerfCategory,
+		Name:  "cache.noprefetch",
+		Usage: "Disable heuristic state prefetch during block import (less CPU and disk IO, more time waiting for data)",
 	}
 	CachePreimagesFlag = &cli.BoolFlag{
-		Name:     "cache.preimages",
-		Usage:    "Enable recording the SHA3/keccak preimages of trie keys",
-		Category: flags.PerfCategory,
+		Name:  "cache.preimages",
+		Usage: "Enable recording the SHA3/keccak preimages of trie keys",
 	}
 	CacheLogSizeFlag = &cli.IntFlag{
-		Name:     "cache.blocklogs",
-		Usage:    "Size (in number of blocks) of the log cache for filtering",
-		Category: flags.PerfCategory,
-		Value:    ethconfig.Defaults.FilterLogCacheSize,
+		Name:  "cache.blocklogs",
+		Usage: "Size (in number of blocks) of the log cache for filtering",
+		Value: ethconfig.Defaults.FilterLogCacheSize,
 	}
 	FDLimitFlag = &cli.IntFlag{
-		Name:     "fdlimit",
-		Usage:    "Raise the open file descriptor resource limit (default = system fd limit)",
-		Category: flags.PerfCategory,
+		Name:  "fdlimit",
+		Usage: "Raise the open file descriptor resource limit (default = system fd limit)",
 	}
 
 	// Miner settings
@@ -498,220 +469,193 @@ var (
 
 	// Account settings
 	UnlockedAccountFlag = &cli.StringFlag{
-		Name:     "unlock",
-		Usage:    "Comma separated list of accounts to unlock",
-		Value:    "",
-		Category: flags.AccountCategory,
+		Name:  "unlock",
+		Usage: "Comma separated list of accounts to unlock",
+		Value: "",
 	}
 	PasswordFileFlag = &cli.PathFlag{
 		Name:      "password",
 		Usage:     "Password file to use for non-interactive password input",
 		TakesFile: true,
-		Category:  flags.AccountCategory,
 	}
 	ExternalSignerFlag = &cli.StringFlag{
-		Name:     "signer",
-		Usage:    "External signer (url or path to ipc file)",
-		Value:    "",
-		Category: flags.AccountCategory,
+		Name:  "signer",
+		Usage: "External signer (url or path to ipc file)",
+		Value: "",
 	}
 	InsecureUnlockAllowedFlag = &cli.BoolFlag{
-		Name:     "allow-insecure-unlock",
-		Usage:    "Allow insecure account unlocking when account-related RPCs are exposed by http",
-		Category: flags.AccountCategory,
+		Name:  "allow-insecure-unlock",
+		Usage: "Allow insecure account unlocking when account-related RPCs are exposed by http",
 	}
 
 	// EVM settings
 	VMEnableDebugFlag = &cli.BoolFlag{
-		Name:     "vmdebug",
-		Usage:    "Record information useful for VM and contract debugging",
-		Category: flags.VMCategory,
+		Name:  "vmdebug",
+		Usage: "Record information useful for VM and contract debugging",
 	}
 
 	// API options.
 	RPCGlobalGasCapFlag = &cli.Uint64Flag{
-		Name:     "rpc.gascap",
-		Usage:    "Sets a cap on gas that can be used in eth_call/estimateGas (0=infinite)",
-		Value:    ethconfig.Defaults.RPCGasCap,
-		Category: flags.APICategory,
+		Name:  "rpc.gascap",
+		Usage: "Sets a cap on gas that can be used in eth_call/estimateGas (0=infinite)",
+		Value: ethconfig.Defaults.RPCGasCap,
 	}
 	RPCGlobalEVMTimeoutFlag = &cli.DurationFlag{
-		Name:     "rpc.evmtimeout",
-		Usage:    "Sets a timeout used for eth_call (0=infinite)",
-		Value:    ethconfig.Defaults.RPCEVMTimeout,
-		Category: flags.APICategory,
+		Name:  "rpc.evmtimeout",
+		Usage: "Sets a timeout used for eth_call (0=infinite)",
+		Value: ethconfig.Defaults.RPCEVMTimeout,
 	}
 	RPCGlobalTxFeeCapFlag = &cli.Float64Flag{
-		Name:     "rpc.txfeecap",
-		Usage:    "Sets a cap on transaction fee (in ether) that can be sent via the RPC APIs (0 = no cap)",
-		Value:    ethconfig.Defaults.RPCTxFeeCap,
-		Category: flags.APICategory,
+		Name:  "rpc.txfeecap",
+		Usage: "Sets a cap on transaction fee (in ether) that can be sent via the RPC APIs (0 = no cap)",
+		Value: ethconfig.Defaults.RPCTxFeeCap,
 	}
 	// Authenticated RPC HTTP settings
 	// Logging and debug settings
 	EthStatsURLFlag = &cli.StringFlag{
-		Name:     "ethstats",
-		Usage:    "Reporting URL of a ethstats service (nodename:secret@host:port)",
-		Category: flags.MetricsCategory,
+		Name:  "ethstats",
+		Usage: "Reporting URL of a ethstats service (nodename:secret@host:port)",
 	}
 	FakePoWFlag = &cli.BoolFlag{
-		Name:     "fakepow",
-		Usage:    "Disables proof-of-work verification",
-		Category: flags.LoggingCategory,
+		Name:  "fakepow",
+		Usage: "Disables proof-of-work verification",
 	}
 	NoCompactionFlag = &cli.BoolFlag{
-		Name:     "nocompaction",
-		Usage:    "Disables db compaction after import",
-		Category: flags.LoggingCategory,
+		Name:  "nocompaction",
+		Usage: "Disables db compaction after import",
 	}
 
 	IgnoreLegacyReceiptsFlag = &cli.BoolFlag{
-		Name:     "ignore-legacy-receipts",
-		Usage:    "Geth will start up even if there are legacy receipts in freezer",
-		Category: flags.MiscCategory,
+		Name:  "ignore-legacy-receipts",
+		Usage: "Geth will start up even if there are legacy receipts in freezer",
 	}
 
 	// RPC settings
 	IPCDisabledFlag = &cli.BoolFlag{
-		Name:     "ipcdisable",
-		Usage:    "Disable the IPC-RPC server",
-		Category: flags.APICategory,
+		Name:  "ipcdisable",
+		Usage: "Disable the IPC-RPC server",
 	}
 	IPCPathFlag = &flags.DirectoryFlag{
-		Name:     "ipcpath",
-		Usage:    "Filename for IPC socket/pipe within the datadir (explicit paths escape it)",
-		Category: flags.APICategory,
+		Name:  "ipcpath",
+		Usage: "Filename for IPC socket/pipe within the datadir (explicit paths escape it)",
 	}
 	HTTPEnabledFlag = &cli.BoolFlag{
-		Name:     "http",
-		Usage:    "Enable the HTTP-RPC server",
-		Category: flags.APICategory,
+		Name:  "http",
+		Usage: "Enable the HTTP-RPC server",
 	}
 	HTTPListenAddrFlag = &cli.StringFlag{
-		Name:     "http.addr",
-		Usage:    "HTTP-RPC server listening interface",
-		Value:    node.DefaultHTTPHost,
-		Category: flags.APICategory,
+		Name:  "http.addr",
+		Usage: "HTTP-RPC server listening interface",
+		Value: node.DefaultHTTPHost,
 	}
 	HTTPPortFlag = &cli.IntFlag{
-		Name:     "http.port",
-		Usage:    "HTTP-RPC server listening port",
-		Value:    node.DefaultHTTPPort,
-		Category: flags.APICategory,
+		Name:  "http.port",
+		Usage: "HTTP-RPC server listening port",
+		Value: node.DefaultHTTPPort,
 	}
 	HTTPCORSDomainFlag = &cli.StringFlag{
-		Name:     "http.corsdomain",
-		Usage:    "Comma separated list of domains from which to accept cross origin requests (browser enforced)",
-		Value:    "",
-		Category: flags.APICategory,
+		Name:  "http.corsdomain",
+		Usage: "Comma separated list of domains from which to accept cross origin requests (browser enforced)",
+		Value: "",
 	}
 	HTTPVirtualHostsFlag = &cli.StringFlag{
-		Name:     "http.vhosts",
-		Usage:    "Comma separated list of virtual hostnames from which to accept requests (server enforced). Accepts '*' wildcard.",
-		Value:    strings.Join(node.DefaultConfig.HTTPVirtualHosts, ","),
-		Category: flags.APICategory,
+		Name:  "http.vhosts",
+		Usage: "Comma separated list of virtual hostnames from which to accept requests (server enforced). Accepts '*' wildcard.",
+		Value: strings.Join(node.DefaultConfig.HTTPVirtualHosts, ","),
 	}
 	HTTPApiFlag = &cli.StringFlag{
-		Name:     "http.api",
-		Usage:    "API's offered over the HTTP-RPC interface",
-		Value:    "",
-		Category: flags.APICategory,
+		Name:  "http.api",
+		Usage: "API's offered over the HTTP-RPC interface",
+		Value: "",
 	}
 	HTTPPathPrefixFlag = &cli.StringFlag{
-		Name:     "http.rpcprefix",
-		Usage:    "HTTP path path prefix on which JSON-RPC is served. Use '/' to serve on all paths.",
-		Value:    "",
-		Category: flags.APICategory,
+		Name:  "http.rpcprefix",
+		Usage: "HTTP path path prefix on which JSON-RPC is served. Use '/' to serve on all paths.",
+		Value: "",
 	}
 	AuthListenFlag = &cli.StringFlag{
-		Name:     "authrpc.addr",
-		Usage:    "Listening address for authenticated APIs",
-		Value:    node.DefaultConfig.AuthAddr,
-		Category: flags.APICategory,
+		Name:  "authrpc.addr",
+		Usage: "Listening address for authenticated APIs",
+		Value: node.DefaultConfig.AuthAddr,
 	}
 	AuthPortFlag = &cli.IntFlag{
-		Name:     "authrpc.port",
-		Usage:    "Listening port for authenticated APIs",
-		Value:    node.DefaultConfig.AuthPort,
-		Category: flags.APICategory,
+		Name:  "authrpc.port",
+		Usage: "Listening port for authenticated APIs",
+		Value: node.DefaultConfig.AuthPort,
 	}
 	AuthVirtualHostsFlag = &cli.StringFlag{
-		Name:     "authrpc.vhosts",
-		Usage:    "Comma separated list of virtual hostnames from which to accept requests (server enforced). Accepts '*' wildcard.",
-		Value:    strings.Join(node.DefaultConfig.AuthVirtualHosts, ","),
-		Category: flags.APICategory,
+		Name:  "authrpc.vhosts",
+		Usage: "Comma separated list of virtual hostnames from which to accept requests (server enforced). Accepts '*' wildcard.",
+		Value: strings.Join(node.DefaultConfig.AuthVirtualHosts, ","),
 	}
 	JWTSecretFlag = &flags.DirectoryFlag{
-		Name:     "authrpc.jwtsecret",
-		Usage:    "Path to a JWT secret to use for authenticated RPC endpoints",
-		Category: flags.APICategory,
+		Name:  "authrpc.jwtsecret",
+		Usage: "Path to a JWT secret to use for authenticated RPC endpoints",
 	}
 	GraphQLEnabledFlag = &cli.BoolFlag{
-		Name:     "graphql",
-		Usage:    "Enable GraphQL on the HTTP-RPC server. Note that GraphQL can only be started if an HTTP server is started as well.",
-		Category: flags.APICategory,
+		Name:  "graphql",
+		Usage: "Enable GraphQL on the HTTP-RPC server. Note that GraphQL can only be started if an HTTP server is started as well.",
 	}
 	GraphQLCORSDomainFlag = &cli.StringFlag{
-		Name:     "graphql.corsdomain",
-		Usage:    "Comma separated list of domains from which to accept cross origin requests (browser enforced)",
-		Value:    "",
-		Category: flags.APICategory,
+		Name:  "graphql.corsdomain",
+		Usage: "Comma separated list of domains from which to accept cross origin requests (browser enforced)",
+		Value: "",
 	}
 	GraphQLVirtualHostsFlag = &cli.StringFlag{
-		Name:     "graphql.vhosts",
-		Usage:    "Comma separated list of virtual hostnames from which to accept requests (server enforced). Accepts '*' wildcard.",
-		Value:    strings.Join(node.DefaultConfig.GraphQLVirtualHosts, ","),
-		Category: flags.APICategory,
+		Name:  "graphql.vhosts",
+		Usage: "Comma separated list of virtual hostnames from which to accept requests (server enforced). Accepts '*' wildcard.",
+		Value: strings.Join(node.DefaultConfig.GraphQLVirtualHosts, ","),
 	}
 	WSEnabledFlag = &cli.BoolFlag{
-		Name:     "ws",
-		Usage:    "Enable the WS-RPC server",
-		Category: flags.APICategory,
+		Name:  "ws",
+		Usage: "Enable the WS-RPC server",
 	}
 	WSListenAddrFlag = &cli.StringFlag{
-		Name:     "ws.addr",
-		Usage:    "WS-RPC server listening interface",
-		Value:    node.DefaultWSHost,
-		Category: flags.APICategory,
+		Name:  "ws.addr",
+		Usage: "WS-RPC server listening interface",
+		Value: node.DefaultWSHost,
 	}
 	WSPortFlag = &cli.IntFlag{
-		Name:     "ws.port",
-		Usage:    "WS-RPC server listening port",
-		Value:    node.DefaultWSPort,
-		Category: flags.APICategory,
+		Name:  "ws.port",
+		Usage: "WS-RPC server listening port",
+		Value: node.DefaultWSPort,
 	}
 	WSApiFlag = &cli.StringFlag{
-		Name:     "ws.api",
-		Usage:    "API's offered over the WS-RPC interface",
-		Value:    "",
-		Category: flags.APICategory,
+		Name:  "ws.api",
+		Usage: "API's offered over the WS-RPC interface",
+		Value: "",
 	}
 	WSAllowedOriginsFlag = &cli.StringFlag{
-		Name:     "ws.origins",
-		Usage:    "Origins from which to accept websockets requests",
-		Value:    "",
-		Category: flags.APICategory,
+		Name:  "ws.origins",
+		Usage: "Origins from which to accept websockets requests",
+		Value: "",
 	}
 	WSPathPrefixFlag = &cli.StringFlag{
-		Name:     "ws.rpcprefix",
-		Usage:    "HTTP path prefix on which JSON-RPC is served. Use '/' to serve on all paths.",
-		Value:    "",
-		Category: flags.APICategory,
+		Name:  "ws.rpcprefix",
+		Usage: "HTTP path prefix on which JSON-RPC is served. Use '/' to serve on all paths.",
+		Value: "",
 	}
 	ExecFlag = &cli.StringFlag{
-		Name:     "exec",
-		Usage:    "Execute JavaScript statement",
-		Category: flags.APICategory,
+		Name:  "exec",
+		Usage: "Execute JavaScript statement",
 	}
 	PreloadJSFlag = &cli.StringFlag{
-		Name:     "preload",
-		Usage:    "Comma separated list of JavaScript files to preload into the console",
-		Category: flags.APICategory,
+		Name:  "preload",
+		Usage: "Comma separated list of JavaScript files to preload into the console",
 	}
 	AllowUnprotectedTxs = &cli.BoolFlag{
-		Name:     "rpc.allow-unprotected-txs",
-		Usage:    "Allow for unprotected (non EIP155 signed) transactions to be submitted via RPC",
-		Category: flags.APICategory,
+		Name:  "rpc.allow-unprotected-txs",
+		Usage: "Allow for unprotected (non EIP155 signed) transactions to be submitted via RPC",
+	}
+	BatchRequestLimit = &cli.IntFlag{
+		Name:  "rpc.batch-request-limit",
+		Usage: "Maximum number of requests in a batch",
+		Value: node.DefaultConfig.BatchRequestLimit,
+	}
+	BatchResponseMaxSize = &cli.IntFlag{
+		Name:  "rpc.batch-response-max-size",
+		Usage: "Maximum number of bytes returned from a batched call",
+		Value: node.DefaultConfig.BatchResponseMaxSize,
 	}
 
 	NoGossip = &cli.BoolFlag{
@@ -746,10 +690,9 @@ var (
 		Value: node.DefaultETHPortInt,
 	}
 	DiscoveryPortFlag = &cli.IntFlag{
-		Name:     "discovery.port",
-		Usage:    "Use a custom UDP port for P2P discovery",
-		Value:    30303,
-		Category: flags.NetworkingCategory,
+		Name:  "discovery.port",
+		Usage: "Use a custom UDP port for P2P discovery",
+		Value: 30303,
 	}
 	NATFlag = &cli.StringFlag{
 		Name:  "nat",
@@ -791,9 +734,16 @@ var (
 		Name:  "nodiscover",
 		Usage: "Disables the peer discovery mechanism (manual peer addition)",
 	}
+	DiscoveryV4Flag = &cli.BoolFlag{
+		Name:    "discovery.v4",
+		Aliases: []string{"discv4"},
+		Usage:   "Enables the V4 discovery mechanism",
+		Value:   true,
+	}
 	DiscoveryV5Flag = &cli.BoolFlag{
-		Name:  "v5disc",
-		Usage: "Enables the experimental RLPx V5 (Topic Discovery) mechanism",
+		Name:    "discovery.v5",
+		Aliases: []string{"discv5", "v5disc"},
+		Usage:   "Enables the experimental RLPx V5 (Topic Discovery) mechanism",
 	}
 	NetrestrictFlag = &cli.StringFlag{
 		Name:  "netrestrict",
@@ -833,38 +783,32 @@ var (
 		Value: gasprice.DefaultIgnorePrice.Int64(),
 	}
 	WhisperEnabledFlag = &cli.BoolFlag{
-		Name:     "shh",
-		Usage:    "Enable Whisper",
-		Category: flags.MiscCategory,
+		Name:  "shh",
+		Usage: "Enable Whisper",
 	}
 	WhisperMaxMessageSizeFlag = &cli.IntFlag{
-		Name:     "shh.maxmessagesize",
-		Usage:    "Max message size accepted",
-		Value:    int(whisper.DefaultMaxMessageSize),
-		Category: flags.MiscCategory,
+		Name:  "shh.maxmessagesize",
+		Usage: "Max message size accepted",
+		Value: int(whisper.DefaultMaxMessageSize),
 	}
 	WhisperMinPOWFlag = &cli.Float64Flag{
-		Name:     "shh.pow",
-		Usage:    "Minimum POW accepted",
-		Value:    whisper.DefaultMinimumPoW,
-		Category: flags.MiscCategory,
+		Name:  "shh.pow",
+		Usage: "Minimum POW accepted",
+		Value: whisper.DefaultMinimumPoW,
 	}
 	WhisperRestrictConnectionBetweenLightClientsFlag = &cli.BoolFlag{
-		Name:     "shh.restrict-light",
-		Usage:    "Restrict connection between two whisper light clients",
-		Category: flags.MiscCategory,
+		Name:  "shh.restrict-light",
+		Usage: "Restrict connection between two whisper light clients",
 	}
 
 	// Metrics flags
 	MetricsEnabledFlag = &cli.BoolFlag{
-		Name:     "metrics",
-		Usage:    "Enable metrics collection and reporting",
-		Category: flags.MetricsCategory,
+		Name:  "metrics",
+		Usage: "Enable metrics collection and reporting",
 	}
 	MetricsEnabledExpensiveFlag = &cli.BoolFlag{
-		Name:     "metrics.expensive",
-		Usage:    "Enable expensive metrics collection and reporting",
-		Category: flags.MetricsCategory,
+		Name:  "metrics.expensive",
+		Usage: "Enable expensive metrics collection and reporting",
 	}
 
 	// MetricsHTTPFlag defines the endpoint for a stand-alone metrics HTTP endpoint.
@@ -872,55 +816,47 @@ var (
 	// to enable a public-OK metrics endpoint without having to worry about ALSO exposing
 	// other profiling behavior or information.
 	MetricsHTTPFlag = &cli.StringFlag{
-		Name:     "metrics.addr",
-		Usage:    "Enable stand-alone metrics HTTP server listening interface",
-		Value:    metrics.DefaultConfig.HTTP,
-		Category: flags.MetricsCategory,
+		Name:  "metrics.addr",
+		Usage: "Enable stand-alone metrics HTTP server listening interface",
+		Value: metrics.DefaultConfig.HTTP,
 	}
 	MetricsPortFlag = &cli.IntFlag{
-		Name:     "metrics.port",
-		Usage:    "Metrics HTTP server listening port",
-		Value:    metrics.DefaultConfig.Port,
-		Category: flags.MetricsCategory,
+		Name:  "metrics.port",
+		Usage: "Metrics HTTP server listening port",
+		Value: metrics.DefaultConfig.Port,
 	}
 	MetricsEnableInfluxDBFlag = &cli.BoolFlag{
-		Name:     "metrics.influxdb",
-		Usage:    "Enable metrics export/push to an external InfluxDB database",
-		Category: flags.MetricsCategory,
+		Name:  "metrics.influxdb",
+		Usage: "Enable metrics export/push to an external InfluxDB database",
 	}
 	MetricsInfluxDBEndpointFlag = &cli.StringFlag{
-		Name:     "metrics.influxdb.endpoint",
-		Usage:    "InfluxDB API endpoint to report metrics to",
-		Value:    metrics.DefaultConfig.InfluxDBEndpoint,
-		Category: flags.MetricsCategory,
+		Name:  "metrics.influxdb.endpoint",
+		Usage: "InfluxDB API endpoint to report metrics to",
+		Value: metrics.DefaultConfig.InfluxDBEndpoint,
 	}
 	MetricsInfluxDBDatabaseFlag = &cli.StringFlag{
-		Name:     "metrics.influxdb.database",
-		Usage:    "InfluxDB database name to push reported metrics to",
-		Value:    metrics.DefaultConfig.InfluxDBDatabase,
-		Category: flags.MetricsCategory,
+		Name:  "metrics.influxdb.database",
+		Usage: "InfluxDB database name to push reported metrics to",
+		Value: metrics.DefaultConfig.InfluxDBDatabase,
 	}
 	MetricsInfluxDBUsernameFlag = &cli.StringFlag{
-		Name:     "metrics.influxdb.username",
-		Usage:    "Username to authorize access to the database",
-		Value:    metrics.DefaultConfig.InfluxDBUsername,
-		Category: flags.MetricsCategory,
+		Name:  "metrics.influxdb.username",
+		Usage: "Username to authorize access to the database",
+		Value: metrics.DefaultConfig.InfluxDBUsername,
 	}
 	MetricsInfluxDBPasswordFlag = &cli.StringFlag{
-		Name:     "metrics.influxdb.password",
-		Usage:    "Password to authorize access to the database",
-		Value:    metrics.DefaultConfig.InfluxDBPassword,
-		Category: flags.MetricsCategory,
+		Name:  "metrics.influxdb.password",
+		Usage: "Password to authorize access to the database",
+		Value: metrics.DefaultConfig.InfluxDBPassword,
 	}
 	// Tags are part of every measurement sent to InfluxDB. Queries on tags are faster in InfluxDB.
 	// For example `host` tag could be used so that we can group all nodes and average a measurement
 	// across all of them, but also so that we can select a specific node and inspect its measurements.
 	// https://docs.influxdata.com/influxdb/v1.4/concepts/key_concepts/#tag-key
 	MetricsInfluxDBTagsFlag = &cli.StringFlag{
-		Name:     "metrics.influxdb.tags",
-		Usage:    "Comma-separated InfluxDB tags (key/values) attached to all measurements",
-		Value:    metrics.DefaultConfig.InfluxDBTags,
-		Category: flags.MetricsCategory,
+		Name:  "metrics.influxdb.tags",
+		Usage: "Comma-separated InfluxDB tags (key/values) attached to all measurements",
+		Value: metrics.DefaultConfig.InfluxDBTags,
 	}
 
 	// Quorum
@@ -1305,6 +1241,14 @@ func setHTTP(ctx *cli.Context, cfg *node.Config) {
 	if ctx.IsSet(AllowUnprotectedTxs.Name) {
 		cfg.AllowUnprotectedTxs = ctx.Bool(AllowUnprotectedTxs.Name)
 	}
+
+	if ctx.IsSet(BatchRequestLimit.Name) {
+		cfg.BatchRequestLimit = ctx.Int(BatchRequestLimit.Name)
+	}
+
+	if ctx.IsSet(BatchResponseMaxSize.Name) {
+		cfg.BatchResponseMaxSize = ctx.Int(BatchResponseMaxSize.Name)
+	}
 }
 
 // setGraphQL creates the GraphQL listener interface string from the set
@@ -1526,13 +1470,17 @@ func setP2PConfig(ctx *cli.Context, cfg *p2p.Config) {
 		cfg.NoDiscovery = true
 	}
 
-	// if we're running a light client or server, force enable the v5 peer discovery
-	// unless it is explicitly disabled with --nodiscover note that explicitly specifying
-	// --v5disc overrides --nodiscover, in which case the later only disables v4 discovery
-	forceV5Discovery := (lightClient || lightServer) && !ctx.Bool(NoDiscoverFlag.Name)
-	if ctx.IsSet(DiscoveryV5Flag.Name) {
-		cfg.DiscoveryV5 = ctx.Bool(DiscoveryV5Flag.Name)
-	} else if forceV5Discovery {
+	// Disallow --nodiscover when used in conjunction with light mode.
+	if (lightClient || lightServer) && ctx.Bool(NoDiscoverFlag.Name) {
+		Fatalf("Cannot use --" + NoDiscoverFlag.Name + " in light client or light server mode")
+	}
+	CheckExclusive(ctx, DiscoveryV4Flag, NoDiscoverFlag)
+	CheckExclusive(ctx, DiscoveryV5Flag, NoDiscoverFlag)
+	cfg.DiscoveryV4 = ctx.Bool(DiscoveryV4Flag.Name)
+	cfg.DiscoveryV5 = ctx.Bool(DiscoveryV5Flag.Name)
+
+	// If we're running a light client or server, force enable the v5 peer discovery.
+	if lightClient || lightServer {
 		cfg.DiscoveryV5 = true
 	}
 
@@ -1741,7 +1689,7 @@ func setGPO(ctx *cli.Context, cfg *gasprice.Config, light bool) {
 	}
 }
 
-func setTxPool(ctx *cli.Context, cfg *txpool.Config) {
+func setTxPool(ctx *cli.Context, cfg *legacypool.Config) {
 	if ctx.IsSet(TxPoolLocalsFlag.Name) {
 		locals := strings.Split(ctx.String(TxPoolLocalsFlag.Name), ",")
 		for _, account := range locals {
@@ -2066,12 +2014,6 @@ func SetEthConfig(ctx *cli.Context, stack *node.Node, cfg *ethconfig.Config) {
 	if ctx.IsSet(CacheFlag.Name) || ctx.IsSet(CacheTrieFlag.Name) {
 		cfg.TrieCleanCache = ctx.Int(CacheFlag.Name) * ctx.Int(CacheTrieFlag.Name) / 100
 	}
-	if ctx.IsSet(CacheTrieJournalFlag.Name) {
-		cfg.TrieCleanCacheJournal = ctx.String(CacheTrieJournalFlag.Name)
-	}
-	if ctx.IsSet(CacheTrieRejournalFlag.Name) {
-		cfg.TrieCleanCacheRejournal = ctx.Duration(CacheTrieRejournalFlag.Name)
-	}
 	if ctx.IsSet(CacheFlag.Name) || ctx.IsSet(CacheGCFlag.Name) {
 		cfg.TrieDirtyCache = ctx.Int(CacheFlag.Name) * ctx.Int(CacheGCFlag.Name) / 100
 	}
@@ -2366,7 +2308,7 @@ func SetupMetrics(ctx *cli.Context) {
 		}
 
 		if ctx.IsSet(MetricsHTTPFlag.Name) {
-			address := fmt.Sprintf("%s:%d", ctx.String(MetricsHTTPFlag.Name), ctx.Int(MetricsPortFlag.Name))
+			address := net.JoinHostPort(ctx.String(MetricsHTTPFlag.Name), fmt.Sprintf("%d", ctx.Int(MetricsPortFlag.Name)))
 			log.Info("Enabling stand-alone metrics HTTP endpoint", "address", address)
 			exp.Setup(address)
 		}

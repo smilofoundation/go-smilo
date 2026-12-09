@@ -1,6 +1,7 @@
 package miner
 
 import (
+	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	"errors"
 	"fmt"
 	"math/big"
@@ -9,7 +10,6 @@ import (
 	"github.com/ethereum/go-ethereum/event"
 	"github.com/ethereum/go-ethereum/log"
 	"go-smilo/src/blockchain/smilobft/consensus"
-	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/params"
@@ -88,7 +88,7 @@ func (w *worker) setBaseFee(header *types.Header, parent *types.Block) {
 	if !w.chainConfig.IsLondon(header.Number) || header.BaseFee != nil {
 		return
 	}
-	header.BaseFee = misc.CalcBaseFee(w.chainConfig, parent.Header())
+	header.BaseFee = eip1559.CalcBaseFee(w.chainConfig, parent.Header())
 	if !w.chainConfig.IsLondon(parent.Number()) {
 		parentGasLimit := parent.GasLimit() * params.ElasticityMultiplier
 		header.GasLimit = core.CalcGasLimit(parent.GasUsed(), parentGasLimit, w.config.GasFloor, w.config.GasCeil)

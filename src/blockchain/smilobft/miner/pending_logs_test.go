@@ -1,6 +1,7 @@
 package miner
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"math/big"
 	"testing"
 	"time"
@@ -29,7 +30,7 @@ func TestPendingLogs(t *testing.T) {
 	tx, err := types.SignTx(types.NewContractCreation(1, big.NewInt(0), 100000, nil, common.FromHex("0x60006000a000")),
 		types.HomesteadSigner{}, testBankKey)
 	require.NoError(t, err)
-	require.NoError(t, b.txPool.AddLocal(tx))
+	require.NoError(t, b.txPool.Add([]*txpool.Transaction{{Tx: tx}}, true, true)[0])
 
 	select {
 	case got := <-logs:

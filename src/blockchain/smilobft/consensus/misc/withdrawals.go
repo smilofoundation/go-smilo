@@ -12,7 +12,7 @@ import (
 // root of the empty list from it on. Without this check a header could carry the field on a chain
 // which never scheduled the fork, which the headers of earlier releases cannot.
 func VerifyWithdrawalsHash(config *params.ChainConfig, header *types.Header) error {
-	if !config.IsShanghai(header.Time) {
+	if !config.IsShanghai(header.Number, header.Time) {
 		if header.WithdrawalsHash != nil {
 			return fmt.Errorf("invalid withdrawalsHash: have %x, expected nil", header.WithdrawalsHash)
 		}
@@ -30,7 +30,7 @@ func VerifyWithdrawalsHash(config *params.ChainConfig, header *types.Header) err
 // VerifyNoWithdrawals is the check of the engines which do not support the Shanghai fork at all
 // (ethash and clique): the fork must not be scheduled for the header and the hash must be nil.
 func VerifyNoWithdrawals(config *params.ChainConfig, header *types.Header, engine string) error {
-	if config.IsShanghai(header.Time) {
+	if config.IsShanghai(header.Number, header.Time) {
 		return fmt.Errorf("%s does not support the shanghai fork", engine)
 	}
 	if header.WithdrawalsHash != nil {

@@ -546,7 +546,7 @@ func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
 	}
 	// A genesis of a chain which has the Shanghai fork at its time has the (empty) withdrawals too.
 	var withdrawals []*types.Withdrawal
-	if g.Config != nil && g.Config.IsShanghai(g.Timestamp) {
+	if g.Config != nil && g.Config.IsShanghai(big.NewInt(int64(g.Number)), g.Timestamp) {
 		head.WithdrawalsHash = &types.EmptyWithdrawalsHash
 		withdrawals = make([]*types.Withdrawal, 0)
 	}
