@@ -145,7 +145,7 @@ func TestPrivateContractCodeCopy(t *testing.T) {
 	if _, err := opExtCodeCopy(&pc, in, cc, false); err != nil {
 		t.Fatal(err)
 	}
-	if got := cc.Memory.GetCopy(0, int64(len(w.code))); !bytes.Equal(got, w.code) {
+	if got := cc.Memory.GetCopy(0, uint64(len(w.code))); !bytes.Equal(got, w.code) {
 		t.Fatalf("code copied from a private contract: have %x, want %x", got, w.code)
 	}
 }

@@ -51,7 +51,6 @@ type Config struct {
 	// the limits of the fee history are omitted when 0 (no limit): go-smilo's config files have no such keys
 	MaxHeaderHistory uint64 `toml:",omitempty"`
 	MaxBlockHistory  uint64 `toml:",omitempty"`
-	Default          *big.Int `toml:",omitempty"`
 	MaxPrice         *big.Int `toml:",omitempty"`
 	IgnorePrice      *big.Int `toml:",omitempty"`
 }
@@ -84,7 +83,7 @@ type Oracle struct {
 
 // NewOracle returns a new gasprice oracle which can recommend suitable
 // gasprice for newly created transaction.
-func NewOracle(backend OracleBackend, params Config) *Oracle {
+func NewOracle(backend OracleBackend, params Config, startPrice *big.Int) *Oracle {
 	blocks := params.Blocks
 	if blocks < 1 {
 		blocks = 1
@@ -123,6 +122,9 @@ func NewOracle(backend OracleBackend, params Config) *Oracle {
 	if maxBlockHistory == 0 {
 		maxBlockHistory = DefaultMaxBlockHistory
 	}
+	if startPrice == nil {
+		startPrice = new(big.Int)
+	}
 
 	cache, _ := lru.New(2048)
 	headEvent := make(chan core.ChainHeadEvent, 1)
@@ -145,7 +147,7 @@ func NewOracle(backend OracleBackend, params Config) *Oracle {
 
 	return &Oracle{
 		backend:          backend,
-		lastPrice:        params.Default,
+		lastPrice:        startPrice,
 		maxPrice:         maxPrice,
 		ignorePrice:      ignorePrice,
 		checkBlocks:      blocks,

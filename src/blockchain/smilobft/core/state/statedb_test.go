@@ -746,6 +746,48 @@ func TestTouchDelete(t *testing.T) {
 
 // TestCopyOfCopy tests that modified objects are carried over to the copy, and the copy of the copy.
 // See https://github.com/ethereum/go-ethereum/pull/15225#issuecomment-380191512
+// TestSetStorageKeepsAccount checks that SetStorage replaces the storage of an
+// account and keeps the rest of it: code, nonce, balance and SmiloPay.
+func TestSetStorageKeepsAccount(t *testing.T) {
+	var (
+		addr  = common.HexToAddress("dad")
+		slot  = common.HexToHash("01")
+		other = common.HexToHash("02")
+		code  = []byte{0x60, 0x00}
+	)
+	sdb, _ := New(types.EmptyRootHash, NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	sdb.SetBalance(addr, uint256.NewInt(42), common.Big0, tracing.BalanceChangeUnspecified)
+	sdb.SetNonce(addr, 7)
+	sdb.SetCode(addr, code)
+	sdb.SetSmiloPay(addr, big.NewInt(1000))
+	sdb.SetState(addr, slot, common.HexToHash("0a"))
+	root, err := sdb.Commit(0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sdb, _ = New(root, sdb.db, nil)
+
+	sdb.SetStorage(addr, map[common.Hash]common.Hash{other: common.HexToHash("0b")})
+	if got := sdb.GetState(addr, slot); got != (common.Hash{}) {
+		t.Fatalf("old slot not cleared: %x", got)
+	}
+	if got := sdb.GetState(addr, other); got != common.HexToHash("0b") {
+		t.Fatalf("new slot not set: %x", got)
+	}
+	if got := sdb.GetBalance(addr).Uint64(); got != 42 {
+		t.Fatalf("balance lost: %d", got)
+	}
+	if got := sdb.GetNonce(addr); got != 7 {
+		t.Fatalf("nonce lost: %d", got)
+	}
+	if got := sdb.GetCode(addr); !bytes.Equal(got, code) {
+		t.Fatalf("code lost: %x", got)
+	}
+	if got := sdb.GetSmiloPay(addr, common.Big0); got.Cmp(big.NewInt(1000)) != 0 {
+		t.Fatalf("smilopay lost: %v", got)
+	}
+}
+
 func TestCopyOfCopy(t *testing.T) {
 	sdb, _ := New(common.Hash{}, NewDatabase(rawdb.NewMemoryDatabase()), nil)
 	addr := common.HexToAddress("aaaa")

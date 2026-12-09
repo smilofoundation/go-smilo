@@ -457,11 +457,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	if eth.APIBackend.allowUnprotectedTxs {
 		log.Info("Unprotected transactions allowed")
 	}
-	gpoParams := config.GPO
-	if gpoParams.Default == nil {
-		gpoParams.Default = config.Miner.GasPrice
-	}
-	eth.APIBackend.gpo = gasprice.NewOracle(eth.APIBackend, gpoParams)
+	eth.APIBackend.gpo = gasprice.NewOracle(eth.APIBackend, config.GPO, config.Miner.GasPrice)
 
 	if chainConfig.Tendermint != nil {
 		// Once the chain is initialised, load the precompiled contracts of the accountability in the EVM before
