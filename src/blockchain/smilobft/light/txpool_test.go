@@ -18,6 +18,7 @@ package light
 
 import (
 	"context"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math"
 	"math/big"
 	"testing"
@@ -86,9 +87,9 @@ func TestTxPool(t *testing.T) {
 		sdb     = rawdb.NewMemoryDatabase()
 		ldb     = rawdb.NewMemoryDatabase()
 		gspec   = core.Genesis{Alloc: core.GenesisAlloc{testBankAddress: {Balance: testBankFunds}}}
-		genesis = gspec.MustCommit(sdb)
+		genesis = gspec.MustCommit(sdb, triedb.NewDatabase(sdb, triedb.HashDefaults))
 	)
-	gspec.MustCommit(ldb)
+	gspec.MustCommit(ldb, triedb.NewDatabase(ldb, triedb.HashDefaults))
 	// Assemble the test environment
 	blockchain, _ := core.NewBlockChain(sdb, nil, params.TestChainConfig, ethash.NewFullFaker(), vm.Config{}, nil, nil, nil, nil)
 	gchain, _ := core.GenerateChain(params.TestChainConfig, genesis, ethash.NewFaker(), sdb, poolTestBlocks, txPoolTestChainGen)

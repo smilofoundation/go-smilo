@@ -17,6 +17,8 @@
 package les
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
+	"go-smilo/src/blockchain/smilobft/trie/trienode"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -92,7 +94,7 @@ type BlockChain interface {
 }
 
 type txPool interface {
-	Add(txs []*txpool.Transaction, local bool, sync bool) []error
+	Add(txs []*types.Transaction, local bool, sync bool) []error
 	Status(hash common.Hash) txpool.TxStatus
 }
 
@@ -862,7 +864,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 		reqCnt := len(req.Reqs)
 		if accept(req.ReqID, uint64(reqCnt), MaxProofsFetch) {
 			go func() {
-				nodes := light.NewNodeSet()
+				nodes := trienode.NewProofSet()
 
 				for i, request := range req.Reqs {
 					if i != 0 && !task.waitOrStop() {
@@ -937,7 +939,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 						break
 					}
 				}
-				sendResponse(req.ReqID, uint64(reqCnt), p.ReplyProofsV2(req.ReqID, nodes.NodeList()), task.done())
+				sendResponse(req.ReqID, uint64(reqCnt), p.ReplyProofsV2(req.ReqID, nodes.List()), task.done())
 			}()
 		}
 
@@ -950,7 +952,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 		// A batch of merkle proofs arrived to one of our previous requests
 		var resp struct {
 			ReqID, BV uint64
-			Data      light.NodeList
+			Data      trienode.ProofList
 		}
 		if err := msg.Decode(&resp); err != nil {
 			return errResp(ErrDecode, "msg %v: %v", msg, err)
@@ -987,7 +989,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 					root     common.Hash
 					auxTrie  *trie.Trie
 				)
-				nodes := light.NewNodeSet()
+				nodes := trienode.NewProofSet()
 				for i, request := range req.Reqs {
 					if i != 0 && !task.waitOrStop() {
 						sendResponse(req.ReqID, 0, nil, task.servingTime)
@@ -998,7 +1000,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 
 						var prefix string
 						if root, prefix = pm.getHelperTrie(request.Type, request.TrieIdx); root != (common.Hash{}) {
-							auxTrie, _ = trie.New(trie.TrieID(root), trie.NewDatabase(rawdb.NewTable(pm.chainDb, prefix)))
+							auxTrie, _ = trie.New(trie.TrieID(root), triedb.NewDatabase(rawdb.NewTable(pm.chainDb, prefix), nil))
 						}
 					}
 					if request.AuxReq == auxRoot {
@@ -1022,7 +1024,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 						break
 					}
 				}
-				sendResponse(req.ReqID, uint64(reqCnt), p.ReplyHelperTrieProofs(req.ReqID, HelperTrieResps{Proofs: nodes.NodeList(), AuxData: auxData}), task.done())
+				sendResponse(req.ReqID, uint64(reqCnt), p.ReplyHelperTrieProofs(req.ReqID, HelperTrieResps{Proofs: nodes.List(), AuxData: auxData}), task.done())
 			}()
 		}
 
@@ -1072,7 +1074,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 					stats[i] = pm.txStatus(hash)
 					if stats[i].Status == txpool.TxStatusUnknown {
 						// Add txs synchronously for testing purpose
-						if errs := pm.txpool.Add([]*txpool.Transaction{{Tx: tx}}, false, pm.addTxsSync); errs[0] != nil {
+						if errs := pm.txpool.Add([]*types.Transaction{tx}, false, pm.addTxsSync); errs[0] != nil {
 							stats[i].Error = errs[0].Error()
 							continue
 						}
@@ -1176,7 +1178,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 }
 
 // getAccount retrieves an account from the state based at root.
-func (pm *ProtocolManager) getAccount(triedb *trie.Database, root, hash common.Hash) (state.Account, error) {
+func (pm *ProtocolManager) getAccount(triedb *triedb.Database, root, hash common.Hash) (state.Account, error) {
 	trie, err := trie.New(trie.StateTrieID(root), triedb)
 	if err != nil {
 		return state.Account{}, err

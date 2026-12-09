@@ -17,6 +17,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 
@@ -45,7 +46,7 @@ func TestStateProcessorErrors(t *testing.T) {
 		gspec      = &Genesis{
 			Config: params.TestChainConfig,
 		}
-		genesis       = gspec.MustCommit(db)
+		genesis       = gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 		blockchain, _ = NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	)
 	defer blockchain.Stop()
@@ -124,7 +125,7 @@ func GenerateBadBlock(parent *types.Block, engine consensus.Engine, txs types.Tr
 	header := &types.Header{
 		ParentHash: parent.Hash(),
 		Coinbase:   parent.Coinbase(),
-		Difficulty: engine.CalcDifficulty(&fakeChainReader{config}, parent.Time()+10, &types.Header{
+		Difficulty: engine.CalcDifficulty(newChainMaker(nil, config, engine), parent.Time()+10, &types.Header{
 			Number:     parent.Number(),
 			Time:       parent.Time(),
 			Difficulty: parent.Difficulty(),

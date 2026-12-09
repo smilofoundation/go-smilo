@@ -119,7 +119,7 @@ func (acn *ACN) runConsensusPeer(peer *protocol.Peer, handler protocol.HandlerFu
 	defer acn.wg.Done()
 
 	genesis := acn.chain.Genesis()
-	forkID := forkid.NewID(acn.chain.Config(), acn.chain.Genesis().Hash(), acn.chain.CurrentHeader().Number.Uint64())
+	forkID := forkid.NewID(acn.chain.Config(), acn.chain.Genesis(), acn.chain.CurrentHeader().Number.Uint64(), acn.chain.CurrentHeader().Time)
 	if err := peer.Handshake(acn.networkID, genesis.Hash(), forkID, acn.forkFilter); err != nil {
 		peer.Log().Debug("Consensus handshake failed", "err", err)
 		return err

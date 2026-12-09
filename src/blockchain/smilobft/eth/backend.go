@@ -21,6 +21,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/triedb"
+	"go-smilo/src/blockchain/smilobft/triedb/hashdb"
 	"math"
 	"math/big"
 	"runtime"
@@ -62,6 +64,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state/pruner"
 	"go-smilo/src/blockchain/smilobft/core/txpool"
+	"go-smilo/src/blockchain/smilobft/core/txpool/blobpool"
 	"go-smilo/src/blockchain/smilobft/core/txpool/legacypool"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -208,7 +211,21 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	if err != nil {
 		return nil, err
 	}
-	chainConfig, genesisHash, genesisErr := core.SetupGenesisBlockWithOverride(chainDb, config.Genesis, config.OverrideLondon)
+	// The state scheme: go-smilo runs the hash-based scheme only (the path-based one is in the tree, and
+	// refused here, see ethconfig.CheckStateScheme).
+	scheme, err := rawdb.ParseStateScheme(config.StateScheme, chainDb)
+	if err != nil {
+		return nil, err
+	}
+	if scheme, err = ethconfig.CheckStateScheme(scheme); err != nil {
+		return nil, err
+	}
+	config.StateScheme = scheme
+	// The genesis block is written with the preimages of its accounts. The trie database is the one of the
+	// scheme, and is closed once the genesis is in the database: the chain opens its own.
+	genesisTriedb := triedb.NewDatabase(chainDb, &triedb.Config{Preimages: true, HashDB: hashdb.Defaults})
+	chainConfig, genesisHash, genesisErr := core.SetupGenesisBlockWithOverride(chainDb, genesisTriedb, config.Genesis, &core.ChainOverrides{OverrideLondon: config.OverrideLondon, OverrideCancun: config.OverrideCancun})
+	genesisTriedb.Close()
 	if _, ok := genesisErr.(*params.ConfigCompatError); genesisErr != nil && !ok {
 		return nil, genesisErr
 	}
@@ -237,6 +254,8 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 			TrieTimeLimit:  config.TrieTimeout,
 			SnapshotLimit:  config.SnapshotCache,
 			Preimages:      config.Preimages,
+			StateHistory:   config.StateHistory,
+			StateScheme:    config.StateScheme,
 		}
 	)
 
@@ -255,10 +274,18 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		consEngine = cons(consEngine)
 	}
 
-	if err := pruner.RecoverPruning(stack.ResolvePath(""), chainDb); err != nil {
-		log.Error("Failed to recover state", "error", err)
+	// Try to recover offline state pruning only in hash-based.
+	if scheme == rawdb.HashScheme {
+		if err := pruner.RecoverPruning(stack.ResolvePath(""), chainDb); err != nil {
+			log.Error("Failed to recover state", "error", err)
+		}
 	}
 	nodeKey, _ := stack.Config().AutonityKeys()
+	// A network id of zero is the chain id (go-ethereum 1.13.5). The default of go-smilo is not zero.
+	networkID := config.NetworkId
+	if networkID == 0 {
+		networkID = chainConfig.ChainID.Uint64()
+	}
 	eth := &Smilo{
 		config:            config,
 		chainDb:           chainDb,
@@ -272,7 +299,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		engine:            consEngine,
 		merger:            consensus.NewMerger(chainDb),
 		closeBloomHandler: make(chan struct{}),
-		networkID:         config.NetworkId,
+		networkID:         networkID,
 		gasPrice:          config.Miner.GasPrice,
 		etherbase:         config.Miner.Etherbase,
 		address:           crypto.PubkeyToAddress(nodeKey.PublicKey),
@@ -313,7 +340,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	if bcVersion != nil {
 		dbVer = fmt.Sprintf("%d", *bcVersion)
 	}
-	log.Info("Initialising protocol", "network", config.NetworkId, "dbversion", dbVer)
+	log.Info("Initialising protocol", "network", networkID, "dbversion", dbVer)
 
 	if !config.SkipBcVersionCheck {
 		if bcVersion != nil && *bcVersion > core.BlockChainVersion {
@@ -327,7 +354,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	}
 
 	txSender := new(func(signedTx *types.Transaction) error)
-	eth.blockchain, err = core.NewBlockChain(chainDb, cacheConfig, eth.chainConfig, eth.engine, vmConfig, eth.shouldPreserve, &config.TxLookupLimit, backends.NewInternalBackend(txSender), eth.log)
+	eth.blockchain, err = core.NewBlockChain(chainDb, cacheConfig, eth.chainConfig, eth.engine, vmConfig, eth.shouldPreserve, &config.TransactionHistory, backends.NewInternalBackend(txSender), eth.log)
 	if err != nil {
 		return nil, err
 	}
@@ -351,13 +378,21 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	}
 
 	legacyPool := legacypool.New(config.TxPool, eth.blockchain)
-
-	eth.txPool, err = txpool.New(new(big.Int).SetUint64(config.TxPool.PriceLimit), eth.blockchain, []txpool.SubPool{legacyPool})
+	subpools := []txpool.SubPool{legacyPool}
+	// The blob pool (EIP-4844) only runs for a chain which has the Cancun fork in its configuration: the others do not
+	// get its database in their data directory.
+	if chainConfig.CancunTime != nil {
+		if config.BlobPool.Datadir != "" {
+			config.BlobPool.Datadir = stack.ResolvePath(config.BlobPool.Datadir)
+		}
+		subpools = append(subpools, blobpool.New(config.BlobPool, &blobPoolChain{eth.blockchain}))
+	}
+	eth.txPool, err = txpool.New(config.TxPool.PriceLimit, eth.blockchain, subpools)
 	if err != nil {
 		return nil, err
 	}
 	*txSender = func(signedTx *types.Transaction) error {
-		return eth.txPool.Add([]*txpool.Transaction{{Tx: signedTx}}, true, false)[0]
+		return eth.txPool.Add([]*types.Transaction{signedTx}, true, false)[0]
 	}
 	// Permit the downloader to use the trie cache allowance during fast sync
 	cacheLimit := cacheConfig.TrieCleanLimit + cacheConfig.TrieDirtyLimit + cacheConfig.SnapshotLimit
@@ -369,7 +404,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		Database:       chainDb,
 		Chain:          eth.blockchain,
 		TxPool:         eth.txPool,
-		Network:        config.NetworkId,
+		Network:        networkID,
 		Sync:           config.SyncMode,
 		BloomCache:     uint64(cacheLimit),
 		EventMux:       eth.eventMux,
@@ -440,7 +475,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	}
 
 	// Start the RPC service
-	eth.netRPCService = ethapi.NewNetAPI(eth.p2pServer, config.NetworkId)
+	eth.netRPCService = ethapi.NewNetAPI(eth.p2pServer, networkID)
 
 	// Register the backend on the node
 	stack.RegisterAPIs(eth.APIs())
@@ -598,7 +633,7 @@ func (s *Smilo) APIs() []rpc.API {
 			Service:   NewMinerAPI(s),
 		}, {
 			Namespace: "eth",
-			Service:   downloader.NewDownloaderAPI(s.handler.downloader, s.eventMux),
+			Service:   downloader.NewDownloaderAPI(s.handler.downloader, s.blockchain, s.eventMux),
 		}, {
 			Namespace: "admin",
 			Service:   NewAdminAPI(s),
@@ -684,7 +719,7 @@ func (s *Smilo) shouldPreserve(block *types.Block) bool {
 	// r5   A      [X] F G
 	// r6    [X]
 	//
-	// In the round5, the inturn signer E is offline, so the worst case
+	// In the round5, the in-turn signer E is offline, so the worst case
 	// is A, F and G sign the block of round5 and reject the block of opponents
 	// and in the round6, the last available signer B is offline, the whole
 	// network is stuck.
@@ -756,7 +791,7 @@ func (s *Smilo) StartMining(threads int) error {
 		}
 		// If mining is started, we can disable the transaction rejection mechanism
 		// introduced to speed sync times.
-		s.handler.acceptTxs.Store(true)
+		s.handler.enableSyncedFeatures()
 
 		go s.miner.ForceStart(eb)
 	}
@@ -792,8 +827,8 @@ func (s *Smilo) EthVersion() int                    { return int(eth.ProtocolVer
 func (s *Smilo) NetVersion() uint64                 { return s.networkID }
 func (s *Smilo) BloomIndexer() *core.ChainIndexer   { return s.bloomIndexer }
 func (s *Smilo) Downloader() *downloader.Downloader { return s.handler.downloader }
-func (s *Smilo) Synced() bool                       { return s.handler.acceptTxs.Load() }
-func (s *Smilo) SetSynced()                         { s.handler.acceptTxs.Store(true) }
+func (s *Smilo) Synced() bool                       { return s.handler.synced.Load() }
+func (s *Smilo) SetSynced()                         { s.handler.enableSyncedFeatures() }
 func (s *Smilo) Merger() *consensus.Merger          { return s.merger }
 func (s *Smilo) SyncMode() downloader.SyncMode {
 	mode, _ := s.handler.chainSync.modeAndLocalHead()
@@ -929,7 +964,7 @@ func (s *Smilo) chainHeadEventLoop(server *p2p.Server) {
 	startMining := func() {
 		// the same as StartMining, for a node which has no etherbase: the engine sets the coinbase. The miner
 		// starts the consensus engine when the node is in sync with its peers.
-		s.handler.acceptTxs.Store(true)
+		s.handler.enableSyncedFeatures()
 		go s.miner.Start(localAddress)
 	}
 

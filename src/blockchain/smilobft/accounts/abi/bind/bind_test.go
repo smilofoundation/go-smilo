@@ -289,7 +289,7 @@ var bindTests = []struct {
 
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 		`,
 		`
@@ -297,7 +297,7 @@ var bindTests = []struct {
 			key, _ := crypto.GenerateKey()
 			auth := bind.NewKeyedTransactor(key)
 
-			sim := backends.NewSimulatedBackend(core.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
+			sim := backends.NewSimulatedBackend(types.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
 			defer sim.Close()
 
 			// Deploy an interaction tester contract and call a transaction on it
@@ -344,7 +344,7 @@ var bindTests = []struct {
 
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 		`,
 		`
@@ -352,7 +352,7 @@ var bindTests = []struct {
 			key, _ := crypto.GenerateKey()
 			auth := bind.NewKeyedTransactor(key)
 
-			sim := backends.NewSimulatedBackend(core.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
+			sim := backends.NewSimulatedBackend(types.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
 			defer sim.Close()
 
 			// Deploy a tuple tester contract and execute a structured call on it
@@ -390,7 +390,7 @@ var bindTests = []struct {
 
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 		`,
 		`
@@ -398,7 +398,7 @@ var bindTests = []struct {
 			key, _ := crypto.GenerateKey()
 			auth := bind.NewKeyedTransactor(key)
 
-			sim := backends.NewSimulatedBackend(core.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
+			sim := backends.NewSimulatedBackend(types.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
 			defer sim.Close()
 
 			// Deploy a tuple tester contract and execute a structured call on it
@@ -448,7 +448,7 @@ var bindTests = []struct {
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
 			"github.com/ethereum/go-ethereum/common"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 		`,
 		`
@@ -456,7 +456,7 @@ var bindTests = []struct {
 			key, _ := crypto.GenerateKey()
 			auth := bind.NewKeyedTransactor(key)
 
-			sim := backends.NewSimulatedBackend(core.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
+			sim := backends.NewSimulatedBackend(types.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
 			defer sim.Close()
 
 			// Deploy a slice tester contract and execute a n array call on it
@@ -496,7 +496,7 @@ var bindTests = []struct {
 
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 		`,
 		`
@@ -504,7 +504,7 @@ var bindTests = []struct {
 			key, _ := crypto.GenerateKey()
 			auth := bind.NewKeyedTransactor(key)
 
-			sim := backends.NewSimulatedBackend(core.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
+			sim := backends.NewSimulatedBackend(types.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
 			defer sim.Close()
 
 			// Deploy a default method invoker contract and execute its default method
@@ -562,7 +562,7 @@ var bindTests = []struct {
 
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 		`,
 		`
@@ -570,7 +570,7 @@ var bindTests = []struct {
 			key, _ := crypto.GenerateKey()
 			auth := bind.NewKeyedTransactor(key)
 		
-			sim := backends.NewSimulatedBackend(core.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, uint64(10000000000))
+			sim := backends.NewSimulatedBackend(types.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, uint64(10000000000))
 			defer sim.Close()
 		
 			// Deploy a structs method invoker contract and execute its default method
@@ -608,12 +608,12 @@ var bindTests = []struct {
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
 			"github.com/ethereum/go-ethereum/common"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 		`,
 		`
 			// Create a simulator and wrap a non-deployed contract
 
-			sim := backends.NewSimulatedBackend(core.GenesisAlloc{}, uint64(10000000000))
+			sim := backends.NewSimulatedBackend(types.GenesisAlloc{}, uint64(10000000000))
 			defer sim.Close()
 
 			nonexistent, err := NewNonExistent(common.Address{}, sim)
@@ -647,12 +647,12 @@ var bindTests = []struct {
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
 			"github.com/ethereum/go-ethereum/common"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 		`,
 		`
 			// Create a simulator and wrap a non-deployed contract
 
-			sim := backends.NewSimulatedBackend(core.GenesisAlloc{}, uint64(10000000000))
+			sim := backends.NewSimulatedBackend(types.GenesisAlloc{}, uint64(10000000000))
 			defer sim.Close()
 
 			nonexistent, err := NewNonExistentStruct(common.Address{}, sim)
@@ -694,7 +694,7 @@ var bindTests = []struct {
 
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 		`,
 		`
@@ -702,7 +702,7 @@ var bindTests = []struct {
 			key, _ := crypto.GenerateKey()
 			auth := bind.NewKeyedTransactor(key)
 
-			sim := backends.NewSimulatedBackend(core.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
+			sim := backends.NewSimulatedBackend(types.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
 			defer sim.Close()
 
 			// Deploy a funky gas pattern contract
@@ -744,7 +744,7 @@ var bindTests = []struct {
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
 			"github.com/ethereum/go-ethereum/common"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 		`,
 		`
@@ -752,7 +752,7 @@ var bindTests = []struct {
 			key, _ := crypto.GenerateKey()
 			auth := bind.NewKeyedTransactor(key)
 
-			sim := backends.NewSimulatedBackend(core.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
+			sim := backends.NewSimulatedBackend(types.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
 			defer sim.Close()
 
 			// Deploy a sender tester contract and execute a structured call on it
@@ -819,7 +819,7 @@ var bindTests = []struct {
 
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 		`,
 		`
@@ -827,7 +827,7 @@ var bindTests = []struct {
 			key, _ := crypto.GenerateKey()
 			auth := bind.NewKeyedTransactor(key)
 
-			sim := backends.NewSimulatedBackend(core.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
+			sim := backends.NewSimulatedBackend(types.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
 			defer sim.Close()
 
 			// Deploy a underscorer tester contract and execute a structured call on it
@@ -913,7 +913,7 @@ var bindTests = []struct {
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
 			"github.com/ethereum/go-ethereum/common"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 		`,
 		`
@@ -921,7 +921,7 @@ var bindTests = []struct {
 			key, _ := crypto.GenerateKey()
 			auth := bind.NewKeyedTransactor(key)
 
-			sim := backends.NewSimulatedBackend(core.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
+			sim := backends.NewSimulatedBackend(types.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
 			defer sim.Close()
 
 			// Deploy an eventer contract
@@ -1103,7 +1103,7 @@ var bindTests = []struct {
 
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 		`,
 		`
@@ -1111,7 +1111,7 @@ var bindTests = []struct {
 			key, _ := crypto.GenerateKey()
 			auth := bind.NewKeyedTransactor(key)
 
-			sim := backends.NewSimulatedBackend(core.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
+			sim := backends.NewSimulatedBackend(types.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
 			defer sim.Close()
 
 			//deploy the test contract
@@ -1238,7 +1238,7 @@ var bindTests = []struct {
 		
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 		`,
 
@@ -1246,7 +1246,7 @@ var bindTests = []struct {
 			key, _ := crypto.GenerateKey()
 			auth := bind.NewKeyedTransactor(key)
 
-			sim := backends.NewSimulatedBackend(core.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
+			sim := backends.NewSimulatedBackend(types.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
 			defer sim.Close()
 
 			_, _, contract, err := DeployTuple(auth, sim)
@@ -1380,7 +1380,7 @@ var bindTests = []struct {
 
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 		`,
 		`
@@ -1388,7 +1388,7 @@ var bindTests = []struct {
 			key, _ := crypto.GenerateKey()
 			auth := bind.NewKeyedTransactor(key)
 
-			sim := backends.NewSimulatedBackend(core.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
+			sim := backends.NewSimulatedBackend(types.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
 			defer sim.Close()
 
 			//deploy the test contract
@@ -1446,14 +1446,14 @@ var bindTests = []struct {
 
 		"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 		"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-		"go-smilo/src/blockchain/smilobft/core"
+		"go-smilo/src/blockchain/smilobft/core/types"
 		"github.com/ethereum/go-ethereum/crypto"
 		`,
 		`
 		// Initialize test accounts
 		key, _ := crypto.GenerateKey()
 		auth := bind.NewKeyedTransactor(key)
-		sim := backends.NewSimulatedBackend(core.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
+		sim := backends.NewSimulatedBackend(types.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
 		defer sim.Close()
 
 		// deploy the test contract
@@ -1535,7 +1535,7 @@ var bindTests = []struct {
 		"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 		"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
 		"github.com/ethereum/go-ethereum/crypto"
-		"go-smilo/src/blockchain/smilobft/core"
+		"go-smilo/src/blockchain/smilobft/core/types"
 		`,
 		`
 		// Initialize test accounts
@@ -1543,7 +1543,7 @@ var bindTests = []struct {
 		addr := crypto.PubkeyToAddress(key.PublicKey)
 
 		// Deploy registrar contract
-		sim := backends.NewSimulatedBackend(core.GenesisAlloc{addr: {Balance: big.NewInt(1000000000)}}, 180000000)
+		sim := backends.NewSimulatedBackend(types.GenesisAlloc{addr: {Balance: big.NewInt(1000000000)}}, 180000000)
 		defer sim.Close()
 
 		transactOpts := bind.NewKeyedTransactor(key)
@@ -1598,14 +1598,14 @@ var bindTests = []struct {
 		"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 		"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
 		"github.com/ethereum/go-ethereum/crypto"
-		"go-smilo/src/blockchain/smilobft/core"
+		"go-smilo/src/blockchain/smilobft/core/types"
         `,
 		`
 		key, _ := crypto.GenerateKey()
 		addr := crypto.PubkeyToAddress(key.PublicKey)
 
 		// Deploy registrar contract
-		sim := backends.NewSimulatedBackend(core.GenesisAlloc{addr: {Balance: big.NewInt(1000000000)}}, 180000000)
+		sim := backends.NewSimulatedBackend(types.GenesisAlloc{addr: {Balance: big.NewInt(1000000000)}}, 180000000)
 		defer sim.Close()
 
 		transactOpts := bind.NewKeyedTransactor(key)
@@ -1659,7 +1659,7 @@ var bindTests = []struct {
 
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 		`,
 		`
@@ -1667,7 +1667,7 @@ var bindTests = []struct {
 			key, _ := crypto.GenerateKey()
 			auth := bind.NewKeyedTransactor(key)
 
-			sim := backends.NewSimulatedBackend(core.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
+			sim := backends.NewSimulatedBackend(types.GenesisAlloc{auth.From: {Balance: big.NewInt(10000000000)}}, 180000000)
 			defer sim.Close()
 
 			// Deploy a tester contract and execute a structured call on it
@@ -1677,7 +1677,7 @@ var bindTests = []struct {
 			}
 			sim.Commit()
 
-			// This test the existence of the free retreiver call for view and pure functions
+			// This test the existence of the free retriever call for view and pure functions
 			if num, err := pav.PureFunc(nil); err != nil {
 				t.Fatalf("Failed to call anonymous field retriever: %v", err)
 			} else if num.Cmp(big.NewInt(42)) != 0 {
@@ -1720,14 +1720,14 @@ var bindTests = []struct {
 	
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 	   `,
 		`
 			key, _ := crypto.GenerateKey()
 			addr := crypto.PubkeyToAddress(key.PublicKey)
 	
-			sim := backends.NewSimulatedBackend(core.GenesisAlloc{addr: {Balance: big.NewInt(1000000000)}}, 180000000)
+			sim := backends.NewSimulatedBackend(types.GenesisAlloc{addr: {Balance: big.NewInt(1000000000)}}, 180000000)
 			defer sim.Close()
 	
 			opts := bind.NewKeyedTransactor(key)
@@ -1808,7 +1808,7 @@ var bindTests = []struct {
 
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 			"go-smilo/src/blockchain/smilobft/eth/ethconfig"
 	   `,
@@ -1816,7 +1816,7 @@ var bindTests = []struct {
 			var (
 				key, _  = crypto.GenerateKey()
 				user = bind.NewKeyedTransactor(key)
-				sim     = backends.NewSimulatedBackend(core.GenesisAlloc{user.From: {Balance: big.NewInt(1000000000000000000)}}, ethconfig.Defaults.Miner.GasCeil)
+				sim     = backends.NewSimulatedBackend(types.GenesisAlloc{user.From: {Balance: big.NewInt(1000000000000000000)}}, ethconfig.Defaults.Miner.GasCeil)
 			)
 			defer sim.Close()
 
@@ -1878,7 +1878,7 @@ var bindTests = []struct {
 	
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 			"go-smilo/src/blockchain/smilobft/eth/ethconfig"
 	   `,
@@ -1886,7 +1886,7 @@ var bindTests = []struct {
 			var (
 				key, _  = crypto.GenerateKey()
 				user = bind.NewKeyedTransactor(key)
-				sim     = backends.NewSimulatedBackend(core.GenesisAlloc{user.From: {Balance: big.NewInt(1000000000000000000)}}, ethconfig.Defaults.Miner.GasCeil)
+				sim     = backends.NewSimulatedBackend(types.GenesisAlloc{user.From: {Balance: big.NewInt(1000000000000000000)}}, ethconfig.Defaults.Miner.GasCeil)
 			)
 			defer sim.Close()
 	
@@ -1930,7 +1930,7 @@ var bindTests = []struct {
 
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 			"go-smilo/src/blockchain/smilobft/eth/ethconfig"
 		`,
@@ -1938,7 +1938,7 @@ var bindTests = []struct {
 			var (
 				key, _  = crypto.GenerateKey()
 				user = bind.NewKeyedTransactor(key) // go-smilo's simulated chain has its own chain id, not 1337
-				sim     = backends.NewSimulatedBackend(core.GenesisAlloc{user.From: {Balance: big.NewInt(1000000000000000000)}}, ethconfig.Defaults.Miner.GasCeil)
+				sim     = backends.NewSimulatedBackend(types.GenesisAlloc{user.From: {Balance: big.NewInt(1000000000000000000)}}, ethconfig.Defaults.Miner.GasCeil)
 			)
 			defer sim.Close()
 
@@ -1978,7 +1978,7 @@ var bindTests = []struct {
 
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 			"go-smilo/src/blockchain/smilobft/eth/ethconfig"
 		`,
@@ -1986,7 +1986,7 @@ var bindTests = []struct {
 			var (
 				key, _  = crypto.GenerateKey()
 				user    = bind.NewKeyedTransactor(key)
-				sim     = backends.NewSimulatedBackend(core.GenesisAlloc{user.From: {Balance: big.NewInt(1000000000000000000)}}, ethconfig.Defaults.Miner.GasCeil)
+				sim     = backends.NewSimulatedBackend(types.GenesisAlloc{user.From: {Balance: big.NewInt(1000000000000000000)}}, ethconfig.Defaults.Miner.GasCeil)
 			)
 			defer sim.Close()
 
@@ -2018,7 +2018,7 @@ var bindTests = []struct {
 
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 			"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
-			"go-smilo/src/blockchain/smilobft/core"
+			"go-smilo/src/blockchain/smilobft/core/types"
 			"github.com/ethereum/go-ethereum/crypto"
 			"go-smilo/src/blockchain/smilobft/eth/ethconfig"
 		`,
@@ -2026,7 +2026,7 @@ var bindTests = []struct {
 			var (
 				key, _  = crypto.GenerateKey()
 				user     = bind.NewKeyedTransactor(key)
-				sim     = backends.NewSimulatedBackend(core.GenesisAlloc{user.From: {Balance: big.NewInt(1000000000000000000)}}, ethconfig.Defaults.Miner.GasCeil)
+				sim     = backends.NewSimulatedBackend(types.GenesisAlloc{user.From: {Balance: big.NewInt(1000000000000000000)}}, ethconfig.Defaults.Miner.GasCeil)
 			)
 			_, tx, _, err := DeployRangeKeyword(user, sim)
 			if err != nil {

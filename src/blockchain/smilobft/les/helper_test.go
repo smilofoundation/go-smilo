@@ -22,6 +22,7 @@ package les
 import (
 	"context"
 	"crypto/rand"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"sync"
 	"testing"
@@ -184,7 +185,7 @@ func newTestProtocolManager(lightSync bool, blocks int, odr *LesOdr, indexers []
 		chain  BlockChain
 		exitCh = make(chan struct{})
 	)
-	gspec.MustCommit(db)
+	gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	if peers == nil {
 		peers = newPeerSet()
 	}
@@ -517,7 +518,7 @@ func newClientServerEnv(t *testing.T, blocks int, protocol int, waitIndexers fun
 // newTestTxPool creates a transaction pool (with the legacy pool only) on top of the chain.
 func newTestTxPool(chain *core.BlockChain, config legacypool.Config) *txpool.TxPool {
 	legacy := legacypool.New(config, chain)
-	pool, err := txpool.New(new(big.Int).SetUint64(config.PriceLimit), chain, []txpool.SubPool{legacy})
+	pool, err := txpool.New(config.PriceLimit, chain, []txpool.SubPool{legacy})
 	if err != nil {
 		panic(err)
 	}

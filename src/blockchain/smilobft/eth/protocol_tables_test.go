@@ -24,8 +24,8 @@ func TestEveryEngineHasEveryVersion(t *testing.T) {
 		for _, version := range eth.ProtocolVersions {
 			assert.Contains(t, protocol.Versions, version, protocol.Name)
 			// the engine's own codes come after eth's, in every version
-			assert.Equal(t, protocol.Lengths[eth.ETH66], protocol.Lengths[version], "%s, version %d", protocol.Name, version)
+			assert.Equal(t, protocol.Lengths[eth.ETH68], protocol.Lengths[version], "%s, version %d", protocol.Name, version)
 		}
-		assert.True(t, protocol.Lengths[eth.ETH66] > eth.PooledTransactionsMsg, protocol.Name)
+		assert.True(t, protocol.Lengths[eth.ETH68] > eth.PooledTransactionsMsg, protocol.Name)
 	}
 }

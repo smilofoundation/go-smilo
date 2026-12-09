@@ -5,6 +5,9 @@
 [Eth] NoPruning
 [Eth] NoPrefetch
 [Eth] TxLookupLimit
+[Eth] TransactionHistory
+[Eth] StateHistory
+[Eth] StateScheme
 [Eth] LightPeers
 [Eth] UltraLightFraction
 [Eth] DatabaseCache
@@ -59,6 +62,9 @@
 [Eth.TxPool] CustomTransactionSizeLimit
 [Eth.TxPool] MaxCodeSize
 [Eth.TxPool] Blacklist
+[Eth.BlobPool] Datadir
+[Eth.BlobPool] Datacap
+[Eth.BlobPool] PriceBump
 [Eth.GPO] Blocks
 [Eth.GPO] Percentile
 [Eth.GPO] MaxPrice

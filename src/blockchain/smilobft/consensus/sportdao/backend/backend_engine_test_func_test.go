@@ -22,6 +22,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"errors"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -51,7 +52,7 @@ func newBlockChain(n int) (*core.BlockChain, *Backend, error) {
 	config := sportdao.DefaultConfig
 	// Use the first key as private key
 	b := New(config, nodeKeys[0], memDB, genesis.Config, &vm.Config{})
-	genesis.MustCommit(memDB)
+	genesis.MustCommit(memDB, triedb.NewDatabase(memDB, triedb.HashDefaults))
 	blockchain, err := core.NewBlockChain(memDB, nil, genesis.Config, b, vm.Config{}, nil, nil, nil, nil)
 	if err != nil {
 		return nil, nil, err

@@ -50,6 +50,7 @@ type SmiloAPIState interface {
 	AddSmiloPay(common.Address, *big.Int)
 	GetSmiloPay(common.Address, *big.Int) *big.Int
 
+	GetAccountStorageRoot(addr common.Address) common.Hash
 	GetProof(common.Address) ([][]byte, error)
 	GetStorageProof(common.Address, common.Hash) ([][]byte, error)
 	StorageTrie(addr common.Address) (state.Trie, error)
@@ -79,11 +80,15 @@ type StateDB interface {
 	GetRefund() uint64
 
 	GetCommittedState(common.Address, common.Hash) common.Hash
+	GetTransientState(addr common.Address, key common.Hash) common.Hash
+	SetTransientState(addr common.Address, key, value common.Hash)
 	//GetState(common.Address, common.Hash) common.Hash
 	//SetState(common.Address, common.Hash, common.Hash)
 
 	SelfDestruct(common.Address)
 	HasSelfDestructed(common.Address) bool
+
+	Selfdestruct6780(common.Address)
 
 	// Exist reports whether the given account exists in state.
 	// Notably this should also return true for self-destructed accounts.
@@ -107,8 +112,6 @@ type StateDB interface {
 
 	AddLog(*types.Log)
 	AddPreimage(common.Hash, []byte)
-
-	ForEachStorage(common.Address, func(common.Hash, common.Hash) bool) error
 
 	TxIndex() int
 	GetLogs(hash common.Hash, blockNumber uint64, blockHash common.Hash) []*types.Log

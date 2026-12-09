@@ -64,7 +64,7 @@ const (
 	 */
 
 	// the original header size does not depend on the committee size
-	maximumOriginalHeaderSize = 6*common.HashLength + 1*common.AddressLength + 3*uint256Length + 3*uint64Length + BloomByteLength + blockNonceLength
+	maximumOriginalHeaderSize = 8*common.HashLength + 1*common.AddressLength + 3*uint256Length + 5*uint64Length + BloomByteLength + blockNonceLength
 
 	// bls sig + signers bitmap (2 bit for each val) + signers coefficients (2 bytes for each val)
 	maximumAggregateSignatureSize = blst.BLSSignatureLength + 1000/4 + 2*1000
@@ -158,6 +158,15 @@ type Header struct {
 
 	// WithdrawalsHash was added by EIP-4895 and is ignored in legacy headers.
 	WithdrawalsHash *common.Hash `json:"withdrawalsRoot" rlp:"optional"`
+
+	// BlobGasUsed was added by EIP-4844 and is ignored in legacy headers.
+	BlobGasUsed *uint64 `json:"blobGasUsed" rlp:"optional"`
+
+	// ExcessBlobGas was added by EIP-4844 and is ignored in legacy headers.
+	ExcessBlobGas *uint64 `json:"excessBlobGas" rlp:"optional"`
+
+	// ParentBeaconRoot was added by EIP-4788 and is ignored in legacy headers.
+	ParentBeaconRoot *common.Hash `json:"parentBeaconBlockRoot" rlp:"optional"`
 
 	// autonity custom fields
 	ProposerSeal       []byte `json:"proposerSeal"        gencodec:"required"`
@@ -255,11 +264,14 @@ type originalHeader struct {
 	// WithdrawalsHash was added by EIP-4895 and is ignored in legacy headers.
 	WithdrawalsHash *common.Hash `json:"withdrawalsRoot" rlp:"optional"`
 
-	/*
-		TODO (MariusVanDerWijden) Add this field once needed
-		// Random was added during the merge and contains the BeaconState randomness
-		Random common.Hash `json:"random" rlp:"optional"`
-	*/
+	// BlobGasUsed was added by EIP-4844 and is ignored in legacy headers.
+	BlobGasUsed *uint64 `json:"blobGasUsed" rlp:"optional"`
+
+	// ExcessBlobGas was added by EIP-4844 and is ignored in legacy headers.
+	ExcessBlobGas *uint64 `json:"excessBlobGas" rlp:"optional"`
+
+	// ParentBeaconRoot was added by EIP-4788 and is ignored in legacy headers.
+	ParentBeaconRoot *common.Hash `json:"parentBeaconBlockRoot" rlp:"optional"`
 }
 
 // if anything gets added here, check that the `maximumHeaderExtraLength` still makes sense
@@ -287,6 +299,9 @@ type headerMarshaling struct {
 	Extra      hexutil.Bytes
 	BaseFee    *hexutil.Big
 	Hash       common.Hash `json:"hash"` // adds call to Hash() in MarshalJSON
+	// Cancun header fields type overrides
+	BlobGasUsed   *hexutil.Uint64
+	ExcessBlobGas *hexutil.Uint64
 	/*
 		PoS header fields type overrides
 	*/
@@ -561,6 +576,9 @@ func (h *Header) DecodeRLP(s *rlp.Stream) error {
 	h.Nonce = origin.Nonce
 	h.BaseFee = origin.BaseFee
 	h.WithdrawalsHash = origin.WithdrawalsHash
+	h.BlobGasUsed = origin.BlobGasUsed
+	h.ExcessBlobGas = origin.ExcessBlobGas
+	h.ParentBeaconRoot = origin.ParentBeaconRoot
 
 	return nil
 }
@@ -618,7 +636,10 @@ func (h *Header) original() *originalHeader {
 		MixDigest:   h.MixDigest,
 		Nonce:       h.Nonce,
 
-		WithdrawalsHash: h.WithdrawalsHash,
+		WithdrawalsHash:  h.WithdrawalsHash,
+		BlobGasUsed:      h.BlobGasUsed,
+		ExcessBlobGas:    h.ExcessBlobGas,
+		ParentBeaconRoot: h.ParentBeaconRoot,
 	}
 }
 
@@ -816,6 +837,18 @@ func CopyHeader(h *Header) *Header {
 		cpy.WithdrawalsHash = new(common.Hash)
 		*cpy.WithdrawalsHash = *h.WithdrawalsHash
 	}
+	if h.ExcessBlobGas != nil {
+		cpy.ExcessBlobGas = new(uint64)
+		*cpy.ExcessBlobGas = *h.ExcessBlobGas
+	}
+	if h.BlobGasUsed != nil {
+		cpy.BlobGasUsed = new(uint64)
+		*cpy.BlobGasUsed = *h.BlobGasUsed
+	}
+	if h.ParentBeaconRoot != nil {
+		cpy.ParentBeaconRoot = new(common.Hash)
+		*cpy.ParentBeaconRoot = *h.ParentBeaconRoot
+	}
 
 	return cpy
 }
@@ -907,6 +940,25 @@ func (b *Block) HashNoNonce() common.Hash {
 
 func (b *Block) String() string {
 	return fmt.Sprintf("{Header: %v}", b.header)
+}
+func (b *Block) BeaconRoot() *common.Hash { return b.header.ParentBeaconRoot }
+
+func (b *Block) ExcessBlobGas() *uint64 {
+	var excessBlobGas *uint64
+	if b.header.ExcessBlobGas != nil {
+		excessBlobGas = new(uint64)
+		*excessBlobGas = *b.header.ExcessBlobGas
+	}
+	return excessBlobGas
+}
+
+func (b *Block) BlobGasUsed() *uint64 {
+	var blobGasUsed *uint64
+	if b.header.BlobGasUsed != nil {
+		blobGasUsed = new(uint64)
+		*blobGasUsed = *b.header.BlobGasUsed
+	}
+	return blobGasUsed
 }
 
 // Size returns the true RLP encoded storage size of the block, either by encoding

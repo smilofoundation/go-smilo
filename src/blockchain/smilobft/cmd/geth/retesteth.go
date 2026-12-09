@@ -34,6 +34,8 @@ import (
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/rpc"
 	"go-smilo/src/blockchain/smilobft/trie"
+	"go-smilo/src/blockchain/smilobft/triedb"
+	"go-smilo/src/blockchain/smilobft/triedb/hashdb"
 	stdmath "math"
 	"math/big"
 	"os"
@@ -376,7 +378,9 @@ func (api *RetestethAPI) SetChainParams(ctx context.Context, chainParams ChainPa
 		ParentHash: chainParams.Genesis.ParentHash,
 		Alloc:      accounts,
 	}
-	chainConfig, genesisHash, err := core.SetupGenesisBlock(ethDb, genesis)
+	triedb := triedb.NewDatabase(ethDb, &triedb.Config{Preimages: true, HashDB: hashdb.Defaults})
+	chainConfig, genesisHash, err := core.SetupGenesisBlock(ethDb, triedb, genesis)
+	triedb.Close()
 	if err != nil {
 		return false, err
 	}
@@ -426,7 +430,7 @@ func (api *RetestethAPI) SendRawTransaction(ctx context.Context, rawTx hexutil.B
 		// Return nil is not by mistake - some tests include sending transaction where gasLimit overflows uint64
 		return common.Hash{}, nil
 	}
-	signer := types.MakeSigner(api.chainConfig, big.NewInt(int64(api.currentNumber())))
+	signer := types.MakeSigner(api.chainConfig, big.NewInt(int64(api.currentNumber())), 0)
 	sender, err := types.Sender(signer, tx)
 	if err != nil {
 		return common.Hash{}, err
@@ -673,7 +677,7 @@ func (api *RetestethAPI) AccountRange(ctx context.Context,
 			return AccountRangeResult{}, err
 		}
 		// Recompute transactions up to the target index.
-		signer := types.MakeSigner(api.blockchain.Config(), block.Number())
+		signer := types.MakeSigner(api.blockchain.Config(), block.Number(), block.Time())
 		for idx, tx := range block.Transactions() {
 			// Assemble the transaction call message and return if the requested offset
 			msg, _ := core.TransactionToMessage(tx, signer, block.BaseFee())
@@ -788,7 +792,7 @@ func (api *RetestethAPI) StorageRangeAt(ctx context.Context,
 			return StorageRangeResult{}, err
 		}
 		// Recompute transactions up to the target index.
-		signer := types.MakeSigner(api.blockchain.Config(), block.Number())
+		signer := types.MakeSigner(api.blockchain.Config(), block.Number(), block.Time())
 		for idx, tx := range block.Transactions() {
 			// Assemble the transaction call message and return if the requested offset
 			msg, _ := core.TransactionToMessage(tx, signer, block.BaseFee())

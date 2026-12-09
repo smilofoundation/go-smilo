@@ -2,6 +2,7 @@ package eth
 
 import (
 	"context"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 
@@ -35,7 +36,7 @@ func resultBackend(t *testing.T) (*EthAPIBackend, *core.BlockChain, common.Addre
 				holder:   {Balance: big.NewInt(1000000000000000000)},
 			},
 		}
-		genesis = gspec.MustCommit(db)
+		genesis = gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	)
 	blocks, _ := core.GenerateChain(gspec.Config, genesis, ethash.NewFaker(), db, 5, nil)
 	chain, err := core.NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
@@ -60,7 +61,7 @@ func TestRevertReason(t *testing.T) {
 			"6e6f000000000000000000000000000000000000000000000000000000000000")...))
 	args := ethapi.CallArgs{From: &holder, To: &reverter, Data: &data}
 
-	_, err := ethapi.NewBlockChainAPI(backend).Call(context.Background(), args, latest, nil, nil)
+	_, err := ethapi.NewBlockChainAPI(backend).Call(context.Background(), args, &latest, nil, nil)
 	require.Error(t, err)
 	assert.Equal(t, "execution reverted: no", err.Error())
 	withData, ok := err.(rpc.DataError)

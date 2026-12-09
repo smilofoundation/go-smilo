@@ -24,7 +24,7 @@ func TestNewRPCTransactionSender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rpc := newRPCTransaction(protected, common.Hash{1}, 7, 0, nil, config); rpc.From != addr {
+	if rpc := newRPCTransaction(protected, common.Hash{1}, 7, 0, 0, nil, config); rpc.From != addr {
 		t.Errorf("protected transaction: from %x, want %x", rpc.From, addr)
 	}
 
@@ -33,7 +33,7 @@ func TestNewRPCTransactionSender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rpc := newRPCTransaction(unprotected, common.Hash{1}, 7, 0, nil, config); rpc.From != addr {
+	if rpc := newRPCTransaction(unprotected, common.Hash{1}, 7, 0, 0, nil, config); rpc.From != addr {
 		t.Errorf("unprotected transaction: from %x, want %x", rpc.From, addr)
 	}
 
@@ -46,7 +46,7 @@ func TestNewRPCTransactionSender(t *testing.T) {
 	if !private.IsPrivate() {
 		t.Fatal("the transaction is not private")
 	}
-	if rpc := newRPCTransaction(private, common.Hash{1}, 7, 0, nil, config); rpc.From != addr {
+	if rpc := newRPCTransaction(private, common.Hash{1}, 7, 0, 0, nil, config); rpc.From != addr {
 		t.Errorf("private transaction: from %x, want %x", rpc.From, addr)
 	}
 }

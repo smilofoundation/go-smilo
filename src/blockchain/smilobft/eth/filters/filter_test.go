@@ -19,6 +19,7 @@ package filters
 import (
 	"context"
 	"go-smilo/src/blockchain/smilobft/rpc"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 
@@ -61,7 +62,7 @@ func BenchmarkFilters(b *testing.B) {
 	)
 	defer db.Close()
 
-	gspec.MustCommit(db)
+	gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 
 	chain, receipts := core.GenerateChain(params.TestChainConfig, genesis, ethash.NewFaker(), db, 100010, func(i int, gen *core.BlockGen) {
 		switch i {
@@ -94,6 +95,7 @@ func BenchmarkFilters(b *testing.B) {
 	filter := sys.NewRangeFilter(0, rpc.LatestBlockNumber.Int64(), []common.Address{addr1, addr2, addr3, addr4}, nil)
 
 	for i := 0; i < b.N; i++ {
+		filter.begin = 0
 		logs, _ := filter.Logs(context.Background())
 		if len(logs) != 4 {
 			b.Fatal("expected 4 logs, got", len(logs))

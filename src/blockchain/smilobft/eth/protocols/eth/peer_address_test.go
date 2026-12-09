@@ -36,7 +36,7 @@ func TestPeerAddressIsTheAddressOfItsNode(t *testing.T) {
 	node := enode.NewV4(&key.PublicKey, net.IP{127, 0, 0, 1}, 30303, 30303)
 	rw, _ := p2p.MsgPipe()
 	defer rw.Close()
-	peer := NewPeer(ETH66, p2p.NewPeerWithNode(node, "test", nil), rw, nil)
+	peer := NewPeer(ETH68, p2p.NewPeerWithNode(node, "test", nil), rw, nil)
 	defer peer.Close()
 
 	addr, ok := peer.Address()
@@ -52,7 +52,7 @@ func TestPeerAddressIsTheAddressOfItsNode(t *testing.T) {
 func TestPeerWithoutPublicKeyHasNoAddress(t *testing.T) {
 	rw, _ := p2p.MsgPipe()
 	defer rw.Close()
-	peer := NewPeer(ETH66, p2p.NewPeer(enode.ID{1}, "test", nil), rw, nil)
+	peer := NewPeer(ETH68, p2p.NewPeer(enode.ID{1}, "test", nil), rw, nil)
 	defer peer.Close()
 	if _, ok := peer.Address(); ok {
 		t.Error("a node with no public key has an address")

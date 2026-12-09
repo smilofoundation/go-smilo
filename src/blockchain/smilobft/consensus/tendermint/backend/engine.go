@@ -179,6 +179,11 @@ func (sb *Backend) verifyHeader(config *params.ChainConfig, header *types.Header
 		}
 	}
 
+	// the fields of the Cancun fork (EIP-4844, EIP-4788), only from the fork on
+	if err := misc.VerifyBFTCancunHeader(config, parent, header); err != nil {
+		return err
+	}
+
 	// epoch bi-direction link check for epoch header and its parent epoch header.
 	if header.IsEpochHeader() {
 		if epoch.NextEpochBlock.Uint64() != header.Number.Uint64() || header.Epoch.PreviousEpochBlock.Uint64() != epoch.EpochBlock.Uint64() {

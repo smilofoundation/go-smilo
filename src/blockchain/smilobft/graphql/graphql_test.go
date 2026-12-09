@@ -232,7 +232,7 @@ func TestGraphQLBlockSerialization(t *testing.T) {
 			body: `{"query": "{block{ estimateGas(data:{}) }}"}`,
 			// go-ethereum has 53000: go-smilo adds what a private transaction costs more (the 64 bytes
 			// of the hash of its payload) to the estimate of a transaction without value.
-			want: `{"data":{"block":{"estimateGas":"0xe008"}}}`,
+			want: `{"data":{"block":{"estimateGas":"0xe321"}}}`,
 			code: 200,
 		},
 		// should return `status` as decimal
@@ -258,6 +258,11 @@ func TestGraphQLBlockSerialization(t *testing.T) {
 			want: `{"data":{"blocks":[{"number":"0x9"},{"number":"0xa"}]}}`,
 			code: 200,
 		},
+		{
+			body: `{"query": "{blocks {number}}"}`,
+			want: `{"errors":[{"message":"from block number must be specified","path":["blocks"]}],"data":null}`,
+			code: 400,
+		},
 	} {
 		resp, err := http.Post(fmt.Sprintf("%s/graphql", stack.HTTPEndpoint()), "application/json", strings.NewReader(tt.body))
 		if err != nil {
@@ -273,6 +278,9 @@ func TestGraphQLBlockSerialization(t *testing.T) {
 		}
 		if tt.code != resp.StatusCode {
 			t.Errorf("testcase %d %s,\nwrong statuscode, have: %v, want: %v", i, tt.body, resp.StatusCode, tt.code)
+		}
+		if ctype := resp.Header.Get("Content-Type"); ctype != "application/json" {
+			t.Errorf("testcase %d \nwrong Content-Type, have: %v, want: %v", i, ctype, "application/json")
 		}
 	}
 }
@@ -532,7 +540,7 @@ func TestGraphQLConcurrentResolvers(t *testing.T) {
 			Config:     params.AllEthashProtocolChanges,
 			GasLimit:   11500000,
 			Difficulty: big.NewInt(1048576),
-			Alloc: core.GenesisAlloc{
+			Alloc: types.GenesisAlloc{
 				addr: {Balance: big.NewInt(params.Ether)},
 				dad: {
 					// LOG0(0, 0), LOG0(0, 0), RETURN(0, 0)

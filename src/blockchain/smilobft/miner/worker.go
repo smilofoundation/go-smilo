@@ -42,6 +42,9 @@ import (
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/trie"
+	"github.com/holiman/uint256"
+	"go-smilo/src/blockchain/smilobft/consensus/misc/eip4844"
+	"go-smilo/src/blockchain/smilobft/core/txpool"
 )
 
 const (
@@ -89,6 +92,9 @@ type Work struct {
 	txs           []*types.Transaction
 	receipts      []*types.Receipt
 	vaultReceipts []*types.Receipt
+
+	sidecars []*types.BlobTxSidecar // the blobs of the blob transactions of the block (EIP-4844)
+	blobs    int                    // the number of blobs of the block
 
 	createdAt time.Time
 
@@ -159,6 +165,9 @@ type worker struct {
 	atWork int32
 
 	minBlocksEmptyMining *big.Int // Min Blocks to mine before Stop Mining Empty Blocks
+
+	tipMu sync.RWMutex
+	tip   *uint256.Int // Minimum tip needed for a non-local transaction to be included (nil: no minimum)
 }
 
 func newWorker(config *Config, chainConfig *params.ChainConfig, engine consensus.Engine, coinbase common.Address, eth Backend, mux *cmn.TypeMux, minBlocksEmptyMining *big.Int) *worker {
@@ -183,11 +192,18 @@ func newWorker(config *Config, chainConfig *params.ChainConfig, engine consensus
 		minBlocksEmptyMining: minBlocksEmptyMining,
 		resubmitIntervalCh:   make(chan time.Duration),
 	}
+	if config != nil && config.GasPrice != nil {
+		tip, overflow := uint256.FromBig(config.GasPrice)
+		if overflow {
+			tip = new(uint256.Int).SetAllOne()
+		}
+		worker.tip = tip
+	}
 
 	if _, ok := engine.(consensus.BFT); ok || !chainConfig.IsSmilo || chainConfig.Clique != nil {
 		log.Debug("$$$ Will start BFT miner.worker")
 		// Subscribe TxPreEvent for tx pool
-		worker.txsSub = eth.TxPool().SubscribeNewTxsEvent(worker.txsCh)
+		worker.txsSub = eth.TxPool().SubscribeTransactions(worker.txsCh, true)
 		// Subscribe events for blockchain
 		worker.chainHeadSub = eth.BlockChain().SubscribeChainHeadEvent(worker.chainHeadCh)
 		worker.chainSideSub = eth.BlockChain().SubscribeChainSideEvent(worker.chainSideCh)
@@ -218,6 +234,28 @@ func (self *worker) setGasCeil(ceil uint64) {
 // setRecommitInterval updates the interval for miner sealing work recommitting.
 func (self *worker) setRecommitInterval(interval time.Duration) {
 	self.resubmitIntervalCh <- interval
+}
+
+// setGasTip sets the minimum miner tip needed to include a non-local transaction.
+func (self *worker) setGasTip(tip *big.Int) {
+	self.tipMu.Lock()
+	defer self.tipMu.Unlock()
+	self.tip = uint256.MustFromBig(tip)
+}
+
+// pendingFilter gives what the miner asks the transaction pool for, for a block of the given header: the
+// transactions which pay the minimum tip, the base fee and (blob transactions) the blob fee of that block.
+func (self *worker) pendingFilter(header *types.Header) txpool.PendingFilter {
+	self.tipMu.RLock()
+	filter := txpool.PendingFilter{MinTip: self.tip}
+	self.tipMu.RUnlock()
+	if header.BaseFee != nil {
+		filter.BaseFee = uint256.MustFromBig(header.BaseFee)
+	}
+	if header.ExcessBlobGas != nil {
+		filter.BlobFee = uint256.MustFromBig(eip4844.CalcBlobFee(*header.ExcessBlobGas))
+	}
+	return filter
 }
 
 func (self *worker) setExtra(extra []byte) {
@@ -496,7 +534,7 @@ func (self *worker) makeWork(parent *types.Block, header *types.Header) (*Work, 
 	work := &Work{
 		config:       self.config,
 		chainConfig:  self.chainConfig,
-		signer:       types.MakeSigner(self.chainConfig, header.Number),
+		signer:       types.MakeSigner(self.chainConfig, header.Number, header.Time),
 		state:        publicState,
 		ancestors:    mapset.NewSet(),
 		family:       mapset.NewSet(),
@@ -513,6 +551,8 @@ func (self *worker) makeWork(parent *types.Block, header *types.Header) (*Work, 
 		work.family.Add(ancestor.Hash())
 		work.ancestors.Add(ancestor.Hash())
 	}
+	// EIP-4788: the beacon root of the parent goes to the beacon roots contract, before any transaction
+	processBeaconRoot(self.chain, self.chainConfig, header, work.state)
 	// Keep track of transactions which return errors so they can be removed
 	work.tcount = 0
 	return work, nil
@@ -553,6 +593,8 @@ func (self *worker) commitNewWork(timestamp int64) {
 		header.Coinbase = self.coinbase
 	}
 	self.setBaseFee(header, parent)
+	// The blob gas and the beacon root of the Cancun fork. The BFT engines have no beacon chain: the root is the zero hash.
+	setCancunFields(self.chainConfig, header, parent.Header(), nil)
 	if err := self.engine.Prepare(self.chain, header); err != nil {
 		log.Error("Failed to prepare header for mining", "err", err)
 		return
@@ -582,7 +624,7 @@ func (self *worker) commitNewWork(timestamp int64) {
 		misc.ApplyDAOHardFork(work.state, header.Number)
 	}
 
-	pending := self.eth.TxPool().Pending(true)
+	pending := resolvePending(self.eth.TxPool().Pending(self.pendingFilter(header)))
 
 	//_, queued := self.eth.TxPool().Stats()
 	//if len(pending)+queued == 0 {
@@ -711,7 +753,7 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 		// Check whether the tx is replay protected. If we're not in the EIP155 hf
 		// phase, start ignoring the sender until we do.
 		if tx.Protected() && !env.chainConfig.IsEIP155(env.header.Number) && !tx.IsPrivate() {
-			log.Trace("Ignoring reply protected transaction", "hash", tx.Hash(), "eip155", env.chainConfig.EIP155Block)
+			log.Trace("Ignoring replay protected transaction", "hash", tx.Hash(), "eip155", env.chainConfig.EIP155Block)
 
 			txs.Pop()
 			continue
@@ -726,7 +768,7 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 		switch {
 		case errors.Is(err, core.ErrNonceTooLow):
 			// New head notification data race between the transaction pool and miner, shift
-			log.Trace("Skipping transaction with low nonce", "sender", from, "nonce", tx.Nonce())
+			log.Trace("Skipping transaction with low nonce", "hash", tx.Hash(), "sender", from, "nonce", tx.Nonce())
 			txs.Shift()
 
 		case err == nil:
@@ -758,6 +800,18 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 }
 
 func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, coinbase common.Address, gp *core.GasPool) (error, []*types.Log) {
+	var sidecar *types.BlobTxSidecar
+	if tx.Type() == types.BlobTxType {
+		sidecar = tx.BlobTxSidecar()
+		if sidecar == nil {
+			return errors.New("blob transaction without blobs in miner"), nil
+		}
+		// Checking against the blob gas limit: it is checked at block validation time and not during the execution,
+		// so core.ApplyTransaction does not return an error if the transaction has too many blobs.
+		if (env.blobs+len(sidecar.Blobs))*params.BlobTxBlobGasPerBlob > params.MaxBlobGasPerBlock {
+			return errors.New("max data blobs reached"), nil
+		}
+	}
 	var (
 		snap      = env.state.Snapshot()
 		vaultSnap = env.privateState.Snapshot()
@@ -772,7 +826,15 @@ func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, c
 		gp.SetGas(gasLeft)
 		return err, nil
 	}
-	env.txs = append(env.txs, tx)
+	if sidecar != nil {
+		// the block has the blob transaction without its blobs
+		env.txs = append(env.txs, tx.WithoutBlobTxSidecar())
+		env.sidecars = append(env.sidecars, sidecar)
+		env.blobs += len(sidecar.Blobs)
+		*env.header.BlobGasUsed += receipt.BlobGasUsed
+	} else {
+		env.txs = append(env.txs, tx)
+	}
 	env.receipts = append(env.receipts, receipt)
 
 	logs := receipt.Logs

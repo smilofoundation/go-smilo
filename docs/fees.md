@@ -18,6 +18,16 @@ Gas used, times gas price. SmiloPay always pays it. Coin depends on the chain:
 - **Sport, gas not refunded:** coin, to the block producer.
 - **Tendermint, SportDAO or Istanbul with an Autonity contract:** coin, to the contract, which shares it among the stake holders. `isGasRefunded` is ignored.
 
+## Blobs (the Cancun fork)
+
+Only a chain with `cancunTime` in its configuration has blob transactions (EIP-4844); nothing below changes for a chain without it. A blob transaction pays its gas as above, and its blob gas on top: the blob gas of the transaction times the blob gas price of the block (`excessBlobGas` of the header). The blob fee follows the gas fee:
+
+- It is taken with the gas up front, in SmiloPay and in coin, and is never given back: the blobs are paid for whether the transaction succeeds or not.
+- **Tendermint, SportDAO or Istanbul with an Autonity contract:** the blob fee goes to the contract with the fee of the gas.
+- **Sport, gas refunded:** the blob fee is paid in SmiloPay only, the coin comes back with the deposit of the gas.
+- **Everywhere else:** the coin of the blob fee is burned, as EIP-4844 has it.
+- A transaction pool refuses a blob transaction whose sender lacks the SmiloPay for the gas and the blob gas at the fee caps.
+
 ## The lowest gas price
 
 - With an Autonity contract, a block can't carry a transaction below the contract's minimum gas price. For Tendermint with the contract of 0.10.1 that is its minimum base fee (`getMinimumBaseFee`, `minBaseFee` of the genesis): go-smilo has no base fee (London is off), the number is a floor on the gas price.

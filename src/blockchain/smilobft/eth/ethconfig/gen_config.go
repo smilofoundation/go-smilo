@@ -12,6 +12,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/sportdao"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/config"
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/txpool/blobpool"
 	"go-smilo/src/blockchain/smilobft/core/txpool/legacypool"
 	"go-smilo/src/blockchain/smilobft/eth/downloader"
 	"go-smilo/src/blockchain/smilobft/eth/gasprice"
@@ -33,6 +34,9 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		NoPruning                bool
 		NoPrefetch               bool
 		TxLookupLimit            uint64                 `toml:",omitempty"`
+		TransactionHistory       uint64                 `toml:",omitempty"`
+		StateHistory             uint64                 `toml:",omitempty"`
+		StateScheme              string                 `toml:",omitempty"`
 		RequiredBlocks           map[uint64]common.Hash `toml:"-"`
 		LightServ                int                    `toml:",omitempty"`
 		LightIngress             int                    `toml:",omitempty"`
@@ -59,6 +63,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		SportDAO                 sportdao.Config
 		Tendermint               config.Config
 		TxPool                   legacypool.Config
+		BlobPool                 blobpool.Config
 		GPO                      gasprice.Config
 		EnablePreimageRecording  bool
 		EnableNodePermissionFlag bool
@@ -75,6 +80,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		OverrideIstanbul         *big.Int `toml:",omitempty"`
 		OverrideMuirGlacier      *big.Int `toml:",omitempty"`
 		OverrideLondon           *big.Int `toml:",omitempty"`
+		OverrideCancun           *uint64  `toml:",omitempty"`
 	}
 	var enc Config
 	enc.Genesis = c.Genesis
@@ -86,6 +92,9 @@ func (c Config) MarshalTOML() (interface{}, error) {
 	enc.NoPruning = c.NoPruning
 	enc.NoPrefetch = c.NoPrefetch
 	enc.TxLookupLimit = c.TxLookupLimit
+	enc.TransactionHistory = c.TransactionHistory
+	enc.StateHistory = c.StateHistory
+	enc.StateScheme = c.StateScheme
 	enc.RequiredBlocks = c.RequiredBlocks
 	enc.LightServ = c.LightServ
 	enc.LightIngress = c.LightIngress
@@ -110,6 +119,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 	enc.SportDAO = c.SportDAO
 	enc.Tendermint = c.Tendermint
 	enc.TxPool = c.TxPool
+	enc.BlobPool = c.BlobPool
 	enc.GPO = c.GPO
 	enc.EnablePreimageRecording = c.EnablePreimageRecording
 	enc.EnableNodePermissionFlag = c.EnableNodePermissionFlag
@@ -126,6 +136,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 	enc.OverrideIstanbul = c.OverrideIstanbul
 	enc.OverrideMuirGlacier = c.OverrideMuirGlacier
 	enc.OverrideLondon = c.OverrideLondon
+	enc.OverrideCancun = c.OverrideCancun
 	return &enc, nil
 }
 
@@ -141,6 +152,9 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		NoPruning                *bool
 		NoPrefetch               *bool
 		TxLookupLimit            *uint64                `toml:",omitempty"`
+		TransactionHistory       *uint64                `toml:",omitempty"`
+		StateHistory             *uint64                `toml:",omitempty"`
+		StateScheme              *string                `toml:",omitempty"`
 		RequiredBlocks           map[uint64]common.Hash `toml:"-"`
 		LightServ                *int                   `toml:",omitempty"`
 		LightIngress             *int                   `toml:",omitempty"`
@@ -167,6 +181,7 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		SportDAO                 *sportdao.Config
 		Tendermint               *config.Config
 		TxPool                   *legacypool.Config
+		BlobPool                 *blobpool.Config
 		GPO                      *gasprice.Config
 		EnablePreimageRecording  *bool
 		EnableNodePermissionFlag *bool
@@ -183,6 +198,7 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		OverrideIstanbul         *big.Int `toml:",omitempty"`
 		OverrideMuirGlacier      *big.Int `toml:",omitempty"`
 		OverrideLondon           *big.Int `toml:",omitempty"`
+		OverrideCancun           *uint64  `toml:",omitempty"`
 	}
 	var dec Config
 	if err := unmarshal(&dec); err != nil {
@@ -214,6 +230,15 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	}
 	if dec.TxLookupLimit != nil {
 		c.TxLookupLimit = *dec.TxLookupLimit
+	}
+	if dec.TransactionHistory != nil {
+		c.TransactionHistory = *dec.TransactionHistory
+	}
+	if dec.StateHistory != nil {
+		c.StateHistory = *dec.StateHistory
+	}
+	if dec.StateScheme != nil {
+		c.StateScheme = *dec.StateScheme
 	}
 	if dec.RequiredBlocks != nil {
 		c.RequiredBlocks = dec.RequiredBlocks
@@ -287,6 +312,9 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	if dec.TxPool != nil {
 		c.TxPool = *dec.TxPool
 	}
+	if dec.BlobPool != nil {
+		c.BlobPool = *dec.BlobPool
+	}
 	if dec.GPO != nil {
 		c.GPO = *dec.GPO
 	}
@@ -334,6 +362,9 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	}
 	if dec.OverrideLondon != nil {
 		c.OverrideLondon = dec.OverrideLondon
+	}
+	if dec.OverrideCancun != nil {
+		c.OverrideCancun = dec.OverrideCancun
 	}
 	return nil
 }

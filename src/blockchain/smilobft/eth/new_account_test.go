@@ -2,6 +2,7 @@ package eth
 
 import (
 	"context"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 
@@ -33,7 +34,7 @@ func TestValueToNewAccount(t *testing.T) {
 		fresh2  = common.HexToAddress("0xf7e6")
 		db      = rawdb.NewMemoryDatabase()
 		gspec   = &core.Genesis{Config: params.TestChainConfig, Alloc: core.GenesisAlloc{sender: {Balance: big.NewInt(1000000)}}}
-		genesis = gspec.MustCommit(db)
+		genesis = gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 		signer  = types.NewEIP155Signer(gspec.Config.ChainID)
 		txs     []*types.Transaction
 	)
@@ -57,7 +58,7 @@ func TestValueToNewAccount(t *testing.T) {
 	nobody := common.HexToAddress("0x0b0d")
 	args := ethapi.CallArgs{From: &sender, To: &nobody, Value: (*hexutil.Big)(big.NewInt(1))}
 
-	_, err = ethapi.NewBlockChainAPI(backend).Call(context.Background(), args, latest, nil, nil)
+	_, err = ethapi.NewBlockChainAPI(backend).Call(context.Background(), args, &latest, nil, nil)
 	assert.NoError(t, err, "eth_call")
 	gas, err := ethapi.DoEstimateGas(context.Background(), backend, args, latest, nil, 0)
 	assert.NoError(t, err, "eth_estimateGas")

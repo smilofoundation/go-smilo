@@ -17,6 +17,7 @@
 package miner
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 	"time"
@@ -57,8 +58,8 @@ var (
 	testUserAddress = crypto.PubkeyToAddress(testUserKey.PublicKey)
 
 	// Test transactions
-	pendingTxs []*txpool.Transaction
-	newTxs     []*txpool.Transaction
+	pendingTxs []*types.Transaction
+	newTxs     []*types.Transaction
 
 	minBlocksEmptyMining *big.Int
 
@@ -89,7 +90,7 @@ func init() {
 		Value: big.NewInt(1000),
 		Gas:   params.TxGas,
 	})
-	pendingTxs = append(pendingTxs, &txpool.Transaction{Tx: tx1})
+	pendingTxs = append(pendingTxs, tx1)
 
 	tx2 := types.MustSignNewTx(testBankKey, signer, &types.LegacyTx{
 		Nonce: 1,
@@ -97,7 +98,7 @@ func init() {
 		Value: big.NewInt(1000),
 		Gas:   params.TxGas,
 	})
-	newTxs = append(newTxs, &txpool.Transaction{Tx: tx2})
+	newTxs = append(newTxs, tx2)
 
 	minBlocksEmptyMining = big.NewInt(20000000)
 }
@@ -129,11 +130,11 @@ func newTestWorkerBackend(t *testing.T, chainConfig *params.ChainConfig, engine 
 	default:
 		t.Fatalf("unexpected consensus engine type: %T", engine)
 	}
-	genesis := gspec.MustCommit(db)
+	genesis := gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 
 	chain, _ := core.NewBlockChain(db, nil, gspec.Config, engine, vm.Config{}, nil, nil, nil, nil)
 	legacyPool := legacypool.New(testTxPoolConfig, chain)
-	pool, _ := txpool.New(new(big.Int).SetUint64(testTxPoolConfig.PriceLimit), chain, []txpool.SubPool{legacyPool})
+	pool, _ := txpool.New(testTxPoolConfig.PriceLimit, chain, []txpool.SubPool{legacyPool})
 
 	// Generate a small n-block chain and an uncle block for it
 	if n > 0 {

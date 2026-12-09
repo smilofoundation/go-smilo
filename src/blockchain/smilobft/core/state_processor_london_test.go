@@ -1,6 +1,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 
@@ -60,7 +61,7 @@ func TestStateProcessorLondonErrors(t *testing.T) {
 				},
 			},
 		}
-		genesis       = gspec.MustCommit(db)
+		genesis       = gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 		blockchain, _ = NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	)
 	defer blockchain.Stop()
@@ -74,7 +75,7 @@ func TestStateProcessorLondonErrors(t *testing.T) {
 			txs: []*types.Transaction{
 				mkDynamicTx(0, common.Address{}, params.TxGas, big.NewInt(0), big.NewInt(0)),
 			},
-			want: "could not apply tx 0 [0xc4ab868fef0c82ae0387b742aee87907f2d0fc528fc6ea0a021459fb0fc4a4a8]: max fee per gas less than block base fee: address 0x71562b71999873DB5b286dF957af199Ec94617F7, maxFeePerGas: 0 baseFee: 875000000",
+			want: "could not apply tx 0 [0xc4ab868fef0c82ae0387b742aee87907f2d0fc528fc6ea0a021459fb0fc4a4a8]: max fee per gas less than block base fee: address 0x71562b71999873DB5b286dF957af199Ec94617F7, maxFeePerGas: 0, baseFee: 875000000",
 		},
 		{ // ErrTipVeryHigh
 			txs: []*types.Transaction{

@@ -263,6 +263,9 @@ func (ethash *Ethash) verifyHeader(chain consensus.ChainHeaderReader, header, pa
 		if err := misc.VerifyNoWithdrawals(chain.Config(), header, "ethash"); err != nil {
 			return err
 		}
+		if err := misc.VerifyNoCancun(chain.Config(), header, "ethash"); err != nil {
+			return err
+		}
 	}
 	// Quorum: ethash consensus is only used in raft for Quorum, skip verifyHeader
 	if chain != nil && chain.Config().IsSmilo {

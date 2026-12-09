@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	stdmath "math"
 	"math/big"
 	"testing"
@@ -39,6 +40,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/trie"
+	"go-smilo/src/blockchain/smilobft/trie/trienode"
 )
 
 var (
@@ -90,8 +92,8 @@ func (odr *testOdr) Retrieve(ctx context.Context, req OdrRequest) error {
 		} else {
 			id = trie.StateTrieID(req.Id.Root)
 		}
-		t, _ := trie.New(id, trie.NewDatabase(odr.sdb))
-		nodes := NewNodeSet()
+		t, _ := trie.New(id, triedb.NewDatabase(odr.sdb, nil))
+		nodes := trienode.NewProofSet()
 		t.Prove(req.Key, nodes)
 		req.Proof = nodes
 	case *CodeRequest:
@@ -128,9 +130,10 @@ func TestOdrGetReceiptsLes2(t *testing.T) { testChainOdr(t, 1, odrGetReceipts) }
 func odrGetReceipts(ctx context.Context, db ethdb.Database, bc *core.BlockChain, lc *LightChain, bhash common.Hash) ([]byte, error) {
 	var receipts types.Receipts
 	if bc != nil {
-		number := rawdb.ReadHeaderNumber(db, bhash)
-		if number != nil {
-			receipts = rawdb.ReadReceipts(db, bhash, *number, bc.Config())
+		if number := rawdb.ReadHeaderNumber(db, bhash); number != nil {
+			if header := rawdb.ReadHeader(db, bhash, *number); header != nil {
+				receipts = rawdb.ReadReceipts(db, bhash, *number, header.Time, bc.Config())
+			}
 		}
 	} else {
 		number := rawdb.ReadHeaderNumber(db, bhash)
@@ -266,9 +269,9 @@ func testChainOdr(t *testing.T, protocol int, fn odrTestFn) {
 		sdb     = rawdb.NewMemoryDatabase()
 		ldb     = rawdb.NewMemoryDatabase()
 		gspec   = core.Genesis{Alloc: core.GenesisAlloc{testBankAddress: {Balance: testBankFunds}}}
-		genesis = gspec.MustCommit(sdb)
+		genesis = gspec.MustCommit(sdb, triedb.NewDatabase(sdb, triedb.HashDefaults))
 	)
-	gspec.MustCommit(ldb)
+	gspec.MustCommit(ldb, triedb.NewDatabase(ldb, triedb.HashDefaults))
 	// Assemble the test environment
 	blockchain, _ := core.NewBlockChain(sdb, nil, params.TestChainConfig, ethash.NewFullFaker(), vm.Config{}, nil, nil, nil, nil)
 	gchain, _ := core.GenerateChain(params.TestChainConfig, genesis, ethash.NewFaker(), sdb, 4, testChainGen)

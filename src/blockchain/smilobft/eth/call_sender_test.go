@@ -2,6 +2,7 @@ package eth
 
 import (
 	"context"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"io/ioutil"
 	"math/big"
 	"os"
@@ -39,7 +40,7 @@ func TestCallWithoutSender(t *testing.T) {
 			balance:  {Code: common.FromHex("0x333160005260206000f3"), Balance: common.Big0},
 		},
 	}
-	gspec.MustCommit(db)
+	gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	chain, err := core.NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	require.NoError(t, err)
 	defer chain.Stop()
@@ -63,22 +64,22 @@ func TestCallWithoutSender(t *testing.T) {
 	}})
 	latest := rpc.BlockNumberOrHashWithNumber(rpc.LatestBlockNumber)
 
-	caller, err := api.Call(context.Background(), ethapi.CallArgs{To: &contract}, latest, nil, nil)
+	caller, err := api.Call(context.Background(), ethapi.CallArgs{To: &contract}, &latest, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, common.Hash{}.Bytes(), []byte(caller))
 
 	// a sender which is given is used
-	caller, err = api.Call(context.Background(), ethapi.CallArgs{From: &account.Address, To: &contract}, latest, nil, nil)
+	caller, err = api.Call(context.Background(), ethapi.CallArgs{From: &account.Address, To: &contract}, &latest, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, common.BytesToHash(account.Address[:]).Bytes(), []byte(caller))
 
 	// the caller's balance is what it is
-	got, err := api.Call(context.Background(), ethapi.CallArgs{From: &account.Address, To: &balance}, latest, nil, nil)
+	got, err := api.Call(context.Background(), ethapi.CallArgs{From: &account.Address, To: &balance}, &latest, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, common.Hash{}.Bytes(), []byte(got))
 
 	// and a gas price has to be paid for
-	_, err = api.Call(context.Background(), ethapi.CallArgs{From: &account.Address, To: &contract, GasPrice: (*hexutil.Big)(big.NewInt(1))}, latest, nil, nil)
+	_, err = api.Call(context.Background(), ethapi.CallArgs{From: &account.Address, To: &contract, GasPrice: (*hexutil.Big)(big.NewInt(1))}, &latest, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "insufficient")
 }

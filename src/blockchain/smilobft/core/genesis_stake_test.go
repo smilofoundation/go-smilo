@@ -36,7 +36,7 @@ func TestGenesisAccountKeepsItsStake(t *testing.T) {
 	require.Equal(t, 0, big.NewInt(12).Cmp(got.Bonds[validator]))
 
 	// what the contract is given at genesis
-	bonds := fromFile.ToGenesisBonds()
+	bonds := genesisBonds(fromFile)
 	require.Len(t, bonds, 1)
 	require.Equal(t, common.HexToAddress("0xaa"), bonds[0].Staker)
 	require.Equal(t, 0, big.NewInt(16).Cmp(bonds[0].NewtonBalance))
@@ -56,10 +56,10 @@ func TestGenesisBondsAreSorted(t *testing.T) {
 		}
 		alloc[common.BigToAddress(big.NewInt(int64(i*13+1)))] = GenesisAccount{NewtonBalance: big.NewInt(int64(i + 1)), Bonds: bonds}
 	}
-	first := alloc.ToGenesisBonds()
+	first := genesisBonds(alloc)
 	require.Len(t, first, 40)
 	for run := 0; run < 20; run++ {
-		again := alloc.ToGenesisBonds()
+		again := genesisBonds(alloc)
 		require.Equal(t, first, again, "the bonds come in another order")
 	}
 	for i := 1; i < len(first); i++ {

@@ -3,6 +3,7 @@ package core
 import (
 	"github.com/ethereum/go-ethereum/common/math"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"net"
 	"testing"
@@ -57,7 +58,7 @@ func TestGenesisDeploysAutonityContractWithDefaultCodeSize(t *testing.T) {
 	require.NoError(t, genesis.SetBFT())
 
 	db := rawdb.NewMemoryDatabase()
-	block, err := genesis.Commit(db)
+	block, err := genesis.Commit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	require.NoError(t, err)
 
 	statedb, err := state.New(block.Root(), state.NewDatabase(db), nil)
@@ -77,7 +78,7 @@ func TestGenesisWhitelistHasTheValidators(t *testing.T) {
 	require.NoError(t, genesis.SetBFT())
 
 	db := rawdb.NewMemoryDatabase()
-	_, err := genesis.Commit(db)
+	_, err := genesis.Commit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	require.NoError(t, err)
 
 	list := rawdb.ReadEnodeWhitelist(db, false).List
@@ -106,7 +107,7 @@ func TestGenesisRequiresIstanbulForAutonity(t *testing.T) {
 	genesis := tendermintGenesis(t, validator(t))
 	genesis.Config.IstanbulBlock = nil
 
-	_, err := genesis.Commit(rawdb.NewMemoryDatabase())
+	_, err := genesis.Commit(rawdb.NewMemoryDatabase(), triedb.NewDatabase(rawdb.NewMemoryDatabase(), nil))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "istanbulBlock")
 }
@@ -120,7 +121,7 @@ func TestChainConfigOfATendermintGenesisIsReadBack(t *testing.T) {
 	require.NoError(t, genesis.SetBFT())
 
 	db := rawdb.NewMemoryDatabase()
-	block, err := genesis.Commit(db)
+	block, err := genesis.Commit(db, triedb.NewDatabase(db, nil))
 	require.NoError(t, err)
 
 	stored := rawdb.ReadChainConfig(db, block.Hash())
@@ -144,7 +145,7 @@ func TestGenesisChecksTheTokenAllocationWhenItIsGiven(t *testing.T) {
 		}
 		require.NoError(t, config.Prepare(params.AutonityVersionTendermint))
 		require.NoError(t, genesis.SetBFT())
-		_, err := genesis.Commit(rawdb.NewMemoryDatabase())
+		_, err := genesis.Commit(rawdb.NewMemoryDatabase(), triedb.NewDatabase(rawdb.NewMemoryDatabase(), nil))
 		return err
 	}
 	require.NoError(t, commit(nil, nil), "nothing is checked when the genesis gives nothing")
@@ -181,7 +182,7 @@ func TestCommitGenesisStateBuildsTheGenesisStateAgain(t *testing.T) {
 	// what is left of a database when a rewind removed the state: the header, the chain config and the allocation
 	remains := func(genesis *Genesis) (ethdb.Database, common.Hash, *types.Block) {
 		full := rawdb.NewMemoryDatabase()
-		block, err := genesis.Commit(full)
+		block, err := genesis.Commit(full, triedb.NewDatabase(full, triedb.HashDefaults))
 		require.NoError(t, err)
 		db := rawdb.NewMemoryDatabase()
 		rawdb.WriteHeader(db, block.Header())
@@ -194,7 +195,7 @@ func TestCommitGenesisStateBuildsTheGenesisStateAgain(t *testing.T) {
 
 	t.Run("a Tendermint genesis gets its contracts back", func(t *testing.T) {
 		db, hash, block := remains(tendermint)
-		require.NoError(t, CommitGenesisState(db, hash))
+		require.NoError(t, CommitGenesisState(db, triedb.NewDatabase(db, nil), hash))
 		statedb, err := state.New(block.Root(), state.NewDatabase(db), nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, statedb.GetCode(params.AutonityContractAddress), "the Autonity contract is not deployed again")
@@ -203,7 +204,7 @@ func TestCommitGenesisStateBuildsTheGenesisStateAgain(t *testing.T) {
 
 	t.Run("a plain genesis gets its accounts back", func(t *testing.T) {
 		db, hash, block := remains(plain)
-		require.NoError(t, CommitGenesisState(db, hash))
+		require.NoError(t, CommitGenesisState(db, triedb.NewDatabase(db, nil), hash))
 		statedb, err := state.New(block.Root(), state.NewDatabase(db), nil)
 		require.NoError(t, err)
 		require.Equal(t, big.NewInt(2_000), statedb.GetBalance(common.HexToAddress("0x2222222")))
@@ -212,14 +213,14 @@ func TestCommitGenesisStateBuildsTheGenesisStateAgain(t *testing.T) {
 	t.Run("an allocation which does not give the stored root is refused", func(t *testing.T) {
 		db, hash, _ := remains(plain)
 		other := GenesisAlloc{holder: {Balance: big.NewInt(1)}}
-		require.NoError(t, other.write(db, hash))
-		err := CommitGenesisState(db, hash)
+		require.NoError(t, writeAlloc(&other, db, hash))
+		err := CommitGenesisState(db, triedb.NewDatabase(db, nil), hash)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "root")
 	})
 
 	t.Run("nothing is stored for a private network: it cannot be recovered", func(t *testing.T) {
 		db := rawdb.NewMemoryDatabase()
-		require.Error(t, CommitGenesisState(db, common.HexToHash("0xdead")))
+		require.Error(t, CommitGenesisState(db, triedb.NewDatabase(db, nil), common.HexToHash("0xdead")))
 	})
 }

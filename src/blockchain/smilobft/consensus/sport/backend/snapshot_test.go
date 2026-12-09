@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"go-smilo/src/blockchain/smilobft/params"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"reflect"
 	"testing"
@@ -351,7 +352,7 @@ func TestVoting(t *testing.T) {
 			genesis.ExtraData = extra
 			// Create a pristine blockchain with the genesis injected
 			db := rawdb.NewMemoryDatabase()
-			genesis.Commit(db)
+			genesis.Commit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 
 			config := sport.DefaultConfig
 			if tt.epoch != 0 {

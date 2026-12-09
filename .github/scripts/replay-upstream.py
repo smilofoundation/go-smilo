@@ -50,7 +50,7 @@ def is_cmn(path):
 
 
 # packages under the vendored ones which go-smilo has of its own (BLS, Autonity's crypto helpers)
-OURS_UNDER_VENDORED = ("crypto/blst", "crypto/autcrypto")
+OURS_UNDER_VENDORED = ("crypto/blst", "crypto/autcrypto", "crypto/kzg4844")
 
 
 def is_ours_under_vendored(path):

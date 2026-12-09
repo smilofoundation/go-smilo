@@ -49,7 +49,7 @@ func (cg *callHelper) MakeCall(private bool, key *ecdsa.PrivateKey, to common.Ad
 	cg.header.Difficulty = new(big.Int).SetUint64(1000488)
 	cg.header.GasLimit = 4700000
 
-	signer := types.MakeSigner(params.SmiloTestChainConfig, cg.header.Number)
+	signer := types.MakeSigner(params.SmiloTestChainConfig, cg.header.Number, cg.header.Time)
 	//TODO: Quorum. find out why this causes private_state_test.go to fail
 	//if private {
 	//	signer = types.QuorumPrivateTxSigner{}

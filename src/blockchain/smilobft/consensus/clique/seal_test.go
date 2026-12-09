@@ -1,6 +1,7 @@
 package clique
 
 import (
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"testing"
 
@@ -27,7 +28,7 @@ func TestSealedBlockHasItsSigner(t *testing.T) {
 		Config:    params.AllCliqueProtocolChanges,
 		ExtraData: append(append(make([]byte, extraVanity), signer[:]...), make([]byte, extraSeal)...),
 	}
-	parent := genesis.MustCommit(db)
+	parent := genesis.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	config := *params.AllCliqueProtocolChanges
 	config.Clique = &params.CliqueConfig{Period: 1, Epoch: 30000}
 	engine := New(config.Clique, db)

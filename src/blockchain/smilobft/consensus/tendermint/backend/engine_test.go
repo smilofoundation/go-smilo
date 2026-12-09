@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"os"
 	"sync"
@@ -211,7 +212,7 @@ func TestVerifyHeader(t *testing.T) {
 		genesis.Config.AutonityContractConfig.Validators[1].BondedStake = new(big.Int).SetUint64(1)
 
 		memDB := rawdb.NewMemoryDatabase()
-		genesis.MustCommit(memDB)
+		genesis.MustCommit(memDB, triedb.NewDatabase(memDB, triedb.HashDefaults))
 		afdDispatchCh := make(chan events.MessageEventer, 100)
 		engine := New(
 			memDB,
