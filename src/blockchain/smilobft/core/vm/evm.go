@@ -152,9 +152,8 @@ type EVM struct {
 	// set (SetPrecompiles). Nil for every EVM of a chain.
 	precompiles PrecompiledContracts
 
-	// jumpDests is the aggregated result of JUMPDEST analysis made through
-	// the life cycle of EVM.
-	jumpDests map[common.Hash]bitvec
+	// jumpDests stores results of JUMPDEST analysis.
+	jumpDests JumpDestCache
 
 	// Quorum additions:
 	publicState       PublicState
@@ -188,13 +187,18 @@ func NewEVM(blockCtx BlockContext, txCtx TxContext, statedb, privateState StateD
 
 		publicState:  statedb,
 		privateState: privateState,
-		jumpDests:    make(map[common.Hash]bitvec),
+		jumpDests:    newMapJumpDests(),
 	}
 
 	evm.Push(privateState)
 
 	evm.interpreter = NewEVMInterpreter(evm, config)
 	return evm
+}
+
+// SetJumpDestCache configures the analysis cache.
+func (evm *EVM) SetJumpDestCache(jumpDests JumpDestCache) {
+	evm.jumpDests = jumpDests
 }
 
 // Reset resets the EVM with a new transaction context.Reset

@@ -248,7 +248,7 @@ type Config struct {
 	// a key of the config file: the release before refuses a key it does not know).
 	RPCEVMTimeout time.Duration `toml:"-"`
 
-	// RPCTxFeeCap is the global transaction fee(price * gaslimit) cap for
+	// RPCTxFeeCap is the global transaction fee (price * gas limit) cap for
 	// send-transaction variants. The unit is ether.
 	RPCTxFeeCap float64
 

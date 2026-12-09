@@ -41,6 +41,10 @@ func (*dummyStatedb) SetState(_ common.Address, _ common.Hash, _ common.Hash) {}
 // Exist is asked by go-smilo's opcodes, which pick the public or the private state of an account.
 func (*dummyStatedb) Exist(common.Address) bool { return false }
 
+func (*dummyStatedb) GetStateAndCommittedState(common.Address, common.Hash) (common.Hash, common.Hash) {
+	return common.Hash{}, common.Hash{}
+}
+
 func TestStoreCapture(t *testing.T) {
 	var (
 		db       = &dummyStatedb{}

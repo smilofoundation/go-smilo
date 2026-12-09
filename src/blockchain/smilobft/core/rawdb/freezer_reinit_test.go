@@ -43,8 +43,8 @@ func TestInitDatabaseFromFreezer(t *testing.T) {
 	assert.Equal(t, last.Hash(), ReadHeadHeaderHash(db))
 	assert.Equal(t, last.Hash(), ReadHeadFastBlockHash(db))
 	for _, block := range blocks {
-		number := ReadHeaderNumber(db, block.Hash())
-		require.NotNil(t, number, "no number for block %d", block.NumberU64())
-		assert.Equal(t, block.NumberU64(), *number)
+		number, ok := ReadHeaderNumber(db, block.Hash())
+		require.True(t, ok, "no number for block %d", block.NumberU64())
+		assert.Equal(t, block.NumberU64(), number)
 	}
 }

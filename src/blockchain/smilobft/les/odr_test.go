@@ -64,14 +64,14 @@ func TestOdrGetReceiptsLes2(t *testing.T) { testOdr(t, 2, 1, true, odrGetReceipt
 func odrGetReceipts(ctx context.Context, db ethdb.Database, config *params.ChainConfig, bc *core.BlockChain, lc *light.LightChain, bhash common.Hash) []byte {
 	var receipts types.Receipts
 	if bc != nil {
-		if number := rawdb.ReadHeaderNumber(db, bhash); number != nil {
-			if header := rawdb.ReadHeader(db, bhash, *number); header != nil {
-				receipts = rawdb.ReadReceipts(db, bhash, *number, header.Time, config)
+		if number, ok := rawdb.ReadHeaderNumber(db, bhash); ok {
+			if header := rawdb.ReadHeader(db, bhash, number); header != nil {
+				receipts = rawdb.ReadReceipts(db, bhash, number, header.Time, config)
 			}
 		}
 	} else {
-		if number := rawdb.ReadHeaderNumber(db, bhash); number != nil {
-			receipts, _ = light.GetBlockReceipts(ctx, lc.Odr(), bhash, *number)
+		if number, ok := rawdb.ReadHeaderNumber(db, bhash); ok {
+			receipts, _ = light.GetBlockReceipts(ctx, lc.Odr(), bhash, number)
 		}
 	}
 	if receipts == nil {

@@ -139,8 +139,8 @@ func (b *LesApiBackend) GetBlock(ctx context.Context, hash common.Hash) (*types.
 }
 
 func (b *LesApiBackend) GetReceipts(ctx context.Context, hash common.Hash) (types.Receipts, error) {
-	if number := rawdb.ReadHeaderNumber(b.eth.chainDb, hash); number != nil {
-		return light.GetBlockReceipts(ctx, b.eth.odr, hash, *number)
+	if number, ok := rawdb.ReadHeaderNumber(b.eth.chainDb, hash); ok {
+		return light.GetBlockReceipts(ctx, b.eth.odr, hash, number)
 	}
 	return nil, nil
 }

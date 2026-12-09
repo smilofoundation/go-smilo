@@ -367,16 +367,16 @@ func SetupGenesisBlockWithOverride(db ethdb.Database, triedb *triedb.Database, g
 	// Check config compatibility and write the config. Compatibility errors
 	// are returned to the caller unless we're already at block zero.
 	headHash := rawdb.ReadHeadHeaderHash(db)
-	height := rawdb.ReadHeaderNumber(db, headHash)
-	if height == nil {
+	height, ok := rawdb.ReadHeaderNumber(db, headHash)
+	if !ok {
 		return newcfg, stored, fmt.Errorf("missing block number for head header hash")
 	}
-	head := rawdb.ReadHeader(db, headHash, *height)
+	head := rawdb.ReadHeader(db, headHash, height)
 	if head == nil {
 		return newcfg, stored, fmt.Errorf("missing head header")
 	}
-	compatErr := storedcfg.CheckCompatible(newcfg, *height, head.Time, GetIsSmiloEIP155Activated(db))
-	if compatErr != nil && ((*height != 0 && compatErr.RewindToBlock != 0) || (head.Time != 0 && compatErr.RewindToTime != 0)) {
+	compatErr := storedcfg.CheckCompatible(newcfg, height, head.Time, GetIsSmiloEIP155Activated(db))
+	if compatErr != nil && ((height != 0 && compatErr.RewindToBlock != 0) || (head.Time != 0 && compatErr.RewindToTime != 0)) {
 		return newcfg, stored, compatErr
 	}
 

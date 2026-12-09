@@ -648,12 +648,12 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 					if bytes >= softResponseLimit {
 						break
 					}
-					number := rawdb.ReadHeaderNumber(pm.chainDb, hash)
-					if number == nil {
+					number, ok := rawdb.ReadHeaderNumber(pm.chainDb, hash)
+					if !ok {
 						atomic.AddUint32(&p.invalidCount, 1)
 						continue
 					}
-					if data := rawdb.ReadBodyRLP(pm.chainDb, hash, *number); len(data) != 0 {
+					if data := rawdb.ReadBodyRLP(pm.chainDb, hash, number); len(data) != 0 {
 						bodies = append(bodies, data)
 						bytes += len(data)
 					}
@@ -707,15 +707,15 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 						return
 					}
 					// Look up the root hash belonging to the request
-					number := rawdb.ReadHeaderNumber(pm.chainDb, request.BHash)
-					if number == nil {
+					number, ok := rawdb.ReadHeaderNumber(pm.chainDb, request.BHash)
+					if !ok {
 						p.Log().Warn("Failed to retrieve block num for code", "hash", request.BHash)
 						atomic.AddUint32(&p.invalidCount, 1)
 						continue
 					}
-					header := rawdb.ReadHeader(pm.chainDb, request.BHash, *number)
+					header := rawdb.ReadHeader(pm.chainDb, request.BHash, number)
 					if header == nil {
-						p.Log().Warn("Failed to retrieve header for code", "block", *number, "hash", request.BHash)
+						p.Log().Warn("Failed to retrieve header for code", "block", number, "hash", request.BHash)
 						continue
 					}
 					// Refuse to search stale state data in the database since looking for
@@ -798,12 +798,12 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 					}
 					// Retrieve the requested block's receipts, skipping if unknown to us
 					var results types.Receipts
-					number := rawdb.ReadHeaderNumber(pm.chainDb, hash)
-					if number == nil {
+					number, ok := rawdb.ReadHeaderNumber(pm.chainDb, hash)
+					if !ok {
 						atomic.AddUint32(&p.invalidCount, 1)
 						continue
 					}
-					results = rawdb.ReadRawReceipts(pm.chainDb, hash, *number)
+					results = rawdb.ReadRawReceipts(pm.chainDb, hash, number)
 					if results == nil {
 						if header := pm.blockchain.GetHeaderByHash(hash); header == nil || header.ReceiptHash != types.EmptyRootHash {
 							continue
@@ -873,19 +873,20 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 					}
 					// Look up the root hash belonging to the request
 					var (
-						number *uint64
+						number uint64
+						ok     bool
 						trie   state.Trie
 					)
 					if request.BHash != lastBHash {
 						root, lastBHash = common.Hash{}, request.BHash
 
-						if number = rawdb.ReadHeaderNumber(pm.chainDb, request.BHash); number == nil {
+						if number, ok = rawdb.ReadHeaderNumber(pm.chainDb, request.BHash); !ok {
 							p.Log().Warn("Failed to retrieve block num for proof", "hash", request.BHash)
 							atomic.AddUint32(&p.invalidCount, 1)
 							continue
 						}
-						if header = rawdb.ReadHeader(pm.chainDb, request.BHash, *number); header == nil {
-							p.Log().Warn("Failed to retrieve header for proof", "block", *number, "hash", request.BHash)
+						if header = rawdb.ReadHeader(pm.chainDb, request.BHash, number); header == nil {
+							p.Log().Warn("Failed to retrieve header for proof", "block", number, "hash", request.BHash)
 							continue
 						}
 						// Refuse to search stale state data in the database since looking for
