@@ -714,7 +714,7 @@ func (s *Smilo) shouldPreserve(block *types.Block) bool {
 	// r5   A      [X] F G
 	// r6    [X]
 	//
-	// In the round5, the inturn signer E is offline, so the worst case
+	// In the round5, the in-turn signer E is offline, so the worst case
 	// is A, F and G sign the block of round5 and reject the block of opponents
 	// and in the round6, the last available signer B is offline, the whole
 	// network is stuck.
@@ -822,7 +822,7 @@ func (s *Smilo) EthVersion() int                    { return int(eth.ProtocolVer
 func (s *Smilo) NetVersion() uint64                 { return s.networkID }
 func (s *Smilo) BloomIndexer() *core.ChainIndexer   { return s.bloomIndexer }
 func (s *Smilo) Downloader() *downloader.Downloader { return s.handler.downloader }
-func (s *Smilo) Synced() bool                       { return s.handler.acceptTxs.Load() }
+func (s *Smilo) Synced() bool                       { return s.handler.synced.Load() }
 func (s *Smilo) SetSynced()                         { s.handler.enableSyncedFeatures() }
 func (s *Smilo) Merger() *consensus.Merger          { return s.merger }
 func (s *Smilo) SyncMode() downloader.SyncMode {

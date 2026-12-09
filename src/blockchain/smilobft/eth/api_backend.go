@@ -215,8 +215,10 @@ func (b *EthAPIBackend) StateAndHeaderByNumber(ctx context.Context, number rpc.B
 		return nil, nil, errors.New("header not found")
 	}
 	stateDb, privateState, err := b.eth.BlockChain().StateAt(header.Root)
-	return EthAPIState{stateDb, privateState}, header, err
-
+	if err != nil {
+		return nil, nil, err
+	}
+	return EthAPIState{stateDb, privateState}, header, nil
 }
 
 func (b *EthAPIBackend) StateAndHeaderByNumberOrHash(ctx context.Context, blockNrOrHash rpc.BlockNumberOrHash) (vm.SmiloAPIState, *types.Header, error) {
@@ -235,8 +237,10 @@ func (b *EthAPIBackend) StateAndHeaderByNumberOrHash(ctx context.Context, blockN
 			return nil, nil, errors.New("hash is not currently canonical")
 		}
 		stateDb, privateState, err := b.eth.BlockChain().StateAt(header.Root)
-		return EthAPIState{stateDb, privateState}, header, err
-
+		if err != nil {
+			return nil, nil, err
+		}
+		return EthAPIState{stateDb, privateState}, header, nil
 	}
 	return nil, nil, errors.New("invalid arguments; neither block nor hash specified")
 }
