@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -40,7 +41,7 @@ func TestStateRootsAreUnchanged(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	state.AddBalance(plain, big.NewInt(1), block)
+	state.AddBalance(plain, uint256.NewInt(1), block)
 	state.SetSmiloPay(smilopay, big.NewInt(2))
 	state.SetCode(contract, []byte{0x60, 0x00})
 	state.SetState(storage, key, common.HexToHash("0x22"))
@@ -50,14 +51,14 @@ func TestStateRootsAreUnchanged(t *testing.T) {
 	state.SetState(cleared, key, common.Hash{})
 	state.GetOrNewStateObject(empty)
 	snapshot := state.Snapshot()
-	state.AddBalance(reverted, big.NewInt(1), block)
+	state.AddBalance(reverted, uint256.NewInt(1), block)
 	state.RevertToSnapshot(snapshot)
 	assert.NotEqual(t, common.Hash{}, state.IntermediateRoot(false))
 	commit(false)
 
 	// accounts read back, changed without touching their storage
-	state.AddBalance(storage, big.NewInt(5), big.NewInt(2))
-	state.AddBalance(contract, big.NewInt(5), big.NewInt(2))
+	state.AddBalance(storage, uint256.NewInt(5), big.NewInt(2))
+	state.AddBalance(contract, uint256.NewInt(5), big.NewInt(2))
 	state.GetState(cleared, key)
 	state.SetNonce(cleared, 2)
 	commit(true)

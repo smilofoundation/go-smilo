@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -27,11 +28,11 @@ func TestGenesisSteps(t *testing.T) {
 		require.NoError(t, err)
 
 		vmBlockContext := vm.BlockContext{
-			Transfer: func(db vm.StateDB, sender, recipient common.Address, amount, blockNumber *big.Int) {
+			Transfer: func(db vm.StateDB, sender, recipient common.Address, amount *uint256.Int, blockNumber *big.Int) {
 				db.SubBalance(sender, amount, blockNumber)
 				db.AddBalance(recipient, amount, blockNumber)
 			},
-			CanTransfer: func(db vm.StateDB, addr common.Address, amount *big.Int) bool {
+			CanTransfer: func(db vm.StateDB, addr common.Address, amount *uint256.Int) bool {
 				return db.GetBalance(addr).Cmp(amount) >= 0
 			},
 			BlockNumber: common.Big0,

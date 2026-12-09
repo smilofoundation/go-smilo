@@ -304,7 +304,7 @@ func verifyPoolInternals(t *testing.T, pool *BlobPool) {
 
 // fundAccount gives an account the coin and the SmiloPay to pay for the transactions of a test.
 func fundAccount(statedb *state.StateDB, addr common.Address, amount *big.Int) {
-	statedb.AddBalance(addr, amount, big.NewInt(0))
+	statedb.AddBalance(addr, uint256.MustFromBig(amount), big.NewInt(0))
 	statedb.AddSmiloPay(addr, amount)
 }
 
@@ -1346,7 +1346,7 @@ func benchmarkPoolPending(b *testing.B, datacap uint64) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		statedb.AddBalance(addr, big.NewInt(1_000_000_000), big.NewInt(0))
+		statedb.AddBalance(addr, uint256.NewInt(uint64(1_000_000_000)), big.NewInt(0))
 		pool.add(tx)
 	}
 	statedb.Commit(0, true)

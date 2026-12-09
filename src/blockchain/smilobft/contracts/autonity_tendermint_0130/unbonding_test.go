@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
@@ -57,7 +58,7 @@ func (d *deployedContracts) call(number int64, from common.Address, method strin
 	d.t.Helper()
 	input, err := d.contractABI.Pack(method, args...)
 	require.NoError(d.t, err)
-	out, _, err := d.provider(d.header(number), from, d.statedb).Call(vm.AccountRef(from), params.AutonityContractAddress, input, math.MaxUint64/2, new(big.Int), false)
+	out, _, err := d.provider(d.header(number), from, d.statedb).Call(vm.AccountRef(from), params.AutonityContractAddress, input, math.MaxUint64/2, new(uint256.Int), false)
 	require.NoError(d.t, err, method)
 	return out
 }

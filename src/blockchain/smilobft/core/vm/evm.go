@@ -47,9 +47,9 @@ import (
 
 type (
 	// CanTransferFunc is the signature of a transfer guard function
-	CanTransferFunc func(StateDB, common.Address, *big.Int) bool
+	CanTransferFunc func(StateDB, common.Address, *uint256.Int) bool
 	// TransferFunc is the signature of a transfer function
-	TransferFunc func(StateDB, common.Address, common.Address, *big.Int, *big.Int)
+	TransferFunc func(StateDB, common.Address, common.Address, *uint256.Int, *big.Int)
 	// GetHashFunc returns the n'th block hash in the blockchain
 	// and is used by the BLOCKHASH EVM op code.
 	GetHashFunc func(uint64) common.Hash
@@ -226,7 +226,7 @@ func (evm *EVM) Interpreter() *EVMInterpreter {
 // parameters. It also handles any necessary value transfer required and takes
 // the necessary steps to create accounts and reverses the state in case of an
 // execution error or failed value transfer.
-func (evm *EVM) Call(caller ContractRef, addr common.Address, input []byte, gas uint64, value *big.Int, IsPrivate bool) (ret []byte, leftOverGas uint64, err error) {
+func (evm *EVM) Call(caller ContractRef, addr common.Address, input []byte, gas uint64, value *uint256.Int, IsPrivate bool) (ret []byte, leftOverGas uint64, err error) {
 	IsPrivateOnDB, thisstate := getPrivateOrPublicStateDB(evm, addr)
 	evm.Push(thisstate)
 	defer func() { evm.Pop() }()
@@ -242,7 +242,7 @@ func (evm *EVM) Call(caller ContractRef, addr common.Address, input []byte, gas 
 
 	// Fail if we're trying to transfer more than the available balance
 	// transfer is only allowed on publicState, update it here to allow estimateGas to work
-	if value.Sign() != 0 && !evm.Context.CanTransfer(evm.StateDB, caller.Address(), value) {
+	if !value.IsZero() && !evm.Context.CanTransfer(evm.StateDB, caller.Address(), value) {
 		log.Debug("EVM.Call, CanTransfer, ErrInsufficientBalance, ", "from", caller.Address().Hex(), "to", addr.Hex(), "gas", gas, "value", value, "input", cmn.Bytes2Hex(input), "evm.smiloReadOnly", evm.smiloReadOnly, "IsPrivate", IsPrivate)
 		return nil, gas, ErrInsufficientBalance
 	}
@@ -251,14 +251,14 @@ func (evm *EVM) Call(caller ContractRef, addr common.Address, input []byte, gas 
 	debug := evm.Config.Tracer != nil
 
 	if !evm.StateDB.Exist(addr) {
-		if !isPrecompile && evm.chainRules.IsEIP158 && value.Sign() == 0 {
+		if !isPrecompile && evm.chainRules.IsEIP158 && value.IsZero() {
 			// Calling a non existing account, don't do anything, but ping the tracer
 			if debug {
 				if evm.depth == 0 {
-					evm.Config.Tracer.CaptureStart(evm, caller.Address(), addr, false, input, gas, value)
+					evm.Config.Tracer.CaptureStart(evm, caller.Address(), addr, false, input, gas, value.ToBig())
 					evm.Config.Tracer.CaptureEnd(ret, 0, nil)
 				} else {
-					evm.Config.Tracer.CaptureEnter(CALL, caller.Address(), addr, input, gas, value)
+					evm.Config.Tracer.CaptureEnter(CALL, caller.Address(), addr, input, gas, value.ToBig())
 					evm.Config.Tracer.CaptureExit(ret, 0, nil)
 				}
 			}
@@ -268,34 +268,34 @@ func (evm *EVM) Call(caller ContractRef, addr common.Address, input []byte, gas 
 	}
 	if evm.ChainConfig().IsSmilo {
 		// skip transfer if value /= 0 (see note: Quorum, States, and Value Transfer)
-		if value.Sign() != 0 {
+		if !value.IsZero() {
 			if evm.smiloReadOnly && IsPrivate {
-				log.Debug("***************** EVM.Call, Transfer, ", "error", ErrReadOnlyValueTransfer, "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value.Sign(), "smiloReadOnly", evm.smiloReadOnly)
+				log.Debug("***************** EVM.Call, Transfer, ", "error", ErrReadOnlyValueTransfer, "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value, "smiloReadOnly", evm.smiloReadOnly)
 				return nil, gas, ErrReadOnlyValueTransfer
 			}
 			// zero and (not read only or not vault), can transfer
 			// transfer is only allowed on publicState, update it here to allow estimateGas to work
 			evm.Context.Transfer(evm.StateDB, caller.Address(), addr, value, evm.Context.BlockNumber)
-			log.Trace("EVM.Call, Transfer, ", "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value.Sign(), "smiloReadOnly", evm.smiloReadOnly)
+			log.Trace("EVM.Call, Transfer, ", "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value, "smiloReadOnly", evm.smiloReadOnly)
 		} else {
-			log.Trace("EVM.Call, Transfer, IGNORE, ", "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value.Sign(), "smiloReadOnly", evm.smiloReadOnly)
+			log.Trace("EVM.Call, Transfer, IGNORE, ", "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value, "smiloReadOnly", evm.smiloReadOnly)
 		}
 	} else {
 		// transfer is only allowed on publicState, update it here to allow estimateGas to work
 		evm.Context.Transfer(evm.StateDB, caller.Address(), addr, value, evm.Context.BlockNumber)
-		log.Trace("EVM.Call, Transfer, ", "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value.Sign(), "smiloReadOnly", evm.smiloReadOnly)
+		log.Trace("EVM.Call, Transfer, ", "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value, "smiloReadOnly", evm.smiloReadOnly)
 	}
 
 	// Capture the tracer start/end events in debug mode
 	if debug {
 		if evm.depth == 0 {
-			evm.Config.Tracer.CaptureStart(evm, caller.Address(), addr, false, input, gas, value)
+			evm.Config.Tracer.CaptureStart(evm, caller.Address(), addr, false, input, gas, value.ToBig())
 			defer func(startGas uint64) { // Lazy evaluation of the parameters
 				evm.Config.Tracer.CaptureEnd(ret, startGas-gas, err)
 			}(gas)
 		} else {
 			// Handle tracer events for entering and exiting a call frame
-			evm.Config.Tracer.CaptureEnter(CALL, caller.Address(), addr, input, gas, value)
+			evm.Config.Tracer.CaptureEnter(CALL, caller.Address(), addr, input, gas, value.ToBig())
 			defer func(startGas uint64) {
 				evm.Config.Tracer.CaptureExit(ret, startGas-gas, err)
 			}(gas)
@@ -340,7 +340,7 @@ func (evm *EVM) Call(caller ContractRef, addr common.Address, input []byte, gas 
 //
 // CallCode differs from Call in the sense that it executes the given address'
 // code with the caller as context.
-func (evm *EVM) CallCode(caller ContractRef, addr common.Address, input []byte, gas uint64, value *big.Int, IsPrivate bool) (ret []byte, leftOverGas uint64, err error) {
+func (evm *EVM) CallCode(caller ContractRef, addr common.Address, input []byte, gas uint64, value *uint256.Int, IsPrivate bool) (ret []byte, leftOverGas uint64, err error) {
 	IsPrivateOnDB, thisstate := getPrivateOrPublicStateDB(evm, addr)
 	evm.Push(thisstate)
 	defer func() { evm.Pop() }()
@@ -364,7 +364,7 @@ func (evm *EVM) CallCode(caller ContractRef, addr common.Address, input []byte, 
 
 	// Invoke tracer hooks that signal entering/exiting a call frame
 	if evm.Config.Tracer != nil {
-		evm.Config.Tracer.CaptureEnter(CALLCODE, caller.Address(), addr, input, gas, value)
+		evm.Config.Tracer.CaptureEnter(CALLCODE, caller.Address(), addr, input, gas, value.ToBig())
 		defer func(startGas uint64) {
 			evm.Config.Tracer.CaptureExit(ret, startGas-gas, err)
 		}(gas)
@@ -417,7 +417,7 @@ func (evm *EVM) DelegateCall(caller ContractRef, addr common.Address, input []by
 		// that caller is something other than a Contract.
 		parent := caller.(*Contract)
 		// DELEGATECALL inherits value from parent call
-		evm.Config.Tracer.CaptureEnter(DELEGATECALL, caller.Address(), addr, input, gas, parent.value)
+		evm.Config.Tracer.CaptureEnter(DELEGATECALL, caller.Address(), addr, input, gas, parent.value.ToBig())
 		defer func(startGas uint64) {
 			evm.Config.Tracer.CaptureExit(ret, startGas-gas, err)
 		}(gas)
@@ -470,7 +470,7 @@ func (evm *EVM) StaticCall(caller ContractRef, addr common.Address, input []byte
 	// This doesn't matter on Mainnet, where all empties are gone at the time of Byzantium,
 	// but is the correct thing to do and matters on other networks, in tests, and potential
 	// future scenarios
-	stateDB.AddBalance(addr, big.NewInt(0), evm.Context.BlockNumber)
+	stateDB.AddBalance(addr, new(uint256.Int), evm.Context.BlockNumber)
 
 	// Invoke tracer hooks that signal entering/exiting a call frame
 	if evm.Config.Tracer != nil {
@@ -489,7 +489,7 @@ func (evm *EVM) StaticCall(caller ContractRef, addr common.Address, input []byte
 		addrCopy := addr
 		// Initialise a new contract and set the code that is to be used by the EVM.
 		// The contract is a scoped environment for this execution context only.
-		contract := NewContract(caller, AccountRef(addrCopy), new(big.Int), gas)
+		contract := NewContract(caller, AccountRef(addrCopy), new(uint256.Int), gas)
 		contract.SetCallCode(&addrCopy, stateDB.GetCodeHash(addrCopy), stateDB.GetCode(addrCopy))
 		// When an error was returned by the EVM or when setting the creation code
 		// above we revert to the snapshot and consume any gas remaining. Additionally
@@ -519,7 +519,7 @@ func (c *codeAndHash) Hash() common.Hash {
 }
 
 // create creates a new contract using code as deployment code.
-func (evm *EVM) create(caller ContractRef, codeAndHash *codeAndHash, gas uint64, value *big.Int, address common.Address, typ OpCode, IsPrivate bool) (ret []byte, contractAddr common.Address, leftOverGas uint64, err error) {
+func (evm *EVM) create(caller ContractRef, codeAndHash *codeAndHash, gas uint64, value *uint256.Int, address common.Address, typ OpCode, IsPrivate bool) (ret []byte, contractAddr common.Address, leftOverGas uint64, err error) {
 
 	// Depth check execution. Fail if we're trying to execute above the
 	// limit.
@@ -577,20 +577,20 @@ func (evm *EVM) create(caller ContractRef, codeAndHash *codeAndHash, gas uint64,
 	}
 
 	if evm.ChainConfig().IsSmilo {
-		if value.Sign() != 0 {
+		if !value.IsZero() {
 			if evm.smiloReadOnly && IsPrivate {
-				log.Debug("***************** EVM.Create, Transfer, ", "error", ErrReadOnlyValueTransfer, "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value.Sign(), "smiloReadOnly", evm.smiloReadOnly)
+				log.Debug("***************** EVM.Create, Transfer, ", "error", ErrReadOnlyValueTransfer, "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value, "smiloReadOnly", evm.smiloReadOnly)
 				return nil, common.Address{}, gas, ErrReadOnlyValueTransfer
 			}
 			//zero and (not read only or not vault) , can transfer
 			evm.Context.Transfer(evm.StateDB, caller.Address(), address, value, evm.Context.BlockNumber)
-			log.Trace("EVM.Create, Transfer, ", "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value.Sign(), "smiloReadOnly", evm.smiloReadOnly)
+			log.Trace("EVM.Create, Transfer, ", "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value, "smiloReadOnly", evm.smiloReadOnly)
 		} else {
-			log.Trace("EVM.Create, Transfer, IGNORE, ", "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value.Sign(), "smiloReadOnly", evm.smiloReadOnly)
+			log.Trace("EVM.Create, Transfer, IGNORE, ", "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value, "smiloReadOnly", evm.smiloReadOnly)
 		}
 	} else {
 		evm.Context.Transfer(evm.StateDB, caller.Address(), contractAddr, value, evm.Context.BlockNumber)
-		log.Trace("EVM.Create, Transfer, ", "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value.Sign(), "smiloReadOnly", evm.smiloReadOnly)
+		log.Trace("EVM.Create, Transfer, ", "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value, "smiloReadOnly", evm.smiloReadOnly)
 	}
 
 	// Initialise a new contract and set the code that is to be used by the EVM.
@@ -600,9 +600,9 @@ func (evm *EVM) create(caller ContractRef, codeAndHash *codeAndHash, gas uint64,
 
 	if evm.Config.Tracer != nil {
 		if evm.depth == 0 {
-			evm.Config.Tracer.CaptureStart(evm, caller.Address(), address, true, codeAndHash.code, gas, value)
+			evm.Config.Tracer.CaptureStart(evm, caller.Address(), address, true, codeAndHash.code, gas, value.ToBig())
 		} else {
-			evm.Config.Tracer.CaptureEnter(typ, caller.Address(), address, codeAndHash.code, gas, value)
+			evm.Config.Tracer.CaptureEnter(typ, caller.Address(), address, codeAndHash.code, gas, value.ToBig())
 		}
 	}
 
@@ -654,7 +654,7 @@ func (evm *EVM) create(caller ContractRef, codeAndHash *codeAndHash, gas uint64,
 }
 
 // Create creates a new contract using code as deployment code.
-func (evm *EVM) Create(caller ContractRef, code []byte, gas uint64, value *big.Int, IsPrivate bool) (ret []byte, contractAddr common.Address, leftOverGas uint64, err error) {
+func (evm *EVM) Create(caller ContractRef, code []byte, gas uint64, value *uint256.Int, IsPrivate bool) (ret []byte, contractAddr common.Address, leftOverGas uint64, err error) {
 	// Quorum
 	// Get the right state in case of a dual state environment. If a sender
 	// is a transaction (depth == 0) use the public state to derive the address
@@ -678,7 +678,7 @@ func (evm *EVM) Create(caller ContractRef, code []byte, gas uint64, value *big.I
 }
 
 // Create creates a new contract using code as deployment code at the specified address.
-func (evm *EVM) CreateWithAddress(caller ContractRef, code []byte, gas uint64, value *big.Int, addr common.Address, IsPrivate bool) (ret []byte, contractAddr common.Address, leftOverGas uint64, err error) {
+func (evm *EVM) CreateWithAddress(caller ContractRef, code []byte, gas uint64, value *uint256.Int, addr common.Address, IsPrivate bool) (ret []byte, contractAddr common.Address, leftOverGas uint64, err error) {
 	return evm.create(caller, &codeAndHash{code: code}, gas, value, addr, CREATE, IsPrivate)
 }
 
@@ -707,7 +707,7 @@ func (evm *EVM) Replace(caller ContractRef, code []byte, address common.Address)
 
 	// Initialise a new contract and set the code that is to be used by the EVM.
 	// The contract is a scoped environment for this execution context only.
-	contract := NewContract(caller, AccountRef(address), new(big.Int), gas)
+	contract := NewContract(caller, AccountRef(address), new(uint256.Int), gas)
 	contract.SetCodeOptionalHash(&address, &codeAndHash{code: code})
 
 	if evm.Config.Tracer != nil {
@@ -761,7 +761,7 @@ func (evm *EVM) Replace(caller ContractRef, code []byte, address common.Address)
 //
 // The different between Create2 with Create is Create2 uses keccak256(0xff ++ msg.sender ++ salt ++ keccak256(init_code))[12:]
 // instead of the usual sender-and-nonce-hash as the address where the contract is initialized at.
-func (evm *EVM) Create2(caller ContractRef, code []byte, gas uint64, endowment *big.Int, salt *uint256.Int, IsPrivate bool) (ret []byte, contractAddr common.Address, leftOverGas uint64, err error) {
+func (evm *EVM) Create2(caller ContractRef, code []byte, gas uint64, endowment *uint256.Int, salt *uint256.Int, IsPrivate bool) (ret []byte, contractAddr common.Address, leftOverGas uint64, err error) {
 	codeAndHash := &codeAndHash{code: code}
 	contractAddr = crypto.CreateAddress2(caller.Address(), salt.Bytes32(), codeAndHash.Hash().Bytes())
 	return evm.create(caller, codeAndHash, gas, endowment, contractAddr, CREATE2, IsPrivate)

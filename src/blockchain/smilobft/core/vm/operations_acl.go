@@ -237,7 +237,7 @@ func makeSelfdestructGasFn(refundsEnabled bool) gasFunc {
 			gas = params.ColdAccountAccessCostEIP2929
 		}
 		// if empty and transfers value
-		if evm.StateDB.Empty(address) && evm.StateDB.GetBalance(contract.Address()).Sign() != 0 {
+		if evm.StateDB.Empty(address) && !evm.StateDB.GetBalance(contract.Address()).IsZero() {
 			gas += params.CreateBySelfdestructGas
 		}
 		if refundsEnabled && !evm.StateDB.HasSelfDestructed(contract.Address()) {

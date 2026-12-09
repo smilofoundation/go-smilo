@@ -8,6 +8,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/event"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -30,7 +31,7 @@ func TestTransactionCustomSizeLimit(t *testing.T) {
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
 	account := crypto.PubkeyToAddress(key.PublicKey)
-	pool.currentState.AddBalance(account, big.NewInt(1000000000), big.NewInt(0))
+	pool.currentState.AddBalance(account, uint256.NewInt(1000000000), big.NewInt(0))
 	pool.currentState.SetSmiloPay(account, big.NewInt(1000000000))
 
 	// above go-ethereum's 64KB, below the chain's 128KB

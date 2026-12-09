@@ -30,6 +30,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 )
 
 // testChainConfig is a Tendermint chain: only there the Autonity contract, deployed by the protocol, may be
@@ -283,7 +284,7 @@ func deployContract(byteCode []byte, args []byte, deployer common.Address, evm *
 	gas := uint64(stdmath.MaxUint64)
 	value := common.Big0
 	data := append(byteCode, args...)
-	_, contractAddress, _, err := evm.Create(vm.AccountRef(deployer), data, gas, value, false)
+	_, contractAddress, _, err := evm.Create(vm.AccountRef(deployer), data, gas, uint256.MustFromBig(value), false)
 	return contractAddress, err
 }
 
@@ -404,8 +405,8 @@ func createTestVM(state vm.StateDB) *vm.EVM {
 	vmBlockContext := vm.BlockContext{
 		// some calls fail when time is nil
 		Time:        common.Big1,
-		Transfer:    func(vm.StateDB, common.Address, common.Address, *big.Int, *big.Int) {},
-		CanTransfer: func(vm.StateDB, common.Address, *big.Int) bool { return true },
+		Transfer:    func(vm.StateDB, common.Address, common.Address, *uint256.Int, *big.Int) {},
+		CanTransfer: func(vm.StateDB, common.Address, *uint256.Int) bool { return true },
 		BlockNumber: common.Big0,
 	}
 	txContext := vm.TxContext{
@@ -419,8 +420,8 @@ func createTestVM(state vm.StateDB) *vm.EVM {
 func testEVMProvider() func(header *types.Header, origin common.Address, stateDB vm.StateDB) *vm.EVM {
 	return func(header *types.Header, origin common.Address, stateDB vm.StateDB) *vm.EVM {
 		vmBlockContext := vm.BlockContext{
-			Transfer:    func(vm.StateDB, common.Address, common.Address, *big.Int, *big.Int) {},
-			CanTransfer: func(vm.StateDB, common.Address, *big.Int) bool { return true },
+			Transfer:    func(vm.StateDB, common.Address, common.Address, *uint256.Int, *big.Int) {},
+			CanTransfer: func(vm.StateDB, common.Address, *uint256.Int) bool { return true },
 			BlockNumber: common.Big0,
 			// some calls fail when time is nil
 			Time: common.Big1,

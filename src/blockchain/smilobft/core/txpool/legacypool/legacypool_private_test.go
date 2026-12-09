@@ -8,6 +8,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
@@ -65,7 +66,7 @@ func TestVaultTransactions(t *testing.T) {
 			}
 
 			if test.addBalance != nil {
-				pool.currentState.AddBalance(from, balance, test.addBalance)
+				pool.currentState.AddBalance(from, uint256.MustFromBig(balance), test.addBalance)
 			}
 
 			err := pool.AddRemote(newTX)
@@ -81,7 +82,7 @@ func TestValidateTx_whenValueNonZeroTransferForVaultTransaction(t *testing.T) {
 	defer pool.Stop()
 	arbitraryValue := common.Big3
 	arbitraryTx, balance, from := createVaultTx(arbitraryValue, common.Big0, nil, key)
-	pool.currentState.AddBalance(from, balance, big.NewInt(0))
+	pool.currentState.AddBalance(from, uint256.MustFromBig(balance), big.NewInt(0))
 
 	if err := pool.AddRemote(arbitraryTx); err != txpool.ErrEtherValueUnsupported {
 		t.Error("expected: ", txpool.ErrEtherValueUnsupported, "; got:", err)
@@ -93,7 +94,7 @@ func TestValidateTx_whenValueNonZeroWithSmartContractForVaultTransaction(t *test
 	defer pool.Stop()
 	arbitraryValue := common.Big3
 	arbitraryTx, balance, from := createVaultTx(arbitraryValue, common.Big0, []byte("arbitrary bytecode"), key)
-	pool.currentState.AddBalance(from, balance, big.NewInt(0))
+	pool.currentState.AddBalance(from, uint256.MustFromBig(balance), big.NewInt(0))
 
 	if err := pool.AddRemote(arbitraryTx); err != txpool.ErrEtherValueUnsupported {
 		t.Error("expected: ", txpool.ErrEtherValueUnsupported, "; got:", err)

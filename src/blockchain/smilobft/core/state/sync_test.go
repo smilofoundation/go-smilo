@@ -26,6 +26,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/trie"
@@ -62,7 +63,7 @@ func makeTestState(scheme string) (ethdb.Database, Database, *triedb.Database, c
 		obj := state.GetOrNewStateObject(common.BytesToAddress([]byte{i}))
 		acc := &testAccount{address: common.BytesToAddress([]byte{i})}
 
-		obj.AddBalance(big.NewInt(int64(11*i)), common.Big0)
+		obj.AddBalance(uint256.NewInt(uint64(11*i)), common.Big0)
 		acc.balance = big.NewInt(int64(11 * i))
 
 		obj.SetNonce(uint64(42 * i))
@@ -102,7 +103,7 @@ func checkStateAccounts(t *testing.T, db ethdb.Database, scheme string, root com
 		t.Fatalf("inconsistent state trie at %x: %v", root, err)
 	}
 	for i, acc := range accounts {
-		if balance := state.GetBalance(acc.address); balance.Cmp(acc.balance) != 0 {
+		if balance := state.GetBalance(acc.address); balance.Cmp(uint256.MustFromBig(acc.balance)) != 0 {
 			t.Errorf("account %d: balance mismatch: have %v, want %v", i, balance, acc.balance)
 		}
 		if nonce := state.GetNonce(acc.address); nonce != acc.nonce {

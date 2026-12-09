@@ -326,7 +326,7 @@ func (sb *backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 			if snap.checkVote(address, authorize) {
 
 				//check that the address have 10k smilos in it
-				if statedb.GetBalance(address).Cmp(big.NewInt(sb.config.MinFunds)) < 0 {
+				if statedb.GetBalance(address).ToBig().Cmp(big.NewInt(sb.config.MinFunds)) < 0 {
 					log.Error("Could not Prepare candidate, failed to check that the address have enough smilos in it",
 						"error", core.ErrInsufficientFunds.Error(), "address", address)
 				} else {

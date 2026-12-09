@@ -22,6 +22,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/holiman/uint256"
 )
 
 // StateAccount is the go-smilo consensus representation of accounts: besides the four fields of
@@ -29,7 +30,7 @@ import (
 // These objects are stored in the main account trie.
 type StateAccount struct {
 	Nonce       uint64
-	Balance     *big.Int
+	Balance     *uint256.Int
 	SmiloPay    *big.Int
 	BlockNumber *big.Int
 	Root        common.Hash // merkle root of the storage trie
@@ -39,7 +40,7 @@ type StateAccount struct {
 // NewEmptyStateAccount constructs an empty state account.
 func NewEmptyStateAccount() *StateAccount {
 	return &StateAccount{
-		Balance:     new(big.Int),
+		Balance:     new(uint256.Int),
 		SmiloPay:    new(big.Int),
 		BlockNumber: new(big.Int),
 		Root:        EmptyRootHash,
@@ -55,9 +56,13 @@ func (acct *StateAccount) Copy() *StateAccount {
 		}
 		return new(big.Int).Set(v)
 	}
+	var balance *uint256.Int
+	if acct.Balance != nil {
+		balance = new(uint256.Int).Set(acct.Balance)
+	}
 	return &StateAccount{
 		Nonce:       acct.Nonce,
-		Balance:     cp(acct.Balance),
+		Balance:     balance,
 		SmiloPay:    cp(acct.SmiloPay),
 		BlockNumber: cp(acct.BlockNumber),
 		Root:        acct.Root,
@@ -70,7 +75,7 @@ func (acct *StateAccount) Copy() *StateAccount {
 // account in the trie does (core/state/snapshot holds the same encoding).
 type SlimAccount struct {
 	Nonce       uint64
-	Balance     *big.Int
+	Balance     *uint256.Int
 	SmiloPay    *big.Int
 	BlockNumber *big.Int
 	Root        []byte // Nil if root equals to EmptyRootHash

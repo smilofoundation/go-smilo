@@ -30,6 +30,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/event"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/rpc"
 
@@ -151,7 +152,7 @@ func (b *LesApiBackend) GetTd(ctx context.Context, hash common.Hash) *big.Int {
 
 func (b *LesApiBackend) GetEVM(ctx context.Context, msg *core.Message, apiState vm.SmiloAPIState, header *types.Header, vmCfg vm.Config, blockCtx *vm.BlockContext) *vm.EVM {
 	statedb := apiState.(*state.StateDB)
-	statedb.SetBalance(msg.From, math.MaxBig256, header.Number)
+	statedb.SetBalance(msg.From, uint256.MustFromBig(math.MaxBig256), header.Number)
 	txContext := core.NewEVMTxContext(msg)
 	context := core.NewEVMBlockContext(header, b.eth.blockchain, nil)
 	if blockCtx != nil {

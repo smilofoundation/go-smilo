@@ -27,6 +27,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -139,7 +140,7 @@ func Execute(code, input []byte, cfg *Config, IsPrivate bool) ([]byte, *state.St
 		common.BytesToAddress([]byte("contract")),
 		input,
 		cfg.GasLimit,
-		cfg.Value,
+		uint256.MustFromBig(cfg.Value),
 		IsPrivate,
 	)
 
@@ -167,7 +168,7 @@ func Create(input []byte, cfg *Config, IsPrivate bool) ([]byte, common.Address, 
 		sender,
 		input,
 		cfg.GasLimit,
-		cfg.Value,
+		uint256.MustFromBig(cfg.Value),
 		IsPrivate,
 	)
 	return code, address, leftOverGas, err
@@ -194,7 +195,7 @@ func Call(address common.Address, input []byte, cfg *Config, IsPrivate bool) ([]
 		address,
 		input,
 		cfg.GasLimit,
-		cfg.Value,
+		uint256.MustFromBig(cfg.Value),
 		IsPrivate,
 	)
 	return ret, leftOverGas, err

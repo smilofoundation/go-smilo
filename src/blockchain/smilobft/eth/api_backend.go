@@ -30,6 +30,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/event"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/rpc"
 
@@ -480,7 +481,7 @@ func (s EthAPIState) Copy() vm.SmiloAPIState {
 	return EthAPIState{s.state.Copy(), s.privateState.Copy()}
 }
 
-func (s EthAPIState) GetBalance(addr common.Address) *big.Int {
+func (s EthAPIState) GetBalance(addr common.Address) *uint256.Int {
 	if s.privateState.Exist(addr) {
 		return s.privateState.GetBalance(addr)
 	}
@@ -510,7 +511,7 @@ func (s EthAPIState) SetCode(addr common.Address, code []byte) {
 	}
 }
 
-func (s EthAPIState) SetBalance(addr common.Address, balance, blockNumber *big.Int) {
+func (s EthAPIState) SetBalance(addr common.Address, balance *uint256.Int, blockNumber *big.Int) {
 	if s.privateState.Exist(addr) {
 		s.privateState.SetBalance(addr, balance, blockNumber)
 	} else {
@@ -549,7 +550,7 @@ func (s EthAPIState) GetNonce(addr common.Address) uint64 {
 }
 
 // AddBalance implemented to satisfy SmiloAPIState
-func (s EthAPIState) AddBalance(addr common.Address, amount *big.Int, blockNumber *big.Int) {
+func (s EthAPIState) AddBalance(addr common.Address, amount *uint256.Int, blockNumber *big.Int) {
 	if s.privateState.Exist(addr) {
 		s.privateState.AddBalance(addr, amount, blockNumber)
 	} else {
@@ -584,7 +585,7 @@ func (s EthAPIState) GetSmiloPay(addr common.Address, blockNumber *big.Int) *big
 }
 
 // SubBalance implemented to satisfy SmiloAPIState
-func (s EthAPIState) SubBalance(addr common.Address, amount, blockNumber *big.Int) {
+func (s EthAPIState) SubBalance(addr common.Address, amount *uint256.Int, blockNumber *big.Int) {
 	if s.privateState.Exist(addr) {
 		s.privateState.SubBalance(addr, amount, blockNumber)
 	} else {

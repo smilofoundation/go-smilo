@@ -86,7 +86,7 @@ func (api *API) Propose(address common.Address, auth bool) {
 	if err != nil {
 		log.Error("Could not propose new candidate, got error with statedb", "error", err, "address", address, "auth", auth)
 		return
-	} else if statedb.GetBalance(address).Cmp(requireSmilos) < 0 {
+	} else if statedb.GetBalance(address).ToBig().Cmp(requireSmilos) < 0 {
 		log.Error("Could not propose new candidate", "error", core.ErrInsufficientFunds.Error(), "address", address, "auth", auth, "MinFunds", api.smilo.config.MinFunds, "balance", statedb.GetBalance(address))
 		return
 	}

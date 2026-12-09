@@ -35,6 +35,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/holiman/uint256"
 	"go-smilo/src/blockchain/smilobft/trie"
 	"go-smilo/src/blockchain/smilobft/trie/triestate"
 	"go-smilo/src/blockchain/smilobft/triedb"
@@ -61,7 +62,7 @@ func newStateTestAction(addr common.Address, r *rand.Rand, index int) testAction
 		{
 			name: "SetBalance",
 			fn: func(a testAction, s *StateDB) {
-				s.SetBalance(addr, big.NewInt(a.args[0]), big.NewInt(0))
+				s.SetBalance(addr, uint256.NewInt(uint64(a.args[0])), big.NewInt(0))
 			},
 			args: make([]int64, 1),
 		},

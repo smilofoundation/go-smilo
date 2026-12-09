@@ -27,6 +27,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -120,7 +121,7 @@ func odrContractCall(ctx context.Context, db ethdb.Database, config *params.Chai
 
 			if err == nil {
 				from := statedb.GetOrNewStateObject(bankAddr)
-				from.SetBalance(math.MaxBig256, big.NewInt(0))
+				from.SetBalance(uint256.MustFromBig(math.MaxBig256), big.NewInt(0))
 
 				msg := &core.Message{
 					From:              from.Address(),
@@ -146,7 +147,7 @@ func odrContractCall(ctx context.Context, db ethdb.Database, config *params.Chai
 		} else {
 			header := lc.GetHeaderByHash(bhash)
 			state := light.NewState(ctx, header, lc.Odr())
-			state.SetBalance(bankAddr, math.MaxBig256, big.NewInt(0))
+			state.SetBalance(bankAddr, uint256.MustFromBig(math.MaxBig256), big.NewInt(0))
 			msg := &core.Message{
 				From:              bankAddr,
 				To:                &testContractAddr,

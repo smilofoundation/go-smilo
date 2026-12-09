@@ -1,10 +1,10 @@
 package vm
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,15 +29,15 @@ func TestCallVariants(t *testing.T) {
 	type call func(w *privateWorld, to common.Address, in []byte) ([]byte, uint64, error)
 	variants := map[string]call{
 		"CALL": func(w *privateWorld, to common.Address, in []byte) ([]byte, uint64, error) {
-			return w.evm.Call(caller, to, in, startGas, new(big.Int), w.isPrivate(to))
+			return w.evm.Call(caller, to, in, startGas, new(uint256.Int), w.isPrivate(to))
 		},
 		"CALLCODE": func(w *privateWorld, to common.Address, in []byte) ([]byte, uint64, error) {
-			return w.evm.CallCode(caller, to, in, startGas, new(big.Int), w.isPrivate(to))
+			return w.evm.CallCode(caller, to, in, startGas, new(uint256.Int), w.isPrivate(to))
 		},
 		"DELEGATECALL": func(w *privateWorld, to common.Address, in []byte) ([]byte, uint64, error) {
 			// a delegated call takes the caller of the contract which calls, so that is a contract
-			parent := NewContract(caller, caller, new(big.Int), startGas)
-			calling := NewContract(parent, AccountRef(common.HexToAddress("0xca11ee")), new(big.Int), startGas)
+			parent := NewContract(caller, caller, new(uint256.Int), startGas)
+			calling := NewContract(parent, AccountRef(common.HexToAddress("0xca11ee")), new(uint256.Int), startGas)
 			return w.evm.DelegateCall(calling, to, in, startGas, w.isPrivate(to))
 		},
 		"STATICCALL": func(w *privateWorld, to common.Address, in []byte) ([]byte, uint64, error) {

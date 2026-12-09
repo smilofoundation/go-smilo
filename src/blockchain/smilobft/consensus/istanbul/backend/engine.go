@@ -33,6 +33,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
@@ -426,10 +427,10 @@ func AccumulateRewards(communityAddress string, state *state.StateDB, header *ty
 		// Accumulate the rewards to community
 		if communityAddress != "" {
 			rewardForCommunity := new(big.Int).Div(blockReward, big.NewInt(4))
-			state.AddBalance(common.HexToAddress(communityAddress), rewardForCommunity, header.Number)
+			state.AddBalance(common.HexToAddress(communityAddress), uint256.MustFromBig(rewardForCommunity), header.Number)
 			log.Info("$$$$$$$$$$$$$$$$$$$$$ AccumulateRewards, adding reward to community ", "rewardForCommunity", rewardForCommunity, "communityAddress", communityAddress)
 		}
-		state.AddBalance(header.Coinbase, reward, header.Number)
+		state.AddBalance(header.Coinbase, uint256.MustFromBig(reward), header.Number)
 	}
 }
 

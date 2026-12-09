@@ -29,6 +29,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/holiman/uint256"
 	"go-smilo/src/blockchain/smilobft/trie/trienode"
 )
 
@@ -96,7 +97,7 @@ type stateObject struct {
 
 // empty returns whether the account is considered empty.
 func (s *stateObject) empty() bool {
-	return s.data.Nonce == 0 && s.data.Balance.Sign() == 0 && bytes.Equal(s.data.CodeHash, types.EmptyCodeHash.Bytes())
+	return s.data.Nonce == 0 && s.data.Balance.IsZero() && bytes.Equal(s.data.CodeHash, types.EmptyCodeHash.Bytes())
 }
 
 // Account is the old name of types.StateAccount (go-ethereum 1.10.9 moved it), which go-smilo code
@@ -113,7 +114,7 @@ func newObject(db *StateDB, address common.Address, acct *types.StateAccount) *s
 		// the origin stays as it was read.
 		acct = acct.Copy()
 		if acct.Balance == nil {
-			acct.Balance = new(big.Int)
+			acct.Balance = new(uint256.Int)
 		}
 		if acct.CodeHash == nil {
 			acct.CodeHash = types.EmptyCodeHash.Bytes()
@@ -438,10 +439,10 @@ func (s *stateObject) commit() (*trienode.NodeSet, error) {
 
 // AddBalance adds amount to s's balance.
 // It is used to add funds to the destination account of a transfer.
-func (s *stateObject) AddBalance(amount *big.Int, blockNumber *big.Int) {
+func (s *stateObject) AddBalance(amount *uint256.Int, blockNumber *big.Int) {
 	// EIP158: We must check emptiness for the objects such that the account
 	// clearing (0,0,0 objects) can take effect.
-	if amount.Sign() == 0 {
+	if amount.IsZero() {
 		if s.empty() {
 			s.touch()
 		}
@@ -449,7 +450,7 @@ func (s *stateObject) AddBalance(amount *big.Int, blockNumber *big.Int) {
 		return
 	}
 	s.UpdateSmiloPay(blockNumber)
-	s.SetBalance(new(big.Int).Add(s.Balance(), amount), blockNumber)
+	s.SetBalance(new(uint256.Int).Add(s.Balance(), amount), blockNumber)
 }
 
 // AddSmiloPay removes amount from c's balance.
@@ -468,11 +469,11 @@ func (s *stateObject) AddSmiloPay(amount *big.Int) {
 
 // SubBalance removes amount from s's balance.
 // It is used to remove funds from the origin account of a transfer.
-func (s *stateObject) SubBalance(amount *big.Int, blockNumber *big.Int) {
-	if amount.Sign() == 0 {
+func (s *stateObject) SubBalance(amount *uint256.Int, blockNumber *big.Int) {
+	if amount.IsZero() {
 		return
 	}
-	s.SetBalance(new(big.Int).Sub(s.Balance(), amount), blockNumber)
+	s.SetBalance(new(uint256.Int).Sub(s.Balance(), amount), blockNumber)
 }
 
 func (s *stateObject) SubSmiloPay(amount, blockNumber *big.Int) {
@@ -483,11 +484,11 @@ func (s *stateObject) SubSmiloPay(amount, blockNumber *big.Int) {
 	s.SetSmiloPay(new(big.Int).Sub(s.SmiloPay(), amount))
 }
 
-func (s *stateObject) SetBalance(amount, blockNumber *big.Int) {
+func (s *stateObject) SetBalance(amount *uint256.Int, blockNumber *big.Int) {
 	s.UpdateSmiloPay(blockNumber)
 	s.db.journal.append(balanceChange{
 		account: &s.address,
-		prev:    new(big.Int).Set(s.data.Balance),
+		prev:    new(uint256.Int).Set(s.data.Balance),
 	})
 	s.setBalance(amount)
 }
@@ -503,7 +504,7 @@ func (s *stateObject) SetSmiloPay(amount *big.Int) {
 func (s *stateObject) UpdateSmiloPay(blockNumber *big.Int) {
 	prevsmiloPay := s.data.SmiloPay
 	prevblock := s.data.BlockNumber
-	smiloPay := CalculateSmiloPay(prevblock, blockNumber, prevsmiloPay, s.data.Balance)
+	smiloPay := calculateSmiloPay(prevblock, blockNumber, prevsmiloPay, s.data.Balance)
 	s.db.journal.append(blockChange{
 		account:      &s.address,
 		prevSmiloPay: prevsmiloPay,
@@ -512,7 +513,7 @@ func (s *stateObject) UpdateSmiloPay(blockNumber *big.Int) {
 	s.setSmiloPayAndBlock(smiloPay, blockNumber)
 }
 
-func (s *stateObject) setBalance(amount *big.Int) {
+func (s *stateObject) setBalance(amount *uint256.Int) {
 	s.data.Balance = amount
 }
 
@@ -624,7 +625,7 @@ func (s *stateObject) BlockNumber() *big.Int {
 	return s.data.BlockNumber
 }
 
-func (s *stateObject) Balance() *big.Int {
+func (s *stateObject) Balance() *uint256.Int {
 	return s.data.Balance
 }
 

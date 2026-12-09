@@ -7,6 +7,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -121,7 +122,7 @@ func TestDefaultContractBindings(t *testing.T) {
 	// with as many zero addresses as there are validators
 	votersInput, err := generated.OracleAbi.Pack("getVoters")
 	require.NoError(t, err)
-	votersOutput, _, err := provider(header(1), operator, statedb).Call(vm.AccountRef(operator), params.OracleContractAddress, votersInput, math.MaxUint64/2, new(big.Int), false)
+	votersOutput, _, err := provider(header(1), operator, statedb).Call(vm.AccountRef(operator), params.OracleContractAddress, votersInput, math.MaxUint64/2, new(uint256.Int), false)
 	require.NoError(t, err)
 	var voters []common.Address
 	require.NoError(t, generated.OracleAbi.Unpack(&voters, "getVoters", votersOutput))
@@ -152,11 +153,11 @@ func TestDefaultContractBindings(t *testing.T) {
 	// the old one at the end of the block (finalize), and the validators stay.
 	input, err := contractABI.Pack("upgradeContract", generated.AutonityUpgradeTestBytecode, generated.AutonityUpgradeTestAbiJSON)
 	require.NoError(t, err)
-	_, _, err = provider(header(3), operator, statedb).Call(vm.AccountRef(operator), params.AutonityContractAddress, input, math.MaxUint64/2, new(big.Int), false)
+	_, _, err = provider(header(3), operator, statedb).Call(vm.AccountRef(operator), params.AutonityContractAddress, input, math.MaxUint64/2, new(uint256.Int), false)
 	require.NoError(t, err)
 	input, err = contractABI.Pack("completeContractUpgrade")
 	require.NoError(t, err)
-	_, _, err = provider(header(3), operator, statedb).Call(vm.AccountRef(operator), params.AutonityContractAddress, input, math.MaxUint64/2, new(big.Int), false)
+	_, _, err = provider(header(3), operator, statedb).Call(vm.AccountRef(operator), params.AutonityContractAddress, input, math.MaxUint64/2, new(uint256.Int), false)
 	require.NoError(t, err)
 
 	_, _, _, err = contracts.FinalizeAndGetCommittee(header(3), statedb)

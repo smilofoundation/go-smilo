@@ -8,6 +8,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/core/state"
@@ -78,7 +79,7 @@ func (cg *callHelper) MakeCall(private bool, key *ecdsa.PrivateKey, to common.Ad
 	txContext := NewEVMTxContext(msg)
 	vmenv := vm.NewEVM(context, txContext, publicState, privateState, params.SmiloTestChainConfig, vm.Config{})
 	sender := vm.AccountRef(msg.From)
-	_, _, err = vmenv.Call(sender, to, msg.Data, 100000000, new(big.Int), tx.IsPrivate())
+	_, _, err = vmenv.Call(sender, to, msg.Data, 100000000, new(uint256.Int), tx.IsPrivate())
 	return err
 }
 

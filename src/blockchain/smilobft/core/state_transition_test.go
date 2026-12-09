@@ -31,6 +31,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/params"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 func verifyGasPoolCalculation(t *testing.T, pm private.BlackboxVault) {
@@ -62,8 +63,8 @@ func verifyGasPoolCalculation(t *testing.T, pm private.BlackboxVault) {
 	ctx := NewEVMBlockContext(&dualStateTestHeader, nil, &common.Address{})
 	evm := vm.NewEVM(ctx, NewEVMTxContext(msg.message()), publicState, privateState, params.SmiloTestChainConfig, vm.Config{})
 	arbitraryBalance := big.NewInt(100000000)
-	publicState.SetBalance(evm.Context.Coinbase, arbitraryBalance, big.NewInt(1))
-	publicState.SetBalance(msg.addr, arbitraryBalance, big.NewInt(1))
+	publicState.SetBalance(evm.Context.Coinbase, uint256.MustFromBig(arbitraryBalance), big.NewInt(1))
+	publicState.SetBalance(msg.addr, uint256.MustFromBig(arbitraryBalance), big.NewInt(1))
 
 	testObject := NewStateTransition(evm, msg.message(), gasPool)
 
@@ -73,8 +74,8 @@ func verifyGasPoolCalculation(t *testing.T, pm private.BlackboxVault) {
 	require.False(t, result.Failed())
 
 	require.Equal(t, new(big.Int).SetUint64(expectedGasPool.Gas()), new(big.Int).SetUint64(gasPool.Gas()), "gas pool must be calculated correctly")
-	require.Equal(t, arbitraryBalance, publicState.GetBalance(evm.Context.Coinbase), "balance must not be changed")
-	require.Equal(t, arbitraryBalance, publicState.GetBalance(msg.addr), "balance must not be changed")
+	require.Equal(t, arbitraryBalance, publicState.GetBalance(evm.Context.Coinbase).ToBig(), "balance must not be changed")
+	require.Equal(t, arbitraryBalance, publicState.GetBalance(msg.addr).ToBig(), "balance must not be changed")
 }
 
 func TestStateTransitionPrivate(t *testing.T) {

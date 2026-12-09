@@ -6,6 +6,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -53,7 +54,7 @@ func testChargesExecutionGas(t *testing.T, feeCollector common.Address, engine f
 		gasPrice   = big.NewInt(1000)
 		statedb, _ = state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 	)
-	statedb.AddBalance(sender, balance, big.NewInt(0))
+	statedb.AddBalance(sender, uint256.MustFromBig(balance), big.NewInt(0))
 	// PUSH1 1 PUSH1 0 SSTORE STOP
 	statedb.SetCode(contract, common.FromHex("0x600160005500"))
 
@@ -71,6 +72,6 @@ func testChargesExecutionGas(t *testing.T, feeCollector common.Address, engine f
 	// 21000 intrinsic gas, plus at least the 20000 of a fresh SSTORE
 	require.True(t, gasUsed > 41000, "execution gas was not charged: %d", gasUsed)
 	fee := new(big.Int).Mul(new(big.Int).SetUint64(gasUsed), gasPrice)
-	require.Equal(t, fee, statedb.GetBalance(feeCollector))
-	require.Equal(t, new(big.Int).Sub(balance, fee), statedb.GetBalance(sender))
+	require.Equal(t, fee, statedb.GetBalance(feeCollector).ToBig())
+	require.Equal(t, new(big.Int).Sub(balance, fee), statedb.GetBalance(sender).ToBig())
 }

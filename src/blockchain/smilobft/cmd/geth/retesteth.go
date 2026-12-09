@@ -49,6 +49,7 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
 
+	"github.com/holiman/uint256"
 	"github.com/urfave/cli/v2"
 )
 
@@ -224,7 +225,7 @@ func (e *NoRewardEngine) Prepare(chain consensus.ChainHeaderReader, header *type
 
 func (e *NoRewardEngine) accumulateRewards(config *params.ChainConfig, state *state.StateDB, header *types.Header, uncles []*types.Header) {
 	// Simply touch miner and uncle coinbase accounts
-	reward := big.NewInt(0)
+	reward := new(uint256.Int)
 	for _, uncle := range uncles {
 		state.AddBalance(uncle.Coinbase, reward, header.Number)
 	}
@@ -732,7 +733,7 @@ func (api *RetestethAPI) GetBalance(ctx context.Context, address common.Address,
 	if err != nil {
 		return nil, err
 	}
-	return (*math.HexOrDecimal256)(statedb.GetBalance(address)), nil
+	return (*math.HexOrDecimal256)(statedb.GetBalance(address).ToBig()), nil
 }
 
 func (api *RetestethAPI) GetCode(ctx context.Context, address common.Address, blockNr math.HexOrDecimal64) (hexutil.Bytes, error) {

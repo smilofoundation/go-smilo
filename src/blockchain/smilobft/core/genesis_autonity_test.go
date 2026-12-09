@@ -10,6 +10,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -199,7 +200,7 @@ func TestCommitGenesisStateBuildsTheGenesisStateAgain(t *testing.T) {
 		statedb, err := state.New(block.Root(), state.NewDatabase(db), nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, statedb.GetCode(params.AutonityContractAddress), "the Autonity contract is not deployed again")
-		require.Equal(t, big.NewInt(1_000), statedb.GetBalance(holder))
+		require.Equal(t, uint256.NewInt(1_000), statedb.GetBalance(holder))
 	})
 
 	t.Run("a plain genesis gets its accounts back", func(t *testing.T) {
@@ -207,7 +208,7 @@ func TestCommitGenesisStateBuildsTheGenesisStateAgain(t *testing.T) {
 		require.NoError(t, CommitGenesisState(db, triedb.NewDatabase(db, nil), hash))
 		statedb, err := state.New(block.Root(), state.NewDatabase(db), nil)
 		require.NoError(t, err)
-		require.Equal(t, big.NewInt(2_000), statedb.GetBalance(common.HexToAddress("0x2222222")))
+		require.Equal(t, uint256.NewInt(2_000), statedb.GetBalance(common.HexToAddress("0x2222222")))
 	})
 
 	t.Run("an allocation which does not give the stored root is refused", func(t *testing.T) {

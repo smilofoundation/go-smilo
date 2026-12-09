@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	stdmath "math"
-	"math/big"
 	"strings"
 	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/holiman/uint256"
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
 	"go-smilo/src/blockchain/smilobft/accounts/abi/bind"
 	"go-smilo/src/blockchain/smilobft/cmn"
@@ -85,7 +85,7 @@ func (c *evmContract) ABI() *abi.ABI {
 func (c *evmContract) callContractFunc(statedb vm.StateDB, header *types.Header, contractAddress common.Address, packedArgs []byte) ([]byte, uint64, error) {
 	gas := uint64(stdmath.MaxUint64)
 	evm := c.evmProvider(header, params.DeployerAddress, statedb)
-	packedResult, leftOverGas, err := evm.Call(vm.AccountRef(params.DeployerAddress), contractAddress, packedArgs, gas, new(big.Int), false)
+	packedResult, leftOverGas, err := evm.Call(vm.AccountRef(params.DeployerAddress), contractAddress, packedArgs, gas, new(uint256.Int), false)
 	usedGas := gas - leftOverGas
 	return packedResult, usedGas, err
 }
@@ -93,7 +93,7 @@ func (c *evmContract) callContractFunc(statedb vm.StateDB, header *types.Header,
 func (c *evmContract) callContractFuncAs(statedb vm.StateDB, header *types.Header, contractAddress common.Address, origin common.Address, packedArgs []byte) ([]byte, error) {
 	gas := uint64(stdmath.MaxUint64)
 	evm := c.evmProvider(header, origin, statedb)
-	packedResult, _, err := evm.Call(vm.AccountRef(origin), contractAddress, packedArgs, gas, new(big.Int), false)
+	packedResult, _, err := evm.Call(vm.AccountRef(origin), contractAddress, packedArgs, gas, new(uint256.Int), false)
 	return packedResult, err
 }
 

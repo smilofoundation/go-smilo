@@ -39,6 +39,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
@@ -462,7 +463,7 @@ func (g *Genesis) toBlock(db ethdb.Database, tdb *triedb.Database) (*types.Block
 	}
 	for addr, account := range g.Alloc {
 		if account.Balance != nil {
-			statedb.AddBalance(addr, account.Balance, big.NewInt(0))
+			statedb.AddBalance(addr, uint256.MustFromBig(account.Balance), big.NewInt(0))
 		}
 		statedb.SetCode(addr, account.Code)
 		statedb.SetNonce(addr, account.Nonce)

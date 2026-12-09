@@ -22,6 +22,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/params"
@@ -30,15 +31,15 @@ import (
 // Smilo uses a cut-down StateDB, MinimalApiState. We leave the methods in StateDB commented out so they'll produce a
 // conflict when upstream changes.
 type SmiloAPIState interface {
-	SubBalance(common.Address, *big.Int, *big.Int)
-	AddBalance(common.Address, *big.Int, *big.Int)
+	SubBalance(common.Address, *uint256.Int, *big.Int)
+	AddBalance(common.Address, *uint256.Int, *big.Int)
 
-	GetBalance(addr common.Address) *big.Int
+	GetBalance(addr common.Address) *uint256.Int
 	GetCode(addr common.Address) []byte
 	SetCode(common.Address, []byte)
 
 	SetState(addr common.Address, key, value common.Hash)
-	SetBalance(addr common.Address, amount, blockNumber *big.Int)
+	SetBalance(addr common.Address, amount *uint256.Int, blockNumber *big.Int)
 	SetStorage(addr common.Address, storage map[common.Hash]common.Hash)
 
 	GetState(a common.Address, b common.Hash) common.Hash

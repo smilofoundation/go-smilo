@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -37,7 +38,7 @@ func applyOnTendermint(t *testing.T, to *common.Address, data []byte, code map[c
 		gasPrice   = big.NewInt(1000)
 		statedb, _ = state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 	)
-	statedb.AddBalance(sender, balance, big.NewInt(0))
+	statedb.AddBalance(sender, uint256.MustFromBig(balance), big.NewInt(0))
 	smiloPay := statedb.GetSmiloPay(sender, big.NewInt(100))
 	for address, c := range code {
 		statedb.SetCode(address, c)
@@ -51,9 +52,9 @@ func applyOnTendermint(t *testing.T, to *common.Address, data []byte, code map[c
 	return oracleTxResult{
 		failed:       result.Failed(),
 		gasUsed:      result.UsedGas,
-		senderPaid:   new(big.Int).Sub(balance, statedb.GetBalance(sender)),
+		senderPaid:   new(big.Int).Sub(balance, statedb.GetBalance(sender).ToBig()),
 		smiloPayUsed: new(big.Int).Sub(smiloPay, statedb.GetSmiloPay(sender, big.NewInt(100))),
-		contractGot:  statedb.GetBalance(params.AutonityContractAddress),
+		contractGot:  statedb.GetBalance(params.AutonityContractAddress).ToBig(),
 	}
 }
 

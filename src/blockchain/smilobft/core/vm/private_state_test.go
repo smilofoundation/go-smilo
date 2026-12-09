@@ -65,12 +65,12 @@ func newPrivateWorld(t *testing.T) *privateWorld {
 	// the contract exists in the private state only
 	w.private.CreateAccount(w.contract)
 	w.private.SetCode(w.contract, w.code)
-	w.private.AddBalance(w.contract, big.NewInt(5), big.NewInt(1))
+	w.private.AddBalance(w.contract, uint256.NewInt(5), big.NewInt(1))
 	w.private.SetState(w.contract, w.slot, w.value)
 
 	ctx := BlockContext{
-		CanTransfer: func(StateDB, common.Address, *big.Int) bool { return true },
-		Transfer:    func(StateDB, common.Address, common.Address, *big.Int, *big.Int) {},
+		CanTransfer: func(StateDB, common.Address, *uint256.Int) bool { return true },
+		Transfer:    func(StateDB, common.Address, common.Address, *uint256.Int, *big.Int) {},
 		BlockNumber: big.NewInt(1),
 	}
 	w.evm = NewEVM(ctx, TxContext{}, w.public, w.private, params.TestChainConfig, Config{})
@@ -93,7 +93,7 @@ func (w *privateWorld) run(t *testing.T, op executionFunc, stack ...*uint256.Int
 	cc := &ScopeContext{
 		Memory:   NewMemory(),
 		Stack:    newstack(),
-		Contract: NewContract(AccountRef(common.Address{}), AccountRef(w.contract), new(big.Int), 100000),
+		Contract: NewContract(AccountRef(common.Address{}), AccountRef(w.contract), new(uint256.Int), 100000),
 	}
 	for _, item := range stack {
 		cc.Stack.push(item)
@@ -132,7 +132,7 @@ func TestPrivateContractCodeCopy(t *testing.T) {
 	cc := &ScopeContext{
 		Memory:   NewMemory(),
 		Stack:    newstack(),
-		Contract: NewContract(AccountRef(common.Address{}), AccountRef(common.Address{}), new(big.Int), 100000),
+		Contract: NewContract(AccountRef(common.Address{}), AccountRef(common.Address{}), new(uint256.Int), 100000),
 	}
 	cc.Memory.Resize(32)
 	// length, code offset, memory offset, address
@@ -181,7 +181,7 @@ func TestPrivateContractSelfdestruct(t *testing.T) {
 	if !w.private.HasSelfDestructed(w.contract) {
 		t.Error("a private contract which self destructs is still there in the private state")
 	}
-	if got := w.private.GetBalance(beneficiary); got.Cmp(big.NewInt(5)) != 0 {
+	if got := w.private.GetBalance(beneficiary); got.Cmp(uint256.NewInt(5)) != 0 {
 		t.Errorf("beneficiary balance in the private state: have %v, want 5", got)
 	}
 	if w.public.Exist(w.contract) || w.public.Exist(beneficiary) {

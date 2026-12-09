@@ -6,6 +6,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -27,7 +28,7 @@ func TestSnapshotKeepsSmiloPay(t *testing.T) {
 	)
 	state, err := New(common.Hash{}, db, nil)
 	require.NoError(t, err)
-	state.AddBalance(holder, big.NewInt(1000000000), block)
+	state.AddBalance(holder, uint256.NewInt(1000000000), block)
 	state.SetSmiloPay(holder, big.NewInt(1234))
 	root, err := state.Commit(0, false)
 	require.NoError(t, err)
@@ -50,8 +51,8 @@ func TestSnapshotKeepsSmiloPay(t *testing.T) {
 
 	// the same changes give the same state, and the snapshot of them as well
 	for _, s := range []*StateDB{onSnapshot, onTrie} {
-		s.AddBalance(holder, big.NewInt(1), later)
-		s.AddBalance(other, big.NewInt(7), later)
+		s.AddBalance(holder, uint256.NewInt(1), later)
+		s.AddBalance(other, uint256.NewInt(7), later)
 		s.SetSmiloPay(other, big.NewInt(99))
 	}
 	withSnapshot, err := onSnapshot.Commit(0, false)

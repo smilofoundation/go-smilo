@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
@@ -56,14 +57,14 @@ func runSmiloProgram(t *testing.T, code []byte, config Config, smiloReadOnly, st
 	public.CreateAccount(addr)
 	public.SetCode(addr, code)
 	ctx := BlockContext{
-		CanTransfer: func(StateDB, common.Address, *big.Int) bool { return true },
-		Transfer:    func(StateDB, common.Address, common.Address, *big.Int, *big.Int) {},
+		CanTransfer: func(StateDB, common.Address, *uint256.Int) bool { return true },
+		Transfer:    func(StateDB, common.Address, common.Address, *uint256.Int, *big.Int) {},
 		BlockNumber: big.NewInt(1),
 	}
 	evm := NewEVM(ctx, TxContext{}, public, private, params.TestChainConfig, config)
 	evm.smiloReadOnly = smiloReadOnly
 
-	contract := NewContract(AccountRef(common.Address{}), AccountRef(addr), new(big.Int), 1000000)
+	contract := NewContract(AccountRef(common.Address{}), AccountRef(addr), new(uint256.Int), 1000000)
 	contract.Code = code
 	_, err := evm.Interpreter().Run(contract, nil, staticCall, false)
 	return err

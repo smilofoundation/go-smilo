@@ -755,7 +755,7 @@ func (pool *LegacyPool) validateTx(tx *types.Transaction, local bool) error {
 	}
 	// Transactor should have enough funds to cover the costs
 	// cost == V + GP * GL
-	balance := pool.currentState.GetBalance(from)
+	balance := pool.currentState.GetBalance(from).ToBig()
 	if balance.Cmp(tx.Cost()) < 0 {
 		log.Error("core.ErrInsufficientFunds", "from", from.String(), "TX COST", tx.Cost(), "TX-Hash", tx.Hash().Hex(), "balance", pool.currentState.GetBalance(from), "tx.Value()", tx.Value())
 		return core.ErrInsufficientFunds
@@ -811,7 +811,7 @@ func (pool *LegacyPool) validateTx(tx *types.Transaction, local bool) error {
 		// BEGIN SMILO SPECIFICS
 		requireSmilos := new(big.Int).Mul(big.NewInt(pool.chainconfig.RequiredMinFunds), big.NewInt(1e16))
 
-		if pool.currentState.GetBalance(from).Cmp(requireSmilos) < 0 {
+		if pool.currentState.GetBalance(from).ToBig().Cmp(requireSmilos) < 0 {
 			log.Error("txpool.ErrInsufficientMinFunds", "from", from.String(), "TX COST", tx.Cost(), "TX-Hash", tx.Hash().Hex(), "balance", pool.currentState.GetBalance(from), "requiredMinFunds", pool.chainconfig.RequiredMinFunds, "value", tx.Value(), "GasPrice", gasPrice, "Gas", gas, "pool.gasTip.Load()", pool.gasTip.Load())
 			return txpool.ErrInsufficientMinFunds
 		}
@@ -1663,7 +1663,7 @@ func (pool *LegacyPool) promoteExecutables(accounts []common.Address) []*types.T
 		var drops types.Transactions
 		if !isSmilo {
 			// Drop all transactions that are too costly (low balance or out of gas)
-			drops, _ = list.Filter(uint256.MustFromBig(pool.currentState.GetBalance(addr)), pool.currentMaxGas.Load())
+			drops, _ = list.Filter(pool.currentState.GetBalance(addr), pool.currentMaxGas.Load())
 			for _, tx := range drops {
 				hash := tx.Hash()
 				pool.all.Remove(hash)
@@ -1872,7 +1872,7 @@ func (pool *LegacyPool) demoteUnexecutables() {
 
 		//TODO: smilopay
 		// Drop all transactions that are too costly (low balance or out of smiloPay), and queue any invalids back for later
-		drops, invalids := list.Filter(uint256.MustFromBig(pool.currentState.GetBalance(addr)), pool.currentMaxGas.Load())
+		drops, invalids := list.Filter(pool.currentState.GetBalance(addr), pool.currentMaxGas.Load())
 
 		for _, tx := range drops {
 			hash := tx.Hash()

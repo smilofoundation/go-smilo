@@ -34,6 +34,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/math"
 
 	"github.com/ethereum/go-ethereum/event"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/rpc"
 
@@ -253,7 +254,7 @@ func (b *SimulatedBackend) BalanceAt(ctx context.Context, contract common.Addres
 		return nil, err
 	}
 
-	return statedb.GetBalance(contract), nil
+	return statedb.GetBalance(contract).ToBig(), nil
 }
 
 // NonceAt returns the nonce of a certain account in the blockchain.
@@ -589,8 +590,8 @@ func (b *SimulatedBackend) EstimateGas(ctx context.Context, call smilobft.CallMs
 	}
 	// Recap the highest gas allowance with account's balance.
 	if feeCap.BitLen() != 0 {
-		balance := b.pendingState.GetBalance(call.From) // from can't be nil
-		available := new(big.Int).Set(balance)
+		balance := b.pendingState.GetBalance(call.From).ToBig() // from can't be nil
+		available := balance
 		if call.Value != nil {
 			if call.Value.Cmp(available) >= 0 {
 				return 0, errors.New("insufficient funds for transfer")
@@ -710,7 +711,7 @@ func (b *SimulatedBackend) callContract(ctx context.Context, call smilobft.CallM
 
 	// Set infinite balance to the fake caller account.
 	from := statedb.GetOrNewStateObject(call.From)
-	from.SetBalance(math.MaxBig256, header.Number)
+	from.SetBalance(uint256.MustFromBig(math.MaxBig256), header.Number)
 	from.SetSmiloPay(math.MaxBig256)
 	// Execute the call.
 	msg := &core.Message{

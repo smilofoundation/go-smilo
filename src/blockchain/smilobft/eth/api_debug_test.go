@@ -20,7 +20,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/triedb"
 	"bytes"
 	"fmt"
-	"math/big"
 	"reflect"
 	"sort"
 	"strings"
@@ -32,6 +31,7 @@ import (
 
 	"github.com/davecgh/go-spew/spew"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/core/state"
 )
@@ -84,7 +84,7 @@ func TestAccountRange(t *testing.T) {
 		hash := common.HexToHash(fmt.Sprintf("%x", i))
 		addr := common.BytesToAddress(crypto.Keccak256Hash(hash.Bytes()).Bytes())
 		addrs[i] = addr
-		sdb.SetBalance(addrs[i], big.NewInt(1), common.Big0)
+		sdb.SetBalance(addrs[i], uint256.NewInt(1), common.Big0)
 		if _, ok := m[addr]; ok {
 			t.Fatalf("bad")
 		} else {

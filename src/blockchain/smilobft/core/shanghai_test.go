@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
@@ -53,7 +54,7 @@ func TestShanghaiInitCodeLimit(t *testing.T) {
 	apply := func(time int64, size int) error {
 		statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 		require.NoError(t, err)
-		statedb.SetBalance(from, new(big.Int).Mul(big.NewInt(1000000), big.NewInt(params.Ether)), big.NewInt(0))
+		statedb.SetBalance(from, uint256.MustFromBig(new(big.Int).Mul(big.NewInt(1000000), big.NewInt(params.Ether))), big.NewInt(0))
 		evm := vm.NewEVM(vm.BlockContext{
 			CanTransfer: CanTransfer, Transfer: Transfer, GetHash: func(uint64) common.Hash { return common.Hash{} },
 			Coinbase: coinbase, BlockNumber: big.NewInt(1000), Time: big.NewInt(time), GasLimit: math.MaxUint64,

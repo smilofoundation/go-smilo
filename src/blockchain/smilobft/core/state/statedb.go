@@ -34,6 +34,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/holiman/uint256"
 	"go-smilo/src/blockchain/smilobft/trie/trienode"
 	"go-smilo/src/blockchain/smilobft/trie/triestate"
 )
@@ -293,19 +294,19 @@ func (s *StateDB) Empty(addr common.Address) bool {
 }
 
 // GetBalance retrieves the balance from the given address or 0 if object not found
-func (s *StateDB) GetBalance(addr common.Address) *big.Int {
+func (s *StateDB) GetBalance(addr common.Address) *uint256.Int {
 	stateObject := s.getStateObject(addr)
 	if stateObject != nil {
 		return stateObject.Balance()
 	}
-	return common.Big0
+	return common.U2560
 }
 
 func (s *StateDB) GetSmiloPay(addr common.Address, blockNumber *big.Int) *big.Int {
 	stateObject := s.getStateObject(addr)
 	ret := common.Big0
 	if stateObject != nil {
-		ret = CalculateSmiloPay(stateObject.BlockNumber(), blockNumber, stateObject.SmiloPay(), stateObject.Balance())
+		ret = calculateSmiloPay(stateObject.BlockNumber(), blockNumber, stateObject.SmiloPay(), stateObject.Balance())
 	}
 	//fmt.Println("Available SmiloPay: ", ret.Int64())
 	return ret
@@ -453,7 +454,7 @@ func (s *StateDB) GetStorageRoot(addr common.Address) (common.Hash, error) {
  */
 
 // AddBalance adds amount to the account associated with addr.
-func (s *StateDB) AddBalance(addr common.Address, amount *big.Int, blockNumber *big.Int) {
+func (s *StateDB) AddBalance(addr common.Address, amount *uint256.Int, blockNumber *big.Int) {
 	stateObject := s.GetOrNewStateObject(addr)
 	if stateObject != nil {
 		stateObject.AddBalance(amount, blockNumber)
@@ -468,7 +469,7 @@ func (s *StateDB) AddSmiloPay(addr common.Address, amount *big.Int) {
 }
 
 // SubBalance subtracts amount from the account associated with addr.
-func (s *StateDB) SubBalance(addr common.Address, amount, blockNumber *big.Int) {
+func (s *StateDB) SubBalance(addr common.Address, amount *uint256.Int, blockNumber *big.Int) {
 	stateObject := s.GetOrNewStateObject(addr)
 	if stateObject != nil {
 		stateObject.SubBalance(amount, blockNumber)
@@ -482,7 +483,7 @@ func (s *StateDB) SubSmiloPay(addr common.Address, amount, blockNumber *big.Int)
 	}
 }
 
-func (s *StateDB) SetBalance(addr common.Address, amount, blockNumber *big.Int) {
+func (s *StateDB) SetBalance(addr common.Address, amount *uint256.Int, blockNumber *big.Int) {
 	stateObject := s.GetOrNewStateObject(addr)
 	if stateObject != nil {
 		stateObject.SetBalance(amount, blockNumber)
@@ -561,10 +562,10 @@ func (s *StateDB) SelfDestruct(addr common.Address) {
 	s.journal.append(selfDestructChange{
 		account:     &addr,
 		prev:        stateObject.selfDestructed,
-		prevbalance: new(big.Int).Set(stateObject.Balance()),
+		prevbalance: new(uint256.Int).Set(stateObject.Balance()),
 	})
 	stateObject.markSelfdestructed()
-	stateObject.data.Balance = new(big.Int)
+	stateObject.data.Balance = new(uint256.Int)
 }
 
 func (s *StateDB) Selfdestruct6780(addr common.Address) {

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -57,7 +58,7 @@ func TestBalanceCoversGasAndValueTogether(t *testing.T) {
 	apply := func(balance *big.Int) error {
 		statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 		statedb.SetSmiloPay(sender, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
-		statedb.SetBalance(sender, balance, big.NewInt(0))
+		statedb.SetBalance(sender, uint256.MustFromBig(balance), big.NewInt(0))
 		msg := newTestMessage(sender, &common.Address{2}, 0, value, gasLimit, gasPrice, gasPrice, gasPrice, nil, nil, true)
 		evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})
 		_, err := ApplyMessage(evm, msg, new(GasPool).AddGas(header.GasLimit))
@@ -114,7 +115,7 @@ func TestNonceMaxIsRefused(t *testing.T) {
 	apply := func(nonce uint64) error {
 		statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 		statedb.SetSmiloPay(sender, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
-		statedb.SetBalance(sender, big.NewInt(1e9), big.NewInt(0))
+		statedb.SetBalance(sender, uint256.NewInt(uint64(1e9)), big.NewInt(0))
 		statedb.SetNonce(sender, nonce)
 		msg := newTestMessage(sender, &common.Address{2}, nonce, new(big.Int), 21000, gasPrice, gasPrice, gasPrice, nil, nil, false)
 		evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})
@@ -136,7 +137,7 @@ func TestCreateFromNonceMaxOverflows(t *testing.T) {
 	statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 	statedb.SetNonce(sender, math.MaxUint64)
 	evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), vm.TxContext{Origin: sender}, statedb, statedb, params.TestChainConfig, vm.Config{})
-	_, _, _, err := evm.Create(vm.AccountRef(sender), []byte{0x00}, 100000, new(big.Int), false)
+	_, _, _, err := evm.Create(vm.AccountRef(sender), []byte{0x00}, 100000, new(uint256.Int), false)
 	require.Equal(t, vm.ErrNonceUintOverflow, err)
 	require.Equal(t, uint64(math.MaxUint64), statedb.GetNonce(sender), "the nonce did not wrap")
 }
