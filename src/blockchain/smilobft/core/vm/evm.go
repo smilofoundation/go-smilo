@@ -589,7 +589,7 @@ func (evm *EVM) create(caller ContractRef, codeAndHash *codeAndHash, gas uint64,
 			log.Trace("EVM.Create, Transfer, IGNORE, ", "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value.Sign(), "smiloReadOnly", evm.smiloReadOnly)
 		}
 	} else {
-		evm.Context.Transfer(evm.StateDB, caller.Address(), contractAddr, value, evm.Context.BlockNumber)
+		evm.Context.Transfer(evm.StateDB, caller.Address(), address, value, evm.Context.BlockNumber)
 		log.Trace("EVM.Create, Transfer, ", "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value.Sign(), "smiloReadOnly", evm.smiloReadOnly)
 	}
 
