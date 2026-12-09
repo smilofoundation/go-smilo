@@ -17,16 +17,16 @@
 package legacypool
 
 import (
-	"go-smilo/src/blockchain/smilobft/triedb"
-	"go-smilo/src/blockchain/smilobft/core/tracing"
-	"github.com/holiman/uint256"
-	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"crypto/ecdsa"
 	crand "crypto/rand"
 	"errors"
 	"fmt"
+	"github.com/holiman/uint256"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/tracing"
+	"go-smilo/src/blockchain/smilobft/core/txpool"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"math/rand"
 	"os"

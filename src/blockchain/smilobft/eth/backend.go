@@ -402,7 +402,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		if config.BlobPool.Datadir != "" {
 			config.BlobPool.Datadir = stack.ResolvePath(config.BlobPool.Datadir)
 		}
-		subpools = append(subpools, blobpool.New(config.BlobPool, &blobPoolChain{eth.blockchain}))
+		subpools = append(subpools, blobpool.New(config.BlobPool, &blobPoolChain{eth.blockchain}, legacyPool.HasPendingAuth))
 	}
 	eth.txPool, err = txpool.New(config.TxPool.PriceLimit, eth.blockchain, subpools)
 	if err != nil {

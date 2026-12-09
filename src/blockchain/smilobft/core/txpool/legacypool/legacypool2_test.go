@@ -16,8 +16,8 @@
 package legacypool
 
 import (
-	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"crypto/ecdsa"
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"math/big"
 	"testing"
 

@@ -61,7 +61,7 @@ func TestWorkerPragueBlock(t *testing.T) {
 	require.NoError(t, err)
 
 	legacy := legacypool.New(legacypool.DefaultConfig, chain)
-	blobs := blobpool.New(blobpool.Config{Datadir: t.TempDir(), Datacap: 1 << 30, PriceBump: 100}, &blobChain{chain})
+	blobs := blobpool.New(blobpool.Config{Datadir: t.TempDir(), Datacap: 1 << 30, PriceBump: 100}, &blobChain{chain}, nil)
 	pool, err := txpool.New(1, chain, []txpool.SubPool{legacy, blobs})
 	require.NoError(t, err)
 	defer pool.Close()
