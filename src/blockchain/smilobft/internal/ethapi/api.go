@@ -1128,15 +1128,15 @@ func doCall(ctx context.Context, b Backend, args TransactionArgs, state vm.Smilo
 	defer cancel()
 
 	// Get a new instance of the EVM.
-	msg, err := args.ToMessage(globalGasCap, header.BaseFee)
-	if err != nil {
-		return nil, err
-	}
 	// An eth_call does not check the gas fee cap against the base fee
 	vmCfg.NoBaseFee = true
 	blockCtx := core.NewEVMBlockContext(header, NewChainContext(ctx, b), nil)
 	if blockOverrides != nil {
 		blockOverrides.Apply(&blockCtx)
+	}
+	msg, err := args.ToMessage(globalGasCap, blockCtx.BaseFee)
+	if err != nil {
+		return nil, err
 	}
 	evm := b.GetEVM(ctx, msg, state, header, vmCfg, &blockCtx)
 	// Wait for the context to be done and cancel the evm. Even if the
