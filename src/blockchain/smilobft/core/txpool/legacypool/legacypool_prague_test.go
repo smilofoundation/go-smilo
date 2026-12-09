@@ -178,6 +178,10 @@ func TestPragueSetCodePoolRestrictions(t *testing.T) {
 	pool.mu.Lock()
 	pool.currentState.SetCode(delegated, types.AddressToDelegation(common.Address{0xde, 0x1e}))
 	pool.mu.Unlock()
+	// a transaction with a gapped nonce is refused: nothing could unlock the sender
+	if err := pool.addRemoteSync(dynamicFeeTx(2, 100000, big.NewInt(100), big.NewInt(2), delegatedKey)); !errors.Is(err, ErrOutOfOrderTxFromDelegated) {
+		t.Fatalf("a gapped transaction of a delegated account: have %v, want %v", err, ErrOutOfOrderTxFromDelegated)
+	}
 	if err := pool.addRemoteSync(dynamicFeeTx(0, 100000, big.NewInt(100), big.NewInt(2), delegatedKey)); err != nil {
 		t.Fatalf("the first transaction of a delegated account: %v", err)
 	}

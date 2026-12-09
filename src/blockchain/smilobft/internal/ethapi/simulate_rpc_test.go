@@ -77,4 +77,16 @@ func TestSimulateV1OverRPC(t *testing.T) {
 	if !ok || rpcErr.ErrorCode() != errCodeInvalidParams || !strings.Contains(err.Error(), "public transactions only") {
 		t.Errorf("private call: error %v", err)
 	}
+
+	// the beacon root and the withdrawals are overrides of a simulated block only
+	for _, name := range []string{"beaconRoot", "withdrawals"} {
+		over := map[string]interface{}{name: "0x0000000000000000000000000000000000000000000000000000000000000001"}
+		if name == "withdrawals" {
+			over = map[string]interface{}{name: []interface{}{}}
+		}
+		err := client.CallContext(context.Background(), &out, "eth_call", call, "latest", nil, over)
+		if err == nil || !strings.Contains(err.Error(), "block override \""+name+"\" is not supported for this RPC method") {
+			t.Errorf("eth_call with the override %s: error %v", name, err)
+		}
+	}
 }

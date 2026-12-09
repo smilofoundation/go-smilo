@@ -532,3 +532,41 @@ func TestSimulateV1LogsAndTransfers(t *testing.T) {
 		t.Errorf("transfer logs without traceTransfers: %+v", logs)
 	}
 }
+
+// The withdrawals override of a simulated block credits the balances (in gwei) as the engine of the chain does, and
+// the block carries the withdrawals; a block without the override has none.
+func TestSimulateV1Withdrawals(t *testing.T) {
+	b := newSimBackendMock(true)
+	zero := uint64(0)
+	b.config.ShanghaiTime = &zero
+	b.base.Time = 50
+	b.base.WithdrawalsHash = &types.EmptyWithdrawalsHash
+	res, err := simulate(t, b, simOpts{BlockStateCalls: []simBlock{
+		{BlockOverrides: &BlockOverrides{Withdrawals: &types.Withdrawals{{Index: 1, Validator: 2, Address: simBalance, Amount: 5}}}},
+		{Calls: []TransactionArgs{simCall(simSender, simBalance, 0)}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws, ok := res[0]["withdrawals"].(types.Withdrawals); !ok || len(ws) != 1 || ws[0].Amount != 5 {
+		t.Fatalf("withdrawals of the first block: %v", res[0]["withdrawals"])
+	}
+	if ws, ok := res[1]["withdrawals"].(types.Withdrawals); !ok || len(ws) != 0 {
+		t.Fatalf("withdrawals of the second block: %v", res[1]["withdrawals"])
+	}
+	calls := callResults(t, res[1])
+	if len(calls) != 1 || calls[0].Status != 1 {
+		t.Fatalf("calls %+v", calls)
+	}
+	if have, want := new(big.Int).SetBytes(calls[0].ReturnValue), big.NewInt(1000+5*params.GWei); have.Cmp(want) != 0 {
+		t.Errorf("balance after the withdrawal %v, want %v", have, want)
+	}
+	// the beacon root of a Cancun block can be given
+	c := newSimBackendMock(true)
+	c.config.ShanghaiTime, c.config.CancunTime = &zero, &zero
+	c.base.WithdrawalsHash = &types.EmptyWithdrawalsHash
+	root := common.Hash{0xbe, 0xac}
+	if _, err := simulate(t, c, simOpts{BlockStateCalls: []simBlock{{BlockOverrides: &BlockOverrides{BeaconRoot: &root}}}}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -1100,6 +1100,9 @@ type BlockOverrides struct {
 	BaseFeePerGas *hexutil.Big
 	// BlobBaseFee overrides the value of BLOBBASEFEE
 	BlobBaseFee *hexutil.Big
+	// BeaconRoot and Withdrawals are for the block of eth_simulateV1 only: the other methods refuse them.
+	BeaconRoot  *common.Hash
+	Withdrawals *types.Withdrawals
 }
 
 // UnmarshalJSON reads the block overrides with the names of go-ethereum 1.14.10 (feeRecipient, prevRandao,
@@ -1138,8 +1141,24 @@ func (o *BlockOverrides) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Apply overrides the given header fields into the given block context.
-func (o *BlockOverrides) Apply(blockCtx *vm.BlockContext) {
+// Apply overrides the given header fields into the given block context. The fields which only a simulated
+// block can have (the beacon root and the withdrawals) are refused.
+func (o *BlockOverrides) Apply(blockCtx *vm.BlockContext) error {
+	if o == nil {
+		return nil
+	}
+	if o.BeaconRoot != nil {
+		return errors.New(`block override "beaconRoot" is not supported for this RPC method`)
+	}
+	if o.Withdrawals != nil {
+		return errors.New(`block override "withdrawals" is not supported for this RPC method`)
+	}
+	o.applyToContext(blockCtx)
+	return nil
+}
+
+// applyToContext overrides the given header fields into the given block context.
+func (o *BlockOverrides) applyToContext(blockCtx *vm.BlockContext) {
 	if o == nil {
 		return
 	}
@@ -1257,7 +1276,9 @@ func doCall(ctx context.Context, b Backend, args TransactionArgs, state vm.Smilo
 	vmCfg.NoBaseFee = true
 	blockCtx := core.NewEVMBlockContext(header, NewChainContext(ctx, b), nil)
 	if blockOverrides != nil {
-		blockOverrides.Apply(&blockCtx)
+		if err := blockOverrides.Apply(&blockCtx); err != nil {
+			return nil, err
+		}
 	}
 	if err := args.CallDefaults(globalGasCap, blockCtx.BaseFee, b.ChainConfig().ChainID); err != nil {
 		return nil, err
@@ -1336,8 +1357,8 @@ func (s *BlockChainAPI) Call(ctx context.Context, args TransactionArgs, blockNrO
 	if err != nil {
 		return nil, err
 	}
-	// If the result contains a revert reason, try to unpack and return it.
-	if len(result.Revert()) > 0 {
+	// If the execution was reverted, try to unpack the revert reason and return it.
+	if errors.Is(result.Err, vm.ErrExecutionReverted) {
 		return nil, newRevertError(result.Revert())
 	}
 	return result.Return(), result.Err
@@ -1570,7 +1591,7 @@ func DoEstimateGas(ctx context.Context, b Backend, args TransactionArgs, blockNr
 		}
 		if failed {
 			if result != nil && !errors.Is(result.Err, vm.ErrOutOfGas) {
-				if len(result.Revert()) > 0 {
+				if errors.Is(result.Err, vm.ErrExecutionReverted) {
 					return 0, newRevertError(result.Revert())
 				}
 				return 0, result.Err

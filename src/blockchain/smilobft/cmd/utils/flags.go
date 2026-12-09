@@ -2482,7 +2482,7 @@ func MakeChainDatabase(ctx *cli.Context, stack *node.Node, readonly bool) ethdb.
 		log.Debug("flags.MakeChainDatabase, light, ", "stack", stack)
 		name = "lightchaindata"
 	}
-	chainDb, err := stack.OpenDatabaseWithFreezer(name, cache, handles, ctx.String(AncientFlag.Name), "", readonly)
+	chainDb, err := stack.OpenDatabaseWithFreezer(name, cache, handles, ctx.String(AncientFlag.Name), "eth/db/chaindata/", readonly)
 	if err != nil {
 		Fatalf("Could not open database: %v", err)
 	}

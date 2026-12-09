@@ -121,7 +121,7 @@ func TestDevModeTraceCall(t *testing.T) {
 		"--datadir", datadir, "--maxpeers", "0", "--port", "0",
 		"--nodiscover", "--nat", "none", "--ipcdisable",
 		"--exec", script, "console")
-	value := `0{62}2a`
+	value := `0x0{62}2a`
 	geth.ExpectRegexp(`"false ` + value + ` ` + value + `"`)
 	geth.ExpectExit()
 }
