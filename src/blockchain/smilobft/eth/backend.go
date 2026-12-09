@@ -249,6 +249,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	var (
 		vmConfig = vm.Config{
 			EnablePreimageRecording: config.EnablePreimageRecording,
+			EnableWitnessCollection: config.EnableWitnessCollection,
 		}
 		cacheConfig = &core.CacheConfig{
 			TrieCleanLimit: config.TrieCleanCache,

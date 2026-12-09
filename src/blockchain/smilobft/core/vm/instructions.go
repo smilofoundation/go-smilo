@@ -354,6 +354,9 @@ func opExtCodeSize(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext,
 	if IsPrivate != IsPrivateOnDB {
 		log.Debug("instructions.opExtCodeSize, ErrIsPrivateDiffThenIsPrivateOnDB", "IsPrivate", IsPrivate, "IsPrivateOnDB", IsPrivateOnDB)
 	}
+	if witness := thisstate.Witness(); witness != nil {
+		witness.AddCode(thisstate.GetCode(addr))
+	}
 	slot.SetUint64(uint64(thisstate.GetCodeSize(addr)))
 	return nil, nil
 }
@@ -399,7 +402,11 @@ func opExtCodeCopy(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext,
 	if IsPrivate != IsPrivateOnDB {
 		log.Error("instructions.opExtCodeCopy, ErrIsPrivateDiffThenIsPrivateOnDB", "IsPrivate", IsPrivate, "IsPrivateOnDB", IsPrivateOnDB)
 	}
-	codeCopy := getData(thisstate.GetCode(addr), uint64CodeOffset, length.Uint64())
+	code := thisstate.GetCode(addr)
+	if witness := thisstate.Witness(); witness != nil {
+		witness.AddCode(code)
+	}
+	codeCopy := getData(code, uint64CodeOffset, length.Uint64())
 	scope.Memory.Set(memOffset.Uint64(), length.Uint64(), codeCopy)
 
 	return nil, nil
@@ -463,7 +470,11 @@ func opBlockhash(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, I
 		lower = upper - 256
 	}
 	if num64 >= lower && num64 < upper {
-		num.SetBytes(interpreter.evm.Context.GetHash(num64).Bytes())
+		res := interpreter.evm.Context.GetHash(num64)
+		if witness := interpreter.evm.StateDB.Witness(); witness != nil {
+			witness.AddBlockHash(num64)
+		}
+		num.SetBytes(res[:])
 	} else {
 		num.Clear()
 	}

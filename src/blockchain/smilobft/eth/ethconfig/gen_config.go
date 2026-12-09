@@ -66,6 +66,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		BlobPool                 blobpool.Config
 		GPO                      gasprice.Config
 		EnablePreimageRecording  bool
+		EnableWitnessCollection  bool `toml:"-"`
 		EnableNodePermissionFlag bool
 		Sport                    sport.Config
 		VMTrace                  string
@@ -124,6 +125,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 	enc.BlobPool = c.BlobPool
 	enc.GPO = c.GPO
 	enc.EnablePreimageRecording = c.EnablePreimageRecording
+	enc.EnableWitnessCollection = c.EnableWitnessCollection
 	enc.EnableNodePermissionFlag = c.EnableNodePermissionFlag
 	enc.Sport = c.Sport
 	enc.VMTrace = c.VMTrace
@@ -188,6 +190,7 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		BlobPool                 *blobpool.Config
 		GPO                      *gasprice.Config
 		EnablePreimageRecording  *bool
+		EnableWitnessCollection  *bool `toml:"-"`
 		EnableNodePermissionFlag *bool
 		Sport                    *sport.Config
 		VMTrace                  *string
@@ -326,6 +329,9 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	}
 	if dec.EnablePreimageRecording != nil {
 		c.EnablePreimageRecording = *dec.EnablePreimageRecording
+	}
+	if dec.EnableWitnessCollection != nil {
+		c.EnableWitnessCollection = *dec.EnableWitnessCollection
 	}
 	if dec.EnableNodePermissionFlag != nil {
 		c.EnableNodePermissionFlag = *dec.EnableNodePermissionFlag

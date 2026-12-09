@@ -25,6 +25,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/core/state"
+	"go-smilo/src/blockchain/smilobft/core/stateless"
 	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/params"
 )
@@ -118,6 +119,8 @@ type StateDB interface {
 
 	TxIndex() int
 	GetLogs(hash common.Hash, blockNumber uint64, blockHash common.Hash) []*types.Log
+
+	Witness() *stateless.Witness
 }
 
 // CallContext provides a basic interface for the EVM calling conventions. The EVM

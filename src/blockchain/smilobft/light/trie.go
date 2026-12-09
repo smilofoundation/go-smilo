@@ -175,11 +175,19 @@ func (t *odrTrie) DeleteAccount(address common.Address) error {
 	})
 }
 
-func (t *odrTrie) Commit(collectLeaf bool) (common.Hash, *trienode.NodeSet, error) {
+func (t *odrTrie) Commit(collectLeaf bool) (common.Hash, *trienode.NodeSet) {
 	if t.trie == nil {
-		return t.id.Root, nil, nil
+		return t.id.Root, nil
 	}
 	return t.trie.Commit(collectLeaf)
+}
+
+// Witness returns a set containing all trie nodes that have been accessed.
+func (t *odrTrie) Witness() map[string]struct{} {
+	if t.trie == nil {
+		return nil
+	}
+	return t.trie.Witness()
 }
 
 func (t *odrTrie) Hash() common.Hash {

@@ -367,7 +367,7 @@ func testGetProofs(t *testing.T, protocol int) {
 	// Send the proof request and verify the response
 	cost := server.tPeer.GetRequestCost(GetProofsV2Msg, len(proofreqs))
 	sendRequest(server.tPeer.app, GetProofsV2Msg, 42, cost, proofreqs)
-	if err := expectResponse(server.tPeer.app, ProofsV2Msg, 42, testBufLimit, proofsV2.List()); err != nil {
+	if err := expectResponse(server.tPeer.app, ProofsV2Msg, 42, testBufLimit, proofList(proofsV2.List())); err != nil {
 		t.Errorf("proofs mismatch: %v", err)
 	}
 }
@@ -403,7 +403,7 @@ func testGetProofsSameBlockMissingAccount(t *testing.T, protocol int) {
 
 	cost := server.tPeer.GetRequestCost(GetProofsV2Msg, len(reqs))
 	sendRequest(server.tPeer.app, GetProofsV2Msg, 42, cost, reqs)
-	if err := expectResponse(server.tPeer.app, ProofsV2Msg, 42, testBufLimit, expected.List()); err != nil {
+	if err := expectResponse(server.tPeer.app, ProofsV2Msg, 42, testBufLimit, proofList(expected.List())); err != nil {
 		t.Errorf("proofs mismatch: %v", err)
 	}
 }
@@ -434,7 +434,7 @@ func testGetStaleProof(t *testing.T, protocol int) {
 			proofsV2 := trienode.NewProofSet()
 			t, _ := trie.New(trie.StateTrieID(header.Root), server.backend.Blockchain().TrieDB())
 			t.Prove(account, proofsV2)
-			expected = proofsV2.List()
+			expected = proofList(proofsV2.List())
 		}
 		if err := expectResponse(server.tPeer.app, ProofsV2Msg, 42, testBufLimit, expected); err != nil {
 			t.Errorf("codes mismatch: %v", err)

@@ -204,6 +204,7 @@ var (
 		utils.PluginLocalVerifyFlag,
 		utils.PluginPublicKeyFlag,
 		utils.AllowedFutureBlockTimeFlag,
+		utils.CollectWitnessFlag,
 		// End-Quorum
 	}, utils.NetworkFlags, utils.DatabaseFlags)
 

@@ -33,6 +33,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/trie/trienode"
 	"go-smilo/src/blockchain/smilobft/trie/triestate"
+	"go-smilo/src/blockchain/smilobft/triedb/database"
 )
 
 var (
@@ -641,7 +642,7 @@ func (db *Database) Close() error {
 
 // Reader retrieves a node reader belonging to the given state root.
 // An error will be returned if the requested state is not available.
-func (db *Database) Reader(root common.Hash) (*reader, error) {
+func (db *Database) Reader(root common.Hash) (database.Reader, error) {
 	if _, err := db.Node(root); err != nil {
 		return nil, fmt.Errorf("state %#x is not available, %v", root, err)
 	}

@@ -610,6 +610,6 @@ func deriveChainId(v *big.Int) *big.Int {
 		// TODO(joel): this given v = 37 / 38 this constrains us to chain id 1
 		return new(big.Int).SetUint64((v - 35) / 2)
 	}
-	v = new(big.Int).Sub(v, big.NewInt(35))
-	return v.Div(v, big.NewInt(2))
+	v.Sub(v, big.NewInt(35))
+	return v.Rsh(v, 1)
 }

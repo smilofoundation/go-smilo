@@ -230,6 +230,9 @@ type Config struct {
 	// Sport options
 	Sport sport.Config
 
+	// Enables prefetching trie nodes for read operations too
+	EnableWitnessCollection bool `toml:"-"`
+
 	// Enables VM tracing
 	VMTrace           string
 	VMTraceJsonConfig string

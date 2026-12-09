@@ -39,6 +39,8 @@ type Config struct {
 
 	EstimateGas bool
 
+	EnableWitnessCollection bool // true if witness collection is enabled
+
 	ExtraEips []int // Additional EIPS that are to be enabled
 }
 
