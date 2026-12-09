@@ -246,7 +246,7 @@ func (c *AutonityContract) FinalizeAndGetCommittee(header *types.Header, statedb
 	receipt.TxHash = cmn.ACHash(header.Number)
 	receipt.GasUsed = 0
 	receipt.Logs = statedb.GetLogs(receipt.TxHash, header.Number.Uint64(), header.Hash())
-	receipt.Bloom = types.CreateBloom(types.Receipts{receipt})
+	receipt.Bloom = types.CreateBloom(receipt)
 	receipt.BlockHash = header.Hash()
 	receipt.BlockNumber = header.Number
 	receipt.TransactionIndex = uint(statedb.TxIndex())

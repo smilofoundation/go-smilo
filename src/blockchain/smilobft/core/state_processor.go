@@ -294,7 +294,7 @@ func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common
 		}
 
 		privateReceipt.Logs = privateState.GetLogs(tx.Hash(), blockNumber.Uint64(), blockHash)
-		privateReceipt.Bloom = types.CreateBloom(types.Receipts{privateReceipt})
+		privateReceipt.Bloom = types.CreateBloom(privateReceipt)
 	}
 
 	return receipt, privateReceipt, err
@@ -337,7 +337,7 @@ func makeReceipt(evm *vm.EVM, result *ExecutionResult, failed bool, statedb *sta
 
 	// Set the receipt logs and create the bloom filter.
 	receipt.Logs = statedb.GetLogs(tx.Hash(), blockNumber.Uint64(), blockHash)
-	receipt.Bloom = types.CreateBloom(types.Receipts{receipt})
+	receipt.Bloom = types.CreateBloom(receipt)
 	receipt.BlockHash = blockHash
 	receipt.BlockNumber = blockNumber
 	receipt.TransactionIndex = uint(statedb.TxIndex())

@@ -92,7 +92,7 @@ type TxPool interface {
 }
 
 // MakeProtocols constructs the P2P protocol definitions for `eth`.
-func MakeProtocols(backend Backend, network uint64, dnsdisc enode.Iterator) []p2p.Protocol {
+func MakeProtocols(backend Backend, network uint64, disc enode.Iterator) []p2p.Protocol {
 	// Smilo: the consensus engine says how the protocol is called, and how many
 	// message codes it has (the ones of eth, and the ones of the engine).
 	engine := backend.Chain().Engine()
@@ -125,7 +125,7 @@ func MakeProtocols(backend Backend, network uint64, dnsdisc enode.Iterator) []p2
 				return backend.PeerInfo(id)
 			},
 			Attributes:     []enr.Entry{currentENREntry(backend.Chain())},
-			DialCandidates: dnsdisc,
+			DialCandidates: disc,
 		})
 	}
 	return protocols
