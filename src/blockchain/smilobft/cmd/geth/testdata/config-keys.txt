@@ -5,6 +5,9 @@
 [Eth] NoPruning
 [Eth] NoPrefetch
 [Eth] TxLookupLimit
+[Eth] TransactionHistory
+[Eth] StateHistory
+[Eth] StateScheme
 [Eth] LightPeers
 [Eth] UltraLightFraction
 [Eth] DatabaseCache

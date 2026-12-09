@@ -17,6 +17,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/trie"
 	"fmt"
 	"math/big"
 	"testing"
@@ -45,7 +46,7 @@ func getBlock(transactions int, uncles int, dataSize int) *types.Block {
 			Config: params.TestChainConfig,
 			Alloc:  GenesisAlloc{address: {Balance: funds}},
 		}
-		genesis = gspec.MustCommit(db)
+		genesis = gspec.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
 	)
 
 	// We need to generate as many blocks +1 as uncles

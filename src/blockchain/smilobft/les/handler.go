@@ -998,7 +998,7 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 
 						var prefix string
 						if root, prefix = pm.getHelperTrie(request.Type, request.TrieIdx); root != (common.Hash{}) {
-							auxTrie, _ = trie.New(trie.TrieID(root), trie.NewDatabase(rawdb.NewTable(pm.chainDb, prefix)))
+							auxTrie, _ = trie.New(trie.TrieID(root), trie.NewDatabase(rawdb.NewTable(pm.chainDb, prefix), nil))
 						}
 					}
 					if request.AuxReq == auxRoot {

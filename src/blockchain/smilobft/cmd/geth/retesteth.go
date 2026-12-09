@@ -34,6 +34,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/rpc"
 	"go-smilo/src/blockchain/smilobft/trie"
+	"go-smilo/src/blockchain/smilobft/trie/triedb/hashdb"
 	stdmath "math"
 	"math/big"
 	"os"
@@ -376,7 +377,9 @@ func (api *RetestethAPI) SetChainParams(ctx context.Context, chainParams ChainPa
 		ParentHash: chainParams.Genesis.ParentHash,
 		Alloc:      accounts,
 	}
-	chainConfig, genesisHash, err := core.SetupGenesisBlock(ethDb, genesis)
+	triedb := trie.NewDatabase(ethDb, &trie.Config{Preimages: true, HashDB: hashdb.Defaults})
+	chainConfig, genesisHash, err := core.SetupGenesisBlock(ethDb, triedb, genesis)
+	triedb.Close()
 	if err != nil {
 		return false, err
 	}

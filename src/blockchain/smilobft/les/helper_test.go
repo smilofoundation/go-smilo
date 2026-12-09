@@ -22,6 +22,7 @@ package les
 import (
 	"context"
 	"crypto/rand"
+	"go-smilo/src/blockchain/smilobft/trie"
 	"math/big"
 	"sync"
 	"testing"
@@ -184,7 +185,7 @@ func newTestProtocolManager(lightSync bool, blocks int, odr *LesOdr, indexers []
 		chain  BlockChain
 		exitCh = make(chan struct{})
 	)
-	gspec.MustCommit(db)
+	gspec.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
 	if peers == nil {
 		peers = newPeerSet()
 	}

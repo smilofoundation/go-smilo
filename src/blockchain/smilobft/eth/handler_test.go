@@ -18,6 +18,7 @@ package eth
 
 import (
 	"go-smilo/src/blockchain/smilobft/core/vm"
+	"go-smilo/src/blockchain/smilobft/trie"
 	"math/big"
 	"sort"
 	"sync"
@@ -144,7 +145,7 @@ func newTestHandlerWithBlocks(blocks int) *testHandler {
 	(&core.Genesis{
 		Config: params.TestChainConfig,
 		Alloc:  core.GenesisAlloc{testAddr: {Balance: big.NewInt(1000000)}},
-	}).MustCommit(db)
+	}).MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
 
 	chain, _ := core.NewBlockChain(db, nil, params.TestChainConfig, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	bs, _ := core.GenerateChain(params.TestChainConfig, chain.Genesis(), ethash.NewFaker(), db, blocks, nil)

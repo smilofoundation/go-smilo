@@ -2,6 +2,7 @@ package eth
 
 import (
 	"context"
+	"go-smilo/src/blockchain/smilobft/trie"
 	"math/big"
 	"testing"
 
@@ -35,7 +36,7 @@ func resultBackend(t *testing.T) (*EthAPIBackend, *core.BlockChain, common.Addre
 				holder:   {Balance: big.NewInt(1000000000000000000)},
 			},
 		}
-		genesis = gspec.MustCommit(db)
+		genesis = gspec.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
 	)
 	blocks, _ := core.GenerateChain(gspec.Config, genesis, ethash.NewFaker(), db, 5, nil)
 	chain, err := core.NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)

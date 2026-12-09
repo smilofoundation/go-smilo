@@ -17,6 +17,7 @@
 package backends
 
 import (
+	"go-smilo/src/blockchain/smilobft/trie"
 	"context"
 	"errors"
 	"fmt"
@@ -84,7 +85,7 @@ type SimulatedBackend struct {
 // and uses a simulated blockchain for testing purposes.
 func NewSimulatedBackendWithDatabase(database ethdb.Database, alloc core.GenesisAlloc, gasLimit uint64) *SimulatedBackend {
 	genesis := core.Genesis{Config: params.AllEthashProtocolChanges, GasLimit: gasLimit, Alloc: alloc}
-	genesis.MustCommit(database)
+	genesis.MustCommit(database, trie.NewDatabase(database, trie.HashDefaults))
 	blockchain, _ := core.NewBlockChain(database, nil, genesis.Config, ethash.NewFaker(), vm.Config{}, nil, nil, NewInternalBackend(nil), log.Root())
 
 	backend := &SimulatedBackend{

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/trie"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -16,7 +17,7 @@ import (
 // 1.9.10 stopped doing that, and such a caller crashed on a nil number.
 func TestHeadTdIsCached(t *testing.T) {
 	db := rawdb.NewMemoryDatabase()
-	genesis := (&Genesis{Config: params.AllEthashProtocolChanges}).MustCommit(db)
+	genesis := (&Genesis{Config: params.AllEthashProtocolChanges}).MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
 	chain, err := NewBlockChain(db, nil, params.AllEthashProtocolChanges, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	require.NoError(t, err)
 	defer chain.Stop()

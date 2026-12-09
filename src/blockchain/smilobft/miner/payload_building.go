@@ -169,6 +169,7 @@ func (w *worker) buildPayload(args *BuildPayloadArgs) (*Payload, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	// Construct a payload object for return.
 	payload := newPayload(empty, args.Id())
 

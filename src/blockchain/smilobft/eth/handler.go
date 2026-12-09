@@ -19,6 +19,7 @@ package eth
 import (
 	"crypto/ecdsa"
 	"errors"
+	"go-smilo/src/blockchain/smilobft/trie/triedb/pathdb"
 	"math"
 	"math/big"
 	"sync"
@@ -226,7 +227,7 @@ func newHandler(config *handlerConfig) (*handler, error) {
 			// Checkpoint passed, sanity check the timestamp to have a fallback mechanism
 			// for non-checkpointed (number = 0) private networks.
 			if head.Time >= uint64(time.Now().AddDate(0, -1, 0).Unix()) {
-				h.acceptTxs.Store(true)
+				h.enableSyncedFeatures()
 			}
 		}
 	}
@@ -314,7 +315,7 @@ func newHandler(config *handlerConfig) (*handler, error) {
 		}
 		n, err := h.chain.InsertChain(blocks)
 		if err == nil {
-			h.acceptTxs.Store(true) // Mark initial sync done on any fetcher import
+			h.enableSyncedFeatures() // Mark initial sync done on any fetcher import
 		}
 		return n, err
 	}
@@ -905,4 +906,13 @@ func (h *handler) txBroadcastLoop() {
 // no consensus network, so they have no committee peers (the Tendermint engine broadcasts through the ACN).
 func (h *handler) CommitteeEnodes() []*enode.Node {
 	return nil
+}
+
+// enableSyncedFeatures enables the post-sync functionalities when the initial
+// sync is finished.
+func (h *handler) enableSyncedFeatures() {
+	h.acceptTxs.Store(true)
+	if h.chain.TrieDB().Scheme() == rawdb.PathScheme {
+		h.chain.TrieDB().SetBufferSize(pathdb.DefaultBufferSize)
+	}
 }

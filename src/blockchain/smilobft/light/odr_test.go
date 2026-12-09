@@ -90,7 +90,7 @@ func (odr *testOdr) Retrieve(ctx context.Context, req OdrRequest) error {
 		} else {
 			id = trie.StateTrieID(req.Id.Root)
 		}
-		t, _ := trie.New(id, trie.NewDatabase(odr.sdb))
+		t, _ := trie.New(id, trie.NewDatabase(odr.sdb, nil))
 		nodes := NewNodeSet()
 		t.Prove(req.Key, nodes)
 		req.Proof = nodes
@@ -266,9 +266,9 @@ func testChainOdr(t *testing.T, protocol int, fn odrTestFn) {
 		sdb     = rawdb.NewMemoryDatabase()
 		ldb     = rawdb.NewMemoryDatabase()
 		gspec   = core.Genesis{Alloc: core.GenesisAlloc{testBankAddress: {Balance: testBankFunds}}}
-		genesis = gspec.MustCommit(sdb)
+		genesis = gspec.MustCommit(sdb, trie.NewDatabase(sdb, trie.HashDefaults))
 	)
-	gspec.MustCommit(ldb)
+	gspec.MustCommit(ldb, trie.NewDatabase(ldb, trie.HashDefaults))
 	// Assemble the test environment
 	blockchain, _ := core.NewBlockChain(sdb, nil, params.TestChainConfig, ethash.NewFullFaker(), vm.Config{}, nil, nil, nil, nil)
 	gchain, _ := core.GenerateChain(params.TestChainConfig, genesis, ethash.NewFaker(), sdb, 4, testChainGen)

@@ -18,6 +18,7 @@ package eth
 
 import (
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/trie"
 	"math/big"
 	"math/rand"
 	"testing"
@@ -107,8 +108,8 @@ func testForkIDSplit(t *testing.T, protocol uint) {
 		gspecNoFork  = &core.Genesis{Config: configNoFork}
 		gspecProFork = &core.Genesis{Config: configProFork}
 
-		genesisNoFork  = gspecNoFork.MustCommit(dbNoFork)
-		genesisProFork = gspecProFork.MustCommit(dbProFork)
+		genesisNoFork  = gspecNoFork.MustCommit(dbNoFork, trie.NewDatabase(dbNoFork, trie.HashDefaults))
+		genesisProFork = gspecProFork.MustCommit(dbProFork, trie.NewDatabase(dbProFork, trie.HashDefaults))
 
 		chainNoFork, _  = core.NewBlockChain(dbNoFork, nil, configNoFork, engine, vm.Config{}, nil, nil, nil, nil)
 		chainProFork, _ = core.NewBlockChain(dbProFork, nil, configProFork, engine, vm.Config{}, nil, nil, nil, nil)

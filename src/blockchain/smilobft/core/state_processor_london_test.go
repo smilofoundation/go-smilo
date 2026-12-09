@@ -1,6 +1,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/trie"
 	"math/big"
 	"testing"
 
@@ -60,7 +61,7 @@ func TestStateProcessorLondonErrors(t *testing.T) {
 				},
 			},
 		}
-		genesis       = gspec.MustCommit(db)
+		genesis       = gspec.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
 		blockchain, _ = NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	)
 	defer blockchain.Stop()

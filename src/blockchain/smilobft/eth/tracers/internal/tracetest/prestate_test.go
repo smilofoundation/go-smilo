@@ -95,8 +95,9 @@ func TestPrestateTracerIsStillTheJavaScriptOne(t *testing.T) {
 						GasLimit:    uint64(test.Context.GasLimit),
 						BaseFee:     test.Genesis.BaseFee,
 					}
-					_, statedb = tests.MakePreState(rawdb.NewMemoryDatabase(), test.Genesis.Alloc, false)
+					triedb, _, statedb = tests.MakePreState(rawdb.NewMemoryDatabase(), test.Genesis.Alloc, false, rawdb.HashScheme)
 				)
+				defer triedb.Close()
 				// gas is paid with SmiloPay, as in the call tracer test
 				statedb.SetBalance(origin, statedb.GetBalance(origin), context.BlockNumber)
 				statedb.SetSmiloPay(origin, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))

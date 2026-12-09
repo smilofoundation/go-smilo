@@ -2,6 +2,7 @@ package eth
 
 import (
 	"context"
+	"go-smilo/src/blockchain/smilobft/trie"
 	"io/ioutil"
 	"math/big"
 	"os"
@@ -39,7 +40,7 @@ func TestCallWithoutSender(t *testing.T) {
 			balance:  {Code: common.FromHex("0x333160005260206000f3"), Balance: common.Big0},
 		},
 	}
-	gspec.MustCommit(db)
+	gspec.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
 	chain, err := core.NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	require.NoError(t, err)
 	defer chain.Stop()

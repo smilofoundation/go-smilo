@@ -18,6 +18,8 @@
 package ethconfig
 
 import (
+	"errors"
+	"fmt"
 	"math/big"
 	"os"
 	"os/user"
@@ -28,6 +30,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/consensus/sportdao"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/config"
+	"go-smilo/src/blockchain/smilobft/core/rawdb"
 
 	"go-smilo/src/blockchain/smilobft/miner"
 
@@ -78,6 +81,9 @@ var Defaults = Config{
 	},
 	NetworkId:               20080914,
 	TxLookupLimit:           2350000,
+	TransactionHistory:      2350000,
+	StateHistory:            params.FullImmutabilityThreshold,
+	StateScheme:             rawdb.HashScheme,
 	LightPeers:              100,
 	UltraLightFraction:      75,
 	DatabaseCache:           768,
@@ -148,7 +154,11 @@ type Config struct {
 	NoPruning  bool // Whether to disable pruning and flush everything to disk
 	NoPrefetch bool // Whether to disable prefetching and only load state on demand
 
-	TxLookupLimit uint64 `toml:",omitempty"` // The maximum number of blocks from head whose tx indices are reserved.
+	// Deprecated, use 'TransactionHistory' instead.
+	TxLookupLimit      uint64 `toml:",omitempty"` // The maximum number of blocks from head whose tx indices are reserved.
+	TransactionHistory uint64 `toml:",omitempty"` // The maximum number of blocks from head whose tx indices are reserved.
+	StateHistory       uint64 `toml:",omitempty"` // The maximum number of blocks from head whose state histories are reserved.
+	StateScheme        string `toml:",omitempty"` // State scheme used to store ethereum state and merkle trie nodes on top
 
 	// RequiredBlocks is a set of block number -> hash mappings which must be in the
 	// canonical chain of all remote peers. Setting the option makes geth verify the
@@ -258,4 +268,20 @@ const (
 
 type configMarshaling struct {
 	MinerExtraData hexutil.Bytes
+}
+
+// ErrPathSchemeNotSupported is the error of the path-based state scheme, which go-smilo does not run yet.
+var ErrPathSchemeNotSupported = errors.New("the path-based state scheme is not supported by go-smilo yet (the private state has its own state database, " +
+	"and the consensus engines and the tracers read historical state which the scheme does not keep): use the hash-based scheme (--state.scheme=hash)")
+
+// CheckStateScheme returns the state scheme when go-smilo can run it. The trie database and the path-based
+// scheme are in the tree (go-ethereum 1.13.0), but only the hash-based scheme is selectable.
+func CheckStateScheme(scheme string) (string, error) {
+	switch scheme {
+	case "", rawdb.HashScheme:
+		return rawdb.HashScheme, nil
+	case rawdb.PathScheme:
+		return "", ErrPathSchemeNotSupported
+	}
+	return "", fmt.Errorf("unknown state scheme %q, use %q", scheme, rawdb.HashScheme)
 }

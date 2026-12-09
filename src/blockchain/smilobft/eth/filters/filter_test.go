@@ -19,6 +19,7 @@ package filters
 import (
 	"context"
 	"go-smilo/src/blockchain/smilobft/rpc"
+	"go-smilo/src/blockchain/smilobft/trie"
 	"math/big"
 	"testing"
 
@@ -61,7 +62,7 @@ func BenchmarkFilters(b *testing.B) {
 	)
 	defer db.Close()
 
-	gspec.MustCommit(db)
+	gspec.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
 
 	chain, receipts := core.GenerateChain(params.TestChainConfig, genesis, ethash.NewFaker(), db, 100010, func(i int, gen *core.BlockGen) {
 		switch i {

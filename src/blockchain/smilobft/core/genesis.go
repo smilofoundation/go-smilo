@@ -45,6 +45,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/trie"
+	"go-smilo/src/blockchain/smilobft/trie/triedb/hashdb"
 )
 
 //go:generate go run github.com/fjl/gencodec -type Genesis -field-override genesisSpecMarshaling -out gen_genesis.go
@@ -137,7 +138,7 @@ func (ga *GenesisAlloc) write(db ethdb.KeyValueWriter, hash common.Hash) error {
 // into the given database handler. The state of a Tendermint chain holds the protocol contracts which the genesis
 // deploys, and not only the allocation: the genesis is built again from the stored header, the stored chain
 // config and the allocation, and the state root has to be the one of the stored genesis block.
-func CommitGenesisState(db ethdb.Database, hash common.Hash) error {
+func CommitGenesisState(db ethdb.Database, triedb *trie.Database, hash common.Hash) error {
 	blockhash := hash
 	var alloc GenesisAlloc
 	blob := rawdb.ReadGenesisStateSpec(db, blockhash)
@@ -188,7 +189,7 @@ func CommitGenesisState(db ethdb.Database, hash common.Hash) error {
 		ParentHash: header.ParentHash,
 		BaseFee:    header.BaseFee,
 	}
-	block, err := genesis.toBlock(db)
+	block, err := genesis.toBlock(db, triedb)
 	if err != nil {
 		return err
 	}
@@ -280,11 +281,11 @@ func (e *GenesisMismatchError) Error() string {
 // error is a *params.ConfigCompatError and the new, unwritten config is returned.
 //
 // The returned chain configuration is never nil.
-func SetupGenesisBlock(db ethdb.Database, genesis *Genesis) (*params.ChainConfig, common.Hash, error) {
-	return SetupGenesisBlockWithOverride(db, genesis, nil)
+func SetupGenesisBlock(db ethdb.Database, triedb *trie.Database, genesis *Genesis) (*params.ChainConfig, common.Hash, error) {
+	return SetupGenesisBlockWithOverride(db, triedb, genesis, nil)
 }
 
-func SetupGenesisBlockWithOverride(db ethdb.Database, genesis *Genesis, overrideLondon *big.Int) (*params.ChainConfig, common.Hash, error) {
+func SetupGenesisBlockWithOverride(db ethdb.Database, triedb *trie.Database, genesis *Genesis, overrideLondon *big.Int) (*params.ChainConfig, common.Hash, error) {
 	if genesis != nil && genesis.Config == nil {
 		return params.AllEthashProtocolChanges, common.Hash{}, errGenesisNoConfig
 	}
@@ -312,7 +313,7 @@ func SetupGenesisBlockWithOverride(db ethdb.Database, genesis *Genesis, override
 
 		// /Quorum
 
-		block, err := genesis.Commit(db)
+		block, err := genesis.Commit(db, triedb)
 		if err != nil {
 			return genesis.Config, common.Hash{}, err
 		}
@@ -320,10 +321,12 @@ func SetupGenesisBlockWithOverride(db ethdb.Database, genesis *Genesis, override
 
 		return genesis.Config, block.Hash(), nil
 	}
-	// We have the genesis block in database(perhaps in ancient database)
-	// but the corresponding state is missing.
+	// The genesis block is present(perhaps in ancient database) while the
+	// state database is not initialized yet. It can happen that the node
+	// is initialized with an external ancient store. Commit genesis state
+	// in this case.
 	header := rawdb.ReadHeader(db, stored, 0)
-	if header.Root != types.EmptyRootHash && !rawdb.HasLegacyTrieNode(db, header.Root) {
+	if header.Root != types.EmptyRootHash && !triedb.Initialized(header.Root) {
 		if genesis == nil {
 			genesis = DefaultGenesisBlock()
 		}
@@ -333,7 +336,7 @@ func SetupGenesisBlockWithOverride(db ethdb.Database, genesis *Genesis, override
 			log.Error("Error when ensuring the stored genesis matches with the given one.", "stored", stored, "new", hash)
 			return genesis.Config, hash, &GenesisMismatchError{stored, hash}
 		}
-		block, err := genesis.Commit(db)
+		block, err := genesis.Commit(db, triedb)
 		if err != nil {
 			return genesis.Config, hash, err
 		}
@@ -433,7 +436,7 @@ func (g *Genesis) configOrDefault(ghash common.Hash) *params.ChainConfig {
 // to the given database (or discards it if nil). It panics if the specification
 // cannot be turned into a block, use Commit to get the error instead.
 func (g *Genesis) ToBlock(db ethdb.Database) *types.Block {
-	block, err := g.toBlock(db)
+	block, err := g.toBlock(db, nil)
 	if err != nil {
 		panic(err)
 	}
@@ -446,7 +449,10 @@ func (g *Genesis) usesTendermintAutonity() bool {
 	return g.Config != nil && g.Config.Tendermint != nil && g.Config.AutonityContractConfig != nil
 }
 
-func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
+// toBlock builds the genesis block and writes its state into the given trie database (the one of the chain:
+// the state scheme is the one of that database). When it is nil, a trie database of the hash scheme over db
+// is used.
+func (g *Genesis) toBlock(db ethdb.Database, triedb *trie.Database) (*types.Block, error) {
 	// The Tendermint genesis (committee, difficulty, mix digest and contract) is
 	// derived here so that every caller computes the same genesis hash.
 	if g.usesTendermintAutonity() {
@@ -471,12 +477,20 @@ func (g *Genesis) toBlock(db ethdb.Database) (*types.Block, error) {
 		db = rawdb.NewMemoryDatabase()
 	}
 	// the preimages of the genesis accounts are saved, as they are for the later blocks (go-ethereum 1.10.22)
-	statedb, err := state.New(types.EmptyRootHash, state.NewDatabaseWithConfig(db, &trie.Config{Preimages: true}), nil)
+	var sdb state.Database
+	if triedb != nil {
+		sdb = state.NewDatabaseWithNodeDB(db, triedb)
+	} else {
+		sdb = state.NewDatabaseWithConfig(db, &trie.Config{Preimages: true, HashDB: hashdb.Defaults})
+	}
+	statedb, err := state.New(types.EmptyRootHash, sdb, nil)
 	if err != nil {
 		panic(err)
 	}
 	for addr, account := range g.Alloc {
-		statedb.AddBalance(addr, account.Balance, big.NewInt(0))
+		if account.Balance != nil {
+			statedb.AddBalance(addr, account.Balance, big.NewInt(0))
+		}
 		statedb.SetCode(addr, account.Code)
 		statedb.SetNonce(addr, account.Nonce)
 		for key, value := range account.Storage {
@@ -605,7 +619,7 @@ func (g *Genesis) genesisEVM(statedb vm.StateDB) *vm.EVM {
 
 // Commit writes the block and state of a genesis specification to the database.
 // The block is committed as the canonical head block.
-func (g *Genesis) Commit(db ethdb.Database) (*types.Block, error) {
+func (g *Genesis) Commit(db ethdb.Database, triedb *trie.Database) (*types.Block, error) {
 	config := g.Config
 	if config == nil {
 		config = params.AllEthashProtocolChanges
@@ -629,7 +643,7 @@ func (g *Genesis) Commit(db ethdb.Database) (*types.Block, error) {
 		//panic(msg)
 	}
 
-	block, err := g.toBlock(db)
+	block, err := g.toBlock(db, triedb)
 	if err != nil {
 		return nil, err
 	}
@@ -740,8 +754,8 @@ func (g *Genesis) SetBFT() error {
 
 // MustCommit writes the genesis block and state to db, panicking on error.
 // The block is committed as the canonical head block.
-func (g *Genesis) MustCommit(db ethdb.Database) *types.Block {
-	block, err := g.Commit(db)
+func (g *Genesis) MustCommit(db ethdb.Database, triedb *trie.Database) *types.Block {
+	block, err := g.Commit(db, triedb)
 	if err != nil {
 		panic(err)
 	}
@@ -777,7 +791,9 @@ func GenesisBlockForTesting(db ethdb.Database, addr common.Address, balance *big
 	g := Genesis{
 		Alloc: GenesisAlloc{addr: {Balance: balance}},
 	}
-	return g.MustCommit(db)
+	triedb := trie.NewDatabase(db, nil)
+	defer triedb.Close()
+	return g.MustCommit(db, triedb)
 }
 
 // DefaultGenesisBlock returns the Ethereum main net genesis block.

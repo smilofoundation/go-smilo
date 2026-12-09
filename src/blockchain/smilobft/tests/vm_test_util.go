@@ -82,7 +82,8 @@ type vmExecMarshaling struct {
 }
 
 func (t *VMTest) Run(vmconfig vm.Config, IsPrivate, snapshotter bool) error {
-	snaps, statedb := MakePreState(rawdb.NewMemoryDatabase(), t.json.Pre, snapshotter)
+	triedb, snaps, statedb := MakePreState(rawdb.NewMemoryDatabase(), t.json.Pre, snapshotter, rawdb.HashScheme)
+	defer triedb.Close()
 	if snapshotter {
 		preRoot := statedb.IntermediateRoot(false)
 		defer func() {

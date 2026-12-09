@@ -45,7 +45,7 @@ func TestStateProcessorErrors(t *testing.T) {
 		gspec      = &Genesis{
 			Config: params.TestChainConfig,
 		}
-		genesis       = gspec.MustCommit(db)
+		genesis       = gspec.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
 		blockchain, _ = NewBlockChain(db, nil, gspec.Config, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
 	)
 	defer blockchain.Stop()

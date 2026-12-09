@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"crypto/ecdsa"
+	"go-smilo/src/blockchain/smilobft/trie"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -29,7 +30,7 @@ func newLotteryChain(t *testing.T, n int) (*core.BlockChain, *backend, []*ecdsa.
 	config.SpeakerPolicy = sport.Lottery
 	config.BlockPeriod = 0 // a block from the future is only queued
 	engine := New(&config, keys[0], db).(*backend)
-	genesis.MustCommit(db)
+	genesis.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
 	chain, err := core.NewBlockChain(db, nil, genesis.Config, engine, vm.Config{}, nil, nil, nil, nil)
 	require.NoError(t, err)
 	require.NoError(t, engine.Start(context.Background(), chain, chain.CurrentFullBlock, chain.HasBadBlock))

@@ -93,7 +93,7 @@ func generateMergeChain(n int, merged bool) (*core.Genesis, []*types.Block) {
 		testNonce++
 	}
 	db := rawdb.NewMemoryDatabase()
-	gblock := genesis.MustCommit(db)
+	gblock := genesis.MustCommit(db, trie.NewDatabase(db, trie.HashDefaults))
 	blocks, _ := core.GenerateChain(genesis.Config, gblock, engine, db, n, generate)
 
 	if !merged {

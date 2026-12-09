@@ -711,7 +711,7 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 		// Check whether the tx is replay protected. If we're not in the EIP155 hf
 		// phase, start ignoring the sender until we do.
 		if tx.Protected() && !env.chainConfig.IsEIP155(env.header.Number) && !tx.IsPrivate() {
-			log.Trace("Ignoring reply protected transaction", "hash", tx.Hash(), "eip155", env.chainConfig.EIP155Block)
+			log.Trace("Ignoring replay protected transaction", "hash", tx.Hash(), "eip155", env.chainConfig.EIP155Block)
 
 			txs.Pop()
 			continue

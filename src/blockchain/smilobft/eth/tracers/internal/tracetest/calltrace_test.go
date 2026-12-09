@@ -137,12 +137,14 @@ func testCallTracer(tracerName string, dirPath string, t *testing.T) {
 					GasLimit:    uint64(test.Context.GasLimit),
 					BaseFee:     test.Genesis.BaseFee,
 				}
-				_, statedb = tests.MakePreState(rawdb.NewMemoryDatabase(), test.Genesis.Alloc, false)
+				triedb, _, statedb = tests.MakePreState(rawdb.NewMemoryDatabase(), test.Genesis.Alloc, false, rawdb.HashScheme)
 			)
 			// gas is paid with SmiloPay: the sender of the traced transaction has what it needs
 			// (it grows with the blocks and is capped by the balance: stamp the account with the block of the context)
 			statedb.SetBalance(origin, statedb.GetBalance(origin), context.BlockNumber)
 			statedb.SetSmiloPay(origin, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
+			triedb.Close()
+
 			tracer, err := tracers.DefaultDirectory.New(tracerName, new(tracers.Context), test.TracerConfig)
 			if err != nil {
 				t.Fatalf("failed to create call tracer: %v", err)
@@ -241,7 +243,8 @@ func benchTracer(tracerName string, test *callTracerTest, b *testing.B) {
 		Difficulty:  (*big.Int)(test.Context.Difficulty),
 		GasLimit:    uint64(test.Context.GasLimit),
 	}
-	_, statedb := tests.MakePreState(rawdb.NewMemoryDatabase(), test.Genesis.Alloc, false)
+	triedb, _, statedb := tests.MakePreState(rawdb.NewMemoryDatabase(), test.Genesis.Alloc, false, rawdb.HashScheme)
+	defer triedb.Close()
 	statedb.SetBalance(origin, statedb.GetBalance(origin), context.BlockNumber)
 	statedb.SetSmiloPay(origin, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
 
@@ -349,7 +352,7 @@ func TestInternals(t *testing.T) {
 			want:   `{"0x0000000000000000000000000000000000000000":{"balance":"0x0"},"0x000000000000000000000000000000000000feed":{"balance":"0x1c6bf52640350"},"0x00000000000000000000000000000000deadbeef":{"balance":"0x0","code":"0x6001600052600164ffffffffff60016000f560ff6000a0"}}`,
 		},
 	} {
-		_, statedb := tests.MakePreState(rawdb.NewMemoryDatabase(),
+		triedb, _, statedb := tests.MakePreState(rawdb.NewMemoryDatabase(),
 			core.GenesisAlloc{
 				to: core.GenesisAccount{
 					Code: tc.code,
@@ -357,7 +360,7 @@ func TestInternals(t *testing.T) {
 				origin: core.GenesisAccount{
 					Balance: big.NewInt(500000000000000),
 				},
-			}, false)
+			}, false, rawdb.HashScheme)
 		evm := vm.NewEVM(context, txContext, statedb, statedb, params.MainnetChainConfig, vm.Config{Tracer: tc.tracer})
 		msg := &core.Message{
 			To:                &to,
@@ -381,5 +384,6 @@ func TestInternals(t *testing.T) {
 		if string(res) != tc.want {
 			t.Fatalf("test %v: trace mismatch\n have: %v\n want: %v\n", tc.name, string(res), tc.want)
 		}
+		triedb.Close()
 	}
 }

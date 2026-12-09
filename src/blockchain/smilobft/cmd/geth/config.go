@@ -24,6 +24,8 @@ import (
 	"math/big"
 	"os"
 	"reflect"
+	"runtime"
+	"strings"
 	"unicode"
 
 	"github.com/urfave/cli/v2"
@@ -220,6 +222,20 @@ func makeFullNode(ctx *cli.Context) (*node.Node, ethapi.Backend) {
 		cfg.Eth.OverrideLondon = new(big.Int).SetUint64(ctx.Uint64(utils.OverrideLondonFlag.Name))
 	}
 	backend, ethService := utils.RegisterEthService(stack, &cfg.Eth)
+
+	// Create gauge with geth system and build information
+	if ethService != nil { // The 'eth' backend may be nil in light mode
+		var protos []string
+		for _, p := range ethService.Protocols() {
+			protos = append(protos, fmt.Sprintf("%v/%d", p.Name, p.Version))
+		}
+		metrics.NewRegisteredGaugeInfo("geth/info", nil).Update(metrics.GaugeInfoValue{
+			"arch":          runtime.GOARCH,
+			"os":            runtime.GOOS,
+			"version":       cfg.Node.Version,
+			"eth_protocols": strings.Join(protos, ","),
+		})
+	}
 
 	if cfg.Node.IsPermissionEnabled() {
 		if ethService == nil {
