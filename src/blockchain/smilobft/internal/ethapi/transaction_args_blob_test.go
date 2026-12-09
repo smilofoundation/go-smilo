@@ -16,8 +16,8 @@ func TestSetBlobTxSidecar(t *testing.T) {
 	var (
 		to                     = common.Address{0x01}
 		emptyBlob              = kzg4844.Blob{}
-		emptyBlobCommit, _     = kzg4844.BlobToCommitment(emptyBlob)
-		emptyBlobProof, _      = kzg4844.ComputeBlobProof(emptyBlob, emptyBlobCommit)
+		emptyBlobCommit, _     = kzg4844.BlobToCommitment(&emptyBlob)
+		emptyBlobProof, _      = kzg4844.ComputeBlobProof(&emptyBlob, emptyBlobCommit)
 		emptyBlobHash          = common.Hash(kzg4844.CalcBlobHashV1(sha256.New(), &emptyBlobCommit))
 		value                  = (*hexutil.Big)(common.Big1)
 		wantSidecar            = &types.BlobTxSidecar{Blobs: []kzg4844.Blob{emptyBlob}, Commitments: []kzg4844.Commitment{emptyBlobCommit}, Proofs: []kzg4844.Proof{emptyBlobProof}}

@@ -36,6 +36,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	"go-smilo/src/blockchain/smilobft/core/state"
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/trie"
@@ -647,7 +648,7 @@ var (
 	u256_32 = uint256.NewInt(32)
 )
 
-// AccumulateRewards credits the coinbase of the given block with the mining
+// accumulateRewards credits the coinbase of the given block with the mining
 // reward. The total reward consists of the static block reward and rewards for
 // included uncles. The coinbase of each uncle block is also rewarded.
 func AccumulateRewards(config *params.ChainConfig, state *state.StateDB, header *types.Header, uncles []*types.Header) {
@@ -669,10 +670,10 @@ func AccumulateRewards(config *params.ChainConfig, state *state.StateDB, header 
 		r.Sub(r, hNum)
 		r.Mul(r, blockReward)
 		r.Div(r, u256_8)
-		state.AddBalance(uncle.Coinbase, r, header.Number)
+		state.AddBalance(uncle.Coinbase, r, header.Number, tracing.BalanceIncreaseRewardMineUncle)
 
 		r.Div(blockReward, u256_32)
 		reward.Add(reward, r)
 	}
-	state.AddBalance(header.Coinbase, reward, header.Number)
+	state.AddBalance(header.Coinbase, reward, header.Number, tracing.BalanceIncreaseRewardMineBlock)
 }

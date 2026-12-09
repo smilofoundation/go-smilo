@@ -18,6 +18,7 @@
 package main
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/triedb"
 	"go-smilo/src/blockchain/smilobft/triedb/hashdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -125,7 +126,7 @@ func runCmd(ctx *cli.Context) error {
 	var IsPrivateFlag = ctx.Bool(IsPrivateFlag.Name)
 
 	var (
-		tracer        vm.EVMLogger
+		tracer        *tracing.Hooks
 		debugLogger   *logger.StructLogger
 		statedb       *state.StateDB
 		chainConfig   *params.ChainConfig
@@ -138,7 +139,7 @@ func runCmd(ctx *cli.Context) error {
 		tracer = logger.NewJSONLogger(logconfig, os.Stdout)
 	} else if ctx.Bool(DebugFlag.Name) {
 		debugLogger = logger.NewStructLogger(logconfig)
-		tracer = debugLogger
+		tracer = debugLogger.Hooks()
 	} else {
 		debugLogger = logger.NewStructLogger(logconfig)
 	}

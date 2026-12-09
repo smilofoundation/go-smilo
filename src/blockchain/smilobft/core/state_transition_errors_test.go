@@ -1,6 +1,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"errors"
 	"math"
 	"math/big"
@@ -58,7 +59,7 @@ func TestBalanceCoversGasAndValueTogether(t *testing.T) {
 	apply := func(balance *big.Int) error {
 		statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 		statedb.SetSmiloPay(sender, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
-		statedb.SetBalance(sender, uint256.MustFromBig(balance), big.NewInt(0))
+		statedb.SetBalance(sender, uint256.MustFromBig(balance), big.NewInt(0), tracing.BalanceChangeUnspecified)
 		msg := newTestMessage(sender, &common.Address{2}, 0, value, gasLimit, gasPrice, gasPrice, gasPrice, nil, nil, true)
 		evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})
 		_, err := ApplyMessage(evm, msg, new(GasPool).AddGas(header.GasLimit))
@@ -115,7 +116,7 @@ func TestNonceMaxIsRefused(t *testing.T) {
 	apply := func(nonce uint64) error {
 		statedb, _ := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 		statedb.SetSmiloPay(sender, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
-		statedb.SetBalance(sender, uint256.NewInt(uint64(1e9)), big.NewInt(0))
+		statedb.SetBalance(sender, uint256.NewInt(uint64(1e9)), big.NewInt(0), tracing.BalanceChangeUnspecified)
 		statedb.SetNonce(sender, nonce)
 		msg := newTestMessage(sender, &common.Address{2}, nonce, new(big.Int), 21000, gasPrice, gasPrice, gasPrice, nil, nil, false)
 		evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})

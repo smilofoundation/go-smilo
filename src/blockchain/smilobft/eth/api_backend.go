@@ -17,6 +17,7 @@
 package eth
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"context"
 
 	"errors"
@@ -36,6 +37,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/accounts"
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/misc/eip4844"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/bloombits"
 	"go-smilo/src/blockchain/smilobft/core/state"
@@ -406,8 +408,15 @@ func (b *EthAPIBackend) SuggestGasTipCap(ctx context.Context) (*big.Int, error) 
 	return b.gpo.SuggestTipCap(ctx)
 }
 
-func (b *EthAPIBackend) FeeHistory(ctx context.Context, blockCount uint64, lastBlock rpc.BlockNumber, rewardPercentiles []float64) (firstBlock *big.Int, reward [][]*big.Int, baseFee []*big.Int, gasUsedRatio []float64, err error) {
+func (b *EthAPIBackend) FeeHistory(ctx context.Context, blockCount uint64, lastBlock rpc.BlockNumber, rewardPercentiles []float64) (firstBlock *big.Int, reward [][]*big.Int, baseFee []*big.Int, gasUsedRatio []float64, baseFeePerBlobGas []*big.Int, blobGasUsedRatio []float64, err error) {
 	return b.gpo.FeeHistory(ctx, blockCount, lastBlock, rewardPercentiles)
+}
+
+func (b *EthAPIBackend) BlobBaseFee(ctx context.Context) *big.Int {
+	if excess := b.CurrentHeader().ExcessBlobGas; excess != nil {
+		return eip4844.CalcBlobFee(*excess)
+	}
+	return nil
 }
 
 func (b *EthAPIBackend) ChainDb() ethdb.Database {
@@ -511,11 +520,11 @@ func (s EthAPIState) SetCode(addr common.Address, code []byte) {
 	}
 }
 
-func (s EthAPIState) SetBalance(addr common.Address, balance *uint256.Int, blockNumber *big.Int) {
+func (s EthAPIState) SetBalance(addr common.Address, balance *uint256.Int, blockNumber *big.Int, reason tracing.BalanceChangeReason) {
 	if s.privateState.Exist(addr) {
-		s.privateState.SetBalance(addr, balance, blockNumber)
+		s.privateState.SetBalance(addr, balance, blockNumber, reason)
 	} else {
-		s.state.SetBalance(addr, balance, blockNumber)
+		s.state.SetBalance(addr, balance, blockNumber, reason)
 	}
 }
 
@@ -550,11 +559,11 @@ func (s EthAPIState) GetNonce(addr common.Address) uint64 {
 }
 
 // AddBalance implemented to satisfy SmiloAPIState
-func (s EthAPIState) AddBalance(addr common.Address, amount *uint256.Int, blockNumber *big.Int) {
+func (s EthAPIState) AddBalance(addr common.Address, amount *uint256.Int, blockNumber *big.Int, reason tracing.BalanceChangeReason) {
 	if s.privateState.Exist(addr) {
-		s.privateState.AddBalance(addr, amount, blockNumber)
+		s.privateState.AddBalance(addr, amount, blockNumber, reason)
 	} else {
-		s.state.AddBalance(addr, amount, blockNumber)
+		s.state.AddBalance(addr, amount, blockNumber, reason)
 	}
 }
 
@@ -585,11 +594,11 @@ func (s EthAPIState) GetSmiloPay(addr common.Address, blockNumber *big.Int) *big
 }
 
 // SubBalance implemented to satisfy SmiloAPIState
-func (s EthAPIState) SubBalance(addr common.Address, amount *uint256.Int, blockNumber *big.Int) {
+func (s EthAPIState) SubBalance(addr common.Address, amount *uint256.Int, blockNumber *big.Int, reason tracing.BalanceChangeReason) {
 	if s.privateState.Exist(addr) {
-		s.privateState.SubBalance(addr, amount, blockNumber)
+		s.privateState.SubBalance(addr, amount, blockNumber, reason)
 	} else {
-		s.state.SubBalance(addr, amount, blockNumber)
+		s.state.SubBalance(addr, amount, blockNumber, reason)
 	}
 }
 

@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/triedb"
 	"io/ioutil"
+	"math/big"
 	"os"
 	"runtime"
 	"sync"
@@ -236,7 +237,7 @@ func (api *DebugAPI) traceChain(ctx context.Context, start, end *types.Block, co
 				// Trace all the transactions contained within
 				for i, tx := range task.block.Transactions() {
 					msg, _ := core.TransactionToMessage(tx, signer, task.block.BaseFee())
-					res, err := api.traceTx(ctx, msg, &tracers.Context{BlockHash: task.block.Hash(), BlockNumber: task.block.Number(), TxIndex: i, TxHash: tx.Hash()}, blockCtx, task.statedb, task.privateStateDb, config)
+					res, err := api.traceTx(ctx, tx, msg, &tracers.Context{BlockHash: task.block.Hash(), BlockNumber: task.block.Number(), TxIndex: i, TxHash: tx.Hash()}, blockCtx, task.statedb, task.privateStateDb, config)
 					if err != nil {
 						task.results[i] = &txTraceResult{TxHash: tx.Hash(), Error: err.Error()}
 						log.Warn("Tracing failed", "hash", tx.Hash(), "block", task.block.NumberU64(), "err", err)
@@ -250,7 +251,7 @@ func (api *DebugAPI) traceChain(ctx context.Context, start, end *types.Block, co
 				// Stream the result back to the user or abort on teardown
 				select {
 				case results <- task:
-				case <-notifier.Closed():
+				case <-sub.Err():
 					return
 				}
 			}
@@ -286,7 +287,7 @@ func (api *DebugAPI) traceChain(ctx context.Context, start, end *types.Block, co
 		for number = start.NumberU64() + 1; number <= end.NumberU64(); number++ {
 			// Stop tracing if interruption was requested
 			select {
-			case <-notifier.Closed():
+			case <-sub.Err():
 				return
 			default:
 			}
@@ -312,7 +313,7 @@ func (api *DebugAPI) traceChain(ctx context.Context, start, end *types.Block, co
 
 				select {
 				case tasks <- &blockTraceTask{statedb: statedb.Copy(), privateStateDb: privateStateDb.Copy(), block: block, rootref: proot, results: make([]*txTraceResult, len(txs))}:
-				case <-notifier.Closed():
+				case <-sub.Err():
 					return
 				}
 				traced += uint64(len(txs))
@@ -522,7 +523,7 @@ func (api *DebugAPI) traceBlock(ctx context.Context, block *types.Block, config 
 		for i, tx := range txs {
 			msg, _ := core.TransactionToMessage(tx, signer, block.BaseFee())
 			txctx := &tracers.Context{BlockHash: block.Hash(), BlockNumber: block.Number(), TxIndex: i, TxHash: tx.Hash()}
-			res, err := api.traceTx(ctx, msg, txctx, blockCtx, statedb, privateStateDb, config)
+			res, err := api.traceTx(ctx, tx, msg, txctx, blockCtx, statedb, privateStateDb, config)
 			if err != nil {
 				return nil, err
 			}
@@ -556,7 +557,10 @@ func (api *DebugAPI) traceBlock(ctx context.Context, block *types.Block, config 
 			// Fetch and execute the next transaction trace tasks
 			for task := range jobs {
 				msg, _ := core.TransactionToMessage(txs[task.index], signer, block.BaseFee())
-				res, err := api.traceTx(ctx, msg, &tracers.Context{BlockHash: block.Hash(), BlockNumber: block.Number(), TxIndex: task.index, TxHash: txs[task.index].Hash()}, blockCtx, task.statedb, task.privateStateDb, config)
+				// Reconstruct the block context for each transaction as the GetHash function of
+				// BlockContext is not safe for concurrent use (go-ethereum 1.14.0, #29114).
+				blockCtx := core.NewEVMBlockContext(block.Header(), api.eth.blockchain, nil)
+				res, err := api.traceTx(ctx, txs[task.index], msg, &tracers.Context{BlockHash: block.Hash(), BlockNumber: block.Number(), TxIndex: task.index, TxHash: txs[task.index].Hash()}, blockCtx, task.statedb, task.privateStateDb, config)
 				if err != nil {
 					results[task.index] = &txTraceResult{TxHash: txs[task.index].Hash(), Error: err.Error()}
 					continue
@@ -688,7 +692,17 @@ func (api *DebugAPI) standardTraceBlockToFile(ctx context.Context, block *types.
 		}
 		// Execute the transaction and flush any traces to disk
 		vmenv := vm.NewEVM(vmctx, txContext, statedb, api.privateStateFor(msg, statedb, privateStateDb), chainConfig, vmConf)
-		_, err = core.ApplyMessage(vmenv, msg, new(core.GasPool).AddGas(msg.GasLimit))
+		if vmConf.Tracer != nil && vmConf.Tracer.OnTxStart != nil {
+			vmConf.Tracer.OnTxStart(vmenv.GetVMContext(), tx, msg.From)
+		}
+		vmRet, err := core.ApplyMessage(vmenv, msg, new(core.GasPool).AddGas(msg.GasLimit))
+		if vmConf.Tracer != nil && vmConf.Tracer.OnTxEnd != nil {
+			var receipt *types.Receipt
+			if err == nil {
+				receipt = &types.Receipt{GasUsed: vmRet.UsedGas}
+			}
+			vmConf.Tracer.OnTxEnd(receipt, err)
+		}
 		if writer != nil {
 			writer.Flush()
 		}
@@ -870,7 +884,7 @@ func (api *DebugAPI) TraceTransaction(ctx context.Context, hash common.Hash, con
 	}
 	// Trace the transaction and return
 	txctx := &tracers.Context{BlockHash: blockHash, BlockNumber: block.Number(), TxIndex: int(index), TxHash: hash}
-	return api.traceTx(ctx, msg, txctx, vmctx, statedb, privateStateDb, config)
+	return api.traceTx(ctx, tx, msg, txctx, vmctx, statedb, privateStateDb, config)
 }
 
 // TraceCall lets you trace a given eth_call. It collects the structured logs created during the execution of EVM
@@ -928,30 +942,42 @@ func (api *DebugAPI) TraceCall(ctx context.Context, args ethapi.CallArgs, blockN
 	}
 
 	// Execute the trace
-	msg, err := args.ToMessage(api.eth.APIBackend.RPCGasCap(), header.BaseFee)
-	if err != nil {
+	if err := args.CallDefaults(api.eth.APIBackend.RPCGasCap(), header.BaseFee, api.eth.blockchain.Config().ChainID); err != nil {
 		return nil, err
 	}
+	var (
+		msg = args.ToMessage(header.BaseFee)
+		tx  = args.ToTransaction()
+	)
 	vmctx := core.NewEVMBlockContext(header, api.eth.blockchain, nil)
-	return api.traceTx(ctx, msg, new(tracers.Context), vmctx, statedb, privateStateDb, traceConfig)
+	return api.traceTx(ctx, tx, msg, new(tracers.Context), vmctx, statedb, privateStateDb, traceConfig)
 }
 
 // traceTx configures a new tracer according to the provided configuration, and
 // executes the given message in the provided environment. The return value will
 // be tracer dependent.
-func (api *DebugAPI) traceTx(ctx context.Context, message *core.Message, txctx *tracers.Context, vmctx vm.BlockContext, statedb *state.StateDB, privateStateDb *state.StateDB, config *TraceConfig) (interface{}, error) {
+//
+// The tracer gets the hooks of the transaction (OnTxStart, OnTxEnd) from here and not from the EVM,
+// as the message is applied without a receipt. For a call (TraceCall) the transaction is the one which
+// the arguments of the call make.
+func (api *DebugAPI) traceTx(ctx context.Context, tx *types.Transaction, message *core.Message, txctx *tracers.Context, vmctx vm.BlockContext, statedb *state.StateDB, privateStateDb *state.StateDB, config *TraceConfig) (interface{}, error) {
 	var (
-		tracer    tracers.Tracer
-		err       error
-		timeout   = defaultTraceTimeout
-		txContext = core.NewEVMTxContext(message)
+		tracer  *tracers.Tracer
+		err     error
+		timeout = defaultTraceTimeout
 	)
 	if config == nil {
 		config = &TraceConfig{}
 	}
 	// Default tracer is the struct logger
-	tracer = logger.NewStructLogger(config.Config)
-	if config.Tracer != nil {
+	if config.Tracer == nil {
+		logger := logger.NewStructLogger(config.Config)
+		tracer = &tracers.Tracer{
+			Hooks:     logger.Hooks(),
+			GetResult: logger.GetResult,
+			Stop:      logger.Stop,
+		}
+	} else {
 		// Construct the tracer to execute with: a built-in one, or the JavaScript code of the caller
 		if tracer, err = tracers.DefaultDirectory.New(*config.Tracer, txctx, config.TracerConfig); err != nil {
 			return nil, err
@@ -961,7 +987,13 @@ func (api *DebugAPI) traceTx(ctx context.Context, message *core.Message, txctx *
 	privateStateDb = api.privateStateFor(message, statedb, privateStateDb)
 
 	// Run the transaction with tracing enabled.
-	vmenv := vm.NewEVM(vmctx, txContext, statedb, privateStateDb, api.eth.blockchain.Config(), vm.Config{Tracer: tracer, NoBaseFee: true})
+	vmenv := vm.NewEVM(vmctx, vm.TxContext{GasPrice: big.NewInt(0)}, statedb, privateStateDb, api.eth.blockchain.Config(), vm.Config{Tracer: tracer.Hooks, NoBaseFee: true})
+	// The state changes of the public state go to the hooks. The private state only gives its logs to
+	// them (core.PrivateStateHooks), when it is a state of its own: a public message has the public state.
+	statedb.SetLogger(tracer.Hooks)
+	if privateStateDb != statedb {
+		privateStateDb.SetLogger(core.PrivateStateHooks(tracer.Hooks))
+	}
 
 	// Define a meaningful timeout of a single transaction trace
 	if config.Timeout != nil {
@@ -981,28 +1013,21 @@ func (api *DebugAPI) traceTx(ctx context.Context, message *core.Message, txctx *
 	}()
 	defer cancel()
 
+	if tracer.OnTxStart != nil {
+		tracer.OnTxStart(vmenv.GetVMContext(), tx, message.From)
+	}
 	result, err := core.ApplyMessage(vmenv, message, new(core.GasPool).AddGas(message.GasLimit))
+	if tracer.OnTxEnd != nil {
+		var receipt *types.Receipt
+		if err == nil {
+			receipt = &types.Receipt{GasUsed: result.UsedGas}
+		}
+		tracer.OnTxEnd(receipt, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("tracing failed: %w", err)
 	}
-	// Depending on the tracer type, format and return the output
-	switch tracer := tracer.(type) {
-	case *logger.StructLogger:
-		// If the result contains a revert reason, return it.
-		returnVal := fmt.Sprintf("%x", result.Return())
-		if len(result.Revert()) > 0 {
-			returnVal = fmt.Sprintf("%x", result.Revert())
-		}
-		return &logger.ExecutionResult{
-			Gas:         result.UsedGas,
-			Failed:      result.Failed(),
-			ReturnValue: returnVal,
-			StructLogs:  logger.FormatLogs(tracer.StructLogs()),
-		}, nil
-
-	default:
-		return tracer.GetResult()
-	}
+	return tracer.GetResult()
 }
 
 // privateStateFor is the private state a message runs against. As in block

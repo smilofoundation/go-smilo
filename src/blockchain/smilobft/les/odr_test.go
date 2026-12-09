@@ -17,6 +17,7 @@
 package les
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"bytes"
 	"context"
 	stdmath "math"
@@ -121,7 +122,7 @@ func odrContractCall(ctx context.Context, db ethdb.Database, config *params.Chai
 
 			if err == nil {
 				from := statedb.GetOrNewStateObject(bankAddr)
-				from.SetBalance(uint256.MustFromBig(math.MaxBig256), big.NewInt(0))
+				from.SetBalance(uint256.MustFromBig(math.MaxBig256), big.NewInt(0), tracing.BalanceChangeUnspecified)
 
 				msg := &core.Message{
 					From:              from.Address(),
@@ -147,7 +148,7 @@ func odrContractCall(ctx context.Context, db ethdb.Database, config *params.Chai
 		} else {
 			header := lc.GetHeaderByHash(bhash)
 			state := light.NewState(ctx, header, lc.Odr())
-			state.SetBalance(bankAddr, uint256.MustFromBig(math.MaxBig256), big.NewInt(0))
+			state.SetBalance(bankAddr, uint256.MustFromBig(math.MaxBig256), big.NewInt(0), tracing.BalanceChangeUnspecified)
 			msg := &core.Message{
 				From:              bankAddr,
 				To:                &testContractAddr,

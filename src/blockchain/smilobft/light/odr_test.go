@@ -17,6 +17,7 @@
 package light
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"bytes"
 	"context"
 	"errors"
@@ -199,7 +200,7 @@ func odrContractCall(ctx context.Context, db ethdb.Database, bc *core.BlockChain
 		}
 
 		// Perform read-only call.
-		st.SetBalance(testBankAddress, uint256.MustFromBig(math.MaxBig256), header.Number)
+		st.SetBalance(testBankAddress, uint256.MustFromBig(math.MaxBig256), header.Number, tracing.BalanceChangeUnspecified)
 		msg := &core.Message{
 			From:              testBankAddress,
 			To:                &testContractAddr,

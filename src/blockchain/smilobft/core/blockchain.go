@@ -48,6 +48,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/state/snapshot"
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/ethdb"
@@ -268,6 +269,7 @@ type BlockChain struct {
 	receiptsCache *lru.Cache     // Cache for the most recent receipts per block
 	blockCache    *lru.Cache     // Cache for the most recent entire blocks
 	epochCache    *lru.Cache     // Cache for the most recent height's epoch
+	txLookupLock  sync.RWMutex   // Protects the tx lookup cache and the tx indexes against a reorg in progress
 	txLookupCache *lru.Cache     // Cache for the most recent transaction lookup data.
 	futureBlocks  *lru.Cache     // future blocks are blocks added for later processing
 
@@ -292,6 +294,8 @@ type BlockChain struct {
 	protocolContracts *autonity_tendermint_0130.ProtocolContracts
 
 	log log.Logger
+
+	logger *tracing.Hooks // the tracing hooks of the live tracer (vm.Config.Tracer), nil without one
 }
 
 // NewBlockChain returns a fully initialised block chain using information
@@ -341,6 +345,7 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 		vmConfig:             vmConfig,
 		privateStateCache:    newPrivateStateCache(db, cacheConfig.Preimages),
 		log:                  logger,
+		logger:               vmConfig.Tracer,
 	}
 	bc.forker = NewForkChoice(bc, preserveHeader(bc, shouldPreserve))
 	bc.SetValidator(NewBlockValidator(chainConfig, bc, engine))
@@ -490,6 +495,26 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 			}
 		}
 	}
+
+	if bc.logger != nil && bc.logger.OnBlockchainInit != nil {
+		bc.logger.OnBlockchainInit(chainConfig)
+	}
+
+	if bc.logger != nil && bc.logger.OnGenesisBlock != nil {
+		if block := bc.CurrentBlock(); block.Number.Uint64() == 0 {
+			alloc, err := getGenesisState(bc.db, block.Hash())
+			if err != nil {
+				return nil, fmt.Errorf("failed to get genesis state: %w", err)
+			}
+
+			if alloc == nil {
+				return nil, errors.New("live blockchain tracer requires genesis alloc to be set")
+			}
+
+			bc.logger.OnGenesisBlock(bc.genesisBlock, alloc)
+		}
+	}
+
 	// Load any existing snapshot, regenerating it if loading failed
 	if bc.cacheConfig.SnapshotLimit > 0 {
 		// If the chain was rewound past the snapshot persistent layer (causing
@@ -671,6 +696,184 @@ func (bc *BlockChain) SetSafe(header *types.Header) {
 	}
 }
 
+// rewindHashHead implements the logic of rewindHead in the context of hash scheme.
+func (bc *BlockChain) rewindHashHead(head *types.Header, root common.Hash) (*types.Header, uint64) {
+	var (
+		limit      uint64                             // The oldest block that will be searched for this rewinding
+		beyondRoot = root == common.Hash{}            // Flag whether we're beyond the requested root (no root, always true)
+		pivot      = rawdb.ReadLastPivotNumber(bc.db) // Associated block number of pivot point state
+		rootNumber uint64                             // Associated block number of requested root
+
+		start  = time.Now() // Timestamp the rewinding is restarted
+		logged = time.Now() // Timestamp last progress log was printed
+	)
+	// The oldest block to be searched is determined by the pivot block or a constant
+	// searching threshold. The rationale behind this is as follows:
+	//
+	// - Snap sync is selected if the pivot block is available. The earliest available
+	//   state is the pivot block itself, so there is no sense in going further back.
+	//
+	// - Full sync is selected if the pivot block does not exist. The hash database
+	//   periodically flushes the state to disk, and the used searching threshold is
+	//   considered sufficient to find a persistent state, even for the testnet. It
+	//   might be not enough for a chain that is nearly empty. In the worst case,
+	//   the entire chain is reset to genesis, and snap sync is re-enabled on top,
+	//   which is still acceptable.
+	if pivot != nil {
+		limit = *pivot
+	} else if head.Number.Uint64() > uint64(params.GetImmutabilityThreshold()) {
+		limit = head.Number.Uint64() - uint64(params.GetImmutabilityThreshold())
+	}
+	for {
+		logger := log.Trace
+		if time.Since(logged) > time.Second*8 {
+			logged = time.Now()
+			logger = log.Info
+		}
+		logger("Block state missing, rewinding further", "number", head.Number, "hash", head.Hash(), "elapsed", common.PrettyDuration(time.Since(start)))
+
+		// If a root threshold was requested but not yet crossed, check
+		if !beyondRoot && head.Root == root {
+			beyondRoot, rootNumber = true, head.Number.Uint64()
+		}
+		// If search limit is reached, return the genesis block as the
+		// new chain head.
+		if head.Number.Uint64() < limit {
+			log.Info("Rewinding limit reached, resetting to genesis", "number", head.Number, "hash", head.Hash(), "limit", limit)
+			return bc.genesisBlock.Header(), rootNumber
+		}
+		// If the associated state is not reachable, continue searching
+		// backwards until an available state is found.
+		if !bc.HasState(head.Root) {
+			// If the chain is gapped in the middle, return the genesis
+			// block as the new chain head.
+			parent := bc.GetHeader(head.ParentHash, head.Number.Uint64()-1)
+			if parent == nil {
+				log.Error("Missing block in the middle, resetting to genesis", "number", head.Number.Uint64()-1, "hash", head.ParentHash)
+				return bc.genesisBlock.Header(), rootNumber
+			}
+			head = parent
+
+			// If the genesis block is reached, stop searching.
+			if head.Number.Uint64() == 0 {
+				log.Info("Genesis block reached", "number", head.Number, "hash", head.Hash())
+				return head, rootNumber
+			}
+			continue // keep rewinding
+		}
+		// Once the available state is found, ensure that the requested root
+		// has already been crossed. If not, continue rewinding.
+		if beyondRoot || head.Number.Uint64() == 0 {
+			log.Info("Rewound to block with state", "number", head.Number, "hash", head.Hash())
+			return head, rootNumber
+		}
+		log.Debug("Skipping block with threshold state", "number", head.Number, "hash", head.Hash(), "root", head.Root)
+		head = bc.GetHeader(head.ParentHash, head.Number.Uint64()-1) // Keep rewinding
+	}
+}
+
+// rewindPathHead implements the logic of rewindHead in the context of path scheme.
+func (bc *BlockChain) rewindPathHead(head *types.Header, root common.Hash) (*types.Header, uint64) {
+	var (
+		pivot      = rawdb.ReadLastPivotNumber(bc.db) // Associated block number of pivot block
+		rootNumber uint64                             // Associated block number of requested root
+
+		// BeyondRoot represents whether the requested root is already
+		// crossed. The flag value is set to true if the root is empty.
+		beyondRoot = root == common.Hash{}
+
+		// noState represents if the target state requested for search
+		// is unavailable and impossible to be recovered.
+		noState = !bc.HasState(root) && !bc.stateRecoverable(root)
+
+		start  = time.Now() // Timestamp the rewinding is restarted
+		logged = time.Now() // Timestamp last progress log was printed
+	)
+	// Rewind the head block tag until an available state is found.
+	for {
+		logger := log.Trace
+		if time.Since(logged) > time.Second*8 {
+			logged = time.Now()
+			logger = log.Info
+		}
+		logger("Block state missing, rewinding further", "number", head.Number, "hash", head.Hash(), "elapsed", common.PrettyDuration(time.Since(start)))
+
+		// If a root threshold was requested but not yet crossed, check
+		if !beyondRoot && head.Root == root {
+			beyondRoot, rootNumber = true, head.Number.Uint64()
+		}
+		// If the root threshold hasn't been crossed but the available
+		// state is reached, quickly determine if the target state is
+		// possible to be reached or not.
+		if !beyondRoot && noState && bc.HasState(head.Root) {
+			beyondRoot = true
+			log.Info("Disable the search for unattainable state", "root", root)
+		}
+		// Check if the associated state is available or recoverable if
+		// the requested root has already been crossed.
+		if beyondRoot && (bc.HasState(head.Root) || bc.stateRecoverable(head.Root)) {
+			break
+		}
+		// If pivot block is reached, return the genesis block as the
+		// new chain head. Theoretically there must be a persistent
+		// state before or at the pivot block, prevent endless rewinding
+		// towards the genesis just in case.
+		if pivot != nil && *pivot >= head.Number.Uint64() {
+			log.Info("Pivot block reached, resetting to genesis", "number", head.Number, "hash", head.Hash())
+			return bc.genesisBlock.Header(), rootNumber
+		}
+		// If the chain is gapped in the middle, return the genesis
+		// block as the new chain head
+		parent := bc.GetHeader(head.ParentHash, head.Number.Uint64()-1) // Keep rewinding
+		if parent == nil {
+			log.Error("Missing block in the middle, resetting to genesis", "number", head.Number.Uint64()-1, "hash", head.ParentHash)
+			return bc.genesisBlock.Header(), rootNumber
+		}
+		head = parent
+
+		// If the genesis block is reached, stop searching.
+		if head.Number.Uint64() == 0 {
+			log.Info("Genesis block reached", "number", head.Number, "hash", head.Hash())
+			return head, rootNumber
+		}
+	}
+	// Recover if the target state if it's not available yet.
+	if !bc.HasState(head.Root) {
+		if err := bc.triedb.Recover(head.Root); err != nil {
+			log.Crit("Failed to rollback state", "err", err)
+		}
+	}
+	log.Info("Rewound to block with state", "number", head.Number, "hash", head.Hash())
+	return head, rootNumber
+}
+
+// rewindHead searches the available states in the database and returns the associated
+// block as the new head block.
+//
+// If the given root is not empty, then the rewind should attempt to pass the specified
+// state root and return the associated block number as well. If the root, typically
+// representing the state corresponding to snapshot disk layer, is deemed impassable,
+// then block number zero is returned, indicating that snapshot recovery is disabled
+// and the whole snapshot should be auto-generated in case of head mismatch.
+func (bc *BlockChain) rewindHead(head *types.Header, root common.Hash) (*types.Header, uint64) {
+	if bc.triedb.Scheme() == rawdb.PathScheme {
+		return bc.rewindPathHead(head, root)
+	}
+	return bc.rewindHashHead(head, root)
+}
+
+// setHeadBeyondRoot rewinds the local chain to a new head with the extra condition
+// that the rewind must pass the specified state root. This method is meant to be
+// used when rewinding with snapshots enabled to ensure that we go back further than
+// persistent disk layer. Depending on whether the node was snap synced or full, and
+// in which state, the method will try to delete minimal data from disk whilst
+// retaining chain consistency.
+//
+// The method also works in timestamp mode if `head == 0` but `time != 0`. In that
+// case blocks are rolled back until the new head becomes older or equal to the
+// requested time. If both `head` and `time` is 0, the chain is rewound to genesis.
+//
+// The method returns the block number where the requested root cap was found.
 // setHeadBeyondRoot rewinds the local chain to a new head with the extra condition
 // that the rewind must pass the specified state root. This method is meant to be
 // used when rewinding with snapshots enabled to ensure that we go back further than
@@ -691,12 +894,14 @@ func (bc *BlockChain) setHeadBeyondRoot(head uint64, root common.Hash, repair bo
 	bc.mu.Lock()
 	defer bc.mu.Unlock()
 
-	// Track the block number of the requested root hash
-	var rootNumber uint64 // (no root == always 0)
+	var (
+		// Track the block number of the requested root hash
+		rootNumber uint64 // (no root == always 0)
 
-	// Retrieve the last pivot block to short circuit rollbacks beyond it and the
-	// current freezer limit to start nuking id underflown
-	pivot := rawdb.ReadLastPivotNumber(bc.db)
+		// Retrieve the last pivot block to short circuit rollbacks beyond it and the
+		// current freezer limit to start nuking id underflown
+		pivot = rawdb.ReadLastPivotNumber(bc.db)
+	)
 	frozen, _ := bc.db.Ancients()
 
 	updateFn := func(db ethdb.KeyValueWriter, header *types.Header) (uint64, bool) {
@@ -704,66 +909,27 @@ func (bc *BlockChain) setHeadBeyondRoot(head uint64, root common.Hash, repair bo
 		// block. Note, depth equality is permitted to allow using SetHead as a
 		// chain reparation mechanism without deleting any data!
 		if currentBlock := bc.CurrentBlock(); currentBlock != nil && header.Number.Uint64() <= currentBlock.Number.Uint64() {
-			newHeadBlock := bc.GetBlock(header.Hash(), header.Number.Uint64())
-			if newHeadBlock == nil {
-				bc.log.Error("Gap in the chain, rewinding to genesis", "number", header.Number, "hash", header.Hash())
-				newHeadBlock = bc.genesisBlock
-			} else {
-				// Block exists. Keep rewinding until either we find one with state
-				// or until we exceed the optional threshold root hash
-				beyondRoot := (root == common.Hash{}) // Flag whether we're beyond the requested root (no root, always true)
-
-				for {
-					// If a root threshold was requested but not yet crossed, check
-					if root != (common.Hash{}) && !beyondRoot && newHeadBlock.Root() == root {
-						beyondRoot, rootNumber = true, newHeadBlock.NumberU64()
-					}
-					if _, err := state.New(newHeadBlock.Root(), bc.stateCache, bc.snaps); err != nil && !bc.stateRecoverable(newHeadBlock.Root()) {
-						bc.log.Trace("Block state missing, rewinding further", "number", newHeadBlock.NumberU64(), "hash", newHeadBlock.Hash())
-						if pivot == nil || newHeadBlock.NumberU64() > *pivot {
-							parent := bc.GetBlock(newHeadBlock.ParentHash(), newHeadBlock.NumberU64()-1)
-							if parent != nil {
-								newHeadBlock = parent
-								continue
-							}
-							bc.log.Error("Missing block in the middle, aiming genesis", "number", newHeadBlock.NumberU64()-1, "hash", newHeadBlock.ParentHash())
-							newHeadBlock = bc.genesisBlock
-						} else {
-							bc.log.Trace("Rewind passed pivot, aiming genesis", "number", newHeadBlock.NumberU64(), "hash", newHeadBlock.Hash(), "pivot", *pivot)
-							newHeadBlock = bc.genesisBlock
-						}
-					}
-					if beyondRoot || newHeadBlock.NumberU64() == 0 {
-						if _, err := state.New(newHeadBlock.Root(), bc.stateCache, bc.snaps); err != nil && bc.stateRecoverable(newHeadBlock.Root()) {
-							// Rewind to a block with recoverable state. If the state is
-							// missing, run the state recovery here.
-							if err := bc.triedb.Recover(newHeadBlock.Root()); err != nil {
-								bc.log.Crit("Failed to rollback state", "err", err) // Shouldn't happen
-							}
-							bc.log.Debug("Rewound to block with state", "number", newHeadBlock.NumberU64(), "hash", newHeadBlock.Hash())
-						}
-						break
-					}
-					bc.log.Debug("Skipping block with threshold state", "number", newHeadBlock.NumberU64(), "hash", newHeadBlock.Hash(), "root", newHeadBlock.Root())
-					newHeadBlock = bc.GetBlock(newHeadBlock.ParentHash(), newHeadBlock.NumberU64()-1) // Keep rewinding
-				}
-			}
+			var newHeadBlock *types.Header
+			newHeadBlock, rootNumber = bc.rewindHead(header, root)
 			rawdb.WriteHeadBlockHash(db, newHeadBlock.Hash())
 
 			// Degrade the chain markers if they are explicitly reverted.
 			// In theory we should update all in-memory markers in the
 			// last step, however the direction of SetHead is from high
 			// to low, so it's safe to update in-memory markers directly.
-			bc.currentBlock.Store(newHeadBlock.Header())
-			headBlockGauge.Update(int64(newHeadBlock.NumberU64()))
+			bc.currentBlock.Store(newHeadBlock)
+			headBlockGauge.Update(int64(newHeadBlock.Number.Uint64()))
 
 			// The head state is missing, which is only possible in the path-based
 			// scheme. This situation occurs when the chain head is rewound below
 			// the pivot point. In this scenario, there is no possible recovery
 			// approach except for rerunning a snap sync. Do nothing here until the
 			// state syncer picks it up.
-			if !bc.HasState(newHeadBlock.Root()) {
-				bc.log.Info("Chain is stateless, wait state sync", "number", newHeadBlock.Number(), "hash", newHeadBlock.Hash())
+			if !bc.HasState(newHeadBlock.Root) {
+				if newHeadBlock.Number.Uint64() != 0 {
+					log.Crit("Chain is stateless at a non-genesis block")
+				}
+				log.Info("Chain is stateless, wait state sync", "number", newHeadBlock.Number, "hash", newHeadBlock.Hash())
 			}
 		}
 		// Rewind the snap block in a simpleton way to the target head
@@ -818,7 +984,7 @@ func (bc *BlockChain) setHeadBeyondRoot(head uint64, root common.Hash, repair bo
 	// touching the header chain altogether, unless the freezer is broken
 	if repair {
 		if target, force := updateFn(bc.db, bc.CurrentBlock()); force {
-			bc.hc.SetHead(target, updateFn, delFn)
+			bc.hc.SetHead(target, nil, delFn)
 		}
 	} else {
 		// Rewind the chain to the requested head and keep going backwards until a
@@ -1393,6 +1559,10 @@ func (bc *BlockChain) Stop() {
 				bc.log.Error("Dangling trie nodes after full cleanup")
 			}
 		}
+	}
+	// Allow tracers to clean-up and release resources.
+	if bc.logger != nil && bc.logger.OnClose != nil {
+		bc.logger.OnClose()
 	}
 	// Close the trie database, release all the held resources as the last step.
 	if err := bc.triedb.Close(); err != nil {
@@ -2202,6 +2372,14 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 				return it.index, err
 			}
 			stats.processed++
+			if bc.logger != nil && bc.logger.OnSkippedBlock != nil {
+				bc.logger.OnSkippedBlock(tracing.BlockEvent{
+					Block:     block,
+					TD:        bc.GetTd(block.ParentHash(), block.NumberU64()-1),
+					Finalized: bc.CurrentFinalBlock(),
+					Safe:      bc.CurrentSafeBlock(),
+				})
+			}
 
 			// We can assume that logs are empty here, since the only way for consecutive
 			// Clique blocks to have the same state is if there are no transactions.
@@ -2230,6 +2408,11 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 		}
 		// /Quorum
 
+		// The tracer sees the state changes of the public state. The private state is local to the nodes which are
+		// party of the private transactions: it only reports the logs (see PrivateStateHooks).
+		thisstate.SetLogger(bc.logger)
+		privateState.SetLogger(PrivateStateHooks(bc.logger))
+
 		// Enable prefetching to pull in trie node paths while processing transactions
 		thisstate.StartPrefetcher("chain")
 		activeState = thisstate
@@ -2244,7 +2427,10 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 				go func(start time.Time, followup *types.Block, throwaway *state.StateDB, interrupt *atomic.Bool) {
 					defer bc.wg.Done()
 					privatest, _ := stateNew(privateStateRoot, bc.privateStateCache, nil)
-					bc.prefetcher.Prefetch(followup, throwaway, privatest, bc.vmConfig, &followupInterrupt)
+					// Disable tracing for prefetcher executions.
+					vmCfg := bc.vmConfig
+					vmCfg.Tracer = nil
+					bc.prefetcher.Prefetch(followup, throwaway, privatest, vmCfg, &followupInterrupt)
 
 					blockPrefetchExecuteTimer.Update(time.Since(start))
 					if interrupt.Load() {
@@ -2253,82 +2439,12 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 				}(time.Now(), followup, throwaway, &followupInterrupt)
 			}
 		}
-		// Process block using the parent state as reference point
-		pstart := time.Now()
-		receipts, privateReceipts, logs, usedGas, contractsConfig, err := bc.processFromCache(block, &thisstate, &privateState)
-		if err != nil {
-			log.Error("error Process block using the parent state as reference point, running c.processor.Process")
-			bc.reportBlock(block, receipts, err)
-			followupInterrupt.Store(true)
-			return it.index, err
-		}
-		ptime := time.Since(pstart)
-
-		// Validate the state using the default validator
-		vstart := time.Now()
-		err = bc.Validator().ValidateState(block, bc.GetBlockByHash(parent.Hash()), thisstate, receipts, usedGas)
-		if err != nil {
-			log.Error("error when Validate the state using the default validator")
-			bc.reportBlock(block, receipts, err)
-			followupInterrupt.Store(true)
-			return it.index, err
-		}
-		allReceipts := mergeReceipts(receipts, privateReceipts)
-		vtime := time.Since(vstart)
-		proctime := time.Since(start) // processing + validation
-
-		// Update the metrics touched during block processing and validation
-		accountReadTimer.Update(thisstate.AccountReads)                     // Account reads are complete(in processing)
-		storageReadTimer.Update(thisstate.StorageReads)                     // Storage reads are complete(in processing)
-		snapshotAccountReadTimer.Update(thisstate.SnapshotAccountReads)     // Account reads are complete(in processing)
-		snapshotStorageReadTimer.Update(thisstate.SnapshotStorageReads)     // Storage reads are complete(in processing)
-		accountUpdateTimer.Update(thisstate.AccountUpdates)                 // Account updates are complete(in validation)
-		storageUpdateTimer.Update(thisstate.StorageUpdates)                 // Storage updates are complete(in validation)
-		accountHashTimer.Update(thisstate.AccountHashes)                    // Account hashes are complete(in validation)
-		storageHashTimer.Update(thisstate.StorageHashes)                    // Storage hashes are complete(in validation)
-		triehash := thisstate.AccountHashes + thisstate.StorageHashes       // The time spent on tries hashing
-		trieUpdate := thisstate.AccountUpdates + thisstate.StorageUpdates   // The time spent on tries update
-		trieRead := thisstate.SnapshotAccountReads + thisstate.AccountReads // The time spent on account read
-		trieRead += thisstate.SnapshotStorageReads + thisstate.StorageReads // The time spent on storage read
-		blockExecutionTimer.Update(ptime - trieRead)                        // The time spent on EVM processing
-		blockValidationTimer.Update(vtime - (triehash + trieUpdate))        // The time spent on block validation
-
-		// Write the block to the chain and get the status.
-		wstart := time.Now()
-		// Smilo VAULT
-		// Write vault state changes to database
-		if privateStateRoot, err = privateState.Commit(block.NumberU64(), bc.Config().IsEIP158(block.Number())); err != nil {
-			return it.index, err
-		}
-		if err := WritePrivateStateRoot(bc.db, block.Root(), privateStateRoot); err != nil {
-			return it.index, err
-		}
-		// Smilo VAULT
-
-		// Write the block to the chain and get the status.
-
-		// chainmu is already held here, so the unlocked variant must be used.
-		var status WriteStatus
-		if !setHead {
-			// Don't set the head, only insert the block
-			err = bc.writeBlockWithState(block, allReceipts, logs, thisstate, privateState, contractsConfig)
-		} else {
-			status, err = bc.writeBlockAndSetHead(block, allReceipts, logs, thisstate, privateState, false, contractsConfig)
-		}
-		followupInterrupt.Store(true)
+		// The traced section of block import.
+		res, err := bc.processBlock(block, parent, &thisstate, &privateState, start, setHead, &followupInterrupt)
 		if err != nil {
 			return it.index, err
 		}
-		if err := rawdb.WritePrivateBlockBloom(bc.db, block.NumberU64(), privateReceipts); err != nil {
-			return it.index, err
-		}
-		// Update the metrics touched during block commit
-		accountCommitTimer.Update(thisstate.AccountCommits)   // Account commits are complete, we can mark them
-		storageCommitTimer.Update(thisstate.StorageCommits)   // Storage commits are complete, we can mark them
-		snapshotCommitTimer.Update(thisstate.SnapshotCommits) // Snapshot commits are complete, we can mark them
-
-		blockWriteTimer.Update(time.Since(wstart) - thisstate.AccountCommits - thisstate.StorageCommits - thisstate.SnapshotCommits)
-		blockInsertTimer.UpdateSince(start)
+		status, proctime, usedGas := res.status, res.procTime, res.usedGas
 
 		if !setHead {
 			// We did not setHead, so we don't have any stats to update
@@ -2398,6 +2514,117 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 	stats.ignored += it.remaining()
 
 	return it.index, err
+}
+
+// blockProcessingResult is a summary of block processing
+// used for updating the stats.
+type blockProcessingResult struct {
+	usedGas  uint64
+	procTime time.Duration
+	status   WriteStatus
+}
+
+// processBlock executes and validates the given block, on the public and private state the parent
+// block left. If there was no error it writes the block and associated state to database. It is the
+// traced section of block import: the tracer is told when the block starts and ends.
+func (bc *BlockChain) processBlock(block *types.Block, parent *types.Header, publicState, privState **state.StateDB, start time.Time, setHead bool, followupInterrupt *atomic.Bool) (_ *blockProcessingResult, blockEndErr error) {
+	if bc.logger != nil && bc.logger.OnBlockStart != nil {
+		td := bc.GetTd(block.ParentHash(), block.NumberU64()-1)
+		bc.logger.OnBlockStart(tracing.BlockEvent{
+			Block:     block,
+			TD:        td,
+			Finalized: bc.CurrentFinalBlock(),
+			Safe:      bc.CurrentSafeBlock(),
+		})
+	}
+	if bc.logger != nil && bc.logger.OnBlockEnd != nil {
+		defer func() {
+			bc.logger.OnBlockEnd(blockEndErr)
+		}()
+	}
+	// The prefetcher of the followup block must stop, whatever happens to this one.
+	defer followupInterrupt.Store(true)
+
+	// Process block using the parent state as reference point
+	pstart := time.Now()
+	receipts, privateReceipts, logs, usedGas, contractsConfig, err := bc.processFromCache(block, publicState, privState)
+	if err != nil {
+		log.Error("error Process block using the parent state as reference point, running c.processor.Process")
+		bc.reportBlock(block, receipts, err)
+		return nil, err
+	}
+	var (
+		thisstate    = *publicState
+		privateState = *privState
+	)
+	ptime := time.Since(pstart)
+
+	// Validate the state using the default validator
+	vstart := time.Now()
+	err = bc.Validator().ValidateState(block, bc.GetBlockByHash(parent.Hash()), thisstate, receipts, usedGas)
+	if err != nil {
+		log.Error("error when Validate the state using the default validator")
+		bc.reportBlock(block, receipts, err)
+		return nil, err
+	}
+	allReceipts := mergeReceipts(receipts, privateReceipts)
+	vtime := time.Since(vstart)
+	proctime := time.Since(start) // processing + validation
+
+	// Update the metrics touched during block processing and validation
+	accountReadTimer.Update(thisstate.AccountReads)                     // Account reads are complete(in processing)
+	storageReadTimer.Update(thisstate.StorageReads)                     // Storage reads are complete(in processing)
+	snapshotAccountReadTimer.Update(thisstate.SnapshotAccountReads)     // Account reads are complete(in processing)
+	snapshotStorageReadTimer.Update(thisstate.SnapshotStorageReads)     // Storage reads are complete(in processing)
+	accountUpdateTimer.Update(thisstate.AccountUpdates)                 // Account updates are complete(in validation)
+	storageUpdateTimer.Update(thisstate.StorageUpdates)                 // Storage updates are complete(in validation)
+	accountHashTimer.Update(thisstate.AccountHashes)                    // Account hashes are complete(in validation)
+	storageHashTimer.Update(thisstate.StorageHashes)                    // Storage hashes are complete(in validation)
+	triehash := thisstate.AccountHashes + thisstate.StorageHashes       // The time spent on tries hashing
+	trieUpdate := thisstate.AccountUpdates + thisstate.StorageUpdates   // The time spent on tries update
+	trieRead := thisstate.SnapshotAccountReads + thisstate.AccountReads // The time spent on account read
+	trieRead += thisstate.SnapshotStorageReads + thisstate.StorageReads // The time spent on storage read
+	blockExecutionTimer.Update(ptime - trieRead)                        // The time spent on EVM processing
+	blockValidationTimer.Update(vtime - (triehash + trieUpdate))        // The time spent on block validation
+
+	// Write the block to the chain and get the status.
+	wstart := time.Now()
+	// Smilo VAULT
+	// Write vault state changes to database
+	privateStateRoot, err := privateState.Commit(block.NumberU64(), bc.Config().IsEIP158(block.Number()))
+	if err != nil {
+		return nil, err
+	}
+	if err := WritePrivateStateRoot(bc.db, block.Root(), privateStateRoot); err != nil {
+		return nil, err
+	}
+	// Smilo VAULT
+
+	// Write the block to the chain and get the status.
+
+	// chainmu is already held here, so the unlocked variant must be used.
+	var status WriteStatus
+	if !setHead {
+		// Don't set the head, only insert the block
+		err = bc.writeBlockWithState(block, allReceipts, logs, thisstate, privateState, contractsConfig)
+	} else {
+		status, err = bc.writeBlockAndSetHead(block, allReceipts, logs, thisstate, privateState, false, contractsConfig)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := rawdb.WritePrivateBlockBloom(bc.db, block.NumberU64(), privateReceipts); err != nil {
+		return nil, err
+	}
+	// Update the metrics touched during block commit
+	accountCommitTimer.Update(thisstate.AccountCommits)   // Account commits are complete, we can mark them
+	storageCommitTimer.Update(thisstate.StorageCommits)   // Storage commits are complete, we can mark them
+	snapshotCommitTimer.Update(thisstate.SnapshotCommits) // Snapshot commits are complete, we can mark them
+
+	blockWriteTimer.Update(time.Since(wstart) - thisstate.AccountCommits - thisstate.StorageCommits - thisstate.SnapshotCommits)
+	blockInsertTimer.UpdateSince(start)
+
+	return &blockProcessingResult{usedGas: usedGas, procTime: proctime, status: status}, nil
 }
 
 // insertSideChain is called when an import batch hits upon a pruned ancestor
@@ -2841,14 +3068,14 @@ func (bc *BlockChain) reorg(oldHead *types.Header, newHead *types.Block) error {
 		// rewind the canonical chain to a lower point.
 		log.Error("Impossible reorg, please file an issue", "oldnum", oldBlock.Number(), "oldhash", oldBlock.Hash(), "newnum", newBlock.Number(), "newhash", newBlock.Hash())
 	}
-	// Reset the tx lookup cache in case to clear stale txlookups.
-	// This is done before writing any new chain data to avoid the
-	// weird scenario that canonical chain is changed while the
-	// stale lookups are still cached.
-	bc.txLookupCache.Purge()
+	// Acquire the tx-lookup lock before mutation. This step is essential
+	// as the txlookups should be changed atomically, and all subsequent
+	// reads should be blocked until the mutation is complete.
+	bc.txLookupLock.Lock()
 
-	// Insert the new chain(except the head block(reverse order)),
-	// taking care of the proper incremental order.
+	// Insert the new chain segment in incremental order, from the old
+	// to the new. The new chain head (newChain[0]) is not inserted here,
+	// as it will be handled separately outside of this function
 	for i := len(newChain) - 1; i >= 1; i-- {
 		// Insert the block in the canonical way, re-writing history
 		bc.writeHeadBlock(newChain[i])
@@ -2882,6 +3109,12 @@ func (bc *BlockChain) reorg(oldHead *types.Header, newHead *types.Block) error {
 	if err := indexesBatch.Write(); err != nil {
 		bc.log.Crit("Failed to delete useless indexes", "err", err)
 	}
+	// Reset the tx lookup cache to clear stale txlookup cache.
+	bc.txLookupCache.Purge()
+
+	// Release the tx-lookup lock after mutation.
+	bc.txLookupLock.Unlock()
+
 	// If any logs need to be fired, do it now. In theory we could avoid creating
 	// this goroutine if there are no events to fire, but realistcally that only
 	// ever happens if we're reorging empty blocks, which will only happen on idle
@@ -3115,6 +3348,9 @@ func (bc *BlockChain) GetHeaderByNumber(number uint64) *types.Header {
 // transaction indexing is already finished. The transaction is not existent
 // from the node's perspective.
 func (bc *BlockChain) GetTransactionLookup(hash common.Hash) (*rawdb.LegacyTxLookupEntry, *types.Transaction, error) {
+	bc.txLookupLock.RLock()
+	defer bc.txLookupLock.RUnlock()
+
 	// Short circuit if the txlookup already in the cache, retrieve otherwise
 	if item, exist := bc.txLookupCache.Get(hash); exist {
 		lookup := item.(txLookup)
@@ -3354,4 +3590,19 @@ func (bc *BlockChain) LatestEpoch() (*types.EpochInfo, error) {
 func (bc *BlockChain) SetBlockValidatorAndProcessorForTesting(v Validator, p Processor) {
 	bc.validator = v
 	bc.processor = p
+}
+
+// PrivateStateHooks gives the hooks the private state reports to. The private state of Quorum is not
+// part of the consensus state: it differs between the nodes, it is not replayed by the nodes which are
+// not party of the private transactions, and an address can exist in the public and in the private
+// state with different content. A tracer which follows the state changes (a live tracer, tracers.LiveDirectory)
+// would not be able to tell the two states apart, so the private state does not report balance, nonce,
+// code and storage changes. It reports the logs, which the call tracer attaches to the call frames.
+// The hooks of the execution (OnTxStart, OnEnter, OnExit, OnOpcode, OnFault, OnGasChange) are the ones
+// of the EVM and are not affected: they cover private transactions too.
+func PrivateStateHooks(h *tracing.Hooks) *tracing.Hooks {
+	if h == nil || h.OnLog == nil {
+		return nil
+	}
+	return &tracing.Hooks{OnLog: h.OnLog}
 }

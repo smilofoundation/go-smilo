@@ -52,7 +52,7 @@ func TestCancunBeaconRoot(t *testing.T) {
 
 	chain, blocks := cancunChainTest(t, config, GenesisAlloc{
 		sender:                           {Balance: funds},
-		params.BeaconRootsStorageAddress: {Balance: common.Big0, Code: beaconRootsCode},
+		params.BeaconRootsAddress: {Balance: common.Big0, Code: beaconRootsCode},
 	}, 2, func(i int, gen *BlockGen) {
 		if i == 1 {
 			gen.SetParentBeaconRoot(root)
@@ -67,8 +67,8 @@ func TestCancunBeaconRoot(t *testing.T) {
 			want = root
 		}
 		slot := block.Time() % 98304
-		require.Equal(t, common.BigToHash(new(big.Int).SetUint64(block.Time())), statedb.GetState(params.BeaconRootsStorageAddress, common.BigToHash(new(big.Int).SetUint64(slot))), "timestamp of block %d", i+1)
-		require.Equal(t, want, statedb.GetState(params.BeaconRootsStorageAddress, common.BigToHash(new(big.Int).SetUint64(slot+98304))), "root of block %d", i+1)
+		require.Equal(t, common.BigToHash(new(big.Int).SetUint64(block.Time())), statedb.GetState(params.BeaconRootsAddress, common.BigToHash(new(big.Int).SetUint64(slot))), "timestamp of block %d", i+1)
+		require.Equal(t, want, statedb.GetState(params.BeaconRootsAddress, common.BigToHash(new(big.Int).SetUint64(slot+98304))), "root of block %d", i+1)
 		require.NotNil(t, block.BeaconRoot())
 	}
 

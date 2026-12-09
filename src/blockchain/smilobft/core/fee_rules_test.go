@@ -1,6 +1,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"math"
 	"math/big"
 	"testing"
@@ -71,7 +72,7 @@ func TestFeeRules(t *testing.T) {
 			statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 			require.NoError(t, err)
 			start := new(big.Int).Mul(big.NewInt(1000000), big.NewInt(params.Ether))
-			statedb.SetBalance(from, uint256.MustFromBig(start), big.NewInt(0))
+			statedb.SetBalance(from, uint256.MustFromBig(start), big.NewInt(0), tracing.BalanceChangeUnspecified)
 			if c.reverts {
 				statedb.SetCode(to, []byte{0x60, 0x00, 0x60, 0x00, 0xfd}) // REVERT
 			}

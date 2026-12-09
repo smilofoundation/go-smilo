@@ -17,6 +17,7 @@
 package vm
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"bytes"
 	"math/big"
 	"testing"
@@ -65,7 +66,7 @@ func newPrivateWorld(t *testing.T) *privateWorld {
 	// the contract exists in the private state only
 	w.private.CreateAccount(w.contract)
 	w.private.SetCode(w.contract, w.code)
-	w.private.AddBalance(w.contract, uint256.NewInt(5), big.NewInt(1))
+	w.private.AddBalance(w.contract, uint256.NewInt(5), big.NewInt(1), tracing.BalanceChangeUnspecified)
 	w.private.SetState(w.contract, w.slot, w.value)
 
 	ctx := BlockContext{

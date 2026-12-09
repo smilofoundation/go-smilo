@@ -1,6 +1,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130/bindings"
 	"math/big"
 	"testing"
@@ -38,7 +39,7 @@ func applyOnTendermint(t *testing.T, to *common.Address, data []byte, code map[c
 		gasPrice   = big.NewInt(1000)
 		statedb, _ = state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 	)
-	statedb.AddBalance(sender, uint256.MustFromBig(balance), big.NewInt(0))
+	statedb.AddBalance(sender, uint256.MustFromBig(balance), big.NewInt(0), tracing.BalanceChangeUnspecified)
 	smiloPay := statedb.GetSmiloPay(sender, big.NewInt(100))
 	for address, c := range code {
 		statedb.SetCode(address, c)

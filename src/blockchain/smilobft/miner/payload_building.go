@@ -201,6 +201,8 @@ func (w *worker) buildPayload(args *BuildPayloadArgs) (*Payload, error) {
 				block, fees, sidecars, err := w.getSealingBlock(args.Parent, args.Timestamp, args.FeeRecipient, args.Random, args.Withdrawals, args.BeaconRoot, false)
 				if err == nil {
 					payload.update(block, fees, sidecars, time.Since(start))
+				} else {
+					log.Info("Error while generating work", "id", payload.id, "err", err)
 				}
 				timer.Reset(w.payloadRecommit())
 			case <-payload.stop:

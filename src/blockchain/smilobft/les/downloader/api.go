@@ -109,9 +109,6 @@ func (api *DownloaderAPI) Syncing(ctx context.Context) (*rpc.Subscription, error
 			case <-rpcSub.Err():
 				sub.Unsubscribe()
 				return
-			case <-notifier.Closed():
-				sub.Unsubscribe()
-				return
 			}
 		}
 	}()

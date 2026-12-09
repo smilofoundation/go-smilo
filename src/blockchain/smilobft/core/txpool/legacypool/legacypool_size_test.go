@@ -1,6 +1,7 @@
 package legacypool
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"math/big"
 	"testing"
@@ -31,7 +32,7 @@ func TestTransactionCustomSizeLimit(t *testing.T) {
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
 	account := crypto.PubkeyToAddress(key.PublicKey)
-	pool.currentState.AddBalance(account, uint256.NewInt(1000000000), big.NewInt(0))
+	pool.currentState.AddBalance(account, uint256.NewInt(1000000000), big.NewInt(0), tracing.BalanceChangeUnspecified)
 	pool.currentState.SetSmiloPay(account, big.NewInt(1000000000))
 
 	// above go-ethereum's 64KB, below the chain's 128KB

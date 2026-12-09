@@ -37,14 +37,16 @@ const (
 )
 
 var (
-	ingressConnectMeter    = metrics.NewRegisteredMeter("p2p/serves", nil)
-	egressConnectMeter     = metrics.NewRegisteredMeter("p2p/dials", nil)
-	activePeerGauge        = metrics.NewRegisteredGauge("p2p/peers", nil)
-	ingressConnectAcnMeter = metrics.NewRegisteredMeter("p2p/acn/serves", nil)
-	egressConnectAcnMeter  = metrics.NewRegisteredMeter("p2p/acn/dials", nil)
-	activePeerAcnGauge     = metrics.NewRegisteredGauge("p2p/acn/peers", nil)
-	egressTrafficMeter     = metrics.NewRegisteredMeter(egressMeterName, nil)
-	ingressTrafficMeter    = metrics.NewRegisteredMeter(ingressMeterName, nil)
+	ingressConnectMeter     = metrics.NewRegisteredMeter("p2p/serves", nil)
+	egressConnectMeter      = metrics.NewRegisteredMeter("p2p/dials", nil)
+	activePeerGauge         = metrics.NewRegisteredGauge("p2p/peers", nil)
+	activeInboundPeerGauge  = metrics.NewRegisteredGauge("p2p/peers/inbound", nil)
+	activeOutboundPeerGauge = metrics.NewRegisteredGauge("p2p/peers/outbound", nil)
+	ingressConnectAcnMeter  = metrics.NewRegisteredMeter("p2p/acn/serves", nil)
+	egressConnectAcnMeter   = metrics.NewRegisteredMeter("p2p/acn/dials", nil)
+	activePeerAcnGauge      = metrics.NewRegisteredGauge("p2p/acn/peers", nil)
+	egressTrafficMeter      = metrics.NewRegisteredMeter(egressMeterName, nil)
+	ingressTrafficMeter     = metrics.NewRegisteredMeter(ingressMeterName, nil)
 )
 
 var (

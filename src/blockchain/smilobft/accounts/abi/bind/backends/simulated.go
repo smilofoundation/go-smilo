@@ -17,6 +17,7 @@
 package backends
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/triedb"
 	"context"
 	"errors"
@@ -711,7 +712,7 @@ func (b *SimulatedBackend) callContract(ctx context.Context, call smilobft.CallM
 
 	// Set infinite balance to the fake caller account.
 	from := statedb.GetOrNewStateObject(call.From)
-	from.SetBalance(uint256.MustFromBig(math.MaxBig256), header.Number)
+	from.SetBalance(uint256.MustFromBig(math.MaxBig256), header.Number, tracing.BalanceChangeUnspecified)
 	from.SetSmiloPay(math.MaxBig256)
 	// Execute the call.
 	msg := &core.Message{

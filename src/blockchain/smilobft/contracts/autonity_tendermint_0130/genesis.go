@@ -1,6 +1,7 @@
 package autonity_tendermint_0130
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"errors"
 	"fmt"
 	stdmath "math"
@@ -99,7 +100,7 @@ func executeGenesisSequence(genesisConfig *params.ChainConfig, genesisBonds Gene
 			return fmt.Errorf("value of the contract at %s exceeds 256 bits", address.Hex())
 		}
 		if !valueU256.IsZero() && evm.StateDB.GetBalance(params.DeployerAddress).Cmp(valueU256) < 0 {
-			evm.StateDB.AddBalance(params.DeployerAddress, valueU256, big.NewInt(0))
+			evm.StateDB.AddBalance(params.DeployerAddress, valueU256, big.NewInt(0), tracing.BalanceIncreaseGenesisBalance)
 		}
 		data := append(bytecode, constructorParams...)
 		gas := uint64(stdmath.MaxUint64)

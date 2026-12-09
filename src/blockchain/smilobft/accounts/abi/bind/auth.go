@@ -74,10 +74,10 @@ var ErrNoChainID = errors.New("no chain id specified")
 // and go-ethereum 1.10.9's bound contract tests call it). The signer which Transact passes in is
 // not used: the chain id is the one asked for.
 func NewKeyedTransactorWithChainID(key *ecdsa.PrivateKey, chainID *big.Int) (*TransactOpts, error) {
-	keyAddr := crypto.PubkeyToAddress(key.PublicKey)
 	if chainID == nil {
 		return nil, ErrNoChainID
 	}
+	keyAddr := crypto.PubkeyToAddress(key.PublicKey)
 	chainSigner := types.LatestSignerForChainID(chainID)
 	return &TransactOpts{
 		From: keyAddr,

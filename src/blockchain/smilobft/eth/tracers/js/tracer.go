@@ -29,6 +29,10 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
+
+	"go-smilo/src/blockchain/smilobft/core/tracing"
+	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/eth/tracers"
 	jsassets "go-smilo/src/blockchain/smilobft/eth/tracers/js/internal/tracers"
 	"github.com/ethereum/go-ethereum/log"
@@ -53,9 +57,9 @@ func init() {
 	// of the call tracer's test data (see TestPrestateTracerIsStillTheJavaScriptOne): go-smilo keeps
 	// `prestateTracer` as it was.
 	assetTracers["prestateTracer"] = assetTracers["prestateTracerLegacy"]
-	type ctorFn = func(*tracers.Context, json.RawMessage) (tracers.Tracer, error)
+	type ctorFn = func(*tracers.Context, json.RawMessage) (*tracers.Tracer, error)
 	lookup := func(code string) ctorFn {
-		return func(ctx *tracers.Context, cfg json.RawMessage) (tracers.Tracer, error) {
+		return func(ctx *tracers.Context, cfg json.RawMessage) (*tracers.Tracer, error) {
 			return newJsTracer(code, ctx, cfg)
 		}
 	}
@@ -115,9 +119,9 @@ func (ow *opWrapper) pushObject(vm *duktape.Context) {
 	vm.PutPropString(obj, "isPush")
 }
 
-// memoryWrapper provides a JavaScript wrapper around vm.Memory.
+// memoryWrapper provides a JavaScript wrapper around the memory of the scope.
 type memoryWrapper struct {
-	memory *vm.Memory
+	memory []byte // the memory of the scope, valid for the call of the hook only
 }
 
 // slice returns the requested range of memory as a byte slice. A range which
@@ -132,7 +136,7 @@ func (mw *memoryWrapper) slice(begin, end int64) []byte {
 		log.Warn("Tracer accessed out of bound memory", "offset", begin, "end", end)
 		return nil
 	}
-	mlen := mw.memory.Len()
+	mlen := len(mw.memory)
 	if end-int64(mlen) > memoryPadLimit {
 		log.Warn("Tracer reached limit for padding memory slice", "end", end, "memorySize", mlen)
 		return nil
@@ -140,7 +144,7 @@ func (mw *memoryWrapper) slice(begin, end int64) []byte {
 	slice := make([]byte, end-begin)
 	end = min(end, int64(mlen))
 	if begin < end {
-		copy(slice, mw.memory.GetPtr(begin, end-begin))
+		copy(slice, mw.memory[begin:end])
 	}
 	return slice
 }
@@ -154,13 +158,13 @@ func min(a, b int64) int64 {
 
 // getUint returns the 32 bytes at the specified address interpreted as a uint.
 func (mw *memoryWrapper) getUint(addr int64) *big.Int {
-	if mw.memory.Len() < int(addr)+32 || addr < 0 {
+	if len(mw.memory) < int(addr)+32 || addr < 0 {
 		// TODO(karalabe): We can't js-throw from Go inside duktape inside Go. The Go
 		// runtime goes belly up https://github.com/golang/go/issues/15639.
-		log.Warn("Tracer accessed out of bound memory", "available", mw.memory.Len(), "offset", addr, "size", 32)
+		log.Warn("Tracer accessed out of bound memory", "available", len(mw.memory), "offset", addr, "size", 32)
 		return new(big.Int)
 	}
-	return new(big.Int).SetBytes(mw.memory.GetPtr(addr, 32))
+	return new(big.Int).SetBytes(mw.memory[addr : addr+32])
 }
 
 // pushObject assembles a JSVM object wrapping a swappable memory and pushes it
@@ -190,20 +194,20 @@ func (mw *memoryWrapper) pushObject(vm *duktape.Context) {
 	vm.PutPropString(obj, "getUint")
 }
 
-// stackWrapper provides a JavaScript wrapper around vm.Stack.
+// stackWrapper provides a JavaScript wrapper around the stack of the scope.
 type stackWrapper struct {
-	stack *vm.Stack
+	stack []uint256.Int // the stack of the scope, valid for the call of the hook only
 }
 
 // peek returns the nth-from-the-top element of the stack.
 func (sw *stackWrapper) peek(idx int) *big.Int {
-	if len(sw.stack.Data()) <= idx || idx < 0 {
+	if len(sw.stack) <= idx || idx < 0 {
 		// TODO(karalabe): We can't js-throw from Go inside duktape inside Go. The Go
 		// runtime goes belly up https://github.com/golang/go/issues/15639.
-		log.Warn("Tracer accessed out of bound stack", "size", len(sw.stack.Data()), "index", idx)
+		log.Warn("Tracer accessed out of bound stack", "size", len(sw.stack), "index", idx)
 		return new(big.Int)
 	}
-	return sw.stack.Back(idx).ToBig()
+	return sw.stack[len(sw.stack)-idx-1].ToBig()
 }
 
 // pushObject assembles a JSVM object wrapping a swappable stack and pushes it
@@ -211,7 +215,7 @@ func (sw *stackWrapper) peek(idx int) *big.Int {
 func (sw *stackWrapper) pushObject(vm *duktape.Context) {
 	obj := vm.PushObject()
 
-	vm.PushGoFunction(func(ctx *duktape.Context) int { ctx.PushInt(len(sw.stack.Data())); return 1 })
+	vm.PushGoFunction(func(ctx *duktape.Context) int { ctx.PushInt(len(sw.stack)); return 1 })
 	vm.PutPropString(obj, "length")
 
 	// Generate the `peek` method which takes an int and returns a bigint
@@ -225,9 +229,9 @@ func (sw *stackWrapper) pushObject(vm *duktape.Context) {
 	vm.PutPropString(obj, "peek")
 }
 
-// dbWrapper provides a JavaScript wrapper around vm.Database.
+// dbWrapper provides a JavaScript wrapper around the state the tracer sees (tracing.StateDB).
 type dbWrapper struct {
-	db vm.StateDB
+	db tracing.StateDB
 }
 
 // pushObject assembles a JSVM object wrapping a swappable database and pushes it
@@ -280,9 +284,9 @@ func (dw *dbWrapper) pushObject(vm *duktape.Context) {
 	vm.PutPropString(obj, "exists")
 }
 
-// contractWrapper provides a JavaScript wrapper around vm.Contract
+// contractWrapper provides a JavaScript wrapper around the contract of the scope.
 type contractWrapper struct {
-	contract *vm.Contract
+	scope tracing.OpContext
 }
 
 // pushObject assembles a JSVM object wrapping a swappable contract and pushes it
@@ -293,7 +297,7 @@ func (cw *contractWrapper) pushObject(vm *duktape.Context) {
 	// Push the wrapper for contract.Caller
 	vm.PushGoFunction(func(ctx *duktape.Context) int {
 		ptr := ctx.PushFixedBuffer(20)
-		copy(makeSlice(ptr, 20), cw.contract.Caller().Bytes())
+		copy(makeSlice(ptr, 20), cw.scope.Caller().Bytes())
 		return 1
 	})
 	vm.PutPropString(obj, "getCaller")
@@ -301,21 +305,21 @@ func (cw *contractWrapper) pushObject(vm *duktape.Context) {
 	// Push the wrapper for contract.Address
 	vm.PushGoFunction(func(ctx *duktape.Context) int {
 		ptr := ctx.PushFixedBuffer(20)
-		copy(makeSlice(ptr, 20), cw.contract.Address().Bytes())
+		copy(makeSlice(ptr, 20), cw.scope.Address().Bytes())
 		return 1
 	})
 	vm.PutPropString(obj, "getAddress")
 
 	// Push the wrapper for contract.Value
 	vm.PushGoFunction(func(ctx *duktape.Context) int {
-		pushBigInt(cw.contract.Value().ToBig(), ctx)
+		pushBigInt(cw.scope.CallValue().ToBig(), ctx)
 		return 1
 	})
 	vm.PutPropString(obj, "getValue")
 
 	// Push the wrapper for contract.Input
 	vm.PushGoFunction(func(ctx *duktape.Context) int {
-		blob := cw.contract.Input
+		blob := cw.scope.CallInput()
 
 		ptr := ctx.PushFixedBuffer(len(blob))
 		copy(makeSlice(ptr, uint(len(blob))), blob)
@@ -407,7 +411,7 @@ func (r *frameResult) pushObject(vm *duktape.Context) {
 // function for each VM execution step.
 type jsTracer struct {
 	vm  *duktape.Context // Javascript VM instance
-	env *vm.EVM          // EVM instance executing the code being traced
+	env *tracing.VMContext // Context of the transaction being traced: the block and the state
 
 	tracerObject int // Stack index of the tracer JavaScript object
 	stateObject  int // Stack index of the global state to pull arguments from
@@ -434,8 +438,7 @@ type jsTracer struct {
 	interrupt uint32 // Atomic flag to signal execution interruption
 	reason    error  // Textual reason for the interruption
 
-	gasLimit          uint64           // Amount of gas bought for the whole tx
-	activePrecompiles []common.Address // Updated on CaptureStart based on given rules
+	activePrecompiles []common.Address // Updated on OnTxStart based on given rules
 	traceSteps        bool             // When true, will invoke step() on each opcode
 	traceCallFrames   bool             // When true, will invoke enter() and exit() js funcs
 }
@@ -443,7 +446,7 @@ type jsTracer struct {
 // New instantiates a new tracer instance. code specifies a Javascript snippet,
 // which must evaluate to an expression returning an object with 'step', 'fault'
 // and 'result' functions.
-func newJsTracer(code string, ctx *tracers.Context, cfg json.RawMessage) (tracers.Tracer, error) {
+func newJsTracer(code string, ctx *tracers.Context, cfg json.RawMessage) (*tracers.Tracer, error) {
 	if ctx == nil {
 		ctx = new(tracers.Context)
 	}
@@ -667,7 +670,18 @@ func newJsTracer(code string, ctx *tracers.Context, cfg json.RawMessage) (tracer
 	tracer.dbWrapper.pushObject(tracer.vm)
 	tracer.vm.PutPropString(tracer.stateObject, "db")
 
-	return tracer, nil
+	return &tracers.Tracer{
+		Hooks: &tracing.Hooks{
+			OnTxStart: tracer.OnTxStart,
+			OnTxEnd:   tracer.OnTxEnd,
+			OnEnter:   tracer.OnEnter,
+			OnExit:    tracer.OnExit,
+			OnOpcode:  tracer.OnOpcode,
+			OnFault:   tracer.OnFault,
+		},
+		GetResult: tracer.GetResult,
+		Stop:      tracer.Stop,
+	}, nil
 }
 
 // Stop terminates execution of the tracer at the first opportune moment.
@@ -713,21 +727,37 @@ func wrapError(context string, err error) error {
 	return fmt.Errorf("%v    in server-side tracer function '%v'", err, context)
 }
 
-// CaptureTxStart implements the Tracer interface and is invoked at the beginning of
-// transaction processing.
-func (jst *jsTracer) CaptureTxStart(gasLimit uint64) {
-	jst.gasLimit = gasLimit
-}
-
-// CaptureTxEnd implements the Tracer interface and is invoked at the end of
-// transaction processing: the gas used of the whole transaction, intrinsic gas included.
-func (jst *jsTracer) CaptureTxEnd(restGas uint64) {
-	jst.ctx["gasUsed"] = uint64(jst.gasLimit - restGas)
-}
-
-// CaptureStart implements the Tracer interface to initialize the tracing operation.
-func (jst *jsTracer) CaptureStart(env *vm.EVM, from common.Address, to common.Address, create bool, input []byte, gas uint64, value *big.Int) {
+// OnTxStart implements the tracing hooks and is invoked at the beginning of transaction processing.
+func (jst *jsTracer) OnTxStart(env *tracing.VMContext, tx *types.Transaction, from common.Address) {
 	jst.env = env
+	// the db object reads the state of the context
+	jst.dbWrapper.db = env.StateDB
+	// Update list of precompiles based on current block
+	rules := env.ChainConfig.Rules(env.BlockNumber, env.Random != nil, env.Time)
+	jst.activePrecompiles = vm.ActivePrecompiles(rules)
+	jst.ctx["block"] = env.BlockNumber.Uint64()
+	jst.ctx["gas"] = tx.Gas()
+	jst.ctx["gasPrice"] = env.GasPrice
+}
+
+// OnTxEnd implements the tracing hooks and is invoked at the end of transaction
+// processing: the gas used of the whole transaction, intrinsic gas included.
+func (jst *jsTracer) OnTxEnd(receipt *types.Receipt, err error) {
+	if jst.err != nil {
+		return
+	}
+	if err != nil {
+		// Don't override vm error
+		if _, ok := jst.ctx["error"]; !ok {
+			jst.ctx["error"] = err.Error()
+		}
+		return
+	}
+	jst.ctx["gasUsed"] = receipt.GasUsed
+}
+
+// onStart initializes the tracing operation: the frame of the transaction starts.
+func (jst *jsTracer) onStart(from common.Address, to common.Address, create bool, input []byte, gas uint64, value *big.Int) {
 	jst.ctx["type"] = "CALL"
 	if create {
 		jst.ctx["type"] = "CREATE"
@@ -735,36 +765,27 @@ func (jst *jsTracer) CaptureStart(env *vm.EVM, from common.Address, to common.Ad
 	jst.ctx["from"] = from
 	jst.ctx["to"] = to
 	jst.ctx["input"] = input
-	jst.ctx["gas"] = jst.gasLimit
-	jst.ctx["gasPrice"] = env.TxContext.GasPrice
 	jst.ctx["value"] = value
-
-	// Initialize the context
-	jst.ctx["block"] = env.Context.BlockNumber.Uint64()
-	jst.dbWrapper.db = env.StateDB
-	// Update list of precompiles based on current block
-	rules := env.ChainConfig().Rules(env.Context.BlockNumber, env.Context.Random != nil, env.Context.BlockTime())
-	jst.activePrecompiles = vm.ActivePrecompiles(rules)
 }
 
-// CaptureState implements the Tracer interface to trace a single step of VM execution.
-func (jst *jsTracer) CaptureState(pc uint64, op vm.OpCode, gas, cost uint64, scope *vm.ScopeContext, rData []byte, depth int, err error) {
+// OnOpcode implements the tracing hooks to trace a single step of VM execution.
+func (jst *jsTracer) OnOpcode(pc uint64, op byte, gas, cost uint64, scope tracing.OpContext, rData []byte, depth int, err error) {
 	if !jst.traceSteps {
 		return
 	}
 	if jst.err != nil {
 		return
 	}
-	// If tracing was interrupted, set the error and stop
+	// If tracing was interrupted, set the error and stop (whoever interrupted the
+	// tracer cancels the EVM)
 	if atomic.LoadUint32(&jst.interrupt) > 0 {
 		jst.err = jst.reason
-		jst.env.Cancel()
 		return
 	}
-	jst.opWrapper.op = op
-	jst.stackWrapper.stack = scope.Stack
-	jst.memoryWrapper.memory = scope.Memory
-	jst.contractWrapper.contract = scope.Contract
+	jst.opWrapper.op = vm.OpCode(op)
+	jst.stackWrapper.stack = scope.StackData()
+	jst.memoryWrapper.memory = scope.MemoryData()
+	jst.contractWrapper.scope = scope
 
 	*jst.pcValue = uint(pc)
 	*jst.gasValue = uint(gas)
@@ -783,8 +804,8 @@ func (jst *jsTracer) CaptureState(pc uint64, op vm.OpCode, gas, cost uint64, sco
 	}
 }
 
-// CaptureFault implements the Tracer interface to trace an execution fault
-func (jst *jsTracer) CaptureFault(pc uint64, op vm.OpCode, gas, cost uint64, scope *vm.ScopeContext, depth int, err error) {
+// OnFault implements the tracing hooks to trace an execution fault
+func (jst *jsTracer) OnFault(pc uint64, op byte, gas, cost uint64, scope tracing.OpContext, depth int, err error) {
 	if jst.err != nil {
 		return
 	}
@@ -797,8 +818,8 @@ func (jst *jsTracer) CaptureFault(pc uint64, op vm.OpCode, gas, cost uint64, sco
 	}
 }
 
-// CaptureEnd is called after the call finishes to finalize the tracing.
-func (jst *jsTracer) CaptureEnd(output []byte, gasUsed uint64, err error) {
+// onEnd is called after the call of the transaction finishes to finalize the tracing.
+func (jst *jsTracer) onEnd(output []byte, gasUsed uint64, err error, reverted bool) {
 	jst.ctx["output"] = output
 
 	if err != nil {
@@ -806,12 +827,16 @@ func (jst *jsTracer) CaptureEnd(output []byte, gasUsed uint64, err error) {
 	}
 }
 
-// CaptureEnter is called when EVM enters a new scope (via call, create or selfdestruct).
-func (jst *jsTracer) CaptureEnter(typ vm.OpCode, from common.Address, to common.Address, input []byte, gas uint64, value *big.Int) {
-	if !jst.traceCallFrames {
+// OnEnter is called when EVM enters a new scope (via call, create or selfdestruct).
+func (jst *jsTracer) OnEnter(depth int, typ byte, from common.Address, to common.Address, input []byte, gas uint64, value *big.Int) {
+	if jst.err != nil {
 		return
 	}
-	if jst.err != nil {
+	if depth == 0 {
+		jst.onStart(from, to, vm.OpCode(typ) == vm.CREATE, input, gas, value)
+		return
+	}
+	if !jst.traceCallFrames {
 		return
 	}
 	// If tracing was interrupted, set the error and stop
@@ -820,7 +845,7 @@ func (jst *jsTracer) CaptureEnter(typ vm.OpCode, from common.Address, to common.
 		return
 	}
 
-	*jst.frame.typ = typ.String()
+	*jst.frame.typ = vm.OpCode(typ).String()
 	*jst.frame.from = from
 	*jst.frame.to = to
 	jst.frame.input = common.CopyBytes(input)
@@ -835,9 +860,16 @@ func (jst *jsTracer) CaptureEnter(typ vm.OpCode, from common.Address, to common.
 	}
 }
 
-// CaptureExit is called when EVM exits a scope, even if the scope didn't
+// OnExit is called when EVM exits a scope, even if the scope didn't
 // execute any code.
-func (jst *jsTracer) CaptureExit(output []byte, gasUsed uint64, err error) {
+func (jst *jsTracer) OnExit(depth int, output []byte, gasUsed uint64, err error, reverted bool) {
+	if jst.err != nil {
+		return
+	}
+	if depth == 0 {
+		jst.onEnd(output, gasUsed, err, reverted)
+		return
+	}
 	if !jst.traceCallFrames {
 		return
 	}

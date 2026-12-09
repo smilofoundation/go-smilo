@@ -27,6 +27,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip4844"
 	"go-smilo/src/blockchain/smilobft/core/state"
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/rpc"
@@ -403,7 +404,7 @@ func (beacon *Beacon) Finalize(chain consensus.ChainReader, header *types.Header
 		// Convert amount from gwei to wei.
 		amount := new(uint256.Int).SetUint64(w.Amount)
 		amount = amount.Mul(amount, uint256.NewInt(params.GWei))
-		state.AddBalance(w.Address, amount, header.Number)
+		state.AddBalance(w.Address, amount, header.Number, tracing.BalanceIncreaseWithdrawal)
 	}
 	// The block reward is no longer handled here. It's done by the
 	// external consensus engine.

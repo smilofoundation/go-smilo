@@ -17,6 +17,7 @@
 package main
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"bytes"
 	"context"
 	"fmt"
@@ -227,9 +228,9 @@ func (e *NoRewardEngine) accumulateRewards(config *params.ChainConfig, state *st
 	// Simply touch miner and uncle coinbase accounts
 	reward := new(uint256.Int)
 	for _, uncle := range uncles {
-		state.AddBalance(uncle.Coinbase, reward, header.Number)
+		state.AddBalance(uncle.Coinbase, reward, header.Number, tracing.BalanceIncreaseRewardMineUncle)
 	}
-	state.AddBalance(header.Coinbase, reward, header.Number)
+	state.AddBalance(header.Coinbase, reward, header.Number, tracing.BalanceIncreaseRewardMineBlock)
 }
 
 func (e *NoRewardEngine) Finalize(chain consensus.ChainReader, header *types.Header, statedb *state.StateDB, txs []*types.Transaction, uncles []*types.Header, receipts []*types.Receipt, withdrawals []*types.Withdrawal) (*types.Block, error) {

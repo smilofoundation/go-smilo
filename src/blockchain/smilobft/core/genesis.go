@@ -29,6 +29,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 
@@ -57,7 +58,7 @@ var errGenesisNoConfig = errors.New("genesis has no chain configuration")
 // DefaultCustomTransactionSizeLimit is the maximum size of a transaction in KB when the genesis does not set one.
 const DefaultCustomTransactionSizeLimit = 32
 
-// Deprecated: use types.GenesisAccount instead.
+// Deprecated: use types.Account instead.
 type GenesisAccount = types.Account
 
 // Deprecated: use types.GenesisAlloc instead.
@@ -133,33 +134,12 @@ func writeAlloc(ga *types.GenesisAlloc, db ethdb.KeyValueWriter, hash common.Has
 // deploys, and not only the allocation: the genesis is built again from the stored header, the stored chain
 // config and the allocation, and the state root has to be the one of the stored genesis block.
 func CommitGenesisState(db ethdb.Database, triedb *triedb.Database, hash common.Hash) error {
-	blockhash := hash
-	var alloc types.GenesisAlloc
-	blob := rawdb.ReadGenesisStateSpec(db, blockhash)
-	if len(blob) != 0 {
-		if err := alloc.UnmarshalJSON(blob); err != nil {
-			return err
-		}
-	} else {
-		// Genesis allocation is missing and there are several possibilities:
-		// the node is legacy which doesn't persist the genesis allocation or
-		// the persisted allocation is just lost.
-		// - supported networks(mainnet, testnets), recover with defined allocations
-		// - private network, can't recover
-		var genesis *Genesis
-		switch blockhash {
-		case params.MainnetGenesisHash:
-			genesis = DefaultGenesisBlock()
-		case params.RinkebyGenesisHash:
-			genesis = DefaultRinkebyGenesisBlock()
-		case params.GoerliGenesisHash:
-			genesis = DefaultGoerliGenesisBlock()
-		}
-		if genesis != nil {
-			alloc = genesis.Alloc
-		} else {
-			return errors.New("not found")
-		}
+	alloc, err := getGenesisState(db, hash)
+	if err != nil {
+		return err
+	}
+	if alloc == nil {
+		return errors.New("not found")
 	}
 	header := rawdb.ReadHeader(db, hash, 0)
 	if header == nil {
@@ -194,6 +174,37 @@ func CommitGenesisState(db ethdb.Database, triedb *triedb.Database, hash common.
 		return fmt.Errorf("the genesis state of the stored allocation has the root %x, the stored genesis block has %x", block.Root(), header.Root)
 	}
 	return nil
+}
+
+func getGenesisState(db ethdb.Database, blockhash common.Hash) (alloc types.GenesisAlloc, err error) {
+	blob := rawdb.ReadGenesisStateSpec(db, blockhash)
+	if len(blob) != 0 {
+		if err := alloc.UnmarshalJSON(blob); err != nil {
+			return nil, err
+		}
+
+		return alloc, nil
+	}
+
+	// Genesis allocation is missing and there are several possibilities:
+	// the node is legacy which doesn't persist the genesis allocation or
+	// the persisted allocation is just lost.
+	// - supported networks(mainnet, testnets), recover with defined allocations
+	// - private network, can't recover
+	var genesis *Genesis
+	switch blockhash {
+	case params.MainnetGenesisHash:
+		genesis = DefaultGenesisBlock()
+	case params.RinkebyGenesisHash:
+		genesis = DefaultRinkebyGenesisBlock()
+	case params.GoerliGenesisHash:
+		genesis = DefaultGoerliGenesisBlock()
+	}
+	if genesis != nil {
+		return genesis.Alloc, nil
+	}
+
+	return nil, nil
 }
 
 // field type overrides for gencodec
@@ -463,7 +474,7 @@ func (g *Genesis) toBlock(db ethdb.Database, tdb *triedb.Database) (*types.Block
 	}
 	for addr, account := range g.Alloc {
 		if account.Balance != nil {
-			statedb.AddBalance(addr, uint256.MustFromBig(account.Balance), big.NewInt(0))
+			statedb.AddBalance(addr, uint256.MustFromBig(account.Balance), big.NewInt(0), tracing.BalanceIncreaseGenesisBalance)
 		}
 		statedb.SetCode(addr, account.Code)
 		statedb.SetNonce(addr, account.Nonce)

@@ -17,6 +17,7 @@
 package backend
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"bytes"
 	"context"
@@ -427,10 +428,10 @@ func AccumulateRewards(communityAddress string, state *state.StateDB, header *ty
 		// Accumulate the rewards to community
 		if communityAddress != "" {
 			rewardForCommunity := new(big.Int).Div(blockReward, big.NewInt(4))
-			state.AddBalance(common.HexToAddress(communityAddress), uint256.MustFromBig(rewardForCommunity), header.Number)
+			state.AddBalance(common.HexToAddress(communityAddress), uint256.MustFromBig(rewardForCommunity), header.Number, tracing.BalanceIncreaseRewardMineBlock)
 			log.Info("$$$$$$$$$$$$$$$$$$$$$ AccumulateRewards, adding reward to community ", "rewardForCommunity", rewardForCommunity, "communityAddress", communityAddress)
 		}
-		state.AddBalance(header.Coinbase, uint256.MustFromBig(reward), header.Number)
+		state.AddBalance(header.Coinbase, uint256.MustFromBig(reward), header.Number, tracing.BalanceIncreaseRewardMineBlock)
 	}
 }
 

@@ -1,6 +1,7 @@
 package autonity_tendermint_0130
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -29,8 +30,8 @@ func TestGenesisSteps(t *testing.T) {
 
 		vmBlockContext := vm.BlockContext{
 			Transfer: func(db vm.StateDB, sender, recipient common.Address, amount *uint256.Int, blockNumber *big.Int) {
-				db.SubBalance(sender, amount, blockNumber)
-				db.AddBalance(recipient, amount, blockNumber)
+				db.SubBalance(sender, amount, blockNumber, tracing.BalanceChangeUnspecified)
+				db.AddBalance(recipient, amount, blockNumber, tracing.BalanceChangeUnspecified)
 			},
 			CanTransfer: func(db vm.StateDB, addr common.Address, amount *uint256.Int) bool {
 				return db.GetBalance(addr).Cmp(amount) >= 0

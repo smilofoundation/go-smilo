@@ -131,6 +131,9 @@ func (ac *Contract) getEVM(header *types.Header, origin common.Address, statedb 
 		GasPrice: new(big.Int).SetUint64(0x0),
 	}
 	vmConfig := *ac.bc.GetVMConfig()
+	// The contract calls of the blocks (Finalize, the protocol contracts) belong to no transaction: the tracing
+	// hooks of the live tracer, which have a start and an end for a transaction only, are not called for them.
+	vmConfig.Tracer = nil
 	evm := vm.NewEVM(evmContext, txContext, statedb, statedb, ac.bc.Config(), vmConfig)
 	return evm
 }

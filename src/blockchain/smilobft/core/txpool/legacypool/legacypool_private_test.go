@@ -1,6 +1,7 @@
 package legacypool
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"crypto/ecdsa"
 	"math/big"
@@ -66,7 +67,7 @@ func TestVaultTransactions(t *testing.T) {
 			}
 
 			if test.addBalance != nil {
-				pool.currentState.AddBalance(from, uint256.MustFromBig(balance), test.addBalance)
+				pool.currentState.AddBalance(from, uint256.MustFromBig(balance), test.addBalance, tracing.BalanceChangeUnspecified)
 			}
 
 			err := pool.AddRemote(newTX)
@@ -82,7 +83,7 @@ func TestValidateTx_whenValueNonZeroTransferForVaultTransaction(t *testing.T) {
 	defer pool.Stop()
 	arbitraryValue := common.Big3
 	arbitraryTx, balance, from := createVaultTx(arbitraryValue, common.Big0, nil, key)
-	pool.currentState.AddBalance(from, uint256.MustFromBig(balance), big.NewInt(0))
+	pool.currentState.AddBalance(from, uint256.MustFromBig(balance), big.NewInt(0), tracing.BalanceChangeUnspecified)
 
 	if err := pool.AddRemote(arbitraryTx); err != txpool.ErrEtherValueUnsupported {
 		t.Error("expected: ", txpool.ErrEtherValueUnsupported, "; got:", err)
@@ -94,7 +95,7 @@ func TestValidateTx_whenValueNonZeroWithSmartContractForVaultTransaction(t *test
 	defer pool.Stop()
 	arbitraryValue := common.Big3
 	arbitraryTx, balance, from := createVaultTx(arbitraryValue, common.Big0, []byte("arbitrary bytecode"), key)
-	pool.currentState.AddBalance(from, uint256.MustFromBig(balance), big.NewInt(0))
+	pool.currentState.AddBalance(from, uint256.MustFromBig(balance), big.NewInt(0), tracing.BalanceChangeUnspecified)
 
 	if err := pool.AddRemote(arbitraryTx); err != txpool.ErrEtherValueUnsupported {
 		t.Error("expected: ", txpool.ErrEtherValueUnsupported, "; got:", err)

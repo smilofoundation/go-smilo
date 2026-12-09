@@ -1,6 +1,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"errors"
 	"math"
 	"math/big"
@@ -54,7 +55,7 @@ func TestShanghaiInitCodeLimit(t *testing.T) {
 	apply := func(time int64, size int) error {
 		statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 		require.NoError(t, err)
-		statedb.SetBalance(from, uint256.MustFromBig(new(big.Int).Mul(big.NewInt(1000000), big.NewInt(params.Ether))), big.NewInt(0))
+		statedb.SetBalance(from, uint256.MustFromBig(new(big.Int).Mul(big.NewInt(1000000), big.NewInt(params.Ether))), big.NewInt(0), tracing.BalanceChangeUnspecified)
 		evm := vm.NewEVM(vm.BlockContext{
 			CanTransfer: CanTransfer, Transfer: Transfer, GetHash: func(uint64) common.Hash { return common.Hash{} },
 			Coinbase: coinbase, BlockNumber: big.NewInt(1000), Time: big.NewInt(time), GasLimit: math.MaxUint64,

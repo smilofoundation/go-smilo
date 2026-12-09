@@ -68,6 +68,8 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		EnablePreimageRecording  bool
 		EnableNodePermissionFlag bool
 		Sport                    sport.Config
+		VMTrace                  string
+		VMTraceJsonConfig        string
 		DocRoot                  string                         `toml:"-"`
 		RPCGasCap                uint64                         `toml:",omitempty"`
 		RPCEVMTimeout            time.Duration                  `toml:"-"`
@@ -124,6 +126,8 @@ func (c Config) MarshalTOML() (interface{}, error) {
 	enc.EnablePreimageRecording = c.EnablePreimageRecording
 	enc.EnableNodePermissionFlag = c.EnableNodePermissionFlag
 	enc.Sport = c.Sport
+	enc.VMTrace = c.VMTrace
+	enc.VMTraceJsonConfig = c.VMTraceJsonConfig
 	enc.DocRoot = c.DocRoot
 	enc.RPCGasCap = c.RPCGasCap
 	enc.RPCEVMTimeout = c.RPCEVMTimeout
@@ -186,6 +190,8 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		EnablePreimageRecording  *bool
 		EnableNodePermissionFlag *bool
 		Sport                    *sport.Config
+		VMTrace                  *string
+		VMTraceJsonConfig        *string
 		DocRoot                  *string                        `toml:"-"`
 		RPCGasCap                *uint64                        `toml:",omitempty"`
 		RPCEVMTimeout            *time.Duration                 `toml:"-"`
@@ -326,6 +332,12 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	}
 	if dec.Sport != nil {
 		c.Sport = *dec.Sport
+	}
+	if dec.VMTrace != nil {
+		c.VMTrace = *dec.VMTrace
+	}
+	if dec.VMTraceJsonConfig != nil {
+		c.VMTraceJsonConfig = *dec.VMTraceJsonConfig
 	}
 	if dec.DocRoot != nil {
 		c.DocRoot = *dec.DocRoot

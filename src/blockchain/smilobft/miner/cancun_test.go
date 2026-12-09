@@ -70,9 +70,9 @@ func TestWorkerBlockWithBlobTransaction(t *testing.T) {
 	// a transaction with one blob
 	var blob kzg4844.Blob
 	blob[0], blob[100] = 1, 2
-	commitment, err := kzg4844.BlobToCommitment(blob)
+	commitment, err := kzg4844.BlobToCommitment(&blob)
 	require.NoError(t, err)
-	proof, err := kzg4844.ComputeBlobProof(blob, commitment)
+	proof, err := kzg4844.ComputeBlobProof(&blob, commitment)
 	require.NoError(t, err)
 	sidecar := &types.BlobTxSidecar{Blobs: []kzg4844.Blob{blob}, Commitments: []kzg4844.Commitment{commitment}, Proofs: []kzg4844.Proof{proof}}
 	tx, err := types.SignTx(types.NewTx(&types.BlobTx{

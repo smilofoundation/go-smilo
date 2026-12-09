@@ -17,6 +17,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/private"
 	"math/big"
@@ -63,8 +64,8 @@ func verifyGasPoolCalculation(t *testing.T, pm private.BlackboxVault) {
 	ctx := NewEVMBlockContext(&dualStateTestHeader, nil, &common.Address{})
 	evm := vm.NewEVM(ctx, NewEVMTxContext(msg.message()), publicState, privateState, params.SmiloTestChainConfig, vm.Config{})
 	arbitraryBalance := big.NewInt(100000000)
-	publicState.SetBalance(evm.Context.Coinbase, uint256.MustFromBig(arbitraryBalance), big.NewInt(1))
-	publicState.SetBalance(msg.addr, uint256.MustFromBig(arbitraryBalance), big.NewInt(1))
+	publicState.SetBalance(evm.Context.Coinbase, uint256.MustFromBig(arbitraryBalance), big.NewInt(1), tracing.BalanceChangeUnspecified)
+	publicState.SetBalance(msg.addr, uint256.MustFromBig(arbitraryBalance), big.NewInt(1), tracing.BalanceChangeUnspecified)
 
 	testObject := NewStateTransition(evm, msg.message(), gasPool)
 

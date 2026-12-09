@@ -21,6 +21,7 @@ import (
 	"math/big"
 
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip4844"
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core/types"
 
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -145,6 +146,6 @@ func CanTransfer(db vm.StateDB, addr common.Address, amount *uint256.Int) bool {
 
 // Transfer subtracts amount from sender and adds amount to recipient using the given Db
 func Transfer(db vm.StateDB, sender, recipient common.Address, amount *uint256.Int, blockNumber *big.Int) {
-	db.SubBalance(sender, amount, blockNumber)
-	db.AddBalance(recipient, amount, blockNumber)
+	db.SubBalance(sender, amount, blockNumber, tracing.BalanceChangeTransfer)
+	db.AddBalance(recipient, amount, blockNumber, tracing.BalanceChangeTransfer)
 }

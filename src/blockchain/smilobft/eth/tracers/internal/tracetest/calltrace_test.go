@@ -17,6 +17,7 @@
 package tracetest
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"encoding/json"
 	"math/big"
 	"os"
@@ -26,7 +27,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/common/math"
+	"go-smilo/src/blockchain/smilobft/consensus/misc/eip4844"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -36,14 +37,6 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 	"go-smilo/src/blockchain/smilobft/tests"
 )
-
-type callContext struct {
-	Number     math.HexOrDecimal64   `json:"number"`
-	Difficulty *math.HexOrDecimal256 `json:"difficulty"`
-	Time       math.HexOrDecimal64   `json:"timestamp"`
-	GasLimit   math.HexOrDecimal64   `json:"gasLimit"`
-	Miner      common.Address        `json:"miner"`
-}
 
 // callLog is the result of LOG opCode
 type callLog struct {
@@ -142,23 +135,30 @@ func testCallTracer(tracerName string, dirPath string, t *testing.T) {
 			)
 			// gas is paid with SmiloPay: the sender of the traced transaction has what it needs
 			// (it grows with the blocks and is capped by the balance: stamp the account with the block of the context)
-			statedb.SetBalance(origin, statedb.GetBalance(origin), context.BlockNumber)
+			statedb.SetBalance(origin, statedb.GetBalance(origin), context.BlockNumber, tracing.BalanceChangeUnspecified)
 			statedb.SetSmiloPay(origin, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
 			triedb.Close()
+			if test.Genesis.ExcessBlobGas != nil && test.Genesis.BlobGasUsed != nil {
+				excessBlobGas := eip4844.CalcExcessBlobGas(*test.Genesis.ExcessBlobGas, *test.Genesis.BlobGasUsed)
+				context.BlobBaseFee = eip4844.CalcBlobFee(excessBlobGas)
+			}
 
 			tracer, err := tracers.DefaultDirectory.New(tracerName, new(tracers.Context), test.TracerConfig)
 			if err != nil {
 				t.Fatalf("failed to create call tracer: %v", err)
 			}
-			evm := vm.NewEVM(context, txContext, statedb, statedb, test.Genesis.Config, vm.Config{Tracer: tracer})
+			evm := vm.NewEVM(context, txContext, statedb, statedb, test.Genesis.Config, vm.Config{Tracer: tracer.Hooks})
+			statedb.SetLogger(tracer.Hooks)
 			msg, err := core.TransactionToMessage(tx, signer, context.BaseFee)
 			if err != nil {
 				t.Fatalf("failed to prepare transaction for tracing: %v", err)
 			}
+			tracer.OnTxStart(evm.GetVMContext(), tx, msg.From)
 			vmRet, err := core.ApplyMessage(evm, msg, new(core.GasPool).AddGas(tx.Gas()))
 			if err != nil {
 				t.Fatalf("failed to execute transaction: %v", err)
 			}
+			tracer.OnTxEnd(&types.Receipt{GasUsed: vmRet.UsedGas}, nil)
 			// Retrieve the trace result and compare against the expected.
 			res, err := tracer.GetResult()
 			if err != nil {
@@ -246,7 +246,7 @@ func benchTracer(tracerName string, test *callTracerTest, b *testing.B) {
 	}
 	triedb, _, statedb := tests.MakePreState(rawdb.NewMemoryDatabase(), test.Genesis.Alloc, false, rawdb.HashScheme)
 	defer triedb.Close()
-	statedb.SetBalance(origin, statedb.GetBalance(origin), context.BlockNumber)
+	statedb.SetBalance(origin, statedb.GetBalance(origin), context.BlockNumber, tracing.BalanceChangeUnspecified)
 	statedb.SetSmiloPay(origin, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
 
 	b.ReportAllocs()
@@ -256,12 +256,16 @@ func benchTracer(tracerName string, test *callTracerTest, b *testing.B) {
 		if err != nil {
 			b.Fatalf("failed to create call tracer: %v", err)
 		}
-		evm := vm.NewEVM(context, txContext, statedb, statedb, test.Genesis.Config, vm.Config{Tracer: tracer})
+		evm := vm.NewEVM(context, txContext, statedb, statedb, test.Genesis.Config, vm.Config{Tracer: tracer.Hooks})
+		statedb.SetLogger(tracer.Hooks)
 		snap := statedb.Snapshot()
 		st := core.NewStateTransition(evm, msg, new(core.GasPool).AddGas(tx.Gas()))
-		if _, err = st.TransitionDb(); err != nil {
+		tracer.OnTxStart(evm.GetVMContext(), tx, msg.From)
+		vmRet, err := st.TransitionDb()
+		if err != nil {
 			b.Fatalf("failed to execute transaction: %v", err)
 		}
+		tracer.OnTxEnd(&types.Receipt{GasUsed: vmRet.UsedGas}, nil)
 		if _, err = tracer.GetResult(); err != nil {
 			b.Fatal(err)
 		}
@@ -287,7 +291,7 @@ func TestInternals(t *testing.T) {
 			GasLimit:    uint64(6000000),
 		}
 	)
-	mkTracer := func(name string, cfg json.RawMessage) tracers.Tracer {
+	mkTracer := func(name string, cfg json.RawMessage) *tracers.Tracer {
 		tr, err := tracers.DefaultDirectory.New(name, nil, cfg)
 		if err != nil {
 			t.Fatalf("failed to create call tracer: %v", err)
@@ -298,7 +302,7 @@ func TestInternals(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		code   []byte
-		tracer tracers.Tracer
+		tracer *tracers.Tracer
 		want   string
 	}{
 		{
@@ -350,7 +354,7 @@ func TestInternals(t *testing.T) {
 				byte(vm.LOG0),
 			},
 			tracer: mkTracer("prestateTracerNative", json.RawMessage(`{ "withLog": true }`)),
-			want:   `{"0x0000000000000000000000000000000000000000":{"balance":"0x0"},"0x000000000000000000000000000000000000feed":{"balance":"0x1c6bf52640350"},"0x00000000000000000000000000000000deadbeef":{"balance":"0x0","code":"0x6001600052600164ffffffffff60016000f560ff6000a0"}}`,
+			want:   `{"0x0000000000000000000000000000000000000000":{"balance":"0x0"},"0x000000000000000000000000000000000000feed":{"balance":"0x1c6bf52634000"},"0x00000000000000000000000000000000deadbeef":{"balance":"0x0","code":"0x6001600052600164ffffffffff60016000f560ff6000a0"}}`,
 		},
 	} {
 		triedb, _, statedb := tests.MakePreState(rawdb.NewMemoryDatabase(),
@@ -362,7 +366,8 @@ func TestInternals(t *testing.T) {
 					Balance: big.NewInt(500000000000000),
 				},
 			}, false, rawdb.HashScheme)
-		evm := vm.NewEVM(context, txContext, statedb, statedb, params.MainnetChainConfig, vm.Config{Tracer: tc.tracer})
+		evm := vm.NewEVM(context, txContext, statedb, statedb, params.MainnetChainConfig, vm.Config{Tracer: tc.tracer.Hooks})
+		statedb.SetLogger(tc.tracer.Hooks)
 		msg := &core.Message{
 			To:                &to,
 			From:              origin,
@@ -374,9 +379,12 @@ func TestInternals(t *testing.T) {
 			SkipAccountChecks: false,
 		}
 		st := core.NewStateTransition(evm, msg, new(core.GasPool).AddGas(msg.GasLimit))
-		if _, err := st.TransitionDb(); err != nil {
+		tc.tracer.OnTxStart(evm.GetVMContext(), types.NewTx(&types.LegacyTx{To: &to, Gas: msg.GasLimit}), msg.From)
+		vmRet, err := st.TransitionDb()
+		if err != nil {
 			t.Fatalf("test %v: failed to execute transaction: %v", tc.name, err)
 		}
+		tc.tracer.OnTxEnd(&types.Receipt{GasUsed: vmRet.UsedGas}, nil)
 		// Retrieve the trace result and compare against the expected
 		res, err := tc.tracer.GetResult()
 		if err != nil {

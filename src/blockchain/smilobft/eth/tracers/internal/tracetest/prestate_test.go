@@ -17,6 +17,7 @@
 package tracetest
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"encoding/json"
 	"fmt"
 	"io/ioutil"
@@ -27,6 +28,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"go-smilo/src/blockchain/smilobft/consensus/misc/eip4844"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -99,22 +101,31 @@ func TestPrestateTracerIsStillTheJavaScriptOne(t *testing.T) {
 				)
 				defer triedb.Close()
 				// gas is paid with SmiloPay, as in the call tracer test
-				statedb.SetBalance(origin, statedb.GetBalance(origin), context.BlockNumber)
+				statedb.SetBalance(origin, statedb.GetBalance(origin), context.BlockNumber, tracing.BalanceChangeUnspecified)
 				statedb.SetSmiloPay(origin, new(big.Int).Exp(big.NewInt(2), big.NewInt(128), nil))
+
+				if test.Genesis.ExcessBlobGas != nil && test.Genesis.BlobGasUsed != nil {
+					excessBlobGas := eip4844.CalcExcessBlobGas(*test.Genesis.ExcessBlobGas, *test.Genesis.BlobGasUsed)
+					context.BlobBaseFee = eip4844.CalcBlobFee(excessBlobGas)
+				}
 
 				tracer, err := tracers.DefaultDirectory.New(name, new(tracers.Context), nil)
 				if err != nil {
 					t.Fatalf("failed to create %s: %v", name, err)
 				}
-				evm := vm.NewEVM(context, txContext, statedb, statedb, test.Genesis.Config, vm.Config{Tracer: tracer})
+				evm := vm.NewEVM(context, txContext, statedb, statedb, test.Genesis.Config, vm.Config{Tracer: tracer.Hooks})
+				statedb.SetLogger(tracer.Hooks)
 				msg, err := core.TransactionToMessage(tx, signer, context.BaseFee)
 				if err != nil {
 					t.Fatalf("failed to prepare transaction for tracing: %v", err)
 				}
 				st := core.NewStateTransition(evm, msg, new(core.GasPool).AddGas(tx.Gas()))
-				if _, err = st.TransitionDb(); err != nil {
+				tracer.OnTxStart(evm.GetVMContext(), tx, msg.From)
+				vmRet, err := st.TransitionDb()
+				if err != nil {
 					t.Fatalf("failed to execute transaction: %v", err)
 				}
+				tracer.OnTxEnd(&types.Receipt{GasUsed: vmRet.UsedGas}, nil)
 				res, err := tracer.GetResult()
 				if err != nil {
 					t.Fatalf("%s: failed to retrieve trace result: %v", name, err)

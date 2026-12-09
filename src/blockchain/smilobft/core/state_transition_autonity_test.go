@@ -1,6 +1,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"math/big"
 	"testing"
 
@@ -54,7 +55,7 @@ func testChargesExecutionGas(t *testing.T, feeCollector common.Address, engine f
 		gasPrice   = big.NewInt(1000)
 		statedb, _ = state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
 	)
-	statedb.AddBalance(sender, uint256.MustFromBig(balance), big.NewInt(0))
+	statedb.AddBalance(sender, uint256.MustFromBig(balance), big.NewInt(0), tracing.BalanceChangeUnspecified)
 	// PUSH1 1 PUSH1 0 SSTORE STOP
 	statedb.SetCode(contract, common.FromHex("0x600160005500"))
 

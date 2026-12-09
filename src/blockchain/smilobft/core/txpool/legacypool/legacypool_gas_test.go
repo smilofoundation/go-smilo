@@ -1,6 +1,7 @@
 package legacypool
 
 import (
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core"
 	"math/big"
 	"testing"
@@ -40,7 +41,7 @@ func TestPoolChecksSmiloPayOnAutonityChains(t *testing.T) {
 
 	key, _ := crypto.GenerateKey()
 	from := crypto.PubkeyToAddress(key.PublicKey)
-	statedb.AddBalance(from, uint256.NewInt(1000000000), big.NewInt(0))
+	statedb.AddBalance(from, uint256.NewInt(1000000000), big.NewInt(0), tracing.BalanceChangeUnspecified)
 
 	tx := pricedTransaction(0, 100000, big.NewInt(1), key)
 	require.Equal(t, core.ErrInsufficientSmiloPay, pool.AddRemote(tx))
@@ -57,7 +58,7 @@ func TestPoolWithoutGas(t *testing.T) {
 	defer pool.Stop()
 
 	key, _ := crypto.GenerateKey()
-	statedb.AddBalance(crypto.PubkeyToAddress(key.PublicKey), uint256.NewInt(1000), big.NewInt(0))
+	statedb.AddBalance(crypto.PubkeyToAddress(key.PublicKey), uint256.NewInt(1000), big.NewInt(0), tracing.BalanceChangeUnspecified)
 
 	require.Equal(t, core.ErrInvalidGasPrice, pool.AddRemote(pricedTransaction(0, 100000, big.NewInt(1), key)))
 	require.NoError(t, pool.AddRemote(pricedTransaction(0, 100000, big.NewInt(0), key)))
