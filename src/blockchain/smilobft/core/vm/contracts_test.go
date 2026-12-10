@@ -543,7 +543,8 @@ func TestReadCommittee(t *testing.T) {
 	// TODO(lorenzo) it would be better to actually deploy the autonity contract, store the committee from solidity and read it from here
 	// however I didn't find a way to deploy contract here yet, due to import loops and other complications
 	writeCommittee(expectedCommittee, stateDB, caller, committeeSlot)
-	committee := readCommittee(stateDB, caller, common.BytesToHash(committeeSlot))
+	committee, err := readCommittee(stateDB, caller, common.BytesToHash(committeeSlot))
+	require.NoError(t, err)
 
 	require.Equal(t, expectedCommittee, committee)
 
@@ -598,5 +599,23 @@ func TestUpgradeContract(t *testing.T) {
 			_, _, err := RunPrecompiledContract(&Upgrader{}, createInput(tests[i]), stdmath.MaxUint64, 3, evm, params.UpgradeManagerContractAddress)
 			require.Error(t, err, errBadUpgradeTarget)
 		}
+	})
+}
+
+// A committee which cannot be read (a state which is being closed gives zeros for the members and not for the size,
+// issue 184) is an error of the call and not a panic of the node.
+func TestReadCommitteeOfAGarbageStateIsAnError(t *testing.T) {
+	db := state.NewDatabase(triedb.NewDatabase(rawdb.NewMemoryDatabase(), nil), nil)
+	stateDB, err := state.New(common.Hash{}, db)
+	require.NoError(t, err)
+	caller := common.Address{0xca, 0xfe}
+	committeeSlot := common.BytesToHash(common.LeftPadBytes(big.NewInt(54465465).Bytes(), DataLen))
+
+	// the size slot says 3 members, the member slots are empty: zero address and no key
+	stateDB.SetState(caller, committeeSlot, common.BigToHash(big.NewInt(3)))
+	require.NotPanics(t, func() {
+		committee, err := readCommittee(stateDB, caller, committeeSlot)
+		require.Error(t, err)
+		require.Nil(t, committee)
 	})
 }

@@ -135,6 +135,7 @@ type worker struct {
 	recv   chan *Result
 
 	exitCh    chan struct{} // closed to end the result loop
+	updateDone chan struct{} // closed when the update loop has returned (nil if it was never started)
 	closeOnce sync.Once
 
 	resubmitIntervalCh chan time.Duration
@@ -207,6 +208,7 @@ func newWorker(config *Config, chainConfig *params.ChainConfig, engine consensus
 		// Subscribe events for blockchain
 		worker.chainHeadSub = eth.BlockChain().SubscribeChainHeadEvent(worker.chainHeadCh)
 		worker.chainSideSub = eth.BlockChain().SubscribeChainSideEvent(worker.chainSideCh)
+		worker.updateDone = make(chan struct{})
 		go worker.update()
 
 		go worker.wait()
@@ -364,13 +366,22 @@ func (self *worker) unregister(agent Agent) {
 }
 
 func (self *worker) update() {
+	defer close(self.updateDone)
 	defer self.txsSub.Unsubscribe()
 	defer self.chainHeadSub.Unsubscribe()
 	defer self.chainSideSub.Unsubscribe()
 
 	for {
+		// A closed worker builds no more work: a late event must not start a block on a chain which is stopping.
+		select {
+		case <-self.exitCh:
+			return
+		default:
+		}
 		// A real event arrived, process interesting content
 		select {
+		case <-self.exitCh:
+			return
 		// Handle ChainHeadEvent
 		case <-self.chainHeadCh:
 			if h, ok := self.engine.(consensus.Handler); ok {
@@ -427,9 +438,21 @@ func (self *worker) update() {
 	}
 }
 
-// close ends the result loop, the worker can't be used afterwards.
+// close ends the result loop and the update loop, the worker can't be used afterwards. It waits for the block which
+// the update loop may be building, so that nothing of the worker runs on the chain after the chain is stopped (the
+// block builder reads the state, and a state which is flushed and closed gives zeros: issue 184).
 func (self *worker) close() {
-	self.closeOnce.Do(func() { close(self.exitCh) })
+	self.closeOnce.Do(func() {
+		close(self.exitCh)
+		if self.updateDone == nil {
+			return
+		}
+		select {
+		case <-self.updateDone:
+		case <-time.After(30 * time.Second):
+			log.Warn("The block builder of the miner is still running after 30 seconds, closing without it")
+		}
+	})
 }
 
 func (self *worker) wait() {
