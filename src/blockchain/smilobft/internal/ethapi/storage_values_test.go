@@ -39,7 +39,8 @@ func TestGetStorageValues(t *testing.T) {
 	st.SetState(addr1, slot1, val1)
 	st.SetState(addr2, slot2, val2)
 	api := NewBlockChainAPI(&storageBackendMock{simBackendMock: newSimBackendMock(true), st: st})
-	latest := rpc.BlockNumberOrHashWithNumber(rpc.LatestBlockNumber)
+	latestBlock := rpc.BlockNumberOrHashWithNumber(rpc.LatestBlockNumber)
+	latest := &latestBlock
 
 	// Happy path: multiple addresses, multiple slots.
 	result, err := api.GetStorageValues(context.Background(), map[common.Address][]common.Hash{

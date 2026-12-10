@@ -242,6 +242,10 @@ func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common
 	// about the transaction and calling mechanisms. The access list of Berlin is
 	// prepared by the state transition.
 	vmenv := vm.NewEVM(blockContext, txContext, statedb, privateState, config, cfg)
+	if bc != nil && bc.jumpDestCache != nil {
+		// The JUMPDEST analysis of a code is shared by the transactions and the blocks (go-ethereum 1.17.4).
+		vmenv.SetJumpDestCache(bc.jumpDestCache)
+	}
 
 	// The tracer is told about the start and the end of the transaction, private ones included: the
 	// execution of the node which runs a private transaction is traced as any other. The receipt which

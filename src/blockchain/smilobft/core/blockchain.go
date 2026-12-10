@@ -247,7 +247,8 @@ type BlockChain struct {
 	triegc *prque.Prque[int64, common.Hash] // Priority queue mapping block numbers to tries to gc
 	gcproc time.Duration                    // Accumulates canonical block processing for trie dumping
 
-	txIndexer *txIndexer // Transaction indexer, might be nil if not enabled
+	txIndexer     *txIndexer       // Transaction indexer, might be nil if not enabled
+	jumpDestCache vm.JumpDestCache // Shared JUMPDEST analysis cache for block processing
 
 	hc               *HeaderChain
 	rmLogsFeed       event.Feed
@@ -340,6 +341,7 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 		chainConfig:   chainConfig,
 		cacheConfig:   cacheConfig,
 		db:            db,
+		jumpDestCache: NewJumpDestCache(),
 		triegc:        prque.New[int64, common.Hash](nil),
 		triedb:        triedb,
 		stateCache:    state.NewDatabase(triedb, nil),
@@ -1097,8 +1099,9 @@ func (bc *BlockChain) SnapSyncComplete(hash common.Hash) error {
 		}
 	}
 
-	// If all checks out, manually set the head block
+	// If all checks out, manually set the head block.
 	bc.mu.Lock()
+	rawdb.WriteHeadBlockHash(bc.db, hash)
 	bc.currentBlock.Store(block.Header())
 	headBlockGauge.Update(int64(block.NumberU64()))
 	// update the epoch header markers as well if the pivot block is an epoch head.

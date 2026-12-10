@@ -67,7 +67,7 @@ func (p *statePrefetcher) Prefetch(block *types.Block, statedb *state.StateDB, v
 			return // Also invalid block, bail out
 		}
 		statedb.SetTxContext(tx.Hash(), i)
-		if err := precacheTransaction(p.config, p.bc, nil, gaspool, statedb, vaultstatedb, header, tx, cfg); err != nil {
+		if err := precacheTransaction(p.config, p.bc, nil, gaspool, statedb, vaultstatedb, header, tx, p.bc.jumpDestCache, cfg); err != nil {
 			return // Ugh, something went horribly wrong, bail out
 		}
 		// If we're pre-byzantium, pre-load trie nodes for the intermediate root
@@ -84,7 +84,7 @@ func (p *statePrefetcher) Prefetch(block *types.Block, statedb *state.StateDB, v
 // precacheTransaction attempts to apply a transaction to the given state database
 // and uses the input parameters for its environment. The goal is not to execute
 // the transaction successfully, rather to warm up touched data slots.
-func precacheTransaction(config *params.ChainConfig, bc ChainContext, author *common.Address, gaspool *GasPool, statedb *state.StateDB, vaultstatedb *state.StateDB, header *types.Header, tx *types.Transaction, cfg vm.Config) error {
+func precacheTransaction(config *params.ChainConfig, bc ChainContext, author *common.Address, gaspool *GasPool, statedb *state.StateDB, vaultstatedb *state.StateDB, header *types.Header, tx *types.Transaction, jumpDestCache vm.JumpDestCache, cfg vm.Config) error {
 	// Convert the transaction into an executable message and pre-cache its sender
 	msg, err := TransactionToMessage(tx, types.MakeSigner(config, header.Number, header.Time), header.BaseFee)
 	if err != nil {
@@ -94,6 +94,9 @@ func precacheTransaction(config *params.ChainConfig, bc ChainContext, author *co
 	context := NewEVMBlockContext(header, bc, author)
 	txContext := NewEVMTxContext(msg)
 	vm := vm.NewEVM(context, txContext, statedb, vaultstatedb, config, cfg)
+	if jumpDestCache != nil {
+		vm.SetJumpDestCache(jumpDestCache)
+	}
 
 	_, err = ApplyMessage(vm, msg, gaspool)
 	return err

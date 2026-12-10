@@ -317,6 +317,7 @@ func (b *backendMock) SuggestGasTipCap(ctx context.Context) (*big.Int, error) {
 	return big.NewInt(42), nil
 }
 func (b *backendMock) BlobBaseFee(ctx context.Context) *big.Int { return big.NewInt(42) }
+func (b *backendMock) BaseFee(ctx context.Context) *big.Int     { return big.NewInt(42) }
 
 func (b *backendMock) CurrentHeader() *types.Header     { return b.current }
 func (b *backendMock) ChainConfig() *params.ChainConfig { return b.config }
@@ -337,7 +338,7 @@ func (b *backendMock) RPCTxSyncDefaultTimeout() time.Duration { return 20 * time
 func (b *backendMock) RPCTxSyncMaxTimeout() time.Duration     { return time.Minute }
 func (b *backendMock) RPCTxFeeCap() float64                   { return 0 }
 func (b *backendMock) UnprotectedAllowed() bool               { return false }
-func (b *backendMock) SetHead(number uint64)                  {}
+func (b *backendMock) SetHead(number uint64) error { return nil }
 func (b *backendMock) HeaderByNumber(ctx context.Context, number rpc.BlockNumber) (*types.Header, error) {
 	return nil, nil
 }

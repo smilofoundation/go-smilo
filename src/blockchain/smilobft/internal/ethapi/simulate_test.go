@@ -146,7 +146,7 @@ func TestSimulateCallLimits(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "too many calls:") {
 		t.Fatalf("total calls limit: got %v", err)
 	}
-	_, err = api.GetProof(context.Background(), common.Address{}, make([]string, maxGetProofKeys+1), rpc.BlockNumberOrHash{})
+	_, err = api.GetProof(context.Background(), common.Address{}, make([]string, maxGetProofKeys+1), &rpc.BlockNumberOrHash{})
 	if err == nil || !strings.Contains(err.Error(), "too many storage keys") {
 		t.Fatalf("proof keys limit: got %v", err)
 	}
