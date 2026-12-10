@@ -1,12 +1,19 @@
 # Sync with go-ethereum
 
-**TLDR:** go-smilo's node code is based on go-ethereum 1.10.18 (1.10.17 and 1.10.18 are `v1.10.17.0` and `v1.10.18.0`), synced from 1.9.7 so far. The Autonity releases up to 1.1.2 are ported (they are based on 1.10.16). Take go-ethereum one release at a time, and read the Merge parts of each (the engine API, Kiln, the authenticated RPC) as left out.
+**TLDR:** go-smilo's node code is based on go-ethereum 1.17.11 (the latest release, 2026-12-10), taken one release at a time: tags `v1.10.17.0` to `v1.10.26.0` (1.10 line, Merge parts left out), then `v1.11.0.0` to `v1.17.11.0` (the node itself, one commit and one tag per release). The Autonity releases up to 1.1.2 are ported. The sections below the status are the history of the plan: they say 1.10.18 or 1.10.26 where the sync stood when they were written. For how a release is ported now, see [Port go-ethereum to the node](geth-node-port.md); the list of tags is [Releases and tags](../releases.md).
 
 Go-ethereum's `go` directive moves with its releases (1.16 at 1.10.18, 1.17 at 1.10.19, 1.18 at 1.11.0, 1.19 at 1.12.0, 1.20 at 1.13.0, 1.21 at 1.14.0, 1.22 at 1.15.0, 1.23 at 1.16.0, 1.24 at 1.17.0): so does go-smilo's `go.mod`, one step at a time. Release 1.10.20 moves the command line of go-ethereum to `urfave/cli` v2, which touches every flag and command of `cmd/`.
 
 Read the [upgrade gotchas](../upgrade-gotchas.md) first.
 
-## Where things stand (checked 2026-12-04)
+## Where things stand (2026-12-10)
+
+- The node code is on go-ethereum 1.17.11 (`params/version.go`: `SmiloVersion` 1.17.11). Vendored go-ethereum packages are 1.17.11 (`vendor/modules.txt`), except a few older hand-maintained copies (`crypto/secp256k1`, with the coordinate checks of 1.16.9 and 1.17.0 added by hand).
+- Taken: Shanghai, Cancun and Prague, each gated by its fork time (`shanghaiTime`, `cancunTime`, `pragueTime`): a chain without the time behaves as before. Not taken: Osaka and Amsterdam, eth/69 and later (the node speaks eth/68 and snap/1), history modes, the new log index, verkle, pathdb for the node (it exists and is refused), abigen v2.
+- Open: the precompile result cache and the PGO interpreter dispatch (issue 184 is in the same area), the second state format (issue 182). The full list is at the end of [Port go-ethereum to the node](geth-node-port.md).
+- A new go-ethereum release: replay it as in that runbook, one commit, add its line to the release list, add to the [upgrade gotchas](../upgrade-gotchas.md).
+
+## Where things stood (checked 2026-12-04, history)
 
 - go-smilo node code: geth 1.10.18, Quorum 2.6.0 (`params/version.go`). Steps 1.9.8 to 1.10.18 are done.
 - Vendored go-ethereum packages (`common`, `crypto`, `rlp` and so on): 1.10.18 (`vendor/modules.txt`).
@@ -38,7 +45,7 @@ Read the [upgrade gotchas](../upgrade-gotchas.md) first.
 - Where a conflict involves private state, look at how Quorum resolved it: 21.4.0 (geth 1.9.20), 21.10.0 (1.9.25), 22.4.0 (1.10.0), 23.4.0 (1.10.3).
 - The vendored go-ethereum packages are the version of the last step, not of the next one: 1.9.16 needed the bump (`crypto.KeccakState`, `uint256`). Check `vendor/modules.txt`, and see below for how to change it.
 
-## Where the sync stands, and what 1.11.0 needs (2026-12-07)
+## Where the sync stood, and what 1.11.0 needed (2026-12-07, history)
 
 **TLDR:** go-smilo is synced with every go-ethereum release up to 1.10.26 (`v1.10.17.0` to `v1.10.26.0`). **1.11.0 is not a replay and a build fix: it asks for decisions.** A first try, kept as the local branch `feature/geth-1.11.0` (not pushed, "not for merge"), shows why.
 
