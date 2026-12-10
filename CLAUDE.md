@@ -20,7 +20,7 @@ All node code is in `src/blockchain/smilobft/`. The module is `go-smilo` and dep
 ## Tests
 
 ```
-go test $(go list ./src/blockchain/smilobft/... | grep -v '/consensus/test$')
+go test -timeout 30m $(go list ./src/blockchain/smilobft/... | grep -v '/consensus/test$')
 go test -tags faulty ./src/blockchain/smilobft/consensus/sport/smilobftcore/   # byzantine validators
 .github/scripts/consensus-tests.sh test '.'          # live Tendermint networks, hours
 make test-e2e                                        # real geth and blackbox processes
@@ -35,7 +35,10 @@ make test-regression                                 # Docker specs
 - Test traps:
   - The miner tests rewrite `miner/transactions.rlp`: `git checkout` it before a commit.
   - A new config key needs a line in `cmd/geth/testdata/config-keys.txt` (on purpose: `TestConfigKeys` refuses a config which the release before could not read).
-  - Flakes which pass alone (they fail only when the machine is saturated, for example in the parallel sweep of every package; run them alone three times before calling a failure real): `rpc` `TestWebsocketLargeRead` and `TestClientCancelWebsocket` (a connection reset in the dial of the test; not reproduced), `eth` `TestGraphDiamter`, `eth/downloader` `TestBeaconForkedSyncProgress68Full`, `TestMissingHeaderAttack68Light` and `testFailedSyncProgress`, `les/downloader` `TestFakedSyncProgress66Full`, `accounts/abi/bind` `TestGolangBindings`, `eth/catalyst` `TestEth2NewBlock`, `cmd/geth` `TestWSAttachWelcome`. Explained and fixed: `TestTendermintOneMalicious` (issue 184: the block builder of the miner ran after the stop of the chain, fixed in `worker.close()`), `TestTransactionPoolUnderpricingDynamicFee` (the test shim added remote transactions without waiting for the pool: it waits now). A flake which can be reproduced under load (`stress`: a busy loop on every core next to `go test -count=100`) has a cause: find it, do not rerun it.
+  - `eth` `TestGraphDiamter` builds a 1000 node network and takes about 200 seconds alone (the `eth` package 320): the default timeout of 10 minutes of `go test` is too short when the sweep loads the machine, so always give the sweep `-timeout 30m` (CI has 20m, `make test` 30m). It is not a hang.
+  - Flakes seen in a sweep which could NOT be reproduced one by one under load (a busy loop on every core next to `go test -count=...`; 12 to 160 runs each): `rpc` `TestWebsocketLargeRead` and `TestClientCancelWebsocket` (a connection reset in the dial of the test), `les/downloader` `TestFakedSyncProgress66Full` (once in about 22 package runs: "final progress mismatch"), `accounts/abi/bind` `TestGolangBindings`, `eth/catalyst` `TestEth2NewBlock`, `cmd/geth` `TestWSAttachWelcome`. They pass alone: run a failing one alone three times before calling the failure real, and say in the pull request that it is a known one.
+  - Explained and fixed (the cause is in the commit or the issue): `TestTendermintOneMalicious` (issue 184: the block builder of the miner ran after the stop of the chain), `TestTransactionPoolUnderpricingDynamicFee` (the test shim did not wait for the reorganization of the pool), `eth/downloader` `TestMissingHeaderAttack68Light` and `testFailedSyncProgress` (a header chain cache bug: the caches were filled before the batch was written), `TestBeaconForkedSyncProgress68Full` (a fixed wait of 3 seconds in the test), `eth` `TestGraphDiamter` (not a hang: 200 seconds alone, 980 under load: the timeout above).
+  - A flake which reproduces under load has a cause: find it, do not rerun it. Method: `go test -c`, then the binary with `-test.count=100` next to a busy loop (`sh -c 'while :; do :; done'`, two per core) in the directory of the package.
   - The Go build cache grows to hundreds of GB: `go clean -cache` when `df -h /` shows under 40G free.
 
 ## Working rules

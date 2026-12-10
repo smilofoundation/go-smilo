@@ -1349,8 +1349,8 @@ func testBeaconSync(t *testing.T, protocol uint, mode SyncMode) {
 				if bs := int(tester.chain.CurrentBlock().Number.Uint64()) + 1; bs != len(chain.blocks) {
 					t.Fatalf("synchronised blocks mismatch: have %v, want %v", bs, len(chain.blocks))
 				}
-			case <-time.NewTimer(time.Second * 3).C:
-				t.Fatalf("Failed to sync chain in three seconds")
+			case <-time.NewTimer(time.Minute).C:
+				t.Fatalf("Failed to sync chain in a minute")
 			}
 		})
 	}
@@ -1407,8 +1407,8 @@ func testBeaconForkedSyncProgress(t *testing.T, protocol uint, mode SyncMode) {
 			HighestBlock: uint64(len(chainA.blocks) - 1),
 			CurrentBlock: uint64(len(chainA.blocks) - 1),
 		})
-	case <-time.NewTimer(time.Second * 3).C:
-		t.Fatalf("Failed to sync chain in three seconds")
+	case <-time.NewTimer(time.Minute).C:
+		t.Fatalf("Failed to sync chain in a minute")
 	}
 
 	// Set the head to a second fork
@@ -1432,8 +1432,8 @@ func testBeaconForkedSyncProgress(t *testing.T, protocol uint, mode SyncMode) {
 			CurrentBlock:  uint64(len(chainB.blocks) - 1),
 			StartingBlock: 0,
 		})
-	case <-time.NewTimer(time.Second * 3).C:
-		t.Fatalf("Failed to sync chain in three seconds")
+	case <-time.NewTimer(time.Minute).C:
+		t.Fatalf("Failed to sync chain in a minute")
 	}
 }
 

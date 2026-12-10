@@ -32,10 +32,10 @@ vendor:
 	vend
 
 test: clean ## Run tests
-	go test ./src/blockchain/smilobft/... -timeout=10m
+	go test ./src/blockchain/smilobft/... -timeout=30m
 
 test-c: clean ## Run tests with coverage
-	go test ./src/blockchain/smilobft/... -timeout=15m -cover
+	go test ./src/blockchain/smilobft/... -timeout=30m -cover
 
 test-blackbox: clean ## Run tests
 	TEST_MODE=blackbox  go test -v -race ./src/blockchain/smilobft/core -test.run TestPrivateTransactionBlackbox
