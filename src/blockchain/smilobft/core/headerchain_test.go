@@ -17,19 +17,20 @@
 package core
 
 import (
-	"go-smilo/src/blockchain/smilobft/triedb"
-	"os"
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
+	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/log"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
-	"github.com/ethereum/go-ethereum/log"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
@@ -116,4 +117,46 @@ func TestHeaderInsertion(t *testing.T) {
 
 	// And B becomes even longer
 	testInsert(t, hc, chainB[107:128], CanonStatTy, nil, forker)
+}
+
+// A batch of headers which is not written (the import is interrupted) must leave nothing in the caches of the header
+// chain: HasHeader answers from them, and a synchronisation which follows would take such a header for a known ancestor
+// and fail with "missing parent" (the flake of TestMissingHeaderAttack68Light, found under load).
+func TestInterruptedHeaderImportLeavesNothingInTheCaches(t *testing.T) {
+	var (
+		db        = rawdb.NewMemoryDatabase()
+		genesis   = (&Genesis{BaseFee: big.NewInt(params.InitialBaseFee)}).MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
+		interrupt atomic.Bool
+	)
+	hc, err := NewHeaderChain(db, params.AllEthashProtocolChanges, ethash.NewFaker(), interrupt.Load)
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := makeHeaderChain(genesis.Header(), 32, ethash.NewFaker(), db, 10)
+
+	interrupt.Store(true)
+	if n, err := hc.WriteHeaders(headers); err == nil || n != 0 {
+		t.Fatalf("an interrupted import: got %d, %v, want 0 and an error", n, err)
+	}
+	for _, h := range headers {
+		if hc.HasHeader(h.Hash(), h.Number.Uint64()) {
+			t.Fatalf("header %d of an interrupted import is known", h.Number)
+		}
+		if hc.GetHeader(h.Hash(), h.Number.Uint64()) != nil {
+			t.Fatalf("header %d of an interrupted import is readable", h.Number)
+		}
+		if hc.GetTd(h.Hash(), h.Number.Uint64()) != nil {
+			t.Fatalf("total difficulty of header %d of an interrupted import is known", h.Number)
+		}
+	}
+	// The same headers are written when the import is not interrupted.
+	interrupt.Store(false)
+	if n, err := hc.WriteHeaders(headers); err != nil || n != len(headers) {
+		t.Fatalf("the import: got %d, %v, want %d", n, err, len(headers))
+	}
+	for _, h := range headers {
+		if !hc.HasHeader(h.Hash(), h.Number.Uint64()) || hc.GetHeader(h.Hash(), h.Number.Uint64()) == nil || hc.GetTd(h.Hash(), h.Number.Uint64()) == nil {
+			t.Fatalf("header %d is not known after the import", h.Number)
+		}
+	}
 }

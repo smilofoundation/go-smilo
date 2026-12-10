@@ -251,6 +251,8 @@ func (hc *HeaderChain) WriteHeaders(headers []*types.Header) (int, error) {
 		inserted    []rawdb.NumberHash      // Ephemeral lookup of number/hash for the chain
 		parentKnown = true                  // Set to true to force hc.HasHeader check the first iteration
 		batch       = hc.chainDb.NewBatch()
+		cached      []*types.Header // Headers and total difficulties for the caches, once the batch is written
+		cachedTd    []*big.Int
 	)
 	for i, header := range headers {
 		var hash common.Hash
@@ -271,12 +273,15 @@ func (hc *HeaderChain) WriteHeaders(headers []*types.Header) (int, error) {
 		if !alreadyKnown {
 			// Irrelevant of the canonical status, write the TD and header to the database.
 			rawdb.WriteTd(batch, hash, number, newTD)
-			hc.tdCache.Add(hash, new(big.Int).Set(newTD))
 
 			rawdb.WriteHeader(batch, header)
 			inserted = append(inserted, rawdb.NumberHash{Number: number, Hash: hash})
-			hc.headerCache.Add(hash, header)
-			hc.numberCache.Add(hash, number)
+			// The caches are filled after the batch is written: a batch which is not written (the import is
+			// interrupted) must not leave headers in them which the database does not have, as HasHeader answers
+			// from the caches and the next synchronisation would take such a header for a known ancestor
+			// (TestMissingHeaderAttack68Light, "missing parent 384").
+			cached = append(cached, header)
+			cachedTd = append(cachedTd, new(big.Int).Set(newTD))
 		}
 		parentKnown = alreadyKnown
 	}
@@ -288,6 +293,12 @@ func (hc *HeaderChain) WriteHeaders(headers []*types.Header) (int, error) {
 	// Commit to disk!
 	if err := batch.Write(); err != nil {
 		log.Crit("Failed to write headers", "error", err)
+	}
+	for i, header := range cached {
+		hash, number := inserted[i].Hash, inserted[i].Number
+		hc.tdCache.Add(hash, cachedTd[i])
+		hc.headerCache.Add(hash, header)
+		hc.numberCache.Add(hash, number)
 	}
 	return len(inserted), nil
 }
