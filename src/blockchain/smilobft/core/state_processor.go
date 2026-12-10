@@ -393,11 +393,10 @@ func ProcessBeaconBlockRoot(beaconRoot common.Hash, vmenv *vm.EVM, statedb *stat
 }
 
 // ProcessParentBlockHash stores the parent block hash in the history storage contract
-// as per EIP-2935.
+// as per EIP-2935. Like the beacon root call it is an unchecked system call: a
+// failure is ignored (as the specification says) instead of stopping the node.
 func ProcessParentBlockHash(prevHash common.Hash, vmenv *vm.EVM, statedb *state.StateDB) {
-	if _, err := systemCall(vmenv, statedb, params.HistoryStorageAddress, prevHash.Bytes()); err != nil {
-		panic(err)
-	}
+	_, _ = systemCall(vmenv, statedb, params.HistoryStorageAddress, prevHash.Bytes())
 }
 
 // ProcessWithdrawalQueue calls the EIP-7002 withdrawal queue contract.
