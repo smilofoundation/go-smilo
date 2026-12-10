@@ -73,11 +73,11 @@ gh api '/repos/ethereum/go-ethereum/security-advisories?per_page=100&state=publi
 
 ## 5. Versions
 
-In `params/version.go`: `AutonityVersion*` and `SmiloMinorPatch`. See `CLAUDE.md`.
+In `params/version.go`: `AutonityVersion*` and `SmiloMinorPatch`. See [Releases and tags](../releases.md).
 
 ## 6. Verify
 
-- All commands under "Tests" in `CLAUDE.md`. CI runs them all.
+- All commands under "Tests" in `CLAUDE.md` (the live consensus tests too). CI runs them all.
 - Check `go.mod`'s language version (1.15): `any`, generics and later library functions in replayed code do not compile.
 - A change of the genesis format of the contract changes three places which write one by hand: `consensus/test` (`makeGenesis`), `consensus/e2e` (`writeGenesis`) and, in the regression repository, `src/container/tendermint.go`. A test which stops a node for good needs `hookStopNodeForever`.
 - Ask what an old node and a new one share: a change of the header encoding or of the contract means an old network cannot be upgraded in place, and a mixed network of old and new binaries is not a test (say so in the pull request).

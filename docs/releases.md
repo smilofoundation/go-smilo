@@ -1,0 +1,117 @@
+# Releases and tags
+
+**TLDR:** the tag follows the go-ethereum base, not the Autonity version. The last line of the list below is the tag of the code in this tree: `params.TestVersionNumbersAreTheLastRelease` reads it and compares it with `params/version.go`, so a release which moves one and not the other fails the tests.
+
+## Rules
+
+- Tag format: `v<geth major>.<minor>.<patch>.<n>`, for example `v1.10.16.0`. `n` goes up with each release.
+- A new go-ethereum base starts again at `.0`.
+- Tags are annotated, with a message naming the Autonity version and the geth base.
+- Every tag gets a GitHub release, titled `Smilodon PoS - Autonity <version> (GETH <base>)`. The notes follow the shape in [Port go-ethereum to the node](runbooks/geth-node-port.md#release-notes).
+- `params/version.go` holds the numbers:
+  - `Version*` and `SmiloVersion*`: the go-ethereum base, set both. `geth version` prints `SmiloVersion*`.
+  - `AutonityVersion*`: the last Autonity release ported.
+  - `SmiloMinorPatch`: the `<n>` of the tag. Set it in the PR of the release.
+- `AutonityVersionTendermint` in `params/autonity_contract.go` names the family of the delegated proof of stake contract (`0.10.1`, where it began) and selects how a genesis is prepared. 0.12.0, 0.13.0 and 0.14.0 changed the contract and did not change it; change it only for a contract which the old genesis code cannot prepare.
+- A release adds one line to the list below, in the commit of the release.
+
+## Releases so far
+
+  - `v1.9.7.1`: Autonity 0.4.0
+  - `v1.9.7.2`: Autonity 0.6.0 (this commit still reports Autonity 0.2.1)
+  - `v1.9.7.3`: Autonity 0.7.0
+  - `v1.9.7.4`: Autonity 0.7.1
+  - `v1.10.16.1`: Autonity 0.10.1 (geth 1.10.16 itself is `v1.10.16.0`)
+  - `v1.10.16.2`: Autonity 0.12.0
+  - `v1.10.16.3`: Autonity 0.12.1
+  - `v1.10.16.4`: Autonity 0.12.2 (Autonity's testnets only: no change of the node)
+  - `v1.10.16.5`: Autonity 0.12.3
+  - `v1.10.16.6`: Autonity 0.13.0
+  - `v1.10.16.7`: Autonity 0.14.0
+  - `v1.10.16.8`: Autonity 0.14.1
+  - `v1.10.16.9`: Autonity 1.1.1
+  - `v1.10.16.10`: Autonity 1.1.2 (mainnet configuration of Autonity only: no change of the node)
+  - `v1.10.16.11`: Autonity 1.1.2 and the pull request #1091 of Autonity (future messages too far ahead are discarded)
+  - `v1.10.17.0`: go-ethereum 1.10.17 (Autonity stays 1.1.2)
+  - `v1.10.18.0`: go-ethereum 1.10.18 (Autonity stays 1.1.2)
+  - `v1.10.19.0`: go-ethereum 1.10.19 (Autonity stays 1.1.2)
+  - `v1.10.20.0`: go-ethereum 1.10.20 (Autonity stays 1.1.2)
+  - `v1.10.21.0`: go-ethereum 1.10.21 (Autonity stays 1.1.2)
+  - `v1.10.22.0`: go-ethereum 1.10.22 (Autonity stays 1.1.2)
+  - `v1.10.23.0`: go-ethereum 1.10.23 (Autonity stays 1.1.2)
+  - `v1.10.24.0`: go-ethereum 1.10.24 (Autonity stays 1.1.2)
+  - `v1.10.25.0`: go-ethereum 1.10.25 (Autonity stays 1.1.2)
+  - `v1.10.26.0`: go-ethereum 1.10.26 (Autonity stays 1.1.2)
+  - `v1.11.0.0`: go-ethereum 1.11.0, the node itself (Autonity stays 1.1.2)
+  - `v1.11.1.0`: go-ethereum 1.11.1, the node itself (Autonity stays 1.1.2)
+  - `v1.11.2.0`: go-ethereum 1.11.2, the node itself (Autonity stays 1.1.2)
+  - `v1.11.3.0`: go-ethereum 1.11.3, the node itself (Autonity stays 1.1.2)
+  - `v1.11.4.0`: go-ethereum 1.11.4, the node itself (Autonity stays 1.1.2)
+  - `v1.11.5.0`: go-ethereum 1.11.5, the node itself (Autonity stays 1.1.2)
+  - `v1.11.6.0`: go-ethereum 1.11.6, the node itself (Autonity stays 1.1.2)
+  - `v1.12.0.0`: go-ethereum 1.12.0, the node itself (Autonity stays 1.1.2)
+  - `v1.12.1.0`: go-ethereum 1.12.1, the node itself (Autonity stays 1.1.2)
+  - `v1.12.2.0`: go-ethereum 1.12.2, the node itself (Autonity stays 1.1.2)
+  - `v1.13.0.0`: go-ethereum 1.13.0, the node itself (Autonity stays 1.1.2)
+  - `v1.13.1.0`: go-ethereum 1.13.1, the node itself (Autonity stays 1.1.2)
+  - `v1.13.2.0`: go-ethereum 1.13.2, the node itself (Autonity stays 1.1.2)
+  - `v1.13.3.0`: go-ethereum 1.13.3, the node itself (Autonity stays 1.1.2)
+  - `v1.13.4.0`: go-ethereum 1.13.4, the node itself (Autonity stays 1.1.2)
+  - `v1.13.5.0`: go-ethereum 1.13.5, the node itself (Autonity stays 1.1.2)
+  - `v1.13.6.0`: go-ethereum 1.13.6, the node itself (Autonity stays 1.1.2)
+  - `v1.13.7.0`: go-ethereum 1.13.7, the node itself (Autonity stays 1.1.2)
+  - `v1.13.8.0`: go-ethereum 1.13.8, the node itself (Autonity stays 1.1.2)
+  - `v1.13.9.0`: go-ethereum 1.13.9, the node itself (Autonity stays 1.1.2)
+  - `v1.13.10.0`: go-ethereum 1.13.10, the node itself (Autonity stays 1.1.2)
+  - `v1.13.11.0`: go-ethereum 1.13.11, the node itself (Autonity stays 1.1.2)
+  - `v1.13.12.0`: go-ethereum 1.13.12, the node itself (Autonity stays 1.1.2)
+  - `v1.13.13.0`: go-ethereum 1.13.13, the node itself (Autonity stays 1.1.2)
+  - `v1.13.14.0`: go-ethereum 1.13.14, the node itself (Autonity stays 1.1.2)
+  - `v1.13.15.0`: go-ethereum 1.13.15, the node itself (Autonity stays 1.1.2)
+  - `v1.14.0.0`: go-ethereum 1.14.0, the node itself (Autonity stays 1.1.2)
+  - `v1.14.2.0`: go-ethereum 1.14.2, the node itself (Autonity stays 1.1.2)
+  - `v1.14.3.0`: go-ethereum 1.14.3, the node itself (Autonity stays 1.1.2)
+  - `v1.14.4.0`: go-ethereum 1.14.4, the node itself (Autonity stays 1.1.2)
+  - `v1.14.5.0`: go-ethereum 1.14.5, the node itself (Autonity stays 1.1.2)
+  - `v1.14.6.0`: go-ethereum 1.14.6, the node itself (Autonity stays 1.1.2)
+  - `v1.14.7.0`: go-ethereum 1.14.7, the node itself (Autonity stays 1.1.2)
+  - `v1.14.8.0`: go-ethereum 1.14.8, the node itself (Autonity stays 1.1.2)
+  - `v1.14.9.0`: go-ethereum 1.14.9, the node itself (Autonity stays 1.1.2)
+  - `v1.14.10.0`: go-ethereum 1.14.10, the node itself (Autonity stays 1.1.2)
+  - `v1.14.11.0`: go-ethereum 1.14.11, the node itself (Autonity stays 1.1.2)
+  - `v1.14.12.0`: go-ethereum 1.14.12, the node itself (Autonity stays 1.1.2)
+  - `v1.14.13.0`: go-ethereum 1.14.13, the node itself (Autonity stays 1.1.2)
+  - `v1.15.0.0`: go-ethereum 1.15.0, the node itself (Autonity stays 1.1.2)
+  - `v1.15.1.0`: go-ethereum 1.15.1, the node itself (Autonity stays 1.1.2)
+  - `v1.15.2.0`: go-ethereum 1.15.2, the node itself (Autonity stays 1.1.2)
+  - `v1.15.3.0`: go-ethereum 1.15.3, the node itself (Autonity stays 1.1.2)
+  - `v1.15.4.0`: go-ethereum 1.15.4, the node itself (Autonity stays 1.1.2)
+  - `v1.15.5.0`: go-ethereum 1.15.5, the node itself (Autonity stays 1.1.2)
+  - `v1.15.6.0`: go-ethereum 1.15.6, the node itself (Autonity stays 1.1.2)
+  - `v1.15.7.0`: go-ethereum 1.15.7, the node itself (Autonity stays 1.1.2)
+  - `v1.15.8.0`: go-ethereum 1.15.8, the node itself (Autonity stays 1.1.2)
+  - `v1.15.9.0`: go-ethereum 1.15.9, the node itself (Autonity stays 1.1.2)
+  - `v1.15.10.0`: go-ethereum 1.15.10, the node itself (Autonity stays 1.1.2)
+  - `v1.15.11.0`: go-ethereum 1.15.11, the node itself (Autonity stays 1.1.2)
+  - `v1.16.0.0`: go-ethereum 1.16.0, the node itself (Autonity stays 1.1.2)
+  - `v1.16.1.0`: go-ethereum 1.16.1, the node itself (Autonity stays 1.1.2)
+  - `v1.16.2.0`: go-ethereum 1.16.2, the node itself (Autonity stays 1.1.2)
+  - `v1.16.3.0`: go-ethereum 1.16.3, the node itself (Autonity stays 1.1.2)
+  - `v1.16.4.0`: go-ethereum 1.16.4, the node itself (Autonity stays 1.1.2)
+  - `v1.16.5.0`: go-ethereum 1.16.5, the node itself (Autonity stays 1.1.2)
+  - `v1.16.6.0`: go-ethereum 1.16.6, the node itself (Autonity stays 1.1.2)
+  - `v1.16.7.0`: go-ethereum 1.16.7, the node itself (Autonity stays 1.1.2)
+  - `v1.16.8.0`: go-ethereum 1.16.8, the node itself (Autonity stays 1.1.2)
+  - `v1.16.9.0`: go-ethereum 1.16.9, the node itself (Autonity stays 1.1.2)
+  - `v1.17.0.0`: go-ethereum 1.17.0, the node itself (Autonity stays 1.1.2)
+  - `v1.17.1.0`: go-ethereum 1.17.1, the node itself (Autonity stays 1.1.2)
+  - `v1.17.2.0`: go-ethereum 1.17.2, the node itself (Autonity stays 1.1.2)
+  - `v1.17.3.0`: go-ethereum 1.17.3, the node itself (Autonity stays 1.1.2)
+  - `v1.17.4.0`: go-ethereum 1.17.4, the node itself (Autonity stays 1.1.2)
+  - `v1.17.5.0`: go-ethereum 1.17.5, the node itself (Autonity stays 1.1.2)
+  - `v1.17.6.0`: go-ethereum 1.17.6, the node itself (Autonity stays 1.1.2)
+  - `v1.17.7.0`: go-ethereum 1.17.7, the node itself (Autonity stays 1.1.2)
+  - `v1.17.8.0`: go-ethereum 1.17.8, the node itself (Autonity stays 1.1.2)
+  - `v1.17.9.0`: go-ethereum 1.17.9, the node itself (Autonity stays 1.1.2)
+  - `v1.17.10.0`: go-ethereum 1.17.10, the node itself (Autonity stays 1.1.2)
+  - `v1.17.11.0`: go-ethereum 1.17.11, the node itself (Autonity stays 1.1.2)
