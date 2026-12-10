@@ -242,9 +242,15 @@ func NewEVM(blockCtx BlockContext, txCtx TxContext, statedb, privateState StateD
 	return evm
 }
 
-// SetJumpDestCache configures the analysis cache.
+// SetJumpDestCache configures a shared analysis cache. It is fronted by a
+// per-transaction map, so that eviction from the shared cache never causes the
+// same code to be re-analysed within a transaction.
 func (evm *EVM) SetJumpDestCache(jumpDests JumpDestCache) {
-	evm.jumpDests = jumpDests
+	if jumpDests == nil {
+		evm.jumpDests = newMapJumpDests()
+		return
+	}
+	evm.jumpDests = newLayeredJumpDests(jumpDests)
 }
 
 // Reset resets the EVM with a new transaction context.Reset
@@ -255,6 +261,11 @@ func (evm *EVM) SetJumpDestCache(jumpDests JumpDestCache) {
 func (evm *EVM) Reset(txCtx TxContext, statedb StateDB) {
 	evm.TxContext = txCtx
 	evm.StateDB = statedb
+
+	// Reset the per-tx jumpdest map
+	if jumpDests, ok := evm.jumpDests.(*layeredJumpDests); ok {
+		jumpDests.reset()
+	}
 }
 
 // Cancel cancels any running EVM operation. This may be called concurrently and
