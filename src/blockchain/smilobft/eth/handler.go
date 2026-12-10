@@ -381,7 +381,7 @@ func newHandler(config *handlerConfig) (*handler, error) {
 		return nil
 	}
 
-	h.txFetcher = fetcher.NewTxFetcher(validateMeta, addTxs, fetchTx, func(id string) { h.removePeer(id, p2p.DiscUselessPeer) })
+	h.txFetcher = fetcher.NewTxFetcher(h.chain, validateMeta, addTxs, fetchTx, func(id string) { h.removePeer(id, p2p.DiscUselessPeer) })
 	if cfg := h.chain.Config(); cfg.Istanbul != nil || cfg.SportDAO != nil || cfg.Tendermint != nil {
 		h.enodesWhitelist = rawdb.ReadEnodeWhitelist(h.database, h.EnableNodePermissionFlag).List
 		log.Warn("eth/handler.go, rawdb.ReadEnodeWhitelist, enodesWhitelist, ", "enodesWhitelist", h.enodesWhitelist)

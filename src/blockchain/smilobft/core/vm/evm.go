@@ -268,6 +268,11 @@ func (evm *EVM) Cancelled() bool {
 	return evm.abort.Load()
 }
 
+// isSystemCall reports whether the caller is the EIP-4788 style system address.
+func isSystemCall(caller common.Address) bool {
+	return caller == params.SystemAddress
+}
+
 // Call executes the contract associated with the addr with the given input as
 // parameters. It also handles any necessary value transfer required and takes
 // the necessary steps to create accounts and reverses the state in case of an
@@ -292,16 +297,16 @@ func (evm *EVM) Call(caller common.Address, addr common.Address, input []byte, g
 	if evm.depth > int(params.CallCreateDepth) {
 		return nil, gas, ErrDepth
 	}
+	syscall := isSystemCall(caller)
 
 	// Fail if we're trying to transfer more than the available balance
 	// transfer is only allowed on publicState, update it here to allow estimateGas to work
-	if !value.IsZero() && !evm.Context.CanTransfer(evm.StateDB, caller, value) {
+	if !syscall && !value.IsZero() && !evm.Context.CanTransfer(evm.StateDB, caller, value) {
 		log.Debug("EVM.Call, CanTransfer, ErrInsufficientBalance, ", "from", caller.Hex(), "to", addr.Hex(), "gas", gas, "value", value, "input", cmn.Bytes2Hex(input), "evm.smiloReadOnly", evm.smiloReadOnly, "IsPrivate", IsPrivate)
 		return nil, gas, ErrInsufficientBalance
 	}
 	snapshot := evm.StateDB.Snapshot()
 	p, isPrecompile := evm.precompile(addr)
-
 	if !evm.StateDB.Exist(addr) {
 		if !isPrecompile && evm.chainRules.IsEIP158 && value.IsZero() {
 			// Calling a non-existing account, don't do anything.
@@ -309,7 +314,10 @@ func (evm *EVM) Call(caller common.Address, addr common.Address, input []byte, g
 		}
 		evm.StateDB.CreateAccount(addr)
 	}
-	if evm.ChainConfig().IsSmilo {
+	// Perform the value transfer only in non-syscall mode.
+	if syscall {
+		// system calls carry no value and must not touch the system address
+	} else if evm.ChainConfig().IsSmilo {
 		// skip transfer if value /= 0 (see note: Quorum, States, and Value Transfer)
 		if !value.IsZero() {
 			if evm.smiloReadOnly && IsPrivate {
@@ -328,7 +336,6 @@ func (evm *EVM) Call(caller common.Address, addr common.Address, input []byte, g
 		evm.Context.Transfer(evm.StateDB, caller, addr, value, evm.Context.BlockNumber)
 		log.Trace("EVM.Call, Transfer, ", "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value, "smiloReadOnly", evm.smiloReadOnly)
 	}
-
 	if isPrecompile {
 		ret, gas, err = RunPrecompiledContract(p, input, gas, evm.Context.BlockNumber.Uint64(), evm, caller)
 	} else {
@@ -356,7 +363,6 @@ func (evm *EVM) Call(caller common.Address, addr common.Address, input []byte, g
 			if evm.Config.Tracer != nil && evm.Config.Tracer.OnGasChange != nil {
 				evm.Config.Tracer.OnGasChange(gas, 0, tracing.GasChangeCallFailedExecution)
 			}
-
 			gas = 0
 		}
 	}

@@ -208,7 +208,7 @@ func (w *worker) buildPayload(args *BuildPayloadArgs) (*Payload, error) {
 				} else {
 					log.Info("Error while generating work", "id", payload.id, "err", err)
 				}
-				timer.Reset(w.payloadRecommit())
+				timer.Reset(max(0, w.payloadRecommit()-time.Since(start)))
 			case <-payload.stop:
 				log.Info("Stopping work on payload", "id", payload.id, "reason", "delivery")
 				return

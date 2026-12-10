@@ -962,6 +962,12 @@ var (
 		Usage: "Comma-separated InfluxDB tags (key/values) attached to all measurements",
 		Value: metrics.DefaultConfig.InfluxDBTags,
 	}
+	// The vendored metrics.Config has no interval field: the flag is read in SetupMetrics.
+	MetricsInfluxDBIntervalFlag = &cli.DurationFlag{
+		Name:  "metrics.influxdb.interval",
+		Usage: "Interval between metrics reports to InfluxDB (with time unit, e.g. 10s)",
+		Value: 10 * time.Second,
+	}
 
 	// Quorum
 	// immutability threshold which can be passed as a parameter at geth start
@@ -2513,9 +2519,10 @@ func SetupMetrics(ctx *cli.Context) {
 		if enableExport {
 			tagsMap := SplitTagsFlag(ctx.String(MetricsInfluxDBTagsFlag.Name))
 
-			log.Info("Enabling metrics export to InfluxDB")
+			interval := ctx.Duration(MetricsInfluxDBIntervalFlag.Name)
+			log.Info("Enabling metrics export to InfluxDB", "interval", interval)
 
-			go influxdb.InfluxDBWithTags(metrics.DefaultRegistry, 10*time.Second, endpoint, database, username, password, "geth.", tagsMap)
+			go influxdb.InfluxDBWithTags(metrics.DefaultRegistry, interval, endpoint, database, username, password, "geth.", tagsMap)
 		}
 
 		if ctx.IsSet(MetricsHTTPFlag.Name) {
