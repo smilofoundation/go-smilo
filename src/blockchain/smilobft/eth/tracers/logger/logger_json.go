@@ -101,6 +101,9 @@ func (l *jsonLogger) OnExit(depth int, output []byte, gasUsed uint64, err error,
 	if depth > 0 {
 		return
 	}
+	if l.cfg.Limit != 0 && l.written.n > l.cfg.Limit {
+		return
+	}
 	type endLog struct {
 		Output  string              `json:"output"`
 		GasUsed math.HexOrDecimal64 `json:"gasUsed"`

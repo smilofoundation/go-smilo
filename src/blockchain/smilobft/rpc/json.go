@@ -335,6 +335,11 @@ func parsePositionalArguments(rawArgs json.RawMessage, types []reflect.Type) ([]
 	return args, nil
 }
 
+// isJSONNull reports whether raw is the JSON literal null.
+func isJSONNull(raw json.RawMessage) bool {
+	return string(bytes.TrimSpace(raw)) == "null"
+}
+
 func parseArgumentArray(dec *json.Decoder, types []reflect.Type) ([]reflect.Value, error) {
 	args := make([]reflect.Value, 0, len(types))
 	for i := 0; dec.More(); i++ {
@@ -342,11 +347,17 @@ func parseArgumentArray(dec *json.Decoder, types []reflect.Type) ([]reflect.Valu
 			return args, fmt.Errorf("too many arguments, want at most %d", len(types))
 		}
 		argval := reflect.New(types[i])
-		if err := dec.Decode(argval.Interface()); err != nil {
+		// Read the raw element first: a null for a required (non-pointer) argument
+		// is a missing value, not a request for the zero value.
+		var elem json.RawMessage
+		if err := dec.Decode(&elem); err != nil {
 			return args, fmt.Errorf("invalid argument %d: %v", i, err)
 		}
-		if argval.IsNil() && types[i].Kind() != reflect.Ptr {
+		if types[i].Kind() != reflect.Ptr && isJSONNull(elem) {
 			return args, fmt.Errorf("missing value for required argument %d", i)
+		}
+		if err := json.Unmarshal(elem, argval.Interface()); err != nil {
+			return args, fmt.Errorf("invalid argument %d: %v", i, err)
 		}
 		args = append(args, argval.Elem())
 	}

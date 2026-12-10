@@ -901,7 +901,12 @@ func (api *DebugAPI) TraceTransaction(ctx context.Context, hash common.Hash, con
 // after executing the specified block. However, if a transaction index is provided,
 // the trace will be conducted on the state before executing that transaction
 // within the specified block (the state the transaction ran on).
-func (api *DebugAPI) TraceCall(ctx context.Context, args ethapi.CallArgs, blockNrOrHash rpc.BlockNumberOrHash, config *TraceCallConfig) (interface{}, error) {
+// If no block is specified, the latest block is used.
+func (api *DebugAPI) TraceCall(ctx context.Context, args ethapi.CallArgs, blockArg *rpc.BlockNumberOrHash, config *TraceCallConfig) (interface{}, error) {
+	blockNrOrHash := rpc.BlockNumberOrHashWithNumber(rpc.LatestBlockNumber)
+	if blockArg != nil {
+		blockNrOrHash = *blockArg
+	}
 	var traceConfig *TraceConfig
 	if config != nil {
 		traceConfig = &config.TraceConfig

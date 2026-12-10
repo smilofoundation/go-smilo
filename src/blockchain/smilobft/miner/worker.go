@@ -686,6 +686,12 @@ func (self *worker) commitNewWork(timestamp int64) {
 		log.Error("Failed to finalize block for sealing", "err", err)
 		return
 	}
+	// Check for db errors. If anything happened during the mining or IntermediateRoot, such as a
+	// weird flush or a trie node missing, do not seal a block built on it.
+	if dbErr := work.state.Error(); dbErr != nil {
+		log.Error("State read failed while building the block for sealing", "err", dbErr)
+		return
+	}
 	// We only care about logging if we're actually mining.
 	if atomic.LoadInt32(&self.mining) == 1 {
 		log.Info("Commit new mining work", "number", work.Block.Number(), "txs", work.tcount, "uncles", len(uncles), "elapsed", common.PrettyDuration(time.Since(tstart)))
