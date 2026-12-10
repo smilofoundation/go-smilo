@@ -1177,7 +1177,7 @@ func (diff *StateOverride) Apply(state vm.SmiloAPIState, header *types.Header, p
 // BlockOverrides is a set of header fields to override.
 type BlockOverrides struct {
 	Number        *hexutil.Big
-	Difficulty    *hexutil.Big // No-op if we're simulating post-merge calls.
+	Difficulty    *hexutil.Big // No-op post-merge outside eth_simulateV1, which rejects it.
 	Time          *hexutil.Uint64
 	GasLimit      *hexutil.Uint64
 	FeeRecipient  *common.Address
@@ -1439,6 +1439,9 @@ func DoCall(ctx context.Context, b Backend, args TransactionArgs, blockNrOrHash 
 // Note, this function doesn't make and changes in the state/blockchain and is
 // useful to execute and retrieve values.
 func (s *BlockChainAPI) Call(ctx context.Context, args TransactionArgs, blockNrOrHash *rpc.BlockNumberOrHash, overrides *StateOverride, blockOverrides *BlockOverrides) (hexutil.Bytes, error) {
+	if err := args.checkBlobFeeCap(); err != nil {
+		return nil, err
+	}
 	if blockNrOrHash == nil {
 		latest := rpc.BlockNumberOrHashWithNumber(rpc.LatestBlockNumber)
 		blockNrOrHash = &latest
@@ -1820,6 +1823,9 @@ func DoEstimateGas(ctx context.Context, b Backend, args TransactionArgs, blockNr
 // configuration (if non-zero).
 // Note: Required blob gas is not computed in this method.
 func (s *BlockChainAPI) EstimateGas(ctx context.Context, args TransactionArgs, blockNrOrHash *rpc.BlockNumberOrHash, overrides *StateOverride) (hexutil.Uint64, error) {
+	if err := args.checkBlobFeeCap(); err != nil {
+		return 0, err
+	}
 	bNrOrHash := rpc.BlockNumberOrHashWithNumber(rpc.LatestBlockNumber)
 	if blockNrOrHash != nil {
 		bNrOrHash = *blockNrOrHash
@@ -2877,7 +2883,9 @@ func (api *DebugAPI) SeedHash(ctx context.Context, number uint64) (string, error
 	return fmt.Sprintf("%#x", ethash.SeedHash(number)), nil
 }
 
-// ChaindbProperty returns leveldb properties of the key-value database.
+// ChaindbProperty returns the internal statistics of the chain's key-value
+// database as human-readable text. The output format depends on the backing
+// engine (LevelDB here).
 func (api *DebugAPI) ChaindbProperty() (string, error) {
 	return api.b.ChainDb().Stat()
 }

@@ -141,3 +141,19 @@ func TestCreateFromNonceMaxOverflows(t *testing.T) {
 	require.Equal(t, vm.ErrNonceUintOverflow, err)
 	require.Equal(t, uint64(math.MaxUint64), statedb.GetNonce(sender), "the nonce did not wrap")
 }
+
+// go-ethereum 1.17.9: a message with a blob fee cap is refused before Cancun, with the error of the blob hashes
+// check (eth_simulateV1 and debug_traceCall can carry a lone cap).
+func TestBlobFeeCapRefusedBeforeCancun(t *testing.T) {
+	var (
+		sender = common.HexToAddress("0x1111")
+		header = &types.Header{Number: big.NewInt(100), Time: 1, Difficulty: big.NewInt(1), GasLimit: 1000000}
+	)
+	statedb, _ := state.New(common.Hash{}, state.NewDatabaseForTesting())
+	msg := newTestMessage(sender, &common.Address{2}, 0, new(big.Int), 21000, new(big.Int), new(big.Int), new(big.Int), nil, nil, true)
+	msg.BlobGasFeeCap = big.NewInt(1)
+	evm := vm.NewEVM(NewEVMBlockContext(header, nil, &common.Address{}), NewEVMTxContext(msg), statedb, statedb, params.TestChainConfig, vm.Config{})
+	_, err := ApplyMessage(evm, msg, new(GasPool).AddGas(header.GasLimit))
+	require.Error(t, err)
+	require.True(t, errors.Is(err, ErrTxTypeNotSupported), "%v", err)
+}

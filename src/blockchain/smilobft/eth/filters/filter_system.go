@@ -21,6 +21,7 @@ package filters
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -332,6 +333,15 @@ func (es *EventSystem) SubscribeLogs(crit smilobft.FilterQuery, logs chan []*typ
 		to = rpc.BlockNumber(crit.ToBlock.Int64())
 	}
 
+	// The earliest block is the genesis here: the node has no history pruning.
+	if from == rpc.EarliestBlockNumber {
+		from = 0
+		crit.FromBlock = big.NewInt(0)
+	}
+	if to == rpc.EarliestBlockNumber {
+		to = 0
+		crit.ToBlock = big.NewInt(0)
+	}
 	// only interested in pending logs
 	if from == rpc.PendingBlockNumber && to == rpc.PendingBlockNumber {
 		return es.subscribePendingLogs(crit, logs), nil

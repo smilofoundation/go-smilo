@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -389,6 +390,92 @@ func TestSimulateV1Errors(t *testing.T) {
 	}
 }
 
+// A call from a sender with the nonce 2^64-1 fails in both validation modes (EIP-2681): without validation the
+// nonce would wrap.
+func TestSimulateV1NonceLimit(t *testing.T) {
+	maxNonce := hexutil.Uint64(^uint64(0))
+	for _, validate := range []bool{false, true} {
+		_, err := simulate(t, newSimBackendMock(false), simOpts{Validation: validate, BlockStateCalls: []simBlock{{
+			StateOverrides: &StateOverride{simSender: OverrideAccount{Nonce: &maxNonce}},
+			Calls:          []TransactionArgs{simCall(simSender, simBalance, 0)},
+		}}})
+		if err == nil || !strings.Contains(err.Error(), core.ErrNonceMax.Error()) {
+			t.Errorf("validation=%v: error %v, want %v", validate, err, core.ErrNonceMax)
+		}
+	}
+}
+
+// Logs which are dropped because their call or call frame failed do not use a log index, so the indices match
+// the ones in receipts.
+func TestSimulateV1LogIndex(t *testing.T) {
+	var (
+		emitter = common.HexToAddress("0xc0de000000000000000000000000000000000002")
+		outer   = common.HexToAddress("0xc0de000000000000000000000000000000000003")
+		invalid = common.HexToAddress("0xc0de000000000000000000000000000000000004")
+		// PUSH1 0 PUSH1 0 LOG0 STOP
+		emitterCode = hexutil.Bytes(common.FromHex("60006000a000"))
+		// LOG0, CALL(gas, reverter, 0, 0, 0, 0, 0) POP, LOG0, STOP
+		outerCode = hexutil.Bytes(common.FromHex("60006000a060006000600060006000" + "73" + strings.TrimPrefix(simReverter.Hex(), "0x") + "5af150" + "60006000a000"))
+		// PUSH1 0 PUSH1 0 LOG0 INVALID
+		invalidCode = hexutil.Bytes(common.FromHex("60006000a0fe"))
+		// INVALID uses all the gas of its call.
+		invalidGas = hexutil.Uint64(100_000)
+		failing    = simCall(simSender, invalid, 0)
+	)
+	failing.Gas = &invalidGas
+	for name, test := range map[string]struct {
+		calls []TransactionArgs
+		want  []uint
+	}{
+		"failed call before a successful one": {[]TransactionArgs{simCall(simSender, simReverter, 0), simCall(simSender, emitter, 0)}, []uint{0}},
+		"failed call without revert":          {[]TransactionArgs{failing, simCall(simSender, emitter, 0)}, []uint{0}},
+		"reverted inner frame":                {[]TransactionArgs{simCall(simSender, outer, 0)}, []uint{0, 1}},
+		"indices continue across calls": {[]TransactionArgs{simCall(simSender, emitter, 0), simCall(simSender, simReverter, 0),
+			simCall(simSender, emitter, 0)}, []uint{0, 1}},
+	} {
+		res, err := simulate(t, newSimBackendMock(false), simOpts{BlockStateCalls: []simBlock{{
+			StateOverrides: &StateOverride{
+				emitter: OverrideAccount{Code: &emitterCode},
+				outer:   OverrideAccount{Code: &outerCode},
+				invalid: OverrideAccount{Code: &invalidCode},
+			},
+			Calls: test.calls,
+		}}})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var have []uint
+		for _, call := range callResults(t, res[0]) {
+			for _, log := range call.Logs {
+				have = append(have, log.Index)
+			}
+		}
+		if !reflect.DeepEqual(have, test.want) {
+			t.Errorf("%s: log indices %v, want %v", name, have, test.want)
+		}
+	}
+}
+
+// A difficulty override is refused when the base header has no difficulty (post-merge): it would be a no-op there.
+func TestSimulateV1DifficultyOverride(t *testing.T) {
+	opts := simOpts{BlockStateCalls: []simBlock{{BlockOverrides: &BlockOverrides{Difficulty: (*hexutil.Big)(big.NewInt(7))}}}}
+
+	res, err := simulate(t, newSimBackendMock(false), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if have := res[0]["difficulty"].(*hexutil.Big); have.ToInt().Int64() != 7 {
+		t.Errorf("difficulty %v, want 7", have)
+	}
+	b := newSimBackendMock(false)
+	b.base.Difficulty = new(big.Int)
+	_, err = simulate(t, b, opts)
+	var invalid *invalidParamsError
+	if !errors.As(err, &invalid) {
+		t.Errorf("post-merge base: error %v, want invalid params", err)
+	}
+}
+
 // A private transaction is refused: the simulation runs on the public state only. The refusal is before anything
 // runs, wherever in the request the call is.
 func TestSimulateV1RefusesPrivate(t *testing.T) {
@@ -540,8 +627,13 @@ func TestSimulateV1BaseFee(t *testing.T) {
 			Calls:          []TransactionArgs{call},
 		}}}
 	}
-	// no London: no base fee
-	res, err := simulate(t, newSimBackendMock(false), opts(false, nil))
+	// no London: no base fee. A call with a fee cap is refused there (go-ethereum 1.17.9: the fee fields of
+	// EIP-1559 are not valid before London), so this call has none.
+	legacy := simOpts{BlockStateCalls: []simBlock{{Calls: []TransactionArgs{simCall(simSender, simBaseFee, 0)}}}}
+	if _, err := simulate(t, newSimBackendMock(false), opts(false, nil)); err == nil {
+		t.Error("a call with maxFeePerGas before London is accepted")
+	}
+	res, err := simulate(t, newSimBackendMock(false), legacy)
 	if err != nil {
 		t.Fatal(err)
 	}
