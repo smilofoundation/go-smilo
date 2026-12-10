@@ -141,7 +141,7 @@ func testPrestateDiffTracer(tracerName string, dirPath string, t *testing.T) {
 			config.IsSmilo = true
 			evm := vm.NewEVM(context, txContext, statedb, statedb, &config, vm.Config{Tracer: tracer.Hooks})
 			statedb.SetLogger(tracer.Hooks)
-			msg, err := core.TransactionToMessage(tx, signer, nil)
+			msg, err := core.TransactionToMessage(tx, signer, context.BaseFee)
 			if err != nil {
 				t.Fatalf("failed to prepare transaction for tracing: %v", err)
 			}
