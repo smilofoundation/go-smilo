@@ -1466,15 +1466,23 @@ var bindTests = []struct {
 
 		resCh, stopCh := make(chan uint64), make(chan struct{})
 
+		// Subscribe before the first event is raised: a subscription made in the goroutine below
+		// could be registered after sim.Commit() and miss the event (seen on loaded machines).
+		barSink := make(chan *OverloadBar)
+		sub, err := contract.WatchBar(nil, barSink)
+		if err != nil {
+			t.Fatalf("Failed to subscribe to bar: %v", err)
+		}
+		defer sub.Unsubscribe()
+
+		bar0Sink := make(chan *OverloadBar0)
+		sub0, err := contract.WatchBar0(nil, bar0Sink)
+		if err != nil {
+			t.Fatalf("Failed to subscribe to bar0: %v", err)
+		}
+		defer sub0.Unsubscribe()
+
 		go func() {
-			barSink := make(chan *OverloadBar)
-			sub, _ := contract.WatchBar(nil, barSink)
-			defer sub.Unsubscribe()
-
-			bar0Sink := make(chan *OverloadBar0)
-			sub0, _ := contract.WatchBar0(nil, bar0Sink)
-			defer sub0.Unsubscribe()
-
 			for {
 				select {
 				case ev := <-barSink:
