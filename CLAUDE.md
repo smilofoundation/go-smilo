@@ -32,6 +32,7 @@ make test-regression                                 # Docker specs
 - A batch of releases is verified on its head commit only: say so in the release notes, and do not claim that each commit alone passed the live tests.
 - The Docker specs are a separate repository, cloned into `src/blockchain/regression`. Never add it to a go-smilo commit.
 - A change which needs new specs needs a branch of the same name there. CI picks it up. Merge it no later than the go-smilo branch.
+- A Docker spec which fails in a `BeforeEach` with "Bind for 0.0.0.0:<port> failed: port is already allocated" is not a node bug: the host port was taken between the moment the harness chose it and the bind of docker. The harness catches it (`container/ports.go`, `Start`: it removes the container, takes other ports and starts again, up to 5 times, and logs "A host port was taken before docker could bind it"). If the warning shows in a log, that is the retry working; if the spec still fails, look at the other error.
 - Test traps:
   - The miner tests rewrite `miner/transactions.rlp`: `git checkout` it before a commit.
   - A new config key needs a line in `cmd/geth/testdata/config-keys.txt` (on purpose: `TestConfigKeys` refuses a config which the release before could not read).
