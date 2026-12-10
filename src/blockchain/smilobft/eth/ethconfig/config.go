@@ -109,6 +109,7 @@ var Defaults = Config{
 
 	TxSyncDefaultTimeout: 20 * time.Second,
 	TxSyncMaxTimeout:     1 * time.Minute,
+	RangeLimit:           0,
 
 	Sport:    *sport.DefaultConfig,
 	Istanbul: *istanbul.DefaultConfig,
@@ -288,6 +289,9 @@ type Config struct {
 	// EIP-7966: eth_sendRawTransactionSync timeouts
 	TxSyncDefaultTimeout time.Duration `toml:",omitempty"`
 	TxSyncMaxTimeout     time.Duration `toml:",omitempty"`
+
+	// RangeLimit restricts the maximum range (end - start) for range queries.
+	RangeLimit uint64 `toml:",omitempty"`
 }
 
 type Mode uint

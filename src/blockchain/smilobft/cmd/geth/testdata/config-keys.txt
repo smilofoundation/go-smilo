@@ -36,6 +36,7 @@
 [Eth.Miner] GasPrice
 [Eth.Miner] Recommit
 [Eth.Miner] Noverify
+[Eth.Miner] MaxBlobsPerBlock
 [Eth.Ethash] CacheDir
 [Eth.Ethash] CachesInMem
 [Eth.Ethash] CachesOnDisk

@@ -816,7 +816,11 @@ func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, c
 		}
 		// Checking against the blob gas limit: it is checked at block validation time and not during the execution,
 		// so core.ApplyTransaction does not return an error if the transaction has too many blobs.
-		if (env.blobs+len(sidecar.Blobs))*params.BlobTxBlobGasPerBlob > params.MaxBlobGasPerBlock {
+		maxBlobs := params.MaxBlobGasPerBlock / params.BlobTxBlobGasPerBlob
+		if env.config != nil && env.config.MaxBlobsPerBlock != 0 {
+			maxBlobs = env.config.MaxBlobsPerBlock
+		}
+		if env.blobs+len(sidecar.Blobs) > maxBlobs {
 			return errors.New("max data blobs reached"), nil
 		}
 	}

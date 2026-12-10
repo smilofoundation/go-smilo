@@ -299,6 +299,7 @@ func NewDatabaseWithFreezer(db ethdb.KeyValueStore, ancient string, namespace st
 	}
 
 	return &freezerdb{
+		readOnly:      readonly,
 		ancientRoot:   ancient,
 		KeyValueStore: db,
 		chainFreezer:  frdb,

@@ -346,7 +346,7 @@ func TestSimulateV1Revert(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := callResults(t, res[0])
-	if calls[0].Status != 0 || calls[0].Error == nil || calls[0].Error.Code != errCodeReverted {
+	if calls[0].Status != 0 || calls[0].Error == nil || calls[0].Error.Code != 3 {
 		t.Errorf("revert call: %+v", calls[0])
 	}
 	if calls[1].Status != 1 || calls[1].Error != nil {

@@ -538,6 +538,6 @@ func (dl *diffLayer) StorageList(accountHash common.Hash) ([]common.Hash, bool) 
 	}
 	sort.Slice(storageList, func(i, j int) bool { return storageList[i].Cmp(storageList[j]) < 0 })
 	dl.storageList[accountHash] = storageList
-	dl.memory += uint64(len(dl.storageList)*common.HashLength + common.HashLength)
+	dl.memory += uint64(len(storageList)*common.HashLength + common.HashLength)
 	return storageList, destructed
 }
