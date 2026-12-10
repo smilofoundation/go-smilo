@@ -476,6 +476,17 @@ type StructLogRes struct {
 	RefundCounter uint64             `json:"refund,omitempty"`
 }
 
+// formatMemoryWord renders one 32 byte memory word with the 0x prefix; the last
+// word of the memory is padded with zeroes to 32 bytes.
+func formatMemoryWord(chunk []byte) string {
+	if len(chunk) == 32 {
+		return hexutil.Encode(chunk)
+	}
+	var word [32]byte
+	copy(word[:], chunk)
+	return hexutil.Encode(word[:])
+}
+
 // formatLogs formats EVM returned structured logs for json output
 func formatLogs(logs []StructLog) []StructLogRes {
 	formatted := make([]StructLogRes, len(logs))
@@ -506,14 +517,14 @@ func formatLogs(logs []StructLog) []StructLogRes {
 				if end > len(trace.Memory) {
 					end = len(trace.Memory)
 				}
-				memory = append(memory, fmt.Sprintf("%x", trace.Memory[i:end]))
+				memory = append(memory, formatMemoryWord(trace.Memory[i:end]))
 			}
 			formatted[index].Memory = &memory
 		}
 		if len(trace.Storage) > 0 {
 			storage := make(map[string]string)
 			for i, storageValue := range trace.Storage {
-				storage[fmt.Sprintf("%x", i)] = fmt.Sprintf("%x", storageValue)
+				storage[i.Hex()] = storageValue.Hex()
 			}
 			formatted[index].Storage = &storage
 		}

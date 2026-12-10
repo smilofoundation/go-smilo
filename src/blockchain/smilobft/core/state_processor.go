@@ -75,7 +75,7 @@ func (p *StateProcessor) SetProtocolContracts(contract *autonity_tendermint_0130
 func (p *StateProcessor) Process(block *types.Block, statedb, privateState *state.StateDB, cfg vm.Config) (types.Receipts, types.Receipts, []*types.Log, uint64, *types.Epoch, *types.ContractsConfig, error) {
 
 	var (
-		receipts types.Receipts
+		receipts = make(types.Receipts, 0, len(block.Transactions()))
 		usedGas  = new(uint64)
 		header   = block.Header()
 		allLogs  []*types.Log
