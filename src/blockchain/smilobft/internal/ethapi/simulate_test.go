@@ -17,11 +17,15 @@
 package ethapi
 
 import (
+	"context"
+	"strings"
 	"math/big"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/rpc"
 )
 
 func TestSimulateSanitizeBlockOrder(t *testing.T) {
@@ -122,4 +126,47 @@ func newInt(n int64) *hexutil.Big {
 func newUint64(n uint64) *hexutil.Uint64 {
 	v := hexutil.Uint64(n)
 	return &v
+}
+
+// TestSimulateCallLimits checks that eth_simulateV1 and eth_getProof refuse
+// requests which are too big before they touch the backend.
+func TestSimulateCallLimits(t *testing.T) {
+	api := &BlockChainAPI{}
+	calls := func(n int) []TransactionArgs { return make([]TransactionArgs, n) }
+
+	_, err := api.SimulateV1(context.Background(), simOpts{BlockStateCalls: []simBlock{{Calls: calls(maxSimulateCallsPerBlock + 1)}}}, nil)
+	if err == nil || !strings.Contains(err.Error(), "too many calls in block") {
+		t.Fatalf("calls per block limit: got %v", err)
+	}
+	var blocks []simBlock
+	for i := 0; i < 3; i++ {
+		blocks = append(blocks, simBlock{Calls: calls(maxSimulateCallsPerBlock)})
+	}
+	_, err = api.SimulateV1(context.Background(), simOpts{BlockStateCalls: blocks}, nil)
+	if err == nil || !strings.Contains(err.Error(), "too many calls:") {
+		t.Fatalf("total calls limit: got %v", err)
+	}
+	_, err = api.GetProof(context.Background(), common.Address{}, make([]string, maxGetProofKeys+1), rpc.BlockNumberOrHash{})
+	if err == nil || !strings.Contains(err.Error(), "too many storage keys") {
+		t.Fatalf("proof keys limit: got %v", err)
+	}
+}
+
+func TestGasBudget(t *testing.T) {
+	b := newGasBudget(100)
+	if got := b.cap(150); got != 100 {
+		t.Fatalf("cap: got %d, want 100", got)
+	}
+	if err := b.consume(60); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.cap(80); got != 40 {
+		t.Fatalf("cap after consume: got %d, want 40", got)
+	}
+	if err := b.consume(41); err == nil {
+		t.Fatal("consume above the budget must fail")
+	}
+	if got := newGasBudget(0).cap(1 << 62); got != 1<<62 {
+		t.Fatalf("zero cap must be unlimited, got %d", got)
+	}
 }

@@ -251,6 +251,11 @@ func (b *tableBatchWithReader) Write() error {
 	return b.batch.Write()
 }
 
+// Close closes the batch and releases all associated resources.
+func (b *tableBatchWithReader) Close() {
+	b.batch.Close()
+}
+
 // Reset resets the batch for reuse.
 func (b *tableBatchWithReader) Reset() {
 	b.batch.Reset()
@@ -313,6 +318,11 @@ func (b *tableBatch) Write() error {
 // Reset resets the batch for reuse.
 func (b *tableBatch) Reset() {
 	b.batch.Reset()
+}
+
+// Close closes the batch and releases all associated resources.
+func (b *tableBatch) Close() {
+	b.batch.Close()
 }
 
 // tableReplayer is a wrapper around a batch replayer which truncates

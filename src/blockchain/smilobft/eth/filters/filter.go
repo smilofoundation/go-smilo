@@ -163,6 +163,9 @@ func (f *Filter) Logs(ctx context.Context) ([]*types.Log, error) {
 		return nil, err
 	}
 
+	if f.begin > f.end {
+		return nil, errInvalidBlockRange
+	}
 	if f.rangeLimit != 0 && f.end > f.begin && uint64(f.end-f.begin) > f.rangeLimit {
 		return nil, fmt.Errorf("exceed maximum block range: %d", f.rangeLimit)
 	}

@@ -427,6 +427,19 @@ func TestInvalidGetRangeLogsRequest(t *testing.T) {
 	}
 }
 
+// TestInvalidRangeFilter tests that a range filter whose begin is after its end fails.
+func TestInvalidRangeFilter(t *testing.T) {
+	t.Parallel()
+
+	var (
+		db     = rawdb.NewMemoryDatabase()
+		_, sys = newTestFilterSystem(t, db, Config{})
+	)
+	if _, err := sys.NewRangeFilter(2, 1, nil, nil, 0).Logs(context.Background()); err != errInvalidBlockRange {
+		t.Errorf("Expected Logs for invalid range return error, but got: %v", err)
+	}
+}
+
 // TestExceedLogQueryLimit tests getLogs with too many addresses or topics.
 func TestExceedLogQueryLimit(t *testing.T) {
 	t.Parallel()
