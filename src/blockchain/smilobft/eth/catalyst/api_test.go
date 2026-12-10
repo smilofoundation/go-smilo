@@ -558,6 +558,30 @@ func TestForkchoiceUpdatedCanonicalAboveHead(t *testing.T) {
 	}
 }
 
+// TestForkchoiceUpdatedAppliesHeadBeforeAttributes tests that the forkchoice
+// state is applied even when the payload attributes are rejected: the spec checks
+// the attributes only after the head update.
+func TestForkchoiceUpdatedAppliesHeadBeforeAttributes(t *testing.T) {
+	genesis, blocks := generateMergeChain(10, true)
+	n, ethservice := startEthService(t, genesis, blocks)
+	defer n.Close()
+
+	api := NewConsensusAPI(ethservice)
+
+	// V3 needs a beacon root and withdrawals: the attributes below are rejected,
+	// but the head must still move back to blocks[6].
+	update := engine.ForkchoiceStateV1{HeadBlockHash: blocks[6].Hash()}
+	attrs := &engine.PayloadAttributes{Timestamp: blocks[6].Time() + 1}
+	_, err := api.ForkchoiceUpdatedV3(update, attrs)
+	var apiErr *engine.EngineAPIError
+	if !errors.As(err, &apiErr) || apiErr.ErrorCode() != engine.InvalidPayloadAttributes.ErrorCode() {
+		t.Fatalf("invalid attributes: have error %v, want %v", err, engine.InvalidPayloadAttributes)
+	}
+	if head := ethservice.BlockChain().CurrentBlock().Number.Uint64(); head != blocks[6].NumberU64() {
+		t.Fatalf("chain head not moved by the rejected request: have %d, want %d", head, blocks[6].NumberU64())
+	}
+}
+
 func TestFullAPI(t *testing.T) {
 	genesis, preMergeBlocks := generateMergeChain(10, false)
 	n, ethservice := startEthService(t, genesis, preMergeBlocks)

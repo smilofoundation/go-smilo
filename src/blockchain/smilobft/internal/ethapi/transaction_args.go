@@ -174,6 +174,11 @@ func (args *TransactionArgs) setDefaults(ctx context.Context, b Backend) error {
 			return errors.New(`authorizationList provided for contract creation, but "to" field is missing`)
 		}
 	}
+	for i, auth := range args.AuthorizationList {
+		if auth.V > 1 {
+			return fmt.Errorf("authorization %d: %w", i, types.ErrInvalidYParity)
+		}
+	}
 
 	// Estimate the gas usage if necessary.
 	if args.Gas == nil {

@@ -328,6 +328,9 @@ func makeReceipt(evm *vm.EVM, result *ExecutionResult, failed bool, statedb *sta
 	}
 	receipt.TxHash = tx.Hash()
 	receipt.GasUsed = result.UsedGas
+	if evm.TxContext.GasPrice != nil {
+		receipt.EffectiveGasPrice = new(big.Int).Set(evm.TxContext.GasPrice)
+	}
 
 	if tx.Type() == types.BlobTxType {
 		receipt.BlobGasUsed = uint64(len(tx.BlobHashes()) * params.BlobTxBlobGasPerBlob)

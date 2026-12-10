@@ -176,62 +176,70 @@ func NewConsensusAPI(eth *eth.Smilo) *ConsensusAPI {
 // If there are payloadAttributes: we try to assemble a block with the payloadAttributes
 // and return its payloadID.
 func (api *ConsensusAPI) ForkchoiceUpdatedV1(update engine.ForkchoiceStateV1, payloadAttributes *engine.PayloadAttributes) (engine.ForkChoiceResponse, error) {
-	if payloadAttributes != nil {
-		if payloadAttributes.Withdrawals != nil || payloadAttributes.BeaconRoot != nil {
-			return engine.STATUS_INVALID, engine.InvalidParams.With(errors.New("withdrawals and beacon root not supported in V1"))
-		}
-		if api.eth.BlockChain().Config().IsShanghai(api.eth.BlockChain().Config().LondonBlock, payloadAttributes.Timestamp) {
-			return engine.STATUS_INVALID, engine.InvalidParams.With(errors.New("forkChoiceUpdateV1 called post-shanghai"))
-		}
-	}
-	return api.forkchoiceUpdated(update, payloadAttributes, engine.PayloadV1, false)
+	return api.forkchoiceUpdated(update, payloadAttributes, api.verifyAttributesV1, engine.PayloadV1, false)
 }
 
 // ForkchoiceUpdatedV2 is equivalent to V1 with the addition of withdrawals in the payload
 // attributes. It supports both PayloadAttributesV1 and PayloadAttributesV2.
 func (api *ConsensusAPI) ForkchoiceUpdatedV2(update engine.ForkchoiceStateV1, params *engine.PayloadAttributes) (engine.ForkChoiceResponse, error) {
-	if params != nil {
-		if params.BeaconRoot != nil {
-			return engine.STATUS_INVALID, engine.InvalidPayloadAttributes.With(errors.New("unexpected beacon root"))
-		}
-		switch api.eth.BlockChain().Config().LatestFork(params.Timestamp) {
-		case forks.Paris:
-			if params.Withdrawals != nil {
-				return engine.STATUS_INVALID, engine.InvalidPayloadAttributes.With(errors.New("withdrawals before shanghai"))
-			}
-		case forks.Shanghai:
-			if params.Withdrawals == nil {
-				return engine.STATUS_INVALID, engine.InvalidPayloadAttributes.With(errors.New("missing withdrawals"))
-			}
-		default:
-			return engine.STATUS_INVALID, engine.UnsupportedFork.With(errors.New("forkchoiceUpdatedV2 must only be called with paris and shanghai payloads"))
-		}
-	}
-	return api.forkchoiceUpdated(update, params, engine.PayloadV2, false)
+	return api.forkchoiceUpdated(update, params, api.verifyAttributesV2, engine.PayloadV2, false)
 }
 
 // ForkchoiceUpdatedV3 is equivalent to V2 with the addition of parent beacon block root
 // in the payload attributes. It supports only PayloadAttributesV3.
 func (api *ConsensusAPI) ForkchoiceUpdatedV3(update engine.ForkchoiceStateV1, params *engine.PayloadAttributes) (engine.ForkChoiceResponse, error) {
-	if params != nil {
-		if params.Withdrawals == nil {
-			return engine.STATUS_INVALID, engine.InvalidPayloadAttributes.With(errors.New("missing withdrawals"))
-		}
-		if params.BeaconRoot == nil {
-			return engine.STATUS_INVALID, engine.InvalidPayloadAttributes.With(errors.New("missing beacon root"))
-		}
-		if fork := api.eth.BlockChain().Config().LatestFork(params.Timestamp); fork != forks.Cancun && fork != forks.Prague {
-			return engine.STATUS_INVALID, engine.UnsupportedFork.With(errors.New("forkchoiceUpdatedV3 must only be called for cancun or prague payloads"))
-		}
-	}
-	// TODO(matt): the spec requires that fcu is applied when called on a valid
-	// hash, even if params are wrong. To do this we need to split up
-	// forkchoiceUpdate into a function that only updates the head and then a
-	// function that kicks off block construction.
-	return api.forkchoiceUpdated(update, params, engine.PayloadV3, false)
+	return api.forkchoiceUpdated(update, params, api.verifyAttributesV3, engine.PayloadV3, false)
 }
 
-func (api *ConsensusAPI) forkchoiceUpdated(update engine.ForkchoiceStateV1, payloadAttributes *engine.PayloadAttributes, payloadVersion engine.PayloadVersion, simulatorMode bool) (engine.ForkChoiceResponse, error) {
+// verifyAttributesV1 checks the payload attributes given to forkchoiceUpdatedV1.
+func (api *ConsensusAPI) verifyAttributesV1(params *engine.PayloadAttributes) error {
+	if params.Withdrawals != nil || params.BeaconRoot != nil {
+		return engine.InvalidParams.With(errors.New("withdrawals and beacon root not supported in V1"))
+	}
+	if api.eth.BlockChain().Config().IsShanghai(api.eth.BlockChain().Config().LondonBlock, params.Timestamp) {
+		return engine.InvalidParams.With(errors.New("forkChoiceUpdateV1 called post-shanghai"))
+	}
+	return nil
+}
+
+// verifyAttributesV2 checks the payload attributes given to forkchoiceUpdatedV2.
+func (api *ConsensusAPI) verifyAttributesV2(params *engine.PayloadAttributes) error {
+	if params.BeaconRoot != nil {
+		return engine.InvalidPayloadAttributes.With(errors.New("unexpected beacon root"))
+	}
+	switch api.eth.BlockChain().Config().LatestFork(params.Timestamp) {
+	case forks.Paris:
+		if params.Withdrawals != nil {
+			return engine.InvalidPayloadAttributes.With(errors.New("withdrawals before shanghai"))
+		}
+	case forks.Shanghai:
+		if params.Withdrawals == nil {
+			return engine.InvalidPayloadAttributes.With(errors.New("missing withdrawals"))
+		}
+	default:
+		return engine.UnsupportedFork.With(errors.New("forkchoiceUpdatedV2 must only be called with paris and shanghai payloads"))
+	}
+	return nil
+}
+
+// verifyAttributesV3 checks the payload attributes given to forkchoiceUpdatedV3.
+func (api *ConsensusAPI) verifyAttributesV3(params *engine.PayloadAttributes) error {
+	if params.Withdrawals == nil {
+		return engine.InvalidPayloadAttributes.With(errors.New("missing withdrawals"))
+	}
+	if params.BeaconRoot == nil {
+		return engine.InvalidPayloadAttributes.With(errors.New("missing beacon root"))
+	}
+	if fork := api.eth.BlockChain().Config().LatestFork(params.Timestamp); fork != forks.Cancun && fork != forks.Prague {
+		return engine.UnsupportedFork.With(errors.New("forkchoiceUpdatedV3 must only be called for cancun or prague payloads"))
+	}
+	return nil
+}
+
+// forkchoiceUpdated applies the forkchoice state and, if payload attributes are
+// given, starts building a payload. The spec checks the attributes (verify) only
+// after the forkchoice state is applied, so a rejected request still moves the head.
+func (api *ConsensusAPI) forkchoiceUpdated(update engine.ForkchoiceStateV1, payloadAttributes *engine.PayloadAttributes, verify func(*engine.PayloadAttributes) error, payloadVersion engine.PayloadVersion, simulatorMode bool) (engine.ForkChoiceResponse, error) {
 	api.forkchoiceLock.Lock()
 	defer api.forkchoiceLock.Unlock()
 
@@ -391,6 +399,13 @@ func (api *ConsensusAPI) forkchoiceUpdated(update engine.ForkchoiceStateV1, payl
 	// sealed by the beacon client. The payload will be requested later, and we
 	// will replace it arbitrarily many times in between.
 	if payloadAttributes != nil {
+		// The spec checks attributes only after the forkchoice state is
+		// applied, so a rejected request still moves the head.
+		if verify != nil {
+			if err := verify(payloadAttributes); err != nil {
+				return valid(nil), err
+			}
+		}
 		args := &miner.BuildPayloadArgs{
 			Parent:       update.HeadBlockHash,
 			Timestamp:    payloadAttributes.Timestamp,

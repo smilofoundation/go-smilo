@@ -121,6 +121,15 @@ func simCall(from, to common.Address, value int64) TransactionArgs {
 	return TransactionArgs{From: &from, To: &to, Value: v}
 }
 
+// simCallGas is simCall with a fixed gas limit, so that two calls which differ in the sender only are equal
+// transactions.
+func simCallGas(from, to common.Address, value int64) TransactionArgs {
+	args := simCall(from, to, value)
+	gas := hexutil.Uint64(100_000)
+	args.Gas = &gas
+	return args
+}
+
 func simulate(t *testing.T, b *simBackendMock, opts simOpts) ([]map[string]interface{}, error) {
 	t.Helper()
 	res, err := NewBlockChainAPI(b).SimulateV1(context.Background(), opts, nil)
@@ -196,6 +205,8 @@ func TestSimulateV1TxSender(t *testing.T) {
 		BlockStateCalls: []simBlock{
 			{Calls: []TransactionArgs{simCall(simSender, simBalance, 1), simCall(simPoor, simBalance, 0), simCall(simSender, simBalance, 2)}},
 			{Calls: []TransactionArgs{simCall(simPoor, simBalance, 0)}},
+			// Two calls which differ only in the sender have the same transaction hash.
+			{Calls: []TransactionArgs{simCallGas(simSender, simBalance, 0), simCallGas(simPoor, simBalance, 0)}},
 		},
 	}, nil)
 	if err != nil {
@@ -208,12 +219,16 @@ func TestSimulateV1TxSender(t *testing.T) {
 	var summary []struct {
 		Transactions []struct {
 			From common.Address `json:"from"`
+			Hash common.Hash    `json:"hash"`
 		} `json:"transactions"`
 	}
 	if err := json.Unmarshal(enc, &summary); err != nil {
 		t.Fatal(err)
 	}
-	want := [][]common.Address{{simSender, simPoor, simSender}, {simPoor}}
+	if len(summary) == 3 && len(summary[2].Transactions) == 2 && summary[2].Transactions[0].Hash != summary[2].Transactions[1].Hash {
+		t.Fatal("the last two calls were meant to have equal transaction hashes")
+	}
+	want := [][]common.Address{{simSender, simPoor, simSender}, {simPoor}, {simSender, simPoor}}
 	if len(summary) != len(want) {
 		t.Fatalf("have %d blocks, want %d", len(summary), len(want))
 	}
@@ -453,6 +468,31 @@ func TestSimulateV1LogIndex(t *testing.T) {
 		if !reflect.DeepEqual(have, test.want) {
 			t.Errorf("%s: log indices %v, want %v", name, have, test.want)
 		}
+	}
+}
+
+// The receipt of a call holds only the logs of that call when an earlier call has the same transaction hash
+// (simulated transactions are unsigned, the hash does not cover the sender). Both runs must give the same
+// receipts root: the second has a different gas limit in the last call, so no hash is equal, and the same gas used.
+func TestSimulateV1ReceiptsEqualHash(t *testing.T) {
+	run := func(lastGas uint64) map[string]interface{} {
+		last := simCallGas(simSender, simLogger, 0)
+		gas := hexutil.Uint64(lastGas)
+		last.Gas = &gas
+		res, err := simulate(t, newSimBackendMock(false), simOpts{BlockStateCalls: []simBlock{{
+			Calls: []TransactionArgs{simCallGas(simPoor, simLogger, 0), last},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res[0]
+	}
+	equal, control := run(100_000), run(100_001)
+	if have, want := equal["receiptsRoot"], control["receiptsRoot"]; have != want {
+		t.Errorf("receipts root %v, want %v", have, want)
+	}
+	if have, want := equal["logsBloom"], control["logsBloom"]; !reflect.DeepEqual(have, want) {
+		t.Errorf("logs bloom %v, want %v", have, want)
 	}
 }
 

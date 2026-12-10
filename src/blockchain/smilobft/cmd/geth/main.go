@@ -122,6 +122,7 @@ var (
 		utils.EthRequiredBlocksFlag,
 		utils.LegacyWhitelistFlag,
 		utils.CryptoKZGFlag,
+		utils.CryptoKZGLazyFlag,
 		utils.CacheFlag,
 		utils.CacheDatabaseFlag,
 		utils.CacheTrieFlag,

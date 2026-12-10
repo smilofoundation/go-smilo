@@ -186,8 +186,9 @@ type simBlockResult struct {
 	chainConfig *params.ChainConfig
 	Block       *types.Block
 	Calls       []simCallResult
-	// senders is a map of transaction hashes to their senders.
-	senders map[common.Hash]common.Address
+	// senders holds the sender of each transaction, by transaction index. Simulated
+	// transactions are unsigned, so two of them can have the same hash.
+	senders []common.Address
 }
 
 func (r *simBlockResult) MarshalJSON() ([]byte, error) {
@@ -196,9 +197,9 @@ func (r *simBlockResult) MarshalJSON() ([]byte, error) {
 	// Set tx sender if user requested full tx objects.
 	if r.fullTx {
 		if raw, ok := blockData["transactions"].([]any); ok {
-			for _, tx := range raw {
+			for i, tx := range raw {
 				if tx, ok := tx.(*RPCTransaction); ok {
-					tx.From = r.senders[tx.Hash]
+					tx.From = r.senders[i]
 				} else {
 					return nil, errors.New("simulated transaction result has invalid type")
 				}
@@ -308,7 +309,7 @@ func (sim *simulator) execute(ctx context.Context, blocks []simBlock) ([]*simBlo
 	return results, nil
 }
 
-func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header, parent *types.Header, headers []*types.Header, timeout time.Duration) (*types.Block, []simCallResult, map[common.Hash]common.Address, error) {
+func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header, parent *types.Header, headers []*types.Header, timeout time.Duration) (*types.Block, []simCallResult, []common.Address, error) {
 	// Set header fields that depend only on parent block.
 	// Parent hash is needed for evm.GetHashFn to work.
 	header.ParentHash = parent.Hash()
@@ -343,9 +344,9 @@ func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header,
 		txes                 = make([]*types.Transaction, len(block.Calls))
 		callResults          = make([]simCallResult, len(block.Calls))
 		receipts             = make([]*types.Receipt, len(block.Calls))
-		// senders maps the hash of each transaction to its sender: a transaction object keeps only the
+		// senders holds the sender of each transaction, by index: a transaction object keeps only the
 		// signature, and the sender is lost when the arguments become a transaction.
-		senders = make(map[common.Hash]common.Address)
+		senders = make([]common.Address, len(block.Calls))
 		// Block hash will be repaired after execution.
 		tracer   = newTracer(sim.traceTransfers, blockContext.BlockNumber.Uint64(), blockContext.BlockTime(), common.Hash{}, common.Hash{}, 0)
 		vmConfig = &vm.Config{
@@ -387,9 +388,13 @@ func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header,
 		}
 		tx := call.ToTransaction(types.DynamicFeeTxType)
 		txes[i] = tx
-		senders[tx.Hash()] = call.from()
+		senders[i] = call.from()
 		tracer.reset(tx.Hash(), uint(i))
 		sim.state.SetTxContext(tx.Hash(), i)
+		// Simulated transactions are unsigned, so an earlier call can have the same
+		// hash. The state keys logs by transaction hash and still holds the logs of
+		// that call. Count them, so that the receipt keeps only the logs of this call.
+		earlierLogs := len(sim.state.GetLogs(tx.Hash(), blockContext.BlockNumber.Uint64(), common.Hash{}, blockContext.Time.Uint64()))
 		// EoA check is always skipped, even in validation mode.
 		msg := call.ToMessage(header.BaseFee, !sim.validate, true)
 		evm.Reset(core.NewEVMTxContext(msg), sim.state)
@@ -411,6 +416,10 @@ func (sim *simulator) processBlock(ctx context.Context, block *simBlock, header,
 			return nil, nil, nil, err
 		}
 		receipts[i] = core.MakeReceipt(evm, result, sim.state, blockContext.BlockNumber, common.Hash{}, blockContext.Time.Uint64(), tx, gasUsed, root)
+		if earlierLogs > 0 {
+			receipts[i].Logs = receipts[i].Logs[earlierLogs:]
+			receipts[i].Bloom = types.CreateBloom(receipts[i])
+		}
 		blobGasUsed += receipts[i].BlobGasUsed
 		logs := tracer.Logs()
 		callRes := simCallResult{ReturnValue: result.Return(), Logs: logs, GasUsed: hexutil.Uint64(result.UsedGas), MaxUsedGas: hexutil.Uint64(result.MaxUsedGas)}

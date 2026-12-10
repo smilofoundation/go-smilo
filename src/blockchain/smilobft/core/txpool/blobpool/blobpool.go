@@ -835,7 +835,22 @@ func (p *BlobPool) Reset(oldHead, newHead *types.Header) {
 	waitStart := time.Now()
 	p.lock.Lock()
 	resetwaitHist.Update(time.Since(waitStart).Nanoseconds())
-	defer p.lock.Unlock()
+
+	var (
+		adds        []*types.Transaction
+		announcable []*types.Transaction
+	)
+	defer func() {
+		p.lock.Unlock()
+
+		// Subscribers may access the pool, so notify them only after unlocking
+		if len(adds) > 0 {
+			p.insertFeed.Send(core.NewTxsEvent{Txs: adds})
+		}
+		if len(announcable) > 0 {
+			p.discoverFeed.Send(core.NewTxsEvent{Txs: announcable})
+		}
+	}()
 
 	defer func(start time.Time) {
 		resettimeHist.Update(time.Since(start).Nanoseconds())
@@ -852,7 +867,6 @@ func (p *BlobPool) Reset(oldHead, newHead *types.Header) {
 	// Run the reorg between the old and new head and figure out which accounts
 	// need to be rechecked and which transactions need to be readded
 	if reinject, inclusions := p.reorg(oldHead, newHead); reinject != nil {
-		var adds []*types.Transaction
 		for addr, txs := range reinject {
 			// Blindly push all the lost transactions back into the pool
 			for _, tx := range txs {
@@ -863,9 +877,6 @@ func (p *BlobPool) Reset(oldHead, newHead *types.Header) {
 			// Recheck the account's pooled transactions to drop included and
 			// invalidated ones
 			p.recheck(addr, inclusions)
-		}
-		if len(adds) > 0 {
-			p.insertFeed.Send(core.NewTxsEvent{Txs: adds})
 		}
 	}
 	// Flush out any blobs from limbo that are older than the latest finality
@@ -883,7 +894,6 @@ func (p *BlobPool) Reset(oldHead, newHead *types.Header) {
 	p.evict.reinit(basefee, blobfee, false)
 
 	// Announce transactions that became announcable due to fee changes
-	var announcable []*types.Transaction
 	for addr, txs := range p.index {
 		for i, meta := range txs {
 			if !meta.announced && (i == 0 || txs[i-1].announced) && p.isAnnouncable(meta) {
@@ -906,9 +916,6 @@ func (p *BlobPool) Reset(oldHead, newHead *types.Header) {
 				log.Trace("Blob transaction now announcable", "from", addr, "nonce", meta.nonce, "id", meta.id, "hash", tx.Hash())
 			}
 		}
-	}
-	if len(announcable) > 0 {
-		p.discoverFeed.Send(core.NewTxsEvent{Txs: announcable})
 	}
 
 	// Update the basefee and blobfee metrics
@@ -1472,7 +1479,16 @@ func (p *BlobPool) add(tx *types.Transaction) (err error) {
 	waitStart := time.Now()
 	p.lock.Lock()
 	addwaitHist.Update(time.Since(waitStart).Nanoseconds())
-	defer p.lock.Unlock()
+
+	var announce []*types.Transaction
+	defer func() {
+		// Subscribers may access the pool, so notify them only after unlocking.
+		p.lock.Unlock()
+		if len(announce) > 0 {
+			p.discoverFeed.Send(core.NewTxsEvent{Txs: announce})
+			p.insertFeed.Send(core.NewTxsEvent{Txs: announce})
+		}
+	}()
 
 	defer func(start time.Time) {
 		addtimeHist.Update(time.Since(start).Nanoseconds())
@@ -1623,9 +1639,7 @@ func (p *BlobPool) add(tx *types.Transaction) (err error) {
 	// (close to being) includable and the previous one was already announced.
 	if p.isAnnouncable(meta) && (meta.nonce == next || (len(txs) > 1 && txs[offset-1].announced)) {
 		meta.announced = true
-		announce := []*types.Transaction{tx.WithoutBlobTxSidecar()}
-		p.discoverFeed.Send(core.NewTxsEvent{Txs: announce})
-		p.insertFeed.Send(core.NewTxsEvent{Txs: announce})
+		announce = append(announce, tx.WithoutBlobTxSidecar())
 	} else {
 		log.Trace("Blob transaction not announcable yet", "hash", tx.Hash(), "nonce", tx.Nonce())
 	}

@@ -87,6 +87,8 @@ func TestSimulateV1OverRPC(t *testing.T) {
 		err := client.CallContext(context.Background(), &out, "eth_call", call, "latest", nil, over)
 		if err == nil || !strings.Contains(err.Error(), "block override \""+name+"\" is not supported for this RPC method") {
 			t.Errorf("eth_call with the override %s: error %v", name, err)
+		} else if rpcErr, ok := err.(rpc.Error); !ok || rpcErr.ErrorCode() != errCodeInvalidParams {
+			t.Errorf("eth_call with the override %s: want error code %d, have %v", name, errCodeInvalidParams, err)
 		}
 	}
 }

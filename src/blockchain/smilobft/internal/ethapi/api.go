@@ -1233,10 +1233,10 @@ func (o *BlockOverrides) Apply(blockCtx *vm.BlockContext) error {
 		return nil
 	}
 	if o.BeaconRoot != nil {
-		return errors.New(`block override "beaconRoot" is not supported for this RPC method`)
+		return &invalidParamsError{`block override "beaconRoot" is not supported for this RPC method`}
 	}
 	if o.Withdrawals != nil {
-		return errors.New(`block override "withdrawals" is not supported for this RPC method`)
+		return &invalidParamsError{`block override "withdrawals" is not supported for this RPC method`}
 	}
 	o.applyToContext(blockCtx)
 	return nil
@@ -1987,9 +1987,12 @@ func newRPCTransaction(tx *types.Transaction, blockHash common.Hash, blockNumber
 
 	switch tx.Type() {
 	case types.LegacyTxType:
-		// if a legacy transaction has an EIP-155 chain id, include it explicitly
-		if id := tx.ChainId(); id.Sign() != 0 {
-			result.ChainID = (*hexutil.Big)(id)
+		// if a legacy transaction has an EIP-155 chain id, include it explicitly.
+		// An unprotected transaction (v of 0, 1, 27 or 28) carries no chain id.
+		if tx.Protected() {
+			if id := tx.ChainId(); id.Sign() != 0 {
+				result.ChainID = (*hexutil.Big)(id)
+			}
 		}
 
 	case types.AccessListTxType:

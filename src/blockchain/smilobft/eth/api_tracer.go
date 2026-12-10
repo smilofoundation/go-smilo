@@ -804,11 +804,16 @@ func (api *DebugAPI) computeStateDB(block *types.Block, reexec uint64) (*state.S
 	}
 	database := state.NewDatabase(triedb.NewDatabase(api.eth.ChainDb(), &triedb.Config{Preimages: true}), nil)
 
+	// The hashes of the blocks to re-execute, starting from the target and
+	// walking back along its ancestry, which need not be canonical.
+	hashes := []common.Hash{block.Hash()}
+
 	for i := uint64(0); i < reexec; i++ {
 		block = api.eth.blockchain.GetBlock(block.ParentHash(), block.NumberU64()-1)
 		if block == nil {
 			break
 		}
+		hashes = append(hashes, block.Hash())
 		statedb, privateStateDb, err = api.eth.blockchain.StateAt(block.Root())
 		if err == nil {
 			break
@@ -835,8 +840,9 @@ func (api *DebugAPI) computeStateDB(block *types.Block, reexec uint64) (*state.S
 			logged = time.Now()
 		}
 		// Retrieve the next block to regenerate and process it
-		if block = api.eth.blockchain.GetBlockByNumber(block.NumberU64() + 1); block == nil {
-			return nil, nil, fmt.Errorf("block #%d not found", block.NumberU64()+1)
+		next := block.NumberU64() + 1
+		if block = api.eth.blockchain.GetBlock(hashes[origin-next], next); block == nil {
+			return nil, nil, fmt.Errorf("block #%d not found", next)
 		}
 		_, _, _, _, _, _, err := api.eth.blockchain.Processor().Process(block, statedb, privateStateDb, vm.Config{})
 		if err != nil {
