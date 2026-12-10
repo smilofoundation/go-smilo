@@ -23,7 +23,6 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/math"
-	"github.com/ethereum/go-ethereum/log"
 	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/core/tracing"
@@ -34,8 +33,6 @@ type Config struct {
 	Tracer                  *tracing.Hooks
 	NoBaseFee               bool // Forces the EIP-1559 baseFee to 0 (needed for 0 price calls)
 	EnablePreimageRecording bool // Enables recording of SHA3/keccak preimages
-
-	JumpTable *JumpTable // EVM instruction table, automatically populated if unset
 
 	EstimateGas bool
 
@@ -104,70 +101,9 @@ func (ctx *ScopeContext) ContractCode() []byte {
 	return ctx.Contract.Code
 }
 
-// EVMInterpreter represents an EVM interpreter
-type EVMInterpreter struct {
-	evm *EVM
-	cfg Config
-
-	hasher    keccakState // Keccak256 hasher instance shared across opcodes
-	hasherBuf common.Hash // Keccak256 hasher result array shared aross opcodes
-
-	readOnly   bool   // Whether to throw on stateful modifications
-	returnData []byte // Last CALL's return data for subsequent reuse
-}
-
-// NewEVMInterpreter returns a new instance of the Interpreter.
-func NewEVMInterpreter(evm *EVM, cfg Config) *EVMInterpreter {
-	// If jump table was not initialised we set the default one.
-	if cfg.JumpTable == nil {
-		switch {
-		case evm.chainRules.IsPrague:
-			cfg.JumpTable = &pragueInstructionSet
-		case evm.chainRules.IsCancun:
-			cfg.JumpTable = &cancunInstructionSet
-		case evm.chainRules.IsShanghai:
-			cfg.JumpTable = &shanghaiInstructionSet
-		case evm.chainRules.IsMerge:
-			cfg.JumpTable = &mergeInstructionSet
-		case evm.chainRules.IsLondon:
-			cfg.JumpTable = &londonInstructionSet
-		case evm.chainRules.IsBerlin:
-			cfg.JumpTable = &berlinInstructionSet
-		case evm.chainRules.IsIstanbul:
-			cfg.JumpTable = &istanbulInstructionSet
-		case evm.chainRules.IsConstantinople:
-			cfg.JumpTable = &constantinopleInstructionSet
-		case evm.chainRules.IsByzantium:
-			cfg.JumpTable = &byzantiumInstructionSet
-		case evm.chainRules.IsEIP158:
-			cfg.JumpTable = &spuriousDragonInstructionSet
-		case evm.chainRules.IsEIP150:
-			cfg.JumpTable = &tangerineWhistleInstructionSet
-		case evm.chainRules.IsHomestead:
-			cfg.JumpTable = &homesteadInstructionSet
-		default:
-			cfg.JumpTable = &frontierInstructionSet
-		}
-		for i, eip := range cfg.ExtraEips {
-			copy := *cfg.JumpTable
-			if err := EnableEIP(eip, &copy); err != nil {
-				// Disable it, so caller can check if it's activated or not
-				cfg.ExtraEips = append(cfg.ExtraEips[:i], cfg.ExtraEips[i+1:]...)
-				log.Error("EIP activation failed", "eip", eip, "error", err)
-			}
-			cfg.JumpTable = &copy
-		}
-	}
-
-	return &EVMInterpreter{
-		evm: evm,
-		cfg: cfg,
-	}
-}
-
-//func (in *EVMInterpreter) enforceRestrictions(op OpCode, operation operation, stack *Stack) error {
-//	if in.evm.chainRules.IsByzantium {
-//		if in.readOnly {
+//func (evm *EVM) enforceRestrictions(op OpCode, operation operation, stack *Stack) error {
+//	if evm.chainRules.IsByzantium {
+//		if evm.readOnly {
 //			// If the interpreter is operating in readonly mode, make sure no
 //			// state-modifying operation is performed. The 3rd stack item
 //			// for a call operation is the value. Transferring value from one
@@ -184,8 +120,8 @@ func NewEVMInterpreter(evm *EVM, cfg Config) *EVMInterpreter {
 // smiloWriteProtected reports whether an opcode which writes has to be refused because the call is
 // read-only for go-smilo's private state (the check of go-smilo's interpreter loop before go-ethereum
 // 1.10.14 moved the read-only checks of the EVM into the opcodes). Gas estimation is not refused.
-func (in *EVMInterpreter) smiloWriteProtected() bool {
-	return !in.cfg.EstimateGas && in.evm.smiloReadOnly
+func (evm *EVM) smiloWriteProtected() bool {
+	return !evm.Config.EstimateGas && evm.smiloReadOnly
 }
 
 // Run loops and evaluates the contract's code with the given input data and returns
@@ -194,22 +130,22 @@ func (in *EVMInterpreter) smiloWriteProtected() bool {
 // It's important to note that any errors returned by the interpreter should be
 // considered a revert-and-consume-all-gas operation except for
 // ErrExecutionReverted which means revert-and-keep-gas-left.
-func (in *EVMInterpreter) Run(contract *Contract, input []byte, readOnly, IsPrivate bool) (ret []byte, err error) {
+func (evm *EVM) Run(contract *Contract, input []byte, readOnly, IsPrivate bool) (ret []byte, err error) {
 
 	// Increment the call depth which is restricted to 1024
-	in.evm.depth++
-	defer func() { in.evm.depth-- }()
+	evm.depth++
+	defer func() { evm.depth-- }()
 
 	// Make sure the readOnly is only set if we aren't in readOnly yet.
 	// This also makes sure that the readOnly flag isn't removed for child calls.
-	if readOnly && !in.readOnly {
-		in.readOnly = true
-		defer func() { in.readOnly = false }()
+	if readOnly && !evm.readOnly {
+		evm.readOnly = true
+		defer func() { evm.readOnly = false }()
 	}
 
 	// Reset the previous call's return data. It's unimportant to preserve the old buffer
 	// as every returning call will return new data anyway.
-	in.returnData = nil
+	evm.returnData = nil
 
 	// Don't bother with the execution if there's no code.
 	if len(contract.Code) == 0 {
@@ -217,10 +153,11 @@ func (in *EVMInterpreter) Run(contract *Contract, input []byte, readOnly, IsPriv
 	}
 
 	var (
-		op          OpCode        // current opcode
-		mem         = NewMemory() // bound memory
-		stack       = newstack()  // local stack
-		callContext = &ScopeContext{
+		op          OpCode     // current opcode
+		jumpTable   *JumpTable = evm.table
+		mem                    = NewMemory() // bound memory
+		stack                  = newstack()  // local stack
+		callContext            = &ScopeContext{
 			Memory:   mem,
 			Stack:    stack,
 			Contract: contract,
@@ -235,7 +172,7 @@ func (in *EVMInterpreter) Run(contract *Contract, input []byte, readOnly, IsPriv
 		gasCopy uint64 // for EVMLogger to log gas remaining before execution
 		logged  bool   // deferred EVMLogger should ignore already logged steps
 		res     []byte // result of the opcode execution function
-		debug   = in.evm.Config.Tracer != nil
+		debug   = evm.Config.Tracer != nil
 	)
 	// Don't move this deferred function, it's placed before the OnOpcode-deferred method,
 	// so that it gets executed _after_: the OnOpcode needs the stacks before
@@ -251,11 +188,11 @@ func (in *EVMInterpreter) Run(contract *Contract, input []byte, readOnly, IsPriv
 			if err == nil {
 				return
 			}
-			if !logged && in.evm.Config.Tracer.OnOpcode != nil {
-				in.evm.Config.Tracer.OnOpcode(pcCopy, byte(op), gasCopy, cost, callContext, in.returnData, in.evm.depth, VMErrorFromErr(err))
+			if !logged && evm.Config.Tracer.OnOpcode != nil {
+				evm.Config.Tracer.OnOpcode(pcCopy, byte(op), gasCopy, cost, callContext, evm.returnData, evm.depth, VMErrorFromErr(err))
 			}
-			if logged && in.evm.Config.Tracer.OnFault != nil {
-				in.evm.Config.Tracer.OnFault(pcCopy, byte(op), gasCopy, cost, callContext, in.evm.depth, VMErrorFromErr(err))
+			if logged && evm.Config.Tracer.OnFault != nil {
+				evm.Config.Tracer.OnFault(pcCopy, byte(op), gasCopy, cost, callContext, evm.depth, VMErrorFromErr(err))
 			}
 		}()
 	}
@@ -263,6 +200,7 @@ func (in *EVMInterpreter) Run(contract *Contract, input []byte, readOnly, IsPriv
 	// explicit STOP, RETURN or SELFDESTRUCT is executed, an error occurred during
 	// the execution of one of the operations or until the done flag is set by the
 	// parent context.
+	_ = jumpTable[0] // nil-check the jumpTable out of the loop
 	for {
 		if debug {
 			// Capture pre-execution values for tracing.
@@ -271,7 +209,7 @@ func (in *EVMInterpreter) Run(contract *Contract, input []byte, readOnly, IsPriv
 		// Get the operation from the jump table and validate the stack to ensure there are
 		// enough stack items available to perform the operation.
 		op = contract.GetOp(pc)
-		operation := in.cfg.JumpTable[op]
+		operation := jumpTable[op]
 		cost = operation.constantGas // For tracing
 		// Validate stack
 		if sLen := stack.len(); sLen < operation.minStack {
@@ -307,7 +245,7 @@ func (in *EVMInterpreter) Run(contract *Contract, input []byte, readOnly, IsPriv
 			// Consume the gas and return an error if not enough gas is available.
 			// cost is explicitly set so that the capture state defer method can get the proper cost
 			var dynamicCost uint64
-			dynamicCost, err = operation.dynamicGas(in.evm, contract, stack, mem, memorySize)
+			dynamicCost, err = operation.dynamicGas(evm, contract, stack, mem, memorySize)
 			cost += dynamicCost // for tracing
 			if err != nil {
 				return nil, fmt.Errorf("%w: %v", ErrOutOfGas, err)
@@ -321,11 +259,11 @@ func (in *EVMInterpreter) Run(contract *Contract, input []byte, readOnly, IsPriv
 
 			// Do tracing before memory expansion
 			if debug {
-				if in.evm.Config.Tracer.OnGasChange != nil {
-					in.evm.Config.Tracer.OnGasChange(gasCopy, gasCopy-cost, tracing.GasChangeCallOpCode)
+				if evm.Config.Tracer.OnGasChange != nil {
+					evm.Config.Tracer.OnGasChange(gasCopy, gasCopy-cost, tracing.GasChangeCallOpCode)
 				}
-				if in.evm.Config.Tracer.OnOpcode != nil {
-					in.evm.Config.Tracer.OnOpcode(pc, byte(op), gasCopy, cost, callContext, in.returnData, in.evm.depth, VMErrorFromErr(err))
+				if evm.Config.Tracer.OnOpcode != nil {
+					evm.Config.Tracer.OnOpcode(pc, byte(op), gasCopy, cost, callContext, evm.returnData, evm.depth, VMErrorFromErr(err))
 					logged = true
 				}
 			}
@@ -333,17 +271,17 @@ func (in *EVMInterpreter) Run(contract *Contract, input []byte, readOnly, IsPriv
 				mem.Resize(memorySize)
 			}
 		} else if debug {
-			if in.evm.Config.Tracer.OnGasChange != nil {
-				in.evm.Config.Tracer.OnGasChange(gasCopy, gasCopy-cost, tracing.GasChangeCallOpCode)
+			if evm.Config.Tracer.OnGasChange != nil {
+				evm.Config.Tracer.OnGasChange(gasCopy, gasCopy-cost, tracing.GasChangeCallOpCode)
 			}
-			if in.evm.Config.Tracer.OnOpcode != nil {
-				in.evm.Config.Tracer.OnOpcode(pc, byte(op), gasCopy, cost, callContext, in.returnData, in.evm.depth, VMErrorFromErr(err))
+			if evm.Config.Tracer.OnOpcode != nil {
+				evm.Config.Tracer.OnOpcode(pc, byte(op), gasCopy, cost, callContext, evm.returnData, evm.depth, VMErrorFromErr(err))
 				logged = true
 			}
 		}
 
 		// execute the operation
-		res, err = operation.execute(&pc, in, callContext, readOnly)
+		res, err = operation.execute(&pc, evm, callContext, readOnly)
 		if err != nil {
 			break
 		}

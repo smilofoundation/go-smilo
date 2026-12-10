@@ -78,14 +78,14 @@ func (odr *testOdr) Retrieve(ctx context.Context, req OdrRequest) error {
 	}
 	switch req := req.(type) {
 	case *BlockRequest:
-		number := rawdb.ReadHeaderNumber(odr.sdb, req.Hash)
-		if number != nil {
-			req.Rlp = rawdb.ReadBodyRLP(odr.sdb, req.Hash, *number)
+		number, ok := rawdb.ReadHeaderNumber(odr.sdb, req.Hash)
+		if ok {
+			req.Rlp = rawdb.ReadBodyRLP(odr.sdb, req.Hash, number)
 		}
 	case *ReceiptsRequest:
-		number := rawdb.ReadHeaderNumber(odr.sdb, req.Hash)
-		if number != nil {
-			req.Receipts = rawdb.ReadRawReceipts(odr.sdb, req.Hash, *number)
+		number, ok := rawdb.ReadHeaderNumber(odr.sdb, req.Hash)
+		if ok {
+			req.Receipts = rawdb.ReadRawReceipts(odr.sdb, req.Hash, number)
 		}
 	case *TrieRequest:
 		var id *trie.ID
@@ -132,15 +132,15 @@ func TestOdrGetReceiptsLes2(t *testing.T) { testChainOdr(t, 1, odrGetReceipts) }
 func odrGetReceipts(ctx context.Context, db ethdb.Database, bc *core.BlockChain, lc *LightChain, bhash common.Hash) ([]byte, error) {
 	var receipts types.Receipts
 	if bc != nil {
-		if number := rawdb.ReadHeaderNumber(db, bhash); number != nil {
-			if header := rawdb.ReadHeader(db, bhash, *number); header != nil {
-				receipts = rawdb.ReadReceipts(db, bhash, *number, header.Time, bc.Config())
+		if number, ok := rawdb.ReadHeaderNumber(db, bhash); ok {
+			if header := rawdb.ReadHeader(db, bhash, number); header != nil {
+				receipts = rawdb.ReadReceipts(db, bhash, number, header.Time, bc.Config())
 			}
 		}
 	} else {
-		number := rawdb.ReadHeaderNumber(db, bhash)
-		if number != nil {
-			receipts, _ = GetBlockReceipts(ctx, lc.Odr(), bhash, *number)
+		number, ok := rawdb.ReadHeaderNumber(db, bhash)
+		if ok {
+			receipts, _ = GetBlockReceipts(ctx, lc.Odr(), bhash, number)
 		}
 	}
 	if receipts == nil {

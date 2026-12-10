@@ -21,6 +21,7 @@ import (
 	"context"
 
 	"errors"
+	"fmt"
 	smilobft "go-smilo/src/blockchain/smilobft"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"math/big"
@@ -138,10 +139,22 @@ func (b *LesApiBackend) GetBlock(ctx context.Context, hash common.Hash) (*types.
 }
 
 func (b *LesApiBackend) GetReceipts(ctx context.Context, hash common.Hash) (types.Receipts, error) {
-	if number := rawdb.ReadHeaderNumber(b.eth.chainDb, hash); number != nil {
-		return light.GetBlockReceipts(ctx, b.eth.odr, hash, *number)
+	if number, ok := rawdb.ReadHeaderNumber(b.eth.chainDb, hash); ok {
+		return light.GetBlockReceipts(ctx, b.eth.odr, hash, number)
 	}
 	return nil, nil
+}
+
+// GetCanonicalReceipt retrieves the receipt of an already looked up transaction from the network.
+func (b *LesApiBackend) GetCanonicalReceipt(ctx context.Context, tx *types.Transaction, blockHash common.Hash, blockNumber, blockIndex uint64) (*types.Receipt, error) {
+	receipts, err := light.GetBlockReceipts(ctx, b.eth.odr, blockHash, blockNumber)
+	if err != nil {
+		return nil, err
+	}
+	if blockIndex >= uint64(len(receipts)) {
+		return nil, fmt.Errorf("receipt out of index, length: %d, index: %d", len(receipts), blockIndex)
+	}
+	return receipts[blockIndex], nil
 }
 
 func (b *LesApiBackend) GetLogs(ctx context.Context, hash common.Hash, number uint64) ([][]*types.Log, error) {
@@ -179,9 +192,9 @@ func (b *LesApiBackend) GetPoolTransaction(txHash common.Hash) *types.Transactio
 	return b.eth.txPool.GetTransaction(txHash)
 }
 
-// GetTransaction retrieves the transaction from the network. A transaction which cannot be
+// GetCanonicalTransaction retrieves the transaction from the network. A transaction which cannot be
 // retrieved (an error, or not found) is reported as not found, as the full node backend does.
-func (b *LesApiBackend) GetTransaction(ctx context.Context, txHash common.Hash) (bool, *types.Transaction, common.Hash, uint64, uint64) {
+func (b *LesApiBackend) GetCanonicalTransaction(ctx context.Context, txHash common.Hash) (bool, *types.Transaction, common.Hash, uint64, uint64) {
 	tx, blockHash, blockNumber, index, err := light.GetTransaction(ctx, b.eth.odr, txHash)
 	if err != nil || tx == nil {
 		return false, nil, common.Hash{}, 0, 0
@@ -292,6 +305,14 @@ func (b *LesApiBackend) RPCGasCap() uint64 {
 
 func (b *LesApiBackend) RPCEVMTimeout() time.Duration {
 	return b.eth.config.RPCEVMTimeout
+}
+
+func (b *LesApiBackend) RPCTxSyncDefaultTimeout() time.Duration {
+	return b.eth.config.TxSyncDefaultTimeout
+}
+
+func (b *LesApiBackend) RPCTxSyncMaxTimeout() time.Duration {
+	return b.eth.config.TxSyncMaxTimeout
 }
 
 func (b *LesApiBackend) RPCTxFeeCap() float64 {

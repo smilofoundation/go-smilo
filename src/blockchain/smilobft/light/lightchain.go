@@ -277,11 +277,11 @@ func (lc *LightChain) GetBody(ctx context.Context, hash common.Hash) (*types.Bod
 		body := cached.(*types.Body)
 		return body, nil
 	}
-	number := lc.hc.GetBlockNumber(hash)
-	if number == nil {
+	number, ok := lc.hc.GetBlockNumber(hash)
+	if !ok {
 		return nil, errors.New("unknown block")
 	}
-	body, err := GetBody(ctx, lc.odr, hash, *number)
+	body, err := GetBody(ctx, lc.odr, hash, number)
 	if err != nil {
 		return nil, err
 	}
@@ -297,11 +297,11 @@ func (lc *LightChain) GetBodyRLP(ctx context.Context, hash common.Hash) (rlp.Raw
 	if cached, ok := lc.bodyRLPCache.Get(hash); ok {
 		return cached.(rlp.RawValue), nil
 	}
-	number := lc.hc.GetBlockNumber(hash)
-	if number == nil {
+	number, ok := lc.hc.GetBlockNumber(hash)
+	if !ok {
 		return nil, errors.New("unknown block")
 	}
-	body, err := GetBodyRLP(ctx, lc.odr, hash, *number)
+	body, err := GetBodyRLP(ctx, lc.odr, hash, number)
 	if err != nil {
 		return nil, err
 	}
@@ -336,11 +336,11 @@ func (lc *LightChain) GetBlock(ctx context.Context, hash common.Hash, number uin
 // GetBlockByHash retrieves a block from the database or ODR service by hash,
 // caching it if found.
 func (lc *LightChain) GetBlockByHash(ctx context.Context, hash common.Hash) (*types.Block, error) {
-	number := lc.hc.GetBlockNumber(hash)
-	if number == nil {
+	number, ok := lc.hc.GetBlockNumber(hash)
+	if !ok {
 		return nil, errors.New("unknown block")
 	}
-	return lc.GetBlock(ctx, hash, *number)
+	return lc.GetBlock(ctx, hash, number)
 }
 
 // GetBlockByNumber retrieves a block from the database or ODR service by
@@ -370,6 +370,17 @@ func (lc *LightChain) Stop() {
 // calling this method.
 func (lc *LightChain) StopInsert() {
 	lc.procInterrupt.Store(true)
+}
+
+// InterruptInsert interrupts all insertion methods, causing them to return
+// errInsertionInterrupted as soon as possible, or resumes the chain insertion
+// (not for a stopped chain).
+func (lc *LightChain) InterruptInsert(on bool) {
+	if on {
+		lc.procInterrupt.Store(true)
+	} else if !lc.stopped.Load() {
+		lc.procInterrupt.Store(false)
+	}
 }
 
 // Rollback is designed to remove a chain of links from the database that aren't

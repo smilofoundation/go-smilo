@@ -87,13 +87,16 @@ func newSimBackendMock(london bool) *simBackendMock {
 	return &simBackendMock{config: config, base: base, engine: ethash.NewFaker()}
 }
 
-func (b *simBackendMock) ChainConfig() *params.ChainConfig { return b.config }
-func (b *simBackendMock) RPCGasCap() uint64                { return 50_000_000 }
-func (b *simBackendMock) RPCEVMTimeout() time.Duration     { return 10 * time.Second }
-func (b *simBackendMock) Engine() consensus.Engine         { return b.engine }
+func (b *simBackendMock) ChainConfig() *params.ChainConfig       { return b.config }
+func (b *simBackendMock) RPCGasCap() uint64                      { return 50_000_000 }
+func (b *simBackendMock) RPCEVMTimeout() time.Duration           { return 10 * time.Second }
+func (b *simBackendMock) RPCTxSyncDefaultTimeout() time.Duration { return 20 * time.Second }
+func (b *simBackendMock) RPCTxSyncMaxTimeout() time.Duration     { return time.Minute }
+func (b *simBackendMock) Engine() consensus.Engine               { return b.engine }
 func (b *simBackendMock) GetTd(context.Context, common.Hash) *big.Int {
 	return big.NewInt(1)
 }
+func (b *simBackendMock) CurrentHeader() *types.Header { return b.base }
 func (b *simBackendMock) HeaderByNumber(_ context.Context, number rpc.BlockNumber) (*types.Header, error) {
 	if uint64(number) == b.base.Number.Uint64() {
 		return b.base, nil
@@ -298,6 +301,38 @@ func TestSimulateV1MovePrecompile(t *testing.T) {
 		StateOverrides: &StateOverride{simSender: OverrideAccount{MovePrecompileTo: &moved}},
 	}}})
 	if err == nil || !strings.Contains(err.Error(), "is not a precompile") {
+		t.Errorf("moving an account which is no precompile: error %v", err)
+	}
+}
+
+// The gas estimation takes the state overrides, a precompile moved by one included: the call of the new address
+// runs the precompile, and costs its gas (go-ethereum 1.16.3: a move was an error of the estimation before).
+func TestEstimateGasMovePrecompile(t *testing.T) {
+	var (
+		identity = common.BytesToAddress([]byte{4})
+		moved    = common.HexToAddress("0xdd00000000000000000000000000000000000100")
+		data     = hexutil.Bytes{1, 2, 3}
+		args     = simCall(simSender, moved, 0)
+	)
+	gas := hexutil.Uint64(1_000_000)
+	args.Data, args.Gas = &data, &gas
+	api := NewBlockChainAPI(newSimBackendMock(false))
+	latest := rpc.BlockNumberOrHashWithNumber(rpc.LatestBlockNumber)
+
+	plain, err := DoEstimateGas(context.Background(), api.b, args, latest, nil, 0)
+	if err != nil {
+		t.Fatalf("estimation without a move: %v", err)
+	}
+	withMove, err := DoEstimateGas(context.Background(), api.b, args, latest, &StateOverride{identity: OverrideAccount{MovePrecompileTo: &moved}}, 0)
+	if err != nil {
+		t.Fatalf("estimation with a move: %v", err)
+	}
+	// the identity precompile costs 15 gas and 3 gas for each word of the input
+	if want := uint64(plain) + 15 + 3; uint64(withMove) != want {
+		t.Errorf("estimation with the moved precompile: have %d, want %d (%d without the move)", withMove, want, plain)
+	}
+	// what is no precompile can not be moved
+	if _, err := DoEstimateGas(context.Background(), api.b, args, latest, &StateOverride{simSender: OverrideAccount{MovePrecompileTo: &moved}}, 0); err == nil || !strings.Contains(err.Error(), "is not a precompile") {
 		t.Errorf("moving an account which is no precompile: error %v", err)
 	}
 }
@@ -609,5 +644,79 @@ func TestSimulateV1Withdrawals(t *testing.T) {
 	root := common.Hash{0xbe, 0xac}
 	if _, err := simulate(t, c, simOpts{BlockStateCalls: []simBlock{{BlockOverrides: &BlockOverrides{BeaconRoot: &root}}}}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// configBackendMock adds the genesis header and the head to the simulation backend, which eth_config needs.
+type configBackendMock struct {
+	*simBackendMock
+	genesis *types.Header
+}
+
+func (b *configBackendMock) HeaderByNumber(ctx context.Context, number rpc.BlockNumber) (*types.Header, error) {
+	if number == 0 {
+		return b.genesis, nil
+	}
+	return b.simBackendMock.HeaderByNumber(ctx, number)
+}
+
+// eth_config (EIP-7910, go-ethereum 1.16.3) gives the fork which is active, the next one and the last one.
+func TestEthConfig(t *testing.T) {
+	mock := newSimBackendMock(true)
+	cancun, prague := uint64(40), uint64(100)
+	shanghai := uint64(0)
+	mock.config.ShanghaiTime = &shanghai
+	mock.config.CancunTime = &cancun
+	mock.config.PragueTime = &prague
+	mock.base.Time = 50 // Cancun is active, Prague is the next fork
+	b := &configBackendMock{simBackendMock: mock, genesis: &types.Header{Number: big.NewInt(0), Difficulty: big.NewInt(1), Extra: []byte{}}}
+
+	resp, err := NewBlockChainAPI(b).Config(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Current == nil || resp.Next == nil || resp.Last == nil {
+		t.Fatalf("current %v, next %v, last %v: all three must be set", resp.Current, resp.Next, resp.Last)
+	}
+	if resp.Current.ActivationTime != cancun || resp.Next.ActivationTime != prague || resp.Last.ActivationTime != prague {
+		t.Errorf("activation times %d %d %d, want %d %d %d", resp.Current.ActivationTime, resp.Next.ActivationTime, resp.Last.ActivationTime, cancun, prague, prague)
+	}
+	if resp.Current.ChainId.ToInt().Int64() != 42 {
+		t.Errorf("chain id %v", resp.Current.ChainId)
+	}
+	if bs := resp.Current.BlobSchedule; bs == nil || bs.Max != params.DefaultCancunBlobConfig.Max {
+		t.Errorf("blob schedule of Cancun: %+v", bs)
+	}
+	if bs := resp.Next.BlobSchedule; bs == nil || bs.Max != params.DefaultPragueBlobConfig.Max {
+		t.Errorf("blob schedule of Prague: %+v", bs)
+	}
+	if len(resp.Current.ForkId) != 4 || len(resp.Next.ForkId) != 4 || string(resp.Current.ForkId) == string(resp.Next.ForkId) {
+		t.Errorf("fork ids %x %x", []byte(resp.Current.ForkId), []byte(resp.Next.ForkId))
+	}
+	// Cancun adds the point evaluation precompile, Prague the BLS12-381 ones
+	if _, ok := resp.Current.Precompiles["KZG_POINT_EVALUATION"]; !ok {
+		t.Errorf("precompiles of Cancun: %v", resp.Current.Precompiles)
+	}
+	if _, ok := resp.Current.Precompiles["BLS12_G1ADD"]; ok {
+		t.Errorf("precompiles of Cancun have the BLS12-381 ones: %v", resp.Current.Precompiles)
+	}
+	if got := resp.Next.Precompiles["BLS12_G1ADD"]; got != common.BytesToAddress([]byte{0x0b}) {
+		t.Errorf("precompiles of Prague: %v", resp.Next.Precompiles)
+	}
+	if _, ok := resp.Current.SystemContracts["BEACON_ROOTS_ADDRESS"]; !ok || len(resp.Current.SystemContracts) != 1 {
+		t.Errorf("system contracts of Cancun: %v", resp.Current.SystemContracts)
+	}
+	if got := resp.Next.SystemContracts["HISTORY_STORAGE_ADDRESS"]; got != params.HistoryStorageAddress {
+		t.Errorf("system contracts of Prague: %v", resp.Next.SystemContracts)
+	}
+
+	// With Prague active, there is no next fork and so no last one
+	mock.base.Time = 120
+	resp, err = NewBlockChainAPI(b).Config(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Current == nil || resp.Current.ActivationTime != prague || resp.Next != nil || resp.Last != nil {
+		t.Errorf("with the last fork active: current %+v, next %v, last %v", resp.Current, resp.Next, resp.Last)
 	}
 }

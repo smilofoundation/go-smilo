@@ -17,8 +17,8 @@
 package ethapi
 
 import (
-	"github.com/stretchr/testify/require"
 	"encoding/json"
+	"github.com/stretchr/testify/require"
 	"math/big"
 	"testing"
 

@@ -872,7 +872,7 @@ func (api *DebugAPI) computeStateDB(block *types.Block, reexec uint64) (*state.S
 // and returns them as a JSON object.
 func (api *DebugAPI) TraceTransaction(ctx context.Context, hash common.Hash, config *TraceConfig) (interface{}, error) {
 	// Retrieve the transaction and assemble its EVM context
-	tx, blockHash, _, index := rawdb.ReadTransaction(api.eth.ChainDb(), hash)
+	tx, blockHash, _, index := rawdb.ReadCanonicalTransaction(api.eth.ChainDb(), hash)
 	if tx == nil {
 		return nil, fmt.Errorf("transaction %x not found", hash)
 	}
@@ -1069,8 +1069,10 @@ func (api *DebugAPI) computeTxEnv(block *types.Block, txIndex int, reexec uint64
 	}
 	api.processBeaconRoot(block, statedb)
 
+	// The block context of the empty block is returned with the state of the
+	// block after the pre-block operations (go-ethereum 1.16.0).
 	if txIndex == 0 && len(block.Transactions()) == 0 {
-		return nil, vm.BlockContext{}, statedb, privateStateDb, nil
+		return nil, core.NewEVMBlockContext(block.Header(), api.eth.blockchain, nil), statedb, privateStateDb, nil
 	}
 
 	// Recompute transactions up to the target index.

@@ -290,7 +290,7 @@ func (b *SimulatedBackend) TransactionReceipt(ctx context.Context, txHash common
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	receipt, _, _, _ := rawdb.ReadReceipt(b.database, txHash, b.config)
+	receipt, _, _, _ := rawdb.ReadCanonicalReceipt(b.database, txHash, b.config)
 	if receipt == nil {
 		return nil, smilobft.NotFound
 	}
@@ -309,7 +309,7 @@ func (b *SimulatedBackend) TransactionByHash(ctx context.Context, txHash common.
 	if tx != nil {
 		return tx, true, nil
 	}
-	tx, _, _, _ = rawdb.ReadTransaction(b.database, txHash)
+	tx, _, _, _ = rawdb.ReadCanonicalTransaction(b.database, txHash)
 	if tx != nil {
 		return tx, false, nil
 	}
@@ -635,7 +635,7 @@ func (b *SimulatedBackend) EstimateGas(ctx context.Context, call smilobft.CallMs
 	}
 	// Execute the binary search and hone in on an executable gas limit
 	for lo+1 < hi {
-		mid := (hi + lo) / 2
+		mid := lo + (hi-lo)/2
 		failed, _, err := executable(mid)
 
 		// A consensus error: the call is refused with any amount of gas.
@@ -951,15 +951,15 @@ func (fb *filterBackend) PendingBlockAndReceipts() (*types.Block, types.Receipts
 }
 
 func (fb *filterBackend) GetReceipts(ctx context.Context, hash common.Hash) (types.Receipts, error) {
-	number := rawdb.ReadHeaderNumber(fb.db, hash)
-	if number == nil {
+	number, ok := rawdb.ReadHeaderNumber(fb.db, hash)
+	if !ok {
 		return nil, nil
 	}
-	header := rawdb.ReadHeader(fb.db, hash, *number)
+	header := rawdb.ReadHeader(fb.db, hash, number)
 	if header == nil {
 		return nil, nil
 	}
-	return rawdb.ReadReceipts(fb.db, hash, *number, header.Time, fb.bc.Config()), nil
+	return rawdb.ReadReceipts(fb.db, hash, number, header.Time, fb.bc.Config()), nil
 }
 
 func (fb *filterBackend) GetLogs(ctx context.Context, hash common.Hash, number uint64) ([][]*types.Log, error) {

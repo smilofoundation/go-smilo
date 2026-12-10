@@ -52,8 +52,8 @@ func tfReceiptsAccess(db ethdb.Database, bhash common.Hash, number uint64) light
 func TestTrieEntryAccessLes2(t *testing.T) { testAccess(t, 2, tfTrieEntryAccess) }
 
 func tfTrieEntryAccess(db ethdb.Database, bhash common.Hash, number uint64) light.OdrRequest {
-	if number := rawdb.ReadHeaderNumber(db, bhash); number != nil {
-		return &light.TrieRequest{Id: light.StateTrieID(rawdb.ReadHeader(db, bhash, *number)), Key: testBankSecureTrieKey}
+	if number, ok := rawdb.ReadHeaderNumber(db, bhash); ok {
+		return &light.TrieRequest{Id: light.StateTrieID(rawdb.ReadHeader(db, bhash, number)), Key: testBankSecureTrieKey}
 	}
 	return nil
 }
@@ -61,11 +61,11 @@ func tfTrieEntryAccess(db ethdb.Database, bhash common.Hash, number uint64) ligh
 func TestCodeAccessLes2(t *testing.T) { testAccess(t, 2, tfCodeAccess) }
 
 func tfCodeAccess(db ethdb.Database, bhash common.Hash, num uint64) light.OdrRequest {
-	number := rawdb.ReadHeaderNumber(db, bhash)
-	if number != nil {
+	number, ok := rawdb.ReadHeaderNumber(db, bhash)
+	if ok {
 		return nil
 	}
-	header := rawdb.ReadHeader(db, bhash, *number)
+	header := rawdb.ReadHeader(db, bhash, number)
 	if header.Number.Uint64() < testContractDeployed {
 		return nil
 	}

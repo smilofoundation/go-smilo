@@ -86,8 +86,8 @@ func enable1884(jt *JumpTable) {
 	}
 }
 
-func opSelfBalance(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
-	balance := interpreter.evm.StateDB.GetBalance(scope.Contract.Address())
+func opSelfBalance(pc *uint64, evm *EVM, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
+	balance := evm.StateDB.GetBalance(scope.Contract.Address())
 	scope.Stack.push(balance)
 	return nil, nil
 }
@@ -105,8 +105,8 @@ func enable1344(jt *JumpTable) {
 }
 
 // opChainID implements CHAINID opcode
-func opChainID(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
-	chainId, _ := uint256.FromBig(interpreter.evm.chainConfig.ChainID)
+func opChainID(pc *uint64, evm *EVM, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
+	chainId, _ := uint256.FromBig(evm.chainConfig.ChainID)
 	scope.Stack.push(chainId)
 	return nil, nil
 }
@@ -177,8 +177,8 @@ func enable3198(jt *JumpTable) {
 }
 
 // opBaseFee implements BASEFEE opcode
-func opBaseFee(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
-	baseFee, _ := uint256.FromBig(interpreter.evm.Context.BaseFee)
+func opBaseFee(pc *uint64, evm *EVM, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
+	baseFee, _ := uint256.FromBig(evm.Context.BaseFee)
 	scope.Stack.push(baseFee)
 	return nil, nil
 }
@@ -202,7 +202,7 @@ func enable3860(jt *JumpTable) {
 }
 
 // opPush0 implements the PUSH0 opcode
-func opPush0(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
+func opPush0(pc *uint64, evm *EVM, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
 	scope.Stack.push(new(uint256.Int))
 	return nil, nil
 }
@@ -221,7 +221,7 @@ func enable5656(jt *JumpTable) {
 }
 
 // opMcopy implements the MCOPY opcode (https://eips.ethereum.org/EIPS/eip-5656)
-func opMcopy(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
+func opMcopy(pc *uint64, evm *EVM, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
 	var (
 		dst    = scope.Stack.pop()
 		src    = scope.Stack.pop()
@@ -234,10 +234,10 @@ func opMcopy(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, IsPri
 }
 
 // opBlobHash implements the BLOBHASH opcode
-func opBlobHash(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
+func opBlobHash(pc *uint64, evm *EVM, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
 	index := scope.Stack.peek()
-	if index.LtUint64(uint64(len(interpreter.evm.TxContext.BlobHashes))) {
-		blobHash := interpreter.evm.TxContext.BlobHashes[index.Uint64()]
+	if index.LtUint64(uint64(len(evm.TxContext.BlobHashes))) {
+		blobHash := evm.TxContext.BlobHashes[index.Uint64()]
 		index.SetBytes32(blobHash[:])
 	} else {
 		index.Clear()
@@ -246,8 +246,8 @@ func opBlobHash(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, Is
 }
 
 // opBlobBaseFee implements BLOBBASEFEE opcode
-func opBlobBaseFee(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
-	blobBaseFee, _ := uint256.FromBig(interpreter.evm.Context.BlobBaseFee)
+func opBlobBaseFee(pc *uint64, evm *EVM, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
+	blobBaseFee, _ := uint256.FromBig(evm.Context.BlobBaseFee)
 	scope.Stack.push(blobBaseFee)
 	return nil, nil
 }
@@ -281,28 +281,28 @@ func enable1153(jt *JumpTable) {
 }
 
 // opTload implements TLOAD opcode
-func opTload(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
+func opTload(pc *uint64, evm *EVM, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
 	loc := scope.Stack.peek()
 	hash := common.Hash(loc.Bytes32())
 	// Quorum: get public/private state db based on addr
-	_, thisstate := getPrivateOrPublicStateDB(interpreter.evm, scope.Contract.Address())
+	_, thisstate := getPrivateOrPublicStateDB(evm, scope.Contract.Address())
 	val := thisstate.GetTransientState(scope.Contract.Address(), hash)
 	loc.SetBytes(val.Bytes())
 	return nil, nil
 }
 
 // opTstore implements TSTORE opcode
-func opTstore(pc *uint64, interpreter *EVMInterpreter, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
-	if interpreter.smiloWriteProtected() {
+func opTstore(pc *uint64, evm *EVM, scope *ScopeContext, IsPrivate bool) ([]byte, error) {
+	if evm.smiloWriteProtected() {
 		return nil, errSmiloReadOnly
 	}
-	if interpreter.readOnly {
+	if evm.readOnly {
 		return nil, ErrWriteProtection
 	}
 	loc := scope.Stack.pop()
 	val := scope.Stack.pop()
 	// Quorum: get public/private state db based on addr
-	_, thisstate := getPrivateOrPublicStateDB(interpreter.evm, scope.Contract.Address())
+	_, thisstate := getPrivateOrPublicStateDB(evm, scope.Contract.Address())
 	thisstate.SetTransientState(scope.Contract.Address(), loc.Bytes32(), val.Bytes32())
 	return nil, nil
 }

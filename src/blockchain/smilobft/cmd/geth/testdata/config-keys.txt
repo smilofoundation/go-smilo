@@ -28,6 +28,9 @@
 [Eth] SolcPath
 [Eth] SmiloCodeAnalysisPath
 [Eth] FilterLogCacheSize
+[Eth] LogQueryLimit
+[Eth] TxSyncDefaultTimeout
+[Eth] TxSyncMaxTimeout
 [Eth.Miner] GasFloor
 [Eth.Miner] GasCeil
 [Eth.Miner] GasPrice

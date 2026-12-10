@@ -143,7 +143,7 @@ type trieReader struct {
 	subTries map[common.Address]Trie        // Group of storage tries, cached when it's resolved
 }
 
-// trieReader constructs a trie reader of the specific state. An error will be
+// newTrieReader constructs a trie reader of the specific state. An error will be
 // returned if the associated trie specified by root is not existent.
 func newTrieReader(root common.Hash, db *triedb.Database) (*trieReader, error) {
 	tr, err := trie.NewStateTrie(trie.StateTrieID(root), db)

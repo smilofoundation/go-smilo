@@ -34,7 +34,7 @@ type hasher struct {
 
 // hasherPool holds pureHashers
 var hasherPool = sync.Pool{
-	New: func() interface{} {
+	New: func() any {
 		return &hasher{
 			tmp:    make([]byte, 0, 550), // cap is as large as a full fullNode.
 			sha:    crypto.NewKeccakState(),
@@ -105,17 +105,19 @@ func (h *hasher) hashFullNodeChildren(n *fullNode) *fullNode {
 	var children [17]node
 	if h.parallel {
 		var wg sync.WaitGroup
-		wg.Add(16)
 		for i := 0; i < 16; i++ {
+			child := n.Children[i]
+			if child == nil {
+				children[i] = nilValueNode
+				continue
+			}
+			wg.Add(1)
 			go func(i int) {
+				defer wg.Done()
+
 				hasher := newHasher(false)
-				if child := n.Children[i]; child != nil {
-					children[i] = hasher.hash(child, false)
-				} else {
-					children[i] = nilValueNode
-				}
+				children[i] = hasher.hash(child, false)
 				returnHasherToPool(hasher)
-				wg.Done()
 			}(i)
 		}
 		wg.Wait()

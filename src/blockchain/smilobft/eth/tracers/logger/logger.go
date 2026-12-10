@@ -501,8 +501,12 @@ func formatLogs(logs []StructLog) []StructLogRes {
 		}
 		if len(trace.Memory) > 0 {
 			memory := make([]string, 0, (len(trace.Memory)+31)/32)
-			for i := 0; i+32 <= len(trace.Memory); i += 32 {
-				memory = append(memory, fmt.Sprintf("%x", trace.Memory[i:i+32]))
+			for i := 0; i < len(trace.Memory); i += 32 {
+				end := i + 32
+				if end > len(trace.Memory) {
+					end = len(trace.Memory)
+				}
+				memory = append(memory, fmt.Sprintf("%x", trace.Memory[i:end]))
 			}
 			formatted[index].Memory = &memory
 		}

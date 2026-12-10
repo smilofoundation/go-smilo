@@ -94,6 +94,7 @@ var Defaults = Config{
 	TrieTimeout:             60 * time.Minute,
 	SnapshotCache:           102,
 	FilterLogCacheSize:      32,
+	LogQueryLimit:           1000,
 	Miner: miner.Config{
 		GasFloor: 190000000,
 		GasCeil:  230000000,
@@ -105,6 +106,9 @@ var Defaults = Config{
 	GPO:           FullNodeGPO,
 	RPCEVMTimeout: 5 * time.Second,
 	RPCTxFeeCap:   1, // 1 coin
+
+	TxSyncDefaultTimeout: 20 * time.Second,
+	TxSyncMaxTimeout:     1 * time.Minute,
 
 	Sport:    *sport.DefaultConfig,
 	Istanbul: *istanbul.DefaultConfig,
@@ -199,6 +203,10 @@ type Config struct {
 	// This is the number of blocks for which logs will be cached in the filter system.
 	FilterLogCacheSize int
 
+	// This is the maximum number of addresses or topics allowed in filter criteria
+	// for eth_getLogs.
+	LogQueryLimit int
+
 	// Mining options
 	Miner miner.Config
 
@@ -248,7 +256,7 @@ type Config struct {
 	// a key of the config file: the release before refuses a key it does not know).
 	RPCEVMTimeout time.Duration `toml:"-"`
 
-	// RPCTxFeeCap is the global transaction fee(price * gaslimit) cap for
+	// RPCTxFeeCap is the global transaction fee (price * gas limit) cap for
 	// send-transaction variants. The unit is ether.
 	RPCTxFeeCap float64
 
@@ -276,6 +284,10 @@ type Config struct {
 
 	// OverridePrague (TODO: remove after the fork)
 	OverridePrague *uint64 `toml:",omitempty"`
+
+	// EIP-7966: eth_sendRawTransactionSync timeouts
+	TxSyncDefaultTimeout time.Duration `toml:",omitempty"`
+	TxSyncMaxTimeout     time.Duration `toml:",omitempty"`
 }
 
 type Mode uint

@@ -41,6 +41,10 @@ func (*dummyStatedb) SetState(_ common.Address, _ common.Hash, _ common.Hash) {}
 // Exist is asked by go-smilo's opcodes, which pick the public or the private state of an account.
 func (*dummyStatedb) Exist(common.Address) bool { return false }
 
+func (*dummyStatedb) GetStateAndCommittedState(common.Address, common.Hash) (common.Hash, common.Hash) {
+	return common.Hash{}, common.Hash{}
+}
+
 func TestStoreCapture(t *testing.T) {
 	var (
 		db       = &dummyStatedb{}
@@ -51,7 +55,7 @@ func TestStoreCapture(t *testing.T) {
 	contract.Code = []byte{byte(vm.PUSH1), 0x1, byte(vm.PUSH1), 0x0, byte(vm.SSTORE)}
 	var index common.Hash
 	logger.OnTxStart(env.GetVMContext(), nil, common.Address{})
-	_, err := env.Interpreter().Run(contract, []byte{}, false, false)
+	_, err := env.Run(contract, []byte{}, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,14 +116,14 @@ func TestStructLoggerSkipsSystemCalls(t *testing.T) {
 	}
 	logger.OnTxStart(env.GetVMContext(), nil, common.Address{})
 	hooks.OnSystemCallStartV2(env.GetVMContext())
-	if _, err := env.Interpreter().Run(contract, []byte{}, false, false); err != nil {
+	if _, err := env.Run(contract, []byte{}, false, false); err != nil {
 		t.Fatal(err)
 	}
 	hooks.OnSystemCallEnd()
 	if len(logger.StructLogs()) != 0 {
 		t.Fatalf("the logger recorded a system call: %d logs", len(logger.StructLogs()))
 	}
-	if _, err := env.Interpreter().Run(contract, []byte{}, false, false); err != nil {
+	if _, err := env.Run(contract, []byte{}, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(logger.StructLogs()) == 0 {

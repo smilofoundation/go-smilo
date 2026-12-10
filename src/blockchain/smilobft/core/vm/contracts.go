@@ -34,6 +34,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto/blake2b"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/bitutil"
 	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/crypto/bn256"
@@ -271,7 +272,7 @@ func (c *ecrecover) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([]byt
 	v := input[63] - 27
 
 	// tighter sig s values input homestead only apply to tx sigs
-	if !allZero(input[32:63]) || !crypto.ValidateSignatureValues(v, r, s, false) {
+	if bitutil.TestBytes(input[32:63]) || !crypto.ValidateSignatureValues(v, r, s, false) {
 		return nil, nil
 	}
 	// We must make sure not to modify the 'input', so placing the 'v' along with
@@ -290,6 +291,10 @@ func (c *ecrecover) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([]byt
 	return common.LeftPadBytes(crypto.Keccak256(pubKey[1:])[12:], 32), nil
 }
 
+func (c *ecrecover) Name() string {
+	return "ECREC"
+}
+
 // SHA256 implemented as a native contract.
 type sha256hash struct{}
 
@@ -303,6 +308,10 @@ func (c *sha256hash) RequiredGas(input []byte) uint64 {
 func (c *sha256hash) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([]byte, error) {
 	h := sha256.Sum256(input)
 	return h[:], nil
+}
+
+func (c *sha256hash) Name() string {
+	return "SHA256"
 }
 
 // RIPEMD160 implemented as a native contract.
@@ -321,6 +330,10 @@ func (c *ripemd160hash) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([
 	return common.LeftPadBytes(ripemd.Sum(nil), 32), nil
 }
 
+func (c *ripemd160hash) Name() string {
+	return "RIPEMD160"
+}
+
 // data copy implemented as a native contract.
 type dataCopy struct{}
 
@@ -334,6 +347,10 @@ func (c *dataCopy) RequiredGas(input []byte) uint64 {
 func (c *dataCopy) Run(in []byte, _ uint64, _ *EVM, _ common.Address) ([]byte, error) {
 	// a copy, as the input is EVM memory which is written to later (CVE-2020-26241)
 	return common.CopyBytes(in), nil
+}
+
+func (c *dataCopy) Name() string {
+	return "ID"
 }
 
 // bigModExp implements a native big integer exponential modular operation.
@@ -483,6 +500,10 @@ func (c *bigModExp) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([]byt
 	return common.LeftPadBytes(base.Exp(base, exp, mod).Bytes(), int(modLen)), nil
 }
 
+func (c *bigModExp) Name() string {
+	return "MODEXP"
+}
+
 // newCurvePoint unmarshals a binary blob into a bn256 elliptic curve point,
 // returning it, or an error if the point is invalid.
 func newCurvePoint(blob []byte) (*bn256.G1, error) {
@@ -532,6 +553,10 @@ func (c *bn256AddIstanbul) Run(input []byte, _ uint64, _ *EVM, _ common.Address)
 	return runBn256Add(input)
 }
 
+func (c *bn256AddIstanbul) Name() string {
+	return "BN254_ADD"
+}
+
 // bn256AddByzantium implements a native elliptic curve point addition
 // conforming to Byzantium consensus rules.
 type bn256AddByzantium struct{}
@@ -543,6 +568,10 @@ func (c *bn256AddByzantium) RequiredGas(input []byte) uint64 {
 
 func (c *bn256AddByzantium) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([]byte, error) {
 	return runBn256Add(input)
+}
+
+func (c *bn256AddByzantium) Name() string {
+	return "BN254_ADD"
 }
 
 // runBn256ScalarMul implements the Bn256ScalarMul precompile, referenced by
@@ -570,6 +599,10 @@ func (c *bn256ScalarMulIstanbul) Run(input []byte, _ uint64, _ *EVM, _ common.Ad
 	return runBn256ScalarMul(input)
 }
 
+func (c *bn256ScalarMulIstanbul) Name() string {
+	return "BN254_MUL"
+}
+
 // bn256ScalarMulByzantium implements a native elliptic curve scalar
 // multiplication conforming to Byzantium consensus rules.
 type bn256ScalarMulByzantium struct{}
@@ -581,6 +614,10 @@ func (c *bn256ScalarMulByzantium) RequiredGas(input []byte) uint64 {
 
 func (c *bn256ScalarMulByzantium) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([]byte, error) {
 	return runBn256ScalarMul(input)
+}
+
+func (c *bn256ScalarMulByzantium) Name() string {
+	return "BN254_MUL"
 }
 
 var (
@@ -638,6 +675,10 @@ func (c *bn256PairingIstanbul) Run(input []byte, _ uint64, _ *EVM, _ common.Addr
 	return runBn256Pairing(input)
 }
 
+func (c *bn256PairingIstanbul) Name() string {
+	return "BN254_PAIRING"
+}
+
 // bn256PairingByzantium implements a pairing pre-compile for the bn256 curve
 // conforming to Byzantium consensus rules.
 type bn256PairingByzantium struct{}
@@ -649,6 +690,10 @@ func (c *bn256PairingByzantium) RequiredGas(input []byte) uint64 {
 
 func (c *bn256PairingByzantium) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([]byte, error) {
 	return runBn256Pairing(input)
+}
+
+func (c *bn256PairingByzantium) Name() string {
+	return "BN254_PAIRING"
 }
 
 type blake2F struct{}
@@ -712,6 +757,10 @@ func (c *blake2F) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([]byte,
 	return output, nil
 }
 
+func (c *blake2F) Name() string {
+	return "BLAKE2F"
+}
+
 var (
 	errBLS12381InvalidInputLength          = errors.New("invalid input length")
 	errBLS12381InvalidFieldElementTopBytes = errors.New("invalid field element top bytes")
@@ -753,6 +802,10 @@ func (c *bls12381G1Add) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([
 
 	// Encode the G1 point result into 128 bytes
 	return encodePointG1(p0), nil
+}
+
+func (c *bls12381G1Add) Name() string {
+	return "BLS12_G1ADD"
 }
 
 // bls12381G1MultiExp implements EIP-2537 G1MultiExp precompile.
@@ -815,6 +868,10 @@ func (c *bls12381G1MultiExp) Run(input []byte, _ uint64, _ *EVM, _ common.Addres
 	return encodePointG1(r), nil
 }
 
+func (c *bls12381G1MultiExp) Name() string {
+	return "BLS12_G1MSM"
+}
+
 // bls12381G2Add implements EIP-2537 G2Add precompile.
 type bls12381G2Add struct{}
 
@@ -850,6 +907,10 @@ func (c *bls12381G2Add) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([
 
 	// Encode the G2 point into 256 bytes
 	return encodePointG2(r), nil
+}
+
+func (c *bls12381G2Add) Name() string {
+	return "BLS12_G2ADD"
 }
 
 // bls12381G2MultiExp implements EIP-2537 G2MultiExp precompile.
@@ -910,6 +971,10 @@ func (c *bls12381G2MultiExp) Run(input []byte, _ uint64, _ *EVM, _ common.Addres
 
 	// Encode the G2 point to 256 bytes.
 	return encodePointG2(r), nil
+}
+
+func (c *bls12381G2MultiExp) Name() string {
+	return "BLS12_G2MSM"
 }
 
 // bls12381Pairing implements EIP-2537 Pairing precompile.
@@ -973,6 +1038,10 @@ func (c *bls12381Pairing) Run(input []byte, _ uint64, _ *EVM, _ common.Address) 
 		out[31] = 1
 	}
 	return out, nil
+}
+
+func (c *bls12381Pairing) Name() string {
+	return "BLS12_PAIRING_CHECK"
 }
 
 func decodePointG1(in []byte) (*bls12381.G1Affine, error) {
@@ -1093,6 +1162,10 @@ func (c *bls12381MapG1) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([
 	return encodePointG1(&r), nil
 }
 
+func (c *bls12381MapG1) Name() string {
+	return "BLS12_MAP_FP_TO_G1"
+}
+
 // bls12381MapG2 implements EIP-2537 MapG2 precompile.
 type bls12381MapG2 struct{}
 
@@ -1124,6 +1197,10 @@ func (c *bls12381MapG2) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([
 
 	// Encode the G2 point to 256 bytes
 	return encodePointG2(&r), nil
+}
+
+func (c *bls12381MapG2) Name() string {
+	return "BLS12_MAP_FP2_TO_G2"
 }
 
 // kzgPointEvaluation implements the EIP-4844 point evaluation precompile.
@@ -1180,6 +1257,10 @@ func (b *kzgPointEvaluation) Run(input []byte, _ uint64, _ *EVM, _ common.Addres
 	}
 
 	return common.Hex2Bytes(blobPrecompileReturnValue), nil
+}
+
+func (b *kzgPointEvaluation) Name() string {
+	return "KZG_POINT_EVALUATION"
 }
 
 // kZGToVersionedHash implements kzg_to_versioned_hash from EIP-4844

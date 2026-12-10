@@ -264,6 +264,7 @@ func TestDeriveFields(t *testing.T) {
 
 	blockNumber := big.NewInt(1)
 	blockHash := common.BytesToHash([]byte{0x03, 0x14})
+	blockTime := uint64(2)
 
 	// Create the corresponding receipts
 	receipts := Receipts{
@@ -274,20 +275,22 @@ func TestDeriveFields(t *testing.T) {
 				{
 					Address: common.BytesToAddress([]byte{0x11}),
 					// derived fields:
-					BlockNumber: blockNumber.Uint64(),
-					TxHash:      txs[0].Hash(),
-					TxIndex:     0,
-					BlockHash:   blockHash,
-					Index:       0,
+					BlockNumber:    blockNumber.Uint64(),
+					TxHash:         txs[0].Hash(),
+					TxIndex:        0,
+					BlockHash:      blockHash,
+					BlockTimestamp: blockTime,
+					Index:          0,
 				},
 				{
 					Address: common.BytesToAddress([]byte{0x01, 0x11}),
 					// derived fields:
-					BlockNumber: blockNumber.Uint64(),
-					TxHash:      txs[0].Hash(),
-					TxIndex:     0,
-					BlockHash:   blockHash,
-					Index:       1,
+					BlockNumber:    blockNumber.Uint64(),
+					TxHash:         txs[0].Hash(),
+					TxIndex:        0,
+					BlockHash:      blockHash,
+					BlockTimestamp: blockTime,
+					Index:          1,
 				},
 			},
 			// derived fields:
@@ -306,20 +309,22 @@ func TestDeriveFields(t *testing.T) {
 				{
 					Address: common.BytesToAddress([]byte{0x22}),
 					// derived fields:
-					BlockNumber: blockNumber.Uint64(),
-					TxHash:      txs[1].Hash(),
-					TxIndex:     1,
-					BlockHash:   blockHash,
-					Index:       2,
+					BlockNumber:    blockNumber.Uint64(),
+					TxHash:         txs[1].Hash(),
+					TxIndex:        1,
+					BlockHash:      blockHash,
+					BlockTimestamp: blockTime,
+					Index:          2,
 				},
 				{
 					Address: common.BytesToAddress([]byte{0x02, 0x22}),
 					// derived fields:
-					BlockNumber: blockNumber.Uint64(),
-					TxHash:      txs[1].Hash(),
-					TxIndex:     1,
-					BlockHash:   blockHash,
-					Index:       3,
+					BlockNumber:    blockNumber.Uint64(),
+					TxHash:         txs[1].Hash(),
+					TxIndex:        1,
+					BlockHash:      blockHash,
+					BlockTimestamp: blockTime,
+					Index:          3,
 				},
 			},
 			// derived fields:
@@ -374,7 +379,7 @@ func TestDeriveFields(t *testing.T) {
 	// Re-derive receipts.
 	basefee := big.NewInt(1000)
 	derivedReceipts := clearComputedFieldsOnReceipts(receipts)
-	err := Receipts(derivedReceipts).DeriveFields(params.TestChainConfig, blockHash, blockNumber.Uint64(), 2, basefee, nil, txs)
+	err := Receipts(derivedReceipts).DeriveFields(params.TestChainConfig, blockHash, blockNumber.Uint64(), blockTime, basefee, nil, txs)
 	if err != nil {
 		t.Fatalf("DeriveFields(...) = %v, want <nil>", err)
 	}
