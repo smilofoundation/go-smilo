@@ -833,3 +833,35 @@ func TestEffectiveGasTipIntCmp(t *testing.T) {
 		}
 	}
 }
+
+// TestDecodeOversizedSigValues checks that a chain id or a signature value wider
+// than 256 bits is refused on decoding (go-ethereum 1.17.10).
+func TestDecodeOversizedSigValues(t *testing.T) {
+	wide := new(big.Int).Lsh(big.NewInt(1), 256) // 257 bits
+	to := common.Address{1}
+	for name, data := range map[string]TxData{
+		"legacy-r":  &LegacyTx{To: &to, V: big.NewInt(27), R: wide, S: big.NewInt(1)},
+		"legacy-s":  &LegacyTx{To: &to, V: big.NewInt(27), R: big.NewInt(1), S: wide},
+		"legacy-v":  &LegacyTx{To: &to, V: wide, R: big.NewInt(1), S: big.NewInt(1)},
+		"dynamic-r": &DynamicFeeTx{ChainID: big.NewInt(1), To: &to, V: big.NewInt(0), R: wide, S: big.NewInt(1)},
+		"dynamic-c": &DynamicFeeTx{ChainID: wide, To: &to, V: big.NewInt(0), R: big.NewInt(1), S: big.NewInt(1)},
+		"access-c":  &AccessListTx{ChainID: wide, To: &to, V: big.NewInt(0), R: big.NewInt(1), S: big.NewInt(1)},
+	} {
+		enc, err := NewTx(data).MarshalBinary()
+		if err != nil {
+			t.Fatalf("%s: encode: %v", name, err)
+		}
+		var tx Transaction
+		if err := tx.UnmarshalBinary(enc); !errors.Is(err, errOversizedSigValue) {
+			t.Errorf("%s: UnmarshalBinary error %v, want %v", name, err, errOversizedSigValue)
+		}
+		rlpEnc, err := rlp.EncodeToBytes(NewTx(data))
+		if err != nil {
+			t.Fatalf("%s: rlp encode: %v", name, err)
+		}
+		var tx2 Transaction
+		if err := rlp.DecodeBytes(rlpEnc, &tx2); !errors.Is(err, errOversizedSigValue) {
+			t.Errorf("%s: DecodeRLP error %v, want %v", name, err, errOversizedSigValue)
+		}
+	}
+}
