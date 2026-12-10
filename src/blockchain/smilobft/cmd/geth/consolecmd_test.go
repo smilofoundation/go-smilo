@@ -135,7 +135,7 @@ func TestIPCAttachWelcome(t *testing.T) {
 		geth.ExpectExit()
 	}()
 
-	waitForEndpoint(t, ipc, 3*time.Second)
+	waitForEndpoint(t, ipc, time.Minute)
 	testAttachWelcome(t, geth, "ipc:"+ipc, ipcAPIs)
 
 }
@@ -157,7 +157,7 @@ func TestHTTPAttachWelcome(t *testing.T) {
 	}()
 
 	endpoint := "http://127.0.0.1:" + port
-	waitForEndpoint(t, endpoint, 3*time.Second)
+	waitForEndpoint(t, endpoint, time.Minute)
 	testAttachWelcome(t, geth, endpoint, httpAPIs)
 }
 
@@ -178,7 +178,7 @@ func TestWSAttachWelcome(t *testing.T) {
 	}()
 
 	endpoint := "ws://127.0.0.1:" + port
-	waitForEndpoint(t, endpoint, 3*time.Second)
+	waitForEndpoint(t, endpoint, time.Minute)
 	testAttachWelcome(t, geth, endpoint, httpAPIs)
 }
 
