@@ -198,7 +198,9 @@ func TestEth2PrepareAndGetPayload(t *testing.T) {
 	// Put the 10th block's tx in the pool and produce a new block
 	txs := blocks[9].Transactions()
 	wrapped := txs
-	ethservice.TxPool().Add(wrapped, true, false)
+	// sync: the payload below must find the transaction in the pool (it is built at once, and the
+	// sleep further down is no guarantee on a loaded machine)
+	ethservice.TxPool().Add(wrapped, true, true)
 	blockParams := engine.PayloadAttributes{
 		Timestamp: blocks[8].Time() + 5,
 	}
