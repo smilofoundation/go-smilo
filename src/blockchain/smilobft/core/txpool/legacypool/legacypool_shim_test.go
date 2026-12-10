@@ -33,9 +33,12 @@ func (pool *LegacyPool) AddLocal(tx *types.Transaction) error { return pool.addL
 
 func (pool *LegacyPool) AddLocals(txs []*types.Transaction) []error { return pool.addLocals(txs) }
 
-func (pool *LegacyPool) AddRemote(tx *types.Transaction) error { return pool.addRemote(tx) }
+// The remote adds of the tests wait for the reorganization of the pool, as the tests of go-ethereum do (addRemoteSync):
+// without the wait, the next call sees a pool whose promotions and evictions have not run, and under load a test fails
+// with "txpool is full" (TestTransactionPoolUnderpricingDynamicFee).
+func (pool *LegacyPool) AddRemote(tx *types.Transaction) error { return pool.addRemoteSync(tx) }
 
-func (pool *LegacyPool) AddRemotes(txs []*types.Transaction) []error { return pool.addRemotes(txs) }
+func (pool *LegacyPool) AddRemotes(txs []*types.Transaction) []error { return pool.addRemotesSync(txs) }
 
 func (pool *LegacyPool) AddRemotesSync(txs []*types.Transaction) []error {
 	return pool.addRemotesSync(txs)
