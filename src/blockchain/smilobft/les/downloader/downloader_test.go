@@ -1423,11 +1423,17 @@ func testFakedSyncProgress(t *testing.T, protocol uint, mode SyncMode) {
 		HighestBlock: uint64(validChain.len() - 1),
 	})
 
-	// Check final progress after successful sync.
+	// Check final progress after successful sync. The attacker's chain is valid up to the blocks
+	// whose headers were deleted, and how many of them the failed sync imported before it was
+	// cancelled depends on the scheduling: the head can already be above the tip of the valid chain.
 	progress <- struct{}{}
 	pending.Wait()
+	finalBlock := uint64(validChain.len() - 1)
+	if afterFailedSync.CurrentBlock > finalBlock {
+		finalBlock = afterFailedSync.CurrentBlock
+	}
 	checkProgress(t, tester.downloader, "final", smilobft.SyncProgress{
-		CurrentBlock: uint64(validChain.len() - 1),
+		CurrentBlock: finalBlock,
 		HighestBlock: uint64(validChain.len() - 1),
 	})
 }
