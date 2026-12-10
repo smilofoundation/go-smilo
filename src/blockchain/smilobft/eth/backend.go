@@ -852,6 +852,7 @@ func (s *Smilo) SyncMode() downloader.SyncMode {
 	return mode
 }
 func (s *Smilo) ArchiveMode() bool { return s.config.NoPruning }
+func (s *Smilo) EngineMaxReorgDepth() uint64 { return s.config.EngineMaxReorgDepth }
 
 // Protocols implements node.Service, returning all the currently configured
 // network protocols to start.
@@ -891,7 +892,8 @@ func (s *Smilo) Start() error {
 	eth.StartENRUpdater(s.blockchain, srvr.LocalNode())
 
 	// Start the connection manager
-	s.dropper.Start(s.p2pServer, func() bool { return !s.Synced() })
+	// Start the connection manager with inclusion-based peer protection.
+	s.dropper.Start(s.p2pServer, func() bool { return !s.Synced() }, s.handler.txTracker.GetAllPeerStats)
 
 	// Start the bloom bits servicing goroutines
 	s.startBloomHandlers(params.BloomBitsBlocks)
@@ -1112,6 +1114,7 @@ func (s *Smilo) Stop() error {
 		s.snapDialCandidates.Close()
 	}
 	s.dropper.Stop()
+	s.handler.txTracker.Stop()
 	s.handler.Stop()
 	if s.lesServer != nil {
 		s.lesServer.Stop()

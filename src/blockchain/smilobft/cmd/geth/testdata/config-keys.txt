@@ -24,6 +24,7 @@
 [Eth] EWASMInterpreter
 [Eth] EVMInterpreter
 [Eth] RPCTxFeeCap
+[Eth] EngineMaxReorgDepth
 [Eth] PowMode
 [Eth] SolcPath
 [Eth] SmiloCodeAnalysisPath
@@ -124,6 +125,7 @@
 [Node.ConsensusP2P] EnableMsgEvents
 [Node] BatchRequestLimit
 [Node] BatchResponseMaxSize
+[Node] HTTPBodyLimit
 [Node.P2P] DiscoveryV4
 [Eth] VMTrace
 [Eth] VMTraceJsonConfig

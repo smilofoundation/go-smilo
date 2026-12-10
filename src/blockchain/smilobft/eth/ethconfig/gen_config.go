@@ -76,6 +76,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		RPCGasCap                uint64                         `toml:",omitempty"`
 		RPCEVMTimeout            time.Duration                  `toml:"-"`
 		RPCTxFeeCap              float64                        `toml:",omitempty"`
+		EngineMaxReorgDepth      uint64
 		Checkpoint               *params.TrustedCheckpoint      `toml:",omitempty"`
 		CheckpointOracle         *params.CheckpointOracleConfig `toml:",omitempty"`
 		PowMode                  Mode
@@ -140,6 +141,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 	enc.RPCGasCap = c.RPCGasCap
 	enc.RPCEVMTimeout = c.RPCEVMTimeout
 	enc.RPCTxFeeCap = c.RPCTxFeeCap
+	enc.EngineMaxReorgDepth = c.EngineMaxReorgDepth
 	enc.Checkpoint = c.Checkpoint
 	enc.CheckpointOracle = c.CheckpointOracle
 	enc.PowMode = c.PowMode
@@ -210,6 +212,7 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		RPCGasCap                *uint64                        `toml:",omitempty"`
 		RPCEVMTimeout            *time.Duration                 `toml:"-"`
 		RPCTxFeeCap              *float64                       `toml:",omitempty"`
+		EngineMaxReorgDepth      *uint64
 		Checkpoint               *params.TrustedCheckpoint      `toml:",omitempty"`
 		CheckpointOracle         *params.CheckpointOracleConfig `toml:",omitempty"`
 		PowMode                  *Mode
@@ -374,6 +377,9 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	}
 	if dec.RPCTxFeeCap != nil {
 		c.RPCTxFeeCap = *dec.RPCTxFeeCap
+	}
+	if dec.EngineMaxReorgDepth != nil {
+		c.EngineMaxReorgDepth = *dec.EngineMaxReorgDepth
 	}
 	if dec.Checkpoint != nil {
 		c.Checkpoint = dec.Checkpoint

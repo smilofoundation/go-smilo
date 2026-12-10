@@ -223,10 +223,10 @@ func handleMessage(backend Backend, peer *Peer, errCh chan<- error) error {
 	if err != nil {
 		return err
 	}
+	defer msg.Discard()
 	if msg.Size > MaxMessageSize {
 		return fmt.Errorf("%w: %v > %v", errMsgTooLarge, msg.Size, MaxMessageSize)
 	}
-	defer msg.Discard()
 
 	// Quorum: the consensus engine handles its own messages first
 	if handler, ok := peer.engine.(consensus.Handler); ok {
