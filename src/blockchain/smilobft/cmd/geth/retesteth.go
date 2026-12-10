@@ -907,7 +907,7 @@ func retesteth(ctx *cli.Context) error {
 	if err != nil {
 		utils.Fatalf("Could not register RPC apis: %w", err)
 	}
-	handler := node.NewHTTPHandlerStack(srv, cors, vhosts, nil)
+	handler := node.NewHTTPHandlerStack(srv, cors, vhosts, nil, false)
 
 	// start http server
 	var RetestethHTTPTimeouts = rpc.HTTPTimeouts{

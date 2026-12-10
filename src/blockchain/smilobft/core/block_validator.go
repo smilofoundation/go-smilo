@@ -147,21 +147,32 @@ func (v *BlockValidator) ValidateState(block, parent *types.Block, statedb *stat
 	if rbloom != header.Bloom {
 		return fmt.Errorf("invalid bloom (remote: %x  local: %x)", header.Bloom, rbloom)
 	}
-	// The receipt Trie's root (R = (Tr [[H1, R1], ... [Hn, Rn]]))
-	receiptSha := types.DeriveSha(receipts, trie.NewStackTrie(nil))
-	if receiptSha != header.ReceiptHash {
-		return fmt.Errorf("invalid receipt root hash (remote: %x local: %x)", header.ReceiptHash, receiptSha)
-	}
+	// The receipt root is independent of the state: derive it in the background
+	// while the state root is computed.
+	receiptCh := make(chan error, 1)
+	go func() {
+		// The receipt Trie's root (R = (Tr [[H1, R1], ... [Hn, Rn]]))
+		receiptSha := types.DeriveSha(receipts, trie.NewStackTrie(nil))
+		if receiptSha != header.ReceiptHash {
+			receiptCh <- fmt.Errorf("invalid receipt root hash (remote: %x local: %x)", header.ReceiptHash, receiptSha)
+			return
+		}
+		receiptCh <- nil
+	}()
 	// Validate the state root against the received state root and throw
 	// an error if they don't match.
+	var rootErr error
 	isEIP158 := v.config.IsEIP158(header.Number)
 	actualStateRoot := statedb.IntermediateRoot(isEIP158)
 	receivedStateRoot := header.Root
 
 	if receivedStateRoot != actualStateRoot {
-		return fmt.Errorf("invalid merkle root (receivedStateRoot: %x actualStateRoot: %x) dberr: %w", receivedStateRoot, actualStateRoot, statedb.Error())
+		rootErr = fmt.Errorf("invalid merkle root (receivedStateRoot: %x actualStateRoot: %x) dberr: %w", receivedStateRoot, actualStateRoot, statedb.Error())
 	}
-	return nil
+	if err := <-receiptCh; err != nil {
+		return err
+	}
+	return rootErr
 }
 
 // CalcGasLimit computes the gas limit of the next block after parent. It aims

@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	crand "crypto/rand"
+	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
@@ -440,8 +441,9 @@ func TestEth2DeepReorg(t *testing.T) {
 	*/
 }
 
-// startEthService creates a full node instance for testing.
-func startEthService(t *testing.T, genesis *core.Genesis, blocks []*types.Block) (*node.Node, *eth.Smilo) {
+// startEthService creates a full node instance for testing. The default test
+// configuration can be adjusted through optional modifier functions.
+func startEthService(t *testing.T, genesis *core.Genesis, blocks []*types.Block, mods ...func(*ethconfig.Config)) (*node.Node, *eth.Smilo) {
 	t.Helper()
 
 	n, err := node.New(&node.Config{
@@ -455,6 +457,9 @@ func startEthService(t *testing.T, genesis *core.Genesis, blocks []*types.Block)
 	}
 
 	ethcfg := &ethconfig.Config{Genesis: genesis, Ethash: ethash.Config{PowMode: ethash.ModeFake}, SyncMode: downloader.FullSync, TrieTimeout: time.Minute, TrieDirtyCache: 256, TrieCleanCache: 256}
+	for _, mod := range mods {
+		mod(ethcfg)
+	}
 	ethservice, err := eth.New(n, ethcfg, nil)
 	if err != nil {
 		t.Fatal("can't create eth service:", err)
@@ -473,6 +478,108 @@ func startEthService(t *testing.T, genesis *core.Genesis, blocks []*types.Block)
 	ethservice.SetEtherbase(testAddr)
 	ethservice.SetSynced()
 	return n, ethservice
+}
+
+// TestForkchoiceUpdatedReorgDepthLimit tests that forkchoiceUpdated refuses to
+// rewind the chain head to a canonical ancestor deeper than the configured
+// EngineMaxReorgDepth, and that the limit can be lifted via the configuration.
+func TestForkchoiceUpdatedReorgDepthLimit(t *testing.T) {
+	genesis, blocks := generateMergeChain(10, true)
+
+	t.Run("limited", func(t *testing.T) {
+		n, ethservice := startEthService(t, genesis, blocks, func(cfg *ethconfig.Config) {
+			cfg.EngineMaxReorgDepth = 5
+		})
+		defer n.Close()
+
+		api := NewConsensusAPI(ethservice)
+
+		// Rewinding the head a few blocks within the limit is accepted.
+		shallow := engine.ForkchoiceStateV1{HeadBlockHash: blocks[6].Hash()}
+		if _, err := api.ForkchoiceUpdatedV1(shallow, nil); err != nil {
+			t.Fatalf("rewind within reorg depth limit failed: %v", err)
+		}
+		if head := ethservice.BlockChain().CurrentBlock().Number.Uint64(); head != blocks[6].NumberU64() {
+			t.Fatalf("chain head not rewound: have %d, want %d", head, blocks[6].NumberU64())
+		}
+		// Rewinding beyond the limit is refused.
+		deep := engine.ForkchoiceStateV1{HeadBlockHash: ethservice.BlockChain().Genesis().Hash()}
+		_, err := api.ForkchoiceUpdatedV1(deep, nil)
+		var apiErr *engine.EngineAPIError
+		if !errors.As(err, &apiErr) || apiErr.ErrorCode() != engine.TooDeepReorg.ErrorCode() {
+			t.Fatalf("rewind beyond reorg depth limit: have error %v, want %v", err, engine.TooDeepReorg)
+		}
+	})
+	t.Run("unlimited", func(t *testing.T) {
+		n, ethservice := startEthService(t, genesis, blocks, func(cfg *ethconfig.Config) {
+			cfg.EngineMaxReorgDepth = 0 // no limit
+		})
+		defer n.Close()
+
+		api := NewConsensusAPI(ethservice)
+
+		update := engine.ForkchoiceStateV1{HeadBlockHash: ethservice.BlockChain().Genesis().Hash()}
+		if _, err := api.ForkchoiceUpdatedV1(update, nil); err != nil {
+			t.Fatalf("rewind with disabled reorg depth limit failed: %v", err)
+		}
+		if head := ethservice.BlockChain().CurrentBlock().Number.Uint64(); head != 0 {
+			t.Fatalf("chain head not rewound to genesis: have %d, want 0", head)
+		}
+	})
+}
+
+// TestForkchoiceUpdatedCanonicalAboveHead tests that forkchoiceUpdated moves the
+// head forward onto a block that the canonical index already holds above the
+// current head, the state an unclean shutdown leaves behind when the unpersisted
+// state is dropped. Such a move is not a reorg and must not trip the depth limit.
+func TestForkchoiceUpdatedCanonicalAboveHead(t *testing.T) {
+	genesis, blocks := generateMergeChain(10, true)
+	n, ethservice := startEthService(t, genesis, blocks, func(cfg *ethconfig.Config) {
+		cfg.EngineMaxReorgDepth = 5
+	})
+	defer n.Close()
+
+	api := NewConsensusAPI(ethservice)
+
+	// Rewind the head, then restore the canonical index above it.
+	rewind := engine.ForkchoiceStateV1{HeadBlockHash: blocks[6].Hash()}
+	if _, err := api.ForkchoiceUpdatedV1(rewind, nil); err != nil {
+		t.Fatalf("rewind failed: %v", err)
+	}
+	for _, block := range blocks[7:] {
+		rawdb.WriteCanonicalHash(ethservice.ChainDb(), block.Hash(), block.NumberU64())
+	}
+	update := engine.ForkchoiceStateV1{HeadBlockHash: blocks[9].Hash()}
+	if _, err := api.ForkchoiceUpdatedV1(update, nil); err != nil {
+		t.Fatalf("forward update onto the canonical index failed: %v", err)
+	}
+	if head := ethservice.BlockChain().CurrentBlock().Number.Uint64(); head != blocks[9].NumberU64() {
+		t.Fatalf("chain head not advanced: have %d, want %d", head, blocks[9].NumberU64())
+	}
+}
+
+// TestForkchoiceUpdatedAppliesHeadBeforeAttributes tests that the forkchoice
+// state is applied even when the payload attributes are rejected: the spec checks
+// the attributes only after the head update.
+func TestForkchoiceUpdatedAppliesHeadBeforeAttributes(t *testing.T) {
+	genesis, blocks := generateMergeChain(10, true)
+	n, ethservice := startEthService(t, genesis, blocks)
+	defer n.Close()
+
+	api := NewConsensusAPI(ethservice)
+
+	// V3 needs a beacon root and withdrawals: the attributes below are rejected,
+	// but the head must still move back to blocks[6].
+	update := engine.ForkchoiceStateV1{HeadBlockHash: blocks[6].Hash()}
+	attrs := &engine.PayloadAttributes{Timestamp: blocks[6].Time() + 1}
+	_, err := api.ForkchoiceUpdatedV3(update, attrs)
+	var apiErr *engine.EngineAPIError
+	if !errors.As(err, &apiErr) || apiErr.ErrorCode() != engine.InvalidPayloadAttributes.ErrorCode() {
+		t.Fatalf("invalid attributes: have error %v, want %v", err, engine.InvalidPayloadAttributes)
+	}
+	if head := ethservice.BlockChain().CurrentBlock().Number.Uint64(); head != blocks[6].NumberU64() {
+		t.Fatalf("chain head not moved by the rejected request: have %d, want %d", head, blocks[6].NumberU64())
+	}
 }
 
 func TestFullAPI(t *testing.T) {

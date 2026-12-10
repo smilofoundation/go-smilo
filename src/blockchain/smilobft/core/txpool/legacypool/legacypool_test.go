@@ -316,6 +316,51 @@ func TestStateChangeDuringTransactionPoolReset(t *testing.T) {
 	}
 }
 
+func TestReorgResetWithDirtyAccount(t *testing.T) {
+	t.Parallel()
+
+	pool, key := setupTxPool()
+	defer pool.Stop()
+
+	addr := crypto.PubkeyToAddress(key.PublicKey)
+	testAddBalance(pool, addr, big.NewInt(1000000000000000))
+	pool.mu.Lock()
+	pool.currentState.SetSmiloPay(addr, minBalanceForSmiloPay)
+	pool.mu.Unlock()
+	testSetNonce(pool, addr, 1)
+	<-pool.requestReset(nil, nil)
+
+	// Add two executable transactions to establish a pending nonce ahead of state.
+	for _, tx := range []*types.Transaction{transaction(1, 100000, key), transaction(2, 100000, key)} {
+		if err := pool.addRemoteSync(tx); err != nil {
+			t.Fatalf("failed to add transaction %d: %v", tx.Nonce(), err)
+		}
+	}
+	// Admit the next transaction without scheduling its promotion, reproducing the
+	// state passed to runReorg when a reset and dirty-account request are coalesced.
+	tx := transaction(3, 100000, key)
+	pool.mu.Lock()
+	errs, dirty := pool.addTxsLocked([]*types.Transaction{tx}, false)
+	pool.mu.Unlock()
+	if errs[0] != nil {
+		t.Fatalf("failed to add transaction %d: %v", tx.Nonce(), errs[0])
+	}
+
+	// The new chain head includes transaction 1. Transaction 2 remains pending,
+	// so transaction 3 must be promoted by the combined reorg run.
+	testSetNonce(pool, addr, 2)
+	done := make(chan struct{})
+	pool.runReorg(done, &txpoolResetRequest{}, dirty, make(map[common.Address]*sortedMap))
+	<-done
+
+	if pending, queued := pool.Stats(); pending != 2 || queued != 0 {
+		t.Fatalf("transaction stranded after reorg: pending %d, queued %d", pending, queued)
+	}
+	if err := validateTxPoolInternals(pool); err != nil {
+		t.Fatalf("pool internals mismatch: %v", err)
+	}
+}
+
 func testAddBalance(pool *LegacyPool, addr common.Address, amount *big.Int) {
 	pool.mu.Lock()
 	pool.currentState.AddBalance(addr, uint256.MustFromBig(amount), big.NewInt(1), tracing.BalanceChangeUnspecified)
@@ -522,6 +567,46 @@ func TestTransactionTipAboveFeeCap(t *testing.T) {
 
 	if err := pool.AddRemote(tx); err != core.ErrTipAboveFeeCap {
 		t.Error("expected", core.ErrTipAboveFeeCap, "got", err)
+	}
+}
+
+// Tests that the minimum tip filter of Pending cuts an account's transactions
+// at the first one whose fee cap is below the base fee: its effective tip is
+// negative, whatever its tip cap (go-ethereum 1.17.9).
+func TestPendingMinTipBelowBaseFee(t *testing.T) {
+	t.Parallel()
+
+	pool, key := setupTxPoolWithConfig(eip1559Config)
+	defer pool.Stop()
+
+	account := crypto.PubkeyToAddress(key.PublicKey)
+	testAddBalance(pool, account, big.NewInt(1000000000000))
+
+	// fee caps 100, 100, 50, 100: the third is below a base fee of 60
+	txs := []*types.Transaction{
+		dynamicFeeTx(0, 100000, big.NewInt(100), big.NewInt(10), key),
+		dynamicFeeTx(1, 100000, big.NewInt(100), big.NewInt(10), key),
+		dynamicFeeTx(2, 100000, big.NewInt(50), big.NewInt(10), key),
+		dynamicFeeTx(3, 100000, big.NewInt(100), big.NewInt(10), key),
+	}
+	for i, err := range pool.AddRemotesSync(txs) {
+		if err != nil {
+			t.Fatalf("tx %d: failed to add transaction: %v", i, err)
+		}
+	}
+	for _, tt := range []struct {
+		baseFee uint64
+		want    int
+	}{
+		{baseFee: 40, want: 4},
+		{baseFee: 60, want: 2},
+		{baseFee: 95, want: 2}, // effective tip 5 of the first two
+		{baseFee: 101, want: 0},
+	} {
+		pending := pool.Pending(txpool.PendingFilter{MinTip: uint256.NewInt(1), BaseFee: uint256.NewInt(tt.baseFee)})
+		if have := len(pending[account]); have != tt.want {
+			t.Errorf("base fee %d: have %d pending, want %d", tt.baseFee, have, tt.want)
+		}
 	}
 }
 

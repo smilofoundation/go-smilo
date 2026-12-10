@@ -75,6 +75,11 @@ func (w *worker) getSealingBlock(parentHash common.Hash, timestamp uint64, coinb
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("failed to finalize the block: %w", err)
 	}
+	// Check for db errors. If anything happened during the mining or IntermediateRoot, such as a
+	// weird flush or a trie node missing, bail out and do not hand out a block.
+	if dbErr := work.state.Error(); dbErr != nil {
+		return nil, nil, nil, nil, fmt.Errorf("state read failed while building the block: %w", dbErr)
+	}
 	// The fees: the tips of the transactions
 	fees := new(big.Int)
 	for i, tx := range work.txs {

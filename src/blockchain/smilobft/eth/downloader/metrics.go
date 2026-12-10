@@ -39,4 +39,7 @@ var (
 	receiptTimeoutMeter = metrics.NewRegisteredMeter("eth/downloader/receipts/timeout", nil)
 
 	throttleCounter = metrics.NewRegisteredCounter("eth/downloader/throttle", nil)
+
+	// Chain download progress, reported alongside the progress log
+	chainProgressGauge = metrics.NewRegisteredGaugeFloat64("eth/downloader/chain/progress", nil)
 )

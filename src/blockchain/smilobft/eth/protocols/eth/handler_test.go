@@ -353,16 +353,20 @@ func testGetBlockBodies(t *testing.T, protocol uint) {
 		{0, []common.Hash{backend.chain.CurrentBlock().Hash()}, []bool{true}, 1}, // The chains head block should be retrievable
 		{0, []common.Hash{{}}, []bool{false}, 0},                                 // A non existent block should not be returned
 
-		// Existing and non-existing blocks interleaved should not cause problems
+		// Existing blocks followed by a non-existing one should stop at the gap
+		{0, []common.Hash{
+			backend.chain.GetBlockByNumber(1).Hash(),
+			backend.chain.GetBlockByNumber(10).Hash(),
+			backend.chain.GetBlockByNumber(100).Hash(),
+			{},
+		}, []bool{true, true, true, false}, 3},
+
+		// A non-existing block at the start should return nothing
 		{0, []common.Hash{
 			{},
 			backend.chain.GetBlockByNumber(1).Hash(),
-			{},
 			backend.chain.GetBlockByNumber(10).Hash(),
-			{},
-			backend.chain.GetBlockByNumber(100).Hash(),
-			{},
-		}, []bool{false, true, false, true, false, true, false}, 3},
+		}, []bool{false, true, true}, 0},
 	}
 	// Run each of the tests and verify the results against the chain
 	for i, tt := range tests {
@@ -477,5 +481,67 @@ func testGetBlockReceipts(t *testing.T, protocol uint) {
 		ReceiptsResponse: receipts,
 	}); err != nil {
 		t.Errorf("receipts mismatch: %v", err)
+	}
+}
+
+// onePoolTx is a transaction pool holding one known transaction. The pool of the
+// test backend cannot be used: gas is paid with SmiloPay, which a genesis account
+// does not have.
+type onePoolTx struct {
+	hash common.Hash
+	enc  []byte
+}
+
+func (p *onePoolTx) Get(hash common.Hash) *types.Transaction { return nil }
+func (p *onePoolTx) GetRLP(hash common.Hash) []byte {
+	if hash == p.hash {
+		return p.enc
+	}
+	return nil
+}
+func (p *onePoolTx) GetMetadata(hash common.Hash) *txpool.TxMetadata { return nil }
+
+// poolBackend is a test backend with its own transaction pool.
+type poolBackend struct {
+	*testBackend
+	pool TxPool
+}
+
+func (b *poolBackend) TxPool() TxPool { return b.pool }
+
+// Tests that pooled transaction retrievals stop after maxPooledTxServe lookups,
+// even if the requested hashes are unknown and the response stays empty.
+func TestGetPooledTransactionsLookupCap(t *testing.T) {
+	tb := newTestBackend(0)
+	defer tb.close()
+
+	tx, err := types.SignTx(
+		types.NewTransaction(0, testAddr, big.NewInt(10_000), params.TxGas, big.NewInt(1_000_000_000), nil),
+		types.LatestSigner(params.TestChainConfig),
+		testKey,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := tx.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := &poolBackend{testBackend: tb, pool: &onePoolTx{hash: tx.Hash(), enc: enc}}
+
+	// Pad the request with unknown hashes so the known one lands at the given index
+	request := func(index int) GetPooledTransactionsRequest {
+		query := make(GetPooledTransactionsRequest, index+1)
+		for i := 0; i < index; i++ {
+			query[i] = common.BigToHash(big.NewInt(int64(i + 1)))
+		}
+		query[index] = tx.Hash()
+		return query
+	}
+	if hashes, _ := answerGetPooledTransactions(backend, request(maxPooledTxServe-1)); len(hashes) != 1 {
+		t.Errorf("transaction within lookup cap not served: have %d, want 1", len(hashes))
+	}
+	if hashes, _ := answerGetPooledTransactions(backend, request(maxPooledTxServe)); len(hashes) != 0 {
+		t.Errorf("transaction beyond lookup cap served: have %d, want 0", len(hashes))
 	}
 }

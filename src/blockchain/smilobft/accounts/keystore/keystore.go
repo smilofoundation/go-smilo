@@ -25,7 +25,6 @@ import (
 	crand "crypto/rand"
 	"errors"
 	"math/big"
-	"os"
 	"path/filepath"
 	"reflect"
 	"sync"
@@ -71,6 +70,7 @@ type KeyStore struct {
 	updateFeed  event.Feed              // Event feed to notify wallet additions/removals
 	updateScope event.SubscriptionScope // Subscription scope tracking current live listeners
 	updating    bool                    // Whether the event notification loop is running
+	eventsSent  chan struct{}           // Closed once the last computed wallet events are sent
 
 	mu       sync.RWMutex
 	importMu sync.Mutex // Import Mutex locks the import to prevent two insertions from racing
@@ -96,6 +96,8 @@ func (ks *KeyStore) init(keydir string) {
 
 	// Initialize the set of unlocked keys and the account cache
 	ks.unlocked = make(map[common.Address]*unlocked)
+	ks.eventsSent = make(chan struct{})
+	close(ks.eventsSent)
 	ks.cache, ks.changes = newAccountCache(keydir)
 
 	// Create the initial list of wallets from the cache
@@ -159,7 +161,18 @@ func (ks *KeyStore) refreshWallets() {
 		events = append(events, accounts.WalletEvent{Wallet: wallet, Kind: accounts.WalletDropped})
 	}
 	ks.wallets = wallets
+	if len(events) == 0 {
+		ks.mu.Unlock()
+		return
+	}
+	// Concurrent refreshes must deliver their events in the order they computed
+	// them, so wait for the previous refresh's events to be sent first.
+	prev, done := ks.eventsSent, make(chan struct{})
+	ks.eventsSent = done
 	ks.mu.Unlock()
+
+	<-prev
+	defer close(done)
 
 	// Fire all wallet events and return
 	for _, event := range events {
@@ -237,15 +250,11 @@ func (ks *KeyStore) Delete(a accounts.Account, passphrase string) error {
 	if err != nil {
 		return err
 	}
-	// The order is crucial here. The key is dropped from the
-	// cache after the file is gone so that a reload happening in
-	// between won't insert it into the cache again.
-	err = os.Remove(a.URL.Path)
-	if err == nil {
-		ks.cache.delete(a)
-		ks.refreshWallets()
+	if err := ks.cache.deleteFile(a); err != nil {
+		return err
 	}
-	return err
+	ks.refreshWallets()
+	return nil
 }
 
 // SignHash calculates a ECDSA signature for the given hash. The produced
@@ -425,6 +434,7 @@ func (ks *KeyStore) Export(a accounts.Account, passphrase, newPassphrase string)
 	if err != nil {
 		return nil, err
 	}
+	defer zeroKey(key.PrivateKey)
 	var N, P int
 	if store, ok := ks.storage.(*keyStorePassphrase); ok {
 		N, P = store.scryptN, store.scryptP
@@ -484,6 +494,7 @@ func (ks *KeyStore) Update(a accounts.Account, passphrase, newPassphrase string)
 	if err != nil {
 		return err
 	}
+	defer zeroKey(key.PrivateKey)
 	return ks.storage.StoreKey(a.URL.Path, key, newPassphrase)
 }
 

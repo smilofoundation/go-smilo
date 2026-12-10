@@ -140,10 +140,10 @@ func HandleMessage(backend Backend, peer *Peer) error {
 	if err != nil {
 		return err
 	}
+	defer msg.Discard()
 	if msg.Size > maxMessageSize {
 		return fmt.Errorf("%w: %v > %v", errMsgTooLarge, msg.Size, maxMessageSize)
 	}
-	defer msg.Discard()
 	start := time.Now()
 	// Track the emount of time it takes to serve the request and run the handler
 	if metrics.Enabled() {
@@ -401,6 +401,7 @@ func ServiceGetStorageRangesQuery(chain *core.BlockChain, req *GetStorageRangesP
 			})
 			// If we've exceeded the request threshold, abort
 			if bytes.Compare(hash[:], limit[:]) >= 0 {
+				abort = true
 				break
 			}
 		}
@@ -510,7 +511,7 @@ func ServiceGetTrieNodesQuery(chain *core.BlockChain, req *GetTrieNodesPacket, s
 		case 1:
 			// If we're only retrieving an account trie node, fetch it directly
 			blob, resolved, err := accTrie.GetNode(pathset[0])
-			loads += resolved // always account database reads, even for failures
+			loads += max(resolved, 1) // charge per request regardless of the cache
 			if err != nil {
 				break
 			}
@@ -545,7 +546,7 @@ func ServiceGetTrieNodesQuery(chain *core.BlockChain, req *GetTrieNodesPacket, s
 			}
 			for _, path := range pathset[1:] {
 				blob, resolved, err := stTrie.GetNode(path)
-				loads += resolved // always account database reads, even for failures
+				loads += max(resolved, 1) // charge per request regardless of the cache
 				if err != nil {
 					break
 				}

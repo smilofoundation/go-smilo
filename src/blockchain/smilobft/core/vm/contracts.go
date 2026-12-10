@@ -277,11 +277,11 @@ func (c *ecrecover) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([]byt
 	}
 	// We must make sure not to modify the 'input', so placing the 'v' along with
 	// the signature needs to be done on a new allocation
-	sig := make([]byte, 65)
-	copy(sig, input[64:128])
+	var sig [65]byte
+	copy(sig[:], input[64:128])
 	sig[64] = v
 	// v needs to be at the end for libsecp256k1
-	pubKey, err := crypto.Ecrecover(input[:32], sig)
+	pubKey, err := crypto.Ecrecover(input[:32], sig[:])
 	// make sure the public key is a valid one
 	if err != nil {
 		return nil, nil
@@ -862,6 +862,11 @@ func (c *bls12381G1MultiExp) Run(input []byte, _ uint64, _ *EVM, _ common.Addres
 
 	// Compute r = e_0 * p_0 + e_1 * p_1 + ... + e_(k-1) * p_(k-1)
 	r := new(bls12381.G1Affine)
+	if k == 1 {
+		// Skip the Pippenger setup MultiExp would pay for one point.
+		r.ScalarMultiplication(&points[0], scalars[0].BigInt(new(big.Int)))
+		return encodePointG1(r), nil
+	}
 	r.MultiExp(points, scalars, ecc.MultiExpConfig{})
 
 	// Encode the G1 point to 128 bytes
@@ -967,6 +972,11 @@ func (c *bls12381G2MultiExp) Run(input []byte, _ uint64, _ *EVM, _ common.Addres
 
 	// Compute r = e_0 * p_0 + e_1 * p_1 + ... + e_(k-1) * p_(k-1)
 	r := new(bls12381.G2Affine)
+	if k == 1 {
+		// Skip the Pippenger setup MultiExp would pay for one point.
+		r.ScalarMultiplication(&points[0], scalars[0].BigInt(new(big.Int)))
+		return encodePointG2(r), nil
+	}
 	r.MultiExp(points, scalars, ecc.MultiExpConfig{})
 
 	// Encode the G2 point to 256 bytes.

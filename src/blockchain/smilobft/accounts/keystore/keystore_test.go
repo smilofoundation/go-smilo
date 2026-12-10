@@ -20,6 +20,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -67,6 +68,36 @@ func TestKeyStore(t *testing.T) {
 	}
 	if ks.HasAddress(a.Address) {
 		t.Errorf("HasAccount(%x) should've returned true after Delete", a.Address)
+	}
+}
+
+type removeKeyOnReadStore struct {
+	keyStore
+}
+
+func (s *removeKeyOnReadStore) GetKey(addr common.Address, filename, auth string) (*Key, error) {
+	key, err := s.keyStore.GetKey(addr, filename, auth)
+	if err != nil {
+		return key, err
+	}
+	if err := os.Remove(filename); err != nil {
+		return nil, err
+	}
+	return key, nil
+}
+
+func TestDeleteFileDisappearsAfterKeyLookup(t *testing.T) {
+	t.Parallel()
+	_, ks := tmpKeyStore(t)
+
+	account, err := ks.NewAccount("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks.storage = &removeKeyOnReadStore{keyStore: ks.storage}
+
+	if err := ks.Delete(account, ""); !os.IsNotExist(err) {
+		t.Fatalf("Delete error = %v, want file-not-found", err)
 	}
 }
 
@@ -354,6 +385,78 @@ func TestWalletNotifications(t *testing.T) {
 	}
 	checkAccounts(t, live, ks.Wallets())
 	checkEvents(t, wantEvents, events)
+}
+
+// TestWalletNotificationOrder checks that concurrent wallet refreshes deliver
+// their events in the order they computed them.
+func TestWalletNotificationOrder(t *testing.T) {
+	t.Parallel()
+	dir, ks := tmpKeyStore(t)
+
+	// Subscribe to the feed directly: ks.Subscribe would start the updater,
+	// which refreshes on its own.
+	updates := make(chan accounts.WalletEvent)
+	sub := ks.updateFeed.Subscribe(updates)
+	defer sub.Unsubscribe()
+
+	a1 := accounts.Account{Address: common.Address{1}, URL: accounts.URL{Scheme: KeyStoreScheme, Path: filepath.Join(dir, "a1")}}
+	a2 := accounts.Account{Address: common.Address{2}, URL: accounts.URL{Scheme: KeyStoreScheme, Path: filepath.Join(dir, "a2")}}
+
+	// waitSending waits until a refresh has computed its events and is
+	// blocked sending them: the marker of its events is not closed.
+	waitSending := func(prev chan struct{}) chan struct{} {
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			ks.mu.RLock()
+			cur := ks.eventsSent
+			ks.mu.RUnlock()
+			if cur != prev {
+				return cur
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatal("refresh did not compute its events")
+		return nil
+	}
+	ks.mu.RLock()
+	initial := ks.eventsSent
+	ks.mu.RUnlock()
+
+	// The first refresh computes two arrivals and blocks sending them.
+	ks.cache.add(a1)
+	ks.cache.add(a2)
+	go ks.refreshWallets()
+	first := waitSending(initial)
+
+	// A refresh with nothing new doesn't wait for them.
+	if n := len(ks.Wallets()); n != 2 {
+		t.Fatalf("wallet count mismatch: have %d, want 2", n)
+	}
+	select {
+	case <-first:
+		t.Fatal("events of the first refresh were sent without a receiver")
+	default:
+	}
+
+	// The second refresh computes the drop of a1, which must come last.
+	ks.cache.delete(a1)
+	go ks.refreshWallets()
+	waitSending(first)
+
+	var events []walletEvent
+	for i := 0; i < 3; i++ {
+		select {
+		case ev := <-updates:
+			events = append(events, walletEvent{ev, ev.Wallet.Accounts()[0]})
+		case <-time.After(10 * time.Second):
+			t.Fatal("wallet event not delivered")
+		}
+	}
+	checkEvents(t, []walletEvent{
+		{accounts.WalletEvent{Kind: accounts.WalletArrived}, a1},
+		{accounts.WalletEvent{Kind: accounts.WalletArrived}, a2},
+		{accounts.WalletEvent{Kind: accounts.WalletDropped}, a1},
+	}, events)
 }
 
 // TestImportECDSA tests the import functionality of a keystore.

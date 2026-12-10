@@ -804,11 +804,16 @@ func (api *DebugAPI) computeStateDB(block *types.Block, reexec uint64) (*state.S
 	}
 	database := state.NewDatabase(triedb.NewDatabase(api.eth.ChainDb(), &triedb.Config{Preimages: true}), nil)
 
+	// The hashes of the blocks to re-execute, starting from the target and
+	// walking back along its ancestry, which need not be canonical.
+	hashes := []common.Hash{block.Hash()}
+
 	for i := uint64(0); i < reexec; i++ {
 		block = api.eth.blockchain.GetBlock(block.ParentHash(), block.NumberU64()-1)
 		if block == nil {
 			break
 		}
+		hashes = append(hashes, block.Hash())
 		statedb, privateStateDb, err = api.eth.blockchain.StateAt(block.Root())
 		if err == nil {
 			break
@@ -835,8 +840,9 @@ func (api *DebugAPI) computeStateDB(block *types.Block, reexec uint64) (*state.S
 			logged = time.Now()
 		}
 		// Retrieve the next block to regenerate and process it
-		if block = api.eth.blockchain.GetBlockByNumber(block.NumberU64() + 1); block == nil {
-			return nil, nil, fmt.Errorf("block #%d not found", block.NumberU64()+1)
+		next := block.NumberU64() + 1
+		if block = api.eth.blockchain.GetBlock(hashes[origin-next], next); block == nil {
+			return nil, nil, fmt.Errorf("block #%d not found", next)
 		}
 		_, _, _, _, _, _, err := api.eth.blockchain.Processor().Process(block, statedb, privateStateDb, vm.Config{})
 		if err != nil {
@@ -901,7 +907,12 @@ func (api *DebugAPI) TraceTransaction(ctx context.Context, hash common.Hash, con
 // after executing the specified block. However, if a transaction index is provided,
 // the trace will be conducted on the state before executing that transaction
 // within the specified block (the state the transaction ran on).
-func (api *DebugAPI) TraceCall(ctx context.Context, args ethapi.CallArgs, blockNrOrHash rpc.BlockNumberOrHash, config *TraceCallConfig) (interface{}, error) {
+// If no block is specified, the latest block is used.
+func (api *DebugAPI) TraceCall(ctx context.Context, args ethapi.CallArgs, blockArg *rpc.BlockNumberOrHash, config *TraceCallConfig) (interface{}, error) {
+	blockNrOrHash := rpc.BlockNumberOrHashWithNumber(rpc.LatestBlockNumber)
+	if blockArg != nil {
+		blockNrOrHash = *blockArg
+	}
 	var traceConfig *TraceConfig
 	if config != nil {
 		traceConfig = &config.TraceConfig

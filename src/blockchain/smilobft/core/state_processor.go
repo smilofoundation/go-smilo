@@ -75,7 +75,7 @@ func (p *StateProcessor) SetProtocolContracts(contract *autonity_tendermint_0130
 func (p *StateProcessor) Process(block *types.Block, statedb, privateState *state.StateDB, cfg vm.Config) (types.Receipts, types.Receipts, []*types.Log, uint64, *types.Epoch, *types.ContractsConfig, error) {
 
 	var (
-		receipts types.Receipts
+		receipts = make(types.Receipts, 0, len(block.Transactions()))
 		usedGas  = new(uint64)
 		header   = block.Header()
 		allLogs  []*types.Log
@@ -242,6 +242,10 @@ func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common
 	// about the transaction and calling mechanisms. The access list of Berlin is
 	// prepared by the state transition.
 	vmenv := vm.NewEVM(blockContext, txContext, statedb, privateState, config, cfg)
+	if bc != nil && bc.jumpDestCache != nil {
+		// The JUMPDEST analysis of a code is shared by the transactions and the blocks (go-ethereum 1.17.4).
+		vmenv.SetJumpDestCache(bc.jumpDestCache)
+	}
 
 	// The tracer is told about the start and the end of the transaction, private ones included: the
 	// execution of the node which runs a private transaction is traced as any other. The receipt which
@@ -324,6 +328,9 @@ func makeReceipt(evm *vm.EVM, result *ExecutionResult, failed bool, statedb *sta
 	}
 	receipt.TxHash = tx.Hash()
 	receipt.GasUsed = result.UsedGas
+	if evm.TxContext.GasPrice != nil {
+		receipt.EffectiveGasPrice = new(big.Int).Set(evm.TxContext.GasPrice)
+	}
 
 	if tx.Type() == types.BlobTxType {
 		receipt.BlobGasUsed = uint64(len(tx.BlobHashes()) * params.BlobTxBlobGasPerBlob)
@@ -389,11 +396,10 @@ func ProcessBeaconBlockRoot(beaconRoot common.Hash, vmenv *vm.EVM, statedb *stat
 }
 
 // ProcessParentBlockHash stores the parent block hash in the history storage contract
-// as per EIP-2935.
+// as per EIP-2935. Like the beacon root call it is an unchecked system call: a
+// failure is ignored (as the specification says) instead of stopping the node.
 func ProcessParentBlockHash(prevHash common.Hash, vmenv *vm.EVM, statedb *state.StateDB) {
-	if _, err := systemCall(vmenv, statedb, params.HistoryStorageAddress, prevHash.Bytes()); err != nil {
-		panic(err)
-	}
+	_, _ = systemCall(vmenv, statedb, params.HistoryStorageAddress, prevHash.Bytes())
 }
 
 // ProcessWithdrawalQueue calls the EIP-7002 withdrawal queue contract.

@@ -17,7 +17,9 @@
 package logger
 
 import (
+	"bytes"
 	"maps"
+	"sort"
 
 	"github.com/ethereum/go-ethereum/common"
 	"go-smilo/src/blockchain/smilobft/core/tracing"
@@ -84,12 +86,15 @@ func (al accessList) equal(other accessList) bool {
 func (al accessList) accessList() types.AccessList {
 	acl := make(types.AccessList, 0, len(al))
 	for addr, slots := range al {
-		tuple := types.AccessTuple{Address: addr, StorageKeys: []common.Hash{}}
+		keys := make([]common.Hash, 0, len(slots))
 		for slot := range slots {
-			tuple.StorageKeys = append(tuple.StorageKeys, slot)
+			keys = append(keys, slot)
 		}
-		acl = append(acl, tuple)
+		sort.Slice(keys, func(i, j int) bool { return bytes.Compare(keys[i][:], keys[j][:]) < 0 })
+		acl = append(acl, types.AccessTuple{Address: addr, StorageKeys: keys})
 	}
+	// The order of the map is random: sort, so that the list is deterministic.
+	sort.Slice(acl, func(i, j int) bool { return bytes.Compare(acl[i].Address[:], acl[j].Address[:]) < 0 })
 	return acl
 }
 
@@ -112,9 +117,10 @@ func NewAccessListTracer(acl types.AccessList, from, to common.Address, precompi
 	}
 	list := newAccessList()
 	for _, al := range acl {
-		if _, ok := excl[al.Address]; !ok {
-			list.addAddress(al.Address)
+		if _, ok := excl[al.Address]; ok {
+			continue
 		}
+		list.addAddress(al.Address)
 		for _, slot := range al.StorageKeys {
 			list.addSlot(al.Address, slot)
 		}

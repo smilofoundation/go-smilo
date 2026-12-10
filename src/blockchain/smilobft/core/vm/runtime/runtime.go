@@ -117,7 +117,9 @@ func setDefaults(cfg *Config) {
 	}
 	// Merge indicators
 	if t := cfg.ChainConfig.ShanghaiTime; cfg.ChainConfig.TerminalTotalDifficultyPassed || (t != nil && *t == 0) {
-		cfg.Random = &(common.Hash{})
+		if cfg.Random == nil {
+			cfg.Random = &(common.Hash{})
+		}
 	}
 }
 

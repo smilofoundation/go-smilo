@@ -63,3 +63,23 @@ func TestSetBlobTxSidecar(t *testing.T) {
 		}
 	}
 }
+
+// go-ethereum 1.17.9: eth_call, eth_estimateGas refuse maxFeePerBlobGas without blob hashes (an empty list counts
+// as none); eth_simulateV1, the tracers and the fill methods do not run this check.
+func TestCheckBlobFeeCap(t *testing.T) {
+	zero := new(hexutil.Big)
+	for name, test := range map[string]struct {
+		args    TransactionArgs
+		wantErr bool
+	}{
+		"no cap":                {TransactionArgs{}, false},
+		"cap without hashes":    {TransactionArgs{BlobFeeCap: zero}, true},
+		"cap with empty hashes": {TransactionArgs{BlobFeeCap: zero, BlobHashes: []common.Hash{}}, true},
+		"cap with hashes":       {TransactionArgs{BlobFeeCap: zero, BlobHashes: []common.Hash{{0x01}}}, false},
+		"hashes without a cap":  {TransactionArgs{BlobHashes: []common.Hash{{0x01}}}, false},
+	} {
+		if err := test.args.checkBlobFeeCap(); (err != nil) != test.wantErr {
+			t.Errorf("%s: error %v, want error %v", name, err, test.wantErr)
+		}
+	}
+}

@@ -24,6 +24,7 @@
 [Eth] EWASMInterpreter
 [Eth] EVMInterpreter
 [Eth] RPCTxFeeCap
+[Eth] EngineMaxReorgDepth
 [Eth] PowMode
 [Eth] SolcPath
 [Eth] SmiloCodeAnalysisPath
@@ -36,6 +37,7 @@
 [Eth.Miner] GasPrice
 [Eth.Miner] Recommit
 [Eth.Miner] Noverify
+[Eth.Miner] MaxBlobsPerBlock
 [Eth.Ethash] CacheDir
 [Eth.Ethash] CachesInMem
 [Eth.Ethash] CachesOnDisk
@@ -123,6 +125,7 @@
 [Node.ConsensusP2P] EnableMsgEvents
 [Node] BatchRequestLimit
 [Node] BatchResponseMaxSize
+[Node] HTTPBodyLimit
 [Node.P2P] DiscoveryV4
 [Eth] VMTrace
 [Eth] VMTraceJsonConfig

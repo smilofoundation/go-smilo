@@ -201,6 +201,17 @@ func (w *worker) buildPayload(args *BuildPayloadArgs) (*Payload, error) {
 		for {
 			select {
 			case <-timer.C:
+				// When block building takes close to the full recommit interval,
+				// the timer fires near-instantly on the next iteration. If the
+				// payload was resolved during that build, both timer.C and
+				// payload.stop are ready and Go's select picks one at random.
+				// Check payload.stop first to avoid an unnecessary getSealingBlock.
+				select {
+				case <-payload.stop:
+					log.Info("Stopping work on payload", "id", payload.id, "reason", "delivery")
+					return
+				default:
+				}
 				start := time.Now()
 				block, fees, sidecars, requests, err := w.getSealingBlock(args.Parent, args.Timestamp, args.FeeRecipient, args.Random, args.Withdrawals, args.BeaconRoot, false)
 				if err == nil {
@@ -208,7 +219,7 @@ func (w *worker) buildPayload(args *BuildPayloadArgs) (*Payload, error) {
 				} else {
 					log.Info("Error while generating work", "id", payload.id, "err", err)
 				}
-				timer.Reset(w.payloadRecommit())
+				timer.Reset(max(0, w.payloadRecommit()-time.Since(start)))
 			case <-payload.stop:
 				log.Info("Stopping work on payload", "id", payload.id, "reason", "delivery")
 				return

@@ -52,6 +52,12 @@ const (
 	// containing 200+ transactions nowadays, the practical limit will always
 	// be softResponseLimit.
 	maxReceiptsServe = 1024
+
+	// maxPooledTxServe is the maximum number of pooled transaction lookups to
+	// perform per request. Lookups for unknown hashes do not contribute to the
+	// response size, so this number is there to bound the work done on requests
+	// stuffed with junk hashes.
+	maxPooledTxServe = 4096
 )
 
 // Handler is a callback to invoke from an outside runner after the boilerplate
@@ -223,10 +229,10 @@ func handleMessage(backend Backend, peer *Peer, errCh chan<- error) error {
 	if err != nil {
 		return err
 	}
+	defer msg.Discard()
 	if msg.Size > MaxMessageSize {
 		return fmt.Errorf("%w: %v > %v", errMsgTooLarge, msg.Size, MaxMessageSize)
 	}
-	defer msg.Discard()
 
 	// Quorum: the consensus engine handles its own messages first
 	if handler, ok := peer.engine.(consensus.Handler); ok {

@@ -76,6 +76,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		RPCGasCap                uint64                         `toml:",omitempty"`
 		RPCEVMTimeout            time.Duration                  `toml:"-"`
 		RPCTxFeeCap              float64                        `toml:",omitempty"`
+		EngineMaxReorgDepth      uint64
 		Checkpoint               *params.TrustedCheckpoint      `toml:",omitempty"`
 		CheckpointOracle         *params.CheckpointOracleConfig `toml:",omitempty"`
 		PowMode                  Mode
@@ -88,6 +89,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		OverridePrague           *uint64       `toml:",omitempty"`
 		TxSyncDefaultTimeout     time.Duration `toml:",omitempty"`
 		TxSyncMaxTimeout         time.Duration `toml:",omitempty"`
+		RangeLimit               uint64        `toml:",omitempty"`
 	}
 	var enc Config
 	enc.Genesis = c.Genesis
@@ -139,6 +141,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 	enc.RPCGasCap = c.RPCGasCap
 	enc.RPCEVMTimeout = c.RPCEVMTimeout
 	enc.RPCTxFeeCap = c.RPCTxFeeCap
+	enc.EngineMaxReorgDepth = c.EngineMaxReorgDepth
 	enc.Checkpoint = c.Checkpoint
 	enc.CheckpointOracle = c.CheckpointOracle
 	enc.PowMode = c.PowMode
@@ -151,6 +154,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 	enc.OverridePrague = c.OverridePrague
 	enc.TxSyncDefaultTimeout = c.TxSyncDefaultTimeout
 	enc.TxSyncMaxTimeout = c.TxSyncMaxTimeout
+	enc.RangeLimit = c.RangeLimit
 	return &enc, nil
 }
 
@@ -208,6 +212,7 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		RPCGasCap                *uint64                        `toml:",omitempty"`
 		RPCEVMTimeout            *time.Duration                 `toml:"-"`
 		RPCTxFeeCap              *float64                       `toml:",omitempty"`
+		EngineMaxReorgDepth      *uint64
 		Checkpoint               *params.TrustedCheckpoint      `toml:",omitempty"`
 		CheckpointOracle         *params.CheckpointOracleConfig `toml:",omitempty"`
 		PowMode                  *Mode
@@ -220,6 +225,7 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		OverridePrague           *uint64        `toml:",omitempty"`
 		TxSyncDefaultTimeout     *time.Duration `toml:",omitempty"`
 		TxSyncMaxTimeout         *time.Duration `toml:",omitempty"`
+		RangeLimit               *uint64        `toml:",omitempty"`
 	}
 	var dec Config
 	if err := unmarshal(&dec); err != nil {
@@ -372,6 +378,9 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	if dec.RPCTxFeeCap != nil {
 		c.RPCTxFeeCap = *dec.RPCTxFeeCap
 	}
+	if dec.EngineMaxReorgDepth != nil {
+		c.EngineMaxReorgDepth = *dec.EngineMaxReorgDepth
+	}
 	if dec.Checkpoint != nil {
 		c.Checkpoint = dec.Checkpoint
 	}
@@ -407,6 +416,9 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	}
 	if dec.TxSyncMaxTimeout != nil {
 		c.TxSyncMaxTimeout = *dec.TxSyncMaxTimeout
+	}
+	if dec.RangeLimit != nil {
+		c.RangeLimit = *dec.RangeLimit
 	}
 	return nil
 }

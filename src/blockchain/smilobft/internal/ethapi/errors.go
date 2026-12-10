@@ -65,7 +65,7 @@ func newRevertError(revert []byte) *revertError {
 }
 
 // TxIndexingError is an API error that indicates the transaction indexing is not
-// fully finished yet with JSON error code and a binary data blob.
+// fully finished yet.
 type TxIndexingError struct{}
 
 // NewTxIndexingError creates a TxIndexingError instance.
@@ -81,9 +81,6 @@ func (e *TxIndexingError) Error() string {
 func (e *TxIndexingError) ErrorCode() int {
 	return -32000 // to be decided
 }
-
-// ErrorData returns the hex encoded revert reason.
-func (e *TxIndexingError) ErrorData() interface{} { return "transaction indexing is in progress" }
 
 type callError struct {
 	Message string `json:"message"`
@@ -102,6 +99,7 @@ func (e *invalidTxError) ErrorCode() int { return e.Code }
 const (
 	errCodeNonceTooHigh            = -38011
 	errCodeNonceTooLow             = -38010
+	errCodeBaseFeeTooLow           = -38012
 	errCodeIntrinsicGas            = -38013
 	errCodeInsufficientFunds       = -38014
 	errCodeBlockGasLimitReached    = -38015
@@ -112,7 +110,6 @@ const (
 	errCodeClientLimitExceeded     = -38026
 	errCodeInternalError           = -32603
 	errCodeInvalidParams           = -32602
-	errCodeReverted                = -32000
 	errCodeVMError                 = -32015
 	errCodeTxSyncTimeout           = 4
 )
@@ -135,7 +132,7 @@ func txValidationError(err error) *invalidTxError {
 	case errors.Is(err, core.ErrTipAboveFeeCap):
 		return &invalidTxError{Message: err.Error(), Code: errCodeInvalidParams}
 	case errors.Is(err, core.ErrFeeCapTooLow):
-		return &invalidTxError{Message: err.Error(), Code: errCodeInvalidParams}
+		return &invalidTxError{Message: err.Error(), Code: errCodeBaseFeeTooLow}
 	case errors.Is(err, core.ErrInsufficientSmiloPay):
 		return &invalidTxError{Message: err.Error(), Code: errCodeInsufficientFunds}
 	case errors.Is(err, core.ErrInsufficientFunds):

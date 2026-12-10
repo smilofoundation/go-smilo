@@ -20,13 +20,16 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"reflect"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/core/state"
+	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
+	"go-smilo/src/blockchain/smilobft/core/vm/runtime"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
@@ -128,5 +131,55 @@ func TestStructLoggerSkipsSystemCalls(t *testing.T) {
 	}
 	if len(logger.StructLogs()) == 0 {
 		t.Fatal("the logger does not record after the system call")
+	}
+}
+
+// Tests that a halted SSTORE records no storage on its step and that the
+// attempted value does not enter the storage snapshot of later steps.
+func TestHaltedStoreCapture(t *testing.T) {
+	var (
+		logger = NewStructLogger(nil)
+		addr   = common.HexToAddress("0xc0de")
+		code   = []byte{
+			// With calldata, attempt the SSTORE (inside the call, which has less gas than the SSTORE sentry).
+			byte(vm.CALLDATASIZE), byte(vm.PUSH1), 0x17, byte(vm.JUMPI),
+			// Without calldata, STATICCALL self with one byte of calldata and 2048 gas, then SLOAD another slot.
+			byte(vm.PUSH1), 0x0, byte(vm.PUSH1), 0x0, byte(vm.PUSH1), 0x1, byte(vm.PUSH1), 0x0,
+			byte(vm.ADDRESS), byte(vm.PUSH2), 0x08, 0x00, byte(vm.STATICCALL), byte(vm.POP),
+			byte(vm.PUSH1), 0x1, byte(vm.SLOAD), byte(vm.POP), byte(vm.STOP),
+			byte(vm.JUMPDEST), byte(vm.PUSH1), 0x1, byte(vm.PUSH1), 0x0, byte(vm.SSTORE), byte(vm.STOP),
+		}
+		statedb, _ = state.New(types.EmptyRootHash, state.NewDatabaseForTesting())
+	)
+	statedb.SetCode(addr, code)
+	_, _, err := runtime.Call(addr, nil, &runtime.Config{
+		State:     statedb,
+		GasLimit:  1000000,
+		EVMConfig: vm.Config{Tracer: logger.Hooks()},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sstore, sload *StructLog
+	for i := range logger.logs {
+		switch logger.logs[i].Op {
+		case vm.SSTORE:
+			sstore = &logger.logs[i]
+		case vm.SLOAD:
+			sload = &logger.logs[i]
+		}
+	}
+	if sstore == nil || sload == nil {
+		t.Fatalf("missing SSTORE or SLOAD step: %v", logger.logs)
+	}
+	if sstore.Err == nil {
+		t.Fatalf("expected SSTORE to halt, got %v", logger.logs)
+	}
+	if sstore.Storage != nil {
+		t.Errorf("halted SSTORE must not record storage, got %v", sstore.Storage)
+	}
+	want := Storage{common.BigToHash(common.Big1): {}}
+	if !reflect.DeepEqual(Storage(sload.Storage), want) {
+		t.Errorf("SLOAD storage mismatch\n\thave: %v\n\twant: %v", sload.Storage, want)
 	}
 }

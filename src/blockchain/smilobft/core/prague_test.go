@@ -236,6 +236,17 @@ func TestPragueHistoryStorage(t *testing.T) {
 	}
 }
 
+// EIP-2935 is an unchecked system call: a history contract which reverts does not stop the chain (go-ethereum 1.17.7,
+// before it panicked).
+func TestPragueHistoryStorageRevert(t *testing.T) {
+	alloc := pragueAlloc(GenesisAlloc{
+		pragueSender:                 {Balance: pragueFunds},
+		params.HistoryStorageAddress: {Balance: common.Big0, Nonce: 1, Code: common.FromHex("0x5f5ffd")}, // PUSH0 PUSH0 REVERT
+	})
+	chain, blocks := cancunChainTest(t, pragueTestConfig(u64(0)), alloc, 2, nil)
+	require.Equal(t, blocks[len(blocks)-1].Hash(), chain.CurrentBlock().Hash())
+}
+
 // the data of a deposit event: it is ABI encoded, the request takes the fields at their positions
 func depositEventData() []byte {
 	data := make([]byte, 576)
