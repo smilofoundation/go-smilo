@@ -479,7 +479,9 @@ func (b *POPVerifier) Run(input []byte, _ uint64, _ *EVM, _ common.Address) ([]b
 
 // ---- the activity proof of Autonity 1.1.1: the absentees of a block, for the omission accountability ----
 
-func readCommittee(db StateDB, caller common.Address, committeeSlot common.Hash) *types.Committee {
+// readCommittee reads the committee from the storage of the Autonity contract. A state which gives garbage (a state
+// which is being closed gives zeros, issue 184) is an error of the call, never a panic of the node.
+func readCommittee(db StateDB, caller common.Address, committeeSlot common.Hash) (*types.Committee, error) {
 	committeeSize := int(db.GetState(caller, committeeSlot).Big().Uint64())
 	members := make([]types.CommitteeMember, committeeSize)
 
@@ -505,11 +507,10 @@ func readCommittee(db StateDB, caller common.Address, committeeSlot common.Hash)
 	}
 
 	committee := &types.Committee{Members: members}
-	err := committee.Enrich()
-	if err != nil {
-		panic("cannot unmarshal bls public keys from committee members: " + err.Error())
+	if err := committee.Enrich(); err != nil {
+		return nil, fmt.Errorf("cannot unmarshal bls public keys from committee members: %w", err)
 	}
-	return committee
+	return committee, nil
 }
 
 type absenteesComputer struct{}
@@ -560,12 +561,15 @@ func (c absenteesComputer) Run(input []byte, blockNumber uint64, evm *EVM, calle
 	targetHash := evm.Context.GetHash(targetHeight)
 	headerSeal := message.PrepareCommittedSeal(targetHash, int64(targetRound), new(big.Int).SetUint64(targetHeight))
 
-	committee := readCommittee(evm.StateDB, caller, committeeSlot)
+	committee, err := readCommittee(evm.StateDB, caller, committeeSlot)
+	if err != nil {
+		return nil, err
+	}
 	signers, power, err := proof.Validate(headerSeal, committee, true)
 	if err != nil {
 		// it should never happen that we cannot aggregate public keys fetched from state
 		if errors.Is(err, types.ErrNonAggregatablePublicKeys) {
-			panic("cannot aggregate keys fetched from state: " + err.Error())
+			return nil, fmt.Errorf("cannot aggregate keys fetched from state: %w", err)
 		}
 		return nil, fmt.Errorf("invalid activity proof: %w", err)
 	}
