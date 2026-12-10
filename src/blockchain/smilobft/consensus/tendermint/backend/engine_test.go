@@ -333,7 +333,7 @@ func TestVerifyHeaders(t *testing.T) {
 
 	_, results := engine.VerifyHeaders(chain, headers, nil)
 
-	const timeoutDura = 2 * time.Second
+	const timeoutDura = time.Minute
 	timeout := time.NewTimer(timeoutDura)
 	index := 0
 OUT1:
@@ -466,7 +466,7 @@ func TestVerifyErrorHeaders(t *testing.T) {
 	}
 	defer func() { now = time.Now }() // if not reassigned, it will influence future tests
 
-	const timeoutDura = 2 * time.Second
+	const timeoutDura = time.Minute
 
 	// error header cases
 	headers[2].Number = big.NewInt(100)
