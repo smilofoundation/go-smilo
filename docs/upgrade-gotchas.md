@@ -620,3 +620,14 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - **A genesis for QBFT needs the validators in `extraData`** (`geth qbftextradata <addresses>`) and `mixHash` the QBFT digest. The validators of block `n` are the ones the header of block `n-1` names, so the list is carried through every block (`Prepare`).
 - **Votes are refused for now:** a header with a vote is invalid. The field is in the format so that voting does not change the header later.
 - **`consensus/qbft` was copied from `consensus/istanbul` and the logic replaced:** the IBFT tests of the copy test the lock, which QBFT does not have, and were removed. Do not port a change of `istanbul/core` to `qbft/core` without reading what QBFT does differently (`roundchange.go`, `preprepare.go`, `core.go`).
+
+### HotStuff (v1.17.11.4)
+
+- **The header of a HotStuff chain is the header of a QBFT chain with the digest `types.HotStuffDigest`:** `QBFTExtra`, the hash without seals and view, the seals sign the hash with the view as the round. `Header.Hash` takes the QBFT branch for both digests. The extra data of a genesis is made by `geth qbftextradata` for both.
+- **The justification of a proposal has to be for the proposed block:** `justify.Digest == proposal.Hash()` and `justify.View < view`. Without the first, a leader could propose another block with the prepare QC of the locked one of a later view: the locked replicas accept it (a QC of a view above the lock), and two blocks are decided at one height. Found by the review of the plan, before the code existed. `TestSafeNodeRule` has the attack.
+- **A QC has a hash only, so the NEW-VIEW and the safety file carry the block:** the leader of the next view proposes the block of the highest prepare QC, and a restarted replica has to give it. The leader gets `Q` of them.
+- **The votes are for the leader only and are not passed on** (`core.relay`: only PROPOSE, QC and TIMEOUT are). The validators have to be peers of each other. `Backend.Send` fails for a validator which is not connected.
+- **The safety file** (`hotstuff-safety` in the data directory, written, flushed and renamed): a vote is sent after it. The chain database is not used: its writes are not synced and `removedb` would wipe the lock with the blocks.
+- **A cache keyed by the QC is not a check of the block:** the first `verifyQC` cached a COMMIT QC by its hash, and the same QC was then accepted without its block or with another one. The check of the block comes before the cache.
+- **The same header for two engines needs the digest checks in both:** a QBFT header is `errInvalidMixDigest` for the HotStuff engine and the other way round (`TestOtherEnginesDigestIsRefused`).
+

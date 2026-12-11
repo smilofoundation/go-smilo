@@ -52,6 +52,7 @@ The `go-smilo` project comes with a hand full of consensus available for you.
 | `Istanbul DAO`   | A modified version of Istanbul consensus, with Autonity Smart contracts backing the consensus. |
 | `Tendermint DAO` | A modified version of Tendermint consensus, with Autonity Smart contracts backing the consensus. |
 | `QBFT`       | The successor of Istanbul BFT: a fixed set of validators, final blocks, a quorum of ceil(2N/3) and a round change which carries the proof of a prepared block (see [QBFT consensus](docs/qbft.md)). |
+| `HotStuff`   | The basic form of HotStuff, one block per height: a leader collects the votes into quorum certificates in three phases, final blocks, a quorum of ceil(2N/3) (see [HotStuff consensus](docs/hotstuff.md)). |
 | `Clique`     | A standard version of Clique consensus. |
 | `Ethash`     | Not a running consensus: a chain with no engine and no `terminalTotalDifficulty` is refused by the node. A chain driven through the Engine API (a `terminalTotalDifficulty` in the genesis) uses the header rules of Ethash for the blocks before it. |
 

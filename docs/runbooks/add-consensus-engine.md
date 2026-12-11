@@ -84,3 +84,10 @@ Each entry: what bit, how it was found, what to do. Add to this list in every ro
 - **Commit before you break a rule on purpose.** The mutation run restored a file with `git checkout`, which also threw away an uncommitted edit of it. Commit (or copy to /tmp) first, restore from the copy.
 - **The review found two ways to stop the chain for good, with a single Byzantine validator, which 40 tests did not:** a round above 2^64 which `Uint64()` truncates to a small one (a message of another round under the name of the real one), and a proposal which was prepared without being executed (a wrong state root which no node can import, and which every later justification must carry). Ask the review for a scratch test that reproduces each claim; a claim without one is a lead.
 - **Every number which comes from the network is a bound to check:** rounds, heights, lengths of lists, number of seals, size of caches and backlogs. List them when you read the messages of the engine, and give each a test with a value just above the bound.
+
+### The second engine (HotStuff)
+
+- **Review the plan before the code:** the review of the plan of HotStuff found a safety hole (a justification which is not for the proposed block) which the first version of the plan had and which would have been built. It took ten minutes. Do it for every engine.
+- **A copy of the first engine is a base, not a result:** the HotStuff core was written fresh in the files of the QBFT core (envelope, event loop, backlog, request handling kept), and the tests are the ones of the rules of the new engine; the backend is the QBFT backend with the digest, the capability and the protocol table renamed, plus what the engine needs (a send to one validator, a file for the safety data). The shared header functions keep the name QBFT: renaming them is a refactor of its own.
+- **Run the other engines' suites after a shared change:** `Header.Hash` and the protocol tables are shared; `core/types`, `eth` and `consensus/e2e` ran on the branch.
+

@@ -612,6 +612,7 @@ type ChainConfig struct {
 	AutonityContractConfig *AutonityContractGenesis `json:"autonityContract,omitempty"`
 	Istanbul               *IstanbulConfig          `json:"istanbul,omitempty"`
 	QBFT                   *QBFTConfig              `json:"qbft,omitempty"`
+	HotStuff               *HotStuffConfig          `json:"hotstuff,omitempty"`
 	SportDAO               *SportDAOConfig          `json:"sportdao,omitempty"`
 
 	// Quorum
@@ -841,6 +842,19 @@ func (c *QBFTConfig) String() string {
 	return "qbft"
 }
 
+// HotStuffConfig is the consensus engine config for HotStuff (consensus/hotstuff). The quorum is ceil(2N/3).
+type HotStuffConfig struct {
+	Epoch          uint64 `json:"epoch"`           // reserved: the validators are the ones of the genesis
+	ProposerPolicy uint64 `json:"policy"`          // The policy for leader selection (0 round robin, 1 sticky)
+	BlockPeriod    uint64 `json:"block-period"`    // The minimum time between two blocks, in seconds
+	RequestTimeout uint64 `json:"request-timeout"` // The timeout of the first view, in milliseconds
+}
+
+// String implements the stringer interface, returning the consensus engine details.
+func (c *HotStuffConfig) String() string {
+	return "hotstuff"
+}
+
 // TendermintConfig is the consensus engine configs for Tendermint based sealing.
 type TendermintConfig struct {
 	Epoch          uint64 `json:"epoch"`  // Epoch length to reset votes and checkpoint
@@ -868,6 +882,8 @@ func (c *ChainConfig) String() string {
 		engine = c.Istanbul
 	case c.QBFT != nil:
 		engine = c.QBFT
+	case c.HotStuff != nil:
+		engine = c.HotStuff
 	case c.SportDAO != nil:
 		engine = c.SportDAO
 	case c.Tendermint != nil:

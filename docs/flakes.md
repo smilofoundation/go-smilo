@@ -55,6 +55,7 @@ Numbers are failures per runs under load, before and after the fix.
 - `les/downloader` `TestFakedSyncProgress66Full`: the failed attacker sync can import block 1004, which is valid, before it is cancelled, so the head is above the tip of the valid chain ("final progress mismatch: CurrentBlock 1004, want 1003"). A diagnostic print showed `afterFailedSync.CurrentBlock=1004`. 2 in 30 package runs with `GOMAXPROCS=2`, 64 parallel tests and six busy loops per core. After the fix 14 clean runs before the binary timeout of my own; the proven mechanism is the evidence (#198).
 - `core/txpool/legacypool` `TestTransactionPoolUnderpricingDynamicFee`: the test shim did not wait for the reorganization of the pool.
 - `les` `TestTransactionStatusLes2`: waited for the "underpriced" text (fixed in 1.15.9).
+- `ethclient` `TestSendTransactionSyncTimeout` (and "expected a pending transaction" in the same test): the setup synced the pool before it imported the test chain, and the pool resets to the new head on its own goroutine, so a test which asked for the pending nonce at once got the nonce of the genesis state and its transaction was "nonce too low" after a millisecond, instead of the timeout of 200 ms which it waits for. Found in a sweep of the HotStuff branch (once), the same on master. 7 failures in 240 runs and 5 in 240 as 16 concurrent processes with `GOMAXPROCS=2`; a diagnostic print of the error showed "nonce too low". `newTestBackend` syncs the pool after the import: 0 in 240.
 
 ### Production causes
 
