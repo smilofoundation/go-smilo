@@ -64,6 +64,7 @@ ROUND-CHANGE  the round timed out: ask for round r+1, and say which block was pr
 
 - **Votes to add and remove validators.** The `vote` of the header is reserved and refused. The validator set is the one of the genesis. This is the "mode 1" of the issue #228 and stays open.
 - **Contract selection of the validators** (the second mode of QBFT in Besu and GoQuorum) and the **transitions** list of the genesis.
+- **The round state is in memory.** What a validator prepared at the height it works on (the block, the round and the proof) is not written to disk. A validator which restarts in the middle of a height has forgotten it, and counts among the faulty ones for that height: the chain keeps its safety as long as the validators which restart and the Byzantine ones are together fewer than `F` (`N=4`: one). A restart between two blocks costs nothing. Not tested with a restart in the middle of a round.
 - **Large blocks.** A ROUND-CHANGE carries the block which its sender prepared, and the PRE-PREPARE of a later round carries a quorum of those: its size is about the block times the quorum. The messages of the eth protocol are limited to 10 MiB, so a re-proposal of a block above 1 or 2 MB is dropped by the peers on a network of ten validators. Not measured.
 - **The order of the backlog loses precision above about 16 million blocks** (a `float32` priority, inherited from IBFT). Not seen to matter.
 - **The header does not check the gas limit or the base fee**, as `istanbul` does not.
