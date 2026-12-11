@@ -171,12 +171,15 @@ func (c *core) processBacklog() {
 		//	log.Warn("c.valSet is nil, wtf ?")
 		//}
 		logger := c.logger.New("from", src, "state", c.state)
-		isFuture := false
+		// The messages which are still of the future wait here, and go back into the queue after it was gone through: the
+		// order of the queue is not the order in which messages become processable (a ROUND-CHANGE or TIMEOUT of a later
+		// round is processable before a PREPARE or VOTE of an earlier one is), so a future message does not stop the queue.
+		var waiting []*backlogItem
 
 		// We stop processing if
 		//   1. backlog is empty
 		//   2. The first message in queue is a future message
-		for !(backlog.Empty() || isFuture) {
+		for !backlog.Empty() {
 			item := backlog.Pop()
 			msg := item.msg
 			view := viewOf(msg)
@@ -190,9 +193,8 @@ func (c *core) processBacklog() {
 				if err == errFutureMessage {
 					log.Debug("istanbul, core/backlog.go, checkMessage, errFutureMessage", "view", view, "c.currentView().Sequence", c.currentView().Sequence)
 					logger.Trace("Stop processing backlog", "msg", msg)
-					backlog.Push(item)
-					isFuture = true
-					break
+					waiting = append(waiting, item)
+					continue
 				}
 				logger.Trace("Skip the backlog event", "msg", msg, "err", err)
 				continue
@@ -203,6 +205,9 @@ func (c *core) processBacklog() {
 				src: src,
 				msg: msg,
 			})
+		}
+		for _, item := range waiting {
+			backlog.Push(item)
 		}
 		if backlog.Empty() {
 			delete(c.backlogs, addr)

@@ -905,3 +905,30 @@ func TestSealOfAHeaderWithoutExtra(t *testing.T) {
 		t.Fatalf("a good header: %v", err)
 	}
 }
+
+// A future message at the head of the queue does not hold back one which is processable: a ROUND-CHANGE of a later round is,
+// a PREPARE of an earlier one which waits for the proposal is not.
+func TestBacklogDoesNotStopAtAFutureMessage(t *testing.T) {
+	f := newJustificationFixture(t, 4)
+	c := f.c // height 1, round 1
+	sub := f.sys.backends[0].events.Subscribe(backlogEvent{})
+	defer sub.Unsubscribe()
+	addr := f.sys.backends[2].address
+	_, src := c.valSet.GetByAddress(addr)
+	prepare, _ := Encode(&istanbul.Subject{View: view(1, 3), Digest: common.Hash{1}})
+	rc, _ := Encode(&roundChangeMsg{View: view(1, 5)})
+	c.storeBacklog(&message{Code: msgPrepare, Msg: prepare, Address: addr}, src)
+	c.storeBacklog(&message{Code: msgRoundChange, Msg: rc, Address: addr}, src)
+	c.processBacklog()
+	select {
+	case ev := <-sub.Chan():
+		if e, ok := ev.Data.(backlogEvent); !ok || e.msg.Code != msgRoundChange {
+			t.Fatalf("the event is %+v", ev.Data)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the ROUND-CHANGE behind a future PREPARE was not processed")
+	}
+	if n := c.backlogs[addr].Size(); n != 1 {
+		t.Fatalf("%d messages left in the queue, want the PREPARE", n)
+	}
+}
