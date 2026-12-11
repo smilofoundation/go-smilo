@@ -30,20 +30,29 @@ import (
 // Tests that snap sync is disabled after a successful sync cycle.
 func TestSnapSyncDisabling68(t *testing.T) { testSnapSyncDisabling(t, eth.ETH68, snap.SNAP1) }
 
+// The same over eth/69: the peer says its latest block instead of its total difficulty, and the receipts come
+// without their bloom.
+func TestSnapSyncDisabling69(t *testing.T) { testSnapSyncDisabling(t, eth.ETH69, snap.SNAP1) }
+
 // A node which has one peer ahead of it syncs at once, it does not wait for the forced sync
 // (10 seconds, forceSyncCycle).
-func TestSyncStartsWithOnePeer(t *testing.T) {
+func TestSyncStartsWithOnePeer(t *testing.T) { testSyncStartsWithOnePeer(t, eth.ETH68) }
+
+// The same with a peer of eth/69, which says its latest block and not its total difficulty.
+func TestSyncStartsWithOnePeer69(t *testing.T) { testSyncStartsWithOnePeer(t, eth.ETH69) }
+
+func testSyncStartsWithOnePeer(t *testing.T, ethVer uint) {
 	empty := newTestHandler()
 	defer empty.close()
 	full := newTestHandlerWithBlocks(64)
 	defer full.close()
 
-	caps := []p2p.Cap{{Name: "eth", Version: eth.ETH68}, {Name: "snap", Version: snap.SNAP1}}
+	caps := []p2p.Cap{{Name: "eth", Version: ethVer}, {Name: "snap", Version: snap.SNAP1}}
 	emptyPipeEth, fullPipeEth := p2p.MsgPipe()
 	defer emptyPipeEth.Close()
 	defer fullPipeEth.Close()
-	emptyPeerEth := eth.NewPeer(eth.ETH68, p2p.NewPeer(enode.ID{1}, "", caps), emptyPipeEth, empty.txpool)
-	fullPeerEth := eth.NewPeer(eth.ETH68, p2p.NewPeer(enode.ID{2}, "", caps), fullPipeEth, full.txpool)
+	emptyPeerEth := eth.NewPeer(ethVer, p2p.NewPeer(enode.ID{1}, "", caps), emptyPipeEth, empty.txpool)
+	fullPeerEth := eth.NewPeer(ethVer, p2p.NewPeer(enode.ID{2}, "", caps), fullPipeEth, full.txpool)
 	defer emptyPeerEth.Close()
 	defer fullPeerEth.Close()
 	go empty.handler.runEthPeer(emptyPeerEth, func(peer *eth.Peer) error {
@@ -134,7 +143,9 @@ func testSnapSyncDisabling(t *testing.T, ethVer uint, snapVer uint) {
 	time.Sleep(250 * time.Millisecond)
 
 	// Check that snap sync was disabled
-	op := peerToSyncOp(downloader.SnapSync, empty.handler.peers.peerWithHighestTD())
+	ourBlock := empty.handler.chain.CurrentSnapBlock()
+	ourNumber, ourTD := ourBlock.Number.Uint64(), empty.handler.chain.GetTd(ourBlock.Hash(), ourBlock.Number.Uint64())
+	op := peerToSyncOp(downloader.SnapSync, empty.handler.peers.peerWithHighestTD(ourNumber, ourTD), ourNumber, ourTD)
 	if err := empty.handler.doSync(op); err != nil {
 		t.Fatal("sync failed:", err)
 	}

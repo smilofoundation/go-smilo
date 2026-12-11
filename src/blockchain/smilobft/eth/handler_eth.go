@@ -67,6 +67,11 @@ func (h *ethHandler) Handle(peer *eth.Peer, packet eth.Packet) error {
 	case *eth.NewBlockPacket:
 		return h.handleBlockBroadcast(peer, packet.Block, packet.TD)
 
+	case *eth.BlockRangeUpdatePacket:
+		// the peer has a new head (eth/69): let the syncer look at it
+		h.chainSync.handlePeerEvent()
+		return nil
+
 	case *eth.NewPooledTransactionHashesPacket:
 		return h.txFetcher.Notify(peer.ID(), packet.Types, packet.Sizes, packet.Hashes)
 

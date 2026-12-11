@@ -158,12 +158,12 @@ func (cs *chainSyncer) nextSyncOp() *chainSyncOp {
 	// We have enough peers, pick the one with the highest TD, but avoid going
 	// over the terminal total difficulty. Above that we expect the consensus
 	// clients to direct the chain head to sync to.
-	peer := cs.handler.peers.peerWithHighestTD()
+	mode, ourNumber, ourTD := cs.modeAndLocalHead()
+	peer := cs.handler.peers.peerWithHighestTD(ourNumber, ourTD)
 	if peer == nil {
 		return nil
 	}
-	mode, ourTD := cs.modeAndLocalHead()
-	op := peerToSyncOp(mode, peer)
+	op := peerToSyncOp(mode, peer, ourNumber, ourTD)
 	if op.td.Cmp(ourTD) <= 0 {
 		// we are synced with our current peerset
 		// notify miner about it if not yet done (so consensus can be started if needed)
@@ -181,17 +181,36 @@ func (cs *chainSyncer) postSyncedEvent() {
 	cs.syncedEventSent = true
 }
 
-func peerToSyncOp(mode downloader.SyncMode, p *eth.Peer) *chainSyncOp {
-	peerHead, peerTD := p.Head()
-	return &chainSyncOp{mode: mode, peer: p, td: peerTD, head: peerHead}
+func peerToSyncOp(mode downloader.SyncMode, p *eth.Peer, ourNumber uint64, ourTD *big.Int) *chainSyncOp {
+	peerHead, _ := p.Head()
+	return &chainSyncOp{mode: mode, peer: p, td: peerTD(p, ourNumber, ourTD), head: peerHead}
 }
 
-func (cs *chainSyncer) modeAndLocalHead() (downloader.SyncMode, *big.Int) {
+// peerTD is the total difficulty of the head of the peer, for the choice of the peer to sync from and the check
+// whether it is ahead. An eth/68 peer says it. An eth/69 peer says the number of its latest block only, so its
+// difficulty is ours plus the difference of the numbers: exact on the chains of the node, where every block has
+// difficulty 1, and on any chain it is above ours when the peer is ahead, equal at the same number and below when
+// the peer is behind, which is all the sync asks. It does not depend on the difficulty of a chain which has none (a
+// chain of the beacon engine has difficulty 0 and a total difficulty which stays as it is).
+func peerTD(p *eth.Peer, ourNumber uint64, ourTD *big.Int) *big.Int {
+	number, ok := p.LatestBlock()
+	if !ok {
+		_, td := p.Head()
+		return td
+	}
+	td := new(big.Int).Set(ourTD)
+	if number >= ourNumber {
+		return td.Add(td, new(big.Int).SetUint64(number-ourNumber))
+	}
+	return td.Sub(td, new(big.Int).SetUint64(ourNumber-number))
+}
+
+func (cs *chainSyncer) modeAndLocalHead() (downloader.SyncMode, uint64, *big.Int) {
 	// If we're in snap sync mode, return that directly
 	if cs.handler.snapSync.Load() {
 		block := cs.handler.chain.CurrentSnapBlock()
 		td := cs.handler.chain.GetTd(block.Hash(), block.Number.Uint64())
-		return downloader.SnapSync, td
+		return downloader.SnapSync, block.Number.Uint64(), td
 	}
 	// We are probably in full sync, but we might have rewound to before the
 	// snap sync pivot, check if we should re-enable snap sync.
@@ -200,7 +219,7 @@ func (cs *chainSyncer) modeAndLocalHead() (downloader.SyncMode, *big.Int) {
 		if head.Number.Uint64() < *pivot {
 			block := cs.handler.chain.CurrentSnapBlock()
 			td := cs.handler.chain.GetTd(block.Hash(), block.Number.Uint64())
-			return downloader.SnapSync, td
+			return downloader.SnapSync, block.Number.Uint64(), td
 		}
 	}
 	// We are in a full sync, but the associated head state is missing. To complete
@@ -210,11 +229,11 @@ func (cs *chainSyncer) modeAndLocalHead() (downloader.SyncMode, *big.Int) {
 		block := cs.handler.chain.CurrentSnapBlock()
 		td := cs.handler.chain.GetTd(block.Hash(), block.Number.Uint64())
 		log.Info("Reenabled snap sync as chain is stateless")
-		return downloader.SnapSync, td
+		return downloader.SnapSync, block.Number.Uint64(), td
 	}
 	// Nope, we're really full syncing
 	td := cs.handler.chain.GetTd(head.Hash(), head.Number.Uint64())
-	return downloader.FullSync, td
+	return downloader.FullSync, head.Number.Uint64(), td
 }
 
 // startSync launches doSync in a new goroutine.

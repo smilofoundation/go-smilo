@@ -248,8 +248,38 @@ func handleGetReceipts(backend Backend, msg Decoder, peer *Peer) error {
 	if err := msg.Decode(&query); err != nil {
 		return fmt.Errorf("%w: message %v: %v", errDecode, msg, err)
 	}
+	if peer.version >= ETH69 {
+		return peer.ReplyReceiptsRLP(query.RequestId, serviceGetReceiptsQuery69(backend.Chain(), query.GetReceiptsRequest))
+	}
 	response := ServiceGetReceiptsQuery(backend.Chain(), query.GetReceiptsRequest)
 	return peer.ReplyReceiptsRLP(query.RequestId, response)
+}
+
+// serviceGetReceiptsQuery69 is ServiceGetReceiptsQuery for a peer of eth/69: the receipts go without their bloom.
+func serviceGetReceiptsQuery69(chain *core.BlockChain, query GetReceiptsRequest) []rlp.RawValue {
+	var (
+		bytes    int
+		receipts []rlp.RawValue
+	)
+	for lookups, hash := range query {
+		if bytes >= softResponseLimit || len(receipts) >= maxReceiptsServe ||
+			lookups >= 2*maxReceiptsServe {
+			break
+		}
+		results := chain.GetReceiptsByHash(hash)
+		if results == nil {
+			if header := chain.GetHeaderByHash(hash); header == nil || header.ReceiptHash != types.EmptyRootHash {
+				break // Don't have this block's receipts, stop serving.
+			}
+		}
+		if encoded, err := encodeReceipts69(results); err != nil {
+			log.Error("Failed to encode receipt", "err", err)
+		} else {
+			receipts = append(receipts, encoded)
+			bytes += len(encoded)
+		}
+	}
+	return receipts
 }
 
 // ServiceGetReceiptsQuery assembles the response to a receipt query. It is
@@ -370,6 +400,44 @@ func handleBlockBodies(backend Backend, msg Decoder, peer *Peer) error {
 		code: BlockBodiesMsg,
 		Res:  &res.BlockBodiesResponse,
 	}, metadata)
+}
+
+func handleReceipts69(backend Backend, msg Decoder, peer *Peer) error {
+	// A batch of receipts arrived to one of our previous requests, in the form of eth/69
+	res := new(ReceiptsPacket69)
+	if err := msg.Decode(res); err != nil {
+		return fmt.Errorf("%w: message %v: %v", errDecode, msg, err)
+	}
+	receipts, err := receiptsOf69(res.Receipts)
+	if err != nil {
+		return fmt.Errorf("%w: message %v: %v", errDecode, msg, err)
+	}
+	metadata := func() interface{} {
+		hasher := trie.NewStackTrie(nil)
+		hashes := make([]common.Hash, len(receipts))
+		for i, receipt := range receipts {
+			hashes[i] = types.DeriveSha(types.Receipts(receipt), hasher)
+		}
+		return hashes
+	}
+	return peer.dispatchResponse(&Response{
+		id:   res.RequestId,
+		code: ReceiptsMsg,
+		Res:  &receipts,
+	}, metadata)
+}
+
+// handleBlockRangeUpdate takes the range of blocks an eth/69 peer says it has.
+func handleBlockRangeUpdate(backend Backend, msg Decoder, peer *Peer) error {
+	update := new(BlockRangeUpdatePacket)
+	if err := msg.Decode(update); err != nil {
+		return fmt.Errorf("%w: message %v: %v", errDecode, msg, err)
+	}
+	if err := update.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", errInvalidBlockRange, err)
+	}
+	peer.SetBlockRange(*update)
+	return backend.Handle(peer, update)
 }
 
 func handleReceipts(backend Backend, msg Decoder, peer *Peer) error {

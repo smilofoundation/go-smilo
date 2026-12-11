@@ -1647,10 +1647,13 @@ func DoEstimateGas(ctx context.Context, b Backend, args TransactionArgs, blockNr
 			}
 			available.Sub(available, args.Value.ToInt())
 		}
-		// gas also takes SmiloPay, and buying more of it than there is fails
-		smiloPay := state.GetSmiloPay(*args.From, header.Number)
-		if smiloPay.Cmp(available) < 0 {
-			available.Set(smiloPay)
+		// gas also takes SmiloPay, and buying more of it than there is fails (a chain without SmiloPay pays in coin only)
+		smiloPay := new(big.Int)
+		if !b.ChainConfig().SmiloPayOff() {
+			smiloPay = state.GetSmiloPay(*args.From, header.Number)
+			if smiloPay.Cmp(available) < 0 {
+				available.Set(smiloPay)
+			}
 		}
 		allowance := new(big.Int).Div(available, feeCap)
 

@@ -108,7 +108,10 @@ func (b *testBackend) PeerInfo(enode.ID) interface{} { panic("not implemented") 
 func (b *testBackend) AcceptTxs() bool {
 	panic("data processing tests should be done in the handler package")
 }
-func (b *testBackend) Handle(*Peer, Packet) error {
+func (b *testBackend) Handle(_ *Peer, packet Packet) error {
+	if _, ok := packet.(*BlockRangeUpdatePacket); ok {
+		return nil // the peer has taken the range itself
+	}
 	panic("data processing tests should be done in the handler package")
 }
 

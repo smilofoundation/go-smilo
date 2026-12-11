@@ -80,3 +80,90 @@ func TestStateAccountEncodingIsUnchanged(t *testing.T) {
 		t.Fatalf("nil balance: have %x want %x", nilU256, nilBig)
 	}
 }
+
+// On a chain without SmiloPay (params.ChainConfig.NoSmiloPay) the accounts are Ethereum's four fields: the bytes are
+// the ones go-ethereum has, in the full and in the slim form, and they decode back (the SmiloPay of such an account
+// is 0 at block 0).
+func TestPlainAccountEncodingIsEthereums(t *testing.T) {
+	type ethAccount struct {
+		Nonce    uint64
+		Balance  *uint256.Int
+		Root     common.Hash
+		CodeHash []byte
+	}
+	type ethSlimAccount struct {
+		Nonce    uint64
+		Balance  *uint256.Int
+		Root     []byte
+		CodeHash []byte
+	}
+	defer SetPlainAccounts(SetPlainAccounts(true))
+
+	account := StateAccount{Nonce: 5, Balance: uint256.NewInt(1e18), SmiloPay: big.NewInt(99), BlockNumber: big.NewInt(77), Root: common.HexToHash("0x01"), CodeHash: EmptyCodeHash.Bytes()}
+	want, err := rlp.EncodeToBytes(&ethAccount{Nonce: 5, Balance: uint256.NewInt(1e18), Root: common.HexToHash("0x01"), CodeHash: EmptyCodeHash.Bytes()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	have, err := rlp.EncodeToBytes(&account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(have, want) {
+		t.Fatalf("full account: have %x, want %x", have, want)
+	}
+	if byValue, _ := rlp.EncodeToBytes(account); !bytes.Equal(byValue, want) {
+		t.Fatalf("full account by value: have %x, want %x", byValue, want)
+	}
+	var back StateAccount
+	if err := rlp.DecodeBytes(have, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back.Nonce != 5 || back.Balance.Cmp(account.Balance) != 0 || back.Root != account.Root || back.SmiloPay.Sign() != 0 || back.BlockNumber.Sign() != 0 {
+		t.Fatalf("decoded: %+v", back)
+	}
+
+	// the slim form (snapshots and snap sync) has the empty root and code hash left out
+	slim := SlimAccountRLP(StateAccount{Nonce: 1, Balance: uint256.NewInt(7), SmiloPay: big.NewInt(3), BlockNumber: big.NewInt(4), Root: EmptyRootHash, CodeHash: EmptyCodeHash.Bytes()})
+	wantSlim, _ := rlp.EncodeToBytes(&ethSlimAccount{Nonce: 1, Balance: uint256.NewInt(7)})
+	if !bytes.Equal(slim, wantSlim) {
+		t.Fatalf("slim account: have %x, want %x", slim, wantSlim)
+	}
+	full, err := FullAccount(slim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.Nonce != 1 || full.Balance.Cmp(uint256.NewInt(7)) != 0 || full.Root != EmptyRootHash {
+		t.Fatalf("full account of the slim one: %+v", full)
+	}
+	fullRLP, err := FullAccountRLP(slim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFull, _ := rlp.EncodeToBytes(&ethAccount{Nonce: 1, Balance: uint256.NewInt(7), Root: EmptyRootHash, CodeHash: EmptyCodeHash.Bytes()})
+	if !bytes.Equal(fullRLP, wantFull) {
+		t.Fatalf("full rlp of the slim account: have %x, want %x", fullRLP, wantFull)
+	}
+}
+
+// The setting is off by default and the accounts have the six fields of go-smilo, by value and by pointer.
+func TestAccountEncodingDefaultIsSmilo(t *testing.T) {
+	if PlainAccounts() {
+		t.Fatal("the encoding of the accounts of go-smilo is the default")
+	}
+	account := StateAccount{Nonce: 5, Balance: uint256.NewInt(1), SmiloPay: big.NewInt(2), BlockNumber: big.NewInt(3), Root: EmptyRootHash, CodeHash: EmptyCodeHash.Bytes()}
+	byPointer, err := rlp.EncodeToBytes(&account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byValue, err := rlp.EncodeToBytes(account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(byPointer, byValue) {
+		t.Fatalf("by pointer %x, by value %x", byPointer, byValue)
+	}
+	var fields []rlp.RawValue
+	if err := rlp.DecodeBytes(byPointer, &fields); err != nil || len(fields) != 6 {
+		t.Fatalf("an account has %d fields (%v), want 6", len(fields), err)
+	}
+}

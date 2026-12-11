@@ -151,6 +151,8 @@ type handler struct {
 	txsCh         chan core.NewTxsEvent
 	txsSub        event.Subscription
 	minedBlockSub *cmn.TypeMuxSubscription
+	headCh        chan core.ChainHeadEvent
+	headSub       event.Subscription
 
 	requiredBlocks map[uint64]common.Hash
 
@@ -456,7 +458,7 @@ func (h *handler) runEthPeer(peer *eth.Peer, handler eth.Handler) error {
 		td      = h.chain.GetTd(hash, number)
 	)
 	forkID := forkid.NewID(h.chain.Config(), h.chain.Genesis(), h.chain.CurrentHeader().Number.Uint64(), h.chain.CurrentHeader().Time)
-	if err := peer.Handshake(h.networkID, td, hash, genesis.Hash(), forkID, h.forkFilter); err != nil {
+	if err := peer.Handshake(h.networkID, td, hash, genesis.Hash(), forkID, h.forkFilter, h.blockRange()); err != nil {
 		peer.Log().Debug("Ethereum handshake failed", "err", err)
 		return err
 	}
@@ -698,6 +700,12 @@ func (h *handler) Start(maxPeers int) {
 	h.minedBlockSub = h.eventMux.Subscribe(core.NewMinedBlockEvent{})
 	go h.minedBroadcastLoop()
 
+	// tell the eth/69 peers which blocks we have (they get no block announcements)
+	h.wg.Add(1)
+	h.headCh = make(chan core.ChainHeadEvent, 16)
+	h.headSub = h.chain.SubscribeChainHeadEvent(h.headCh)
+	go h.blockRangeLoop()
+
 	// update peers whitelist
 	if cfg := h.chain.Config(); cfg.Istanbul != nil || cfg.SportDAO != nil || cfg.Tendermint != nil {
 		if h.EnableNodePermissionFlag {
@@ -723,6 +731,7 @@ func (h *handler) Start(maxPeers int) {
 func (h *handler) Stop() {
 	h.txsSub.Unsubscribe()        // quits txBroadcastLoop
 	h.minedBlockSub.Unsubscribe() // quits blockBroadcastLoop
+	h.headSub.Unsubscribe()       // quits blockRangeLoop
 	if cfg := h.chain.Config(); cfg.Istanbul != nil || cfg.SportDAO != nil || cfg.Tendermint != nil {
 		if h.EnableNodePermissionFlag {
 			h.whitelistSub.Unsubscribe() // quits glienickeEventLoop
@@ -935,6 +944,58 @@ func (h *handler) BroadcastTransactions(txs types.Transactions) {
 	}
 	log.Trace("Distributed transactions", "plaintxs", len(txs)-blobTxs-largeTxs, "blobtxs", blobTxs, "largetxs", largeTxs,
 		"bcastpeers", len(txset), "bcastcount", directCount, "annpeers", len(annos), "anncount", annCount)
+}
+
+// blockRange is the range of blocks the node tells its eth/69 peers it has.
+func (h *handler) blockRange() eth.BlockRangeUpdatePacket {
+	head := h.chain.CurrentHeader()
+	return eth.BlockRangeUpdatePacket{
+		EarliestBlock:   0, // the node keeps the history from the genesis block
+		LatestBlock:     head.Number.Uint64(),
+		LatestBlockHash: head.Hash(),
+	}
+}
+
+// blockRangeUpdateInterval is how often at most the node tells its peers of its new head: the peers do not need
+// every block of a fast chain announced, and a head event per block of a sync would be a message per block.
+const blockRangeUpdateInterval = 100 * time.Millisecond
+
+// blockRangeLoop tells the eth/69 peers when the head of the chain moves, in place of the block announcements of
+// eth/68. It takes every head event off the channel at once (a full channel would stop the chain), and sends the head
+// of the chain as it is when it sends, at most once per blockRangeUpdateInterval and always after the last event.
+func (h *handler) blockRangeLoop() {
+	defer h.wg.Done()
+
+	pending := false
+	for {
+		if !pending {
+			select {
+			case <-h.headCh:
+			case <-h.headSub.Err():
+				return
+			}
+		}
+		pending = false
+		update := h.blockRange()
+		for _, p := range h.peers.allPeers() {
+			if err := p.SendBlockRangeUpdate(update); err != nil {
+				p.Log().Debug("Block range update failed", "err", err)
+			}
+		}
+		timer := time.NewTimer(blockRangeUpdateInterval)
+	wait:
+		for {
+			select {
+			case <-h.headCh:
+				pending = true
+			case <-timer.C:
+				break wait
+			case <-h.headSub.Err():
+				timer.Stop()
+				return
+			}
+		}
+	}
 }
 
 // minedBroadcastLoop sends mined blocks to connected peers.

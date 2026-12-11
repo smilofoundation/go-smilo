@@ -600,9 +600,12 @@ func (b *SimulatedBackend) EstimateGas(ctx context.Context, call smilobft.CallMs
 			available.Sub(available, call.Value)
 		}
 		// as on a node, gas also takes SmiloPay
-		smiloPay := b.pendingState.GetSmiloPay(call.From, b.pendingBlock.Number())
-		if smiloPay.Cmp(available) < 0 {
-			available.Set(smiloPay)
+		smiloPay := new(big.Int)
+		if !b.config.SmiloPayOff() {
+			smiloPay = b.pendingState.GetSmiloPay(call.From, b.pendingBlock.Number())
+			if smiloPay.Cmp(available) < 0 {
+				available.Set(smiloPay)
+			}
 		}
 		allowance := new(big.Int).Div(available, feeCap)
 		if allowance.IsUint64() && hi > allowance.Uint64() {

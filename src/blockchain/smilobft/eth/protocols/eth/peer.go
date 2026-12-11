@@ -81,6 +81,13 @@ type Peer struct {
 	head common.Hash // Latest advertised head block hash
 	td   *big.Int    // Latest advertised head block total difficulty
 
+	// eth/69 has no total difficulty: the peer says the range of blocks it has instead. The difficulty above is then
+	// the number of the latest block plus one, which is what the total difficulty of a chain of blocks with
+	// difficulty 1 is (every consensus engine of the node sets 1), and the sync of the node compares by number for
+	// these peers (see eth/sync.go). Protected by lock.
+	earliestBlock uint64
+	latestBlock   uint64
+
 	// The consensus messages this peer is known to have, for the engines which gossip over the eth protocol (Sport,
 	// SportDAO, Istanbul): the Tendermint engine has the consensus network (ACN) peers, which have the same method.
 	consensusCache *fixsizecache.Cache
@@ -115,6 +122,7 @@ func NewPeer(version uint, p *p2p.Peer, rw p2p.MsgReadWriter, txpool TxPool) *Pe
 		Peer:            p,
 		rw:              rw,
 		version:         version,
+		td:              new(big.Int),
 		consensusCache:  fixsizecache.New(0, 0, fixsizecache.HashKey),
 		knownTxs:        newKnownCache(maxKnownTxs),
 		knownBlocks:     newKnownCache(maxKnownBlocks),
@@ -204,6 +212,34 @@ func (p *Peer) SetHead(hash common.Hash, td *big.Int) {
 
 	copy(p.head[:], hash[:])
 	p.td.Set(td)
+}
+
+// SetBlockRange sets what the peer has told us of its blocks (eth/69, in the status and in block range updates). It
+// is the head of the peer too, and the total difficulty of the peer is the number of its latest block plus one.
+func (p *Peer) SetBlockRange(r BlockRangeUpdatePacket) {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+
+	p.earliestBlock, p.latestBlock = r.EarliestBlock, r.LatestBlock
+	p.head = r.LatestBlockHash
+	p.td = new(big.Int).SetUint64(r.LatestBlock + 1)
+}
+
+// LatestBlock returns the number of the latest block the peer has told us of, and whether the peer says it (eth/69
+// peers do, eth/68 peers say a total difficulty).
+func (p *Peer) LatestBlock() (uint64, bool) {
+	p.lock.RLock()
+	defer p.lock.RUnlock()
+
+	return p.latestBlock, p.version >= ETH69
+}
+
+// SendBlockRangeUpdate tells an eth/69 peer which blocks the node has. It does nothing for an older peer.
+func (p *Peer) SendBlockRangeUpdate(r BlockRangeUpdatePacket) error {
+	if p.version < ETH69 {
+		return nil
+	}
+	return p2p.Send(p.rw, BlockRangeUpdateMsg, &r)
 }
 
 // KnownBlock returns whether peer is known to already have a block.
@@ -307,6 +343,9 @@ func (p *Peer) ReplyPooledTransactionsRLP(id uint64, hashes []common.Hash, txs [
 // SendNewBlockHashes announces the availability of a number of blocks through
 // a hash notification.
 func (p *Peer) SendNewBlockHashes(hashes []common.Hash, numbers []uint64) error {
+	if p.version >= ETH69 {
+		return nil // no such message in eth/69, the peer gets block range updates
+	}
 	// Mark all the block hashes as known, but ensure we don't overflow our limits
 	p.knownBlocks.Add(hashes...)
 
@@ -322,6 +361,9 @@ func (p *Peer) SendNewBlockHashes(hashes []common.Hash, numbers []uint64) error 
 // remote peer. If the peer's broadcast queue is full, the event is silently
 // dropped.
 func (p *Peer) AsyncSendNewBlockHash(block *types.Block) {
+	if p.version >= ETH69 {
+		return // no such message in eth/69, the peer gets block range updates
+	}
 	select {
 	case p.queuedBlockAnns <- block:
 		// Mark all the block hash as known, but ensure we don't overflow our limits
@@ -333,6 +375,9 @@ func (p *Peer) AsyncSendNewBlockHash(block *types.Block) {
 
 // SendNewBlock propagates an entire block to a remote peer.
 func (p *Peer) SendNewBlock(block *types.Block, td *big.Int) error {
+	if p.version >= ETH69 {
+		return nil // no such message in eth/69, the peer gets block range updates
+	}
 	// Mark all the block hash as known, but ensure we don't overflow our limits
 	p.knownBlocks.Add(block.Hash())
 	return p2p.Send(p.rw, NewBlockMsg, &NewBlockPacket{
@@ -344,6 +389,9 @@ func (p *Peer) SendNewBlock(block *types.Block, td *big.Int) error {
 // AsyncSendNewBlock queues an entire block for propagation to a remote peer. If
 // the peer's broadcast queue is full, the event is silently dropped.
 func (p *Peer) AsyncSendNewBlock(block *types.Block, td *big.Int) {
+	if p.version >= ETH69 {
+		return // no such message in eth/69, the peer gets block range updates
+	}
 	select {
 	case p.queuedBlocks <- &blockPropagation{block: block, td: td}:
 		// Mark all the block hash as known, but ensure we don't overflow our limits

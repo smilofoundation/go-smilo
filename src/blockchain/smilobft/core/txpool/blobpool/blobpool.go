@@ -1168,6 +1168,9 @@ func (p *BlobPool) SetGasTip(tip *big.Int) {
 // checkSmiloPay rejects a transaction whose sender has not the SmiloPay to pay for its gas and its blob gas at
 // the fee caps of the transaction.
 func (p *BlobPool) checkSmiloPay(tx *types.Transaction) error {
+	if p.chain.Config().SmiloPayOff() {
+		return nil // a chain without SmiloPay (NoSmiloPay): gas is paid in coin only
+	}
 	from, _ := p.signer.Sender(tx) // already validated by the caller
 	available := p.state.GetSmiloPay(from, p.head.Number)
 	cost := new(big.Int).Mul(tx.GasFeeCap(), new(big.Int).SetUint64(tx.Gas()))

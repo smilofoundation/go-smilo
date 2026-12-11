@@ -325,6 +325,8 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 	if cacheConfig == nil {
 		cacheConfig = defaultCacheConfig
 	}
+	// the state of the chain is encoded as its configuration says (SmiloPay accounts, or Ethereum's)
+	applyAccountEncoding(chainConfig)
 	// Open the trie database with the provided config, the public state is kept in it for the whole life of
 	// the chain. The private state has its own state database and always uses the hash-based scheme.
 	triedb := triedb.NewDatabase(db, cacheConfig.triedbConfig())

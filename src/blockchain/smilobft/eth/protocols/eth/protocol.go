@@ -31,6 +31,10 @@ import (
 // Constants to match up protocol versions and messages
 const (
 	ETH68 = 68
+	// ETH69 is the version go-ethereum speaks since 1.16 (and only that one since 1.17.1): the status has no total
+	// difficulty and carries the range of blocks the node has, block range updates replace the block
+	// announcements (NewBlockHashes and NewBlock are gone), and receipts are sent without their bloom.
+	ETH69 = 69
 )
 
 // ProtocolName is the official short name of the `eth` protocol used during
@@ -39,11 +43,11 @@ const ProtocolName = "eth"
 
 // ProtocolVersions are the supported versions of the `eth` protocol (first
 // is primary).
-var ProtocolVersions = []uint{ETH68}
+var ProtocolVersions = []uint{ETH69, ETH68}
 
 // protocolLengths are the number of implemented message corresponding to
 // different protocol versions.
-var protocolLengths = map[uint]uint64{ETH68: 17}
+var protocolLengths = map[uint]uint64{ETH68: 17, ETH69: 18}
 
 // MaxMessageSize is the maximum cap on the size of a protocol message.
 const MaxMessageSize = 10 * 1024 * 1024
@@ -65,10 +69,11 @@ const (
 	// 0x0d GetNodeDataMsg and 0x0e NodeDataMsg were of eth/66, which is dropped (go-ethereum 1.13.3)
 	GetReceiptsMsg = 0x0f
 	ReceiptsMsg    = 0x10
-	// Nothing after 0x10: eth/68 has 17 codes, as in go-ethereum, and so has every engine. The consensus messages of
-	// Tendermint (0x11 to 0x15, message.ProposeNetworkMsg and the following) go over the consensus network (ACN). The
-	// ones of Sport, SportDAO and Istanbul (0x11 in the engines) go over a capability of the engine, see
-	// engine_channel.go: the code 0x11 is BlockRangeUpdate in eth/69.
+	// 0x11 is BlockRangeUpdateMsg in eth/69 only: eth/68 has 17 codes, as in go-ethereum, and so has every engine.
+	// The consensus messages of Tendermint (0x11 to 0x15, message.ProposeNetworkMsg and the following) go over the
+	// consensus network (ACN). The ones of Sport, SportDAO and Istanbul (0x11 in the engines) go over a capability
+	// of the engine, see engine_channel.go.
+	BlockRangeUpdateMsg = 0x11
 )
 
 var (
@@ -80,6 +85,7 @@ var (
 	errNetworkIDMismatch       = errors.New("network ID mismatch")
 	errGenesisMismatch         = errors.New("genesis mismatch")
 	errForkIDRejected          = errors.New("fork ID rejected")
+	errInvalidBlockRange       = errors.New("invalid block range")
 )
 
 // Packet represents a p2p message in the `eth` protocol.
@@ -88,7 +94,7 @@ type Packet interface {
 	Kind() byte   // Kind returns the message type.
 }
 
-// StatusPacket is the network packet for the status message.
+// StatusPacket is the network packet for the status message of eth/68.
 type StatusPacket struct {
 	ProtocolVersion uint32
 	NetworkID       uint64
@@ -96,6 +102,37 @@ type StatusPacket struct {
 	Head            common.Hash
 	Genesis         common.Hash
 	ForkID          forkid.ID
+}
+
+// StatusPacket69 is the network packet for the status message of eth/69: no total difficulty and head hash, but the
+// range of blocks the node has.
+type StatusPacket69 struct {
+	ProtocolVersion uint32
+	NetworkID       uint64
+	Genesis         common.Hash
+	ForkID          forkid.ID
+	EarliestBlock   uint64
+	LatestBlock     uint64
+	LatestBlockHash common.Hash
+}
+
+// BlockRangeUpdatePacket is the network packet of eth/69 which tells the peer the range of blocks the node has. It
+// replaces the block announcements.
+type BlockRangeUpdatePacket struct {
+	EarliestBlock   uint64
+	LatestBlock     uint64
+	LatestBlockHash common.Hash
+}
+
+// Validate checks the range of a status or an update.
+func (p *BlockRangeUpdatePacket) Validate() error {
+	if p.EarliestBlock > p.LatestBlock {
+		return errors.New("earliest > latest")
+	}
+	if p.LatestBlockHash == (common.Hash{}) {
+		return errors.New("zero latest hash")
+	}
+	return nil
 }
 
 // NewBlockHashesPacket is the network packet for the block announcements.
@@ -279,6 +316,13 @@ type ReceiptsPacket struct {
 	ReceiptsResponse
 }
 
+// ReceiptsPacket69 is the network packet for receipts of eth/69 with request ID wrapping. A receipt is
+// [txType, postStateOrStatus, cumulativeGasUsed, logs], without the bloom (see receipt69.go).
+type ReceiptsPacket69 struct {
+	RequestId uint64
+	Receipts  [][]*receipt69
+}
+
 // ReceiptsRLPResponse is used for receipts, when we already have it encoded
 type ReceiptsRLPResponse []rlp.RawValue
 
@@ -326,6 +370,12 @@ type PooledTransactionsRLPPacket struct {
 
 func (*StatusPacket) Name() string { return "Status" }
 func (*StatusPacket) Kind() byte   { return StatusMsg }
+
+func (*StatusPacket69) Name() string { return "Status" }
+func (*StatusPacket69) Kind() byte   { return StatusMsg }
+
+func (*BlockRangeUpdatePacket) Name() string { return "BlockRangeUpdate" }
+func (*BlockRangeUpdatePacket) Kind() byte   { return BlockRangeUpdateMsg }
 
 func (*NewBlockHashesPacket) Name() string { return "NewBlockHashes" }
 func (*NewBlockHashesPacket) Kind() byte   { return NewBlockHashesMsg }

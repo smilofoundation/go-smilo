@@ -303,8 +303,8 @@ func (st *StateTransition) buyGas() error {
 			st.blobFee = blobFee
 		}
 	}
-	//check if balance > cost for smilopay
-	if st.state.GetSmiloPay(st.msg.From, st.evm.Context.BlockNumber).Cmp(mgval) < 0 {
+	//check if balance > cost for smilopay (a chain without SmiloPay pays in coin only)
+	if !st.smiloPayOff() && st.state.GetSmiloPay(st.msg.From, st.evm.Context.BlockNumber).Cmp(mgval) < 0 {
 		return ErrInsufficientSmiloPay
 	}
 	//check if balance > cost for gas
@@ -328,7 +328,9 @@ func (st *StateTransition) buyGas() error {
 	st.initialGas = st.msg.GasLimit
 
 	//subtract smilopay
-	st.state.SubSmiloPay(st.msg.From, mgval, st.evm.Context.BlockNumber)
+	if !st.smiloPayOff() {
+		st.state.SubSmiloPay(st.msg.From, mgval, st.evm.Context.BlockNumber)
+	}
 	//subtract balance to pay for gas (deposit)
 	mgvalU256, _ := uint256.FromBig(mgval)
 	st.state.SubBalance(st.msg.From, mgvalU256, st.evm.Context.BlockNumber, tracing.BalanceDecreaseGasBuy)
@@ -677,7 +679,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 			// A successful vote of a validator to the oracle contract, or a report of a fault to the accountability contract, is free: what it paid for the gas
 			// it used, in coin and in SmiloPay, goes back to the sender and not to the Autonity contract.
 			st.state.AddBalance(st.msg.From, toU256(fee), st.evm.Context.BlockNumber, tracing.BalanceIncreaseGasReturn)
-			if fee.Sign() > 0 {
+			if fee.Sign() > 0 && !st.smiloPayOff() {
 				st.state.AddSmiloPay(st.msg.From, fee)
 			}
 		} else {
@@ -905,7 +907,15 @@ func (st *StateTransition) refundGasSmiloVersion() uint64 {
 	return refund
 }
 
+// smiloPayOff reports whether the chain has no SmiloPay (params.ChainConfig.NoSmiloPay): gas is paid in coin only.
+func (st *StateTransition) smiloPayOff() bool {
+	return st.evm.ChainConfig().SmiloPayOff()
+}
+
 func (st *StateTransition) refundSmiloPay() {
+	if st.smiloPayOff() {
+		return
+	}
 	// buyGas takes SmiloPay for the whole gas limit: give back the part for the
 	// gas which was not used.
 	unused := new(big.Int).Mul(new(big.Int).SetUint64(st.gasRemaining), st.msg.GasPrice)

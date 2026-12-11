@@ -18,7 +18,9 @@ package types
 
 import (
 	"bytes"
+	"io"
 	"math/big"
+	"sync/atomic"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/rlp"
@@ -35,6 +37,56 @@ type StateAccount struct {
 	BlockNumber *big.Int
 	Root        common.Hash // merkle root of the storage trie
 	CodeHash    []byte
+}
+
+// plainAccounts is the encoding of the accounts of the process: false is the one of go-smilo (six fields, with the
+// SmiloPay of the account and the block it was updated at), true is the one of Ethereum (four fields: nonce, balance,
+// storage root, code hash), where the state roots, and the genesis hash, are go-ethereum's. It follows the chain
+// (ChainConfig.NoSmiloPay): the genesis code and the blockchain set it. A node runs one chain, so a setting of the
+// process is enough, and the trie, the snapshot and the sync code stay as they are.
+var plainAccounts atomic.Bool
+
+// SetPlainAccounts sets the encoding of the accounts (see plainAccounts) and returns the one it replaces.
+func SetPlainAccounts(plain bool) (previous bool) { return plainAccounts.Swap(plain) }
+
+// PlainAccounts reports whether the accounts are encoded as Ethereum's.
+func PlainAccounts() bool { return plainAccounts.Load() }
+
+// plainAccount is the account of Ethereum: no SmiloPay and no block number.
+type plainAccount struct {
+	Nonce    uint64
+	Balance  *uint256.Int
+	Root     common.Hash
+	CodeHash []byte
+}
+
+// stateAccountRLP is StateAccount without its methods, for the encoding of go-smilo.
+type stateAccountRLP StateAccount
+
+// EncodeRLP implements rlp.Encoder: six fields, or four on a chain without SmiloPay.
+func (acct StateAccount) EncodeRLP(w io.Writer) error {
+	if plainAccounts.Load() {
+		return rlp.Encode(w, &plainAccount{Nonce: acct.Nonce, Balance: acct.Balance, Root: acct.Root, CodeHash: acct.CodeHash})
+	}
+	return rlp.Encode(w, stateAccountRLP(acct))
+}
+
+// DecodeRLP implements rlp.Decoder. An account of a chain without SmiloPay has none, and is updated at block 0.
+func (acct *StateAccount) DecodeRLP(s *rlp.Stream) error {
+	if plainAccounts.Load() {
+		var plain plainAccount
+		if err := s.Decode(&plain); err != nil {
+			return err
+		}
+		*acct = StateAccount{Nonce: plain.Nonce, Balance: plain.Balance, SmiloPay: new(big.Int), BlockNumber: new(big.Int), Root: plain.Root, CodeHash: plain.CodeHash}
+		return nil
+	}
+	var full stateAccountRLP
+	if err := s.Decode(&full); err != nil {
+		return err
+	}
+	*acct = StateAccount(full)
+	return nil
 }
 
 // NewEmptyStateAccount constructs an empty state account.
@@ -80,6 +132,43 @@ type SlimAccount struct {
 	BlockNumber *big.Int
 	Root        []byte // Nil if root equals to EmptyRootHash
 	CodeHash    []byte // Nil if hash equals to EmptyCodeHash
+}
+
+// plainSlimAccount is the slim account of Ethereum.
+type plainSlimAccount struct {
+	Nonce    uint64
+	Balance  *uint256.Int
+	Root     []byte // Nil if root equals to EmptyRootHash
+	CodeHash []byte // Nil if hash equals to EmptyCodeHash
+}
+
+// slimAccountRLP is SlimAccount without its methods, for the encoding of go-smilo.
+type slimAccountRLP SlimAccount
+
+// EncodeRLP implements rlp.Encoder: six fields, or four on a chain without SmiloPay.
+func (acct SlimAccount) EncodeRLP(w io.Writer) error {
+	if plainAccounts.Load() {
+		return rlp.Encode(w, &plainSlimAccount{Nonce: acct.Nonce, Balance: acct.Balance, Root: acct.Root, CodeHash: acct.CodeHash})
+	}
+	return rlp.Encode(w, slimAccountRLP(acct))
+}
+
+// DecodeRLP implements rlp.Decoder.
+func (acct *SlimAccount) DecodeRLP(s *rlp.Stream) error {
+	if plainAccounts.Load() {
+		var plain plainSlimAccount
+		if err := s.Decode(&plain); err != nil {
+			return err
+		}
+		*acct = SlimAccount{Nonce: plain.Nonce, Balance: plain.Balance, SmiloPay: new(big.Int), BlockNumber: new(big.Int), Root: plain.Root, CodeHash: plain.CodeHash}
+		return nil
+	}
+	var full slimAccountRLP
+	if err := s.Decode(&full); err != nil {
+		return err
+	}
+	*acct = SlimAccount(full)
+	return nil
 }
 
 // SlimAccountRLP encodes the state account in 'slim RLP' format.
