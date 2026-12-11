@@ -375,6 +375,18 @@ func setupBFTDefaults(genesis *core.Genesis) {
 		}
 	}
 
+	if genesis.Config.HotStuff != nil {
+		if genesis.Config.HotStuff.Epoch == 0 {
+			genesis.Config.HotStuff.Epoch = istanbul.DefaultConfig.Epoch
+		}
+		if genesis.Config.HotStuff.RequestTimeout == 0 {
+			genesis.Config.HotStuff.RequestTimeout = istanbul.DefaultConfig.RequestTimeout
+		}
+		if genesis.Config.HotStuff.BlockPeriod == 0 {
+			genesis.Config.HotStuff.BlockPeriod = istanbul.DefaultConfig.BlockPeriod
+		}
+	}
+
 	defaultConfig := config.DefaultConfig()
 
 	if genesis.Config.Tendermint != nil {

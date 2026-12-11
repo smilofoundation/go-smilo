@@ -35,6 +35,10 @@ var (
 	// QBFTDigest is the mix digest of the headers of QBFT chains ("Smilo QBFT").
 	QBFTDigest = common.HexToHash("0x00000000000000000000000000000000000000000000536d696c6f2051424654")
 
+	// HotStuffDigest is the mix digest of the headers of HotStuff chains ("Smilo HotStuff"): the header is the one of QBFT
+	// (the validators, a reserved vote, the view as the round of the seals, the seals), under its own digest.
+	HotStuffDigest = common.HexToHash("0x000000000000000000000000000000000000536d696c6f20486f745374756666")
+
 	// QBFTAuthVote and QBFTDropVote are the vote types of a validator vote.
 	QBFTAuthVote = byte(0xFF)
 	QBFTDropVote = byte(0x00)

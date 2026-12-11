@@ -82,6 +82,13 @@ var (
 		Lengths:   map[uint]uint64{eth69: 18, eth68: 17, eth67: 17, eth65: 17},
 	}
 
+	HotStuffProtocol = Protocol{
+		Name:      "eth",
+		Consensus: "hotstuff",
+		Versions:  []uint{eth69, eth68, eth67, eth65},
+		Lengths:   map[uint]uint64{eth69: 18, eth68: 17, eth67: 17, eth65: 17},
+	}
+
 	// Tendermint adds no message code to eth (Autonity 0.13.0): the consensus, sync and accountability messages
 	// go over the consensus network (ACN) between the members of the committee.
 	TendermintProtocol = Protocol{

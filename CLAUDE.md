@@ -11,7 +11,7 @@
 All node code is in `src/blockchain/smilobft/`. The module is `go-smilo` and dependencies are vendored. The build needs cgo and a C compiler (`crypto/blst`, vendored by `.github/scripts/vendor-blst.sh`).
 
 - `consensus/acn`: the consensus network of Tendermint chains (Autonity 0.13.0), its own p2p server between the committee members; the other engines have none.
-- Consensus engines in `consensus/`: `tendermint` (Autonity, with the fault detector in `tendermint/accountability` and the message router in `tendermint/router`), `sport`, `sportdao`, `istanbul`, `qbft` ([QBFT](docs/qbft.md): validators in the header, no Autonity contract).
+- Consensus engines in `consensus/`: `tendermint` (Autonity, with the fault detector in `tendermint/accountability` and the message router in `tendermint/router`), `sport`, `sportdao`, `istanbul`, `qbft` ([QBFT](docs/qbft.md): validators in the header, no Autonity contract), `hotstuff` ([HotStuff](docs/hotstuff.md): the same header, votes to a leader).
 - `contracts/autonity_tendermint_<version>`: the system contracts of Tendermint chains (Autonity, Accountability, Oracle, ASM), their Go code and bindings; the bytecode and ABI are in `params/generated`.
 - `contracts/autonity`: the older contract, used by the other BFT engines.
 - `cmn/acdefault`: bytecode and ABI of the default Tendermint contract.
@@ -57,7 +57,7 @@ make test-regression                                 # Docker specs
 - [Upgrade gotchas](docs/upgrade-gotchas.md): read before any port, add to it after.
 - The node speaks eth/69, eth/68 and snap/1, under the capability name `eth` for every engine since `v1.17.11.1`; eth/69 since `v1.17.11.2` (the version upstream go-ethereum speaks since 1.17.1). A genesis with `noSmiloPay` has no SmiloPay and the accounts of Ethereum, see [Fees and SmiloPay](docs/fees.md); it is what a chain shared with go-ethereum nodes needs. Nodes of releases before `v1.17.11.1` name the capability after their engine (`istanbul`, `tendermint`...) and cannot connect to newer ones; nodes built before eth/68 (up to `v1.10.26`) cannot connect either.
 - A node refuses a genesis which names no consensus engine and has no `terminalTotalDifficulty`, or names more than one (`eth/engine_select.go`): before, such a node ran an engine which accepts every block. How an engine is added: [Add a consensus engine](docs/runbooks/add-consensus-engine.md).
-- Sport, SportDAO, Istanbul and QBFT send their consensus messages over a capability of their own next to `eth` (`eth/protocols/eth/engine_channel.go`). Their validators peer over the eth p2p server, and the peer dropper (`eth/dropper.go`) can drop a peer which is not static or trusted: configure validators as static or trusted. Tendermint chains use the separate ACN server and are not affected.
+- Sport, SportDAO, Istanbul, QBFT and HotStuff send their consensus messages over a capability of their own next to `eth` (`eth/protocols/eth/engine_channel.go`). Their validators peer over the eth p2p server, and the peer dropper (`eth/dropper.go`) can drop a peer which is not static or trusted: configure validators as static or trusted. Tendermint chains use the separate ACN server and are not affected.
 
 ## Fees
 

@@ -118,3 +118,4 @@
   - `v1.17.11.1`: every engine speaks the `eth` capability (go-ethereum 1.17.11, Autonity stays 1.1.2)
   - `v1.17.11.2`: eth/69 beside eth/68, the `noSmiloPay` genesis flag (an Ethereum chain: no SmiloPay, the accounts of Ethereum) and a tag on the Sport VRF nonce (go-ethereum 1.17.11, Autonity stays 1.1.2)
   - `v1.17.11.3`: QBFT consensus engine (`qbft`), and a node which refuses a chain without a consensus engine (go-ethereum 1.17.11, Autonity stays 1.1.2)
+  - `v1.17.11.4`: HotStuff consensus engine (`hotstuff`, the basic form with one block per height) (go-ethereum 1.17.11, Autonity stays 1.1.2)
