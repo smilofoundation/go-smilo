@@ -20,7 +20,6 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/log"
-	"gopkg.in/karalabe/cookiejar.v2/collections/prque"
 
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 )
@@ -135,15 +134,18 @@ func (c *core) storeBacklog(msg *message, src istanbul.Validator) {
 	logger.Debug("Retrieving backlog queue", "for", src.Address(), "backlogs_size", len(c.backlogs))
 	backlog := c.backlogs[src.Address()]
 	if backlog == nil {
-		backlog = prque.New()
+		backlog = newBacklogQueue()
 	}
-	if backlog.Size() >= maxBacklogPerValidator {
+	view := viewOf(msg)
+	if view == nil {
+		return
+	}
+	size := len(msg.Msg)
+	if backlog.Size() >= maxBacklogPerValidator || backlog.Bytes()+size > maxBacklogBytes {
 		logger.Warn("The backlog of the validator is full, drop the message")
 		return
 	}
-	if view := viewOf(msg); view != nil {
-		backlog.Push(msg, toPriority(msg.Code, view))
-	}
+	backlog.Push(&backlogItem{msg: msg, seq: view.Sequence.Uint64(), round: view.Round.Uint64(), rank: msgPriority[msg.Code], size: size})
 	c.backlogs[src.Address()] = backlog
 }
 
@@ -175,8 +177,8 @@ func (c *core) processBacklog() {
 		//   1. backlog is empty
 		//   2. The first message in queue is a future message
 		for !(backlog.Empty() || isFuture) {
-			m, prio := backlog.Pop()
-			msg := m.(*message)
+			item := backlog.Pop()
+			msg := item.msg
 			view := viewOf(msg)
 			if view == nil {
 				logger.Debug("Nil view", "msg", msg)
@@ -188,7 +190,7 @@ func (c *core) processBacklog() {
 				if err == errFutureMessage {
 					log.Debug("istanbul, core/backlog.go, checkMessage, errFutureMessage", "view", view, "c.currentView().Sequence", c.currentView().Sequence)
 					logger.Trace("Stop processing backlog", "msg", msg)
-					backlog.Push(msg, prio)
+					backlog.Push(item)
 					isFuture = true
 					break
 				}
@@ -206,15 +208,4 @@ func (c *core) processBacklog() {
 			delete(c.backlogs, addr)
 		}
 	}
-}
-
-func toPriority(msgCode uint64, view *istanbul.View) float32 {
-	if msgCode == msgRoundChange {
-		// For msgRoundChange, set the message priority based on its sequence
-		return -float32(view.Sequence.Uint64() * 1000)
-	}
-	// FIXME: round will be reset as 0 while new sequence
-	// 10 * Round limits the range of message code is from 0 to 9
-	// 1000 * Sequence limits the range of round is from 0 to 99
-	return -float32(view.Sequence.Uint64()*1000 + view.Round.Uint64()*10 + uint64(msgPriority[msgCode]))
 }

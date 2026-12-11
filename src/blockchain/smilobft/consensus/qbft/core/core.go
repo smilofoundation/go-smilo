@@ -76,7 +76,7 @@ func New(backend Backend, config *istanbul.Config) Engine {
 		handlerStopCh:      make(chan struct{}),
 		logger:             log.New("address", backend.Address()),
 		backend:            backend,
-		backlogs:           make(map[common.Address]*prque.Prque),
+		backlogs:           make(map[common.Address]*backlogQueue),
 		backlogsMu:         new(sync.Mutex),
 		pendingRequests:    prque.New(),
 		pendingRequestsMu:  new(sync.Mutex),
@@ -108,7 +108,7 @@ type core struct {
 	valSet     istanbul.ValidatorSet
 	validateFn func([]byte, []byte) (common.Address, error)
 
-	backlogs   map[common.Address]*prque.Prque // by the address: the validator objects are made again for each height
+	backlogs   map[common.Address]*backlogQueue // by the address: the validator objects are made again for each height
 	backlogsMu *sync.Mutex
 
 	current       *roundState
@@ -205,7 +205,12 @@ func sealData(proposal istanbul.Proposal, round *big.Int) ([]byte, error) {
 	if round == nil || !round.IsUint64() || round.Uint64() > math.MaxUint32 {
 		return nil, fmt.Errorf("round %v does not fit the header", round)
 	}
-	return b.Header().QBFTHashWithRoundNumber(uint32(round.Uint64())).Bytes(), nil
+	h := b.Header().QBFTHashWithRoundNumber(uint32(round.Uint64()))
+	if h == (common.Hash{}) {
+		// the extra data of the header cannot be read: there is nothing to seal, and a constant would be a seal for all
+		return nil, errors.New("the header of the proposal has no QBFT extra data")
+	}
+	return h.Bytes(), nil
 }
 
 func (c *core) broadcast(msg *message) {

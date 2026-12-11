@@ -219,8 +219,8 @@ func (sb *Backend) EventMux() *cmn.TypeMux {
 	return sb.qbftEventMux
 }
 
-// Verify implements qbftCore.Backend.Verify: the proposal is the next block of the chain with a valid header. The
-// state is not executed here: a block whose state root is wrong is refused when it is inserted, after the commit.
+// Verify implements qbftCore.Backend.Verify: the proposal is the next block of the chain with a valid header, and it
+// executes: its state root, gas used and receipts are the ones of its header (verifyState).
 func (sb *Backend) Verify(proposal istanbul.Proposal) (time.Duration, error) {
 	block, ok := proposal.(*types.Block)
 	if !ok {

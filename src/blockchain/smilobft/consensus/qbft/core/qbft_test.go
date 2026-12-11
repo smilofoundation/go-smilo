@@ -19,7 +19,6 @@ package core
 import (
 	"bytes"
 	"errors"
-	"gopkg.in/karalabe/cookiejar.v2/collections/prque"
 	"math/big"
 	"sync/atomic"
 	"testing"
@@ -767,7 +766,7 @@ func TestBacklogIsByAddressAndCapped(t *testing.T) {
 		t.Fatalf("%d messages kept, the cap is %d", n, maxBacklogPerValidator)
 	}
 	// a queue which is empty goes away
-	c.backlogs[addr] = prque.New()
+	c.backlogs[addr] = newBacklogQueue()
 	c.processBacklog()
 	if len(c.backlogs) != 0 {
 		t.Fatal("an empty queue stays")
@@ -838,5 +837,71 @@ func TestProposerFlagsAreSafeToRead(t *testing.T) {
 	}
 	if proposers != 1 {
 		t.Fatalf("%d validators think they propose the round", proposers)
+	}
+}
+
+// The queue of the future messages of a validator is ordered by height, round and the order of the codes, for any height
+// (a float32 priority ties above about 17 thousand blocks, and a PREPARE came out before the PRE-PREPARE of its round).
+func TestBacklogOrder(t *testing.T) {
+	q := newBacklogQueue()
+	type key struct {
+		seq, round uint64
+		code       uint64
+	}
+	want := []key{
+		{20_000_000, 2, msgPreprepare}, {20_000_000, 2, msgCommit}, {20_000_000, 2, msgPrepare},
+		{20_000_000, 3, msgPreprepare}, {20_000_000, 3, msgPrepare},
+		{20_000_001, 0, msgPreprepare}, {20_000_001, 0, msgPrepare},
+		{4_000_000_000, 7, msgPreprepare}, {4_000_000_000, 7, msgCommit},
+	}
+	// pushed in the reverse order, and shuffled
+	order := []int{8, 3, 5, 0, 7, 1, 4, 6, 2}
+	for _, i := range order {
+		k := want[i]
+		q.Push(&backlogItem{msg: &message{Code: k.code}, seq: k.seq, round: k.round, rank: msgPriority[k.code], size: 1})
+	}
+	for i, k := range want {
+		got := q.Pop()
+		if got.seq != k.seq || got.round != k.round || got.msg.Code != k.code {
+			t.Fatalf("pop %d: height %d round %d code %d, want %+v", i, got.seq, got.round, got.msg.Code, k)
+		}
+	}
+	if !q.Empty() || q.Bytes() != 0 {
+		t.Fatalf("the queue is not empty: %d items, %d bytes", q.Size(), q.Bytes())
+	}
+}
+
+// A validator which sends messages with big payloads fills its budget of bytes, not the memory of the node.
+func TestBacklogByteBudget(t *testing.T) {
+	f := newJustificationFixture(t, 4)
+	c := f.c
+	addr := f.sys.backends[2].address
+	_, src := c.valSet.GetByAddress(addr)
+	// PRE-PREPARE messages of a block with 1 MiB of extra data
+	for i := 0; i < 40; i++ {
+		h := makeBlock(5).Header()
+		h.GasLimit = uint64(i)
+		tx := types.NewTx(&types.LegacyTx{Data: make([]byte, 1<<20)}) // the extra data of a header is capped, a transaction is not
+		block := types.NewBlockWithHeader(h).WithBody(types.Body{Transactions: []*types.Transaction{tx}})
+		enc, _ := Encode(&preprepareMsg{View: view(5, 0), Proposal: block})
+		c.storeBacklog(&message{Code: msgPreprepare, Msg: enc, Address: addr}, src)
+	}
+	if got := c.backlogs[addr].Bytes(); got > maxBacklogBytes {
+		t.Fatalf("%d bytes kept, the budget is %d", got, maxBacklogBytes)
+	}
+	if n := c.backlogs[addr].Size(); n < 10 || n > 17 {
+		t.Fatalf("%d messages of 1 MiB kept", n)
+	}
+}
+
+// The seal of a block whose header has no QBFT extra data is an error, not the hash of nothing which every validator
+// would sign.
+func TestSealOfAHeaderWithoutExtra(t *testing.T) {
+	b := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(1), Extra: []byte{1, 2, 3}})
+	if data, err := sealData(b, big.NewInt(0)); err == nil {
+		t.Fatalf("a seal of %x for a header without extra data", data)
+	}
+	if _, err := sealData(makeBlock(1), big.NewInt(0)); err != nil {
+		t.Fatalf("a good header: %v", err)
 	}
 }
