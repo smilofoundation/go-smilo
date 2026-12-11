@@ -91,9 +91,10 @@ func TestExplicitModesStayAvailable(t *testing.T) {
 	if err := fake.VerifyHeader(noParent{}, orphan(), false); !errors.Is(err, consensus.ErrUnknownAncestor) {
 		t.Fatalf("the faker checks the rules, got %v", err)
 	}
+	// the modes of the real proof of work are refused: it is not in the node
 	for _, m := range []ethconfig.Mode{ethconfig.ModeTest, ethconfig.ModeShared} {
-		if e, err := createEngine(t, c, m); err != nil || e == nil {
-			t.Fatalf("mode %d: %v", m, err)
+		if e, err := createEngine(t, c, m); !errors.Is(err, ErrNoProofOfWork) || e != nil {
+			t.Fatalf("mode %d: %v %v", m, e, err)
 		}
 	}
 	if _, err := createEngine(t, c, ethconfig.Mode(99)); err == nil {
