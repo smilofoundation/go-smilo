@@ -25,4 +25,9 @@ type backlogEvent struct {
 	msg *message
 }
 
-type timeoutEvent struct{}
+// timeoutEvent says that the timer of a round expired. It names the height and the round of the timer: a timer which
+// fired just before the validator moved on posts its event after the move, and the event must not end the new round.
+type timeoutEvent struct {
+	sequence uint64
+	round    uint64
+}

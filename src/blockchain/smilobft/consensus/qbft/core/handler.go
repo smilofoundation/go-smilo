@@ -120,11 +120,13 @@ func (c *core) handleEvents() {
 					}
 				}
 			}
-		case _, ok := <-c.timeoutSub.Chan():
+		case event, ok := <-c.timeoutSub.Chan():
 			if !ok {
 				return
 			}
-			c.handleTimeoutMsg()
+			if ev, isTimeout := event.Data.(timeoutEvent); isTimeout && c.isCurrentTimeout(ev) {
+				c.handleTimeoutMsg()
+			}
 		case event, ok := <-c.finalCommittedSub.Chan():
 			if !ok {
 				return

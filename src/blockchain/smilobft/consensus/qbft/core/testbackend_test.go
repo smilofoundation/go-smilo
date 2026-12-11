@@ -20,6 +20,7 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"math/big"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -38,7 +39,12 @@ import (
 func makeBlock(number int64) *types.Block { return makeSaltedBlock(number, 0) }
 
 func makeSaltedBlock(number int64, salt uint64) *types.Block {
-	h := &types.Header{Number: big.NewInt(number), Difficulty: big.NewInt(1), MixDigest: types.QBFTDigest, Time: uint64(number), GasLimit: salt}
+	return makeBlockBy(number, salt, common.Address{})
+}
+
+// makeBlockBy is a block of the height made by the validator with the address: its coinbase.
+func makeBlockBy(number int64, salt uint64, coinbase common.Address) *types.Block {
+	h := &types.Header{Number: big.NewInt(number), Difficulty: big.NewInt(1), MixDigest: types.QBFTDigest, Time: uint64(number), GasLimit: salt, Coinbase: coinbase}
 	if err := types.SetQBFTExtra(h, &types.QBFTExtra{Validators: []common.Address{}}); err != nil {
 		panic(err)
 	}
@@ -102,11 +108,31 @@ func (b *testBackend) Verify(p istanbul.Proposal) (time.Duration, error) {
 }
 
 func (b *testBackend) Commit(p istanbul.Proposal, seals [][]byte, round *big.Int) error {
+	if !b.adopt(committedBlock{p, seals, round.Uint64()}) {
+		return nil
+	}
+	// A validator which was not in the round of the quorum learns the block as a node does: from the block which is
+	// propagated (the fetcher and the sync of the eth protocol), not from the consensus messages.
+	for _, other := range b.sys.backends {
+		if other != b {
+			other := other
+			time.AfterFunc(100*time.Millisecond, func() { other.adopt(committedBlock{p, seals, round.Uint64()}) })
+		}
+	}
+	return nil
+}
+
+// adopt puts the block on the chain of the validator, when it is the next one, and starts the next height.
+func (b *testBackend) adopt(c committedBlock) bool {
 	b.mu.Lock()
-	b.committed = append(b.committed, committedBlock{p, seals, round.Uint64()})
+	if uint64(len(b.committed))+1 != c.proposal.Number().Uint64() {
+		b.mu.Unlock()
+		return false
+	}
+	b.committed = append(b.committed, c)
 	b.mu.Unlock()
 	go func() { _ = b.events.Post(istanbul.FinalCommittedEvent{}) }()
-	return nil
+	return true
 }
 
 func (b *testBackend) LastProposal() (istanbul.Proposal, common.Address) {
@@ -136,7 +162,11 @@ type testSystem struct {
 
 // newTestSystem makes n validators with the given timeout of a round.
 func newTestSystem(n int, requestTimeout uint64) *testSystem {
-	elog.SetDefault(elog.NewLogger(elog.DiscardHandler()))
+	if os.Getenv("QBFT_TEST_LOG") != "" { // the log of the core, for a run which fails
+		elog.SetDefault(elog.NewLogger(elog.NewTerminalHandlerWithLevel(os.Stderr, elog.LevelDebug, false)))
+	} else {
+		elog.SetDefault(elog.NewLogger(elog.DiscardHandler()))
+	}
 	sys := &testSystem{quit: make(chan struct{})}
 	keys := make([]*ecdsa.PrivateKey, n)
 	addrs := make([]common.Address, n)
@@ -187,11 +217,16 @@ func (s *testSystem) start(t *testing.T) {
 	})
 }
 
-// request gives every validator a block to propose for its height (the proposer of the round uses its own).
-func (s *testSystem) request(block *types.Block) {
-	for _, b := range s.backends {
-		b := b
-		go func() { _ = b.events.Post(istanbul.RequestEvent{Proposal: block}) }()
+// blockOf is the block of the height which validator i builds: the same for every validator but for the coinbase.
+func (s *testSystem) blockOf(i int, number int64) *types.Block {
+	return makeBlockBy(number, 0, s.backends[i].address)
+}
+
+// request gives every validator the block of its own to propose for the height.
+func (s *testSystem) request(number int64) {
+	for i, b := range s.backends {
+		b, blk := b, s.blockOf(i, number)
+		go func() { _ = b.events.Post(istanbul.RequestEvent{Proposal: blk}) }()
 	}
 }
 

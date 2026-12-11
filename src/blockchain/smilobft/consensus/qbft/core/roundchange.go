@@ -71,6 +71,9 @@ func (c *core) checkPreparedProof(rc *roundChangeMsg) error {
 	if rc.PreparedRound.Cmp(rc.View.Round) >= 0 || rc.Proposal.Number().Cmp(rc.View.Sequence) != 0 {
 		return errInvalidJustification
 	}
+	if len(rc.Prepares) > c.valSet.Size() {
+		return errInvalidJustification // more messages than validators: some are repeated
+	}
 	senders := make(map[common.Address]struct{}, len(rc.Prepares))
 	for _, payload := range rc.Prepares {
 		m, err := c.verifySigned(payload)

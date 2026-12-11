@@ -17,10 +17,19 @@
 package core
 
 import (
+	"math/big"
+
 	"github.com/ethereum/go-ethereum/log"
 	"gopkg.in/karalabe/cookiejar.v2/collections/prque"
 
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
+)
+
+const (
+	// maxRoundsAhead is how far above the round of the validator a ROUND-CHANGE or a PRE-PREPARE can be.
+	maxRoundsAhead = 1000
+	// maxBacklogPerValidator is the number of future messages kept for one validator.
+	maxBacklogPerValidator = 2048
 )
 
 var (
@@ -38,7 +47,7 @@ var (
 // return errFutureMessage if the message view is larger than current view
 // return errOldMessage if the message view is smaller than current view
 func (c *core) checkMessage(msgCode uint64, view *istanbul.View) error {
-	if view == nil || view.Sequence == nil || view.Round == nil {
+	if !validView(view) {
 		return errInvalidMessage
 	}
 
@@ -59,6 +68,10 @@ func (c *core) checkMessage(msgCode uint64, view *istanbul.View) error {
 	case msgRoundChange, msgPreprepare:
 		if cmp < 0 {
 			return errOldMessage
+		}
+		// a round far ahead is a validator which lost its way: its messages would fill the sets of the rounds
+		if new(big.Int).Sub(view.Round, cv.Round).Cmp(big.NewInt(maxRoundsAhead)) > 0 {
+			return errInvalidMessage
 		}
 		return nil
 	}
@@ -115,6 +128,10 @@ func (c *core) storeBacklog(msg *message, src istanbul.Validator) {
 	backlog := c.backlogs[src]
 	if backlog == nil {
 		backlog = prque.New()
+	}
+	if backlog.Size() >= maxBacklogPerValidator {
+		logger.Warn("The backlog of the validator is full, drop the message")
+		return
 	}
 	if view := viewOf(msg); view != nil {
 		backlog.Push(msg, toPriority(msg.Code, view))

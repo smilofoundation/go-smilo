@@ -19,6 +19,7 @@ package core
 import (
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/log"
@@ -219,7 +220,7 @@ func (p *preprepareMsg) DecodeRLP(s *rlp.Stream) error {
 	if err := s.Decode(&pp); err != nil {
 		return err
 	}
-	if pp.View == nil || pp.View.Round == nil || pp.View.Sequence == nil || pp.Proposal == nil {
+	if !validView(pp.View) || pp.Proposal == nil {
 		return errInvalidMessage
 	}
 	p.View, p.Proposal, p.RoundChanges = pp.View, pp.Proposal, pp.RoundChanges
@@ -269,7 +270,7 @@ func (r *roundChangeMsg) DecodeRLP(s *rlp.Stream) error {
 	if err := s.Decode(&rc); err != nil {
 		return err
 	}
-	if rc.View == nil || rc.View.Round == nil || rc.View.Sequence == nil || rc.PreparedRound == nil || rc.Prepared > 1 {
+	if !validView(rc.View) || rc.PreparedRound == nil || !rc.PreparedRound.IsUint64() || rc.PreparedRound.Uint64() > maxRound || rc.Prepared > 1 {
 		return errInvalidMessage
 	}
 	r.View = rc.View
@@ -287,3 +288,13 @@ func (r *roundChangeMsg) DecodeRLP(s *rlp.Stream) error {
 }
 
 func rlpDecode(b []byte, v interface{}) error { return rlp.DecodeBytes(b, v) }
+
+// maxRound is the highest round: the round goes into the header as a uint32.
+const maxRound = math.MaxUint32
+
+// validView tells whether a view from the network has a height and a round which fit their types. A round which does
+// not (2^64 + 3) would be counted as the round 3 by Uint64() and be taken for a message of that round.
+func validView(v *istanbul.View) bool {
+	return v != nil && v.Round != nil && v.Sequence != nil && v.Round.Sign() >= 0 && v.Sequence.Sign() >= 0 &&
+		v.Round.IsUint64() && v.Round.Uint64() <= maxRound && v.Sequence.IsUint64()
+}

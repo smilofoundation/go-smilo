@@ -143,6 +143,9 @@ type core struct {
 	sentPreprepare bool
 }
 
+// maxVerifiedMessages bounds the cache of the signed messages which were checked (a height has a few hundred).
+const maxVerifiedMessages = 16384
+
 // quorumSize is the number of validators which make a quorum: ceil(2N/3). Two quorums share more than F validators
 // for every N, which 2F+1 does not give when N is not 3F+1 (for N = 5 and F = 1 two quorums of 3 can share one
 // validator, which can be the faulty one).
@@ -366,12 +369,19 @@ func (c *core) newRoundChangeTimer() {
 		}
 	}
 
+	ev := timeoutEvent{sequence: c.current.Sequence().Uint64(), round: round}
 	c.timerMu.Lock()
 	defer c.timerMu.Unlock()
 	c.roundChangeTimer = time.AfterFunc(timeout, func() {
 		c.logger.Debug("Timeout for round", "round", round, "timeout", timeout)
-		c.sendEvent(timeoutEvent{})
+		c.sendEvent(ev)
 	})
+}
+
+// isCurrentTimeout tells whether the timer which posted the event is the one of the round the validator is in.
+func (c *core) isCurrentTimeout(ev timeoutEvent) bool {
+	return c.current != nil && c.current.Sequence().IsUint64() && c.current.Round().IsUint64() &&
+		c.current.Sequence().Uint64() == ev.sequence && c.current.Round().Uint64() == ev.round
 }
 
 func (c *core) checkValidatorSignature(data []byte, sig []byte) (common.Address, error) {
@@ -394,6 +404,9 @@ func (c *core) verifySigned(payload []byte) (*message, error) {
 	}
 	if err := msg.FromPayload(payload, c.validateFn); err != nil {
 		return nil, err
+	}
+	if len(c.verified) >= maxVerifiedMessages {
+		c.verified = make(map[common.Hash]common.Address) // a cache: forget it all when it is full
 	}
 	c.verified[key] = msg.Address
 	return msg, nil

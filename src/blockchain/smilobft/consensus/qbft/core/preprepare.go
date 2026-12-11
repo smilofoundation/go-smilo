@@ -17,11 +17,15 @@
 package core
 
 import (
+	"bytes"
 	"fmt"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
+
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
+	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
 // proposeIfReady sends the PRE-PREPARE of the round when this validator is its proposer and has what the round needs.
@@ -51,9 +55,20 @@ func (c *core) proposeIfReady() {
 	} else {
 		return
 	}
-	justification := make([][]byte, len(entries))
-	for i, e := range entries {
-		justification[i] = e.payload
+	// A quorum of the messages is the justification: the one which proves the highest prepared round, then the others
+	// in the order of their senders. (All of them would make the PRE-PREPARE N times its size for nothing.)
+	var justification [][]byte
+	if best := c.roundChanges.highestPrepared(round.Uint64()); best != nil {
+		justification = append(justification, best.payload)
+	}
+	for _, e := range entries {
+		if len(justification) >= c.quorum() {
+			break
+		}
+		if len(justification) == 1 && bytes.Equal(justification[0], e.payload) {
+			continue
+		}
+		justification = append(justification, e.payload)
 	}
 	c.sendPreprepare(proposal, justification)
 }
@@ -71,7 +86,6 @@ func (c *core) sendPreprepare(proposal istanbul.Proposal, roundChanges [][]byte)
 		return
 	}
 	c.sentPreprepare = true
-	c.backend.SetProposedBlockHash(proposal.Hash())
 	c.broadcast(&message{Code: msgPreprepare, Msg: payload})
 }
 
@@ -98,7 +112,7 @@ func (c *core) handlePreprepare(msg *message, src istanbul.Validator) error {
 			logger.Warn("Ignore preprepare messages from non-proposer")
 			return errNotFromProposer
 		}
-		if err := c.checkJustification(preprepare); err != nil {
+		if err := c.checkJustification(preprepare, src.Address()); err != nil {
 			logger.Warn("Invalid justification of the PRE-PREPARE", "err", err)
 			return err
 		}
@@ -115,7 +129,7 @@ func (c *core) handlePreprepare(msg *message, src istanbul.Validator) error {
 			// one PRE-PREPARE per round: another one is the proposer saying two things
 			return errIgnored
 		}
-		if err := c.checkJustification(preprepare); err != nil {
+		if err := c.checkJustification(preprepare, src.Address()); err != nil {
 			logger.Warn("Invalid justification of the PRE-PREPARE", "err", err)
 			return err
 		}
@@ -152,12 +166,15 @@ func (c *core) handlePreprepare(msg *message, src istanbul.Validator) error {
 // ROUND-CHANGE messages of the round, and when one of them says that a block was prepared, the proposal is the block of
 // the highest prepared round among them. A proposer which saw a quorum of PREPARE messages for a block in an earlier
 // round cannot take another block: any quorum of ROUND-CHANGE messages has a validator which prepared it.
-func (c *core) checkJustification(p *preprepareMsg) error {
+func (c *core) checkJustification(p *preprepareMsg, proposer common.Address) error {
 	if p.View.Round.Sign() == 0 {
 		if len(p.RoundChanges) != 0 {
 			return errInvalidJustification
 		}
-		return nil
+		return checkCoinbase(p.Proposal, proposer)
+	}
+	if len(p.RoundChanges) > c.valSet.Size() {
+		return errInvalidJustification
 	}
 	senders := make(map[[20]byte]struct{}, len(p.RoundChanges))
 	var best *roundChangeMsg
@@ -190,8 +207,23 @@ func (c *core) checkJustification(p *preprepareMsg) error {
 	if len(senders) < c.quorum() {
 		return errInvalidJustification
 	}
-	if best != nil && best.Proposal.Hash() != p.Proposal.Hash() {
-		return fmt.Errorf("%w: the block of the highest prepared round %v is %v", errInvalidJustification, best.PreparedRound, best.Proposal.Hash())
+	if best != nil {
+		if best.Proposal.Hash() != p.Proposal.Hash() {
+			return fmt.Errorf("%w: the block of the highest prepared round %v is %v", errInvalidJustification, best.PreparedRound, best.Proposal.Hash())
+		}
+		// the block was made by the proposer of an earlier round, and its coinbase was checked then
+		return nil
+	}
+	return checkCoinbase(p.Proposal, proposer)
+}
+
+// checkCoinbase checks that a block which is proposed for the first time names its proposer as the coinbase. The
+// coinbase is the validator which receives the fees, and the proposer of the next round zero is the next one after it:
+// a proposer which could name another validator would choose who proposes next.
+func checkCoinbase(proposal istanbul.Proposal, proposer common.Address) error {
+	b, ok := proposal.(interface{ Header() *types.Header })
+	if !ok || b.Header() == nil || b.Header().Coinbase != proposer {
+		return fmt.Errorf("%w: the coinbase of a new block is not its proposer", errInvalidJustification)
 	}
 	return nil
 }

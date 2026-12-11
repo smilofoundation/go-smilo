@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"errors"
 	"math/big"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -125,10 +126,10 @@ func TestHappyPath(t *testing.T) {
 		t.Run(string(rune('0'+n))+" validators", func(t *testing.T) {
 			sys := newTestSystem(n, 2000)
 			sys.start(t)
-			block := makeBlock(1)
-			sys.request(block)
+			block := sys.blockOf(sys.proposerID(0), 1) // the block of the proposer of the first round
+			sys.request(1)
 			sys.waitCommits(t, allIDs(n), 1, 10*time.Second)
-			sys.request(makeBlock(2))
+			sys.request(2)
 			sys.waitCommits(t, allIDs(n), 2, 10*time.Second)
 
 			for i, b := range sys.backends {
@@ -162,7 +163,7 @@ func TestSilentProposerRoundChange(t *testing.T) {
 	silent := sys.proposerID(0)
 	sys.setDrop(func(from, to int, msg *message) bool { return from == silent && to != silent })
 	sys.start(t)
-	sys.request(makeBlock(1))
+	sys.request(1)
 	var others []int
 	for i := range sys.backends {
 		if i != silent {
@@ -195,7 +196,7 @@ func TestPreparedBlockIsProposedAgain(t *testing.T) {
 	sys.start(t)
 	blocks := make([]*types.Block, 4)
 	for i := range blocks {
-		blocks[i] = makeSaltedBlock(1, uint64(i+1)) // every validator built another block
+		blocks[i] = makeBlockBy(1, uint64(i+1), sys.backends[i].address) // every validator built another block
 	}
 	sys.requestEach(blocks)
 	sys.waitCommits(t, allIDs(4), 1, 30*time.Second)
@@ -230,7 +231,10 @@ func newJustificationFixture(t *testing.T, n int) *justificationFixture {
 	c.valSet = sys.backends[0].vset
 	c.valSet.CalcProposer(common.Address{}, 1)
 	c.current = newRoundState(&istanbul.View{Sequence: big.NewInt(1), Round: big.NewInt(1)}, c.valSet, nil)
-	return &justificationFixture{t: t, sys: sys, c: c, a: makeSaltedBlock(1, 1), b: makeSaltedBlock(1, 2)}
+	// a was made by the proposer of round 0 and prepared, b is a block of the proposer of round 1
+	proposer0 := sys.backends[sys.proposerID(0)].address
+	proposer1 := c.valSet.GetProposer().Address()
+	return &justificationFixture{t: t, sys: sys, c: c, a: makeBlockBy(1, 1, proposer0), b: makeBlockBy(1, 2, proposer1)}
 }
 
 func view(seq, round int64) *istanbul.View {
@@ -256,56 +260,58 @@ func (f *justificationFixture) preparedRC(id int, round int64) []byte {
 }
 
 func TestJustificationOfPreprepare(t *testing.T) {
-	f := newJustificationFixture(t, 4) // a quorum is 3
+	f := newJustificationFixture(t, 4)             // a quorum is 3
+	proposer := f.c.valSet.GetProposer().Address() // of round 1
+	check := func(p *preprepareMsg) error { return f.c.checkJustification(p, proposer) }
 	pp := func(block *types.Block, rcs ...[]byte) *preprepareMsg {
 		return &preprepareMsg{View: view(1, 1), Proposal: block, RoundChanges: rcs}
 	}
 	rcA := [][]byte{f.preparedRC(0, 1), f.preparedRC(1, 1), f.preparedRC(2, 1)}
 	nothing := func(id int) []byte { return f.roundChange(id, 1, &roundChangeMsg{}) }
 
-	if err := f.c.checkJustification(pp(f.a, rcA...)); err != nil {
+	if err := check(pp(f.a, rcA...)); err != nil {
 		t.Fatalf("the justified re-proposal of the prepared block: %v", err)
 	}
-	if err := f.c.checkJustification(pp(f.b, rcA...)); err == nil {
+	if err := check(pp(f.b, rcA...)); err == nil {
 		t.Fatal("another block than the prepared one was accepted")
 	}
-	if err := f.c.checkJustification(pp(f.b, nothing(0), nothing(1), nothing(2))); err != nil {
+	if err := check(pp(f.b, nothing(0), nothing(1), nothing(2))); err != nil {
 		t.Fatalf("nothing prepared: any block goes: %v", err)
 	}
 	// one validator prepared A, the other two did not: the proposal must still be A (the quorum can hold the only one)
-	if err := f.c.checkJustification(pp(f.b, f.preparedRC(0, 1), nothing(1), nothing(2))); err == nil {
+	if err := check(pp(f.b, f.preparedRC(0, 1), nothing(1), nothing(2))); err == nil {
 		t.Fatal("a prepared block in one of the messages was dropped")
 	}
-	if err := f.c.checkJustification(pp(f.a, f.preparedRC(0, 1), nothing(1), nothing(2))); err != nil {
+	if err := check(pp(f.a, f.preparedRC(0, 1), nothing(1), nothing(2))); err != nil {
 		t.Fatal(err)
 	}
 	// fewer than a quorum
-	if err := f.c.checkJustification(pp(f.a, rcA[:2]...)); err == nil {
+	if err := check(pp(f.a, rcA[:2]...)); err == nil {
 		t.Fatal("two messages are not a quorum of four")
 	}
 	// a validator counts once
-	if err := f.c.checkJustification(pp(f.a, rcA[0], rcA[0], rcA[1])); err == nil {
+	if err := check(pp(f.a, rcA[0], rcA[0], rcA[1])); err == nil {
 		t.Fatal("a validator was counted twice")
 	}
 	// round zero has no justification, and a round above zero needs one
-	if err := f.c.checkJustification(&preprepareMsg{View: view(1, 0), Proposal: f.a, RoundChanges: rcA}); err == nil {
+	if err := check(&preprepareMsg{View: view(1, 0), Proposal: f.a, RoundChanges: rcA}); err == nil {
 		t.Fatal("round 0 with a justification")
 	}
-	if err := f.c.checkJustification(pp(f.a)); err == nil {
+	if err := check(pp(f.a)); err == nil {
 		t.Fatal("round 1 without a justification")
 	}
 	// a message of another round
-	if err := f.c.checkJustification(pp(f.b, nothing(0), nothing(1), f.roundChange(2, 2, &roundChangeMsg{}))); err == nil {
+	if err := check(pp(f.b, nothing(0), nothing(1), f.roundChange(2, 2, &roundChangeMsg{}))); err == nil {
 		t.Fatal("a ROUND-CHANGE of round 2 in the justification of round 1")
 	}
 	// a PREPARE in the place of a ROUND-CHANGE
-	if err := f.c.checkJustification(pp(f.b, nothing(0), nothing(1), f.prepares([]int{2}, 0, f.a)[0])); err == nil {
+	if err := check(pp(f.b, nothing(0), nothing(1), f.prepares([]int{2}, 0, f.a)[0])); err == nil {
 		t.Fatal("a PREPARE counted as a ROUND-CHANGE")
 	}
 	// a bad signature
 	bad := append([]byte(nil), nothing(2)...)
 	bad[len(bad)-3] ^= 0xff
-	if err := f.c.checkJustification(pp(f.b, nothing(0), nothing(1), bad)); err == nil {
+	if err := check(pp(f.b, nothing(0), nothing(1), bad)); err == nil {
 		t.Fatal("a damaged message was accepted")
 	}
 }
@@ -438,5 +444,231 @@ func TestPreprepareFromAnotherValidatorIsRefused(t *testing.T) {
 	enc, _ = Encode(&preprepareMsg{View: view(1, 1), Proposal: f.a})
 	if err := c.handlePreprepare(&message{Code: msgPreprepare, Msg: enc, Address: other2.Address()}, other2); !errors.Is(err, errNotFromProposer) {
 		t.Fatalf("the proposer of round 0 sent the PRE-PREPARE of round 1: %v", err)
+	}
+}
+
+// The timer of a round which expired just before the validator moved to the next round posts its event after the move:
+// the event must not end the round the validator is in now (it did, and a validator skipped a round it never waited for).
+func TestStaleTimeoutIsIgnored(t *testing.T) {
+	f := newJustificationFixture(t, 4)
+	c := f.c // at height 1, round 1
+	for name, tc := range map[string]struct {
+		ev   timeoutEvent
+		want bool
+	}{
+		"this round":       {timeoutEvent{sequence: 1, round: 1}, true},
+		"the round before": {timeoutEvent{sequence: 1, round: 0}, false},
+		"a round after":    {timeoutEvent{sequence: 1, round: 2}, false},
+		"another height":   {timeoutEvent{sequence: 2, round: 1}, false},
+	} {
+		if got := c.isCurrentTimeout(tc.ev); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+	c.current = nil
+	if c.isCurrentTimeout(timeoutEvent{sequence: 1, round: 1}) {
+		t.Error("a timeout without a round")
+	}
+}
+
+// Through the event loop: a timeout event of an old round does not make the validator ask for the next round, one of
+// the current round does.
+func TestStaleTimeoutDoesNotChangeRound(t *testing.T) {
+	sys := newTestSystem(4, 60000) // the real timers do not fire in this test
+	var changes atomic.Int32
+	sys.setDrop(func(from, to int, msg *message) bool {
+		if msg.Code == msgRoundChange {
+			changes.Add(1)
+		}
+		return false
+	})
+	sys.start(t)
+	time.Sleep(200 * time.Millisecond) // the first round of the first height is started
+
+	for _, b := range sys.backends {
+		_ = b.events.Post(timeoutEvent{sequence: 1, round: 7}) // the timer of a round which is over
+		_ = b.events.Post(timeoutEvent{sequence: 9, round: 0}) // and one of another height
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := changes.Load(); n != 0 {
+		t.Fatalf("%d ROUND-CHANGE messages after timeouts of rounds which are not the current one", n)
+	}
+
+	_ = sys.backends[0].events.Post(timeoutEvent{sequence: 1, round: 0})
+	deadline := time.Now().Add(5 * time.Second)
+	for changes.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if changes.Load() == 0 {
+		t.Fatal("the timeout of the current round did not ask for the next one")
+	}
+}
+
+// A block which is proposed for the first time names its proposer as the coinbase. One which was prepared before keeps
+// the coinbase of the proposer of the round in which it was proposed.
+func TestCoinbaseOfAProposal(t *testing.T) {
+	f := newJustificationFixture(t, 4)
+	proposer := f.c.valSet.GetProposer().Address() // of round 1
+	check := func(p *preprepareMsg) error { return f.c.checkJustification(p, proposer) }
+	nothing := func(id int) []byte { return f.roundChange(id, 1, &roundChangeMsg{}) }
+	rcs := [][]byte{nothing(0), nothing(1), nothing(2)}
+	pp := func(b *types.Block) *preprepareMsg {
+		return &preprepareMsg{View: view(1, 1), Proposal: b, RoundChanges: rcs}
+	}
+
+	mine := makeBlockBy(1, 5, proposer)
+	other := makeBlockBy(1, 5, f.sys.backends[(f.sys.proposerID(1)+1)%4].address)
+	if err := check(pp(mine)); err != nil {
+		t.Fatalf("a new block of the proposer: %v", err)
+	}
+	if err := check(pp(other)); err == nil {
+		t.Fatal("a new block which names another validator as the coinbase")
+	}
+	// round 0
+	if err := check(&preprepareMsg{View: view(1, 0), Proposal: other}); err == nil {
+		t.Fatal("round 0: a new block which names another validator as the coinbase")
+	}
+	// the block of a prepared round is proposed again by another validator: its coinbase is the first proposer's
+	if err := check(&preprepareMsg{View: view(1, 1), Proposal: f.a, RoundChanges: [][]byte{f.preparedRC(0, 1), f.preparedRC(1, 1), f.preparedRC(2, 1)}}); err != nil {
+		t.Fatalf("a prepared block: %v", err)
+	}
+}
+
+// The highest prepared round of the messages decides, not the first or the last one.
+func TestHighestPreparedRoundDecides(t *testing.T) {
+	f := newJustificationFixture(t, 4)
+	proposer := f.c.valSet.GetProposer().Address()
+	f.c.current = newRoundState(view(1, 3), f.c.valSet, nil)
+	preparedIn := func(id int, round int64, block *types.Block) []byte {
+		return f.roundChange(id, 3, &roundChangeMsg{Prepared: true, PreparedRound: big.NewInt(round), Proposal: block, Prepares: f.prepares([]int{0, 1, 2}, round, block)})
+	}
+	pp := func(b *types.Block, rcs ...[]byte) *preprepareMsg {
+		return &preprepareMsg{View: view(1, 3), Proposal: b, RoundChanges: rcs}
+	}
+	c := f.c
+	c.valSet.CalcProposer(common.Address{}, 3)
+	proposer = c.valSet.GetProposer().Address()
+	// a was prepared in round 0, b in round 2: b wins whatever the order of the messages
+	for _, order := range [][]int{{0, 1, 2}, {2, 1, 0}, {1, 2, 0}} {
+		var rcs [][]byte
+		for _, k := range order {
+			switch k {
+			case 0:
+				rcs = append(rcs, preparedIn(0, 0, f.a))
+			case 1:
+				rcs = append(rcs, f.roundChange(1, 3, &roundChangeMsg{}))
+			case 2:
+				rcs = append(rcs, preparedIn(2, 2, f.b))
+			}
+		}
+		if err := c.checkJustification(pp(f.b, rcs...), proposer); err != nil {
+			t.Fatalf("order %v: the block of the highest round: %v", order, err)
+		}
+		if err := c.checkJustification(pp(f.a, rcs...), proposer); err == nil {
+			t.Fatalf("order %v: the block of the lower round was accepted", order)
+		}
+	}
+}
+
+// Rounds and heights which do not fit their types are not messages of the round they truncate to (2^64+1 is not 1), and
+// a round far ahead of ours is refused: the sets of the rounds are bounded.
+func TestRoundsOfTheNetworkAreBounded(t *testing.T) {
+	f := newJustificationFixture(t, 4)
+	c := f.c // height 1, round 1
+	big64 := new(big.Int).Lsh(big.NewInt(1), 64)
+	for name, v := range map[string]*istanbul.View{
+		"2^64+1":          {Sequence: big.NewInt(1), Round: new(big.Int).Add(big64, big.NewInt(1))},
+		"above uint32":    {Sequence: big.NewInt(1), Round: big.NewInt(1 << 32)},
+		"negative":        {Sequence: big.NewInt(1), Round: big.NewInt(-1)},
+		"negative height": {Sequence: big.NewInt(-1), Round: big.NewInt(1)},
+		"height 2^64":     {Sequence: big64, Round: big.NewInt(1)},
+		"nil round":       {Sequence: big.NewInt(1)},
+		"nil":             nil,
+	} {
+		for _, code := range []uint64{msgPreprepare, msgPrepare, msgCommit, msgRoundChange} {
+			if err := c.checkMessage(code, v); err == nil {
+				t.Errorf("%s: code %d accepted", name, code)
+			}
+		}
+	}
+	// far ahead: a ROUND-CHANGE or a PRE-PREPARE is refused, a PREPARE waits as a future message
+	far := view(1, 1+maxRoundsAhead+1)
+	if err := c.checkMessage(msgRoundChange, far); !errors.Is(err, errInvalidMessage) {
+		t.Errorf("ROUND-CHANGE far ahead: %v", err)
+	}
+	if err := c.checkMessage(msgPreprepare, far); !errors.Is(err, errInvalidMessage) {
+		t.Errorf("PRE-PREPARE far ahead: %v", err)
+	}
+	if err := c.checkMessage(msgRoundChange, view(1, 1+maxRoundsAhead)); err != nil {
+		t.Errorf("ROUND-CHANGE at the edge: %v", err)
+	}
+	// the decoders refuse them too
+	for _, v := range []*istanbul.View{{Sequence: big.NewInt(1), Round: new(big.Int).Add(big64, big.NewInt(2))}, {Sequence: big64, Round: big.NewInt(0)}} {
+		raw, _ := rlp.EncodeToBytes(&roundChangeMsg{View: v})
+		var rc roundChangeMsg
+		if err := rlp.DecodeBytes(raw, &rc); err == nil {
+			t.Errorf("a ROUND-CHANGE of view %v was decoded", v)
+		}
+		raw, _ = rlp.EncodeToBytes([]interface{}{v, makeBlock(1), [][]byte{}})
+		var pp preprepareMsg
+		if err := rlp.DecodeBytes(raw, &pp); err == nil {
+			t.Errorf("a PRE-PREPARE of view %v was decoded", v)
+		}
+	}
+}
+
+// One validator sending ROUND-CHANGE messages of rounds 2^64+r (which truncate to r) cannot take the place of its real
+// message nor poison the justification: the message is refused before it is stored.
+func TestHugeRoundChangeIsNotStored(t *testing.T) {
+	f := newJustificationFixture(t, 4)
+	c := f.c
+	big64 := new(big.Int).Lsh(big.NewInt(1), 64)
+	_, src := c.valSet.GetByAddress(f.sys.backends[3].address)
+	enc, _ := Encode(&roundChangeMsg{View: &istanbul.View{Sequence: big.NewInt(1), Round: new(big.Int).Add(big64, big.NewInt(2))}})
+	// the sender is valid: the payload does not even decode
+	m := &message{Code: msgRoundChange, Msg: enc, Address: f.sys.backends[3].address}
+	if err := c.handleRoundChange(m, src); err == nil {
+		t.Fatal("accepted")
+	}
+	if c.roundChanges.count(2) != 0 {
+		t.Fatal("the message was stored under round 2")
+	}
+}
+
+// F+1 validators past our round move us to the smallest of their rounds, and we ask for it.
+func TestFPlusOneMovesToTheirRound(t *testing.T) {
+	sys := newTestSystem(4, 60000)
+	var rcs atomic.Int32
+	sys.setDrop(func(from, to int, msg *message) bool {
+		if msg.Code == msgRoundChange && from == 0 && to == 0 { // once for each broadcast
+			rcs.Add(1)
+		}
+		return true // nothing is delivered: the test drives the core by hand
+	})
+	c := sys.backends[0].engine
+	c.valSet = sys.backends[0].vset
+	c.current = newRoundState(view(1, 0), c.valSet, nil)
+	c.valSet.CalcProposer(common.Address{}, 0)
+	send := func(from int, round int64) {
+		raw := sys.signedBy(t, from, msgRoundChange, &roundChangeMsg{View: view(1, round)}, nil)
+		m := new(message)
+		if err := m.FromPayload(raw, c.validateFn); err != nil {
+			t.Fatal(err)
+		}
+		_, src := c.valSet.GetByAddress(m.Address)
+		if err := c.handleRoundChange(m, src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(1, 5)
+	if r := c.current.Round().Uint64(); r != 0 {
+		t.Fatalf("one validator (F = 1) moved us to round %d", r)
+	}
+	send(2, 3)
+	if r := c.current.Round().Uint64(); r != 3 {
+		t.Fatalf("F+1 validators past us (rounds 5 and 3): we are in round %d, want 3", r)
+	}
+	if rcs.Load() != 1 {
+		t.Fatalf("%d ROUND-CHANGE messages sent, want 1", rcs.Load())
 	}
 }
