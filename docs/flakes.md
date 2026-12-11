@@ -1,0 +1,75 @@
+# Test flakes: log
+
+**TLDR:** every test which failed in a sweep and passed alone, with its cause, the numbers that proved it, and the fix. A new flake goes here, not in `CLAUDE.md`. Read it before you rerun a failing test: a flake which reproduces under load has a cause, and most of the ones below were found that way.
+
+## Method
+
+- A flake which reproduces under load has a cause: find it, do not rerun it.
+- Build the test binary, then run it next to busy loops, in the directory of the package:
+
+```
+go test -c -o /tmp/pkg.test ./src/blockchain/smilobft/<package>
+cd src/blockchain/smilobft/<package>
+for i in $(seq $((2 * $(nproc)))); do sh -c 'while :; do :; done' & done
+/tmp/pkg.test -test.count=100 -test.run '<Test>'
+kill the loops by their PID when done (no pkill with a pattern)
+```
+
+- Two busy loops per core is the start. If it does not reproduce, six per core did (`TestEth2PrepareAndGetPayload`, `TestThrottling66Full`), and `GOMAXPROCS=2` with `-test.parallel=64` on the whole package did (`TestFakedSyncProgress66Full`, the `rpc` tests).
+- Run the whole package, not only the test: some need the other tests to compete for the CPU.
+- A diagnostic `t.Logf` of the suspect value, or the goroutine dump of a run which hit the binary timeout, proves a cause faster than reading code.
+- A raised timer which takes the failures to zero proves a timer cause. Raise only the one constant you suspect.
+- If a test fails in your sweep and is not here: run it alone three times, then reproduce it under load. If it passes alone and you cannot reproduce it, say so in the pull request.
+
+## Still unexplained
+
+Seen once or twice in a sweep, never reproduced. Do not retry them blindly. If one fails in your sweep, run it alone three times and say in the pull request that it is a known one.
+
+- `rpc` `TestClientCancelWebsocket`: "connection reset by peer" in the dial of the test helper (`httpTestClient` panics). The fault injection of the test only starts after the dial.
+  - Tried, no failure: 200 runs alone, 28 package runs next to six busy loops per core, 10 package runs with `GOMAXPROCS=2` and 64 parallel tests, 360 runs as 24 concurrent processes next to 48 busy loops.
+- `eth/catalyst` `TestEth2NewBlock`: "invalid number of transactions, have 0 want 1", once, at a load average of 25. Same symptom as the fixed `TestEth2PrepareAndGetPayload`, but its pool add is synchronous, so that cause does not apply.
+  - Tried, no failure: 60 package runs next to six busy loops per core, 40 package runs with `GOMAXPROCS=2` and 64 parallel tests.
+
+## Seen and left alone
+
+- `rpc` `TestClientNotificationStorm`: its own 10 second budget for 8000 calls. It fails every run under the extreme `GOMAXPROCS=2` stress and has never failed in a real sweep.
+- `rpc` `TestClientBatchRequest_len`: failed once, not reproduced.
+- `eth/downloader` `testFakedSyncProgress`: the same final head assumption as the fixed `les/downloader` test, but it never failed, so it was not changed without a traced failure.
+
+## Explained and fixed
+
+Numbers are failures per runs under load, before and after the fix.
+
+### Timers too short for a loaded machine
+
+- `eth` `TestTransactionPropagation68`: the sink got 1 second to receive its first transactions. 9 in 100, then 0. The wait is a minute (#193).
+- `consensus/tendermint/backend` `TestVerifyHeaders` and `TestVerifyErrorHeaders`: 100 headers verified under one timer of 2 seconds. 342 ms alone, over 2 s under load. 4 in 6, then 0 in 12. The timer is a minute in these two. `TestVerifyHeadersAbortValidation` keeps its short timer: there the timer expiring is the normal exit (#193).
+- `cmd/geth` `TestWSAttachWelcome` and the IPC and HTTP attach tests: 3 seconds for a new geth process to open its endpoint ("did not open within 3s"). 1 in 60, then 0 in 180 (#194).
+- `les/downloader` `TestThrottling66Full` and `TestThrottling66Fast`: 3 seconds to fill the block cache ("block count mismatch: have 0, want 1024"). 12 of 24 runs next to six busy loops per core, then 0; 12 of 12 package runs pass (#197).
+- `TestBeaconForkedSyncProgress68Full`: a fixed wait of 3 seconds in the test.
+
+### Races in the test itself
+
+- `accounts/abi/bind` `TestGolangBindings`: the generated Overload test subscribed to its events in a goroutine, after the transaction could already be committed. A race, not a timer. 1 in 40, then 0 in 100. The subscription now happens in the main goroutine before the call (#194).
+- `eth/catalyst` `TestEth2PrepareAndGetPayload`: the transaction was added with `sync=false`, so the pool might not have promoted it when the payload was built ("invalid number of transactions 0 != 1"). 5 in 300, then 0 in 300. The add is synchronous now (#195).
+- `les/downloader` `TestFakedSyncProgress66Full`: the failed attacker sync can import block 1004, which is valid, before it is cancelled, so the head is above the tip of the valid chain ("final progress mismatch: CurrentBlock 1004, want 1003"). A diagnostic print showed `afterFailedSync.CurrentBlock=1004`. 2 in 30 package runs with `GOMAXPROCS=2`, 64 parallel tests and six busy loops per core. After the fix 14 clean runs before the binary timeout of my own; the proven mechanism is the evidence (#198).
+- `core/txpool/legacypool` `TestTransactionPoolUnderpricingDynamicFee`: the test shim did not wait for the reorganization of the pool.
+- `les` `TestTransactionStatusLes2`: waited for the "underpriced" text (fixed in 1.15.9).
+
+### Production causes
+
+- `TestTendermintOneMalicious` (issue 184): the block builder of the miner ran after the stop of the chain. The cause is in the issue and its fix.
+- `eth/downloader` `TestMissingHeaderAttack68Light` and `testFailedSyncProgress`: a header chain cache bug, the caches were filled before the batch was written.
+- `rpc` `TestWebsocketLargeRead` and `TestClientWebsocketLargeMessage`: the server writes a message of 32 MB with a write deadline of 10 seconds (`defaultWriteTimeout`), ignores the failed write (`handler.go:307`), and the client waits until the websocket ping closes the connection ("close 1006 (abnormal closure)").
+  - 8 of 10 package runs failed with `GOMAXPROCS=2`, 64 parallel tests and six busy loops per core. Raising only the write deadline took it to 0 of 8.
+  - First reading was "the ping is the cause"; the durations showed the ping only ends the wait.
+  - `defaultWriteTimeout` is a variable only for the tests, which set a minute. Production keeps 10 seconds (#199).
+  - Open: the server still ignores a failed answer write, so a client can hang until the ping. Closing the connection there is a separate production change.
+
+### Not a hang
+
+- `eth` `TestGraphDiamter`: builds a 1000 node network. 200 seconds alone, 320 for the package, 980 under load. Give the sweep `-timeout 30m`.
+
+### The Docker regression harness
+
+- Specs which fail in a `BeforeEach` with "Bind for 0.0.0.0:<port> failed: port is already allocated": the host port was taken between the moment the harness chose it and the bind of docker. The harness (separate repository, `container/ports.go` and `Start`) now picks a free port under a lock, and on a collision removes the container, takes other ports and starts again, up to 5 times, with the warning "A host port was taken before docker could bind it". Proved against real Docker: `TestStartTakesAnotherPortWhenTheHostPortIsTaken` passes with the retry and fails with one attempt (go_smilo_regression #14, go-smilo #196).
