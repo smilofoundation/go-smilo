@@ -1507,6 +1507,15 @@ func (c *ChainConfig) LatestFork(time uint64) forks.Fork {
 	}
 }
 
+// MinGasLimit is the lowest gas limit a block of the chain may have: go-smilo's (a high floor, params.MinGasLimit) or,
+// on a chain without SmiloPay, which is an Ethereum chain, the one of go-ethereum (5000).
+func (c *ChainConfig) MinGasLimit() uint64 {
+	if c.SmiloPayOff() {
+		return EthereumMinGasLimit
+	}
+	return MinGasLimit
+}
+
 // SmiloPayOff reports whether the chain is an Ethereum chain as far as fees and state go (NoSmiloPay).
 func (c *ChainConfig) SmiloPayOff() bool {
 	return c != nil && c.NoSmiloPay

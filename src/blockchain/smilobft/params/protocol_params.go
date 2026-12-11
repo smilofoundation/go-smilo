@@ -29,6 +29,7 @@ var (
 const (
 	GasLimitBoundDivisor uint64 = 1024               // The bound divisor of the gas limit, used in update calculations.
 	MinGasLimit          uint64 = 180000000          // Minimum the gas limit may ever be. (actual gasLimit on eth network)
+	EthereumMinGasLimit  uint64 = 5000               // The same minimum of an Ethereum chain (a chain with noSmiloPay, ChainConfig.MinGasLimit).
 	MaxGasLimit          uint64 = 0x7fffffffffffffff // Maximum the gas limit (2^63-1).
 	GenesisGasLimit      uint64 = 210000000          // Gas limit of the Genesis block. (10000*21000) -> 10k TxGas
 

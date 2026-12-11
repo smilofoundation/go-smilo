@@ -1,0 +1,41 @@
+**TLDR:** go-ethereum 1.10.13, the thirty-second step: 30 upstream commits, 137 files, 11 of them with conflicts in our tree. **One rule changes** (EIP-2681): the nonce of an account is at most 2^64-1, so a transaction from an account which has that nonce is refused and a `CREATE` from it fails (see the first point). New: a native `4byteTracer` (the default one, like `callTracer` in 1.10.12), `--dev.gaslimit`, the tx pool takes the effective tip into account, `rawdb.ReadLogs` takes the chain config. The tracer packages are laid out differently: `eth/tracers/js` has the JavaScript tracer and its assets, `eth/tracers/native` the Go ones, `eth/tracers/internal/tracetest` the tests. **Not taken:** the `evm` tool's changes (`t8n`, `t9n`, `b11r`: go-smilo has no such tool) and upstream's version of the shutdown of `BlockChain` (go-smilo's own is kept; the one change of that file which matters, the repair flag of the rewind, is ported by hand). No database format change, no change of the config file or the commands; the one new flag is `--dev.gaslimit` (compared on both binaries).
+
+## Behaviour which changes
+
+- **EIP-2681, the nonce is at most 2^64-1** (`f32feeb26`, `#23853`): `ErrNonceMax` (`nonce has max value`) is returned by the state transition for a transaction whose sender has that nonce (the nonce could not be increased), and `evm.create` fails with `ErrNonceUintOverflow` instead of wrapping the creator's nonce to 0 (go-smilo's `create` takes the creator's nonce from the public or the private state, whichever the call depth selects: the check is on that nonce, before it is incremented). **A block which has such a transaction or creation was valid before and is not any more**, in theory only: it needs 2^64 transactions of one account, which no network has. The new tests `TestNonceMaxIsRefused` (a transaction at the maximal nonce is refused, the one before it is not) and `TestCreateFromNonceMaxOverflows` (fails without the check) are ours.
+- **Native 4byte tracer** (`e9294a7fe`, `#23882`; `05acc272b`, `#23916`): `debug.traceTransaction(tx, {tracer: "4byteTracer"})` runs the Go tracer; the JavaScript one is `4byteTracerLegacy`. On a `--dev` node, a call with call data `0x12345678aabb` gives `{"0x12345678-2":1}` on both. **Package restructuring** (`6b9c77f06`, `#23857`): the JavaScript tracer is `eth/tracers/js` (it registers itself, like `native`; `cmd/geth` imports both), `tracers.go` has the registry, and the tests of the call tracers are in `eth/tracers/internal/tracetest`. `core/vm`'s opcode constants no longer use `iota` (`ab31fbbde`).
+- **`--dev.gaslimit`** (`33f281380`, `#23686`): the gas limit of the `--dev` genesis, 11,500,000 by default (what it was). Checked on a `--dev` node: the genesis block has 11500000 without the flag and 25000000 with `--dev.gaslimit 25000000`. `core.DeveloperGenesisBlock(period, gasLimit, faucet)` takes the limit: **callers outside this repository have to follow.** `TestDeveloperGenesisGasLimit`.
+- **Tx pool, effective tip** (`948985332`, `#23855`): the check of a transaction against `--txpool.pricelimit` uses its effective tip at the pending base fee. **With London off, as in every network of go-smilo, there is no base fee and this is the tip as before**; go-smilo's other conditions of that check (private transactions, a chain without gas) are as they were.
+- **A rewind with a missing head state is a repair** (`d9c13d407`): `BlockChain.SetHeadBeyondRoot` is private (`setHeadBeyondRoot(head, root, repair)`), and the rewind at startup (repair) finishes from the current head. **Ported by hand** into `core/blockchain.go`; `SetHead` and the startup paths follow. The downloader's reset of a light chain uses `origin`, not `origin + 1`.
+- **Smaller**: `rawdb.ReadLogs` takes the chain config and has a slow path for legacy logs (`c57df9ca2`, `#23879`), the leveldb is filled from the freezer with `AncientRange` (`347c37b36`, `#23612`), the freezer's error message is better (`b7a6409cc`), `trie` rejects deletions when it verifies a range proof (`743769f48`), the local port of an ENR is a `uint16` (`d15e42356`), `geth db inspect` has an `--ancient` flag (`6f2c3f211`), the simulated backend has no race in its pending block (`abc74a5ff`), `ethclient`'s `TransactionSender` finds a cache miss right (`16341e056`).
+- **Fee history limits**: upstream sanitizes `MaxHeaderHistory` and `MaxBlockHistory` (`c52def7f1`) by raising a value below 1 to 1; **go-smilo keeps its own rule** (an unset limit, which is 0 as the config file has no key, is the default of 1024; below 0 is 1: see 1.10.8), the duplicate of upstream's block is out.
+- `geth version` shows `1.10.13.0` and `GETH Version: 1.10.13-stable`; `build/regression.mod` pins go-ethereum 1.10.13. The vendored go-ethereum is v1.10.13.
+
+## Security
+
+- No advisory is fixed by this release. Advisories with a later fix: CVE-2022-29177 (1.10.17), CVE-2023-40591 (1.12.1), and later p2p and RLPx advisories (CVE-2024-32972 and the ones of 2025 and 2026). **The sync ends at 1.10.16, so the last ones are not covered by it.**
+- CVE-2021-39137 does not apply (our precompile copies its input).
+
+## Not taken
+
+- **The `evm` tool's changes** (`0a7672fc9`, `23f69c6db`, `441c7f2b0`, `e761255ba`, `fa9671851`, `b0b708bf2`, `#23843` and others: `t8n`, `t9n` and the new `b11r`): go-smilo has no `evm t8n`; the new `t8ntool` files and test data the merge added were removed.
+- **Upstream's `core/blockchain.go`** keeps its text apart from the repair change above (again the rework of the shutdown, see 1.10.10).
+- **`TerminalTotalDifficulty` in the test configs** of upstream's tracer tests, **Arrow Glacier and Sepolia** (see 1.10.12) and `eth/tracers/api.go`'s changes (go-smilo's debug API is `eth/api_tracer.go`).
+
+## Tests
+
+- New, ours: `core/state_transition_errors_test.go` `TestNonceMaxIsRefused` and `TestCreateFromNonceMaxOverflows` (the second fails without the overflow check), `core/genesis_basefee_test.go` `TestDeveloperGenesisGasLimit`.
+- Adapted to go-smilo, not removed:
+  - `eth/tracers/js/tracer_test.go` (upstream's, with a shared dummy state for the two states of go-smilo's `NewEVM` and the private flag of `Run`).
+  - `eth/tracers/tracers_test.go` (upstream's trimmed one, two states).
+  - `eth/tracers/internal/tracetest/calltrace_test.go` (SmiloPay of the sender, as in 1.10.12). Its `TestZeroValueToNotExitCall` signs with chain id 1337 and expects the key's address: **with chain id 1 the signature's V is 37 or 38, which go-smilo reads as a private transaction (Quorum) and recovers another sender**; upstream's hard-coded address is not the one of go-smilo.
+  - `ethclient/ethclient_test.go` (upstream's new transaction sender test and test chain, with no base fee, gas price 1 for the test transactions and the gas tip cap of a chain without a base fee: 1 gwei).
+  - `core/state_processor_test.go` is go-smilo's own file (upstream's new `ErrNonceMax` case is covered by the test above).
+- Found by reading the merged files and by the unit run, not by the chain: the duplicate fee history block (a compile error: `no new variables`), the `t8ntool` files without a tool, the `TerminalTotalDifficulty` field in a test literal, and chain id 1 in the tracer test.
+
+## Checked
+
+- Vet of all packages: no compile error (all of its output read, not only its `vet:` lines).
+- Binaries of 1.10.12 and of this branch: config files load both ways with no new key, a `--dev` data directory old, new, old, new keeps its balances and shows no upgrade line, the commands, `geth db`'s subcommands and the flags are the same except `--dev.gaslimit` (186 against 185), `typeof shh` is `object`, `callTracer`, `4byteTracer` and their legacy versions answer.
+- The chain (the unit tests of all packages, the byzantine validator tests, the end to end tests, the end to end networks with the even validators on the binary of 1.10.12 and the others on this branch, the live Tendermint networks of `consensus/test` in the CI groups `contract`, `base` and `topology`, `TestTendermintStartStopFPlusTwoNodes`, and the three Docker spec packages (`functional`, `smilo/functional`, `tendermint/functional`)): all exit 0.
+- Not run: the repair path of `setHeadBeyondRoot` on a live node (upstream's repair tests are in `core` and pass), the native tracers against a contract-heavy transaction.
