@@ -1,0 +1,86 @@
+# Add a consensus engine
+
+**TLDR:** one engine, one branch named after the engine, one pull request, one tag. The pull request holds everything the engine needs to work: the prerequisites in the node, the engine, its tests, the docs. Never a half engine, never two engines in one pull request. Each round has two adversarial reviews, one of the plan before the code and one of the code after it.
+
+The candidates and the research are in the issues of the label `consensus-engine` (tracking issue #238). Read [Fees and SmiloPay](../fees.md) and the [upgrade gotchas](../upgrade-gotchas.md) first. The gotchas which are only about adding engines are at the end of this file.
+
+## Rules of a round
+
+- Branch: `feature/<engine>` (for the first one `feature/qbft`). The prerequisite work an engine needs goes into that same branch and pull request, with its own commit.
+- The pull request is only opened when the engine runs: the live network tests of the engine passed on the head commit, the unit tests pass, the regression specs (`src/blockchain/regression`, branch of the same name, merged first) pass.
+- Commits, pull requests and tags carry no AI attribution. The author is the person of the repository (`git config user.name` and `user.email` must be the real ones; never a placeholder).
+- Tag: the next `v<geth>.<n>` of [Releases and tags](../releases.md), with the engine named in the line of the release and in the title of the GitHub release.
+- Say in the pull request what was not verified. Do not call something verified which only compiled.
+- Plans and research stay in `docs/local` (git ignored). The runbook, the gotchas and the user facing docs are committed.
+
+## 1. Plan
+
+- Read the issue of the engine. It is research: every claim in it is a lead, not a fact. Check each claim you rely on against the code and against the paper or the upstream source, and write down what you could not check.
+- Find what the node must have before the engine can work (the issue has a "Prerequisites" or "Fit with go-smilo" section). Those are part of the round.
+- Write the plan in `docs/local/<engine>-plan.md`: the files, the header or message format, the genesis keys, the p2p capability, the tests, the order of the work.
+- Data flow check (the data engineer pass): follow one block from the proposer to the database and to a syncing node, and one message from the sender to the handler. For each hop write what it reads and writes, what it costs (lookups of the database, signature checks, allocations per message) and where it is repeated for no reason. A header check which needs state, or a lookup per message which can be a cache, is found here and not in the profile.
+- Adversarial review of the plan: a fresh reviewer gets the plan and the code, and no conclusion. It must mark every finding verified (with `file:line`) or unverified. Read its report as data: verify each finding you act on yourself.
+
+## 2. Build
+
+- Prerequisites first, in their own commits, each with its tests.
+- The engine in its own package under `consensus/`, selected by a key of the genesis `config`. A new genesis key needs a line in `cmd/geth/testdata/config-keys.txt`.
+- Nothing may change the hash or the RLP of the header or the state root of an existing chain: the golden tests (`core/types/header_golden_test.go`, `genesis_golden_test.go`, `core/state/state_roots_test.go`) pass unchanged.
+- Messages go over the capability of the engine next to `eth` (`eth/protocols/eth/engine_channel.go`), never on an `eth` message code.
+- Add the engine to `consensus/protocol.go` tables and to `eth/protocol_tables_test.go`.
+
+## 3. Test
+
+- Unit tests of every rule, a test which fails when the rule is removed (mutate it by hand and look), and tests of the wrong input: bad signature, wrong round, stale message, duplicate, too few seals, too many.
+- A network test in process (the `consensus/test` style harness, run only through the script) and a Docker spec in the regression repository.
+- Byzantine tests under the tag `faulty` when the engine has rules against Byzantine validators.
+- Coverage: run `go test -cover` on the packages of the engine before and after and write both numbers in the pull request. The number must go up for the packages the round touches.
+- Live tests of CLAUDE.md on the head commit (the six groups of the `consensus` matrix of `.github/workflows/ci.yml`), then the whole unit sweep with `-timeout 30m`.
+
+## Docs which every engine updates
+
+The pull request is not complete until the docs say what the engine is. In the same pull request:
+
+- The `README.md` of the repository (the list of consensus engines and features).
+- The `docs/` of the repository: the genesis example and the keys of the engine, the validators' runbook, `docs/releases.md`, `docs/upgrade-gotchas.md`, and the pages which list the engines.
+- The website, repository `smilofoundation/smilo.foundation-website`, branch `dev`: `docs/Consensus/Consensus.md` and every other page which links to the consensus engines or to the features of Smilo (search the repository for the names of the existing engines: `Istanbul`, `Sport`, `Tendermint`, and for the list of features). It is a separate repository, so it has its own branch with the name of the engine and its own pull request, opened together with the go-smilo one and merged no later than it, the way the regression repository is.
+- The website is served from `gh-pages`: merging the pull request into `dev` does not change the live site. After the merge, build the site and push the build to `gh-pages` (the way that repository's README describes; read it each time, do not assume the commands), then open the live page and check that the new text is there (fetch it, and compare with the source). A release is not finished until the live site shows the engine. Write in the pull request of go-smilo which page was checked and when.
+- The text says what works and what was not verified: no feature is announced which the tests do not show.
+
+## 4. Review, merge, tag
+
+- Adversarial review of the code: a fresh reviewer, the diff and the plan, asked to break it. Fix what is real, write down what is not, and answer each finding in the pull request.
+- Pull request, wait for `ci`, merge with a merge commit (the regression repository first), tag on the merge commit, GitHub release with the notes, `docs/releases.md` line in its own commit before the merge (`params.TestVersionNumbersAreTheLastRelease`).
+- Close the issue of the engine once the tag is released: `gh issue close <n> --comment "Released in <tag>: <what works, what was not verified>"`. Tick the engine in the tracking issue #238 (edit its checklist). An issue whose engine is only partly done (for example the optional parts of its task list) stays open, with a comment which says what is left.
+
+## Gotchas
+
+Each entry: what bit, how it was found, what to do. Add to this list in every round.
+
+### Engine selection
+
+- **The default engine accepts every block.** `eth.CreateConsensusEngine` ended in `ethash.NewFullFaker()` for any genesis without an engine key, because `ethconfig.Config.PowMode` is 0 (`ModeNormal`) by default and the switch sends everything not named to `FullFake`. A typo in an engine key started a node which verifies nothing (round of QBFT, the engine guard). Found by reading `eth/backend.go`; the issue #227 had it, the review confirmed it.
+- **`ethash: {}` is not an engine.** Built-in configs (`MainnetChainConfig`, `TestChainConfig`, `AllEthashProtocolChanges`, `SmiloTestChainConfig`) carry `Ethash: new(EthashConfig)` and no other engine. Count only Clique, Sport, SportDAO, Istanbul, Tendermint (and the new engines) as engines.
+- **`PowMode = 0` is in every dumped config.** `geth dumpconfig` writes `PowMode = 0` in `[Eth]` and `[Eth.Ethash]`. Zero must stay "not set", never "refuse", or every config file of a chain with a terminal total difficulty stops working.
+- **Two `PowMode` fields, two enums with different numbers.** `ethconfig.Mode` is Normal, Shared, Test, Fake, FullFake (0 to 4); `ethash.Mode` is Normal, Test, Fake, FullFake (0 to 3). `CreateConsensusEngine` reads only `ethconfig.Config.PowMode`; the field `Ethash.PowMode` is never read, so tests which set `Ethash: ethash.Config{PowMode: ethash.ModeFake}` ran on the full faker all the time. Do not alias or renumber: old files would change meaning.
+- **`les` does not wrap the engine.** `eth.New` calls `beacon.Wrap`, `les.New` calls `CreateConsensusEngine` and does not.
+- **`ModeFake` is nearly as permissive as `FullFake` on an `isSmilo` chain.** `consensus/ethash` returns early from `verifyHeader` and `verifySeal` when `chain.Config().IsSmilo`, and `isSmilo` defaults to true for a genesis file without the key (`cmd/geth/chaincmd.go`).
+- **A test which builds a node must name its engine.** After the guard a test with `eth.DefaultConfig` and no genesis (Mainnet config, no terminal total difficulty) has no engine. Give it the explicit fake mode of the tests, not a real engine section.
+
+### Process
+
+- The review agent writes "verified" in its reports. Verify the findings you act on yourself, with the command that shows it, before you write them in a pull request.
+- `search_text` of the code index treats a regex with `|` badly in some cases (zero results where a plain query finds them). Check with a second query before you believe zero.
+
+### The first engine (QBFT)
+
+- **A copied package carries the old logic's tests.** `consensus/qbft` started as a copy of `consensus/istanbul/{core,backend}` (it compiled and its tests passed at once). The tests of the copy test the lock of IBFT: delete them with the logic they test and write the new ones, do not edit them until they pass.
+- **A test which passes on the first run proves nothing yet.** The tests of the core passed at once; removing each rule by hand (the justification check, the highest prepared block, the quorum, the seal check) showed that two of the first tests did not notice: one passed also when a block was proposed rounds late, one did not look at a redundant check. Do the removal for every rule and tighten the test until it fails.
+- **Check the same property at the network, not only in the unit.** The unit tests said the rules were right; the four `geth` processes of `consensus/e2e` said the engine, the capability, the genesis tool and the header all work together (`make test-e2e`, `TEST_MODE=blackbox`).
+- **The live consensus tests need disk.** The Go build cache of this machine was 138 GB at 28 GB free: `go clean -cache` before the live tests (they build every test).
+- **The tag follows `v<geth>.<n>`:** `params.TestVersionNumbersAreTheLastRelease` reads the tag from `docs/releases.md`. The name of the engine goes into the line of the release, the annotation of the tag and the title of the GitHub release, not into the tag name.
+- **A timer which fired posts its event after the node moved on.** The event of an expired round timer waits in the queue; if the node changed round for another reason (F+1 validators were past it) the old event ended the new round at once, and a validator skipped rounds it never waited for. Found only when the test of a prepared block was run in twelve processes at once on a machine with a load of 40 (`GOMAXPROCS=2`, `-test.count`): it passed 100 of 100 alone. Every timer event carries the height and the round of its timer and is dropped when they are not the current ones. Stress every consensus test like that before the pull request (compile with `go test -c`, run the binary in parallel).
+- **A test network must propagate the committed block.** A validator which was not in the round of the quorum learns the block from the block sync of the node, not from the consensus messages; a harness which only delivers consensus messages leaves it behind for ever and the test times out. That is the harness, not the protocol.
+- **Commit before you break a rule on purpose.** The mutation run restored a file with `git checkout`, which also threw away an uncommitted edit of it. Commit (or copy to /tmp) first, restore from the copy.
+- **The review found two ways to stop the chain for good, with a single Byzantine validator, which 40 tests did not:** a round above 2^64 which `Uint64()` truncates to a small one (a message of another round under the name of the real one), and a proposal which was prepared without being executed (a wrong state root which no node can import, and which every later justification must carry). Ask the review for a scratch test that reproduces each claim; a claim without one is a lead.
+- **Every number which comes from the network is a bound to check:** rounds, heights, lengths of lists, number of seals, size of caches and backlogs. List them when you read the messages of the engine, and give each a test with a value just above the bound.

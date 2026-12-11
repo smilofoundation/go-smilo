@@ -672,3 +672,27 @@ func TestFPlusOneMovesToTheirRound(t *testing.T) {
 		t.Fatalf("%d ROUND-CHANGE messages sent, want 1", rcs.Load())
 	}
 }
+
+// The proposer of round 0 proposes a block which cannot be verified (its state is wrong, in the node): nobody prepares
+// it, the round changes, and the block of the proposer of round 1 is committed. The chain does not stop.
+func TestProposalWhichDoesNotVerifyCostsOneRound(t *testing.T) {
+	sys := newTestSystem(4, 400)
+	p0, p1 := sys.proposerID(0), sys.proposerID(1)
+	bad := sys.blockOf(p0, 1)
+	for _, b := range sys.backends {
+		b.badHash = bad.Hash()
+	}
+	sys.start(t)
+	sys.request(1)
+	sys.waitCommits(t, allIDs(4), 1, 30*time.Second)
+	want := sys.blockOf(p1, 1).Hash()
+	for i, b := range sys.backends {
+		c := b.commits()[0]
+		if c.proposal.Hash() != want || c.round != 1 {
+			t.Fatalf("validator %d committed %v in round %d, want the block of the proposer of round 1 (%v) in round 1", i, c.proposal.Hash(), c.round, want)
+		}
+	}
+	// and the next height goes on as usual
+	sys.request(2)
+	sys.waitCommits(t, allIDs(4), 2, 30*time.Second)
+}
