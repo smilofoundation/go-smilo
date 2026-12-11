@@ -243,6 +243,11 @@ func newTestBackend(t *testing.T) (*node.Node, []*types.Block) {
 	if _, err := ethservice.BlockChain().InsertChain(blocks[1:]); err != nil {
 		t.Fatalf("can't import test blocks: %v", err)
 	}
+	// The pool resets to the new head on its own goroutine: wait for it, or a test which asks for the pending nonce at once
+	// gets the one of the genesis state under load and its transaction is "nonce too low".
+	if err = txPool.Sync(); err != nil {
+		t.Fatalf("can't sync transaction pool after the import: %v", err)
+	}
 	// Ensure the tx indexing is fully generated
 	for ; ; time.Sleep(time.Millisecond * 100) {
 		progress, err := ethservice.BlockChain().TxIndexProgress()
