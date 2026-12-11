@@ -150,6 +150,6 @@ Each GitHub release has the notes of this shape (look at `v1.17.3.0` for one):
 
 - The precompile result cache and the PGO interpreter dispatch of go-ethereum 1.17: both touch `RunPrecompiledContract` and `EVM.Run`, which carry `IsPrivate` and the Autonity precompiles (issue 184 is in the same area): port them after that issue is understood.
 - The downloader body and receipt scheduling rework of 1.17.6.
-- eth/69 and later: needs the total difficulty in the status (Sport, SportDAO and Istanbul sync) and a message code which does not collide with the reserved Autonity codes (`0x11` does).
+- eth/69 and later: not taken yet (in progress, see the interop plan). The reasons given before were wrong: the BFT engines do not use the total difficulty (they set difficulty 1; the sync peer choice in `eth/sync.go` and `IsInWhitelist` do, and with difficulty 1 it is the block height plus one), and 0x11 collided only with the messages of Sport, SportDAO and Istanbul, which now have a capability of their own (the `eth` capability is `eth` with 17 codes for every engine since `v1.17.11.1`). Tendermint (Autonity) messages never used the eth protocol: they go over ACN.
 - snap/2 (needs block access lists), the sparse blob pool (needs PeerDAS cells and custody), Amsterdam, Bogota, Osaka, history modes and era files, the new log index, pathdb history, abigen v2.
 - The second state format: issue 182.

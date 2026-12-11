@@ -41,7 +41,8 @@ var (
 
 // Protocol implements consensus.Handler.Protocol
 func (sb *Backend) Protocol() (protocolName string, extraMsgCodes uint64) {
-	return "tendermint", 5 //nolint
+	// no message code: the messages of the consensus go over the consensus network (ACN), not over the eth protocol
+	return "tendermint", 0
 }
 
 func (sb *Backend) HandleUnhandledMsgs(ctx context.Context) {

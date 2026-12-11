@@ -65,11 +65,10 @@ const (
 	// 0x0d GetNodeDataMsg and 0x0e NodeDataMsg were of eth/66, which is dropped (go-ethereum 1.13.3)
 	GetReceiptsMsg = 0x0f
 	ReceiptsMsg    = 0x10
-	// 0x11 reserved for ProposeNetworkMsg
-	// 0x12 reserved for PrevoteNetworkMsg
-	// 0x13 reserved for PrecommitNetworkMsg
-	// 0x14 reserved for SyncNetworkMsg
-	// 0x15 reserved for AccountabilityNetworkMsg
+	// Nothing after 0x10: eth/68 has 17 codes, as in go-ethereum, and so has every engine. The consensus messages of
+	// Tendermint (0x11 to 0x15, message.ProposeNetworkMsg and the following) go over the consensus network (ACN). The
+	// ones of Sport, SportDAO and Istanbul (0x11 in the engines) go over a capability of the engine, see
+	// engine_channel.go: the code 0x11 is BlockRangeUpdate in eth/69.
 )
 
 var (

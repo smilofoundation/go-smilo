@@ -112,7 +112,8 @@ func MakeProtocols(backend Backend, network uint64, disc enode.Iterator) []p2p.P
 	// message codes it has (the ones of eth, and the ones of the engine).
 	engine := backend.Chain().Engine()
 	engineProtocol := engine.ProtocolOld()
-	protocols := make([]p2p.Protocol, 0, len(ProtocolVersions))
+	protocols := make([]p2p.Protocol, 0, len(ProtocolVersions)+1)
+	link := newEngineLink()
 	for _, version := range ProtocolVersions {
 		version := version // Closure
 
@@ -128,6 +129,7 @@ func MakeProtocols(backend Backend, network uint64, disc enode.Iterator) []p2p.P
 				peer := NewPeer(version, p, rw, backend.TxPool())
 				peer.engine = engine
 				defer peer.Close()
+				defer link.attachPeer(peer)()
 
 				return backend.RunPeer(peer, func(peer *Peer) error {
 					return Handle(backend, peer)
@@ -142,6 +144,20 @@ func MakeProtocols(backend Backend, network uint64, disc enode.Iterator) []p2p.P
 			Attributes:     []enr.Entry{currentENREntry(backend.Chain())},
 			DialCandidates: disc,
 		})
+	}
+	// The engines which gossip over p2p have a capability of their own for it (engine_channel.go).
+	handler, isHandler := engine.(consensus.Handler)
+	if channel, ok := engine.(consensus.MessageChannel); ok && isHandler {
+		if name, codes := channel.Protocol(); name != "" && codes > 0 {
+			protocols = append(protocols, p2p.Protocol{
+				Name:    name,
+				Version: 1,
+				Length:  codes,
+				Run: func(p *p2p.Peer, rw p2p.MsgReadWriter) error {
+					return link.run(handler, p, rw)
+				},
+			})
+		}
 	}
 	return protocols
 }
@@ -176,7 +192,7 @@ func nodeInfo(chain *core.BlockChain, network uint64) *NodeInfo {
 		Genesis:    chain.Genesis().Hash(),
 		Config:     chainConfig,
 		Head:       head.Hash(),
-		Consensus:  chain.Engine().ProtocolOld().Name,
+		Consensus:  chain.Engine().ProtocolOld().Consensus,
 	}
 }
 

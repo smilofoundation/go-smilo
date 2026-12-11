@@ -171,6 +171,15 @@ type Handler interface {
 	SetEnqueuer(Enqueuer)
 }
 
+// MessageChannel is implemented by the engines which send their consensus messages to their peers over a p2p
+// capability of their own (Sport, SportDAO and Istanbul), next to eth. The engine sends and handles the message code
+// 0x11 and following (see eth/protocols/eth/engine_channel.go). An engine which has no codes (Tendermint: its
+// messages go over the consensus network, ACN) has no capability.
+type MessageChannel interface {
+	// Protocol returns the name of the capability and the number of message codes it has.
+	Protocol() (protocolName string, extraMsgCodes uint64)
+}
+
 // PoW is a consensus engine based on proof-of-work.
 type PoW interface {
 	Engine

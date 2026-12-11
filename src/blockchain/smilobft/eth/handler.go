@@ -194,7 +194,7 @@ func newHandler(config *handlerConfig) (*handler, error) {
 		database:       config.Database,
 		txpool:         config.TxPool,
 		chain:          config.Chain,
-		peers:          newPeerSet(config.Chain.Engine().ProtocolOld().Name),
+		peers:          newPeerSet(eth.ProtocolName),
 		txBroadcastKey: newBroadcastChoiceKey(),
 		requiredBlocks: config.RequiredBlocks,
 		quitSync:       make(chan struct{}),
