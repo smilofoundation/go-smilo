@@ -54,7 +54,7 @@ The `go-smilo` project comes with a hand full of consensus available for you.
 | `QBFT`       | The successor of Istanbul BFT: a fixed set of validators, final blocks, a quorum of ceil(2N/3) and a round change which carries the proof of a prepared block (see [QBFT consensus](docs/qbft.md)). |
 | `HotStuff`   | The basic form of HotStuff, one block per height: a leader collects the votes into quorum certificates in three phases, final blocks, a quorum of ceil(2N/3) (see [HotStuff consensus](docs/hotstuff.md)). |
 | `Clique`     | A standard version of Clique consensus. |
-| `Ethash`     | Not a running consensus: a chain with no engine and no `terminalTotalDifficulty` is refused by the node. A chain driven through the Engine API (a `terminalTotalDifficulty` in the genesis) uses the header rules of Ethash for the blocks before it. |
+| `Ethash`     | Removed: the node has no proof of work (v1.17.11.5). What is left of the package is the rules of the header and the fakers for chains driven through the Engine API (a `terminalTotalDifficulty` in the genesis) and for tests. |
 
 ### Full node on the main Smilo SPoRT network
 
