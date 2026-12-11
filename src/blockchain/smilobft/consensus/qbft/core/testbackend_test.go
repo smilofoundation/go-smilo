@@ -79,7 +79,6 @@ func (b *testBackend) Validators(number uint64) istanbul.ValidatorSet { return b
 func (b *testBackend) EventMux() *cmn.TypeMux                         { return b.events }
 func (b *testBackend) Gossip(_ istanbul.ValidatorSet, _ []byte) error { return nil }
 func (b *testBackend) HasBadProposal(common.Hash) bool                { return false }
-func (b *testBackend) SetProposedBlockHash(common.Hash)               {}
 func (b *testBackend) Close() error                                   { return nil }
 func (b *testBackend) Sign(data []byte) ([]byte, error) {
 	return crypto.Sign(crypto.Keccak256(data), b.key)

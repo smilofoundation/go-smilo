@@ -19,6 +19,7 @@ package core
 import (
 	"bytes"
 	"errors"
+	"gopkg.in/karalabe/cookiejar.v2/collections/prque"
 	"math/big"
 	"sync/atomic"
 	"testing"
@@ -591,16 +592,20 @@ func TestRoundsOfTheNetworkAreBounded(t *testing.T) {
 			}
 		}
 	}
-	// far ahead: a ROUND-CHANGE or a PRE-PREPARE is refused, a PREPARE waits as a future message
+	// far ahead: a PRE-PREPARE (its justification costs a quorum of quorums of signatures) is refused, a PREPARE waits as
+	// a future message, a ROUND-CHANGE counts (the validator which was away learns the round of the network from them)
 	far := view(1, 1+maxRoundsAhead+1)
-	if err := c.checkMessage(msgRoundChange, far); !errors.Is(err, errInvalidMessage) {
-		t.Errorf("ROUND-CHANGE far ahead: %v", err)
-	}
 	if err := c.checkMessage(msgPreprepare, far); !errors.Is(err, errInvalidMessage) {
 		t.Errorf("PRE-PREPARE far ahead: %v", err)
 	}
-	if err := c.checkMessage(msgRoundChange, view(1, 1+maxRoundsAhead)); err != nil {
-		t.Errorf("ROUND-CHANGE at the edge: %v", err)
+	if err := c.checkMessage(msgPreprepare, view(1, 1+maxRoundsAhead)); err != nil {
+		t.Errorf("PRE-PREPARE at the edge: %v", err)
+	}
+	if err := c.checkMessage(msgRoundChange, far); err != nil {
+		t.Errorf("ROUND-CHANGE far ahead: %v", err)
+	}
+	if err := c.checkMessage(msgPrepare, far); !errors.Is(err, errFutureMessage) {
+		t.Errorf("PREPARE far ahead: %v", err)
 	}
 	// the decoders refuse them too
 	for _, v := range []*istanbul.View{{Sequence: big.NewInt(1), Round: new(big.Int).Add(big64, big.NewInt(2))}, {Sequence: big64, Round: big.NewInt(0)}} {
@@ -695,4 +700,143 @@ func TestProposalWhichDoesNotVerifyCostsOneRound(t *testing.T) {
 	// and the next height goes on as usual
 	sys.request(2)
 	sys.waitCommits(t, allIDs(4), 2, 30*time.Second)
+}
+
+// A validator which was away for a long time (the network lost its quorum and went through thousands of rounds) learns
+// the round of the others from their ROUND-CHANGE messages, whatever it is, and a validator keeps only its highest
+// messages: the memory is bounded by the number of validators, not by the rounds they name.
+func TestFarRoundsAreFollowedAndBounded(t *testing.T) {
+	sys := newTestSystem(4, 60000)
+	sys.setDrop(func(from, to int, msg *message) bool { return true })
+	c := sys.backends[0].engine
+	c.valSet = sys.backends[0].vset
+	c.valSet.CalcProposer(common.Address{}, 0)
+	c.current = newRoundState(view(1, 1), c.valSet, nil)
+	send := func(from int, round int64) {
+		raw := sys.signedBy(t, from, msgRoundChange, &roundChangeMsg{View: view(1, round)}, nil)
+		m := new(message)
+		if err := m.FromPayload(raw, c.validateFn); err != nil {
+			t.Fatal(err)
+		}
+		_, src := c.valSet.GetByAddress(m.Address)
+		if err := c.handleRoundChange(m, src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(1, 5000)
+	send(2, 5001)
+	if r := c.current.Round().Uint64(); r != 5000 {
+		t.Fatalf("F+1 validators in rounds 5000 and 5001: we are in round %d, want 5000", r)
+	}
+
+	// a validator which names a hundred rounds has the highest eight
+	for r := int64(6000); r < 6100; r++ {
+		send(3, r)
+	}
+	kept := map[uint64]bool{}
+	for round, set := range c.roundChanges.byRound {
+		if _, ok := set[sys.backends[3].address]; ok {
+			kept[round] = true
+		}
+	}
+	if len(kept) != maxRoundChangesPerSender {
+		t.Fatalf("%d messages of one validator are kept, want %d", len(kept), maxRoundChangesPerSender)
+	}
+	for r := uint64(6100 - maxRoundChangesPerSender); r < 6100; r++ {
+		if !kept[r] {
+			t.Fatalf("the highest rounds are kept, round %d is not", r)
+		}
+	}
+}
+
+// The backlog of a validator is one queue, and it is capped, whatever number of validator objects the heights make.
+func TestBacklogIsByAddressAndCapped(t *testing.T) {
+	f := newJustificationFixture(t, 4)
+	c := f.c // height 1, round 1
+	addr := f.sys.backends[2].address
+	for i := 0; i < maxBacklogPerValidator+500; i++ {
+		// the validator set is made again for each height: another object for the same validator
+		_, src := c.valSet.Copy().GetByAddress(addr)
+		enc, _ := Encode(&istanbul.Subject{View: view(int64(5+i%3), 0), Digest: common.Hash{byte(i)}})
+		c.storeBacklog(&message{Code: msgPrepare, Msg: enc, Address: addr}, src)
+	}
+	if len(c.backlogs) != 1 {
+		t.Fatalf("%d queues for one validator", len(c.backlogs))
+	}
+	if n := c.backlogs[addr].Size(); n != maxBacklogPerValidator {
+		t.Fatalf("%d messages kept, the cap is %d", n, maxBacklogPerValidator)
+	}
+	// a queue which is empty goes away
+	c.backlogs[addr] = prque.New()
+	c.processBacklog()
+	if len(c.backlogs) != 0 {
+		t.Fatal("an empty queue stays")
+	}
+}
+
+// A validator whose chain is at its height already (the block came by the sync) starts the next height: it does not ask
+// for the next round of a height which is over.
+func TestNoRoundChangeForAHeightWhichIsOver(t *testing.T) {
+	sys := newTestSystem(4, 60000)
+	var rcs atomic.Int32
+	sys.setDrop(func(from, to int, msg *message) bool {
+		if msg.Code == msgRoundChange && from == 0 && to == 0 {
+			rcs.Add(1)
+		}
+		return true
+	})
+	b := sys.backends[0]
+	c := b.engine
+	c.valSet = b.vset
+	c.valSet.CalcProposer(common.Address{}, 0)
+	c.current = newRoundState(view(1, 0), c.valSet, nil)
+	b.adopt(committedBlock{proposal: makeBlock(1), round: 0}) // the chain has block 1: height 1 is over
+	c.sendNextRoundChange()
+	if rcs.Load() != 0 {
+		t.Fatal("a ROUND-CHANGE for a height which is over")
+	}
+	if got := c.current.Sequence().Uint64(); got != 2 {
+		t.Fatalf("the validator is at height %d, want 2", got)
+	}
+	if c.current.Round().Sign() != 0 || (c.sentRoundChange != nil && c.sentRoundChange.Sign() != 0) {
+		t.Fatal("the new height does not start at round 0 without a message")
+	}
+}
+
+// IsProposer and IsCurrentProposal are called by the p2p goroutines while the core goroutine changes rounds: run with
+// -race.
+func TestProposerFlagsAreSafeToRead(t *testing.T) {
+	sys := newTestSystem(4, 300)
+	sys.start(t)
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				for _, b := range sys.backends {
+					b.engine.IsProposer()
+					b.engine.IsCurrentProposal(common.Hash{1})
+				}
+			}
+		}
+	}()
+	sys.request(1)
+	sys.waitCommits(t, allIDs(4), 1, 20*time.Second)
+	sys.request(2)
+	sys.waitCommits(t, allIDs(4), 2, 20*time.Second)
+	close(stop)
+	<-done
+	proposers := 0
+	for _, b := range sys.backends {
+		if b.engine.IsProposer() {
+			proposers++
+		}
+	}
+	if proposers != 1 {
+		t.Fatalf("%d validators think they propose the round", proposers)
+	}
 }

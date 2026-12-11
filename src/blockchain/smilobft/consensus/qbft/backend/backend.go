@@ -105,6 +105,7 @@ type Backend struct {
 	// the channel of the blocks which the miner waits for
 	commitCh          chan *types.Block
 	proposedBlockHash common.Hash
+	proposedMu        sync.Mutex // proposedBlockHash and commitCh, see engine.go
 	sealMu            sync.Mutex
 	coreStarted       bool
 	coreMu            sync.RWMutex
@@ -202,12 +203,8 @@ func (sb *Backend) Commit(proposal istanbul.Proposal, seals [][]byte, round *big
 	// - otherwise, insert the block through the fetcher: the ChainHeadEvent which follows starts the next height.
 	// (a send which cannot be made at once means that nobody waits in Seal: the block goes the other way, and the core
 	// is never blocked)
-	if sb.proposedBlockHash == block.Hash() && sb.commitCh != nil {
-		select {
-		case sb.commitCh <- block:
-			return nil
-		default:
-		}
+	if sb.sendToSeal(block) {
+		return nil
 	}
 	if sb.enqueuer != nil {
 		sb.enqueuer.Enqueue(fetcherID, block)

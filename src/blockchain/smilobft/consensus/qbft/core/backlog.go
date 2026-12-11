@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	// maxRoundsAhead is how far above the round of the validator a ROUND-CHANGE or a PRE-PREPARE can be.
+	// maxRoundsAhead is how far above the round of the validator a PRE-PREPARE can be.
 	maxRoundsAhead = 1000
 	// maxBacklogPerValidator is the number of future messages kept for one validator.
 	maxBacklogPerValidator = 2048
@@ -65,11 +65,19 @@ func (c *core) checkMessage(msgCode uint64, view *istanbul.View) error {
 	//   - the PREPARE and COMMIT messages of a later round wait in the backlog
 	cmp := view.Round.Cmp(cv.Round)
 	switch msgCode {
-	case msgRoundChange, msgPreprepare:
+	case msgRoundChange:
+		// A round far ahead counts: a validator which was away for long learns the round of the network from these.
+		// The sets stay small because a validator has only a few messages in them (roundChangeSet.add).
 		if cmp < 0 {
 			return errOldMessage
 		}
-		// a round far ahead is a validator which lost its way: its messages would fill the sets of the rounds
+		return nil
+	case msgPreprepare:
+		if cmp < 0 {
+			return errOldMessage
+		}
+		// A PRE-PREPARE of a round far ahead costs a verification of its justification (a quorum of messages each with
+		// a quorum of signatures): it is not looked at. The ROUND-CHANGE messages bring the validator to such a round.
 		if new(big.Int).Sub(view.Round, cv.Round).Cmp(big.NewInt(maxRoundsAhead)) > 0 {
 			return errInvalidMessage
 		}
@@ -125,7 +133,7 @@ func (c *core) storeBacklog(msg *message, src istanbul.Validator) {
 	defer c.backlogsMu.Unlock()
 
 	logger.Debug("Retrieving backlog queue", "for", src.Address(), "backlogs_size", len(c.backlogs))
-	backlog := c.backlogs[src]
+	backlog := c.backlogs[src.Address()]
 	if backlog == nil {
 		backlog = prque.New()
 	}
@@ -136,15 +144,18 @@ func (c *core) storeBacklog(msg *message, src istanbul.Validator) {
 	if view := viewOf(msg); view != nil {
 		backlog.Push(msg, toPriority(msg.Code, view))
 	}
-	c.backlogs[src] = backlog
+	c.backlogs[src.Address()] = backlog
 }
 
 func (c *core) processBacklog() {
 	c.backlogsMu.Lock()
 	defer c.backlogsMu.Unlock()
 
-	for src, backlog := range c.backlogs {
-		if backlog == nil {
+	for addr, backlog := range c.backlogs {
+		// the validator of the address in the set of this height; one which is not in it has no backlog any more
+		_, src := c.valSet.GetByAddress(addr)
+		if src == nil || backlog == nil || backlog.Empty() {
+			delete(c.backlogs, addr)
 			continue
 		}
 		//if c.valSet != nil {
@@ -190,6 +201,9 @@ func (c *core) processBacklog() {
 				src: src,
 				msg: msg,
 			})
+		}
+		if backlog.Empty() {
+			delete(c.backlogs, addr)
 		}
 	}
 }

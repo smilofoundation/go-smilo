@@ -467,7 +467,7 @@ func TestCommitDoesNotBlock(t *testing.T) {
 	var enqueued []common.Hash
 	c.engine.SetEnqueuer(enqueuerFunc(func(id string, b *types.Block) { enqueued = append(enqueued, b.Hash()) }))
 	first := c.next(t, c.chain.Genesis())
-	c.engine.SetProposedBlockHash(first.Hash())
+	c.engine.setProposed(first.Hash())
 
 	done := make(chan struct{})
 	go func() {

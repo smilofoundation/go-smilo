@@ -36,7 +36,7 @@ func (c *core) handleRequest(request *istanbul.Request) error {
 
 	logger.Trace("handleRequest", "number", request.Proposal.Number(), "hash", request.Proposal.Hash())
 
-	c.current.pendingRequest = request
+	c.setPending(request)
 	c.proposeIfReady()
 	return nil
 }

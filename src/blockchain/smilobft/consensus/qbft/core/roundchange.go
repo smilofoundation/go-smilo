@@ -36,6 +36,11 @@ func sortedByAddress(msgs []*message) []*message {
 
 // sendNextRoundChange moves to the next round and asks for it.
 func (c *core) sendNextRoundChange() {
+	// the chain may be past this height already (the block came by the sync): then it is the next height which starts
+	if last, _ := c.backend.LastProposal(); last != nil && last.Number().Cmp(c.current.Sequence()) >= 0 {
+		c.startNewRound(common.Big0)
+		return
+	}
 	next := new(big.Int).Add(c.current.Round(), common.Big1)
 	c.startNewRound(next)
 	c.broadcastRoundChange(next)

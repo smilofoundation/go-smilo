@@ -358,9 +358,9 @@ func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 
 	// get the proposed block hash and clear it if the seal() is completed.
 	sb.sealMu.Lock()
-	sb.proposedBlockHash = block.Hash()
+	sb.setProposed(block.Hash())
 	clear := func() {
-		sb.proposedBlockHash = common.Hash{}
+		sb.setProposed(common.Hash{})
 		sb.sealMu.Unlock()
 	}
 	defer clear()
@@ -370,7 +370,7 @@ func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 
 	for {
 		select {
-		case result := <-sb.commitCh:
+		case result := <-sb.commitChannel():
 			// if the block hash and the hash from channel are the same, return the result. Otherwise, keep waiting.
 			if result != nil && block.Hash() == result.Hash() {
 				return result, nil
@@ -384,10 +384,6 @@ func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 // CalcDifficulty is the difficulty adjustment algorithm: every block has difficulty 1.
 func (sb *Backend) CalcDifficulty(headerChain consensus.ChainHeaderReader, time uint64, parent *types.Header) *big.Int {
 	return defaultDifficulty
-}
-
-func (sb *Backend) SetProposedBlockHash(hash common.Hash) {
-	sb.proposedBlockHash = hash
 }
 
 // APIs returns the RPC APIs this consensus engine provides.
@@ -410,11 +406,7 @@ func (sb *Backend) Start(_ context.Context, chain consensus.ChainReader, current
 	}
 
 	// clear previous data
-	sb.proposedBlockHash = common.Hash{}
-	if sb.commitCh != nil {
-		close(sb.commitCh)
-	}
-	sb.commitCh = make(chan *types.Block, 1)
+	sb.resetCommitChannel()
 
 	sb.blockchain = chain.(*core.BlockChain)
 	sb.currentBlock = currentBlock
@@ -486,4 +478,43 @@ func writeCommittedSeals(header *types.Header, seals [][]byte, round *big.Int) e
 // ProtocolOld implements consensus.BFT: the name and the message codes of the eth protocol the engine runs over.
 func (sb *Backend) ProtocolOld() consensus.Protocol {
 	return consensus.QBFTProtocol
+}
+
+// The hash of the block which Seal waits for and the channel it waits on are read by the core goroutine in Commit
+// while Seal and Start change them: proposedMu holds them (not sealMu, which Seal holds for its whole wait).
+func (sb *Backend) setProposed(hash common.Hash) {
+	sb.proposedMu.Lock()
+	sb.proposedBlockHash = hash
+	sb.proposedMu.Unlock()
+}
+
+func (sb *Backend) commitChannel() chan *types.Block {
+	sb.proposedMu.Lock()
+	defer sb.proposedMu.Unlock()
+	return sb.commitCh
+}
+
+func (sb *Backend) resetCommitChannel() {
+	sb.proposedMu.Lock()
+	defer sb.proposedMu.Unlock()
+	sb.proposedBlockHash = common.Hash{}
+	if sb.commitCh != nil {
+		close(sb.commitCh)
+	}
+	sb.commitCh = make(chan *types.Block, 1)
+}
+
+// sendToSeal gives the block to Seal when it waits for this very block and can take it at once.
+func (sb *Backend) sendToSeal(block *types.Block) bool {
+	sb.proposedMu.Lock()
+	defer sb.proposedMu.Unlock()
+	if sb.proposedBlockHash != block.Hash() || sb.commitCh == nil {
+		return false
+	}
+	select {
+	case sb.commitCh <- block:
+		return true
+	default:
+		return false
+	}
 }

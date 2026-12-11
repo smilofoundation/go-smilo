@@ -32,7 +32,7 @@ import (
 // In round zero that is the block of the miner. Above it, it is the ROUND-CHANGE messages of a quorum, and then the
 // block which the highest prepared round of those messages names, or else the block of the miner.
 func (c *core) proposeIfReady() {
-	if c.current == nil || c.state != StateAcceptRequest || c.sentPreprepare || !c.IsProposer() {
+	if c.current == nil || c.state != StateAcceptRequest || c.sentPreprepare || !c.isProposer() {
 		return
 	}
 	round := c.current.Round()

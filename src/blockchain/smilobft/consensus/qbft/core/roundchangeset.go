@@ -7,6 +7,9 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
+// maxRoundChangesPerSender is how many ROUND-CHANGE messages of one height are kept for one validator.
+const maxRoundChangesPerSender = 8
+
 // rcEntry is a ROUND-CHANGE message which passed the checks: the signed message as it was sent (it goes into the
 // justification of a PRE-PREPARE as it is) and its decoded payload.
 type rcEntry struct {
@@ -33,8 +36,27 @@ func (s *roundChangeSet) add(round uint64, e *rcEntry) {
 		m = make(map[common.Address]*rcEntry)
 		s.byRound[round] = m
 	}
-	if _, ok := m[e.sender]; !ok {
-		m[e.sender] = e
+	if _, ok := m[e.sender]; ok {
+		return
+	}
+	m[e.sender] = e
+	// A validator keeps at most maxRoundChangesPerSender messages: the highest rounds. An honest one has one for each
+	// round it entered, and only the last ones matter. A Byzantine one cannot fill the memory of the others with the
+	// blocks which its messages carry, whatever rounds it names.
+	rounds := make([]uint64, 0, maxRoundChangesPerSender+1)
+	for r, set := range s.byRound {
+		if _, ok := set[e.sender]; ok {
+			rounds = append(rounds, r)
+		}
+	}
+	if len(rounds) > maxRoundChangesPerSender {
+		sort.Slice(rounds, func(i, j int) bool { return rounds[i] < rounds[j] })
+		for _, r := range rounds[:len(rounds)-maxRoundChangesPerSender] {
+			delete(s.byRound[r], e.sender)
+			if len(s.byRound[r]) == 0 {
+				delete(s.byRound, r)
+			}
+		}
 	}
 }
 

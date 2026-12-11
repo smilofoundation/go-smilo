@@ -22,6 +22,7 @@ import (
 	"math"
 	"math/big"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go-smilo/src/blockchain/smilobft/cmn"
@@ -63,8 +64,6 @@ type Backend interface {
 	LastProposal() (istanbul.Proposal, common.Address)
 	// HasBadProposal returns whether the block with the hash is a bad block
 	HasBadProposal(hash common.Hash) bool
-	// SetProposedBlockHash tells the backend which block this node proposes
-	SetProposedBlockHash(hash common.Hash)
 	Close() error
 }
 
@@ -77,7 +76,7 @@ func New(backend Backend, config *istanbul.Config) Engine {
 		handlerStopCh:      make(chan struct{}),
 		logger:             log.New("address", backend.Address()),
 		backend:            backend,
-		backlogs:           make(map[istanbul.Validator]*prque.Prque),
+		backlogs:           make(map[common.Address]*prque.Prque),
 		backlogsMu:         new(sync.Mutex),
 		pendingRequests:    prque.New(),
 		pendingRequestsMu:  new(sync.Mutex),
@@ -109,7 +108,7 @@ type core struct {
 	valSet     istanbul.ValidatorSet
 	validateFn func([]byte, []byte) (common.Address, error)
 
-	backlogs   map[istanbul.Validator]*prque.Prque
+	backlogs   map[common.Address]*prque.Prque // by the address: the validator objects are made again for each height
 	backlogsMu *sync.Mutex
 
 	current       *roundState
@@ -141,6 +140,10 @@ type core struct {
 	consensusTimer     *metrics.Timer
 
 	sentPreprepare bool
+
+	// Read by the p2p goroutines (IsProposer, IsCurrentProposal) while the core goroutine changes the round.
+	proposer        atomic.Bool
+	pendingProposal atomic.Value // the common.Hash of the block of the miner for this height
 }
 
 // maxVerifiedMessages bounds the cache of the signed messages which were checked (a height has a few hundred).
@@ -227,16 +230,29 @@ func (c *core) currentView() *istanbul.View {
 	}
 }
 
-func (c *core) IsProposer() bool {
+// IsProposer tells whether this validator proposes the round it is in (safe to call from any goroutine).
+func (c *core) IsProposer() bool { return c.proposer.Load() }
+
+// isProposer is what the core goroutine asks: the validator set of the round.
+func (c *core) isProposer() bool {
 	v := c.valSet
-	if v == nil {
-		return false
-	}
-	return v.IsProposer(c.backend.Address())
+	return v != nil && v.IsProposer(c.backend.Address())
 }
 
+// IsCurrentProposal tells whether the hash is the one of the block of the miner for this height (safe to call from any
+// goroutine).
 func (c *core) IsCurrentProposal(blockHash common.Hash) bool {
-	return c.current != nil && c.current.pendingRequest != nil && c.current.pendingRequest.Proposal.Hash() == blockHash
+	h, ok := c.pendingProposal.Load().(common.Hash)
+	return ok && h == blockHash
+}
+
+func (c *core) setPending(r *istanbul.Request) {
+	c.current.pendingRequest = r
+	if r == nil {
+		c.pendingProposal.Store(common.Hash{})
+		return
+	}
+	c.pendingProposal.Store(r.Proposal.Hash())
 }
 
 // commit hands the block with the committed seals of the round to the backend.
@@ -310,13 +326,17 @@ func (c *core) startNewRound(round *big.Int) {
 
 	c.current = newRoundState(newView, c.valSet, pending)
 	c.valSet.CalcProposer(lastProposer, newView.Round.Uint64())
+	c.proposer.Store(c.isProposer())
+	if newHeight {
+		c.pendingProposal.Store(common.Hash{})
+	}
 	c.sentPreprepare = false
 	c.state = StateAcceptRequest
 	c.newRoundChangeTimer()
 	c.setState(StateAcceptRequest)
 	c.proposeIfReady()
 
-	logger.Debug("New round", "new_round", newView.Round, "new_seq", newView.Sequence, "new_proposer", c.valSet.GetProposer(), "valSet", c.valSet.List(), "size", c.valSet.Size(), "isProposer", c.IsProposer())
+	logger.Debug("New round", "new_round", newView.Round, "new_seq", newView.Sequence, "new_proposer", c.valSet.GetProposer(), "valSet", c.valSet.List(), "size", c.valSet.Size(), "isProposer", c.isProposer())
 }
 
 func (c *core) setState(state State) {
