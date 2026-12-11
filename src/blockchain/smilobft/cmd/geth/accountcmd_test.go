@@ -39,6 +39,17 @@ func tmpDatadirWithKeystore(t *testing.T) string {
 	if err := cp.CopyAll(keystore, source); err != nil {
 		t.Fatal(err)
 	}
+	// The node refuses a chain which names no consensus engine, and the built-in default has none: the tests which
+	// start a node on this datadir run on a chain driven through the Engine API (a terminal total difficulty of zero).
+	genesis := filepath.Join(t.TempDir(), "genesis.json")
+	if err := os.WriteFile(genesis, []byte(`{"config":{"isSmilo":false,"terminalTotalDifficulty":0},"difficulty":"0x1","gasLimit":"0x2fefd8","extraData":"0x0000000000000000000000000000000000000000000000000000000000000000f466859ead1932d743d622cb74fc058882e8648a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","alloc":{}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	init := runGeth(t, "--datadir", datadir, "init", genesis)
+	init.WaitExit()
+	if status := init.ExitStatus(); status != 0 {
+		t.Fatalf("init of the test chain failed with status %d:\n%s", status, init.StderrText())
+	}
 	return datadir
 }
 

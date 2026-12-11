@@ -363,6 +363,18 @@ func setupBFTDefaults(genesis *core.Genesis) {
 		}
 	}
 
+	if genesis.Config.QBFT != nil {
+		if genesis.Config.QBFT.Epoch == 0 {
+			genesis.Config.QBFT.Epoch = istanbul.DefaultConfig.Epoch
+		}
+		if genesis.Config.QBFT.RequestTimeout == 0 {
+			genesis.Config.QBFT.RequestTimeout = istanbul.DefaultConfig.RequestTimeout
+		}
+		if genesis.Config.QBFT.BlockPeriod == 0 {
+			genesis.Config.QBFT.BlockPeriod = istanbul.DefaultConfig.BlockPeriod
+		}
+	}
+
 	defaultConfig := config.DefaultConfig()
 
 	if genesis.Config.Tendermint != nil {

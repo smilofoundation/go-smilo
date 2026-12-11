@@ -611,6 +611,7 @@ type ChainConfig struct {
 	Tendermint             *TendermintConfig        `json:"tendermint,omitempty"`
 	AutonityContractConfig *AutonityContractGenesis `json:"autonityContract,omitempty"`
 	Istanbul               *IstanbulConfig          `json:"istanbul,omitempty"`
+	QBFT                   *QBFTConfig              `json:"qbft,omitempty"`
 	SportDAO               *SportDAOConfig          `json:"sportdao,omitempty"`
 
 	// Quorum
@@ -826,6 +827,20 @@ func (c *IstanbulConfig) String() string {
 	return "istanbul"
 }
 
+// QBFTConfig is the consensus engine config for QBFT (consensus/qbft). The quorum is ceil(2N/3) and the round change
+// carries the proof of a prepared block: neither is a setting.
+type QBFTConfig struct {
+	Epoch          uint64 `json:"epoch"`           // Epoch length to reset votes and checkpoint
+	ProposerPolicy uint64 `json:"policy"`          // The policy for proposer selection (0 round robin, 1 sticky)
+	BlockPeriod    uint64 `json:"block-period"`    // The minimum time between two blocks, in seconds
+	RequestTimeout uint64 `json:"request-timeout"` // The timeout of the first round, in milliseconds
+}
+
+// String implements the stringer interface, returning the consensus engine details.
+func (c *QBFTConfig) String() string {
+	return "qbft"
+}
+
 // TendermintConfig is the consensus engine configs for Tendermint based sealing.
 type TendermintConfig struct {
 	Epoch          uint64 `json:"epoch"`  // Epoch length to reset votes and checkpoint
@@ -851,6 +866,8 @@ func (c *ChainConfig) String() string {
 		engine = c.Clique
 	case c.Istanbul != nil:
 		engine = c.Istanbul
+	case c.QBFT != nil:
+		engine = c.QBFT
 	case c.SportDAO != nil:
 		engine = c.SportDAO
 	case c.Tendermint != nil:

@@ -1,0 +1,300 @@
+// Copyright 2017 The go-ethereum Authors
+// This file is part of the go-ethereum library.
+//
+// The go-ethereum library is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Lesser General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// The go-ethereum library is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU Lesser General Public License for more details.
+//
+// You should have received a copy of the GNU Lesser General Public License
+// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
+
+package core
+
+import (
+	"fmt"
+	"io"
+	"math"
+	"math/big"
+
+	"github.com/ethereum/go-ethereum/log"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/rlp"
+
+	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
+	"go-smilo/src/blockchain/smilobft/core/types"
+)
+
+type Engine interface {
+	Start() error
+	Stop() error
+
+	IsProposer() bool
+
+	// verify if a hash is the same as the proposed block in the current pending request
+	//
+	// this is useful when the engine is currently the proposer
+	//
+	// pending request is populated right at the preprepare stage so this would give us the earliest verification
+	// to avoid any race condition of coming propagated blocks
+	IsCurrentProposal(blockHash common.Hash) bool
+}
+
+type State uint64
+
+const (
+	StateAcceptRequest State = iota
+	StatePreprepared
+	StatePrepared
+	StateCommitted
+)
+
+func (s State) String() string {
+	if s == StateAcceptRequest {
+		return "Accept request"
+	} else if s == StatePreprepared {
+		return "Preprepared"
+	} else if s == StatePrepared {
+		return "Prepared"
+	} else if s == StateCommitted {
+		return "Committed"
+	} else {
+		return "Unknown"
+	}
+}
+
+// Cmp compares s and y and returns:
+//
+//	-1 if s is the previous state of y
+//	 0 if s and y are the same state
+//	+1 if s is the next state of y
+func (s State) Cmp(y State) int {
+	if uint64(s) < uint64(y) {
+		return -1
+	}
+	if uint64(s) > uint64(y) {
+		return 1
+	}
+	return 0
+}
+
+const (
+	msgPreprepare uint64 = iota
+	msgPrepare
+	msgCommit
+	msgRoundChange
+	//msgAll
+)
+
+type message struct {
+	Code          uint64
+	Msg           []byte
+	Address       common.Address
+	Signature     []byte
+	CommittedSeal []byte
+}
+
+// ==============================================
+//
+// define the functions that needs to be provided for rlp Encoder/Decoder.
+
+// EncodeRLP serializes m into the Ethereum RLP format.
+func (m *message) EncodeRLP(w io.Writer) error {
+	return rlp.Encode(w, []interface{}{m.Code, m.Msg, m.Address, m.Signature, m.CommittedSeal})
+}
+
+// DecodeRLP implements rlp.Decoder, and load the consensus fields from a RLP stream.
+func (m *message) DecodeRLP(s *rlp.Stream) error {
+	var msg struct {
+		Code          uint64
+		Msg           []byte
+		Address       common.Address
+		Signature     []byte
+		CommittedSeal []byte
+	}
+
+	if err := s.Decode(&msg); err != nil {
+		return err
+	}
+	m.Code, m.Msg, m.Address, m.Signature, m.CommittedSeal = msg.Code, msg.Msg, msg.Address, msg.Signature, msg.CommittedSeal
+	return nil
+}
+
+// ==============================================
+//
+// define the functions that needs to be provided for core.
+
+func (m *message) FromPayload(b []byte, validateFn func([]byte, []byte) (common.Address, error)) error {
+	// Decode message
+	err := rlp.DecodeBytes(b, &m)
+	if err != nil {
+		log.Error("Istanbul, core/types.go, FromPayload, DecodeBytes, ", "err", err, "message", m)
+		return err
+	}
+
+	// Validate message (on a message without Signature)
+	if validateFn != nil {
+		var payload []byte
+		payload, err = m.PayloadNoSig()
+		if err != nil {
+			log.Error("Istanbul, core/types.go, FromPayload, PayloadNoSig, ", "err", err, "message", m)
+			return err
+		}
+
+		// The signature has to be the claimed sender's, otherwise one validator
+		// could vote in the name of another.
+		var signer common.Address
+		signer, err = validateFn(payload, m.Signature)
+		if err == nil && signer != m.Address {
+			err = istanbul.ErrUnauthorizedAddress
+		}
+		if err != nil {
+			log.Error("Istanbul, core/types.go, FromPayload, validateFn", "err", err, "message", m)
+		}
+	}
+	// Still return the message even the err is not nil
+	return err
+}
+
+func (m *message) Payload() ([]byte, error) {
+	return rlp.EncodeToBytes(m)
+}
+
+func (m *message) PayloadNoSig() ([]byte, error) {
+	return rlp.EncodeToBytes(&message{
+		Code:          m.Code,
+		Msg:           m.Msg,
+		Address:       m.Address,
+		Signature:     []byte{},
+		CommittedSeal: m.CommittedSeal,
+	})
+}
+
+func (m *message) Decode(val interface{}) error {
+	return rlp.DecodeBytes(m.Msg, val)
+}
+
+func (m *message) String() string {
+	return fmt.Sprintf("{Code: %v, Address: %v}", m.Code, m.Address.String())
+}
+
+// ==============================================
+//
+// helper functions
+
+func Encode(val interface{}) ([]byte, error) {
+	return rlp.EncodeToBytes(val)
+}
+
+// ==============================================
+//
+// the payloads of the messages which QBFT adds to the ones of IBFT: a PREPARE and a COMMIT carry an istanbul.Subject
+// as in IBFT.
+
+// preprepareMsg is the payload of a PRE-PREPARE. Above round zero it carries the justification of the round: the signed
+// ROUND-CHANGE messages (the full signed messages, as the validators sent them) of a quorum.
+type preprepareMsg struct {
+	View         *istanbul.View
+	Proposal     istanbul.Proposal
+	RoundChanges [][]byte
+}
+
+// EncodeRLP serializes the PRE-PREPARE payload.
+func (p *preprepareMsg) EncodeRLP(w io.Writer) error {
+	return rlp.Encode(w, []interface{}{p.View, p.Proposal, p.RoundChanges})
+}
+
+// DecodeRLP loads the PRE-PREPARE payload from a RLP stream.
+func (p *preprepareMsg) DecodeRLP(s *rlp.Stream) error {
+	var pp struct {
+		View         *istanbul.View
+		Proposal     *types.Block
+		RoundChanges [][]byte
+	}
+	if err := s.Decode(&pp); err != nil {
+		return err
+	}
+	if !validView(pp.View) || pp.Proposal == nil {
+		return errInvalidMessage
+	}
+	p.View, p.Proposal, p.RoundChanges = pp.View, pp.Proposal, pp.RoundChanges
+	return nil
+}
+
+// roundChangeMsg is the payload of a ROUND-CHANGE. A validator which prepared a block in an earlier round of the same
+// height says in which round (PreparedRound), which block, and proves it with the signed PREPARE messages of a quorum.
+type roundChangeMsg struct {
+	View *istanbul.View
+	// Prepared is false when the validator prepared nothing at this height: the other fields are empty.
+	Prepared      bool
+	PreparedRound *big.Int
+	Proposal      istanbul.Proposal
+	Prepares      [][]byte
+}
+
+// EncodeRLP serializes the ROUND-CHANGE payload. The prepared block is a byte string, empty when nothing was prepared.
+func (r *roundChangeMsg) EncodeRLP(w io.Writer) error {
+	var prepared uint64
+	var round = new(big.Int)
+	var block []byte
+	if r.Prepared {
+		prepared = 1
+		round = r.PreparedRound
+		var err error
+		if block, err = rlp.EncodeToBytes(r.Proposal); err != nil {
+			return err
+		}
+	}
+	prepares := r.Prepares
+	if prepares == nil {
+		prepares = [][]byte{}
+	}
+	return rlp.Encode(w, []interface{}{r.View, prepared, round, block, prepares})
+}
+
+// DecodeRLP loads the ROUND-CHANGE payload from a RLP stream.
+func (r *roundChangeMsg) DecodeRLP(s *rlp.Stream) error {
+	var rc struct {
+		View          *istanbul.View
+		Prepared      uint64
+		PreparedRound *big.Int
+		Block         []byte
+		Prepares      [][]byte
+	}
+	if err := s.Decode(&rc); err != nil {
+		return err
+	}
+	if !validView(rc.View) || rc.PreparedRound == nil || !rc.PreparedRound.IsUint64() || rc.PreparedRound.Uint64() > maxRound || rc.Prepared > 1 {
+		return errInvalidMessage
+	}
+	r.View = rc.View
+	r.Prepared, r.PreparedRound, r.Proposal, r.Prepares = false, new(big.Int), nil, nil
+	if rc.Prepared == 1 {
+		var block types.Block
+		if err := rlp.DecodeBytes(rc.Block, &block); err != nil {
+			return err
+		}
+		r.Prepared, r.PreparedRound, r.Proposal, r.Prepares = true, rc.PreparedRound, &block, rc.Prepares
+	} else if len(rc.Block) != 0 || len(rc.Prepares) != 0 || rc.PreparedRound.Sign() != 0 {
+		return errInvalidMessage
+	}
+	return nil
+}
+
+func rlpDecode(b []byte, v interface{}) error { return rlp.DecodeBytes(b, v) }
+
+// maxRound is the highest round: the round goes into the header as a uint32.
+const maxRound = math.MaxUint32
+
+// validView tells whether a view from the network has a height and a round which fit their types. A round which does
+// not (2^64 + 3) would be counted as the round 3 by Uint64() and be taken for a message of that round.
+func validView(v *istanbul.View) bool {
+	return v != nil && v.Round != nil && v.Sequence != nil && v.Round.Sign() >= 0 && v.Sequence.Sign() >= 0 &&
+		v.Round.IsUint64() && v.Round.Uint64() <= maxRound && v.Sequence.IsUint64()
+}

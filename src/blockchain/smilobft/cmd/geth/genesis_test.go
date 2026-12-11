@@ -47,7 +47,7 @@ var customGenesisTests = []struct {
 			"mixhash"    : "0x0000000000000000000000000000000000000000000000000000000000000000",
 			"parentHash" : "0x0000000000000000000000000000000000000000000000000000000000000000",
 			"timestamp"  : "0x00",
-			"config"     : {"isSmilo":false}
+			"config"     : {"isSmilo":false, "terminalTotalDifficulty":0}
 		}`,
 		query:  "eth.getBlock(0).nonce",
 		result: "0x0000000000001338",
@@ -65,7 +65,7 @@ var customGenesisTests = []struct {
 			"mixhash"    : "0x0000000000000000000000000000000000000000000000000000000000000000",
 			"parentHash" : "0x0000000000000000000000000000000000000000000000000000000000000000",
 			"timestamp"  : "0x00",
-			"config"     : {"isSmilo":false }
+			"config"     : {"isSmilo":false, "terminalTotalDifficulty":0}
 		}`,
 		query:  "eth.getBlock(0).nonce",
 		result: "0x0000000000001338",
@@ -87,8 +87,8 @@ var customGenesisTests = []struct {
 				"homesteadBlock" : 42,
 				"daoForkBlock"   : 141,
 				"daoForkSupport" : true,
-				"isSmilo" : false
-	
+				"isSmilo" : false,
+				"terminalTotalDifficulty" : 0
 			}
 		}`,
 		query:  "eth.getBlock(0).nonce",

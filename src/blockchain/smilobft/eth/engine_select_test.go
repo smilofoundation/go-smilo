@@ -1,0 +1,144 @@
+package eth
+
+import (
+	"errors"
+	"github.com/ethereum/go-ethereum/common"
+	"math/big"
+	"testing"
+
+	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/clique"
+	"go-smilo/src/blockchain/smilobft/core/rawdb"
+	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/eth/ethconfig"
+	"go-smilo/src/blockchain/smilobft/params"
+)
+
+// noParent is a chain which knows no header: a faker which checks the rules answers ErrUnknownAncestor for a header,
+// the full faker answers nil.
+type noParent struct{ consensus.ChainHeaderReader }
+
+func (noParent) GetHeader(_ common.Hash, number uint64) *types.Header { return nil }
+
+func orphan() *types.Header {
+	return &types.Header{Number: big.NewInt(5), Difficulty: big.NewInt(1), Extra: []byte("an orphan")}
+}
+
+func createEngine(t *testing.T, c *params.ChainConfig, mode ethconfig.Mode) (consensus.Engine, error) {
+	t.Helper()
+	cfg := &ethconfig.Config{PowMode: mode}
+	return CreateConsensusEngine(nil, c, cfg, nil, false, rawdb.NewMemoryDatabase(), nil, nil, nil, nil)
+}
+
+// A chain which names no engine, without a terminal total difficulty, does not start (before the guard it got the
+// full faker, which accepts every header).
+func TestNoEngineAndNoTerminalDifficultyIsRefused(t *testing.T) {
+	for name, c := range map[string]*params.ChainConfig{
+		"empty config":      {ChainID: big.NewInt(7)},
+		"empty ethash":      {ChainID: big.NewInt(7), Ethash: new(params.EthashConfig)},
+		"built-in mainnet":  params.MainnetChainConfig,
+		"all ethash forks":  params.AllEthashProtocolChanges,
+		"isSmilo ethash {}": {ChainID: big.NewInt(7), Ethash: new(params.EthashConfig), IsSmilo: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, err := createEngine(t, c, ethconfig.ModeNormal)
+			if !errors.Is(err, ErrNoEngine) || e != nil {
+				t.Fatalf("got engine %v, error %v: want ErrNoEngine", e, err)
+			}
+		})
+	}
+}
+
+// A chain with a terminal total difficulty is driven through the Engine API: the engine is a faker which checks the
+// rules of the headers, never the full faker.
+func TestTerminalDifficultyGivesAFakerWhichChecksHeaders(t *testing.T) {
+	c := &params.ChainConfig{ChainID: big.NewInt(7), TerminalTotalDifficulty: big.NewInt(0), TerminalTotalDifficultyPassed: true}
+	e, err := createEngine(t, c, ethconfig.ModeNormal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.VerifyHeader(noParent{}, orphan(), false); !errors.Is(err, consensus.ErrUnknownAncestor) {
+		t.Fatalf("the engine of a terminal difficulty chain answered %v for a header without a parent: it must check", err)
+	}
+}
+
+// With isSmilo, ethash skips its rules for the headers before the terminal difficulty: only zero is accepted.
+func TestSmiloChainWithTerminalDifficultyAboveZeroIsRefused(t *testing.T) {
+	c := &params.ChainConfig{ChainID: big.NewInt(7), IsSmilo: true, TerminalTotalDifficulty: big.NewInt(1000)}
+	if _, err := createEngine(t, c, ethconfig.ModeNormal); err == nil {
+		t.Fatal("isSmilo with a terminal difficulty above zero and no engine must be refused")
+	}
+	c.IsSmilo = false
+	if _, err := createEngine(t, c, ethconfig.ModeNormal); err != nil {
+		t.Fatalf("a chain without isSmilo checks its headers before the terminal difficulty: %v", err)
+	}
+}
+
+// The modes of the tests are chosen by the mode, and each one is what its name says.
+func TestExplicitModesStayAvailable(t *testing.T) {
+	c := &params.ChainConfig{ChainID: big.NewInt(7)}
+	full, err := createEngine(t, c, ethconfig.ModeFullFake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := full.VerifyHeader(noParent{}, orphan(), false); err != nil {
+		t.Fatalf("the full faker must accept every header, got %v", err)
+	}
+	fake, err := createEngine(t, c, ethconfig.ModeFake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fake.VerifyHeader(noParent{}, orphan(), false); !errors.Is(err, consensus.ErrUnknownAncestor) {
+		t.Fatalf("the faker checks the rules, got %v", err)
+	}
+	for _, m := range []ethconfig.Mode{ethconfig.ModeTest, ethconfig.ModeShared} {
+		if e, err := createEngine(t, c, m); err != nil || e == nil {
+			t.Fatalf("mode %d: %v", m, err)
+		}
+	}
+	if _, err := createEngine(t, c, ethconfig.Mode(99)); err == nil {
+		t.Fatal("an unknown mode must be refused")
+	}
+}
+
+// Two engine sections: the node used to take the first and ignore the other.
+func TestMoreThanOneEngineIsRefused(t *testing.T) {
+	c := &params.ChainConfig{ChainID: big.NewInt(7), Clique: &params.CliqueConfig{Period: 1, Epoch: 30000}, Sport: &params.SportConfig{}}
+	if e, err := createEngine(t, c, ethconfig.ModeNormal); err == nil || e != nil {
+		t.Fatalf("clique and sport together: got %v, %v", e, err)
+	}
+	if got := engineSections(c); len(got) != 2 || got[0] != "clique" || got[1] != "sport" {
+		t.Fatalf("sections: %v", got)
+	}
+}
+
+// A named engine is created, and an empty ethash section next to it does not count as a second engine.
+func TestNamedEngineIsCreated(t *testing.T) {
+	c := &params.ChainConfig{ChainID: big.NewInt(7), Ethash: new(params.EthashConfig), Clique: &params.CliqueConfig{Period: 1, Epoch: 30000}}
+	e, err := createEngine(t, c, ethconfig.ModeNormal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.(*clique.Clique); !ok {
+		t.Fatalf("got %T, want the clique engine", e)
+	}
+}
+
+// Every engine key of the table is the key of the config field (guards the order of engineSections).
+func TestEngineSectionsNamesEveryEngine(t *testing.T) {
+	for i, c := range []*params.ChainConfig{
+		{Clique: &params.CliqueConfig{}},
+		{Sport: &params.SportConfig{}},
+		{SportDAO: &params.SportDAOConfig{}},
+		{Istanbul: &params.IstanbulConfig{}},
+		{Tendermint: &params.TendermintConfig{}},
+	} {
+		got := engineSections(c)
+		if len(got) != 1 || got[0] != engineKeys[i] {
+			t.Errorf("config %d: sections %v, want [%s]", i, got, engineKeys[i])
+		}
+	}
+	if got := engineSections(&params.ChainConfig{Ethash: new(params.EthashConfig)}); len(got) != 0 {
+		t.Errorf("an empty ethash section is not an engine, got %v", got)
+	}
+}

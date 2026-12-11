@@ -328,6 +328,11 @@ func (h *Header) Hash() common.Hash {
 		if sportHeader := SportFilteredHeader(h, true); sportHeader != nil {
 			return rlpHash(sportHeader)
 		}
+	} else if h.MixDigest == QBFTDigest {
+		// The hash of a QBFT block has neither the committed seals nor the round (see QBFTFilteredHeader).
+		if qbftHeader := QBFTFilteredHeader(h); qbftHeader != nil {
+			return rlpHash(qbftHeader)
+		}
 	} else if h.MixDigest == BFTDigest || h.MixDigest == TendermintDigest {
 		// Seal is reserved in extra-data. To prove block is signed by the proposer.
 		if posHeader := BFTFilteredHeader(h, true); posHeader != nil {

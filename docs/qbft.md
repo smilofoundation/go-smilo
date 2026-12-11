@@ -1,0 +1,80 @@
+# QBFT consensus
+
+**TLDR:** `qbft` is a proof of authority engine with a fixed set of validators and deterministic finality: a block is final when a quorum of validators committed it, there are no forks. It is the successor of the Istanbul BFT which the `istanbul` engine runs, and it fixes what IBFT lacks: a round change which proves what was prepared, and a quorum of `ceil(2N/3)`. It is chosen by the `qbft` key of the genesis config. Validators cannot be added or removed by vote yet (see "What is not done").
+
+## Switch it on
+
+Make the `extraData` of the genesis block from the addresses of the validators, and put the `qbft` section in the config:
+
+```
+geth qbftextradata 0x<validator 1> 0x<validator 2> 0x<validator 3> 0x<validator 4>
+```
+
+```
+{
+  "config": {
+    "chainId": 2017,
+    "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
+    "byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
+    "isSmilo": true, "isGas": true, "isGasRefunded": true,
+    "qbft": { "epoch": 30000, "policy": 0, "block-period": 1, "request-timeout": 2000 }
+  },
+  "extraData": "<the output of geth qbftextradata>",
+  "mixHash": "0x00000000000000000000000000000000000000000000536d696c6f2051424654",
+  "difficulty": "0x1",
+  "gasLimit": "0x20000000",
+  "alloc": {}
+}
+```
+
+- `block-period`: the least number of seconds between two blocks (default 1).
+- `request-timeout`: the time in milliseconds before the first round gives up (default 10000). A round above zero waits that and `2^round` seconds more, up to 60 seconds.
+- `policy`: who proposes: `0` round robin, `1` sticky.
+- `epoch`: kept for the votes of validators, which are not done yet.
+- `mixHash` must be the QBFT digest above: it is what tells the node the header is a QBFT header.
+- Every validator starts with `--mine` and its key as the node key. The validators find each other through static or trusted peers (`admin_addPeer`, `StaticNodes`): the peer dropper can drop a peer which is not static or trusted.
+- The messages of the engine go over the capability `qbft/1`, next to `eth`. A node which is not a validator does not need it.
+- A genesis which names `qbft` and another engine (`istanbul`, `sport`, ...) is refused by the node, and so is one which names no engine at all and has no `terminalTotalDifficulty`.
+
+## How it works
+
+**TLDR:** the three phases of IBFT, with the proof of a prepared block carried in the round change.
+
+```
+PRE-PREPARE   the proposer of the round sends the block
+PREPARE       a validator which accepted it sends the hash
+              with a quorum of PREPAREs the block is prepared in this round
+COMMIT        a prepared validator sends the hash and its committed seal
+              with a quorum of COMMITs the block is committed
+ROUND-CHANGE  the round timed out: ask for round r+1, and say which block was prepared
+              (round, block, and the signed PREPARE messages of a quorum)
+```
+
+- The quorum is `ceil(2N/3)` for every `N`. With `2F+1` and `N = 5` two quorums of 3 can share one validator, which can be the faulty one.
+- A proposal is executed before a validator prepares it: the state root, the gas used and the receipts must be the ones of its header. A block which a quorum prepared is a block which every validator can import.
+- A block which is proposed for the first time has its proposer as the coinbase (the coinbase decides who proposes next, and who gets the fees). A block which is proposed again keeps the coinbase of its first proposer.
+- Rounds are bounded: a round which does not fit the header (above 2^32-1) is refused, a ROUND-CHANGE or PRE-PREPARE more than 1000 rounds ahead is refused, the backlog of future messages is capped per validator, and a proof or justification has no more messages than there are validators.
+- The proposer of round `r+1` needs the signed ROUND-CHANGE messages of a quorum. If any of them says a block was prepared, it must propose the block of the highest prepared round among them. Its PRE-PREPARE carries those messages, so every validator can check the choice. There is no lock: this proof is what keeps a prepared block from being replaced.
+- A validator which receives a justified PRE-PREPARE of a round above its own goes to that round. A validator which sees `F+1` others past its round goes to the smallest of their rounds.
+- The hash of a block has neither the committed seals nor the round: a block is one hash in every round which tries it. The committed seal is the signature of the hash of the header with the round of the commit, so a seal of one round is no seal of another.
+- A header is valid with committed seals of at least a quorum of distinct validators of the parent. The validators of block `n` are the ones the header of block `n-1` names. The proposer of the block is the coinbase: it is a validator, and the quorum signed the header with it.
+- A signed message which comes inside another one (the proof of a prepared block, the justification of a round) is checked once per height.
+
+## What is not done
+
+- **Votes to add and remove validators.** The `vote` of the header is reserved and refused. The validator set is the one of the genesis. This is the "mode 1" of the issue #228 and stays open.
+- **Contract selection of the validators** (the second mode of QBFT in Besu and GoQuorum) and the **transitions** list of the genesis.
+- **The round state is in memory.** What a validator prepared at the height it works on (the block, the round and the proof) is not written to disk. A validator which restarts in the middle of a height has forgotten it, and counts among the faulty ones for that height: the chain keeps its safety as long as the validators which restart and the Byzantine ones are together fewer than `F` (`N=4`: one). A restart between two blocks costs nothing. Not tested with a restart in the middle of a round.
+- **Large blocks.** A ROUND-CHANGE carries the block which its sender prepared, and the PRE-PREPARE of a later round carries a quorum of those: its size is about the block times the quorum. The messages of the eth protocol are limited to 10 MiB, so a re-proposal of a block above 1 or 2 MB is dropped by the peers on a network of ten validators. Not measured.
+- **The order of the backlog loses precision above about 16 million blocks** (a `float32` priority, inherited from IBFT). Not seen to matter.
+- **The header does not check the gas limit or the base fee**, as `istanbul` does not.
+- **No interoperability with Besu or GoQuorum.** The header and the messages are not theirs.
+- **Accountability.** The messages are signed and kept in the justifications, so evidence can be built, but nothing does.
+- Speed is the one of `istanbul` and Tendermint: one block at a time, `O(N^2)` messages.
+
+## Tests
+
+- `consensus/qbft/core`: the rules of the core on in process networks of 1, 4, 5 and 7 validators with real signatures: the happy path, a silent proposer, a proposal which does not verify, a prepared block which is proposed again in the next round (the block of the proposer of that round is another one), the F+1 rule, the stale timer, and the justification, the proof, the committed seal, the coinbase and the bounds one by one. Each rule was removed by hand to see that a test fails, and the package was run in twelve processes at once on a loaded machine.
+- `consensus/qbft/backend`: the proposal is executed, and the header rules on a real blockchain (the quorum for 1, 4, 5 and 7 validators, a seal of another round, a stranger, a validator twice, every field of the header) and a chain of blocks committed in different rounds.
+- `core/types`: the header type and the hash.
+- `consensus/e2e` (`make test-e2e`): four `geth` processes with a private transaction manager: blocks, public and private transactions, the same chain on all nodes, the seals of every block, one validator down (the chain goes on), two down (the chain stops).

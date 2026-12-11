@@ -319,6 +319,8 @@ func init() {
 		ownershipProofCommand,
 		genNodeKeyCommand,
 		genAutonityKeysCommand,
+		// See qbftcmd.go
+		qbftExtraDataCommand,
 		// See config.go
 		dumpConfigCommand,
 		// See cmd/utils/flags_legacy.go

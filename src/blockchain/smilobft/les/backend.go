@@ -38,6 +38,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/accounts"
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/beacon"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/bloombits"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -102,6 +103,10 @@ func New(stack *node.Node, config *eth.Config) (*LightEthereum, error) {
 	peers := newPeerSet()
 	quitSync := make(chan struct{})
 
+	engine, err := eth.CreateConsensusEngine(stack, chainConfig, config, nil, false, chainDb, nil, nil, nil, nil)
+	if err != nil {
+		return nil, err
+	}
 	leth := &LightEthereum{
 		lesCommons: lesCommons{
 			chainDb: chainDb,
@@ -113,7 +118,7 @@ func New(stack *node.Node, config *eth.Config) (*LightEthereum, error) {
 		peers:          peers,
 		reqDist:        newRequestDistributor(peers, quitSync, &mclock.System{}),
 		accountManager: stack.AccountManager(),
-		engine:         eth.CreateConsensusEngine(stack, chainConfig, config, nil, false, chainDb, nil, nil, nil, nil),
+		engine:         beacon.Wrap(chainConfig, engine),
 		shutdownChan:   make(chan bool),
 		networkId:      config.NetworkId,
 		p2pServer:      stack.Server(),

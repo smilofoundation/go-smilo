@@ -433,9 +433,7 @@ func createGQLService(t *testing.T, stack *node.Node) {
 			GasLimit:   11500000,
 			Difficulty: big.NewInt(1048576),
 		},
-		Ethash: ethash.Config{
-			PowMode: ethash.ModeFake,
-		},
+		PowMode:                 ethconfig.ModeFullFake,
 		NetworkId:               1337,
 		TrieCleanCache:          5,
 		TrieCleanCacheJournal:   "triecache",
@@ -490,9 +488,7 @@ func createGQLServiceWithTransactions(t *testing.T, stack *node.Node) {
 				},
 			},
 		},
-		Ethash: ethash.Config{
-			PowMode: ethash.ModeFake,
-		},
+		PowMode:                 ethconfig.ModeFullFake,
 		NetworkId:               1337,
 		TrieCleanCache:          5,
 		TrieCleanCacheJournal:   "triecache",
@@ -561,10 +557,8 @@ func berlinTestConfig() *params.ChainConfig {
 // newGQLService starts a graphql service on a chain of genBlocks blocks made by genfunc (go-ethereum 1.10.24).
 func newGQLService(t *testing.T, stack *node.Node, gspec *core.Genesis, genBlocks int, genfunc func(i int, gen *core.BlockGen)) (*handler, []*types.Block) {
 	ethConf := &ethconfig.Config{
-		Genesis: gspec,
-		Ethash: ethash.Config{
-			PowMode: ethash.ModeFake,
-		},
+		Genesis:                 gspec,
+		PowMode:                 ethconfig.ModeFullFake,
 		NetworkId:               1337,
 		TrieCleanCache:          5,
 		TrieCleanCacheJournal:   "triecache",
