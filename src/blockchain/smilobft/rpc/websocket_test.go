@@ -113,6 +113,13 @@ func TestWebsocketLargeCall(t *testing.T) {
 	}
 }
 
+func init() {
+	// The websocket tests send messages of up to 32 MB. The server writes the answer with a deadline of
+	// 10 seconds and ignores a failed write, so on a loaded machine the client waited for an answer
+	// which never completed (until the ping closed the connection): "close 1006 (abnormal closure)".
+	defaultWriteTimeout = time.Minute
+}
+
 // This test checks whether the wsMessageSizeLimit option is obeyed.
 func TestWebsocketLargeRead(t *testing.T) {
 	t.Parallel()
