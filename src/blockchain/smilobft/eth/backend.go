@@ -593,7 +593,7 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 	}
 	if chainConfig.QBFT != nil {
 		log.Warn("QBFT Consensus activated, will set it up", "chainConfig.QBFT", chainConfig.QBFT)
-		return qbftBackend.New(chainConfig.QBFT, stack.GetNodeKey(), db), nil
+		return qbftBackend.New(chainConfig.QBFT, stack.GetNodeKey(), db, vmConfig), nil
 	}
 	if chainConfig.Tendermint != nil {
 		log.Warn("$$$ Tendermint Consensus activated, will set it up", "chainConfig.Tendermint", chainConfig.Tendermint, "chainConfig", chainConfig)

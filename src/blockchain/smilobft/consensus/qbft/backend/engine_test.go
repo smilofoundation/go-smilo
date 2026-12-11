@@ -71,7 +71,7 @@ func newChain(t *testing.T, n int) *chain {
 	genesis.ExtraData = header.Extra
 
 	db := rawdb.NewMemoryDatabase()
-	c.engine = New(cfg.QBFT, c.keys[0], db)
+	c.engine = New(cfg.QBFT, c.keys[0], db, &vm.Config{})
 	genesis.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	bc, err := core.NewBlockChain(db, nil, genesis.Config, c.engine, vm.Config{}, nil, nil, nil, nil)
 	if err != nil {
@@ -422,5 +422,68 @@ func TestEngineIdentity(t *testing.T) {
 	}
 	if v := c.engine.Validators(99); v.Size() != 0 {
 		t.Fatalf("validators of a block which is not known: %d", v.Size())
+	}
+}
+
+// Verify executes the proposal: a block whose state root, gas or receipts are not what its transactions give is not
+// prepared. A quorum which prepared such a block could never import it, and every later justification would carry it.
+func TestVerifyExecutesTheProposal(t *testing.T) {
+	c := newChain(t, 4)
+	block := c.next(t, c.chain.Genesis())
+	if _, err := c.engine.Verify(block); err != nil {
+		t.Fatalf("the good block: %v", err)
+	}
+	for name, mutate := range map[string]func(*types.Header){
+		"state root":    func(h *types.Header) { h.Root = common.Hash{1} },
+		"gas used":      func(h *types.Header) { h.GasUsed = 21000 },
+		"receipts root": func(h *types.Header) { h.ReceiptHash = common.Hash{2} },
+	} {
+		h := block.Header()
+		mutate(h)
+		if _, err := c.engine.Verify(types.NewBlockWithHeader(h)); err == nil {
+			t.Errorf("a block with a wrong %s was verified", name)
+		}
+	}
+}
+
+// A header with more seals than validators is refused before the signatures are recovered.
+func TestMoreSealsThanValidatorsAreRefusedAtOnce(t *testing.T) {
+	c := newChain(t, 4)
+	block := c.next(t, c.chain.Genesis())
+	junk := make([][]byte, 5)
+	for i := range junk {
+		junk[i] = make([]byte, types.BFTExtraSeal) // would not recover: the check which counts comes first
+		junk[i][0] = byte(i + 1)
+	}
+	if err := c.verify(sealed(t, block, junk, 0)); !errors.Is(err, types.ErrInvalidCommittedSeals) {
+		t.Fatalf("got %v, want the seals to be refused by their number", err)
+	}
+}
+
+// The core is never blocked by the commit of a block which nobody waits for in Seal: a second commit goes to the
+// fetcher instead of the channel which holds only one.
+func TestCommitDoesNotBlock(t *testing.T) {
+	c := newChain(t, 4)
+	var enqueued []common.Hash
+	c.engine.SetEnqueuer(enqueuerFunc(func(id string, b *types.Block) { enqueued = append(enqueued, b.Hash()) }))
+	first := c.next(t, c.chain.Genesis())
+	c.engine.SetProposedBlockHash(first.Hash())
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 3; i++ {
+			if err := c.engine.Commit(first, c.seals(first, 0, 0, 1, 2), big.NewInt(0)); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Commit blocked on a channel which nobody reads")
+	}
+	if len(enqueued) != 2 {
+		t.Fatalf("%d blocks went to the fetcher, want 2 (one is in the channel)", len(enqueued))
 	}
 }

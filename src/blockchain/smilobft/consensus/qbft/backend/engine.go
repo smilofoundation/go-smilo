@@ -219,6 +219,10 @@ func verifyCommittedSeals(header *types.Header, extra *types.QBFTExtra, validato
 	if len(extra.CommittedSeal) == 0 {
 		return types.ErrEmptyCommittedSeals
 	}
+	// more seals than validators: some are repeated, and recovering each of them costs a signature check
+	if len(extra.CommittedSeal) > len(validators) {
+		return types.ErrInvalidCommittedSeals
+	}
 	committers, err := types.QBFTAddressesOfSeals(header)
 	if err != nil {
 		return err

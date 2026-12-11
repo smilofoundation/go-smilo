@@ -34,6 +34,7 @@ import (
 	qbftCore "go-smilo/src/blockchain/smilobft/consensus/qbft/core"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/trie"
@@ -49,7 +50,7 @@ const DefaultMaxTimeout = 60
 
 // New creates the QBFT engine: the Ethereum side of the core. The settings are the ones of the chain config, with the
 // defaults of the engine where the genesis has none.
-func New(chainConfig *params.QBFTConfig, privateKey *ecdsa.PrivateKey, db ethdb.Database) *Backend {
+func New(chainConfig *params.QBFTConfig, privateKey *ecdsa.PrivateKey, db ethdb.Database, vmConfig *vm.Config) *Backend {
 	config := &istanbul.Config{
 		RequestTimeout:       istanbul.DefaultConfig.RequestTimeout,
 		MaxTimeout:           DefaultMaxTimeout,
@@ -80,6 +81,7 @@ func New(chainConfig *params.QBFTConfig, privateKey *ecdsa.PrivateKey, db ethdb.
 		commitCh:       make(chan *types.Block, 1),
 		recentMessages: recentMessages,
 		knownMessages:  knownMessages,
+		vmConfig:       vmConfig,
 	}
 	backend.core = qbftCore.New(backend, backend.config)
 	return backend
@@ -112,6 +114,8 @@ type Backend struct {
 
 	recentMessages *lru.ARCCache // the cache of peer's messages
 	knownMessages  *lru.ARCCache // the cache of self messages
+
+	vmConfig *vm.Config // the configuration of the EVM which executes the proposals
 }
 
 // Address implements qbftCore.Backend.Address
@@ -196,9 +200,14 @@ func (sb *Backend) Commit(proposal istanbul.Proposal, seals [][]byte, round *big
 	// - if the proposed and committed blocks are the same, send the block to the commit channel, which is watched
 	//   inside Seal().
 	// - otherwise, insert the block through the fetcher: the ChainHeadEvent which follows starts the next height.
+	// (a send which cannot be made at once means that nobody waits in Seal: the block goes the other way, and the core
+	// is never blocked)
 	if sb.proposedBlockHash == block.Hash() && sb.commitCh != nil {
-		sb.commitCh <- block
-		return nil
+		select {
+		case sb.commitCh <- block:
+			return nil
+		default:
+		}
 	}
 	if sb.enqueuer != nil {
 		sb.enqueuer.Enqueue(fetcherID, block)
@@ -242,7 +251,10 @@ func (sb *Backend) Verify(proposal istanbul.Proposal) (time.Duration, error) {
 	// the header, without the seals which it does not have yet
 	err := sb.VerifyHeader(sb.blockchain, block.Header(), false)
 	if err == nil || err == types.ErrEmptyCommittedSeals {
-		return 0, nil
+		// ... and the state: a validator only prepares a block which it can insert. A block with a wrong state root which
+		// a quorum prepared could not be imported by anybody, and every justification of the next rounds would have to
+		// carry it as the prepared block.
+		return 0, sb.verifyState(block)
 	}
 	if err == consensus.ErrFutureBlock {
 		return time.Unix(int64(block.Header().Time), 0).Sub(now()), consensus.ErrFutureBlock
@@ -291,5 +303,35 @@ func (sb *Backend) HasBadProposal(hash common.Hash) bool {
 }
 
 func (sb *Backend) Close() error {
+	return nil
+}
+
+// verifyState executes the block on the state of its parent, and compares what comes out with the header: the body, the
+// gas used, the receipts and the state root.
+func (sb *Backend) verifyState(block *types.Block) error {
+	parent := sb.blockchain.GetBlock(block.ParentHash(), block.NumberU64()-1)
+	if parent == nil {
+		return consensus.ErrUnknownAncestor
+	}
+	state, privateState, err := sb.blockchain.StateAt(parent.Root())
+	if err != nil {
+		return err
+	}
+	if err := sb.blockchain.Validator().ValidateBody(block); err != nil {
+		return err
+	}
+	vmConfig := vm.Config{}
+	if sb.vmConfig != nil {
+		vmConfig = *sb.vmConfig
+	}
+	receipts, _, _, usedGas, _, _, err := sb.blockchain.Processor().Process(block, state, privateState, vmConfig)
+	if err != nil {
+		sb.logger.Warn("QBFT: the proposal does not execute", "number", block.NumberU64(), "err", err)
+		return err
+	}
+	if err := sb.blockchain.Validator().ValidateState(block, parent, state, receipts, usedGas); err != nil {
+		sb.logger.Warn("QBFT: the state of the proposal is not the one of its header", "number", block.NumberU64(), "err", err)
+		return err
+	}
 	return nil
 }
