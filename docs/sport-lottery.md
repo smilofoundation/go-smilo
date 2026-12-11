@@ -43,6 +43,7 @@ speaker    = validators[ keccak256(seed(n-1) | round) mod count ]
 - **Not weighted:** stake plays no part.
 - **Sport only:** SportDAO ignores the policy.
 - The VRF follows draft 06 of the IETF specification, not the final RFC 9381.
+- The nonce of a proof has a domain tag (RFC 6979 section 3.6, `nonceTag`), from `v1.17.11.2`. Without it the nonce was the one deterministic ECDSA takes for the digest `SHA256(compressed point the input hashes to)`, and one proof plus one ECDSA signature of that digest with the validator key would give the key away. No path in the node signs such a digest: the wallet and RPC paths sign `Keccak256(data)` or the `TextHash` of a text, the engines sign `Keccak256` of their messages, and rlpx signs with an ephemeral key. Only the Go function `keystore.SignHash` takes a raw digest, and its callers sign transaction hashes. The tag closes the gap for a future caller. Outputs are unchanged and proofs made before the tag still verify; the proofs themselves differ. Issue #237.
 - Neither the port nor this design has had an outside security review.
 
 ## Where this stands against the original idea
@@ -59,7 +60,7 @@ Recommendation: take step 2 if targeting the speaker is a real threat to you. Ta
 
 ## Tests
 
-- `consensus/sport/vrf`: the original test vectors, and proofs which must be refused.
+- `consensus/sport/vrf`: the original test vectors (outputs equal, old proofs verify, new proofs differ), a pinned proof, the nonce against the ECDSA nonce of the digest it used to meet, and proofs which must be refused.
 - `consensus/sport/backend`: headers with missing or wrong proofs, and two nodes drawing the same speakers.
 - `consensus/sport/fullnode`, `smilobftcore`: fairness of the draw, and the author rule.
 - `consensus/e2e` (`make test-e2e`): four real nodes with the lottery, public and private transactions, and every block checked against the draw.

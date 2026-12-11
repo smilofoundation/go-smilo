@@ -159,14 +159,22 @@ func gammaToHash(gamma point) []byte {
 	return hasher.Sum(nil)
 }
 
-// nonce is the deterministic nonce of RFC 6979 section 3.2, for HMAC-SHA256 and
-// the 256 bit order of secp256k1.
+// nonceTag is the "additional data" of RFC 6979 section 3.6 of the nonce of a proof. Without it the nonce is the one
+// which deterministic ECDSA (crypto.Sign) uses for the digest SHA256(message): one proof and one ECDSA signature of
+// that digest with the same key then give the private key away. With it the seed is longer than the one of any
+// ECDSA signature, so the nonces of the two never meet. The proofs change, the outputs do not (they depend on gamma
+// only), and Verify does not use the nonce, so proofs made before the tag still verify.
+var nonceTag = []byte("smilo-sport-vrf-nonce")
+
+// nonce is the deterministic nonce of RFC 6979 section 3.2 for HMAC-SHA256 and the 256 bit order of secp256k1, with
+// the additional data nonceTag (section 3.6).
 func nonce(key *big.Int, message []byte) *big.Int {
 	digest := sha256.Sum256(message)
 	h := new(big.Int).SetBytes(digest[:])
 	h.Mod(h, order()) // bits2octets
 
 	seed := append(pad(key, scalarLen), pad(h, scalarLen)...)
+	seed = append(seed, nonceTag...)
 	mac := func(k []byte, parts ...[]byte) []byte {
 		m := hmac.New(sha256.New, k)
 		for _, p := range parts {

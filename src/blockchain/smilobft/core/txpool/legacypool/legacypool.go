@@ -933,6 +933,9 @@ func (pool *LegacyPool) validateTx(tx *types.Transaction, local bool) error {
 // SmiloPay. Execution enforces it on every chain, so the pool would otherwise keep
 // a transaction which is never mined.
 func (pool *LegacyPool) checkSmiloPay(from common.Address, tx *types.Transaction) error {
+	if pool.chainconfig.SmiloPayOff() {
+		return nil // a chain without SmiloPay (NoSmiloPay): gas is paid in coin only
+	}
 	blockNumber := pool.chain.CurrentBlock().Number
 	available := pool.currentState.GetSmiloPay(from, blockNumber)
 	cost := new(big.Int).Mul(tx.GasPrice(), new(big.Int).SetUint64(tx.Gas()))

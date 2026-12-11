@@ -35,6 +35,7 @@ const (
 	eth65 = 65
 	eth67 = 67
 	eth68 = 68
+	eth69 = 69
 	//Istanbul64 = 64
 	//Istanbul99 = 99
 )
@@ -48,16 +49,16 @@ var (
 	CliqueProtocol = Protocol{
 		Name:      "eth",
 		Consensus: "clique",
-		Versions:  []uint{eth68, eth67, eth65},
-		Lengths:   map[uint]uint64{eth68: 17, eth67: 17, eth65: 17},
+		Versions:  []uint{eth69, eth68, eth67, eth65},
+		Lengths:   map[uint]uint64{eth69: 18, eth68: 17, eth67: 17, eth65: 17},
 	}
 
 	// Default: Keep up-to-date with eth/protocol.go
 	EthProtocol = Protocol{
 		Name:      "eth",
 		Consensus: "eth",
-		Versions:  []uint{eth68, eth67, eth65},
-		Lengths:   map[uint]uint64{eth68: 17, eth67: 17, eth65: 17},
+		Versions:  []uint{eth69, eth68, eth67, eth65},
+		Lengths:   map[uint]uint64{eth69: 18, eth68: 17, eth67: 17, eth65: 17},
 	}
 
 	NorewardsProtocol = Protocol{
@@ -70,8 +71,8 @@ var (
 	IstanbulProtocol = Protocol{
 		Name:      "eth",
 		Consensus: "istanbul",
-		Versions:  []uint{eth68, eth67, eth65},
-		Lengths:   map[uint]uint64{eth68: 17, eth67: 17, eth65: 17},
+		Versions:  []uint{eth69, eth68, eth67, eth65},
+		Lengths:   map[uint]uint64{eth69: 18, eth68: 17, eth67: 17, eth65: 17},
 	}
 
 	// Tendermint adds no message code to eth (Autonity 0.13.0): the consensus, sync and accountability messages
@@ -79,22 +80,22 @@ var (
 	TendermintProtocol = Protocol{
 		Name:      "eth",
 		Consensus: "tendermint",
-		Versions:  []uint{eth68, eth67, eth65},
-		Lengths:   map[uint]uint64{eth68: 17, eth67: 17, eth65: 17},
+		Versions:  []uint{eth69, eth68, eth67, eth65},
+		Lengths:   map[uint]uint64{eth69: 18, eth68: 17, eth67: 17, eth65: 17},
 	}
 
 	SportProtocol = Protocol{
 		Name:      "eth",
 		Consensus: "smilobft",
-		Versions:  []uint{eth68, eth67, eth65},
-		Lengths:   map[uint]uint64{eth68: 17, eth67: 17, eth65: 17},
+		Versions:  []uint{eth69, eth68, eth67, eth65},
+		Lengths:   map[uint]uint64{eth69: 18, eth68: 17, eth67: 17, eth65: 17},
 	}
 
 	SportDAOProtocol = Protocol{
 		Name:      "eth",
 		Consensus: "smilobftdao",
-		Versions:  []uint{eth68, eth67, eth65},
-		Lengths:   map[uint]uint64{eth68: 17, eth67: 17, eth65: 17},
+		Versions:  []uint{eth69, eth68, eth67, eth65},
+		Lengths:   map[uint]uint64{eth69: 18, eth68: 17, eth67: 17, eth65: 17},
 	}
 )
 

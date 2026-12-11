@@ -237,6 +237,21 @@ var eth68 = map[uint64]msgHandler{
 	PooledTransactionsMsg:         handlePooledTransactions,
 }
 
+// eth/69 has no block announcements and broadcasts, it has the block range update (0x11), and receipts without bloom.
+var eth69 = map[uint64]msgHandler{
+	BlockRangeUpdateMsg:           handleBlockRangeUpdate,
+	TransactionsMsg:               handleTransactions,
+	NewPooledTransactionHashesMsg: handleNewPooledTransactionHashes,
+	GetBlockHeadersMsg:            handleGetBlockHeaders,
+	BlockHeadersMsg:               handleBlockHeaders,
+	GetBlockBodiesMsg:             handleGetBlockBodies,
+	BlockBodiesMsg:                handleBlockBodies,
+	GetReceiptsMsg:                handleGetReceipts,
+	ReceiptsMsg:                   handleReceipts69,
+	GetPooledTransactionsMsg:      handleGetPooledTransactions,
+	PooledTransactionsMsg:         handlePooledTransactions,
+}
+
 // handleMessage is invoked whenever an inbound message is received from a remote
 // peer. The remote connection is torn down upon returning any error.
 func handleMessage(backend Backend, peer *Peer, errCh chan<- error) error {
@@ -251,7 +266,8 @@ func handleMessage(backend Backend, peer *Peer, errCh chan<- error) error {
 	}
 
 	// Quorum: the consensus engine handles its own messages first
-	if handler, ok := peer.engine.(consensus.Handler); ok {
+	// (eth/69 has the block range update on the code 0x11, which the engines used on eth: it is not theirs.)
+	if handler, ok := peer.engine.(consensus.Handler); ok && !(peer.version >= ETH69 && msg.Code == BlockRangeUpdateMsg) {
 		addr, ok := peer.Address()
 		if !ok {
 			log.Warn("eth/protocols/eth/handler.go, handleMessage, pubKey == nil")
@@ -264,6 +280,9 @@ func handleMessage(backend Backend, peer *Peer, errCh chan<- error) error {
 	// /Quorum
 
 	var handlers = eth68
+	if peer.version >= ETH69 {
+		handlers = eth69
+	}
 
 	// Track the amount of time it takes to serve the request and run the handler
 	if metrics.Enabled() {

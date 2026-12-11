@@ -4,6 +4,8 @@
 
 ## SmiloPay
 
+- A chain can have none: `"noSmiloPay": true` in the chain config of the genesis (see the section at the end).
+
 - Each account has SmiloPay, which grows back over blocks. How much and how fast depends on its coin balance.
 - A transaction needs SmiloPay and coin for its whole gas limit up front, at its gas price.
 - What is not used comes back, for both.
@@ -70,3 +72,13 @@ A simulated call runs the same state transition as a transaction, so it pays in 
 
 - **Staked coin should earn SmiloPay.** Today only the account's coin balance counts, and bonded stake is NTN in the contract, not coin. Two ways, neither built: (1) the SmiloPay of an account also counts its stake, read from the contract's state at each block (needs the contract callable from the state code, and a fixed cost per account); (2) the contract writes it. Either changes the state transition: blocks made before it would not replay. Decide with a simulation of what a validator earns.
 - **London and the base fee of 0.10.1.** Autonity runs London with a minimum base fee. go-smilo keeps London off on every chain: this port took the minimum as a floor on the gas price only.
+
+## Chains without SmiloPay (`noSmiloPay`)
+
+**TLDR:** a genesis flag which makes the chain an Ethereum chain as far as fees and state go, for a chain which go-ethereum nodes share. It defaults to off.
+
+- **Fees:** no SmiloPay is needed, taken or given back; the pools and gas estimation do not ask for it. Gas is paid in coin as go-ethereum has it (London on: the base fee is burned, the tip goes to the block producer). Nothing else of the section "What a transaction costs" changes: a chain which also has an Autonity contract, or Sport with refunds, keeps those rules for the coin.
+- **State:** the accounts have Ethereum's four fields (nonce, balance, storage root, code hash), in the trie, the snapshot and the snap protocol. The accounts of go-smilo have two more (SmiloPay and the block of its last update), so on a chain with SmiloPay the state roots, and the genesis hash of a genesis with an allocation, are not go-ethereum's. With the flag they are: the mainnet and Rinkeby genesis blocks of this tree have the hashes of Ethereum's (`TestGenesisHashesWithoutSmiloPay`).
+- **Header and genesis rules of an Ethereum chain:** the lowest gas limit of a block is go-ethereum's 5000 (`ChainConfig.MinGasLimit`; go-smilo's is 180 million, which refuses every block of an Ethereum network), and `geth init` sets `isSmilo` and `isGasRefunded` off and `isGas` on for such a genesis whatever the file says (a genesis of go-ethereum has none of the three keys, which default to true for go-smilo: free refunded gas would give other balances).
+- **For the whole life of the chain:** it is in the genesis config, and a node refuses to start on a chain with blocks if the flag changed (`CheckCompatible`). The encoding is a setting of the process (a node runs one chain): `types.SetPlainAccounts`.
+- `core/fee_rules_test.go` (`TestFeeRulesWithoutSmiloPay`) pins the fees.

@@ -20,17 +20,17 @@ type tendermintNamed struct{ consensus.Engine }
 
 func (tendermintNamed) ProtocolOld() consensus.Protocol { return consensus.TendermintProtocol }
 
-// Every engine speaks eth under the name "eth" and with the 17 message codes of eth/68: that is what a go-ethereum node
+// Every engine speaks eth under the name "eth" and with the message codes of eth (17 in eth/68, 18 in eth/69): that is what a go-ethereum node
 // shares with it, and the code offsets of snap after eth depend on the length. The engine only says how it is called
 // in admin_nodeInfo, and an engine which gossips over p2p (Sport, SportDAO, Istanbul) has a capability of its own for it.
 func TestProtocolsOfTheEngine(t *testing.T) {
 	backend := newTestBackend(1)
 	defer backend.close()
 
-	// go-ethereum's engine of the test chain: "eth", the 17 codes of the protocol
+	// go-ethereum's engine of the test chain: "eth", the codes of the protocol
 	for _, protocol := range MakeProtocols(backend, 1, nil) {
 		assert.Equal(t, "eth", protocol.Name)
-		assert.Equal(t, uint64(17), protocol.Length, "version %d", protocol.Version)
+		assert.Equal(t, protocolLengths[protocol.Version], protocol.Length, "version %d", protocol.Version)
 	}
 
 	// a chain with the engine of Tendermint: "eth" as well, with no message code more than eth has: the consensus,
@@ -46,7 +46,7 @@ func TestProtocolsOfTheEngine(t *testing.T) {
 	require.Len(t, protocols, len(ProtocolVersions))
 	for _, protocol := range protocols {
 		assert.Equal(t, "eth", protocol.Name)
-		assert.Equal(t, uint64(17), protocol.Length, "version %d", protocol.Version)
+		assert.Equal(t, protocolLengths[protocol.Version], protocol.Length, "version %d", protocol.Version)
 	}
 	assert.Equal(t, "tendermint", nodeInfo(chain, 1).Consensus)
 }

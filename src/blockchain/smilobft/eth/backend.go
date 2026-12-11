@@ -848,7 +848,7 @@ func (s *Smilo) Synced() bool                       { return s.handler.synced.Lo
 func (s *Smilo) SetSynced()                         { s.handler.enableSyncedFeatures() }
 func (s *Smilo) Merger() *consensus.Merger          { return s.merger }
 func (s *Smilo) SyncMode() downloader.SyncMode {
-	mode, _ := s.handler.chainSync.modeAndLocalHead()
+	mode, _, _ := s.handler.chainSync.modeAndLocalHead()
 	return mode
 }
 func (s *Smilo) ArchiveMode() bool { return s.config.NoPruning }

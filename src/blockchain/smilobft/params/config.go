@@ -596,6 +596,14 @@ type ChainConfig struct {
 	IsGas         bool `json:"isGas"`         //true for when using gas, false when not using any
 	IsGasRefunded bool `json:"isGasRefunded"` //true for when using gas and refund is enabled, false when not refundable
 
+	// NoSmiloPay makes the chain an Ethereum chain as far as fees and state go: gas is paid in coin only (no
+	// SmiloPay is needed, taken or given back, and the pools do not ask for it), and the accounts of the state are
+	// the four fields of Ethereum (nonce, balance, storage root, code hash), so the state roots, and the genesis
+	// hash, are the ones of go-ethereum. It is the setting of a chain which has to be shared with go-ethereum
+	// nodes. It is a flag of the genesis, for the whole life of the chain, and defaults to off (SmiloPay applies,
+	// docs/fees.md). The encoding of the accounts is a setting of the process: a node runs one chain.
+	NoSmiloPay bool `json:"noSmiloPay,omitempty"`
+
 	RequiredMinFunds           int64  `json:"required_min_funds"` // 1e16 -> 1 -> 1e16
 	CustomTransactionSizeLimit uint64 `json:"custom_transaction_size_limit"`
 	MaxCodeSize                uint64 `json:"maxCodeSize"` // Quorum -  maximum CodeSize of contract
@@ -1282,6 +1290,10 @@ func (c *ChainConfig) CheckConfigForkOrder() error {
 }
 
 func (c *ChainConfig) checkCompatible(newcfg *ChainConfig, head *big.Int, headTimestamp uint64, isSmiloEIP155Activated bool) *ConfigCompatError {
+	// The setting of the state: it can not change once the chain has blocks (the state roots would not match).
+	if c.NoSmiloPay != newcfg.NoSmiloPay && head != nil && head.Sign() > 0 {
+		return newBlockCompatError("noSmiloPay", big.NewInt(0), big.NewInt(0))
+	}
 	if isForkIncompatible(c.HomesteadBlock, newcfg.HomesteadBlock, head) {
 		return newBlockCompatError("Homestead fork block", c.HomesteadBlock, newcfg.HomesteadBlock)
 	}
@@ -1493,6 +1505,20 @@ func (c *ChainConfig) LatestFork(time uint64) forks.Fork {
 	default:
 		return forks.Paris
 	}
+}
+
+// MinGasLimit is the lowest gas limit a block of the chain may have: go-smilo's (a high floor, params.MinGasLimit) or,
+// on a chain without SmiloPay, which is an Ethereum chain, the one of go-ethereum (5000).
+func (c *ChainConfig) MinGasLimit() uint64 {
+	if c.SmiloPayOff() {
+		return EthereumMinGasLimit
+	}
+	return MinGasLimit
+}
+
+// SmiloPayOff reports whether the chain is an Ethereum chain as far as fees and state go (NoSmiloPay).
+func (c *ChainConfig) SmiloPayOff() bool {
+	return c != nil && c.NoSmiloPay
 }
 
 // BlobConfig returns the blob config associated with the provided fork.

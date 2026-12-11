@@ -180,6 +180,11 @@ func (v *BlockValidator) ValidateState(block, parent *types.Block, statedb *stat
 // ceil if the blocks are full. If the ceil is exceeded, it will always decrease
 // the gas allowance.
 func CalcGasLimit(parentGasUsed, parentGasLimit, gasFloor, gasCeil uint64) uint64 {
+	return CalcGasLimitMin(params.MinGasLimit, parentGasUsed, parentGasLimit, gasFloor, gasCeil)
+}
+
+// CalcGasLimitMin is CalcGasLimit with the lowest gas limit of the chain (params.ChainConfig.MinGasLimit).
+func CalcGasLimitMin(minGasLimit, parentGasUsed, parentGasLimit, gasFloor, gasCeil uint64) uint64 {
 	// contrib = (parentGasUsed * 3 / 2) / 4096
 	contrib := (parentGasUsed + parentGasUsed/2) / params.GasLimitBoundDivisor
 
@@ -195,8 +200,8 @@ func CalcGasLimit(parentGasUsed, parentGasLimit, gasFloor, gasCeil uint64) uint6
 	*/
 	limit := parentGasLimit - decay + contrib
 	log.Debug("&*&*&*&*&*& block_validator.go, CalcGasLimit, ", "limit", limit, "params.MinGasLimit", params.MinGasLimit, "gasFloor", gasFloor, "gasCeil", gasCeil, "decay", decay)
-	if limit < params.MinGasLimit {
-		limit = params.MinGasLimit
+	if limit < minGasLimit {
+		limit = minGasLimit
 	}
 	// If we're outside our allowed gas range, we try to hone towards them
 	if limit < gasFloor {

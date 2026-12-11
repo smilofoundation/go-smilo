@@ -303,3 +303,69 @@ func TestReadWriteGenesisAlloc(t *testing.T) {
 		}
 	}
 }
+
+// With no SmiloPay (params.ChainConfig.NoSmiloPay) the state of a chain is Ethereum's, so a genesis block of an
+// Ethereum network has the hash of that network: the mainnet one (8893 accounts) and the Rinkeby one are the proof
+// that the state roots are go-ethereum's. (params.MainnetGenesisHash is not Ethereum's: the genesis of go-smilo has
+// the SmiloPay accounts. The Goerli genesis of this tree has the allocation of Rinkeby, so it is not checked.)
+// Not parallel: the encoding of the accounts is a setting of the process.
+func TestGenesisHashesWithoutSmiloPay(t *testing.T) {
+	defer types.SetPlainAccounts(types.SetPlainAccounts(false))
+
+	for _, c := range []struct {
+		name    string
+		genesis *Genesis
+		hash    common.Hash
+	}{
+		{"mainnet", DefaultGenesisBlock(), common.HexToHash("0xd4e56740f876aef8c010b86a40d5f56745a118d0906a34e69aec8c0db1cb8fa3")},
+		{"rinkeby", DefaultRinkebyGenesisBlock(), params.RinkebyGenesisHash},
+	} {
+		config := *c.genesis.Config
+		config.NoSmiloPay = true
+		c.genesis.Config = &config
+
+		db := rawdb.NewMemoryDatabase()
+		block := c.genesis.MustCommit(db, triedb.NewDatabase(db, nil))
+		if block.Hash() != c.hash {
+			t.Errorf("%s: want %s, got %s", c.name, c.hash.Hex(), block.Hash().Hex())
+		}
+		// and the chain has the same hash: the setting is that of its genesis
+		chain, err := NewBlockChain(db, nil, &config, ethash.NewFaker(), vm.Config{}, nil, nil, nil, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if chain.Genesis().Hash() != c.hash {
+			t.Errorf("%s: the chain has genesis %s", c.name, chain.Genesis().Hash().Hex())
+		}
+		chain.Stop()
+	}
+}
+
+// The encoding of the accounts follows the genesis block and the chain, and a chain of go-smilo is the default.
+func TestGenesisSetsTheAccountEncoding(t *testing.T) {
+	defer types.SetPlainAccounts(types.SetPlainAccounts(false))
+
+	plain := *params.TestChainConfig
+	plain.NoSmiloPay = true
+	(&Genesis{Config: &plain}).ToBlock(nil)
+	if !types.PlainAccounts() {
+		t.Error("a genesis with noSmiloPay does not set the Ethereum accounts")
+	}
+	(&Genesis{Config: params.TestChainConfig}).ToBlock(nil)
+	if types.PlainAccounts() {
+		t.Error("a genesis without noSmiloPay does not set the accounts of go-smilo")
+	}
+}
+
+// The setting of a chain which has blocks does not change: the state roots would not match.
+func TestNoSmiloPayCannotChangeWithBlocks(t *testing.T) {
+	stored := *params.TestChainConfig
+	changed := stored
+	changed.NoSmiloPay = true
+	if err := stored.CheckCompatible(&changed, 0, 0, false); err != nil {
+		t.Errorf("at genesis the setting may change: %v", err)
+	}
+	if err := stored.CheckCompatible(&changed, 5, 0, false); err == nil {
+		t.Error("with blocks the setting may not change")
+	}
+}

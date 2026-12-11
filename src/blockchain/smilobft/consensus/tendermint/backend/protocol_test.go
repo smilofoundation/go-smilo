@@ -19,7 +19,8 @@ func TestTendermintAddsNoMessageToEth(t *testing.T) {
 	for _, version := range protocol.Versions {
 		require.Equal(t, consensus.EthProtocol.Lengths[version], protocol.Lengths[version])
 	}
-	// the codes of the consensus network are above the codes of the eth messages
-	require.True(t, message.ProposeNetworkMsg > consensus.EthProtocol.Lengths[protocol.Versions[0]]-1)
+	// the codes of the consensus network are above the codes of eth/68. They are on the capability "acn", not on
+	// eth, so the code 0x11 of the block range update of eth/69 does not meet them.
+	require.True(t, message.ProposeNetworkMsg > consensus.EthProtocol.Lengths[68]-1)
 	require.Equal(t, message.AccountabilityNetworkMsg, message.SyncNetworkMsg+1)
 }

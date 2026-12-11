@@ -346,6 +346,12 @@ func SetupGenesisBlockWithOverride(db ethdb.Database, triedb *triedb.Database, g
 	// Get the existing chain configuration.
 	newcfg := genesis.configOrDefault(stored)
 	overrides.apply(newcfg)
+	if genesis == nil {
+		// no genesis given: the chain is the stored one, and so is the encoding of its accounts
+		if storedcfg := rawdb.ReadChainConfig(db, stored); storedcfg != nil {
+			applyAccountEncoding(storedcfg)
+		}
+	}
 	if err := newcfg.CheckConfigForkOrder(); err != nil {
 		return newcfg, common.Hash{}, err
 	}
@@ -432,6 +438,12 @@ func (g *Genesis) ToBlock(db ethdb.Database) *types.Block {
 	return block
 }
 
+// applyAccountEncoding sets the encoding of the accounts of the process to the one of the chain: SmiloPay accounts
+// of go-smilo, or the four fields of Ethereum when the chain has no SmiloPay (params.ChainConfig.NoSmiloPay).
+func applyAccountEncoding(config *params.ChainConfig) {
+	types.SetPlainAccounts(config.SmiloPayOff())
+}
+
 // usesTendermintAutonity reports whether the genesis block has to be built with
 // the Tendermint committee and the Autonity Contract deployed in its state.
 func (g *Genesis) usesTendermintAutonity() bool {
@@ -442,6 +454,8 @@ func (g *Genesis) usesTendermintAutonity() bool {
 // the state scheme is the one of that database). When it is nil, a trie database of the hash scheme over db
 // is used.
 func (g *Genesis) toBlock(db ethdb.Database, tdb *triedb.Database) (*types.Block, error) {
+	// the state root of the genesis block depends on the encoding of the accounts
+	applyAccountEncoding(g.Config)
 	// The Tendermint genesis (committee, difficulty, mix digest and contract) is
 	// derived here so that every caller computes the same genesis hash.
 	if g.usesTendermintAutonity() {

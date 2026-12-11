@@ -236,3 +236,19 @@ func TestCalcGasLimit1559(t *testing.T) {
 		}
 	}
 }
+
+// The lowest gas limit of the chain is the floor of CalcGasLimitMin: go-smilo's, or Ethereum's on a chain without SmiloPay.
+func TestCalcGasLimitMin(t *testing.T) {
+	const parent = 30_000_000
+	free := ^uint64(0) >> 1 // no ceiling
+	if got := CalcGasLimitMin(params.EthereumMinGasLimit, 0, parent, 0, free); got >= parent || got < params.EthereumMinGasLimit {
+		t.Errorf("an ethereum chain steps down from 30 million: %d", got)
+	}
+	if got := CalcGasLimit(0, parent, 0, free); got != params.MinGasLimit {
+		t.Errorf("a go-smilo chain is raised to its floor: %d, want %d", got, params.MinGasLimit)
+	}
+	cfg := &params.ChainConfig{NoSmiloPay: true}
+	if cfg.MinGasLimit() != params.EthereumMinGasLimit || (&params.ChainConfig{}).MinGasLimit() != params.MinGasLimit {
+		t.Error("the floor follows the chain config")
+	}
+}

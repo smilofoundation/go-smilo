@@ -116,3 +116,4 @@
   - `v1.17.10.0`: go-ethereum 1.17.10, the node itself (Autonity stays 1.1.2)
   - `v1.17.11.0`: go-ethereum 1.17.11, the node itself (Autonity stays 1.1.2)
   - `v1.17.11.1`: every engine speaks the `eth` capability (go-ethereum 1.17.11, Autonity stays 1.1.2)
+  - `v1.17.11.2`: eth/69 beside eth/68, the `noSmiloPay` genesis flag (an Ethereum chain: no SmiloPay, the accounts of Ethereum) and a tag on the Sport VRF nonce (go-ethereum 1.17.11, Autonity stays 1.1.2)

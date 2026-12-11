@@ -135,3 +135,42 @@ func TestPrivateTransactionWithGasPriceRefused(t *testing.T) {
 	// without a price it gets on to the signature, which this one lacks
 	assert.NotEqual(t, ErrInvalidGasPrice, apply(0))
 }
+
+// A chain without SmiloPay (params.ChainConfig.NoSmiloPay) is an Ethereum chain as far as gas goes: the sender pays
+// in coin only, the block producer gets the coin, and an account with no SmiloPay can transact. The same transaction
+// on a chain with SmiloPay is refused.
+func TestFeeRulesWithoutSmiloPay(t *testing.T) {
+	from, to, coinbase := common.Address{1}, common.Address{2}, common.Address{3}
+	const gasLimit = 100000
+	price := big.NewInt(1e13) // gas limit * price = 1e18: more than the SmiloPay of 1 coin at block 1000
+
+	run := func(noSmiloPay bool) (*state.StateDB, *ExecutionResult, error) {
+		config := feeTestConfig(func(c *params.ChainConfig) {
+			c.IsSmilo, c.IsGas, c.IsGasRefunded, c.NoSmiloPay = false, false, false, noSmiloPay
+		})
+		statedb, err := state.New(common.Hash{}, state.NewDatabaseForTesting())
+		require.NoError(t, err)
+		statedb.SetBalance(from, uint256.MustFromBig(big.NewInt(params.Ether*2)), big.NewInt(0), tracing.BalanceChangeUnspecified)
+		block := big.NewInt(1000)
+		evm := vm.NewEVM(vm.BlockContext{
+			CanTransfer: CanTransfer, Transfer: Transfer, GetHash: func(uint64) common.Hash { return common.Hash{} },
+			Coinbase: coinbase, BlockNumber: block, Time: big.NewInt(1), GasLimit: math.MaxUint64, Difficulty: big.NewInt(1),
+		}, vm.TxContext{Origin: from, GasPrice: price}, statedb, statedb, config, vm.Config{})
+		msg := newTestMessage(from, &to, 0, new(big.Int), gasLimit, price, price, price, nil, nil, true)
+		result, err := ApplyMessage(evm, msg, new(GasPool).AddGas(10*gasLimit))
+		return statedb, result, err
+	}
+
+	_, _, err := run(false)
+	require.Error(t, err, "with SmiloPay the sender has too little of it")
+	assert.Contains(t, err.Error(), ErrInsufficientSmiloPay.Error())
+
+	statedb, result, err := run(true)
+	require.NoError(t, err)
+	require.False(t, result.Failed())
+	cost := new(big.Int).Mul(new(big.Int).SetUint64(result.UsedGas), price)
+	assert.Equal(t, cost.String(), statedb.GetBalance(coinbase).String(), "coin of the block producer")
+	lost := new(big.Int).Sub(big.NewInt(params.Ether*2), statedb.GetBalance(from).ToBig())
+	assert.Equal(t, cost.String(), lost.String(), "coin the sender lost")
+	assert.Equal(t, "0", statedb.GetSmiloPay(to, big.NewInt(1000)).String())
+}

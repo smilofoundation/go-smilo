@@ -78,7 +78,7 @@ func TestEngineHasItsOwnCapability(t *testing.T) {
 		require.Len(t, protocols, len(ProtocolVersions)+test.extra, test.name)
 		for _, protocol := range protocols[:len(ProtocolVersions)] {
 			assert.Equal(t, "eth", protocol.Name)
-			assert.Equal(t, uint64(17), protocol.Length)
+			assert.Equal(t, protocolLengths[protocol.Version], protocol.Length, "version %d", protocol.Version)
 		}
 		if test.extra == 1 {
 			assert.Equal(t, "istanbul", protocols[len(protocols)-1].Name)

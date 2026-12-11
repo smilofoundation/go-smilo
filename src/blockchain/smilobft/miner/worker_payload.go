@@ -37,7 +37,7 @@ func (w *worker) getSealingBlock(parentHash common.Hash, timestamp uint64, coinb
 	header := &types.Header{
 		ParentHash: parent.Hash(),
 		Number:     num.Add(num, common.Big1),
-		GasLimit:   core.CalcGasLimit(parent.GasUsed(), parent.GasLimit(), w.config.GasFloor, w.config.GasCeil),
+		GasLimit:   core.CalcGasLimitMin(w.chainConfig.MinGasLimit(), parent.GasUsed(), parent.GasLimit(), w.config.GasFloor, w.config.GasCeil),
 		Time:       timestamp,
 		Coinbase:   coinbase,
 	}
@@ -103,6 +103,6 @@ func (w *worker) setBaseFee(header *types.Header, parent *types.Block) {
 	header.BaseFee = eip1559.CalcBaseFee(w.chainConfig, parent.Header())
 	if !w.chainConfig.IsLondon(parent.Number()) {
 		parentGasLimit := parent.GasLimit() * params.ElasticityMultiplier
-		header.GasLimit = core.CalcGasLimit(parent.GasUsed(), parentGasLimit, w.config.GasFloor, w.config.GasCeil)
+		header.GasLimit = core.CalcGasLimitMin(w.chainConfig.MinGasLimit(), parent.GasUsed(), parentGasLimit, w.config.GasFloor, w.config.GasCeil)
 	}
 }

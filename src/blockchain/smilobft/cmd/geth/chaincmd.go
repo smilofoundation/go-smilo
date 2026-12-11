@@ -263,6 +263,12 @@ func loadGenesis(genesisPath string) (*core.Genesis, error) {
 	//define config for gas option
 	//define config for smilo option
 	genesis.Config.IsSmilo, genesis.Config.IsGas, genesis.Config.IsGasRefunded = getIsSmilo(file)
+	if genesis.Config.NoSmiloPay {
+		// An Ethereum chain (a genesis of go-ethereum has none of these keys, which default to true here): the
+		// rules of Smilo, with free refunded gas among them, would give other balances than go-ethereum's. Gas is
+		// charged (isGas: a chain without it takes no gas price at all), never refunded.
+		genesis.Config.IsSmilo, genesis.Config.IsGas, genesis.Config.IsGasRefunded = false, true, false
+	}
 
 	log.Info("$$$$$$$$$$ Init, SMILO Genesis, ", "IsSmilo", genesis.Config.IsSmilo, "IsGas", genesis.Config.IsGas, "IsGasRefunded", genesis.Config.IsGasRefunded)
 

@@ -609,7 +609,7 @@ func (self *worker) commitNewWork(timestamp int64) {
 	header := &types.Header{
 		ParentHash: parent.Hash(),
 		Number:     num.Add(num, common.Big1),
-		GasLimit:   core.CalcGasLimit(parent.GasUsed(), parent.GasLimit(), self.config.GasFloor, self.config.GasCeil),
+		GasLimit:   core.CalcGasLimitMin(self.chainConfig.MinGasLimit(), parent.GasUsed(), parent.GasLimit(), self.config.GasFloor, self.config.GasCeil),
 		Extra:      self.extra,
 		Time:       uint64(timestamp),
 	}

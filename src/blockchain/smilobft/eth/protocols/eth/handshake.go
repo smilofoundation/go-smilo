@@ -34,15 +34,30 @@ const (
 	handshakeTimeout = 5 * time.Second
 )
 
-// Handshake executes the eth protocol handshake, negotiating version number,
-// network IDs, difficulties, head and genesis blocks.
-func (p *Peer) Handshake(network uint64, td *big.Int, head common.Hash, genesis common.Hash, forkID forkid.ID, forkFilter forkid.Filter) error {
+// Handshake executes the eth protocol handshake, negotiating version number, network IDs, genesis block and, by
+// the version, the difficulty and head (eth/68) or the range of blocks the node has (eth/69, where rangeMsg
+// is the one of the head of the chain).
+func (p *Peer) Handshake(network uint64, td *big.Int, head common.Hash, genesis common.Hash, forkID forkid.ID, forkFilter forkid.Filter, rangeMsg BlockRangeUpdatePacket) error {
 	// Send out own handshake in a new thread
 	errc := make(chan error, 2)
 
-	var status StatusPacket // safe to read after two values have been received from errc
-
+	var (
+		status   StatusPacket   // eth/68, safe to read after two values have been received from errc
+		status69 StatusPacket69 // eth/69, the same
+	)
 	go func() {
+		if p.version >= ETH69 {
+			errc <- p2p.Send(p.rw, StatusMsg, &StatusPacket69{
+				ProtocolVersion: uint32(p.version),
+				NetworkID:       network,
+				Genesis:         genesis,
+				ForkID:          forkID,
+				EarliestBlock:   rangeMsg.EarliestBlock,
+				LatestBlock:     rangeMsg.LatestBlock,
+				LatestBlockHash: rangeMsg.LatestBlockHash,
+			})
+			return
+		}
 		errc <- p2p.Send(p.rw, StatusMsg, &StatusPacket{
 			ProtocolVersion: uint32(p.version),
 			NetworkID:       network,
@@ -53,6 +68,10 @@ func (p *Peer) Handshake(network uint64, td *big.Int, head common.Hash, genesis 
 		})
 	}()
 	go func() {
+		if p.version >= ETH69 {
+			errc <- p.readStatus69(network, &status69, genesis, forkFilter)
+			return
+		}
 		errc <- p.readStatus(network, &status, genesis, forkFilter)
 	}()
 	timeout := time.NewTimer(handshakeTimeout)
@@ -69,6 +88,14 @@ func (p *Peer) Handshake(network uint64, td *big.Int, head common.Hash, genesis 
 			return p2p.DiscReadTimeout
 		}
 	}
+	if p.version >= ETH69 {
+		p.SetBlockRange(BlockRangeUpdatePacket{
+			EarliestBlock:   status69.EarliestBlock,
+			LatestBlock:     status69.LatestBlock,
+			LatestBlockHash: status69.LatestBlockHash,
+		})
+		return nil
+	}
 	p.td, p.head = status.TD, status.Head
 
 	// TD at mainnet block #7753254 is 76 bits. If it becomes 100 million times
@@ -79,8 +106,31 @@ func (p *Peer) Handshake(network uint64, td *big.Int, head common.Hash, genesis 
 	return nil
 }
 
-// readStatus reads the remote handshake message.
+// readStatus reads the remote handshake message of eth/68.
 func (p *Peer) readStatus(network uint64, status *StatusPacket, genesis common.Hash, forkFilter forkid.Filter) error {
+	if err := p.readStatusMsg(status); err != nil {
+		return err
+	}
+	return p.checkStatus(network, status.NetworkID, status.ProtocolVersion, status.Genesis, genesis, status.ForkID, forkFilter)
+}
+
+// readStatus69 reads the remote handshake message of eth/69.
+func (p *Peer) readStatus69(network uint64, status *StatusPacket69, genesis common.Hash, forkFilter forkid.Filter) error {
+	if err := p.readStatusMsg(status); err != nil {
+		return err
+	}
+	if err := p.checkStatus(network, status.NetworkID, status.ProtocolVersion, status.Genesis, genesis, status.ForkID, forkFilter); err != nil {
+		return err
+	}
+	rangeMsg := BlockRangeUpdatePacket{EarliestBlock: status.EarliestBlock, LatestBlock: status.LatestBlock, LatestBlockHash: status.LatestBlockHash}
+	if err := rangeMsg.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", errInvalidBlockRange, err)
+	}
+	return nil
+}
+
+// readStatusMsg reads the first message of the connection into dst.
+func (p *Peer) readStatusMsg(dst interface{}) error {
 	msg, err := p.rw.ReadMsg()
 	if err != nil {
 		return err
@@ -92,19 +142,24 @@ func (p *Peer) readStatus(network uint64, status *StatusPacket, genesis common.H
 		return fmt.Errorf("%w: %v > %v", errMsgTooLarge, msg.Size, MaxMessageSize)
 	}
 	// Decode the handshake and make sure everything matches
-	if err := msg.Decode(&status); err != nil {
+	if err := msg.Decode(dst); err != nil {
 		return fmt.Errorf("%w: message %v: %v", errDecode, msg, err)
 	}
-	if status.NetworkID != network {
-		return fmt.Errorf("%w: %d (!= %d)", errNetworkIDMismatch, status.NetworkID, network)
+	return nil
+}
+
+// checkStatus compares the fields every status has with our own.
+func (p *Peer) checkStatus(network, peerNetwork uint64, peerVersion uint32, peerGenesis, genesis common.Hash, peerForkID forkid.ID, forkFilter forkid.Filter) error {
+	if peerNetwork != network {
+		return fmt.Errorf("%w: %d (!= %d)", errNetworkIDMismatch, peerNetwork, network)
 	}
-	if uint(status.ProtocolVersion) != p.version {
-		return fmt.Errorf("%w: %d (!= %d)", errProtocolVersionMismatch, status.ProtocolVersion, p.version)
+	if uint(peerVersion) != p.version {
+		return fmt.Errorf("%w: %d (!= %d)", errProtocolVersionMismatch, peerVersion, p.version)
 	}
-	if status.Genesis != genesis {
-		return fmt.Errorf("%w: %x (!= %x)", errGenesisMismatch, status.Genesis, genesis)
+	if peerGenesis != genesis {
+		return fmt.Errorf("%w: %x (!= %x)", errGenesisMismatch, peerGenesis, genesis)
 	}
-	if err := forkFilter(status.ForkID); err != nil {
+	if err := forkFilter(peerForkID); err != nil {
 		return fmt.Errorf("%w: %v", errForkIDRejected, err)
 	}
 	return nil
