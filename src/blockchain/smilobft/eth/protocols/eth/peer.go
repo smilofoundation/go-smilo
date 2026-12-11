@@ -72,6 +72,10 @@ type Peer struct {
 
 	*p2p.Peer                   // The embedded P2P package peer
 	rw        p2p.MsgReadWriter // Input/output streams for snap
+
+	// The channel of the consensus engine of the connection (Sport, SportDAO, Istanbul), see engine_channel.go. Nil
+	// when the peer does not run the capability of the engine. Protected by lock.
+	engineRW p2p.MsgReadWriter
 	version   uint              // Protocol version negotiated
 
 	head common.Hash // Latest advertised head block hash
@@ -140,6 +144,13 @@ func NewPeer(version uint, p *p2p.Peer, rw p2p.MsgReadWriter, txpool TxPool) *Pe
 // consensus.Peer: the consensus engines send their messages with it.
 // data should encode as an RLP list.
 func (p *Peer) Send(msgcode uint64, data interface{}) error {
+	if msgcode >= engineMsgBase {
+		rw, ok := p.engineChannel()
+		if !ok {
+			return errNoEngineChannel
+		}
+		return p2p.Send(rw, msgcode-engineMsgBase, data)
+	}
 	return p2p.Send(p.rw, msgcode, data)
 }
 
@@ -150,6 +161,13 @@ func (p *Peer) Cache() *fixsizecache.Cache {
 
 // SendRaw writes an already RLP-encoded byte string with the given code.
 func (p *Peer) SendRaw(msgcode uint64, data []byte) error {
+	if msgcode >= engineMsgBase {
+		rw, ok := p.engineChannel()
+		if !ok {
+			return errNoEngineChannel
+		}
+		return p2p.SendRaw(rw, msgcode-engineMsgBase, data)
+	}
 	return p2p.SendRaw(p.rw, msgcode, data)
 }
 

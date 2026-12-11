@@ -40,49 +40,61 @@ const (
 )
 
 var (
+	// Every engine speaks the eth protocol under the name "eth" and with the message codes of eth (17 for eth/68):
+	// that is what a go-ethereum node asks for, and p2p computes the code offsets of the capabilities after eth
+	// (snap) from the length. The messages of the consensus engines which have their own (Sport, SportDAO and
+	// Istanbul) go over a capability of their own, see consensus.Handler.Protocol and eth/protocols/eth/engine_channel.go.
+	// Consensus is the name of the mechanism, shown by admin_nodeInfo.
 	CliqueProtocol = Protocol{
-		Name:     "clique",
-		Versions: []uint{eth68, eth67, eth65},
-		Lengths:  map[uint]uint64{eth68: 17, eth67: 17, eth65: 17},
+		Name:      "eth",
+		Consensus: "clique",
+		Versions:  []uint{eth68, eth67, eth65},
+		Lengths:   map[uint]uint64{eth68: 17, eth67: 17, eth65: 17},
 	}
 
 	// Default: Keep up-to-date with eth/protocol.go
 	EthProtocol = Protocol{
-		Name:     "eth",
-		Versions: []uint{eth68, eth67, eth65},
-		Lengths:  map[uint]uint64{eth68: 17, eth67: 17, eth65: 17},
+		Name:      "eth",
+		Consensus: "eth",
+		Versions:  []uint{eth68, eth67, eth65},
+		Lengths:   map[uint]uint64{eth68: 17, eth67: 17, eth65: 17},
 	}
 
 	NorewardsProtocol = Protocol{
-		Name:     "Norewards",
-		Versions: []uint{0},
-		Lengths:  map[uint]uint64{0: 0},
+		Name:      "Norewards",
+		Consensus: "Norewards",
+		Versions:  []uint{0},
+		Lengths:   map[uint]uint64{0: 0},
 	}
 
 	IstanbulProtocol = Protocol{
-		Name:     "istanbul",
-		Versions: []uint{eth68, eth67, eth65},
-		Lengths:  map[uint]uint64{eth68: 18, eth67: 18, eth65: 18},
+		Name:      "eth",
+		Consensus: "istanbul",
+		Versions:  []uint{eth68, eth67, eth65},
+		Lengths:   map[uint]uint64{eth68: 17, eth67: 17, eth65: 17},
 	}
 
 	// Tendermint adds no message code to eth (Autonity 0.13.0): the consensus, sync and accountability messages
 	// go over the consensus network (ACN) between the members of the committee.
 	TendermintProtocol = Protocol{
-		Name:     "tendermint",
-		Versions: []uint{eth68, eth67, eth65},
-		Lengths:  map[uint]uint64{eth68: 17, eth67: 17, eth65: 17},
+		Name:      "eth",
+		Consensus: "tendermint",
+		Versions:  []uint{eth68, eth67, eth65},
+		Lengths:   map[uint]uint64{eth68: 17, eth67: 17, eth65: 17},
 	}
 
 	SportProtocol = Protocol{
-		Name:     "smilobft",
-		Versions: []uint{eth68, eth67, eth65},
-		Lengths:  map[uint]uint64{eth68: 18, eth67: 18, eth65: 18},
+		Name:      "eth",
+		Consensus: "smilobft",
+		Versions:  []uint{eth68, eth67, eth65},
+		Lengths:   map[uint]uint64{eth68: 17, eth67: 17, eth65: 17},
 	}
 
 	SportDAOProtocol = Protocol{
-		Name:     "smilobftdao",
-		Versions: []uint{eth68, eth67, eth65},
-		Lengths:  map[uint]uint64{eth68: 18, eth67: 18, eth65: 18},
+		Name:      "eth",
+		Consensus: "smilobftdao",
+		Versions:  []uint{eth68, eth67, eth65},
+		Lengths:   map[uint]uint64{eth68: 17, eth67: 17, eth65: 17},
 	}
 )
 
@@ -90,6 +102,8 @@ var (
 type Protocol struct {
 	// Official short name of the protocol used during capability negotiation.
 	Name string
+	// Name of the consensus mechanism, as admin_nodeInfo shows it.
+	Consensus string
 	// Supported versions of the eth protocol (first is primary).
 	Versions []uint
 	// Number of implemented message corresponding to different protocol versions.

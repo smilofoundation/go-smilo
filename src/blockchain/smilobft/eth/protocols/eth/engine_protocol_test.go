@@ -20,9 +20,9 @@ type tendermintNamed struct{ consensus.Engine }
 
 func (tendermintNamed) ProtocolOld() consensus.Protocol { return consensus.TendermintProtocol }
 
-// The name of the protocol, and its number of message codes, come from the consensus
-// engine: the engines have message codes after the ones of `eth`, and a node of one engine
-// does not talk to the node of another one. go-ethereum has "eth" and 17 here.
+// Every engine speaks eth under the name "eth" and with the 17 message codes of eth/68: that is what a go-ethereum node
+// shares with it, and the code offsets of snap after eth depend on the length. The engine only says how it is called
+// in admin_nodeInfo, and an engine which gossips over p2p (Sport, SportDAO, Istanbul) has a capability of its own for it.
 func TestProtocolsOfTheEngine(t *testing.T) {
 	backend := newTestBackend(1)
 	defer backend.close()
@@ -33,7 +33,7 @@ func TestProtocolsOfTheEngine(t *testing.T) {
 		assert.Equal(t, uint64(17), protocol.Length, "version %d", protocol.Version)
 	}
 
-	// a chain with the engine of Tendermint: "tendermint", with no message code more than eth has: the consensus,
+	// a chain with the engine of Tendermint: "eth" as well, with no message code more than eth has: the consensus,
 	// sync and accountability messages go over the consensus network (ACN) since Autonity 0.13.0
 	db := rawdb.NewMemoryDatabase()
 	(&core.Genesis{Config: params.TestChainConfig}).MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
@@ -45,7 +45,7 @@ func TestProtocolsOfTheEngine(t *testing.T) {
 	protocols := MakeProtocols(backend, 1, nil)
 	require.Len(t, protocols, len(ProtocolVersions))
 	for _, protocol := range protocols {
-		assert.Equal(t, "tendermint", protocol.Name)
+		assert.Equal(t, "eth", protocol.Name)
 		assert.Equal(t, uint64(17), protocol.Length, "version %d", protocol.Version)
 	}
 	assert.Equal(t, "tendermint", nodeInfo(chain, 1).Consensus)
