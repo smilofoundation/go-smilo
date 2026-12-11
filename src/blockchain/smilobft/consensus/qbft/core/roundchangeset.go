@@ -1,0 +1,110 @@
+package core
+
+import (
+	"bytes"
+	"sort"
+
+	"github.com/ethereum/go-ethereum/common"
+)
+
+// rcEntry is a ROUND-CHANGE message which passed the checks: the signed message as it was sent (it goes into the
+// justification of a PRE-PREPARE as it is) and its decoded payload.
+type rcEntry struct {
+	payload []byte
+	sender  common.Address
+	rc      *roundChangeMsg
+}
+
+// roundChangeSet holds the ROUND-CHANGE messages of one height by round and sender. One validator has one message per
+// round.
+type roundChangeSet struct {
+	byRound map[uint64]map[common.Address]*rcEntry
+}
+
+func newRoundChangeSet() *roundChangeSet {
+	return &roundChangeSet{byRound: make(map[uint64]map[common.Address]*rcEntry)}
+}
+
+// add keeps the first message of a sender for a round: a second one is the same validator again, and a different one
+// would be an equivocation which counts once.
+func (s *roundChangeSet) add(round uint64, e *rcEntry) {
+	m := s.byRound[round]
+	if m == nil {
+		m = make(map[common.Address]*rcEntry)
+		s.byRound[round] = m
+	}
+	if _, ok := m[e.sender]; !ok {
+		m[e.sender] = e
+	}
+}
+
+// count is the number of validators with a message for the round.
+func (s *roundChangeSet) count(round uint64) int { return len(s.byRound[round]) }
+
+// higherSenders is the number of distinct validators with a message for a round above the given one.
+func (s *roundChangeSet) higherSenders(round uint64) int {
+	senders := make(map[common.Address]struct{})
+	for r, m := range s.byRound {
+		if r > round {
+			for a := range m {
+				senders[a] = struct{}{}
+			}
+		}
+	}
+	return len(senders)
+}
+
+// minHigherRound is the smallest round above the given one which has a message, or the given round when there is none.
+func (s *roundChangeSet) minHigherRound(round uint64) uint64 {
+	min, found := round, false
+	for r, m := range s.byRound {
+		if r > round && len(m) > 0 && (!found || r < min) {
+			min, found = r, true
+		}
+	}
+	return min
+}
+
+// maxRoundWithQuorum is the highest round which has at least q messages, and whether there is one.
+func (s *roundChangeSet) maxRoundWithQuorum(q int) (uint64, bool) {
+	var max uint64
+	found := false
+	for r, m := range s.byRound {
+		if len(m) >= q && (!found || r > max) {
+			max, found = r, true
+		}
+	}
+	return max, found
+}
+
+// entries lists the messages of a round ordered by sender, so every node builds the same justification.
+func (s *roundChangeSet) entries(round uint64) []*rcEntry {
+	m := s.byRound[round]
+	list := make([]*rcEntry, 0, len(m))
+	for _, e := range m {
+		list = append(list, e)
+	}
+	sort.Slice(list, func(i, j int) bool { return bytes.Compare(list[i].sender[:], list[j].sender[:]) < 0 })
+	return list
+}
+
+// highestPrepared is the message of the round which proves the highest prepared round, nil when none of them did.
+// Equal rounds are decided by the order of the senders.
+func (s *roundChangeSet) highestPrepared(round uint64) *rcEntry {
+	var best *rcEntry
+	for _, e := range s.entries(round) {
+		if e.rc.Prepared && (best == nil || e.rc.PreparedRound.Cmp(best.rc.PreparedRound) > 0) {
+			best = e
+		}
+	}
+	return best
+}
+
+// dropBelow forgets the rounds under the given one.
+func (s *roundChangeSet) dropBelow(round uint64) {
+	for r := range s.byRound {
+		if r < round {
+			delete(s.byRound, r)
+		}
+	}
+}

@@ -36,6 +36,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	istanbulBackend "go-smilo/src/blockchain/smilobft/consensus/istanbul/backend"
+	qbftBackend "go-smilo/src/blockchain/smilobft/consensus/qbft/backend"
 	"go-smilo/src/blockchain/smilobft/consensus/sportdao"
 	tendermintBackend "go-smilo/src/blockchain/smilobft/consensus/tendermint/backend"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
@@ -338,7 +339,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	//}
 
 	// force to set the etherbase to node key address
-	if chainConfig.Istanbul != nil || chainConfig.SportDAO != nil || chainConfig.Tendermint != nil || chainConfig.Sport != nil {
+	if chainConfig.Istanbul != nil || chainConfig.SportDAO != nil || chainConfig.Tendermint != nil || chainConfig.Sport != nil || chainConfig.QBFT != nil {
 		log.Info("force to set the etherbase to node key address")
 		eth.etherbase = crypto.PubkeyToAddress(stack.GetNodeKey().PublicKey)
 	}
@@ -439,7 +440,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		return nil, err
 	}
 	var MinBlocksEmptyMining = big.NewInt(20000000)
-	if (chainConfig.Sport != nil || chainConfig.Istanbul != nil ||
+	if (chainConfig.Sport != nil || chainConfig.Istanbul != nil || chainConfig.QBFT != nil ||
 		chainConfig.SportDAO != nil || chainConfig.Tendermint != nil) && config.Sport.MinBlocksEmptyMining != nil {
 		MinBlocksEmptyMining = config.Sport.MinBlocksEmptyMining
 		log.Warn("Will set MinBlocksEmptyMining", "MinBlocksEmptyMining", MinBlocksEmptyMining)
@@ -589,6 +590,10 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 
 		log.Warn("$$$ Istanbul Consensus activated, will set it up", "chainConfig.Istanbul", chainConfig.Istanbul, "chainConfig", chainConfig)
 		return istanbulBackend.New(&config.Istanbul, stack.GetNodeKey(), db, chainConfig, vmConfig), nil
+	}
+	if chainConfig.QBFT != nil {
+		log.Warn("QBFT Consensus activated, will set it up", "chainConfig.QBFT", chainConfig.QBFT)
+		return qbftBackend.New(chainConfig.QBFT, stack.GetNodeKey(), db), nil
 	}
 	if chainConfig.Tendermint != nil {
 		log.Warn("$$$ Tendermint Consensus activated, will set it up", "chainConfig.Tendermint", chainConfig.Tendermint, "chainConfig", chainConfig)
