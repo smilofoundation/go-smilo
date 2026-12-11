@@ -53,7 +53,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/beacon"
 	"go-smilo/src/blockchain/smilobft/consensus/clique"
-	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/consensus/sport"
 	smiloBackend "go-smilo/src/blockchain/smilobft/consensus/sport/backend"
 	smiloDAOBackend "go-smilo/src/blockchain/smilobft/consensus/sportdao/backend"
@@ -284,7 +283,10 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	// the messages which the engine gives to the fault detector (the fault detector needs the old and the new ones,
 	// so the channel has a double buffer)
 	afdDispatchCh := make(chan events.MessageEventer, 10000)
-	consEngine := CreateConsensusEngine(stack, chainConfig, config, config.Miner.Notify, config.Miner.Noverify, chainDb, &engineVMConfig, evMux, msgStore, afdDispatchCh)
+	consEngine, err := CreateConsensusEngine(stack, chainConfig, config, config.Miner.Notify, config.Miner.Noverify, chainDb, &engineVMConfig, evMux, msgStore, afdDispatchCh)
+	if err != nil {
+		return nil, err
+	}
 	// A chain with a terminal total difficulty is driven by a consensus layer after it: wrap the engine (never for
 	// the BFT engines, and never for a chain without one).
 	consEngine = beacon.Wrap(chainConfig, consEngine)
@@ -523,14 +525,18 @@ func makeExtraData(extra []byte, isSmilo bool) []byte {
 }
 
 // CreateConsensusEngine creates the required type of consensus engine instance for an Smilo service
-func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, config *ethconfig.Config, notify []string, noverify bool, db ethdb.Database, vmConfig *vm.Config, evMux *cmn.TypeMux, ms *tendermintcore.MsgStore, afdDispatchCh chan<- events.MessageEventer) consensus.Engine {
+func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, config *ethconfig.Config, notify []string, noverify bool, db ethdb.Database, vmConfig *vm.Config, evMux *cmn.TypeMux, ms *tendermintcore.MsgStore, afdDispatchCh chan<- events.MessageEventer) (consensus.Engine, error) {
 	log.Info("****************** Going to create the required type of consensus engine instance for an Smilo service !!!!!!!!!!!!!!!!!!!")
+
+	if err := checkEngineSections(chainConfig); err != nil {
+		return nil, err
+	}
 
 	// If proof-of-authority is requested, set it up
 	if chainConfig.Clique != nil {
 		chainConfig.Clique.AllowedFutureBlockTime = config.AllowedFutureBlockTime //Quorum
 		log.Warn("$$$ Clique is requested, set it up", "chainConfig", chainConfig)
-		return clique.New(chainConfig.Clique, db)
+		return clique.New(chainConfig.Clique, db), nil
 	}
 	// If Sport is requested, set it up
 	if chainConfig.Sport != nil {
@@ -544,7 +550,7 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 			config.Sport.MinFunds = chainConfig.Sport.MinFunds
 		}
 
-		return smiloBackend.New(&config.Sport, stack.GetNodeKey(), db)
+		return smiloBackend.New(&config.Sport, stack.GetNodeKey(), db), nil
 	}
 	if chainConfig.SportDAO != nil {
 		if chainConfig.SportDAO.Epoch != 0 {
@@ -565,7 +571,7 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 		}
 
 		log.Warn("$$$ SportDAO Consensus activated, will set it up", "&config.SportDAO", &config.SportDAO, "chainConfig", chainConfig)
-		return smiloDAOBackend.New(&config.SportDAO, stack.GetNodeKey(), db, chainConfig, vmConfig)
+		return smiloDAOBackend.New(&config.SportDAO, stack.GetNodeKey(), db, chainConfig, vmConfig), nil
 	}
 
 	if chainConfig.Istanbul != nil {
@@ -582,7 +588,7 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 		//config.Istanbul.AllowedFutureBlockTime = config.AllowedFutureBlockTime
 
 		log.Warn("$$$ Istanbul Consensus activated, will set it up", "chainConfig.Istanbul", chainConfig.Istanbul, "chainConfig", chainConfig)
-		return istanbulBackend.New(&config.Istanbul, stack.GetNodeKey(), db, chainConfig, vmConfig)
+		return istanbulBackend.New(&config.Istanbul, stack.GetNodeKey(), db, chainConfig, vmConfig), nil
 	}
 	if chainConfig.Tendermint != nil {
 		log.Warn("$$$ Tendermint Consensus activated, will set it up", "chainConfig.Tendermint", chainConfig.Tendermint, "chainConfig", chainConfig)
@@ -592,25 +598,10 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 		if chainConfig.Tendermint.BlockPeriod != 0 {
 			tendermintConfig.BlockPeriod = chainConfig.Tendermint.BlockPeriod
 		}
-		return tendermintBackend.New(db, &tendermintConfig, nodeKey, consensusKey, vmConfig, stack.Config().TendermintServices(), evMux, ms, afdDispatchCh, stack.Logger())
+		return tendermintBackend.New(db, &tendermintConfig, nodeKey, consensusKey, vmConfig, stack.Config().TendermintServices(), evMux, ms, afdDispatchCh, stack.Logger()), nil
 	}
 
-	// Otherwise assume proof-of-work
-	log.Warn("$$$ Assume proof-of-work consensus to be selected, ", "config.PowMode", config.PowMode, "chainConfig", chainConfig)
-	switch config.PowMode {
-	case ethconfig.ModeFake:
-		log.Warn("Ethash used in fake mode")
-		return ethash.NewFaker()
-	case ethconfig.ModeTest:
-		log.Warn("Ethash used in test mode")
-		return ethash.NewTester()
-	case ethconfig.ModeShared:
-		log.Warn("Ethash used in shared mode")
-		return ethash.NewShared()
-	default:
-		log.Warn("Ethash used in full fake mode")
-		return ethash.NewFullFaker()
-	}
+	return noEngineSectionEngine(chainConfig, config.PowMode)
 }
 
 // APIs return the collection of RPC services the ethereum package offers.

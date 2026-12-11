@@ -224,7 +224,8 @@ func newTestBackend(t *testing.T) (*node.Node, []*types.Block) {
 	}
 	// Create Ethereum Service
 	config := &ethconfig.Config{Genesis: genesis}
-	config.Ethash.PowMode = ethash.ModeFake
+	// the engine of the tests: the node refuses a chain which names none (the field Ethash.PowMode is not read by the node)
+	config.PowMode = ethconfig.ModeFullFake
 	ethservice, err := eth.New(n, config, nil)
 	if err != nil {
 		t.Fatalf("can't create new ethereum service: %v", err)
