@@ -36,9 +36,11 @@ const (
 	unsubscribeMethodSuffix  = "_unsubscribe"
 	notificationMethodSuffix = "_subscription"
 	maxMethodNameLength      = 2048
-
-	defaultWriteTimeout = 10 * time.Second // used if context has no deadline
 )
+
+// defaultWriteTimeout is the write deadline when the context has none. It is a variable only for
+// the tests: a message of 32 MB does not always go through in 10 seconds on a loaded machine.
+var defaultWriteTimeout = 10 * time.Second
 
 var null = json.RawMessage("null")
 
