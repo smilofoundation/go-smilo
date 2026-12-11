@@ -51,8 +51,9 @@ The `go-smilo` project comes with a hand full of consensus available for you.
 | `SPoRT DAO`   | A modified version of SPoRT consensus, with Autonity Smart contracts backing the consensus. |
 | `Istanbul DAO`   | A modified version of Istanbul consensus, with Autonity Smart contracts backing the consensus. |
 | `Tendermint DAO` | A modified version of Tendermint consensus, with Autonity Smart contracts backing the consensus. |
+| `QBFT`       | The successor of Istanbul BFT: a fixed set of validators, final blocks, a quorum of ceil(2N/3) and a round change which carries the proof of a prepared block (see [QBFT consensus](docs/qbft.md)). |
 | `Clique`     | A standard version of Clique consensus. |
-| `Ethash`     | A standard version of Ethash consensus. |
+| `Ethash`     | Not a running consensus: a chain with no engine and no `terminalTotalDifficulty` is refused by the node. A chain driven through the Engine API (a `terminalTotalDifficulty` in the genesis) uses the header rules of Ethash for the blocks before it. |
 
 ### Full node on the main Smilo SPoRT network
 
