@@ -75,6 +75,8 @@ It expects the genesis file as argument.`,
 			utils.TestnetFlag,
 			utils.RinkebyFlag,
 			utils.GoerliFlag,
+			utils.ClassicFlag,
+			utils.MordorFlag,
 		},
 		Category: "BLOCKCHAIN COMMANDS",
 		Description: `

@@ -1790,7 +1790,7 @@ func DoEstimateGas(ctx context.Context, b Backend, args TransactionArgs, blockNr
 	if value.Cmp(big.NewInt(0)) == 0 {
 		homestead := b.ChainConfig().IsHomestead(new(big.Int).SetInt64(int64(rpc.PendingBlockNumber)))
 		istanbul := b.ChainConfig().IsIstanbul(new(big.Int).SetInt64(int64(rpc.PendingBlockNumber)))
-		shanghai := b.ChainConfig().IsShanghai(b.CurrentHeader().Number, b.CurrentHeader().Time)
+		shanghai := b.ChainConfig().IsEIP3860(b.CurrentHeader().Number, b.CurrentHeader().Time)
 		var data []byte
 		if args.Data == nil {
 			data = nil

@@ -966,6 +966,8 @@ type PoWConfig struct {
 	// ECIP1099Block is the fork block of Etchash (ECIP-1099, "Calibrate Epoch Duration", Ethereum Classic): from it on an
 	// epoch of the DAG has 60000 blocks instead of 30000. Nil is Ethash, which has 30000 for ever.
 	ECIP1099Block *big.Int `json:"ecip1099Block,omitempty"`
+	// Classic is the rule set of Ethereum Classic (ClassicConfig). Nil is an Ethereum chain of proof of work.
+	Classic *ClassicConfig `json:"classic,omitempty"`
 }
 
 // ForkBlock is the fork block of Etchash as the number the engine takes, or nil.
@@ -1007,7 +1009,7 @@ func (c *ChainConfig) CheckPoW() error {
 			return errors.New("pow: ecip1099Block must be a multiple of 60000 (the new epoch length): the fork block is the start of an epoch")
 		}
 	}
-	return nil
+	return c.checkClassic()
 }
 
 // MonadBFTConfig is the consensus engine config for MonadBFT (consensus/monadbft). The quorum is ceil(2N/3); the leader of the
@@ -1526,6 +1528,9 @@ func (c *ChainConfig) checkCompatible(newcfg *ChainConfig, head *big.Int, headTi
 	if c.PoW != nil && newcfg.PoW != nil && isForkIncompatible(c.PoW.ECIP1099Block, newcfg.PoW.ECIP1099Block, head) {
 		return newBlockCompatError("Etchash (ECIP-1099) fork block", c.PoW.ECIP1099Block, newcfg.PoW.ECIP1099Block)
 	}
+	if err := c.checkClassicCompatible(newcfg, head); err != nil {
+		return err
+	}
 	if isForkIncompatible(c.HomesteadBlock, newcfg.HomesteadBlock, head) {
 		return newBlockCompatError("Homestead fork block", c.HomesteadBlock, newcfg.HomesteadBlock)
 	}
@@ -1929,6 +1934,11 @@ type Rules struct {
 	IsByzantium, IsConstantinople, IsPetersburg, IsIstanbul bool
 	IsBerlin, IsLondon                                      bool
 	IsMerge, IsShanghai, IsCancun, IsPrague                 bool
+	// The single EIPs which Ethereum Classic has without the bundle which has them in Ethereum (ClassicConfig). On other chains
+	// they are the bundle: IsEIP160 = IsEIP158, IsEIP3529 = IsEIP3541 = IsLondon, IsEIP3651 = IsEIP3855 = IsEIP3860 = IsShanghai.
+	IsEIP160, IsEIP3529, IsEIP3541, IsEIP3651, IsEIP3855, IsEIP3860 bool
+	// IsClassic is a chain with the rule set of Ethereum Classic: the single-EIP flags above are the ones to read (the jump table is composed from them).
+	IsClassic bool
 }
 
 // Rules ensures c's ChainID is not nil.
@@ -1955,5 +1965,12 @@ func (c *ChainConfig) Rules(num *big.Int, isMerge bool, timestamp uint64) Rules 
 		IsShanghai:       c.IsShanghai(num, timestamp),
 		IsCancun:         c.IsCancun(num, timestamp),
 		IsPrague:         c.IsPrague(num, timestamp),
+		IsEIP160:         c.IsEIP160(num),
+		IsEIP3529:        c.IsEIP3529(num),
+		IsEIP3541:        c.IsEIP3541(num),
+		IsEIP3651:        c.IsEIP3651(num, timestamp),
+		IsEIP3855:        c.IsEIP3855(num, timestamp),
+		IsEIP3860:        c.IsEIP3860(num, timestamp),
+		IsClassic:        c.IsClassic(),
 	}
 }

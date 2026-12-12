@@ -197,34 +197,7 @@ func NewEVM(blockCtx BlockContext, txCtx TxContext, statedb, privateState StateD
 
 	evm.Push(privateState)
 
-	switch {
-	case evm.chainRules.IsPrague:
-		evm.table = &pragueInstructionSet
-	case evm.chainRules.IsCancun:
-		evm.table = &cancunInstructionSet
-	case evm.chainRules.IsShanghai:
-		evm.table = &shanghaiInstructionSet
-	case evm.chainRules.IsMerge:
-		evm.table = &mergeInstructionSet
-	case evm.chainRules.IsLondon:
-		evm.table = &londonInstructionSet
-	case evm.chainRules.IsBerlin:
-		evm.table = &berlinInstructionSet
-	case evm.chainRules.IsIstanbul:
-		evm.table = &istanbulInstructionSet
-	case evm.chainRules.IsConstantinople:
-		evm.table = &constantinopleInstructionSet
-	case evm.chainRules.IsByzantium:
-		evm.table = &byzantiumInstructionSet
-	case evm.chainRules.IsEIP158:
-		evm.table = &spuriousDragonInstructionSet
-	case evm.chainRules.IsEIP150:
-		evm.table = &tangerineWhistleInstructionSet
-	case evm.chainRules.IsHomestead:
-		evm.table = &homesteadInstructionSet
-	default:
-		evm.table = &frontierInstructionSet
-	}
+	evm.table = instructionSetFor(evm.chainRules)
 	var extraEips []int
 	if len(evm.Config.ExtraEips) > 0 {
 		// Deep-copy jumptable to prevent modification of opcodes in other tables
@@ -686,7 +659,7 @@ func (evm *EVM) initNewContract(contract *Contract, address, creator common.Addr
 	}
 
 	// Reject code starting with 0xEF if EIP-3541 is enabled.
-	if len(ret) >= 1 && ret[0] == 0xEF && evm.chainRules.IsLondon {
+	if len(ret) >= 1 && ret[0] == 0xEF && evm.chainRules.IsEIP3541 {
 		return ret, ErrInvalidCode
 	}
 
@@ -772,7 +745,7 @@ func (evm *EVM) Replace(caller common.Address, code []byte, address common.Addre
 		err = ErrMaxCodeSizeExceeded
 	}
 	// Reject code starting with 0xEF if EIP-3541 is enabled.
-	if err == nil && len(ret) >= 1 && ret[0] == 0xEF && evm.chainRules.IsLondon {
+	if err == nil && len(ret) >= 1 && ret[0] == 0xEF && evm.chainRules.IsEIP3541 {
 		err = ErrInvalidCode
 	}
 	// if the init code ran successfully and no errors were returned calculate the gas required to

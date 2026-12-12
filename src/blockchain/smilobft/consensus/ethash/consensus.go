@@ -343,6 +343,9 @@ func (ethash *Ethash) CalcDifficulty(chain consensus.ChainHeaderReader, time uin
 // the difficulty that a new block should have when created at time
 // given the parent block's time and difficulty.
 func CalcDifficulty(config *params.ChainConfig, time uint64, parent *types.Header) *big.Int {
+	if config.IsClassic() {
+		return calcDifficultyClassic(config, time, parent)
+	}
 	next := new(big.Int).Add(parent.Number, big1)
 	switch {
 	case config.IsLondon(next):
@@ -649,6 +652,10 @@ func (ethash *Ethash) SealHash(header *types.Header) (hash common.Hash) {
 // reward. The total reward consists of the static block reward and rewards for
 // included uncles. The coinbase of each uncle block is also rewarded.
 func AccumulateRewards(config *params.ChainConfig, state *state.StateDB, header *types.Header, uncles []*types.Header) {
+	if config.IsClassic() {
+		accumulateClassicRewards(config, state, header, uncles)
+		return
+	}
 	// Select the correct block reward based on chain progression
 	blockReward := FrontierBlockReward
 	if config.IsByzantium(header.Number) {

@@ -199,6 +199,10 @@ func getGenesisState(db ethdb.Database, blockhash common.Hash) (alloc types.Gene
 		genesis = DefaultRinkebyGenesisBlock()
 	case params.GoerliGenesisHash:
 		genesis = DefaultGoerliGenesisBlock()
+	case params.ClassicGenesisHash:
+		genesis = DefaultClassicGenesisBlock()
+	case params.MordorGenesisHash:
+		genesis = DefaultMordorGenesisBlock()
 	}
 	if genesis != nil {
 		return genesis.Alloc, nil
@@ -422,6 +426,10 @@ func (g *Genesis) configOrDefault(ghash common.Hash) *params.ChainConfig {
 		return params.RinkebyChainConfig
 	case ghash == params.GoerliGenesisHash:
 		return params.GoerliChainConfig
+	case ghash == params.ClassicGenesisHash:
+		return params.ClassicChainConfig
+	case ghash == params.MordorGenesisHash:
+		return params.MordorChainConfig
 	default:
 		return params.AllEthashProtocolChanges
 	}
@@ -868,6 +876,31 @@ func DefaultGoerliGenesisBlock() *Genesis {
 		GasLimit:   10485760,
 		Difficulty: big.NewInt(1),
 		Alloc:      decodePrealloc(rinkebyAllocData),
+	}
+}
+
+// DefaultClassicGenesisBlock returns the genesis block of Ethereum Classic: the one of Ethereum, with the config of ETC.
+func DefaultClassicGenesisBlock() *Genesis {
+	return &Genesis{
+		Config:     params.ClassicChainConfig,
+		Nonce:      66,
+		ExtraData:  hexutil.MustDecode("0x11bbe8db4e347b4e8c937c1c8370e4b5ed33adb3db69cbdb7a38e1e50b1b82fa"),
+		GasLimit:   5000,
+		Difficulty: big.NewInt(17179869184),
+		Alloc:      decodePrealloc(mainnetAllocData),
+	}
+}
+
+// DefaultMordorGenesisBlock returns the genesis block of Mordor, the test network of Ethereum Classic.
+func DefaultMordorGenesisBlock() *Genesis {
+	return &Genesis{
+		Config:     params.MordorChainConfig,
+		Nonce:      0,
+		Timestamp:  0x5d9676db,
+		ExtraData:  hexutil.MustDecode("0x70686f656e697820636869636b656e206162737572642062616e616e61"),
+		GasLimit:   0x2fefd8,
+		Difficulty: big.NewInt(0x20000),
+		Alloc:      GenesisAlloc{},
 	}
 }
 

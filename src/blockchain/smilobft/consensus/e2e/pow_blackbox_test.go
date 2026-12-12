@@ -19,12 +19,12 @@ import (
 
 // startPoW starts the nodes of a chain of proof of work on real processes: every node mines on the CPU, with the tiny dataset of
 // the test mode (the nonces are searched and checked for real; there is no security in it), and they peer over eth.
-func startPoW(t *testing.T) *network {
+func startPoW(t *testing.T, classic bool) *network {
 	nw := newNetwork(t)
 	config := filepath.Join(nw.dir, "powmode.toml")
 	require.NoError(t, os.WriteFile(config, []byte("[Eth]\nPowMode = 2\n"), 0o600))
 	nw.extraArgs = []string{"--config", config}
-	nw.startValidators(writePoWGenesis(t, nw.dir, nw.nodes), "eth,net,web3,personal,admin,debug")
+	nw.startValidators(writePoWGenesis(t, nw.dir, nw.nodes, classic), "eth,net,web3,personal,admin,debug")
 	for i, n := range nw.nodes {
 		for _, other := range nw.nodes[i+1:] {
 			url := enode.NewV4(&other.key.PublicKey, []byte{127, 0, 0, 1}, other.p2pPort, other.p2pPort).URLv4()
@@ -39,7 +39,7 @@ func startPoW(t *testing.T) *network {
 // work has (a difficulty which is not 1, a nonce and a mix digest, the reward of the miner). The nodes speak eth/68, which has the
 // total difficulty their sync needs, and not eth/69.
 func TestPoWNetwork(t *testing.T) {
-	nw := startPoW(t)
+	nw := startPoW(t, false)
 	nodes := nw.nodes
 	waitForBlock(t, nodes, 6)
 
@@ -91,22 +91,65 @@ func TestPoWNetwork(t *testing.T) {
 	require.Equal(t, "0x"+fmt.Sprintf("%064x", 0), seed, "epoch 0 has the zero seed")
 }
 
-func writePoWGenesis(t *testing.T, dir string, nodes []*node) string {
+func writePoWGenesis(t *testing.T, dir string, nodes []*node, classic bool) string {
 	alloc := map[string]interface{}{}
 	for _, n := range nodes {
 		alloc[n.address.Hex()] = map[string]string{"balance": "0x100000000000000000000000000000000"}
 	}
 	path := filepath.Join(dir, "genesis.json")
+	config := map[string]interface{}{
+		"chainId": chainID, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
+		"byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
+		"noSmiloPay": true,
+		"pow":        map[string]interface{}{},
+	}
+	if classic {
+		// the rules of Ethereum Classic with the forks a few blocks apart: eras of 4 blocks from the block 1, EIP-3529 and 3541
+		// (Mystique) at block 5, PUSH0 and the rest of Spiral at block 8
+		config["istanbulBlock"], config["berlinBlock"] = 0, 0
+		config["pow"] = map[string]interface{}{"classic": map[string]interface{}{
+			"eip160Block": 0, "ecip1041Block": 0, "ecip1017Block": 1, "ecip1017EraRounds": 4,
+			"eip3529Block": 5, "eip3541Block": 5, "eip3651Block": 8, "eip3855Block": 8, "eip3860Block": 8,
+		}}
+	}
+	difficulty := "0x400000"
+	if classic {
+		difficulty = "0x40000" // the machine which runs the test may be busy: the blocks must come in seconds
+	}
 	writeJSON(t, path, map[string]interface{}{
-		"config": map[string]interface{}{
-			"chainId": chainID, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
-			"byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
-			"noSmiloPay": true,
-			"pow":        map[string]interface{}{},
-		},
-		"difficulty": "0x400000",
+		"config":     config,
+		"difficulty": difficulty,
 		"gasLimit":   "0x1c9c380",
 		"alloc":      alloc,
 	})
 	return path
+}
+
+// The rules of Ethereum Classic in a genesis, on real processes: the section `pow.classic` is read by `geth init`, the nodes
+// make blocks by the difficulty and the rewards of the classic rules and agree on them, and PUSH0 is an invalid opcode in the
+// blocks before the block of Spiral and runs after it.
+func TestClassicNetwork(t *testing.T) {
+	nw := startPoW(t, true)
+	nodes := nw.nodes
+	initcode := "0x5f5ff3" // PUSH0 PUSH0 RETURN: creates a contract with no code
+	tx := map[string]interface{}{"from": nodes[0].address, "data": initcode, "gas": "0x30d40", "gasPrice": "0x3b9aca00"}
+	early := sendAndWaitStatus(t, nodes, 0, tx, 0) // before Spiral (block 8): the opcode is not there
+	require.Less(t, uint64(early.BlockNumber.ToInt().Int64()), uint64(8), "the first transaction came in before Spiral")
+	waitForBlock(t, nodes, 10)
+	late := sendAndWaitStatus(t, nodes, 0, tx, 1)
+	require.GreaterOrEqual(t, uint64(late.BlockNumber.ToInt().Int64()), uint64(8), "the second came in after Spiral")
+	// the same chain on every node, past the forks
+	head, err := blockNumber(nodes[0].client)
+	require.NoError(t, err)
+	var reference string
+	for i, n := range nodes {
+		var block struct {
+			Hash string `json:"hash"`
+		}
+		require.NoError(t, n.client.Call(&block, "eth_getBlockByNumber", hexutil.EncodeUint64(head-3), false))
+		if i == 0 {
+			reference = block.Hash
+		}
+		require.Equal(t, reference, block.Hash, "node %d", i)
+	}
 }

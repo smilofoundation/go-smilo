@@ -151,6 +151,14 @@ var (
 		Name:  "goerli",
 		Usage: "Görli network: pre-configured proof-of-authority test network",
 	}
+	ClassicFlag = &cli.BoolFlag{
+		Name:  "classic",
+		Usage: "Ethereum Classic: the main network of proof of work (Etchash), with its rules (see docs/pow.md)",
+	}
+	MordorFlag = &cli.BoolFlag{
+		Name:  "mordor",
+		Usage: "Mordor: the test network of Ethereum Classic",
+	}
 	SportFlag = &cli.BoolFlag{
 		Name:  "sport",
 		Usage: "Sport network: pre-configured proof-of-authority Smilo mainnet network",
@@ -1102,6 +1110,8 @@ var (
 		TestnetFlag,
 		RinkebyFlag,
 		SportFlag,
+		ClassicFlag,
+		MordorFlag,
 	}
 
 	// DatabaseFlags is the flag group of all database flags.
@@ -1125,6 +1135,12 @@ func MakeDataDir(ctx *cli.Context) string {
 		}
 		if ctx.Bool(GoerliFlag.Name) {
 			return filepath.Join(path, "goerli")
+		}
+		if ctx.Bool(ClassicFlag.Name) {
+			return filepath.Join(path, "classic")
+		}
+		if ctx.Bool(MordorFlag.Name) {
+			return filepath.Join(path, "mordor")
 		}
 		if ctx.Bool(SportFlag.Name) {
 			return filepath.Join(path, "sport")
@@ -1229,6 +1245,10 @@ func setBootstrapNodes(ctx *cli.Context, cfg *p2p.Config) {
 			urls = params.RinkebyBootnodes
 		case ctx.Bool(GoerliFlag.Name):
 			urls = params.GoerliBootnodes
+		case ctx.Bool(ClassicFlag.Name):
+			urls = params.ClassicBootnodes
+		case ctx.Bool(MordorFlag.Name):
+			urls = params.MordorBootnodes
 		case ctx.Bool(SportFlag.Name):
 			urls = params.SportBootnodes
 		}
@@ -1270,6 +1290,10 @@ func setBootstrapNodesV5(ctx *cli.Context, cfg *p2p.Config) {
 			urls = params.RinkebyBootnodes
 		case ctx.Bool(GoerliFlag.Name):
 			urls = params.GoerliBootnodes
+		case ctx.Bool(ClassicFlag.Name):
+			urls = params.ClassicBootnodes
+		case ctx.Bool(MordorFlag.Name):
+			urls = params.MordorBootnodes
 		case ctx.Bool(SportFlag.Name):
 			urls = params.SportBootnodes
 		case ctx.Bool(TestnetFlag.Name):
@@ -1788,6 +1812,10 @@ func SetDataDir(ctx *cli.Context, cfg *node.Config) {
 		cfg.DataDir = filepath.Join(node.DefaultDataDir(), "rinkeby")
 	case ctx.Bool(GoerliFlag.Name) && cfg.DataDir == node.DefaultDataDir():
 		cfg.DataDir = filepath.Join(node.DefaultDataDir(), "goerli")
+	case ctx.Bool(ClassicFlag.Name) && cfg.DataDir == node.DefaultDataDir():
+		cfg.DataDir = filepath.Join(node.DefaultDataDir(), "classic")
+	case ctx.Bool(MordorFlag.Name) && cfg.DataDir == node.DefaultDataDir():
+		cfg.DataDir = filepath.Join(node.DefaultDataDir(), "mordor")
 	}
 	if err := setPlugins(ctx, cfg); err != nil {
 		Fatalf(err.Error())
@@ -2141,8 +2169,8 @@ func setTransactionHistory(ctx *cli.Context, cfg *ethconfig.Config) {
 // SetEthConfig applies eth-related command line flags to the config.
 func SetEthConfig(ctx *cli.Context, stack *node.Node, cfg *ethconfig.Config) {
 	// Avoid conflicting network flags
-	CheckExclusive(ctx, DeveloperFlag, TestnetFlag, RinkebyFlag, GoerliFlag)
-	CheckExclusive(ctx, OverrideGenesisFlag, DeveloperFlag, TestnetFlag, RinkebyFlag, GoerliFlag)
+	CheckExclusive(ctx, DeveloperFlag, TestnetFlag, RinkebyFlag, GoerliFlag, ClassicFlag, MordorFlag)
+	CheckExclusive(ctx, OverrideGenesisFlag, DeveloperFlag, TestnetFlag, RinkebyFlag, GoerliFlag, ClassicFlag, MordorFlag)
 	CheckExclusive(ctx, LegacyLightServFlag, LightServeFlag, SyncModeFlag, "light")
 	CheckExclusive(ctx, DeveloperFlag, ExternalSignerFlag) // Can't use both ephemeral unlocked and external signer
 	var ks *keystore.KeyStore
@@ -2364,6 +2392,20 @@ func SetEthConfig(ctx *cli.Context, stack *node.Node, cfg *ethconfig.Config) {
 		}
 		cfg.Genesis = core.DefaultGoerliGenesisBlock()
 		setDNSDiscoveryDefaults(cfg, params.KnownDNSNetworks[params.GoerliGenesisHash])
+	case ctx.Bool(ClassicFlag.Name):
+		if !ctx.IsSet(NetworkIdFlag.Name) {
+			cfg.NetworkId = 1
+		}
+		cfg.Genesis = core.DefaultClassicGenesisBlock()
+		cfg.RequiredBlocks = params.ClassicRequiredBlocks
+		setDNSDiscoveryDefaults(cfg, params.KnownDNSNetworks[params.ClassicGenesisHash])
+	case ctx.Bool(MordorFlag.Name):
+		if !ctx.IsSet(NetworkIdFlag.Name) {
+			cfg.NetworkId = 7
+		}
+		cfg.Genesis = core.DefaultMordorGenesisBlock()
+		cfg.RequiredBlocks = params.MordorRequiredBlocks
+		setDNSDiscoveryDefaults(cfg, params.KnownDNSNetworks[params.MordorGenesisHash])
 	case ctx.Bool(SportFlag.Name):
 		log.Debug("&*&*&*&* Going to setup Default SPORT genesis block")
 		if !ctx.IsSet(NetworkIdFlag.Name) {
@@ -2465,6 +2507,7 @@ func setDNSDiscoveryDefaults(cfg *ethconfig.Config, url string) {
 	if cfg.EthDiscoveryURLs != nil || url == "" {
 		return
 	}
+	cfg.EthDiscoveryURLs = []string{url}
 }
 
 // RegisterConsensusService starts the consensus network (ACN) of a Tendermint node. A light client
@@ -2667,6 +2710,10 @@ func MakeGenesis(ctx *cli.Context) *core.Genesis {
 		genesis = core.DefaultRinkebyGenesisBlock()
 	case ctx.Bool(GoerliFlag.Name):
 		genesis = core.DefaultGoerliGenesisBlock()
+	case ctx.Bool(ClassicFlag.Name):
+		genesis = core.DefaultClassicGenesisBlock()
+	case ctx.Bool(MordorFlag.Name):
+		genesis = core.DefaultMordorGenesisBlock()
 	case ctx.Bool(SportFlag.Name):
 		genesis = core.DefaultSportGenesisBlock()
 	case ctx.Bool(DeveloperFlag.Name):
