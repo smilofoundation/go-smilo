@@ -384,6 +384,15 @@ func setupBFTDefaults(genesis *core.Genesis) {
 		}
 	}
 
+	if genesis.Config.FastHotStuff != nil {
+		if err := genesis.Config.FastHotStuff.Check(); err != nil {
+			utils.Fatalf("%v", err)
+		}
+		if genesis.Config.FastHotStuff.BlockPeriod == 0 {
+			genesis.Config.FastHotStuff.BlockPeriod = 1
+		}
+	}
+
 	if genesis.Config.Jolteon != nil {
 		if err := genesis.Config.Jolteon.Check(); err != nil {
 			utils.Fatalf("%v", err)

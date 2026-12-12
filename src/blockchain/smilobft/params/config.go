@@ -616,6 +616,7 @@ type ChainConfig struct {
 	Raft                   *RaftConfig              `json:"raft,omitempty"`
 	Jolteon                *JolteonConfig           `json:"jolteon,omitempty"`
 	MonadBFT               *MonadBFTConfig          `json:"monadbft,omitempty"`
+	FastHotStuff           *FastHotStuffConfig      `json:"fasthotstuff,omitempty"`
 	SportDAO               *SportDAOConfig          `json:"sportdao,omitempty"`
 
 	// Quorum
@@ -925,6 +926,37 @@ func (c *JolteonConfig) String() string {
 	return "jolteon"
 }
 
+// FastHotStuffConfig is the consensus engine config for FastHotStuff (consensus/fasthotstuff). The quorum is ceil(2N/3). The validators are
+// fixed by the genesis; the leader of the round r is the validator r mod N.
+type FastHotStuffConfig struct {
+	Validators   []common.Address `json:"validators"`    // the addresses of the node keys of the validators, at least 4 (or exactly 1)
+	BlockPeriod  uint64           `json:"block-period"`  // The minimum time between two blocks, in seconds
+	RoundTimeout uint64           `json:"round-timeout"` // The time a round may take on top of the block period, in milliseconds (default 2000)
+}
+
+// Check refuses a config which cannot tolerate a fault (two or three validators) or lists an address twice.
+func (c *FastHotStuffConfig) Check() error {
+	if n := len(c.Validators); n != 1 && n < 4 {
+		return fmt.Errorf("fasthotstuff: the network needs one validator or at least four, the genesis has %d", n)
+	}
+	seen := map[common.Address]bool{}
+	for _, v := range c.Validators {
+		if v == (common.Address{}) {
+			return errors.New("fasthotstuff: a validator has the zero address")
+		}
+		if seen[v] {
+			return fmt.Errorf("fasthotstuff: the validator %s is listed twice", v.Hex())
+		}
+		seen[v] = true
+	}
+	return nil
+}
+
+// String implements the stringer interface, returning the consensus engine details.
+func (c *FastHotStuffConfig) String() string {
+	return "fasthotstuff"
+}
+
 // MonadBFTConfig is the consensus engine config for MonadBFT (consensus/monadbft). The quorum is ceil(2N/3); the leader of the
 // view v is the validator v mod N; at least four validators (two consecutive views have different leaders).
 type MonadBFTConfig struct {
@@ -991,6 +1023,8 @@ func (c *ChainConfig) String() string {
 		engine = c.Jolteon
 	case c.MonadBFT != nil:
 		engine = c.MonadBFT
+	case c.FastHotStuff != nil:
+		engine = c.FastHotStuff
 	case c.SportDAO != nil:
 		engine = c.SportDAO
 	case c.Tendermint != nil:
