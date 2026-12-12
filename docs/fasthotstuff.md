@@ -1,0 +1,80 @@
+# Fast-HotStuff consensus
+
+**TLDR:** `fasthotstuff` is a proof of authority engine with a fixed set of validators and deterministic finality, chained, with the 2-chain commit: **the Jolteon engine ([docs/jolteon.md](jolteon.md)) with the view change of Fast-HotStuff** (Jalalzai, Niu, Feng, Gai, [arXiv 2010.11454](https://arxiv.org/abs/2010.11454) v10, IEEE TDSC 2024, the pipelined form). After a failed round the next leader proves with an aggregated QC (`AggQC`: a quorum of signed NEW-VIEW messages and the highest QC among them) that its block extends the highest QC the validators hold. The two engines differ in one thing the validators can see: the first timeout of a round goes to the leader of the next round only (a linear view change when one leader fails), where Jolteon sends it to everyone. The rest (the vote rule, the commit rule, the chain, the header) is Jolteon's. It is chosen by the `fasthotstuff` key of the genesis config. Not built: BLS aggregation, blacklisting by proof, validator votes (see "What is not done").
+
+## Switch it on
+
+```
+{
+  "config": {
+    "chainId": 2017,
+    "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
+    "byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
+    "isSmilo": true, "isGas": true, "isGasRefunded": true,
+    "fasthotstuff": {
+      "validators": ["0x<address of the node key of validator 1>", "0x<validator 2>", "0x<validator 3>", "0x<validator 4>"],
+      "block-period": 1, "round-timeout": 2000
+    }
+  },
+  "extraData": "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "mixHash": "0x0000000000000000000000000000536d696c6f2046617374486f745374756666",
+  "difficulty": "0x1",
+  "gasLimit": "0x20000000",
+  "alloc": {}
+}
+```
+
+- `validators`: the addresses of the node keys. One validator, or at least four (two and three tolerate no fault). The leader of round `r` is the validator at the place `r mod N` of the list. The quorum is `ceil(2N/3)`.
+- `block-period`: the least number of seconds between two blocks (default 1).
+- `round-timeout`: how long a round may take on top of the block period, in milliseconds (default 2000). Each round in a row without a QC doubles the wait, up to 60 seconds. The paper gives no value for the timer: this one is ours.
+- `mixHash` must be the Fast-HotStuff digest above ("Smilo FastHotStuff"). `extraData` is 32 bytes of vanity.
+- Every validator starts with `--mine` and its key as the node key. **Run every validator with `--gcmode archive`** (see "Crash and restart"). The validators have to be peers of each other (static or trusted peers).
+- The messages go over the capability `fasthotstuff/1`. The safety data is the file `fasthotstuff-safety` in the data directory: do not delete it.
+- A genesis which names `fasthotstuff` and another engine is refused by the node.
+
+## How it works
+
+**TLDR:** the views of the paper are the rounds of the chain. A block has the round it was proposed in, the QC of its parent, and the AggQC (the TC of Jolteon) of the round before when its proposer entered the round by NEW-VIEW messages.
+
+```
+round r, leader L_r
+PROPOSE    L_r -> all        block B = [qc of the parent, AggQC of round r-1 (if the round was entered by it), r, transactions], signed
+VOTE       replica -> L_{r+1}   signature over (r, hash of B), if the rule holds
+           L_{r+1} with a quorum of votes: the QC of B; it enters round r+1 and proposes with it
+NEW-VIEW   a replica whose round took too long stops voting in it and sends (r, its highest QC), signed:
+             the first time, to L_{r+1} only
+             L_{r+1} with a quorum of them: the AggQC of round r; it enters round r+1 and proposes with it
+           NOT in the paper, from Jolteon (the paper leaves the synchroniser open): the same message again, with the timer doubled,
+             goes to ALL validators, and so does the first one of a round which was entered after a failed round (the next leader
+             may be faulty too), and the one a replica sends because f+1 validators timed out (the echo)
+```
+
+- **What the AggQC is here.** A quorum of entries, each a validator's signature over (the chain, the round, the round of its highest QC), and the highest QC among them in full. A validator checks the signatures of the entries and the signatures of that one QC; it does not check any other QC (the paper's saving). The paper signs the block of the QC; this engine signs its round, so a leader cannot give a QC a lower round than it has. That is what Jolteon's timeout certificate already did: the AggQC is that object. With ECDSA there is no aggregate signature: every entry signature is checked one by one (the paper's other saving, from BLS aggregation, is not built).
+- **The vote rule** (the paper's `PipelinedSafeBlock`, in the form of Jolteon): a replica votes for the block of round `r` only if `r` is above the rounds it voted in and it did not time out in, the block carries a QC of its parent that the replica holds, and `r` is the round after that QC, or the round after the AggQC which entered it and the QC is not below the highest in the AggQC. This is stricter than the text of the paper (which asks only that the block extends the highest QC of the AggQC and does not say that the parent is certified) on purpose: a review found a possible exploit of the looser text, not simulated.
+- **The commit rule** (the direct chain): a block is committed when the block after it is certified and the rounds are one after the other. A certified block whose parent is of an earlier round than the one before commits nothing. This is the rule which stops the attack of the Twins paper (arXiv 2004.10617 v2, appendix F) on an earlier manuscript of Fast-HotStuff, which committed over rounds which are not adjacent: four honest validators, partitions only. The attack is a test (`TestTwinsAttackOnTheEarlyFastHotStuffManuscript`): every block of the figure passes the vote rule, and the commit rule commits only the common block; the test fails with the old commit rule. The engine calls `SetFinalized` for the committed block, so the `finalized` tag of the RPC follows. A node which does not mine has no `finalized` from the engine.
+- **A validator does not move to the next round on its own** (the paper's NEXTVIEW increments the view at a timeout): it stops voting in the round (written to disk before the timeout leaves) and waits for a QC, an AggQC, or the TC of the broadcast timeouts. The promise is the same (no vote below the next round), and the rounds of the validators cannot drift apart.
+- The header, the head of the chain (the block of the highest QC; proposals are executed as side blocks), `Seal`, the sync (`SyncSlack`), the requests for a missing block: as in Jolteon, see [docs/jolteon.md](jolteon.md).
+- **Cost of the first timeout going to the next leader only:** when the next leader is also faulty, the validators wait one more timer before the broadcast: a faulty next leader costs one more timer than in Jolteon (the first NEW-VIEW is lost, the second is broadcast). For several faulty leaders in a row the first timeout of a round entered after a failed round is broadcast, so the extra delay does not grow with them: this is by the analysis of the plan review (which computed up to `(2^k - 1)` extra timers if every first timeout went to the leader only), **not measured** here.
+
+## Crash and restart
+
+The node writes the state of its chain to disk now and then, and the engine keeps the blocks which are not certified as side blocks. This is the one rule which was changed in the chain (`InsertBlockWithoutSetHead` adds to the time which makes the trie flush: without it the state of the side blocks was written only when the memory was full, and a crash brought the chain back to the genesis). With the defaults a crash can still bring the head back by up to 128 blocks, and the snapshot of the node can bring it further back. **Use `--gcmode archive`**: the state of every block is on disk and the head is where it was (tested on a real blockchain). A validator whose head is behind its safety data asks for the block of its highest QC and takes it when it comes.
+
+A validator which has blocks and no safety file does not start: it could vote again in a round it voted in (the Raft engine has the same rule). Restore the file from a backup; if you accept the risk, create the empty file `fasthotstuff-rejoin` next to it.
+
+## What is not done
+
+- **BLS aggregate signatures.** An AggQC and a QC are lists of ECDSA signatures, as large as the quorum.
+- **Blacklisting a leader by the proof of its bad proposal** (an idea of the paper): nothing checks for a leader which proposed against the rule, and no contract takes the proof.
+- **The paper's synchroniser:** the paper has none (its liveness lemma assumes the validators are in one view). This engine uses the one of Jolteon from the second timeout on; it is not the paper's, and the paper's liveness lemmas do not cover it.
+- **No change of the validators.** The validators of the genesis are the network for good. No validator votes, no contract selection.
+- **A node which is not a validator** follows the chain by the normal sync, and has no `finalized` from the engine.
+- **Accountability.** Nothing checks for a validator which signed two blocks in a round.
+- Not tested with a power loss during a write of the safety file, with large blocks, with validators behind a partial mesh, with clocks which differ by more than a round, or on a wide area network (the timer is ours and was chosen for a local network).
+- The AggQC of the paper was never proved by its authors to be safe against every partition: the published version adds Lemma 6 and says it was checked with the Twins simulator; no independent review was found. The tests here are the ones of the engine itself, not a proof.
+
+## Tests
+
+- `consensus/fasthotstuff`: the core on networks of 1, 4, 5 and 7 validators with real signatures (the happy path, a silent validator, two silent in a row, no quorum and the chain which goes on when it is back, a restart from the safety data), the vote rule and the commit rule one condition at a time, **the first timeout (to the next leader only, to all after a failed round, to all as a resend and as an echo, kept by the next leader itself)**, the AggQC from NEW-VIEW messages at the leader, a proposal whose TC is not the one of the round before (a stale AggQC), a proposal whose QC is not the parent's, the Twins attack as a scene (two validators with the two views of the figure), the headers, a real blockchain, restarts. Mutation tested: each rule was removed by hand and a test failed (`/tmp/fh-mut.py` in the notes of the round; two checks are covered by another one and survive removal alone: the guard of `qc_high` before a vote, and the parent hash of the QC).
+- `core/types`: the QC and the AggQC (a stranger, a duplicate, a short one, a wrong round, a wrong chain, a wrong highest QC), the seal.
+- `consensus/e2e` (`make test-e2e`): four `geth` processes with a private transaction manager: blocks, public and private transactions, the leader of every round, the QC of every block, a `finalized` block, one validator down (the chain goes on), two down (the chain stops).
