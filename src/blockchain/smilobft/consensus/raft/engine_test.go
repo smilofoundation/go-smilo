@@ -244,13 +244,6 @@ func TestHandleMsgChecksTheSender(t *testing.T) {
 	send(addr2, hb(2, 1, raftpb.MsgHup, 7))
 	send(addr2, hb(0, 1, raftpb.MsgHeartbeat, 7))
 	send(addr2, hb(9, 1, raftpb.MsgHeartbeat, 7))
-	// an order to campaign at once (a transfer of the leadership), which would bump the term at once: it is not a message of the wire
-	before := m.b.nd.term.Load()
-	send(addr2, hb(2, 1, raftpb.MsgTimeoutNow, 0))
-	time.Sleep(100 * time.Millisecond)
-	assert.Equal(t, before, m.b.nd.term.Load(), "a member made this one campaign")
-	assert.Equal(t, uint64(0), lead())
-	assert.Less(t, m.b.nd.term.Load(), uint64(7))
 	// a snapshot of another cluster
 	send(addr2, raftpb.Message{Type: raftpb.MsgSnap, From: 2, To: 1, Term: 7,
 		Snapshot: &raftpb.Snapshot{Metadata: raftpb.SnapshotMetadata{Index: 5, Term: 7, ConfState: raftpb.ConfState{Voters: []uint64{1, 2}}}}})
@@ -258,6 +251,10 @@ func TestHandleMsgChecksTheSender(t *testing.T) {
 	// the real one
 	send(addr2, hb(2, 1, raftpb.MsgHeartbeat, 7))
 	waitFor(t, "member 2 is the leader", 5*time.Second, func() bool { return lead() == 2 })
+	// an order to campaign at once (a transfer of the leadership) would make this follower stand for election: it is not a message of the wire
+	send(addr2, hb(2, 1, raftpb.MsgTimeoutNow, 0))
+	time.Sleep(100 * time.Millisecond)
+	assert.Equal(t, uint64(7), m.b.nd.term.Load(), "a member made this one campaign")
 	// not a message, not a raft message
 	handled, err = m.b.HandleMsg(addr2, p2p.Msg{Code: 0x07, Payload: bytes.NewReader(nil)}, nil)
 	assert.False(t, handled)
