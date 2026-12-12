@@ -654,6 +654,9 @@ func (c *Core) Propose(b *types.Block) error {
 	if e.Round != c.round || c.leader(c.round) != c.addr || c.proposed >= c.round || b.ParentHash() != c.qcHigh.Hash {
 		return fmt.Errorf("fasthotstuff: the proposal is not for the round (%d, now %d)", e.Round, c.round)
 	}
+	if e.TC != nil && e.Round != e.TC.Round+1 {
+		return fmt.Errorf("fasthotstuff: the TC (round %d) is not the one of the round before the proposal (%d)", e.TC.Round, e.Round)
+	}
 	if e.TC != nil && c.qcHigh.Round < e.TC.MaxHighQCRound() {
 		return fmt.Errorf("fasthotstuff: the QC of the leader (%d) is below the highest QC of the TC (%d)", c.qcHigh.Round, e.TC.MaxHighQCRound())
 	}
@@ -718,6 +721,9 @@ func (c *Core) handleProposalLocked(from common.Address, b *types.Block, e *type
 	r := e.Round
 	if r <= c.lastVote {
 		return // nothing to vote: and a block of a validator which proposes many in its round is not executed
+	}
+	if c.qcHigh.Round < e.QC.Round {
+		return // the QC of the proposal could not be taken (its block is missing or does not pass): no vote on what is not held
 	}
 	ok := r == e.QC.Round+1
 	if !ok && e.TC != nil {
@@ -849,7 +855,7 @@ func (c *Core) onTimerLocked(round uint64) {
 	if !c.started || round != c.round {
 		return
 	}
-	c.timeoutLocked()
+	c.timeoutLocked(false)
 }
 
 func (c *Core) onTimer(round uint64) {
@@ -858,9 +864,16 @@ func (c *Core) onTimer(round uint64) {
 	c.onTimerLocked(round)
 }
 
-// timeoutLocked stops voting in the round and tells the validators. It is sent again, with the timer doubled, until the round changes.
-func (c *Core) timeoutLocked() {
+// timeoutLocked stops voting in the round and sends the NEW-VIEW message (a signed timeout with the highest QC). The first
+// one of a round goes to the leader of the next round only: it makes the AggQC from a quorum of them (Fast-HotStuff,
+// Algorithm 3). It is sent again, with the timer doubled, until the round changes, and then to every validator (the
+// paper leaves the synchroniser open: this is the one of Jolteon, kept for when the leader of the next round is not
+// there). echo is true when f+1 validators were heard timing out: that one goes to all, too.
+func (c *Core) timeoutLocked(echo bool) {
 	r := c.round
+	// the first timeout of a round which was itself entered after a failed round (r > qc_high+1) goes to all: the next leader
+	// may be faulty too, and the leader-only message would cost a whole timer more for each faulty leader in a row
+	wide := echo || r > c.qcHigh.Round+1
 	if c.lastTimeout < r || c.lastVote < r {
 		// the promise is written before the timeout leaves, and kept in memory only when it is written (a failed write is tried again by the timer)
 		oldTimeout, oldVote := c.lastTimeout, c.lastVote
@@ -876,6 +889,7 @@ func (c *Core) timeoutLocked() {
 		}
 	} else {
 		c.resends++
+		wide = true
 	}
 	sig, err := c.be.Sign(types.FastHotStuffTimeoutHash(c.genesis, r, c.qcHigh.Round))
 	if err != nil {
@@ -886,7 +900,11 @@ func (c *Core) timeoutLocked() {
 		t.TC = c.tcLast
 	}
 	c.logger.Debug("Round timed out", "round", r, "qc", c.qcHigh.Round)
-	c.broadcastLocked(msgTimeout, t)
+	if wide {
+		c.broadcastLocked(msgTimeout, t)
+	} else if next := c.leader(r + 1); next != c.addr {
+		c.sendLocked(next, msgTimeout, t)
+	}
 	c.onTimeoutLocked(c.addr, t)
 	c.armTimerLocked()
 }
@@ -931,7 +949,7 @@ func (c *Core) onTimeoutLocked(from common.Address, t *timeoutMsg) {
 			}
 		}
 		if count >= c.f()+1 {
-			c.timeoutLocked()
+			c.timeoutLocked(true)
 		}
 	}
 	if len(set) >= c.q && t.Round >= c.round {
