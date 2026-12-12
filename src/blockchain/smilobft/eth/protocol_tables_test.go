@@ -19,6 +19,7 @@ func TestEveryEngineHasEveryVersion(t *testing.T) {
 		consensus.IstanbulProtocol,
 		consensus.QBFTProtocol,
 		consensus.HotStuffProtocol,
+		consensus.RaftProtocol,
 		consensus.TendermintProtocol,
 		consensus.SportProtocol,
 		consensus.SportDAOProtocol,

@@ -154,6 +154,11 @@ github.com/go-stack/stack
 # github.com/golang/mock v1.3.1
 ## explicit
 github.com/golang/mock/gomock
+# github.com/gogo/protobuf v1.3.2
+## explicit; go 1.15
+github.com/gogo/protobuf/gogoproto
+github.com/gogo/protobuf/proto
+github.com/gogo/protobuf/protoc-gen-gogo/descriptor
 # github.com/golang-jwt/jwt/v4 v4.5.2
 ## explicit; go 1.16
 github.com/golang-jwt/jwt/v4
@@ -407,6 +412,13 @@ github.com/zfjagann/golang-ring
 # github.com/zimmski/go-leak v0.0.0-20151016212241-a11b0b936d24
 ## explicit
 github.com/zimmski/go-leak
+# go.etcd.io/raft/v3 v3.6.0-alpha.0
+## explicit; go 1.21
+go.etcd.io/raft/v3
+go.etcd.io/raft/v3/confchange
+go.etcd.io/raft/v3/quorum
+go.etcd.io/raft/v3/raftpb
+go.etcd.io/raft/v3/tracker
 # golang.org/x/crypto v0.0.0-20201002170205-7f63de1d35b0
 ## explicit
 golang.org/x/crypto/blowfish
