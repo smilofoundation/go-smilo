@@ -76,8 +76,9 @@ var (
 	ErrLostSafety = errors.New("jolteon: the chain has blocks, but the safety data of the validator (what it voted) is missing. " +
 		"Restore the file \"jolteon-safety\" of the data directory from a backup; if the operator accepts the risk, create the empty file \"jolteon-rejoin\" next to it and start again")
 
-	nilUncleHash = types.CalcUncleHash(nil)
-	emptyNonce   = types.BlockNonce{}
+	defaultDifficulty = big.NewInt(1)
+	nilUncleHash      = types.CalcUncleHash(nil)
+	emptyNonce        = types.BlockNonce{}
 )
 
 // Backend is the Jolteon engine of a node: consensus.Engine for the blockchain, the Backend of the core.
@@ -261,7 +262,7 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 			return fmt.Errorf("%w: round %d with the TC of round %d and the QC of round %d", errInvalidRound, extra.Round, extra.TC.Round, qc.Round)
 		}
 	}
-	if header.Difficulty == nil || header.Difficulty.Cmp(new(big.Int).SetUint64(qc.Round+1)) != 0 {
+	if header.Difficulty == nil || header.Difficulty.Cmp(defaultDifficulty) != 0 {
 		return errInvalidDiff
 	}
 	leader := vals[extra.Round%uint64(len(vals))]
@@ -327,14 +328,10 @@ func (b *Backend) Prepare(headerChain consensus.ChainHeaderReader, header *types
 	if parent == nil {
 		return consensus.ErrUnknownAncestor
 	}
-	pr, err := parentRound(parent)
-	if err != nil {
-		return err
-	}
 	header.Coinbase = b.address
 	header.Nonce = emptyNonce
 	header.MixDigest = types.JolteonDigest
-	header.Difficulty = new(big.Int).SetUint64(pr + 1)
+	header.Difficulty = defaultDifficulty
 	header.Extra = make([]byte, types.BFTExtraVanity)
 	header.Time = parent.Time + b.period
 	if now := uint64(time.Now().Unix()); header.Time < now {
@@ -363,10 +360,10 @@ func (b *Backend) SealHash(header *types.Header) common.Hash {
 	return h
 }
 
-// CalcDifficulty is the round of the parent plus one.
+// CalcDifficulty: every block has difficulty 1, as for the other engines (the sync of the node assumes it). The head is not
+// chosen by the total difficulty: the engine owns it, and puts it back on the block of the highest QC.
 func (b *Backend) CalcDifficulty(headerChain consensus.ChainHeaderReader, time uint64, parent *types.Header) *big.Int {
-	pr, _ := parentRound(parent)
-	return new(big.Int).SetUint64(pr + 1)
+	return defaultDifficulty
 }
 
 // Seal waits on every validator (the miner builds again only when the head moves). The leader of a round whose
@@ -440,6 +437,11 @@ func (b *Backend) APIs(headerChain consensus.ChainHeaderReader) []rpc.API {
 
 // ProtocolOld implements consensus.BFT: the name and the message codes of the eth protocol the engine runs over.
 func (b *Backend) ProtocolOld() consensus.Protocol { return consensus.JolteonProtocol }
+
+// SyncSlack implements consensus.SyncSlack: a peer which is ahead by up to three blocks is in step (the head is the block of
+// the highest QC, which a validator learns of a little before or after another, and the 2-chain rule leaves two blocks
+// uncommitted).
+func (b *Backend) SyncSlack() uint64 { return 3 }
 
 // Close implements consensus.Engine.
 func (b *Backend) Close() error { return b.Stop() }

@@ -133,7 +133,7 @@ func (s *scene) tc(round uint64, high *types.JolteonQC, entries map[int]uint64) 
 func (s *scene) block(parent *types.Block, round uint64, qc *types.JolteonQC, tc *types.JolteonTC) *types.Block {
 	leader := int(round % uint64(len(s.h.hosts)))
 	header := &types.Header{ParentHash: parent.Hash(), Number: new(big.Int).Add(parent.Number(), big.NewInt(1)), GasLimit: 1, Root: parent.Root(),
-		Coinbase: s.h.addrs[leader], MixDigest: types.JolteonDigest, Difficulty: new(big.Int).SetUint64(qc.Round + 1), UncleHash: nilUncleHash,
+		Coinbase: s.h.addrs[leader], MixDigest: types.JolteonDigest, Difficulty: big.NewInt(1), UncleHash: nilUncleHash,
 		Time: parent.Time(), Extra: make([]byte, types.BFTExtraVanity)}
 	extra := &types.JolteonExtra{Round: round, QC: qc, TC: tc}
 	require.NoError(s.t, types.SetJolteonExtra(header, extra))
