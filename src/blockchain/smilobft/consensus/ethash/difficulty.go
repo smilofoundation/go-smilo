@@ -19,8 +19,8 @@ package ethash
 import (
 	"math/big"
 
-	"go-smilo/src/blockchain/smilobft/core/types"
 	"github.com/holiman/uint256"
+	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
 const (

@@ -8,6 +8,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/clique"
+	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/eth/ethconfig"
@@ -150,6 +151,7 @@ func TestEngineSectionsNamesEveryEngine(t *testing.T) {
 		{Jolteon: &params.JolteonConfig{}},
 		{MonadBFT: &params.MonadBFTConfig{}},
 		{FastHotStuff: &params.FastHotStuffConfig{}},
+		{PoW: &params.PoWConfig{}},
 	} {
 		got := engineSections(c)
 		if len(got) != 1 || got[0] != engineKeys[i] {
@@ -160,3 +162,52 @@ func TestEngineSectionsNamesEveryEngine(t *testing.T) {
 		t.Errorf("an empty ethash section is not an engine, got %v", got)
 	}
 }
+
+// The key `pow` is an engine: the real ethash, whatever PowMode the node config has, with the protocol of proof of work
+// (no eth/69), and it needs an Ethereum chain: noSmiloPay, and no isSmilo.
+func TestPoWKeyIsTheRealEngine(t *testing.T) {
+	c := &params.ChainConfig{ChainID: big.NewInt(7), NoSmiloPay: true, PoW: &params.PoWConfig{ECIP1099Block: big.NewInt(100)}}
+	for _, mode := range []ethconfig.Mode{ethconfig.ModeNormal, ethconfig.ModeFullFake, ethconfig.ModeFake} {
+		e, err := createEngine(t, c, mode)
+		if err != nil {
+			t.Fatalf("mode %d: %v", mode, err)
+		}
+		pow, ok := e.(*ethash.Ethash)
+		if !ok {
+			t.Fatalf("mode %d: engine %T", mode, e)
+		}
+		defer pow.Close()
+		if pow.ProtocolOld().Consensus != "pow" || pow.ProtocolOld().HasVersion(69) {
+			t.Fatalf("protocol %+v", pow.ProtocolOld())
+		}
+		// the real engine refuses a header with no seal, also on a chain of the faker modes
+		if err := pow.VerifyHeader(fakeHeaderChain{cfg: c}, &types.Header{Number: big.NewInt(1), ParentHash: common.Hash{1}}, true); err == nil {
+			t.Fatalf("mode %d: the engine of a pow chain accepted a header", mode)
+		}
+	}
+	for name, bad := range map[string]*params.ChainConfig{
+		"no noSmiloPay": {ChainID: big.NewInt(7), PoW: &params.PoWConfig{}},
+		"isSmilo":       {ChainID: big.NewInt(7), NoSmiloPay: true, IsSmilo: true, PoW: &params.PoWConfig{}},
+		"negative fork": {ChainID: big.NewInt(7), NoSmiloPay: true, PoW: &params.PoWConfig{ECIP1099Block: big.NewInt(-1)}},
+	} {
+		if e, err := createEngine(t, bad, ethconfig.ModeNormal); err == nil || e != nil {
+			t.Errorf("%s: engine %v, error %v", name, e, err)
+		}
+	}
+	// and it is one engine among the others
+	if err := checkEngineSections(&params.ChainConfig{PoW: &params.PoWConfig{}, QBFT: &params.QBFTConfig{}}); err == nil {
+		t.Fatal("pow and qbft in one genesis")
+	}
+	if got := engineSections(&params.ChainConfig{PoW: &params.PoWConfig{}}); len(got) != 1 || got[0] != "pow" {
+		t.Fatalf("sections %v", got)
+	}
+}
+
+// fakeHeaderChain is a chain reader with a config and no headers.
+type fakeHeaderChain struct {
+	consensus.ChainHeaderReader
+	cfg *params.ChainConfig
+}
+
+func (f fakeHeaderChain) Config() *params.ChainConfig                 { return f.cfg }
+func (f fakeHeaderChain) GetHeader(common.Hash, uint64) *types.Header { return nil }

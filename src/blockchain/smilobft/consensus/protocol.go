@@ -89,6 +89,14 @@ var (
 		Lengths:   map[uint]uint64{eth69: 18, eth68: 17, eth67: 17, eth65: 17},
 	}
 
+	// PoWProtocol has no eth/69: its status has no total difficulty, which the sync of a chain of proof of work needs.
+	PoWProtocol = Protocol{
+		Name:      "eth",
+		Consensus: "pow",
+		Versions:  []uint{eth68, eth67, eth65},
+		Lengths:   map[uint]uint64{eth68: 17, eth67: 17, eth65: 17},
+	}
+
 	FastHotStuffProtocol = Protocol{
 		Name:      "eth",
 		Consensus: "fasthotstuff",
@@ -151,6 +159,16 @@ type Protocol struct {
 	Versions []uint
 	// Number of implemented message corresponding to different protocol versions.
 	Lengths map[uint]uint64
+}
+
+// HasVersion tells whether the protocol of the engine has the version of eth.
+func (p Protocol) HasVersion(version uint) bool {
+	for _, v := range p.Versions {
+		if v == version {
+			return true
+		}
+	}
+	return false
 }
 
 // Enqueuer defines the interface to enqueue blocks to fetcher (Autonity 0.13.0 splits it from the Broadcaster)

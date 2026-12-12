@@ -39,6 +39,7 @@ import (
 	hotstuffBackend "go-smilo/src/blockchain/smilobft/consensus/hotstuff/backend"
 	fastHSBackend "go-smilo/src/blockchain/smilobft/consensus/fasthotstuff"
 	jolteonBackend "go-smilo/src/blockchain/smilobft/consensus/jolteon"
+	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	monadBackend "go-smilo/src/blockchain/smilobft/consensus/monadbft"
 	raftBackend "go-smilo/src/blockchain/smilobft/consensus/raft"
 	qbftBackend "go-smilo/src/blockchain/smilobft/consensus/qbft/backend"
@@ -651,7 +652,28 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 		return tendermintBackend.New(db, &tendermintConfig, nodeKey, consensusKey, vmConfig, stack.Config().TendermintServices(), evMux, ms, afdDispatchCh, stack.Logger()), nil
 	}
 
+	if chainConfig.PoW != nil {
+		return powEngine(stack, chainConfig, config)
+	}
+
 	return noEngineSectionEngine(chainConfig, config.PowMode)
+}
+
+// powEngine is the engine of a chain with the key `pow`: the real ethash (or Etchash, from the fork block of the config)
+// which checks the seal of every header. The caches and the datasets are in the directories of the node config. The mode
+// of the node config (PowMode) does not apply: a chain which names proof of work gets it, never a faker.
+func powEngine(stack *node.Node, chainConfig *params.ChainConfig, config *ethconfig.Config) (consensus.Engine, error) {
+	if err := chainConfig.CheckPoW(); err != nil {
+		return nil, err
+	}
+	cfg := config.Ethash
+	cfg.PowMode = ethash.ModeNormal
+	cfg.ECIP1099Block = chainConfig.PoW.ForkBlock()
+	if stack != nil {
+		cfg.CacheDir = stack.ResolvePath(cfg.CacheDir)
+	}
+	log.Warn("Proof of work activated", "chainConfig.PoW", chainConfig.PoW, "caches", cfg.CacheDir, "datasets", cfg.DatasetDir)
+	return ethash.New(cfg), nil
 }
 
 // APIs return the collection of RPC services the ethereum package offers.

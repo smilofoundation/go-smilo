@@ -12,6 +12,15 @@ import (
 // The eth protocol takes the number of message codes of a version from the
 // consensus engine (eth.MakeProtocols), and panics on a version the engine has none for. A new
 // version of the eth protocol has to reach every engine's table.
+func TestPoWProtocolHasNoETH69(t *testing.T) {
+	// the sync of a chain of proof of work needs the total difficulty of the status, which eth/69 has not
+	assert.False(t, consensus.PoWProtocol.HasVersion(eth.ETH69))
+	for _, v := range consensus.PoWProtocol.Versions {
+		assert.Contains(t, consensus.PoWProtocol.Lengths, v)
+	}
+	assert.Equal(t, uint64(eth.ReceiptsMsg+1), consensus.PoWProtocol.Lengths[eth.ETH68])
+}
+
 func TestEveryEngineHasEveryVersion(t *testing.T) {
 	for _, protocol := range []consensus.Protocol{
 		consensus.CliqueProtocol,

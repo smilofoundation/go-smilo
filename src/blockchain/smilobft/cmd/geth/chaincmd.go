@@ -375,6 +375,12 @@ func setupBFTDefaults(genesis *core.Genesis) {
 		}
 	}
 
+	if genesis.Config.PoW != nil {
+		if err := genesis.Config.CheckPoW(); err != nil {
+			utils.Fatalf("%v", err)
+		}
+	}
+
 	if genesis.Config.MonadBFT != nil {
 		if err := genesis.Config.MonadBFT.Check(); err != nil {
 			utils.Fatalf("%v", err)
