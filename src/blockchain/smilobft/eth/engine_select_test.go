@@ -113,6 +113,17 @@ func TestMoreThanOneEngineIsRefused(t *testing.T) {
 	}
 }
 
+// Raft and another engine in one genesis: refused, as every pair is.
+func TestRaftWithAnotherEngineIsRefused(t *testing.T) {
+	c := &params.ChainConfig{ChainID: big.NewInt(7), Raft: &params.RaftConfig{}, QBFT: &params.QBFTConfig{}}
+	if e, err := createEngine(t, c, ethconfig.ModeNormal); err == nil || e != nil {
+		t.Fatalf("raft and qbft together: got %v, %v", e, err)
+	}
+	if got := engineSections(c); len(got) != 2 || got[0] != "qbft" || got[1] != "raft" {
+		t.Fatalf("sections: %v", got)
+	}
+}
+
 // A named engine is created, and an empty ethash section next to it does not count as a second engine.
 func TestNamedEngineIsCreated(t *testing.T) {
 	c := &params.ChainConfig{ChainID: big.NewInt(7), Ethash: new(params.EthashConfig), Clique: &params.CliqueConfig{Period: 1, Epoch: 30000}}
@@ -133,6 +144,9 @@ func TestEngineSectionsNamesEveryEngine(t *testing.T) {
 		{SportDAO: &params.SportDAOConfig{}},
 		{Istanbul: &params.IstanbulConfig{}},
 		{Tendermint: &params.TendermintConfig{}},
+		{QBFT: &params.QBFTConfig{}},
+		{HotStuff: &params.HotStuffConfig{}},
+		{Raft: &params.RaftConfig{}},
 	} {
 		got := engineSections(c)
 		if len(got) != 1 || got[0] != engineKeys[i] {

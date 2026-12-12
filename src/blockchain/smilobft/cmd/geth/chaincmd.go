@@ -375,6 +375,15 @@ func setupBFTDefaults(genesis *core.Genesis) {
 		}
 	}
 
+	if genesis.Config.Raft != nil {
+		if err := genesis.Config.Raft.Check(); err != nil {
+			utils.Fatalf("%v", err)
+		}
+		if genesis.Config.Raft.BlockPeriod == 0 {
+			genesis.Config.Raft.BlockPeriod = 1
+		}
+	}
+
 	if genesis.Config.HotStuff != nil {
 		if genesis.Config.HotStuff.Epoch == 0 {
 			genesis.Config.HotStuff.Epoch = istanbul.DefaultConfig.Epoch
