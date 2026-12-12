@@ -6,10 +6,10 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"net"
 	"go-smilo/src/blockchain/smilobft/triedb"
 	"math"
 	"math/big"
+	"net"
 	"os"
 	"reflect"
 	"sync/atomic"
@@ -30,6 +30,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/events"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/router"
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -415,7 +416,6 @@ func TestBackendLastCommittedProposal(t *testing.T) {
 	})
 }
 
-
 // in this test, we can set n to 1, and it means we can process Istanbul and commit a
 // block by one node. Otherwise, if n is larger than 1, we have to generate
 // other fake events to process Istanbul.
@@ -437,7 +437,7 @@ func newBlockChainWithConfig(n int, modify func(config *params.ChainConfig)) (*c
 	b := New(memDB, nil, nodeKeys[0], consensusKeys[0], &vm.Config{}, nil, new(cmn.TypeMux), msgStore, afdDispatchCh, log.Root())
 	log.SetDefault(log.NewLogger(log.NewTerminalHandlerWithLevel(os.Stderr, log.LevelTrace, true)))
 
-	if err := b.SetStaticMembers(genesis.Config.ZBFT); err != nil {
+	if err := b.SetConfig(genesis.Config.ZBFT); err != nil {
 		panic(err)
 	}
 	genesis.MustCommit(memDB, triedb.NewDatabase(memDB, triedb.HashDefaults))
@@ -502,16 +502,21 @@ func getGenesisAndKeys(n int) (*core.Genesis, []*ecdsa.PrivateKey, []blst.Secret
 	genesis.Config.Tendermint = nil
 	genesis.Config.AutonityContractConfig = nil
 	genesis.Config.OracleContractConfig = nil
-	zbft := &params.ZBFTConfig{BlockPeriod: 1, EpochPeriod: 50}
+	zbft := &params.ZBFTConfig{BlockPeriod: 1, EpochPeriod: 50, SeatSize: big.NewInt(100), UnbondingPeriod: 10}
 	for i := range nodeKeys {
 		url := enode.AppendConsensusEndpoint("127.0.0.1", fmt.Sprint(30000+i), enode.NewV4(&nodeKeys[i].PublicKey, net.ParseIP("127.0.0.1"), 31000+i, 31000+i).URLv4())
-		zbft.Committee = append(zbft.Committee, params.ZBFTMember{Address: addrs[i], ConsensusKey: consensusKeys[i].PublicKey().Marshal(), Enode: url})
+		key := consensusKeys[i].PublicKey().Marshal()
+		zbft.Stakers = append(zbft.Stakers, params.ZBFTStaker{
+			Address: addrs[i], Seats: 1, ConsensusKey: key, Enode: url,
+			POP: consensusKeys[i].POPProof(staking.POPMessage(genesis.Config.ChainID, addrs[i], key)).Marshal(),
+		})
 	}
 	genesis.Config.ZBFT = zbft
 	genesis.Difficulty = defaultDifficulty
 	genesis.Nonce = emptyNonce.Uint64()
 	genesis.Mixhash = types.ZBFTDigest
 	genesis.Timestamp = 1
+	genesis.Config.IsGasRefunded = false
 	genesis.Config.SetDefaults()
 
 	return genesis, nodeKeys, consensusKeys

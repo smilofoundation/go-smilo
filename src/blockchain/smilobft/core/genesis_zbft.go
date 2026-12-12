@@ -1,40 +1,73 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
+	"go-smilo/src/blockchain/smilobft/core/state"
+	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
-// usesZBFT reports whether the genesis block has the committee of a ZBFT chain: the members of the config, with no
-// contract in the state.
+// usesZBFT reports whether the genesis block has the staking and the committee of a ZBFT chain: the stakers of the config,
+// with no contract in the state.
 func (g *Genesis) usesZBFT() bool {
 	return g.Config != nil && g.Config.ZBFT != nil
 }
 
-// ZBFTEpoch is the epoch of the genesis block of a ZBFT chain: the committee of the config (each member has one
-// seat, so one vote), the first epoch ending after the epoch period, and the parameters of the fees.
-func ZBFTEpoch(cfg *params.ZBFTConfig) (*types.Epoch, error) {
-	if err := cfg.Check(); err != nil {
-		return nil, err
+// ZBFTStakingParams are the parameters of the native staking of a chain.
+func ZBFTStakingParams(config *params.ChainConfig) *staking.Params {
+	return &staking.Params{ChainID: config.ChainID, SeatSize: config.ZBFT.SeatSize, UnbondingPeriod: config.ZBFT.UnbondingPeriod, MaxCommitteeSize: config.ZBFT.MaxCommittee()}
+}
+
+// initZBFTStaking writes the stakers of the genesis into the state of the staking account and gives the account the coin of
+// their seats (the initial stake: it is not taken from an account). The alloc of the genesis must not give coin to the account.
+func (g *Genesis) initZBFTStaking(statedb *state.StateDB) error {
+	cfg := g.Config.ZBFT
+	if acct, ok := g.Alloc[staking.Address]; ok && (acct.Balance != nil && acct.Balance.Sign() != 0 || len(acct.Storage) != 0 || len(acct.Code) != 0) {
+		return errors.New("zbft: the alloc of the genesis gives something to the staking account: its coin is the seats of the stakers")
 	}
-	members := make([]types.CommitteeMember, len(cfg.Committee))
-	for i, m := range cfg.Committee {
-		members[i] = types.CommitteeMember{
-			Address:           m.Address,
-			VotingPower:       big.NewInt(1),
-			ConsensusKeyBytes: append([]byte(nil), m.ConsensusKey...),
-		}
+	p := ZBFTStakingParams(g.Config)
+	regs := make([]staking.Register, len(cfg.Stakers))
+	total := new(big.Int)
+	for i, s := range cfg.Stakers {
+		regs[i] = staking.Register{Address: s.Address, Seats: s.Seats, Key: s.ConsensusKey, POP: s.POP, Enode: s.Enode}
+		total.Add(total, new(big.Int).Mul(new(big.Int).SetUint64(s.Seats), cfg.SeatSize))
 	}
-	types.SortCommitteeMembers(members)
-	committee := &types.Committee{Members: members}
+	if err := staking.InitGenesis(statedb, p, regs); err != nil {
+		return err
+	}
+	coin, overflow := uint256.FromBig(total)
+	if overflow {
+		return errors.New("zbft: the stake of the genesis does not fit 256 bits")
+	}
+	statedb.AddBalance(staking.Address, coin, big.NewInt(0), tracing.BalanceIncreaseGenesisBalance)
+	return nil
+}
+
+// ZBFTCommitteeFromMembers is the committee of an epoch from the stakers: one vote for each seat, in the order of the
+// staking. It fails if a key is not a BLS key.
+func ZBFTCommitteeFromMembers(members []staking.Member) (*types.Committee, error) {
+	list := make([]types.CommitteeMember, len(members))
+	for i, m := range members {
+		list[i] = types.CommitteeMember{Address: m.Address, VotingPower: new(big.Int).SetUint64(m.Seats), ConsensusKeyBytes: append([]byte(nil), m.Key...)}
+	}
+	committee := &types.Committee{Members: list}
 	if err := committee.Enrich(); err != nil {
-		return nil, fmt.Errorf("zbft: the committee of the genesis is not valid: %w", err)
+		return nil, fmt.Errorf("zbft: the committee is not valid: %w", err)
 	}
+	return committee, nil
+}
+
+// ZBFTEpoch is the epoch of the genesis block of a ZBFT chain: the committee of the stakers, the first epoch ending after
+// the epoch period, and the parameters of the fees.
+func ZBFTEpoch(cfg *params.ZBFTConfig, committee *types.Committee) *types.Epoch {
 	period := cfg.EpochPeriod
 	if period == 0 {
 		period = DefaultZBFTEpochPeriod
@@ -45,7 +78,7 @@ func ZBFTEpoch(cfg *params.ZBFTConfig) (*types.Epoch, error) {
 		NextEpochBlock:     new(big.Int).SetUint64(period),
 		OmissionDelta:      new(big.Int).SetUint64(params.DefaultOmissionAccountabilityConfig.Delta),
 		Eip1559:            zbftEip1559(),
-	}, nil
+	}
 }
 
 // DefaultZBFTEpochPeriod is the number of blocks of an epoch when the config has none.

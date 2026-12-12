@@ -991,51 +991,95 @@ func (c *MonadBFTConfig) String() string {
 }
 
 // ZBFTConfig is the consensus engine config for ZBFT (consensus/zbft, issue 252): the Tendermint algorithm with native
-// staking (no Autonity contract). In this state of the engine the committee is the one of the genesis.
+// staking in seats of the native coin (no Autonity contract, no operator key, no mint). The stakers of the genesis make the
+// first committee; later stakers bond with a transaction to the staking account (params.ZBFTStakingAddress).
 type ZBFTConfig struct {
 	BlockPeriod    uint64 `json:"block-period"`    // The least time between two blocks, in seconds (default 1)
 	RequestTimeout uint64 `json:"request-timeout"` // Not used by the core yet (the timeouts of the round are the ones of Tendermint)
 	EpochPeriod    uint64 `json:"epoch-period"`    // The number of blocks of an epoch (default 1800)
 
-	// Committee is the committee of the genesis block: the members, with the address of the node key, the BLS key
-	// of the consensus key and the enode of the node (the network is the one of the ACN, which has no address list on
-	// chain yet).
-	Committee []ZBFTMember `json:"committee"`
+	SeatSize         *big.Int `json:"seat-size"`          // the coin of one seat, in wei
+	UnbondingPeriod  uint64   `json:"unbonding-period"`   // the blocks between an unbond and the release of its coin
+	MaxCommitteeSize uint64   `json:"max-committee-size"` // at most this many stakers are in the committee (default 100)
+
+	// Stakers are the stakers of the genesis block. Their coin is the balance of the staking account of the genesis (seats x
+	// seat size, taken from nothing: it is the initial stake), so the alloc of the genesis must not give coin to it.
+	Stakers []ZBFTStaker `json:"stakers"`
 }
 
-// ZBFTMember is a member of the genesis committee.
-type ZBFTMember struct {
+// ZBFTStaker is a staker of the genesis.
+type ZBFTStaker struct {
 	Address      common.Address `json:"address"`
+	Seats        uint64         `json:"seats"`
 	ConsensusKey hexutil.Bytes  `json:"consensusKey"` // the public key of the BLS consensus key, 48 bytes
-	Enode        string         `json:"enode"`
+	POP          hexutil.Bytes  `json:"pop"`          // the proof of possession of the key, 96 bytes (consensus/zbft/staking.POPMessage)
+	Enode        string         `json:"enode"`        // with the endpoint of the consensus network (the acn query)
 }
 
-// Check refuses a config which cannot tolerate a fault (two or three members), lists an address or a key twice, or
-// has a key which is not a BLS public key.
+// DefaultZBFTMaxCommitteeSize is the size of the committee when the config has none.
+const DefaultZBFTMaxCommitteeSize = 100
+
+// Check refuses a config which cannot tolerate a fault (two or three stakers), lists an address or a key twice, has no seat
+// size, or has a staker with a key or a proof of the wrong size. The proofs and the enodes are checked by the genesis builder.
 func (c *ZBFTConfig) Check() error {
-	if n := len(c.Committee); n != 1 && n < 4 {
-		return fmt.Errorf("zbft: the committee needs one member or at least four, the genesis has %d", n)
+	if c.SeatSize == nil || c.SeatSize.Sign() <= 0 {
+		return errors.New("zbft: seat-size is needed (the coin of one seat, in wei)")
+	}
+	if n := len(c.Stakers); n != 1 && n < 4 {
+		return fmt.Errorf("zbft: the genesis needs one staker or at least four, it has %d", n)
 	}
 	addrs := map[common.Address]bool{}
 	keys := map[string]bool{}
-	for i, m := range c.Committee {
+	for i, m := range c.Stakers {
 		if m.Address == (common.Address{}) {
-			return fmt.Errorf("zbft: the member %d has the zero address", i)
+			return fmt.Errorf("zbft: the staker %d has the zero address", i)
 		}
 		if addrs[m.Address] {
 			return fmt.Errorf("zbft: the address %s is listed twice", m.Address.Hex())
 		}
 		addrs[m.Address] = true
+		if m.Seats == 0 {
+			return fmt.Errorf("zbft: the staker %s has no seats", m.Address.Hex())
+		}
 		if len(m.ConsensusKey) != 48 {
 			return fmt.Errorf("zbft: the consensus key of %s is %d bytes, a BLS public key has 48", m.Address.Hex(), len(m.ConsensusKey))
+		}
+		if len(m.POP) != 96 {
+			return fmt.Errorf("zbft: the proof of possession of %s is %d bytes, it has 96", m.Address.Hex(), len(m.POP))
 		}
 		if keys[string(m.ConsensusKey)] {
 			return fmt.Errorf("zbft: the consensus key of %s is used twice", m.Address.Hex())
 		}
 		keys[string(m.ConsensusKey)] = true
 		if m.Enode == "" {
-			return fmt.Errorf("zbft: the member %s has no enode", m.Address.Hex())
+			return fmt.Errorf("zbft: the staker %s has no enode", m.Address.Hex())
 		}
+	}
+	return nil
+}
+
+// MaxCommittee is the size of the committee, with the default.
+func (c *ZBFTConfig) MaxCommittee() int {
+	if c.MaxCommitteeSize == 0 {
+		return DefaultZBFTMaxCommitteeSize
+	}
+	return int(c.MaxCommitteeSize)
+}
+
+// CheckZBFT refuses a chain which cannot pay the tip of a transaction to the miner (isGasRefunded) and a chain which has
+// the contracts of Tendermint next to the native staking.
+func (c *ChainConfig) CheckZBFT() error {
+	if c.ZBFT == nil {
+		return nil
+	}
+	if err := c.ZBFT.Check(); err != nil {
+		return err
+	}
+	if c.IsGasRefunded {
+		return errors.New("zbft: isGasRefunded must be false: with it the tip of a transaction goes back to its sender and nothing is left to pay (rewards are the fees)")
+	}
+	if c.Tendermint != nil || c.AutonityContractConfig != nil {
+		return errors.New("zbft: a ZBFT chain has no Autonity contract")
 	}
 	return nil
 }

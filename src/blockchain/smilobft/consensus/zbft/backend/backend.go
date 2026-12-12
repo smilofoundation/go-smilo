@@ -159,7 +159,8 @@ type Backend struct {
 	jailingCh           chan common.Address
 
 	zbft                *params.ZBFTConfig             // the config of the genesis (SetStaticMembers)
-	enodes              map[common.Address]*enode.Node // the enodes of the members of the committee
+	enodes              map[common.Address]*enode.Node // the enodes of the members of the committee (read from the staking state)
+	enodesMu            sync.Mutex
 	proposedBlockHash   common.Hash
 	sealMu              sync.Mutex
 	coreStarting        atomicBool

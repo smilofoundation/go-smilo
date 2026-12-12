@@ -347,7 +347,10 @@ func (evm *EVM) Call(caller common.Address, addr common.Address, input []byte, g
 		evm.Context.Transfer(evm.StateDB, caller, addr, value, evm.Context.BlockNumber)
 		log.Trace("EVM.Call, Transfer, ", "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value, "smiloReadOnly", evm.smiloReadOnly)
 	}
-	if isPrecompile {
+	if evm.chainConfig.ZBFT != nil && addr == params.ZBFTStakingAddress && !syscall {
+		// the native staking of a ZBFT chain: not a precompile, it needs the value and the callee
+		ret, gas, err = evm.runZBFTStaking(caller, input, gas, value)
+	} else if isPrecompile {
 		ret, gas, err = RunPrecompiledContract(p, input, gas, evm.Context.BlockNumber.Uint64(), evm, caller)
 	} else {
 		// Initialise a new contract and set the code that is to be used by the EVM.

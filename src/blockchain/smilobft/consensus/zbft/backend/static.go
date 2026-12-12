@@ -3,45 +3,66 @@ package backend
 import (
 	"errors"
 	"fmt"
-	"github.com/ethereum/go-ethereum/common"
 	"math/big"
 
+	"github.com/ethereum/go-ethereum/common"
+
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
-// The committee of a ZBFT chain is, in this state of the engine, the one of the genesis: every epoch has it again. What the
-// Autonity contract does for Tendermint chains (ends an epoch, tells the config) is done here in Go, with no contract
-// and no receipt.
+// What the Autonity contract does for Tendermint chains (ends an epoch, makes the committee, tells the config) is done here
+// in Go for a ZBFT chain, from the state of the staking account (consensus/zbft/staking), with no contract and no receipt.
 
-// SetStaticMembers gives the engine the config of the genesis: the enodes of the committee and the length of the epoch.
-func (sb *Backend) SetStaticMembers(cfg *params.ZBFTConfig) error {
+// SetConfig gives the engine the config of the chain: the parameters of the staking and the length of the epoch.
+func (sb *Backend) SetConfig(cfg *params.ZBFTConfig) error {
 	if cfg == nil {
 		return errors.New("zbft: no config")
 	}
-	enodes := make(map[common.Address]*enode.Node, len(cfg.Committee))
-	for _, m := range cfg.Committee {
-		// the endpoint of the consensus network (the `acn` query of the url), not the one of the eth protocol
-		n, err := enode.ParseACNV4(m.Enode)
-		if err != nil {
-			return fmt.Errorf("zbft: the enode of %s is not valid: %w", m.Address.Hex(), err)
-		}
-		enodes[m.Address] = n
-	}
 	sb.zbft = cfg
-	sb.enodes = enodes
+	sb.enodesMu.Lock()
+	sb.enodes = map[common.Address]*enode.Node{}
+	sb.enodesMu.Unlock()
 	return nil
 }
 
-// EnodesOf are the enodes of the members of the committee.
+// stakingParams are the parameters of the staking of the chain.
+func (sb *Backend) stakingParams() *staking.Params {
+	return core.ZBFTStakingParams(sb.blockchain.Config())
+}
+
+// EnodesOf are the enodes of the members of the committee, read from the staking state of the head (an enode is registered
+// once and does not change, so what was read is kept).
 func (sb *Backend) EnodesOf(committee *types.Committee) []*enode.Node {
 	var out []*enode.Node
+	var db *state.StateDB
 	for _, m := range committee.Members {
-		if n, ok := sb.enodes[m.Address]; ok {
-			out = append(out, n)
+		sb.enodesMu.Lock()
+		n, ok := sb.enodes[m.Address]
+		sb.enodesMu.Unlock()
+		if !ok {
+			if db == nil {
+				var err error
+				if db, _, err = sb.blockchain.StateAt(sb.blockchain.CurrentBlock().Root); err != nil {
+					sb.logger.Error("The state of the head for the enodes of the committee", "err", err)
+					return out
+				}
+			}
+			parsed, err := enode.ParseACNV4NoResolve(staking.EnodeOf(db, m.Address))
+			if err != nil {
+				sb.logger.Error("The enode of a member of the committee does not parse", "member", m.Address, "err", err)
+				continue
+			}
+			n = parsed
+			sb.enodesMu.Lock()
+			sb.enodes[m.Address] = n
+			sb.enodesMu.Unlock()
 		}
+		out = append(out, n)
 	}
 	return out
 }
@@ -53,11 +74,13 @@ func (sb *Backend) epochPeriod() uint64 {
 	return core.DefaultZBFTEpochPeriod
 }
 
-// finalizeNative ends the block: the epoch of the next blocks if this one is the last of its epoch (the same committee,
-// for now), and the config of the chain, which every block gives.
-func (sb *Backend) finalizeNative(header *types.Header) (*types.Epoch, *types.ContractsConfig, error) {
+// finalizeNative ends the block, on the state after its transactions: the epoch of the next blocks if this one is the last of
+// its epoch, and the config of the chain, which every block gives. The committee of the next epoch is the one of the
+// staking; it can not fail: if the staking gives no committee which a BFT network can run (it is checked when a staker
+// unbonds, so this is a safety net) or a key which does not decode, the committee stays the one of the epoch before.
+func (sb *Backend) finalizeNative(header *types.Header, db *state.StateDB) (*types.Epoch, *types.ContractsConfig, error) {
 	if sb.zbft == nil {
-		return nil, nil, errors.New("zbft: the engine has no config of the genesis")
+		return nil, nil, errors.New("zbft: the engine has no config of the chain")
 	}
 	n := header.Number.Uint64()
 	cfg := core.ZBFTContractsConfig(sb.zbft, sb.blockchain.Genesis().GasLimit())
@@ -68,14 +91,26 @@ func (sb *Backend) finalizeNative(header *types.Header) (*types.Epoch, *types.Co
 	if info.Epoch.NextEpochBlock.Uint64() != n {
 		return nil, cfg, nil
 	}
+	committee := info.Epoch.Committee.Copy()
+	if members := staking.Committee(db, sb.stakingParams()); validCommitteeSize(len(members)) {
+		if next, err := core.ZBFTCommitteeFromMembers(members); err == nil {
+			committee = next
+		} else {
+			sb.logger.Error("The committee of the staking is not valid: the committee of the epoch before stays", "err", err)
+		}
+	} else {
+		sb.logger.Error("The staking has no committee for a BFT network: the committee of the epoch before stays", "members", len(members))
+	}
 	return &types.Epoch{
-		Committee:          info.Epoch.Committee.Copy(),
+		Committee:          committee,
 		PreviousEpochBlock: new(big.Int).Set(info.EpochBlock),
 		NextEpochBlock:     new(big.Int).SetUint64(n + sb.epochPeriod()),
 		OmissionDelta:      new(big.Int).Set(info.Epoch.OmissionDelta),
 		Eip1559:            info.Epoch.Eip1559,
 	}, cfg, nil
 }
+
+func validCommitteeSize(n int) bool { return n == 1 || n >= 4 }
 
 // epochAtBoundary is the epoch which holds the height when the chain has not got it yet: the parent is the block which
 // ended the epoch, and its header has it.

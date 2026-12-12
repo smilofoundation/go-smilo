@@ -1,0 +1,168 @@
+package vm
+
+import (
+	"errors"
+	"math/big"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
+
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
+	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/params"
+)
+
+// The native staking of ZBFT chains (issue 252) is the account params.ZBFTStakingAddress: a transaction (or a call) to it with
+// the coin of the seats bonds, one without value unbonds or claims. It is not a precompile of the table: a precompile does not
+// see the value or the callee, and CALLCODE, DELEGATECALL and STATICCALL would run it too. Only evm.Call comes here, and a
+// call to the account by the others reaches an account with no code, which does nothing.
+//
+// The input is an operation byte and its fields:
+//
+//	0x01 bond:   flag (1 byte: 1 = first bond), then if flag is 1: consensus key (48), proof of possession (96), the length
+//	             of the enode (2 bytes, big endian) and the enode; the value of the call is the coin of the seats
+//	0x02 unbond: the number of seats (8 bytes, big endian), no value
+//	0x03 claim:  nothing, no value
+const (
+	StakingOpBond   = 0x01
+	StakingOpUnbond = 0x02
+	StakingOpClaim  = 0x03
+
+	stakingGasBond     = 250_000 // two pairings for the proof, the writes of the record
+	stakingGasUnbond   = 80_000
+	stakingGasClaim    = 60_000
+	stakingGasPerEntry = 10_000
+)
+
+var (
+	stakingBondTopic    = crypto.Keccak256Hash([]byte("Bond(address,uint256)"))
+	stakingUnbondTopic  = crypto.Keccak256Hash([]byte("Unbond(address,uint256)"))
+	stakingClaimTopic   = crypto.Keccak256Hash([]byte("Claim(address,uint256)"))
+	errStakingPrivate   = errors.New("staking: the staking account is public only")
+	errStakingReadOnly  = errors.New("staking: the call is read only")
+	errStakingInput     = errors.New("staking: the input is not valid")
+	errStakingNoValue   = errors.New("staking: this operation takes no value")
+	errStakingBalance   = errors.New("staking: the account has less coin than it owes")
+	errStakingNoChanges = errors.New("staking: the chain is not a ZBFT chain")
+)
+
+// stakingParams are the parameters of the chain for the staking.
+func (evm *EVM) stakingParams() (*staking.Params, error) {
+	z := evm.chainConfig.ZBFT
+	if z == nil {
+		return nil, errStakingNoChanges
+	}
+	return &staking.Params{ChainID: evm.chainConfig.ChainID, SeatSize: z.SeatSize, UnbondingPeriod: z.UnbondingPeriod, MaxCommitteeSize: z.MaxCommittee()}, nil
+}
+
+// revertWith is a failed call which keeps its leftover gas: the error is ErrExecutionReverted, the reason is the output.
+func revertWith(gas uint64, reason error) ([]byte, uint64, error) {
+	return []byte(reason.Error()), gas, ErrExecutionReverted
+}
+
+// runZBFTStaking is the call of the staking account. The coin of the call has been moved to the account already; an error
+// reverts the call (the coin goes back with it).
+func (evm *EVM) runZBFTStaking(caller common.Address, input []byte, gas uint64, value *uint256.Int) ([]byte, uint64, error) {
+	// public only: the state which the call runs on must be the public state (the flag isPrivate of Call says that the account
+	// exists in the private state, which for a chain with no private state is the public one)
+	if any(evm.StateDB) != any(evm.publicState) || evm.smiloReadOnly || evm.readOnly {
+		return revertWith(gas, errStakingPrivate)
+	}
+	p, err := evm.stakingParams()
+	if err != nil {
+		return revertWith(gas, err)
+	}
+	if len(input) == 0 {
+		return revertWith(gas, errStakingInput)
+	}
+	height := evm.Context.BlockNumber.Uint64()
+	db := evm.StateDB
+	switch input[0] {
+	case StakingOpBond:
+		if gas < stakingGasBond {
+			return nil, 0, ErrOutOfGas
+		}
+		gas -= stakingGasBond
+		if value.IsZero() || len(input) < 2 {
+			return revertWith(gas, errStakingInput)
+		}
+		var key, pop []byte
+		var enode string
+		rest := input[2:]
+		switch input[1] {
+		case 0:
+			if len(rest) != 0 {
+				return revertWith(gas, errStakingInput)
+			}
+		case 1:
+			if len(rest) < 48+96+2 {
+				return revertWith(gas, errStakingInput)
+			}
+			key, pop = rest[:48], rest[48:144]
+			n := int(rest[144])<<8 | int(rest[145])
+			if n == 0 || n > staking.MaxEnodeSize || len(rest) != 146+n {
+				return revertWith(gas, errStakingInput)
+			}
+			enode = string(rest[146:])
+		default:
+			return revertWith(gas, errStakingInput)
+		}
+		if err := staking.Bond(db, p, caller, value.ToBig(), key, pop, enode); err != nil {
+			return revertWith(gas, err)
+		}
+		evm.stakingLog(stakingBondTopic, caller, value.ToBig())
+		return nil, gas, nil
+	case StakingOpUnbond:
+		if gas < stakingGasUnbond {
+			return nil, 0, ErrOutOfGas
+		}
+		gas -= stakingGasUnbond
+		if !value.IsZero() {
+			return revertWith(gas, errStakingNoValue)
+		}
+		if len(input) != 9 {
+			return revertWith(gas, errStakingInput)
+		}
+		seats := new(big.Int).SetBytes(input[1:]).Uint64()
+		if err := staking.Unbond(db, p, caller, seats, height); err != nil {
+			return revertWith(gas, err)
+		}
+		evm.stakingLog(stakingUnbondTopic, caller, new(big.Int).SetUint64(seats))
+		return nil, gas, nil
+	case StakingOpClaim:
+		cost := stakingGasClaim + stakingGasPerEntry*staking.QueueLen(db, caller)
+		if gas < cost {
+			return nil, 0, ErrOutOfGas
+		}
+		gas -= cost
+		if !value.IsZero() {
+			return revertWith(gas, errStakingNoValue)
+		}
+		if len(input) != 1 {
+			return revertWith(gas, errStakingInput)
+		}
+		amount, _, err := staking.Claim(db, p, caller, height)
+		if err != nil {
+			return revertWith(gas, err)
+		}
+		// the account owes the coin: its balance is at least what it owes (the surplus is a donation nobody can claim)
+		a, overflow := uint256.FromBig(amount)
+		if overflow || db.GetBalance(staking.Address).Cmp(a) < 0 {
+			return revertWith(gas, errStakingBalance)
+		}
+		evm.Context.Transfer(db, staking.Address, caller, a, evm.Context.BlockNumber)
+		evm.stakingLog(stakingClaimTopic, caller, amount)
+		return nil, gas, nil
+	}
+	return revertWith(gas, errStakingInput)
+}
+
+func (evm *EVM) stakingLog(topic common.Hash, staker common.Address, n *big.Int) {
+	evm.StateDB.AddLog(&types.Log{
+		Address:     params.ZBFTStakingAddress,
+		Topics:      []common.Hash{topic, common.BytesToHash(staker.Bytes())},
+		Data:        common.BigToHash(n).Bytes(),
+		BlockNumber: evm.Context.BlockNumber.Uint64(),
+	})
+}

@@ -16,9 +16,17 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/stretchr/testify/require"
 
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/ethclient"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
+	"go-smilo/src/blockchain/smilobft/params"
+)
+
+const (
+	zbftEpochPeriod     = 30
+	zbftUnbondingPeriod = 10
+	seatSize            = 1000000000000000000 // one coin
 )
 
 // startZBFT starts the validators of a ZBFT network on real processes: the committee is the one of the genesis, the nodes
@@ -104,6 +112,7 @@ func checkZBFTChain(t *testing.T, nodes []*node, blocks int64) {
 			if number == 0 {
 				require.NotNil(t, header.Epoch, "the genesis block has the epoch")
 				require.Equal(t, len(nodes), header.Epoch.Committee.Len())
+				require.Equal(t, int64(len(nodes)), header.Epoch.Committee.TotalVotingPower().Int64(), "a seat each")
 				continue
 			}
 			require.True(t, committee[header.Coinbase], "block %d: the proposer %s is not in the committee", number, header.Coinbase)
@@ -118,13 +127,15 @@ func checkZBFTChain(t *testing.T, nodes []*node, blocks int64) {
 
 func writeZBFTGenesis(t *testing.T, dir string, nodes []*node) string {
 	alloc := map[string]interface{}{}
-	var committee []map[string]interface{}
+	var stakers []map[string]interface{}
 	for _, n := range nodes {
 		// the enode has the endpoint of the consensus network (acn) too
 		url := enode.AppendConsensusEndpoint("127.0.0.1", fmt.Sprint(n.acnPort),
 			enode.NewV4(&n.key.PublicKey, net.ParseIP("127.0.0.1"), n.p2pPort, n.p2pPort).URLv4())
-		committee = append(committee, map[string]interface{}{
-			"address": n.address.Hex(), "consensusKey": hexutil.Encode(n.blsKey.PublicKey().Marshal()), "enode": url,
+		key := n.blsKey.PublicKey().Marshal()
+		stakers = append(stakers, map[string]interface{}{
+			"address": n.address.Hex(), "seats": 1, "consensusKey": hexutil.Encode(key), "enode": url,
+			"pop": hexutil.Encode(n.blsKey.POPProof(staking.POPMessage(big.NewInt(chainID), n.address, key)).Marshal()),
 		})
 		alloc[n.address.Hex()] = map[string]string{"balance": "0x100000000000000000000000000000000"}
 	}
@@ -133,12 +144,87 @@ func writeZBFTGenesis(t *testing.T, dir string, nodes []*node) string {
 		"config": map[string]interface{}{
 			"chainId": chainID, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
 			"byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
-			"isSmilo": true, "isGas": true, "isGasRefunded": true,
-			"zbft": map[string]interface{}{"block-period": 1, "epoch-period": 30, "committee": committee},
+			"isSmilo": true, "isGas": true, "isGasRefunded": false,
+			"zbft": map[string]interface{}{
+				"block-period": 1, "epoch-period": zbftEpochPeriod, "seat-size": seatSize, "unbonding-period": zbftUnbondingPeriod, "stakers": stakers,
+			},
 		},
 		"difficulty": "0x1",
 		"gasLimit":   "0x20000000",
 		"alloc":      alloc,
 	})
 	return path
+}
+
+// The staking works through transactions to the staking account: a staker bonds more seats, one unbond is refused (it would
+// leave three stakers) and one is accepted, the coin comes back with a claim after the unbonding period, and the committee
+// of the next epoch has the seats which the staking has then.
+func TestZBFTStaking(t *testing.T) {
+	nw := startZBFT(t)
+	nodes := nw.nodes
+	waitForBlock(t, nodes, 3)
+	staker := nodes[0]
+	account := func(a common.Address, tag string) *big.Int {
+		var b hexutil.Big
+		require.NoError(t, nodes[1].client.Call(&b, "eth_getBalance", a, tag))
+		return b.ToInt()
+	}
+	coin := big.NewInt(seatSize)
+	send := func(from *node, value *big.Int, data string, status uint64) txReceipt {
+		return sendAndWaitStatus(t, nodes, indexOf(nodes, from), map[string]interface{}{
+			"from": from.address, "to": params.ZBFTStakingAddress, "value": hexutil.EncodeBig(value), "data": data, "gas": "0x7a120", "gasPrice": "0x3b9aca00",
+		}, status)
+	}
+	base := account(params.ZBFTStakingAddress, "latest")
+	require.Equal(t, new(big.Int).Mul(big.NewInt(4), coin), base, "the stake of the genesis: four seats")
+
+	// bond two more seats
+	send(staker, new(big.Int).Mul(big.NewInt(2), coin), "0x0100", 1)
+	require.Equal(t, new(big.Int).Mul(big.NewInt(6), coin), account(params.ZBFTStakingAddress, "latest"))
+	// half a seat is refused: the coin goes back
+	before := account(params.ZBFTStakingAddress, "latest")
+	send(staker, new(big.Int).Div(coin, big.NewInt(2)), "0x0100", 0)
+	require.Equal(t, before, account(params.ZBFTStakingAddress, "latest"))
+	// a staker with one seat can not leave: four stakers would be three
+	send(nodes[1], big.NewInt(0), "0x020000000000000001", 0)
+	// the staker with three seats unbonds one
+	unbonded := send(staker, big.NewInt(0), "0x020000000000000001", 1)
+	require.Equal(t, new(big.Int).Mul(big.NewInt(6), coin), account(params.ZBFTStakingAddress, "latest"), "the coin waits in the queue")
+	// a claim before the unbonding period is refused
+	send(staker, big.NewInt(0), "0x03", 0)
+
+	// the epoch which starts after block 30 has the seats: 3 - 1 = 2 for the staker, 1 for the others
+	waitForBlock(t, nodes, 31)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	header, err := ethclient.NewClient(nodes[2].client).HeaderByNumber(ctx, big.NewInt(30))
+	require.NoError(t, err)
+	require.NotNil(t, header.Epoch, "block 30 ends the epoch")
+	power := map[common.Address]int64{}
+	for _, m := range header.Epoch.Committee.Members {
+		power[m.Address] = m.VotingPower.Int64()
+	}
+	require.Equal(t, int64(2), power[staker.address])
+	for _, n := range nodes[1:] {
+		require.Equal(t, int64(1), power[n.address])
+	}
+
+	// the coin comes back after the unbonding period
+	waitForBlock(t, nodes, unbonded.BlockNumber.ToInt().Uint64()+zbftUnbondingPeriod+1)
+	claimBefore := account(staker.address, "latest")
+	send(staker, big.NewInt(0), "0x03", 1)
+	require.Equal(t, new(big.Int).Mul(big.NewInt(5), coin), account(params.ZBFTStakingAddress, "latest"), "the seat left the account")
+	require.True(t, account(staker.address, "latest").Cmp(new(big.Int).Add(claimBefore, new(big.Int).Div(coin, big.NewInt(2)))) > 0, "the coin of a seat went back to the staker")
+	// the chain went on through all of it
+	waitForBlock(t, nodes, 45)
+	checkZBFTChain(t, nodes, 40)
+}
+
+func indexOf(nodes []*node, n *node) int {
+	for i := range nodes {
+		if nodes[i] == n {
+			return i
+		}
+	}
+	return -1
 }

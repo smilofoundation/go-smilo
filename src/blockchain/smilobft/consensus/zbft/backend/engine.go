@@ -495,11 +495,11 @@ func (sb *Backend) FinalizeAndAssemble(chain consensus.ChainReader, header *type
 func (sb *Backend) AutonityContractFinalize(
 	header *types.Header,
 	_ consensus.ChainReader,
-	_ *state.StateDB,
+	db *state.StateDB,
 	_ []*types.Transaction,
 	_ []*types.Receipt,
 ) (*types.Receipt, *types.Epoch, *types.ContractsConfig, error) {
-	epoch, contractsConfig, err := sb.finalizeNative(header)
+	epoch, contractsConfig, err := sb.finalizeNative(header, db)
 	if err != nil {
 		sb.logger.Error("ZBFT finalize", "err", err)
 		return nil, nil, nil, err

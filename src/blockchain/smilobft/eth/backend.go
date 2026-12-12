@@ -657,7 +657,7 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 			}
 		}()
 		engine := zbftBackend.New(db, &zbftCfg, nodeKey, consensusKey, vmConfig, nil, evMux, nil, drain, stack.Logger())
-		if err := engine.SetStaticMembers(chainConfig.ZBFT); err != nil {
+		if err := engine.SetConfig(chainConfig.ZBFT); err != nil {
 			return nil, err
 		}
 		return engine, nil

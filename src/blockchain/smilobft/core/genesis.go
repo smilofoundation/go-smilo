@@ -42,6 +42,7 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/holiman/uint256"
 
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/ethdb"
@@ -477,7 +478,7 @@ func (g *Genesis) toBlock(db ethdb.Database, tdb *triedb.Database) (*types.Block
 	}
 
 	if g.usesZBFT() {
-		if err := g.Config.ZBFT.Check(); err != nil {
+		if err := g.Config.CheckZBFT(); err != nil {
 			return nil, err
 		}
 		if err := g.SetBFT(); err != nil {
@@ -533,12 +534,15 @@ func (g *Genesis) toBlock(db ethdb.Database, tdb *triedb.Database) (*types.Block
 	}
 
 	if g.usesZBFT() {
-		// the committee of a ZBFT chain is the one of the config: no contract, nothing in the state for it
-		zepoch, err := ZBFTEpoch(g.Config.ZBFT)
+		// the stake of a ZBFT chain is in the state of the staking account, and the committee is made from it: no contract
+		if err := g.initZBFTStaking(statedb); err != nil {
+			return nil, err
+		}
+		committee, err := ZBFTCommitteeFromMembers(staking.Committee(statedb, ZBFTStakingParams(g.Config)))
 		if err != nil {
 			return nil, err
 		}
-		epoch = zepoch
+		epoch = ZBFTEpoch(g.Config.ZBFT, committee)
 	}
 
 	root := statedb.IntermediateRoot(false)
@@ -789,7 +793,7 @@ func (g *Genesis) SetBFT() error {
 	} else if g.Config.ZBFT != nil {
 		g.Mixhash = types.ZBFTDigest
 
-		log.Info("Genesis, starting ZBFT consensus", "committee", len(g.Config.ZBFT.Committee))
+		log.Info("Genesis, starting ZBFT consensus", "committee", len(g.Config.ZBFT.Stakers))
 	} else {
 		log.Warn("Genesis, core/genesis.go, SetBFT(), consensus invalid for call or AutonityContractConfig is nil, is this right ? ", "g.Config", g.Config)
 	}
