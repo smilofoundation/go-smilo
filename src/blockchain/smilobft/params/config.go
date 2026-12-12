@@ -998,8 +998,14 @@ func (c *ChainConfig) CheckPoW() error {
 	if c.IsSmilo {
 		return errors.New("pow: a chain of proof of work has no \"isSmilo\"")
 	}
-	if c.PoW.ECIP1099Block != nil && c.PoW.ECIP1099Block.Sign() < 0 {
-		return errors.New("pow: ecip1099Block is negative")
+	if fork := c.PoW.ECIP1099Block; fork != nil {
+		if fork.Sign() < 0 || !fork.IsUint64() {
+			return errors.New("pow: ecip1099Block is negative or does not fit in 64 bits")
+		}
+		// the epoch of the dataset must begin at the fork block, or the epoch the engine predicts for the next blocks is another one
+		if fork.Uint64()%60000 != 0 {
+			return errors.New("pow: ecip1099Block must be a multiple of 60000 (the new epoch length): the fork block is the start of an epoch")
+		}
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package eth
 
 import (
+	"strings"
 	"errors"
 	"github.com/ethereum/go-ethereum/common"
 	"math/big"
@@ -166,7 +167,7 @@ func TestEngineSectionsNamesEveryEngine(t *testing.T) {
 // The key `pow` is an engine: the real ethash, whatever PowMode the node config has, with the protocol of proof of work
 // (no eth/69), and it needs an Ethereum chain: noSmiloPay, and no isSmilo.
 func TestPoWKeyIsTheRealEngine(t *testing.T) {
-	c := &params.ChainConfig{ChainID: big.NewInt(7), NoSmiloPay: true, PoW: &params.PoWConfig{ECIP1099Block: big.NewInt(100)}}
+	c := &params.ChainConfig{ChainID: big.NewInt(7), NoSmiloPay: true, PoW: &params.PoWConfig{ECIP1099Block: big.NewInt(120000)}}
 	for _, mode := range []ethconfig.Mode{ethconfig.ModeNormal, ethconfig.ModeFullFake, ethconfig.ModeFake, ethconfig.ModeTest} {
 		e, err := createEngine(t, c, mode)
 		if err != nil {
@@ -180,9 +181,16 @@ func TestPoWKeyIsTheRealEngine(t *testing.T) {
 		if pow.ProtocolOld().Consensus != "pow" || pow.ProtocolOld().HasVersion(69) {
 			t.Fatalf("protocol %+v", pow.ProtocolOld())
 		}
-		// the real engine refuses a header with no seal, also on a chain of the faker modes
-		if err := pow.VerifyHeader(fakeHeaderChain{cfg: c}, &types.Header{Number: big.NewInt(1), ParentHash: common.Hash{1}}, true); err == nil {
-			t.Fatalf("mode %d: the engine of a pow chain accepted a header", mode)
+		// the real engine refuses a header which is right in everything but its seal, also with the PowMode of the fakers: the
+		// error is the one of the seal (a faker would take it, an unknown parent would give another error)
+		parent := &types.Header{Number: big.NewInt(0), Time: 1000, Difficulty: big.NewInt(131072), GasLimit: 8_000_000, UncleHash: types.EmptyUncleHash}
+		child := &types.Header{
+			Number: big.NewInt(1), ParentHash: parent.Hash(), Time: 1010, GasLimit: 8_000_000, UncleHash: types.EmptyUncleHash,
+			Difficulty: ethash.CalcDifficulty(c, 1010, parent),
+		}
+		err = pow.VerifyHeader(fakeHeaderChain{cfg: c, parent: parent}, child, true)
+		if err == nil || !(strings.Contains(err.Error(), "invalid mix digest") || strings.Contains(err.Error(), "invalid proof-of-work")) {
+			t.Fatalf("mode %d: the engine of a pow chain did not refuse the seal of a header: %v", mode, err)
 		}
 	}
 	for name, bad := range map[string]*params.ChainConfig{
@@ -203,11 +211,17 @@ func TestPoWKeyIsTheRealEngine(t *testing.T) {
 	}
 }
 
-// fakeHeaderChain is a chain reader with a config and no headers.
+// fakeHeaderChain is a chain reader with a config and one header, the parent.
 type fakeHeaderChain struct {
 	consensus.ChainHeaderReader
-	cfg *params.ChainConfig
+	cfg    *params.ChainConfig
+	parent *types.Header
 }
 
 func (f fakeHeaderChain) Config() *params.ChainConfig                 { return f.cfg }
-func (f fakeHeaderChain) GetHeader(common.Hash, uint64) *types.Header { return nil }
+func (f fakeHeaderChain) GetHeader(hash common.Hash, number uint64) *types.Header {
+	if f.parent != nil && f.parent.Hash() == hash && f.parent.Number.Uint64() == number {
+		return f.parent
+	}
+	return nil
+}

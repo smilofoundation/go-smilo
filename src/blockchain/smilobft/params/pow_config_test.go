@@ -26,9 +26,16 @@ func TestPoWConfig(t *testing.T) {
 		"no noSmiloPay": {PoW: &PoWConfig{}},
 		"isSmilo":       {NoSmiloPay: true, IsSmilo: true, PoW: &PoWConfig{}},
 		"negative":      {NoSmiloPay: true, PoW: &PoWConfig{ECIP1099Block: big.NewInt(-5)}},
+		"not an epoch":  {NoSmiloPay: true, PoW: &PoWConfig{ECIP1099Block: big.NewInt(100000)}},
+		"over 64 bits":  {NoSmiloPay: true, PoW: &PoWConfig{ECIP1099Block: new(big.Int).Lsh(big.NewInt(60000), 64)}},
 	} {
 		if err := bad.CheckPoW(); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+	for _, ok := range []int64{0, 60000, 2_520_000, 11_700_000} {
+		if err := (&ChainConfig{NoSmiloPay: true, PoW: &PoWConfig{ECIP1099Block: big.NewInt(ok)}}).CheckPoW(); err != nil {
+			t.Errorf("fork block %d refused: %v", ok, err)
 		}
 	}
 	if err := (&ChainConfig{}).CheckPoW(); err != nil {

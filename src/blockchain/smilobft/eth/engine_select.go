@@ -18,7 +18,7 @@ import (
 var engineKeys = []string{"clique", "sport", "sportDAO", "istanbul", "tendermint", "qbft", "hotstuff", "raft", "jolteon", "monadbft", "fasthotstuff", "pow"}
 
 // ErrNoProofOfWork is the error of a PowMode which asks for the real proof of work (the test and the shared modes).
-var ErrNoProofOfWork = errors.New("PowMode asks for proof of work, which go-smilo does not have: use a consensus engine in the genesis config")
+var ErrNoProofOfWork = errors.New("PowMode asks for proof of work, without the pow key in the genesis config: add pow (with noSmiloPay), or use another consensus engine")
 
 // ErrNoEngine is the error of a chain which names no engine and has no terminal total difficulty: the node would not
 // check the headers of its blocks.

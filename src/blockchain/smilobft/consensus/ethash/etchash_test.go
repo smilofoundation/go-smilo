@@ -20,7 +20,7 @@ func TestEpochLengthSwitchesAtTheForkBlock(t *testing.T) {
 	f := fork(11_700_000)
 	for _, tt := range []struct {
 		block, length uint64
-		ecip         *uint64
+		ecip          *uint64
 	}{
 		{0, 30000, nil}, {11_699_999, 30000, f}, {11_700_000, 60000, f}, {11_700_001, 60000, f}, {50_000_000, 60000, f}, {50_000_000, 30000, nil},
 	} {
@@ -106,6 +106,11 @@ func TestRemoveOldFilesOfEveryLength(t *testing.T) {
 		"cache-R23-30000-5-aaaaaaaaaaaaaaaa", "cache-R23-30000-380-bbbbbbbbbbbbbbbb", "cache-R23-30000-389-cccccccccccccccc",
 		"cache-R23-60000-195-dddddddddddddddd", "cache-R23-60000-196-eeeeeeeeeeeeeeee", "cache-R23-60000-196-eeeeeeeeeeeeeeee.tmp123",
 		"full-R23-30000-5-aaaaaaaaaaaaaaaa", "cache-R22-30000-5-old", "notours",
+		"cache-R23-1-1-my-notes.txt", "cache-R23-30000-18446744073709551615-ffffffffffffffff", "cache-R23-60000-194-ffffffffffffffff",
+	}
+	// 194*60000 = 11,640,000 is exactly the horizon: it goes (the epochs which start at or before it)
+	if err := os.Mkdir(filepath.Join(dir, "cache-R23-30000-2-adir"), 0o755); err != nil {
+		t.Fatal(err)
 	}
 	for _, n := range names {
 		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o644); err != nil {
@@ -124,6 +129,9 @@ func TestRemoveOldFilesOfEveryLength(t *testing.T) {
 		"cache-R23-30000-5-aaaaaaaaaaaaaaaa": false, "cache-R23-30000-380-bbbbbbbbbbbbbbbb": false,
 		"cache-R23-30000-389-cccccccccccccccc": true, "cache-R23-60000-195-dddddddddddddddd": true, "cache-R23-60000-196-eeeeeeeeeeeeeeee": true,
 		"cache-R23-60000-196-eeeeeeeeeeeeeeee.tmp123": true, "full-R23-30000-5-aaaaaaaaaaaaaaaa": true, "cache-R22-30000-5-old": true, "notours": true,
+		// not made by the engine: a name with a short seed, a directory, an epoch which overflows, a file at the horizon
+		"cache-R23-1-1-my-notes.txt": true, "cache-R23-30000-2-adir": true, "cache-R23-30000-18446744073709551615-ffffffffffffffff": true,
+		"cache-R23-60000-194-ffffffffffffffff": false,
 	} {
 		if left[n] != want {
 			t.Errorf("%s: kept %v, want %v", n, left[n], want)

@@ -19,12 +19,12 @@
 }
 ```
 
-- `pow.ecip1099Block`: the fork block of Etchash. Null or absent: Ethash, epochs of 30000 blocks for ever. A number: from that block an epoch has 60000 blocks (Ethereum Classic mainnet 11,700,000, Mordor 2,520,000). It is a fork of the chain: a node refuses a config which moves it once the chain is past it.
-- `noSmiloPay: true` is required: with SmiloPay the miner gets no fee and the fees of the transactions are in a currency which proof of work does not mint. `geth init` sets `isSmilo` to false for such a chain. A genesis with `isSmilo: true` is refused.
+- `pow.ecip1099Block`: the fork block of Etchash. Null or absent: Ethash, epochs of 30000 blocks for ever. A number: from that block an epoch has 60000 blocks (Ethereum Classic mainnet 11,700,000, Mordor 2,520,000); it must be a multiple of 60000, the start of an epoch. It is a fork of the chain: a node refuses a config which moves it once the chain is past it.
+- `noSmiloPay: true` is required: with SmiloPay the miner gets no fee and the fees of the transactions are in a currency which proof of work does not mint. `geth init` sets `isSmilo` to false for such a chain (as for every chain with `noSmiloPay`); a node refuses to start with a stored config of `pow` which has `isSmilo` true.
 - The difficulty of the genesis is at least 131072. The rules of the difficulty are those of the forks of the config (homestead, byzantium, constantinople, muir glacier, london); Arrow Glacier and Gray Glacier are not there, so a chain which runs past block 9.7 million with the bomb of London gets slow.
 - A genesis which names `pow` and another engine is refused by the node.
-- Mine with `--mine --miner.etherbase <address> --miner.threads <n>`. The node mines with the CPU. **The first dataset is about 1 GB and takes a while to make**, and stopping the miner waits for it. The caches (about 16 MB at the start, 128 KB more for each epoch) and the datasets go to the directories of the node config (`Ethash.CacheDir`, `Ethash.DatasetDir`): `geth makecache <block> <dir> [etchash fork block]` and `geth makedag ...` make them before.
-- The node speaks eth/68 on such a chain (and 67, 65), not eth/69: the status of eth/69 has no total difficulty, which the sync of a chain of proof of work needs.
+- Mine with `--mine --miner.etherbase <address> --miner.threads <n>`. The node mines with the CPU. **The first dataset is about 1 GB (2.6 GB at the epoch of the fork of Etchash on Ethereum Classic) and takes a while to make**, and stopping the miner waits for it. The caches (about 16 MB at the start, 128 KB more for each epoch) and the datasets go to the directories of the node config (`Ethash.CacheDir`, `Ethash.DatasetDir`): `geth makecache <block> <dir> [etchash fork block]` and `geth makedag ...` make them before.
+- The node speaks eth/68 only on such a chain, not eth/69: the status of eth/69 has no total difficulty, which the sync of a chain of proof of work needs.
 - A developer network can use the tiny dataset: `PowMode = 2` in the config file of the node (`[Eth]`). The seals are searched and checked, but there is no security in them: the node says so.
 - `debug.seedHash(n)` is the seed of the epoch of block `n` (the epoch of the chain, not the block number divided by 30000).
 

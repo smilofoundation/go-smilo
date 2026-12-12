@@ -411,7 +411,11 @@ func removeOld(dir, prefix string, cur epochKey, limit int) {
 		}
 		length, err1 := strconv.ParseUint(parts[2], 10, 64)
 		epoch, err2 := strconv.ParseUint(parts[3], 10, 64)
-		if err1 != nil || err2 != nil || length == 0 {
+		if err1 != nil || err2 != nil || length == 0 || epoch > math.MaxInt64/length {
+			continue
+		}
+		// only the files the engine makes: a regular file (or its temporary file) whose name ends with the 8 bytes of the seed
+		if info, err := os.Lstat(file); err != nil || !info.Mode().IsRegular() || len(parts[4]) < 16 {
 			continue
 		}
 		if int64(epoch*length) <= horizon {
@@ -599,6 +603,9 @@ func NewShared() *Ethash {
 
 // Close closes the exit channel to notify all backend threads exiting.
 func (ethash *Ethash) Close() error {
+	if ethash.hashrate != nil {
+		ethash.hashrate.Stop() // a meter is in the registry of the metrics until it is stopped
+	}
 	return ethash.StopRemoteSealer()
 }
 
