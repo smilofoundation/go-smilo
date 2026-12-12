@@ -52,8 +52,9 @@ type fakeHost struct {
 	blocks    map[common.Hash]*types.Block
 	head      *types.Block
 	finalized uint64
-	heads     int // the number of times the head was set
-	stores    int // the number of times StoreBlock was called
+	heads     int  // the number of times the head was set
+	stores    int  // the number of times StoreBlock was called
+	noVerify  bool // StoreBlock does not check the header rules: the core is tested on its own
 	state     []byte
 	stateErr  error
 
@@ -114,8 +115,10 @@ func (f *fakeHost) StoreBlock(b *types.Block) error {
 	if parent == nil {
 		return consensus.ErrUnknownAncestor
 	}
-	if err := f.b.verifyHeader(stubChain{h: f}, b.Header(), nil); err != nil {
-		return err
+	if !f.noVerify {
+		if err := f.b.verifyHeader(stubChain{h: f}, b.Header(), nil); err != nil {
+			return err
+		}
 	}
 	f.mu.Lock()
 	f.blocks[b.Hash()] = b

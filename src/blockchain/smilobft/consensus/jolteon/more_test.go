@@ -216,6 +216,14 @@ func TestHeaderRules(t *testing.T) {
 		err := b.verifyHeader(chain, tc.h, nil)
 		assert.True(t, errors.Is(err, tc.want), "%s: %v", name, err)
 	}
+	// a TC of a round below the parent's: the round after it is not above the parent's
+	b2 := s.block(b1, 2, qc1, nil)
+	require.NoError(t, s.rec.StoreBlock(b2))
+	b3 := s.block(b2, 3, s.qc(b2, 2, q...), nil)
+	require.NoError(t, s.rec.StoreBlock(b3))
+	oldTC := s.tc(1, &types.JolteonQC{Hash: s.h.genesis.Hash()}, map[int]uint64{1: 0, 2: 0, 3: 0})
+	back := s.block(b3, 2, s.qc(b3, 3, q...), oldTC)
+	assert.True(t, errors.Is(b.verifyHeader(chain, back.Header(), nil), errInvalidRound), "round 2 after the TC of round 1, on a parent of round 3")
 	// the QC: of another block, too few signatures, a signature of a stranger, the same signature twice
 	wrongHash := &types.JolteonQC{Round: 1, Hash: common.Hash{1}, Sigs: qc1.Sigs}
 	assert.Error(t, b.verifyHeader(chain, mk(2, wrongHash, nil, nil), nil))

@@ -347,3 +347,63 @@ func TestProposalChecks(t *testing.T) {
 	s.propose(far)
 	assert.Empty(t, s.votes())
 }
+
+// The voting rule of the core, alone: the host does not check the header, so a proposal which the rules of the header would refuse
+// reaches the core, which must not vote for it either.
+func TestVotingRuleOfTheCoreAlone(t *testing.T) {
+	s := newScene(t, 4)
+	s.rec.noVerify = true
+	q := s.quorum()
+	g := s.qc(s.h.genesis, 0)
+	b1 := s.block(s.h.genesis, 1, g, nil)
+	s.propose(b1)
+	require.Len(t, s.votes(), 1)
+	qc1 := s.qc(b1, 1, q...)
+
+	// the validators timed out in round 2: this one is in round 3, and a proposal of round 3 with the QC of round 1 and no TC is not
+	// the round after its QC
+	s.c.mu.Lock()
+	s.c.processTCLocked(s.tc(2, qc1, map[int]uint64{1: 1, 2: 1, 3: 1}), s.h.addrs[1])
+	s.c.mu.Unlock()
+	require.Equal(t, uint64(3), s.round())
+	gap := s.block(b1, 3, qc1, nil)
+	s.propose(gap)
+	assert.Empty(t, s.votes(), "no TC in the block and not the round after the QC")
+
+	// round 4 after the TC of round 3 which has seen the QC of round 2: a block with the QC of round 1 is below it
+	b2 := s.block(b1, 2, qc1, nil)
+	require.NoError(t, s.rec.StoreBlock(b2))
+	qc2 := s.qc(b2, 2, q...)
+	tc3 := s.tc(3, qc2, map[int]uint64{1: 2, 2: 2, 3: 1})
+	low := s.block(b1, 4, qc1, tc3)
+	s.propose(low)
+	assert.Empty(t, s.votes(), "the QC of the proposal is below the highest QC of the TC")
+	assert.Equal(t, uint64(4), s.round())
+	ok := s.block(b2, 4, qc2, tc3)
+	s.propose(ok)
+	assert.Len(t, s.votes(), 1, "with the QC the TC has seen it is voted for")
+
+	// a QC of round 0 on a block which is not on the genesis is not the genesis QC: with a TC which has seen nothing it would pass the rule
+	tc4 := s.tc(4, &types.JolteonQC{Hash: s.h.genesis.Hash()}, map[int]uint64{1: 0, 2: 0, 3: 0})
+	fake := s.block(ok, 5, &types.JolteonQC{Round: 0, Hash: ok.Hash()}, tc4)
+	s.propose(fake)
+	assert.Empty(t, s.votes(), "the genesis QC is for the block on the genesis")
+}
+
+// A proposal which the leader sent but another validator sealed is not voted for (the seal is checked by the core before it executes).
+func TestProposalWithAnotherSeal(t *testing.T) {
+	s := newScene(t, 4)
+	s.rec.noVerify = true
+	b1 := s.block(s.h.genesis, 1, s.qc(s.h.genesis, 0), nil)
+	h := b1.Header()
+	e, _ := types.ExtractJolteonExtra(h)
+	e.Seal = nil
+	require.NoError(t, types.SetJolteonExtra(h, e))
+	hash, _ := types.JolteonSealHash(h)
+	e.Seal, _ = crypto.Sign(hash.Bytes(), s.h.hosts[3].key)
+	require.NoError(t, types.SetJolteonExtra(h, e))
+	s.propose(types.NewBlockWithHeader(h))
+	assert.Empty(t, s.votes())
+	s.propose(b1)
+	assert.Len(t, s.votes(), 1, "the same block with the seal of its leader")
+}

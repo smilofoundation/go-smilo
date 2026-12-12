@@ -131,7 +131,7 @@ func TestNoProposalBelowTheTC(t *testing.T) {
 	s.c.mu.Lock()
 	s.c.advanceLocked(4, tc) // round 4 is led by validator 0: this one
 	s.c.mu.Unlock()
-	prop := s.block(b1, 4, s.qc(s.h.genesis, 0), tc)
+	prop := s.block(s.h.genesis, 4, s.qc(s.h.genesis, 0), tc)
 	assert.Error(t, s.c.Propose(prop), "the QC of this leader (round 0) is below the QC of the TC (1)")
 	snap := s.c.Snapshot()
 	assert.False(t, snap.Proposed)
