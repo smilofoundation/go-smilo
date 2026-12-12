@@ -27,8 +27,8 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 )
 
-// The header of a FastHotStuff chain (consensus/fasthotstuff), FastHotStuff of Gelashvili, Kokoris-Kogias, Sonnino, Spiegelman and Xiang
-// (arXiv 2106.10362, Section 3). The extra data is 32 bytes of vanity and the RLP of FastHotStuffExtra: the round of the
+// The header of a Fast-HotStuff chain (consensus/fasthotstuff), Fast-HotStuff of Jalalzai, Niu, Feng and Gai (arXiv 2010.11454 v10)
+// on the chain of Jolteon (arXiv 2106.10362, Section 3): the timeout certificate is the AggQC. The extra data is 32 bytes of vanity and the RLP of FastHotStuffExtra: the round of the
 // block, the quorum certificate (QC) of its parent, the timeout certificate (TC) of the round before when the proposer
 // entered the round by it, and the signature of the proposer. The hash of the block is the hash of the whole header:
 // it is the id which the votes sign. The coinbase is the proposer, which is the leader of the round.

@@ -59,8 +59,8 @@ func TestTwinsAttackOnTheEarlyFastHotStuffManuscript(t *testing.T) {
 	r8 := b.block(r4, 8, qc4, tc7)
 	qc8 := b.qc(r8, 8, q...)
 	r9 := b.block(r8, 9, qc8, nil)
-	// A, C and D time out in round 9: C with the QC of round 6 (it holds R7), A and D with the QC of round 3
-	tc9 := b.tc(9, qc6, map[int]uint64{0: 3, 3: 3, 2: 6})
+	// A, C and D time out in round 9: C with the QC of round 6 (it holds R7), A and D with the QC of round 4 (they got R8)
+	tc9 := b.tc(9, qc6, map[int]uint64{0: 4, 3: 4, 2: 6})
 	r10 := b.block(r6, 10, qc6, tc9)
 	qc10 := b.qc(r10, 10, q...)
 	r11 := b.block(r10, 11, qc10, nil)

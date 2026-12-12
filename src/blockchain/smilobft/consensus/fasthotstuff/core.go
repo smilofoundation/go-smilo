@@ -14,9 +14,11 @@
 // You should have received a copy of the GNU Lesser General Public License
 // along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
 
-// Package fasthotstuff is the FastHotStuff consensus engine (Gelashvili, Kokoris-Kogias, Sonnino, Spiegelman, Xiang, arXiv 2106.10362,
-// Section 3): chained, with the 2-chain commit rule, votes to the leader of the next round, and timeouts which make a
-// timeout certificate. The core is the protocol, the backend puts it on the node.
+// Package fasthotstuff is the Fast-HotStuff consensus engine (Jalalzai, Niu, Feng, Gai, arXiv 2010.11454 v10, pipelined
+// form): chained, with the 2-chain commit rule (a direct chain), votes to the leader of the next round, and the view
+// change of Fast-HotStuff: the first timeout of a round goes to the leader of the next round, which proves with an
+// aggregated QC (here the timeout certificate of Jolteon, arXiv 2106.10362, whose chain this engine is) that it extends the
+// highest QC. The core is the protocol, the backend puts it on the node.
 package fasthotstuff
 
 import (
@@ -723,7 +725,7 @@ func (c *Core) handleProposalLocked(from common.Address, b *types.Block, e *type
 		return // nothing to vote: and a block of a validator which proposes many in its round is not executed
 	}
 	if c.qcHigh.Round < e.QC.Round {
-		return // the QC of the proposal could not be taken (its block is missing or does not pass): no vote on what is not held
+		return // defence in depth (no test reaches it alone: the parent hash of the QC and the header rules refuse the same cases): no vote on a QC this validator did not take
 	}
 	ok := r == e.QC.Round+1
 	if !ok && e.TC != nil {
