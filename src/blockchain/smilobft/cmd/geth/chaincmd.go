@@ -375,6 +375,15 @@ func setupBFTDefaults(genesis *core.Genesis) {
 		}
 	}
 
+	if genesis.Config.Jolteon != nil {
+		if err := genesis.Config.Jolteon.Check(); err != nil {
+			utils.Fatalf("%v", err)
+		}
+		if genesis.Config.Jolteon.BlockPeriod == 0 {
+			genesis.Config.Jolteon.BlockPeriod = 1
+		}
+	}
+
 	if genesis.Config.Raft != nil {
 		if err := genesis.Config.Raft.Check(); err != nil {
 			utils.Fatalf("%v", err)

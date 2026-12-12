@@ -2573,7 +2573,10 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 		status, proctime, usedGas := res.status, res.procTime, res.usedGas
 
 		if !setHead {
-			// We did not setHead, so we don't have any stats to update
+			// We did not setHead, so we don't have any stats to update. The processing time still counts for the flush of
+			// the trie: an engine which keeps its blocks as side blocks until they are certified (Jolteon) never gets
+			// a canonical insert, and without this the state would only be written when the memory is full.
+			bc.gcproc += proctime
 			bc.log.Info("Inserted block", "number", block.Number(), "hash", block.Hash(), "txs", len(block.Transactions()), "elapsed", common.PrettyDuration(time.Since(start)))
 			return it.index, nil
 		}

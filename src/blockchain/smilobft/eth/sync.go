@@ -17,6 +17,7 @@
 package eth
 
 import (
+	"go-smilo/src/blockchain/smilobft/consensus"
 	"math/big"
 	"time"
 
@@ -164,6 +165,11 @@ func (cs *chainSyncer) nextSyncOp() *chainSyncOp {
 		return nil
 	}
 	op := peerToSyncOp(mode, peer, ourNumber, ourTD)
+	if s, ok := cs.handler.chain.Engine().(consensus.SyncSlack); ok && op.td.Cmp(new(big.Int).Add(ourTD, new(big.Int).SetUint64(s.SyncSlack()))) <= 0 {
+		// the peer is ahead by what the engine takes for in step: a certificate which it has seen before this node did
+		cs.postSyncedEvent()
+		return nil
+	}
 	if op.td.Cmp(ourTD) <= 0 {
 		// we are synced with our current peerset
 		// notify miner about it if not yet done (so consensus can be started if needed)
