@@ -90,6 +90,37 @@ func TestClassicDifficultyOfRealBlocks(t *testing.T) {
 
 // The rules of ECIP-1017 with the numbers of the ECIP and of the real chain (the miner of a block of the era k got 5 x 0.8^k).
 func TestClassicRewardsOfTheEras(t *testing.T) {
+	// the eras far from the first ones, exact (the reward is 5e18 x 4^era / 5^era in one division): the worked value of an era is computed
+	// here with the formula, not with the code under test
+	for _, era := range []int64{6, 21, 99, 150, 199} {
+		want := new(big.Int).Exp(big.NewInt(4), big.NewInt(era), nil)
+		want.Mul(want, big.NewInt(5e18))
+		want.Div(want, new(big.Int).Exp(big.NewInt(5), big.NewInt(era), nil))
+		number := new(big.Int).Add(new(big.Int).Mul(big.NewInt(era), big.NewInt(5_000_000)), big.NewInt(1))
+		got, _ := ClassicRewards(params.ClassicChainConfig, &types.Header{Number: number}, nil)
+		if got.ToBig().Cmp(want) != 0 {
+			t.Errorf("era %d: reward %s, want %s", era, got, want)
+		}
+		if era >= 150 && got.IsZero() == (want.Sign() != 0) {
+			t.Errorf("era %d: zero or not", era)
+		}
+	}
+	// an era of the length 1 is the one of core-geth (the era of the block n is n), a length of 0 or less has no era
+	if got := ClassicEra(big.NewInt(7), big.NewInt(1)); got != 7 {
+		t.Errorf("era length 1: %d", got)
+	}
+	if got := ClassicEra(big.NewInt(7), big.NewInt(0)); got != 0 {
+		t.Errorf("era length 0: %d", got)
+	}
+	// the first block of ECIP-1017 later than the first era: the block of ECIP-1017 is in the era which is its own (3.2 ETC at the
+	// block 5 with eras of 2), not the 5 ETC of before
+	late := &params.ChainConfig{PoW: &params.PoWConfig{Classic: &params.ClassicConfig{ECIP1017Block: big.NewInt(5), ECIP1017EraRounds: big.NewInt(2)}}}
+	if r, _ := ClassicRewards(late, &types.Header{Number: big.NewInt(5)}, nil); r.Cmp(uint256.NewInt(3_200_000_000_000_000_000)) != 0 {
+		t.Errorf("the block of ECIP-1017 at the era 2: %s", r)
+	}
+	if r, _ := ClassicRewards(late, &types.Header{Number: big.NewInt(4)}, nil); r.Cmp(uint256.NewInt(5_000_000_000_000_000_000)) != 0 {
+		t.Errorf("the block before ECIP-1017: %s", r)
+	}
 	mainnet := params.ClassicChainConfig
 	eth := func(s string) *uint256.Int {
 		v, _ := new(big.Int).SetString(s, 10)
@@ -157,7 +188,17 @@ func TestClassicRewardsOfTheEras(t *testing.T) {
 // The balances of the real blocks of Mordor (an archive node): the miner of a block without transactions gets exactly the reward
 // of our rules, an uncle miner his reward. The blocks are of every era, with 0, 1 and 2 uncles when the sample has them.
 func TestClassicRewardsOfRealMordorBlocks(t *testing.T) {
-	raw, err := os.ReadFile("testdata/mordor-rewards.json")
+	testClassicRewardsOfRealBlocks(t, "mordor-rewards.json", params.MordorChainConfig, 20)
+}
+
+// The same on the main network of Ethereum Classic (an archive node): the eras 0 to 5, the first block of an era, blocks with uncles.
+func TestClassicRewardsOfRealEthereumClassicBlocks(t *testing.T) {
+	testClassicRewardsOfRealBlocks(t, "etc-rewards.json", params.ClassicChainConfig, 40)
+}
+
+func testClassicRewardsOfRealBlocks(t *testing.T, file string, config *params.ChainConfig, min int) {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/" + file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +225,7 @@ func TestClassicRewardsOfRealMordorBlocks(t *testing.T) {
 		for _, u := range r.Uncles {
 			uncles = append(uncles, &types.Header{Number: new(big.Int).SetUint64(u.Number), Coinbase: u.Miner})
 		}
-		winner, uncleRewards := ClassicRewards(params.MordorChainConfig, header, uncles)
+		winner, uncleRewards := ClassicRewards(config, header, uncles)
 		want := map[common.Address]*big.Int{r.Miner: winner.ToBig()}
 		for i, u := range r.Uncles {
 			if want[u.Miner] == nil {
@@ -210,7 +251,7 @@ func TestClassicRewardsOfRealMordorBlocks(t *testing.T) {
 			withUncles++
 		}
 	}
-	if checked < 20 {
+	if checked < min {
 		t.Fatalf("only %d blocks checked", checked)
 	}
 	t.Logf("%d blocks checked, %d with uncles", checked, withUncles)

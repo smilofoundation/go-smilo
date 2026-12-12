@@ -85,12 +85,15 @@ var (
 	maxClassicEra = uint64(200)
 )
 
-// ClassicEra is the era of a block for the length of an era (ECIP-1017: the era 0 are the blocks 1..eraRounds).
+// ClassicEra is the era of a block for the length of an era (ECIP-1017: the era 0 are the blocks 1..eraRounds). It is the function of
+// core-geth (GetBlockEra): the block less its rest in the era, divided by the length (the same as (number-1)/eraRounds for a length of
+// 2 or more).
 func ClassicEra(number, eraRounds *big.Int) uint64 {
 	if number.Sign() < 1 || eraRounds.Sign() < 1 {
 		return 0
 	}
-	era := new(big.Int).Sub(number, big1)
+	rest := new(big.Int).Mod(new(big.Int).Sub(number, big1), eraRounds)
+	era := new(big.Int).Sub(number, rest)
 	era.Div(era, eraRounds)
 	if !era.IsUint64() || era.Uint64() > maxClassicEra {
 		return maxClassicEra

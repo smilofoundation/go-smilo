@@ -1,6 +1,6 @@
 # Proof of work (`pow`)
 
-**TLDR:** real proof of work as a consensus engine: Ethash, or Etchash (the epoch length of ECIP-1099, the one of Ethereum Classic) from a fork block. It is the genesis key `pow`. Every header is checked: the seal, the difficulty, the time. A chain of proof of work is an Ethereum chain: `noSmiloPay` is required, `isSmilo` is refused. Not built: the chain config of Ethereum Classic (its block rewards, forks and difficulty rules) and a sync with its network: see issue #250 (track B). The engine was removed in v1.17.11.5 because nothing could start it (the default was a faker which accepted every block); it is back with a key which starts it, and with the bugs that were in the dead code fixed.
+**TLDR:** real proof of work as a consensus engine: Ethash, or Etchash (the epoch length of ECIP-1099, the one of Ethereum Classic) from a fork block. It is the genesis key `pow`. Every header is checked: the seal, the difficulty, the time. A chain of proof of work is an Ethereum chain: `noSmiloPay` is required, `isSmilo` is refused. It has the rules of Ethereum Classic as an option (`pow.classic`, `--classic`, `--mordor`): see the section below for what was checked against the real chains, and how far the syncs went. The engine was removed in v1.17.11.5 because nothing could start it (the default was a faker which accepted every block); it is back with a key which starts it, and with the bugs that were in the dead code fixed.
 
 ## Switch it on
 
@@ -33,11 +33,44 @@
 - The epoch has 60000 blocks from the fork block, instead of 30000. The epoch number is the block number divided by the epoch length, and the sizes of the cache and the dataset come from the epoch number, so they grow half as fast.
 - The seed of an epoch keeps counting in 30000 blocks (`seedHash` hashes `2 x epoch` times for an epoch of 60000): the seeds do not overlap.
 - The caches and datasets are kept by (epoch, length), and their files are named `cache-R23-<length>-<epoch>-<seed>`: the epoch 195 of 30000 blocks and the one of 60000 blocks are different things.
-- **No test vector of a real Ethereum Classic block was found** (the etchash repositories have none): the code is tested against the numbers of the ECIP, not against a block of that chain. Do not claim compatibility with Ethereum Classic before a replay of its blocks passed.
+- The seals of real blocks of Ethereum Classic (8 headers before and after the fork block, from two public RPC endpoints) verify with Etchash, and the post-fork ones do not with Ethash epochs (`consensus/ethash/etc_vectors_test.go`).
+
+## Ethereum Classic (`pow.classic`, `--classic`, `--mordor`)
+
+ETC took parts of the Ethereum forks and has rules of its own, so a chain of ETC is a `pow` chain with a section `pow.classic`. `geth --classic` and `geth --mordor` start the main network and the test network with their built-in genesis, config, bootnodes and DNS discovery (`all.classic.etcdisco.net`, `all.mordor.etcdisco.net`); the datadir is `classic` or `mordor`, the network id 1 or 7.
+
+```
+"config": {
+  "chainId": 61, "noSmiloPay": true,
+  "homesteadBlock": 1150000, "eip150Block": 2500000, "eip155Block": 3000000, "eip158Block": 8772000,
+  "byzantiumBlock": 8772000, "constantinopleBlock": 9573000, "petersburgBlock": 9573000,
+  "istanbulBlock": 10500839, "berlinBlock": 13189133,
+  "pow": {
+    "ecip1099Block": 11700000,
+    "classic": {
+      "eip160Block": 3000000, "ecip1010PauseBlock": 3000000, "ecip1010Length": 2000000,
+      "ecip1017Block": 5000000, "ecip1017EraRounds": 5000000, "ecip1041Block": 5900000,
+      "eip3529Block": 14525000, "eip3541Block": 14525000,
+      "eip3651Block": 19250000, "eip3855Block": 19250000, "eip3860Block": 19250000
+    }
+  }
+}
+```
+- The forks which are the same as Ethereum's are in the top level. `pow.classic` has what is different:
+  - `eip160Block`: the price of EXP, before the empty accounts of EIP-161/170 (`eip158Block`).
+  - `ecip1010PauseBlock` and `ecip1010Length`: the difficulty bomb stops for a length of blocks; `ecip1041Block`: the bomb is removed.
+  - `ecip1017Block` and `ecip1017EraRounds`: the block reward falls by a fifth every era (5 ETC, 4, 3.2, ...; the eras are 5,000,000 blocks on the main network and 2,000,000 on Mordor); the uncle rewards change.
+  - `eip3529Block`, `eip3541Block` (Mystique): of London only the smaller refunds and the refusal of code which starts with 0xEF. No base fee, no BASEFEE.
+  - `eip3651Block`, `eip3855Block`, `eip3860Block` (Spiral): of Shanghai only the warm coinbase, PUSH0 and the limit of the initcode. No withdrawals.
+- `CheckPoW` refuses a classic chain with `londonBlock`, `shanghaiTime`, `cancunTime`, `pragueTime`, `mergeNetsplitBlock` or a terminal total difficulty, with the rules of Mystique or Spiral before Berlin, `eip160Block` after `eip158Block`, an era or a pause without its length, and `petersburgBlock` not set (EIP-1283 is not in ETC: set it to the block of `constantinopleBlock`).
+- A node refuses a stored config whose rules moved when the chain is past them (`checkCompatible`).
+- The jump table of ETC is made from the Berlin one with the EIPs added one by one (the Merge table has PREVRANDAO in place of DIFFICULTY, London has BASEFEE: neither is a base). The chains of every other kind get the same tables as before (`TestBundleInstructionSetsUnchanged`).
+- The fork id of ETC and Mordor is the one of core-geth: all 42 + 23 rows of its tests pass (`core/genesis_classic_test.go`). The forks of the section are in the id (`core/forkid`).
+- Core-geth genesis files cannot be used as they are: they name the forks `ecip1017FBlock`, `eip3529FBlock`..., this node `pow.classic.ecip1017Block`.
+- Not implemented: **ECBP-1100 (MESS)**, the rule of the choice of the chain which ETC had from 11,380,000 (Mordor 2,380,000) to 19,250,000 (Mordor 10,400,000) against deep reorganisations. It is not a rule of the validity of a block, so the canonical chain syncs without it, but a node which follows the head accepts a deep reorganisation which MESS refused. EIP-6049 (a deprecation of SELFDESTRUCT) changes nothing.
 
 ## What is not done
 
-- Ethereum Classic: its monetary policy (ECIP-1017 block rewards), difficulty without the bomb (ECIP-1041), uncle rewards, the fork schedule, the sync: issue #250 track B.
 - A remote sealer (`eth_getWork`, `eth_submitWork`): not in the node. Only the CPU miner.
 - A test with real datasets (1 GB): the tests use the test mode (tiny dataset) and a real cache of epoch 0 for the check of a header.
 - The `eth_hashrate` of a chain with a terminal total difficulty (the beacon engine does not forward it).

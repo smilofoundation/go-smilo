@@ -53,13 +53,18 @@ func (c *ChainConfig) classic() *ClassicConfig {
 }
 
 // forkBlocks are the blocks of the section which are a fork of the protocol, for the fork id (the ids of Ethereum Classic
-// are made of these and of the Ethereum ones: the pause of ECIP-1010 is a block of its own, its end is ECIP-1017's).
+// are made of these and of the Ethereum ones: the pause of ECIP-1010 and its end are blocks of their own; on ETC the end, 5,000,000,
+// is the block of ECIP-1017 too).
 func (cl *ClassicConfig) forkBlocks() []*big.Int {
 	if cl == nil {
 		return nil
 	}
-	return []*big.Int{cl.EIP160Block, cl.ECIP1010PauseBlock, cl.ECIP1017Block, cl.ECIP1041Block, cl.EIP3529Block, cl.EIP3541Block,
+	blocks := []*big.Int{cl.EIP160Block, cl.ECIP1010PauseBlock, cl.ECIP1017Block, cl.ECIP1041Block, cl.EIP3529Block, cl.EIP3541Block,
 		cl.EIP3651Block, cl.EIP3855Block, cl.EIP3860Block}
+	if cl.ECIP1010PauseBlock != nil && cl.ECIP1010Length != nil { // the bomb goes on again where the pause ends (core-geth has it in its ids)
+		blocks = append(blocks, new(big.Int).Add(cl.ECIP1010PauseBlock, cl.ECIP1010Length))
+	}
+	return blocks
 }
 
 // ForkBlocksOf is forkBlocks for the other packages (the fork id): the set blocks of the section, nil section or not.
@@ -147,6 +152,9 @@ func (c *ChainConfig) checkClassic() error {
 	if c.LondonBlock != nil || c.ShanghaiTime != nil || c.CancunTime != nil || c.PragueTime != nil || c.MergeNetsplitBlock != nil ||
 		c.TerminalTotalDifficulty != nil {
 		return errors.New("pow: a chain of Ethereum Classic has no london, merge, shanghai, cancun or prague (the EIPs of Mystique and Spiral are in pow.classic)")
+	}
+	if c.MuirGlacierBlock != nil || c.ArrowGlacierBlock != nil || c.GrayGlacierBlock != nil {
+		return errors.New("pow: a chain of Ethereum Classic has no muirGlacier, arrowGlacier or grayGlacier (the bomb is ECIP-1010 and ECIP-1041)")
 	}
 	for _, f := range append(cl.named(), struct {
 		name  string

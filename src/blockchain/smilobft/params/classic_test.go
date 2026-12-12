@@ -167,3 +167,57 @@ func TestClassicEIPsHaveTheirOwnBlocks(t *testing.T) {
 		}
 	}
 }
+
+// The things a peer of the real network checks, typed here from the real chains (the blocks fetched from the RPC of core-geth nodes
+// on 2026-12-12): a wrong hash drops every real peer at the handshake.
+func TestClassicNetworkConstants(t *testing.T) {
+	for number, hash := range map[uint64]string{
+		1_920_000: "0x94365e3a8c0b35089c1d1195081fe7489b528a84b22199c916180db8b28ade7f",
+		2_500_000: "0xca12c63534f565899681965528d536c52cb05b7c48e269c2a6cb77ad864d878a",
+	} {
+		if got := ClassicRequiredBlocks[number].Hex(); got != hash {
+			t.Errorf("ETC block %d: %s, the chain has %s", number, got, hash)
+		}
+	}
+	for number, hash := range map[uint64]string{
+		840_013: "0x2ceada2b191879b71a5bcf2241dd9bc50d6d953f1640e62f9c2cee941dc61c9d",
+		840_014: "0x8ec29dd692c8985b82410817bac232fc82805b746538d17bc924624fe74a0fcf",
+	} {
+		if got := MordorRequiredBlocks[number].Hex(); got != hash {
+			t.Errorf("Mordor block %d: %s, the chain has %s", number, got, hash)
+		}
+	}
+	if len(ClassicRequiredBlocks) != 2 || len(MordorRequiredBlocks) != 2 {
+		t.Error("the required blocks are the ones of core-geth")
+	}
+	const key = "enrtree://AJE62Q4DUX4QMMXEHCSSCSC65TDHZYSMONSD64P3WULVLSF6MRQ3K@"
+	if KnownDNSNetworks[ClassicGenesisHash] != key+"all.classic.etcdisco.net" || KnownDNSNetworks[MordorGenesisHash] != key+"all.mordor.etcdisco.net" {
+		t.Errorf("the DNS trees: %v", KnownDNSNetworks)
+	}
+	if ClassicChainConfig.ChainID.Int64() != 61 || MordorChainConfig.ChainID.Int64() != 63 {
+		t.Error("chain ids of ETC (61) and Mordor (63)")
+	}
+	// a new config for each call: no one changes the global one by the one of a genesis
+	if NewClassicChainConfig() == NewClassicChainConfig() || NewClassicChainConfig().PoW.Classic == NewClassicChainConfig().PoW.Classic {
+		t.Error("a config is shared")
+	}
+	c := NewMordorChainConfig()
+	c.PoW.Classic.ECIP1017EraRounds.SetInt64(7)
+	if NewMordorChainConfig().PoW.Classic.ECIP1017EraRounds.Int64() != 2_000_000 {
+		t.Error("a change of a config reached the next one")
+	}
+}
+
+func TestClassicRefusesGlaciers(t *testing.T) {
+	for name, set := range map[string]func(*ChainConfig){
+		"muir":  func(c *ChainConfig) { c.MuirGlacierBlock = big.NewInt(11_000_000) },
+		"arrow": func(c *ChainConfig) { c.ArrowGlacierBlock = big.NewInt(14_000_000) },
+		"gray":  func(c *ChainConfig) { c.GrayGlacierBlock = big.NewInt(15_000_000) },
+	} {
+		c := NewClassicChainConfig()
+		set(c)
+		if err := c.CheckPoW(); err == nil {
+			t.Errorf("%s glacier accepted", name)
+		}
+	}
+}

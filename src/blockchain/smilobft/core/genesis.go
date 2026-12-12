@@ -427,9 +427,9 @@ func (g *Genesis) configOrDefault(ghash common.Hash) *params.ChainConfig {
 	case ghash == params.GoerliGenesisHash:
 		return params.GoerliChainConfig
 	case ghash == params.ClassicGenesisHash:
-		return params.ClassicChainConfig
+		return params.NewClassicChainConfig()
 	case ghash == params.MordorGenesisHash:
-		return params.MordorChainConfig
+		return params.NewMordorChainConfig()
 	default:
 		return params.AllEthashProtocolChanges
 	}
@@ -882,7 +882,7 @@ func DefaultGoerliGenesisBlock() *Genesis {
 // DefaultClassicGenesisBlock returns the genesis block of Ethereum Classic: the one of Ethereum, with the config of ETC.
 func DefaultClassicGenesisBlock() *Genesis {
 	return &Genesis{
-		Config:     params.ClassicChainConfig,
+		Config:     params.NewClassicChainConfig(),
 		Nonce:      66,
 		ExtraData:  hexutil.MustDecode("0x11bbe8db4e347b4e8c937c1c8370e4b5ed33adb3db69cbdb7a38e1e50b1b82fa"),
 		GasLimit:   5000,
@@ -894,7 +894,7 @@ func DefaultClassicGenesisBlock() *Genesis {
 // DefaultMordorGenesisBlock returns the genesis block of Mordor, the test network of Ethereum Classic.
 func DefaultMordorGenesisBlock() *Genesis {
 	return &Genesis{
-		Config:     params.MordorChainConfig,
+		Config:     params.NewMordorChainConfig(),
 		Nonce:      0,
 		Timestamp:  0x5d9676db,
 		ExtraData:  hexutil.MustDecode("0x70686f656e697820636869636b656e206162737572642062616e616e61"),

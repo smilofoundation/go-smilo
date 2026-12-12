@@ -2393,19 +2393,9 @@ func SetEthConfig(ctx *cli.Context, stack *node.Node, cfg *ethconfig.Config) {
 		cfg.Genesis = core.DefaultGoerliGenesisBlock()
 		setDNSDiscoveryDefaults(cfg, params.KnownDNSNetworks[params.GoerliGenesisHash])
 	case ctx.Bool(ClassicFlag.Name):
-		if !ctx.IsSet(NetworkIdFlag.Name) {
-			cfg.NetworkId = 1
-		}
-		cfg.Genesis = core.DefaultClassicGenesisBlock()
-		cfg.RequiredBlocks = params.ClassicRequiredBlocks
-		setDNSDiscoveryDefaults(cfg, params.KnownDNSNetworks[params.ClassicGenesisHash])
+		setClassicPreset(ctx, cfg, 1, core.DefaultClassicGenesisBlock(), params.ClassicRequiredBlocks, params.ClassicGenesisHash)
 	case ctx.Bool(MordorFlag.Name):
-		if !ctx.IsSet(NetworkIdFlag.Name) {
-			cfg.NetworkId = 7
-		}
-		cfg.Genesis = core.DefaultMordorGenesisBlock()
-		cfg.RequiredBlocks = params.MordorRequiredBlocks
-		setDNSDiscoveryDefaults(cfg, params.KnownDNSNetworks[params.MordorGenesisHash])
+		setClassicPreset(ctx, cfg, 7, core.DefaultMordorGenesisBlock(), params.MordorRequiredBlocks, params.MordorGenesisHash)
 	case ctx.Bool(SportFlag.Name):
 		log.Debug("&*&*&*&* Going to setup Default SPORT genesis block")
 		if !ctx.IsSet(NetworkIdFlag.Name) {
@@ -2503,6 +2493,19 @@ func SetEthConfig(ctx *cli.Context, stack *node.Node, cfg *ethconfig.Config) {
 
 // setDNSDiscoveryDefaults configures DNS discovery with the given URL if
 // no URLs are set. An empty URL, for a network without a tree, sets nothing.
+// setClassicPreset is the preset of --classic and --mordor: the network id (unless --networkid is given), the genesis, the blocks which
+// a peer must have (unless --eth.requiredblocks is given) and the DNS tree of the nodes of the network.
+func setClassicPreset(ctx *cli.Context, cfg *ethconfig.Config, networkID uint64, genesis *core.Genesis, required map[uint64]common.Hash, genesisHash common.Hash) {
+	if !ctx.IsSet(NetworkIdFlag.Name) {
+		cfg.NetworkId = networkID
+	}
+	cfg.Genesis = genesis
+	if cfg.RequiredBlocks == nil {
+		cfg.RequiredBlocks = required
+	}
+	setDNSDiscoveryDefaults(cfg, params.KnownDNSNetworks[genesisHash])
+}
+
 func setDNSDiscoveryDefaults(cfg *ethconfig.Config, url string) {
 	if cfg.EthDiscoveryURLs != nil || url == "" {
 		return

@@ -375,7 +375,7 @@ func TestForkIDHasTheForksOfThePoWSection(t *testing.T) {
 			EIP3651Block: big.NewInt(7), EIP3855Block: big.NewInt(8), EIP3860Block: big.NewInt(9),
 		}}}
 	forks, _ := gatherForks(cfg, 0)
-	want := []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 1000}
+	want := []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 1000, 77779}
 	if len(forks) != len(want) {
 		t.Fatalf("forks %v, want %v", forks, want)
 	}
