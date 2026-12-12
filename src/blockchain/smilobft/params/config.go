@@ -613,6 +613,7 @@ type ChainConfig struct {
 	Istanbul               *IstanbulConfig          `json:"istanbul,omitempty"`
 	QBFT                   *QBFTConfig              `json:"qbft,omitempty"`
 	HotStuff               *HotStuffConfig          `json:"hotstuff,omitempty"`
+	Raft                   *RaftConfig              `json:"raft,omitempty"`
 	SportDAO               *SportDAOConfig          `json:"sportdao,omitempty"`
 
 	// Quorum
@@ -855,6 +856,42 @@ func (c *HotStuffConfig) String() string {
 	return "hotstuff"
 }
 
+// RaftMember is a member of the Raft cluster: the address of its node key. The Raft id of a member is its place in the list, from 1.
+type RaftMember = common.Address
+
+// RaftConfig is the consensus engine config for Raft (consensus/raft). Raft is NOT Byzantine fault tolerant: it is for
+// one operator who trusts every member. The members are fixed by the genesis.
+type RaftConfig struct {
+	Members       []RaftMember `json:"members"`        // the addresses of the node keys of the members, at least 3 (or exactly 1)
+	BlockPeriod   uint64       `json:"block-period"`   // The minimum time between two blocks, in seconds
+	TickMs        uint64       `json:"tick-ms"`        // The length of a Raft tick, in milliseconds (default 200)
+	ElectionTicks uint64       `json:"election-ticks"` // The ticks without a leader before a member stands for election (default 10)
+}
+
+// Check refuses a config which cannot form a cluster: no member, a duplicate, the zero address, or two members (a
+// cluster of two tolerates no failure, so it is worse than one).
+func (c *RaftConfig) Check() error {
+	if n := len(c.Members); n != 1 && n < 3 {
+		return fmt.Errorf("raft: the cluster needs one member or at least three, the genesis has %d", n)
+	}
+	seen := map[common.Address]bool{}
+	for _, m := range c.Members {
+		if m == (common.Address{}) {
+			return errors.New("raft: a member has the zero address")
+		}
+		if seen[m] {
+			return fmt.Errorf("raft: the member %s is listed twice", m.Hex())
+		}
+		seen[m] = true
+	}
+	return nil
+}
+
+// String implements the stringer interface, returning the consensus engine details.
+func (c *RaftConfig) String() string {
+	return "raft"
+}
+
 // TendermintConfig is the consensus engine configs for Tendermint based sealing.
 type TendermintConfig struct {
 	Epoch          uint64 `json:"epoch"`  // Epoch length to reset votes and checkpoint
@@ -884,6 +921,8 @@ func (c *ChainConfig) String() string {
 		engine = c.QBFT
 	case c.HotStuff != nil:
 		engine = c.HotStuff
+	case c.Raft != nil:
+		engine = c.Raft
 	case c.SportDAO != nil:
 		engine = c.SportDAO
 	case c.Tendermint != nil:

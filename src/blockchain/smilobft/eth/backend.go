@@ -37,6 +37,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	istanbulBackend "go-smilo/src/blockchain/smilobft/consensus/istanbul/backend"
 	hotstuffBackend "go-smilo/src/blockchain/smilobft/consensus/hotstuff/backend"
+	raftBackend "go-smilo/src/blockchain/smilobft/consensus/raft"
 	qbftBackend "go-smilo/src/blockchain/smilobft/consensus/qbft/backend"
 	"go-smilo/src/blockchain/smilobft/consensus/sportdao"
 	tendermintBackend "go-smilo/src/blockchain/smilobft/consensus/tendermint/backend"
@@ -340,7 +341,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	//}
 
 	// force to set the etherbase to node key address
-	if chainConfig.Istanbul != nil || chainConfig.SportDAO != nil || chainConfig.Tendermint != nil || chainConfig.Sport != nil || chainConfig.QBFT != nil || chainConfig.HotStuff != nil {
+	if chainConfig.Istanbul != nil || chainConfig.SportDAO != nil || chainConfig.Tendermint != nil || chainConfig.Sport != nil || chainConfig.QBFT != nil || chainConfig.HotStuff != nil || chainConfig.Raft != nil {
 		log.Info("force to set the etherbase to node key address")
 		eth.etherbase = crypto.PubkeyToAddress(stack.GetNodeKey().PublicKey)
 	}
@@ -441,7 +442,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		return nil, err
 	}
 	var MinBlocksEmptyMining = big.NewInt(20000000)
-	if (chainConfig.Sport != nil || chainConfig.Istanbul != nil || chainConfig.QBFT != nil || chainConfig.HotStuff != nil ||
+	if (chainConfig.Sport != nil || chainConfig.Istanbul != nil || chainConfig.QBFT != nil || chainConfig.HotStuff != nil || chainConfig.Raft != nil ||
 		chainConfig.SportDAO != nil || chainConfig.Tendermint != nil) && config.Sport.MinBlocksEmptyMining != nil {
 		MinBlocksEmptyMining = config.Sport.MinBlocksEmptyMining
 		log.Warn("Will set MinBlocksEmptyMining", "MinBlocksEmptyMining", MinBlocksEmptyMining)
@@ -603,6 +604,14 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 			log.Warn("HotStuff: the node has no data directory, so the safety data of the validator (what it voted, the lock) is kept in memory only: a restart in the middle of a height can make it vote twice")
 		}
 		return hotstuffBackend.New(chainConfig.HotStuff, stack.GetNodeKey(), db, vmConfig, safety), nil
+	}
+	if chainConfig.Raft != nil {
+		log.Warn("Raft Consensus activated, will set it up. "+raftBackend.Warning, "chainConfig.Raft", chainConfig.Raft)
+		walDir := stack.ResolvePath("raft")
+		if walDir == "" {
+			log.Warn("Raft: the node has no data directory, so its log is kept in memory only: a restart loses what the node promised")
+		}
+		return raftBackend.New(chainConfig.Raft, stack.GetNodeKey(), db, walDir)
 	}
 	if chainConfig.Tendermint != nil {
 		log.Warn("$$$ Tendermint Consensus activated, will set it up", "chainConfig.Tendermint", chainConfig.Tendermint, "chainConfig", chainConfig)
