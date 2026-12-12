@@ -159,6 +159,7 @@ type Core struct {
 	seen     map[common.Hash]struct{}
 	pending  map[common.Hash]*types.Block // proposals which wait for their parent, by the hash of the parent
 	wantQC   *types.JolteonQC             // a QC of which the block is not known yet
+	wanted   map[common.Hash]struct{}     // the blocks which were asked for, and are taken when they come
 	asked    map[common.Hash]time.Time
 	verified map[common.Hash]struct{}
 	timer    *time.Timer
@@ -172,7 +173,7 @@ func NewCore(be Host, cfg Config) *Core {
 		be: be, cfg: cfg, addr: be.Address(), vals: vals, n: len(vals), q: types.JolteonQuorum(len(vals)), genesis: be.Genesis(),
 		logger: log.New("engine", "jolteon", "validator", be.Address()),
 		votes:  map[voteKey]map[common.Address][]byte{}, timeouts: map[uint64]map[common.Address]*timeoutMsg{},
-		seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*types.Block{}, asked: map[common.Hash]time.Time{},
+		wanted: map[common.Hash]struct{}{}, seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*types.Block{}, asked: map[common.Hash]time.Time{},
 		verified: map[common.Hash]struct{}{}, roundCh: make(chan struct{}),
 	}
 }
@@ -444,6 +445,14 @@ func (c *Core) broadcastLocked(code uint8, v interface{}) {
 	}
 }
 
+// wantLocked asks for a block and takes it when it comes.
+func (c *Core) wantLocked(from common.Address, hash common.Hash) {
+	if len(c.wanted) < 4*maxPending {
+		c.wanted[hash] = struct{}{}
+	}
+	c.requestLocked(from, hash)
+}
+
 // requestLocked asks the validator (or all of them) for a block, at most once in a while.
 func (c *Core) requestLocked(from common.Address, hash common.Hash) {
 	if t, ok := c.asked[hash]; ok && time.Since(t) < getBlockEvery {
@@ -499,7 +508,7 @@ func (c *Core) processQCLocked(qc *types.JolteonQC, hint common.Address) bool {
 		if c.wantQC == nil || c.wantQC.Round < qc.Round {
 			c.wantQC = qc
 		}
-		c.requestLocked(hint, qc.Hash)
+		c.wantLocked(hint, qc.Hash)
 		return false
 	}
 	if r, ok := blockRound(b); !ok || r != qc.Round {
@@ -559,6 +568,9 @@ func (c *Core) reconcileLocked(head *types.Block) {
 			if err := c.be.SetHead(b); err != nil {
 				c.logger.Error("The head could not be put back", "err", err)
 			}
+		} else if c.qcHigh.Round > 0 {
+			// the block of qc_high is gone (the chain was brought back by a crash): ask for it
+			c.wantLocked(c.addr, c.qcHigh.Hash)
 		}
 	}
 }
@@ -631,7 +643,7 @@ func (c *Core) onProposalLocked(from common.Address, b *types.Block) {
 		if len(c.pending) < maxPending {
 			c.pending[b.ParentHash()] = b
 		}
-		c.requestLocked(from, b.ParentHash())
+		c.wantLocked(from, b.ParentHash())
 		return
 	}
 	c.handleProposalLocked(from, b, e)
@@ -678,18 +690,16 @@ func (c *Core) handleProposalLocked(from common.Address, b *types.Block, e *type
 func (c *Core) onBlockLocked(from common.Address, b *types.Block) {
 	hash := b.Hash()
 	if c.be.GetBlock(hash) == nil && b.NumberU64() > 0 {
-		// it is stored only if it is what a QC or a proposal waits for
-		wanted := c.wantQC != nil && c.wantQC.Hash == hash
+		// it is stored only if it is what was asked for
+		_, wanted := c.wanted[hash]
 		_, parentOf := c.pending[hash]
 		if !wanted && !parentOf {
 			return
 		}
 		if c.be.GetBlock(b.ParentHash()) == nil {
-			c.requestLocked(from, b.ParentHash())
-			if parentOf || wanted {
-				if len(c.pending) < maxPending {
-					c.pending[b.ParentHash()] = b
-				}
+			c.wantLocked(from, b.ParentHash())
+			if len(c.pending) < maxPending {
+				c.pending[b.ParentHash()] = b
 			}
 			return
 		}
@@ -697,6 +707,7 @@ func (c *Core) onBlockLocked(from common.Address, b *types.Block) {
 			c.logger.Debug("A block which was asked for does not pass", "err", err)
 			return
 		}
+		delete(c.wanted, hash)
 	}
 	c.retryLocked(from)
 }
@@ -706,6 +717,11 @@ func (c *Core) retryLocked(from common.Address) {
 	if w := c.wantQC; w != nil {
 		if c.processQCLocked(w, from) {
 			c.wantQC = nil
+		}
+	}
+	if b := c.be.GetBlock(c.qcHigh.Hash); b != nil && c.qcHigh.Round > 0 {
+		if err := c.be.SetHead(b); err != nil {
+			c.logger.Debug("The head could not be set on the block of qc_high", "err", err)
 		}
 	}
 	for parent, p := range c.pending {

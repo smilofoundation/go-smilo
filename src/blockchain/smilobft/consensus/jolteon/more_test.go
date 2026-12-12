@@ -20,6 +20,7 @@ import (
 	"errors"
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -247,4 +248,32 @@ func TestHeaderRules(t *testing.T) {
 	b.period = 5
 	assert.True(t, errors.Is(b.verifyHeader(chain, s.block(b1, 2, qc1, nil).Header(), nil), errInvalidTimestamp))
 	b.period = 0
+}
+
+// After a crash the chain can be behind qc_high: the block of qc_high is gone. The core asks for it, and puts the head on it when it comes.
+func TestMissingBlockOfQCHighAfterACrash(t *testing.T) {
+	s := newScene(t, 4)
+	q := s.quorum()
+	b1 := s.block(s.h.genesis, 1, s.qc(s.h.genesis, 0), nil)
+	s.propose(b1)
+	b2 := s.block(b1, 2, s.qc(b1, 1, q...), nil)
+	s.propose(b2) // qc_high is the QC of b1
+	s.votes()
+	state, _ := s.rec.Load()
+	s.c.Stop()
+	// the node comes back with a chain which has only the genesis, and the safety data
+	f := s.h.hosts[0]
+	f.state = state
+	f.blocks = map[common.Hash]*types.Block{s.h.genesis.Hash(): s.h.genesis}
+	f.head = s.h.genesis
+	rec := &recorder{fakeHost: f}
+	c := NewCore(rec, Config{RoundTimeout: time.Hour})
+	require.NoError(t, c.Start(s.h.genesis))
+	defer c.Stop()
+	gets := rec.take(msgGetBlock)
+	require.Len(t, gets, 1, "the block of qc_high is asked for")
+	env, _ := rlp.EncodeToBytes(b1)
+	m, _ := rlp.EncodeToBytes(&envelope{Code: msgBlock, Data: env})
+	require.NoError(t, c.HandleMessage(s.h.addrs[1], m))
+	assert.Equal(t, b1.Hash(), f.headBlock().Hash(), "the head is on the block of qc_high")
 }
