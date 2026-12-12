@@ -69,6 +69,12 @@ ETC took parts of the Ethereum forks and has rules of its own, so a chain of ETC
 - Core-geth genesis files cannot be used as they are: they name the forks `ecip1017FBlock`, `eip3529FBlock`..., this node `pow.classic.ecip1017Block`.
 - Not implemented: **ECBP-1100 (MESS)**, the rule of the choice of the chain which ETC had from 11,380,000 (Mordor 2,380,000) to 19,250,000 (Mordor 10,400,000) against deep reorganisations. It is not a rule of the validity of a block, so the canonical chain syncs without it, but a node which follows the head accepts a deep reorganisation which MESS refused. EIP-6049 (a deprecation of SELFDESTRUCT) changes nothing.
 
+## How it was verified
+
+- Offline against the real chains: the difficulty of 886 blocks, the rewards of 114 blocks (balances of archive nodes), the two genesis hashes, the 42 + 23 fork ids of core-geth, the seals of 8 real ETC headers, the required block hashes (see Tests).
+- Live: full syncs from genesis through real peers (`geth --mordor --syncmode full`, `geth --classic --syncmode full`): every block is executed and checked against the header (seal, difficulty, state root, receipts). The blocks they reached, and the date, are in the release notes of `v1.17.11.10` and the pull request: a sync of ETC mainnet takes days, so it does not reach the head in a release.
+- The live groups of the consensus tests, the e2e and the Docker specs (`SFS-POW-01`, `02`, `SFS-CLASSIC-01`) ran on the head of the pull request.
+
 ## What is not done
 
 - A remote sealer (`eth_getWork`, `eth_submitWork`): not in the node. Only the CPU miner.
