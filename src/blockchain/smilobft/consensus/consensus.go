@@ -156,6 +156,13 @@ type EpochEngine interface {
 		uncles []*types.Header, receipts *[]*types.Receipt, withdrawals []*types.Withdrawal) (*types.Block, *types.ContractsConfig, error)
 }
 
+// SyncSlack is implemented by the engines whose head is ahead of the head of a peer by a few blocks all the time, because
+// a block is the head when it is certified, and the validators learn of the certificate at different times. The sync
+// of the node does not start for a peer which is ahead by no more than the slack.
+type SyncSlack interface {
+	SyncSlack() uint64
+}
+
 // Handler should be implemented is the consensus needs to handle and send peer's message
 type Handler interface {
 	// NewChainHead handles a new head block comes

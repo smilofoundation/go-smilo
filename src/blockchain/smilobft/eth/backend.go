@@ -37,6 +37,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	istanbulBackend "go-smilo/src/blockchain/smilobft/consensus/istanbul/backend"
 	hotstuffBackend "go-smilo/src/blockchain/smilobft/consensus/hotstuff/backend"
+	jolteonBackend "go-smilo/src/blockchain/smilobft/consensus/jolteon"
 	raftBackend "go-smilo/src/blockchain/smilobft/consensus/raft"
 	qbftBackend "go-smilo/src/blockchain/smilobft/consensus/qbft/backend"
 	"go-smilo/src/blockchain/smilobft/consensus/sportdao"
@@ -341,7 +342,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	//}
 
 	// force to set the etherbase to node key address
-	if chainConfig.Istanbul != nil || chainConfig.SportDAO != nil || chainConfig.Tendermint != nil || chainConfig.Sport != nil || chainConfig.QBFT != nil || chainConfig.HotStuff != nil || chainConfig.Raft != nil {
+	if chainConfig.Istanbul != nil || chainConfig.SportDAO != nil || chainConfig.Tendermint != nil || chainConfig.Sport != nil || chainConfig.QBFT != nil || chainConfig.HotStuff != nil || chainConfig.Raft != nil || chainConfig.Jolteon != nil {
 		log.Info("force to set the etherbase to node key address")
 		eth.etherbase = crypto.PubkeyToAddress(stack.GetNodeKey().PublicKey)
 	}
@@ -442,7 +443,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		return nil, err
 	}
 	var MinBlocksEmptyMining = big.NewInt(20000000)
-	if (chainConfig.Sport != nil || chainConfig.Istanbul != nil || chainConfig.QBFT != nil || chainConfig.HotStuff != nil || chainConfig.Raft != nil ||
+	if (chainConfig.Sport != nil || chainConfig.Istanbul != nil || chainConfig.QBFT != nil || chainConfig.HotStuff != nil || chainConfig.Raft != nil || chainConfig.Jolteon != nil ||
 		chainConfig.SportDAO != nil || chainConfig.Tendermint != nil) && config.Sport.MinBlocksEmptyMining != nil {
 		MinBlocksEmptyMining = config.Sport.MinBlocksEmptyMining
 		log.Warn("Will set MinBlocksEmptyMining", "MinBlocksEmptyMining", MinBlocksEmptyMining)
@@ -604,6 +605,14 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 			log.Warn("HotStuff: the node has no data directory, so the safety data of the validator (what it voted, the lock) is kept in memory only: a restart in the middle of a height can make it vote twice")
 		}
 		return hotstuffBackend.New(chainConfig.HotStuff, stack.GetNodeKey(), db, vmConfig, safety), nil
+	}
+	if chainConfig.Jolteon != nil {
+		log.Warn("Jolteon Consensus activated, will set it up", "chainConfig.Jolteon", chainConfig.Jolteon)
+		dir := stack.ResolvePath("")
+		if dir == "" {
+			log.Warn("Jolteon: the node has no data directory, so the safety data of the validator (what it voted) is kept in memory only: a restart can make it vote twice")
+		}
+		return jolteonBackend.New(chainConfig.Jolteon, stack.GetNodeKey(), db, dir)
 	}
 	if chainConfig.Raft != nil {
 		log.Warn("Raft Consensus activated, will set it up. "+raftBackend.Warning, "chainConfig.Raft", chainConfig.Raft)

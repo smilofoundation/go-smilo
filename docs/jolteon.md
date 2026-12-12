@@ -1,0 +1,75 @@
+# Jolteon consensus
+
+**TLDR:** `jolteon` is a proof of authority engine with a fixed set of validators and deterministic finality, chained: a block is proposed in every round by the leader of the round, certified by the votes of a quorum (a quorum certificate, QC) which go to the leader of the next round, and committed when the block after it, of the next round, is certified too (the 2-chain rule). It is Jolteon, of Gelashvili, Kokoris-Kogias, Sonnino, Spiegelman and Xiang ([arXiv 2106.10362](https://arxiv.org/abs/2106.10362), Section 3), the protocol of DiemBFT v4 with a faster commit. It is chosen by the `jolteon` key of the genesis config. Not built: Ditto (the asynchronous fallback), BLS aggregation, validator votes (see "What is not done").
+
+## Switch it on
+
+```
+{
+  "config": {
+    "chainId": 2017,
+    "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
+    "byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
+    "isSmilo": true, "isGas": true, "isGasRefunded": true,
+    "jolteon": {
+      "validators": ["0x<address of the node key of validator 1>", "0x<validator 2>", "0x<validator 3>", "0x<validator 4>"],
+      "block-period": 1, "round-timeout": 2000
+    }
+  },
+  "extraData": "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "mixHash": "0x000000000000000000000000000000000000000000000000536d696c6f204a6f6c746f6e",
+  "difficulty": "0x1",
+  "gasLimit": "0x20000000",
+  "alloc": {}
+}
+```
+
+- `validators`: the addresses of the node keys. One validator, or at least four (two and three tolerate no fault). The leader of round `r` is the validator at the place `r mod N` of the list. The quorum is `ceil(2N/3)`.
+- `block-period`: the least number of seconds between two blocks (default 1).
+- `round-timeout`: how long a round may take on top of the block period, in milliseconds (default 2000). Each round in a row without a QC doubles the wait, up to 60 seconds. The paper gives no value for the timer: this one is ours.
+- `mixHash` must be the Jolteon digest above. `extraData` is 32 bytes of vanity.
+- Every validator starts with `--mine` and its key as the node key. **Run every validator with `--gcmode archive`** (see "Crash and restart"). The validators have to be peers of each other (static or trusted peers): the votes go to one validator, and the timeouts to all.
+- The messages go over the capability `jolteon/1`. The safety data is the file `jolteon-safety` in the data directory: do not delete it.
+- A genesis which names `jolteon` and another engine is refused by the node.
+
+## How it works
+
+**TLDR:** the rounds of the paper are the rounds of the chain: a block has the round it was proposed in, the QC of its parent, and the TC of the round before when its proposer entered the round by timeouts.
+
+```
+round r, leader L_r
+PROPOSE   L_r -> all     block B = [qc of the parent, tc of round r-1 (if the round was entered by it), r, transactions], signed
+VOTE      replica -> L_{r+1}   signature over (r, hash of B), if the rule holds
+          L_{r+1} with a quorum of votes: the QC of B; it enters round r+1 and proposes with it
+TIMEOUT   a replica whose round took too long stops voting in it, and tells all: (r, its highest QC)
+          f+1 timeouts make a replica time out; a quorum of them make the TC of r, which takes everyone to round r+1
+```
+
+- A replica votes for the block of round `r` only if `r` is above the rounds it voted in and it did not time out in, and `r` is the round after the QC of the block, or the round after a TC whose highest QC is not above the QC of the block. This is the rule of the paper, tested one condition at a time.
+- A block is committed when it and its child are certified, with the rounds one after the other. The engine calls `SetFinalized` for it, so the `finalized` tag of the RPC follows. A node which does not mine (and so does not run the engine) has no `finalized` from the engine.
+- The header: the extra data is 32 bytes of vanity and the RLP of the round, the QC of the parent, the TC, and the proposer's seal (one canonical form of a signature only). The coinbase is the proposer, which is the leader of the round; the hash of the block is its id. A block is valid with the QC of its parent (a quorum of distinct validators). The block with no child has no QC of its own: it is in the proposal which follows.
+- **The head of the chain is the block of the highest QC.** A proposal is executed as a side block before it is voted for, and the head moves to a block when it is certified (`SetCanonical`), so the miner builds the next block on it. If something else moves the head (the sync of the node imported a block of a peer, a block with a QC which this validator has not seen yet), the engine puts it back. A block which the head left (a certified block which the timeouts of the next rounds did not carry) stays in the database as a side block.
+- `Seal` waits on every validator, and the leader of a round makes the proposal from the block its miner built. It never returns a block to the miner.
+- The sync of the node does not start for a peer which is ahead by up to three blocks (`SyncSlack`): validators see a certificate a little before or after one another, and a sync would stop the engine (the miner stops it for the time of a sync).
+- Timeouts, votes and proposals of a round far from the one of the validator are dropped; a proposal whose parent the validator does not have asks the leader for it, and a QC whose block is missing asks all validators (at most one request in half a second for a block).
+
+## Crash and restart
+
+The node writes the state of its chain to disk now and then, and the engine keeps the blocks which are not certified as side blocks. This is the one rule which was changed in the chain (`InsertBlockWithoutSetHead` adds to the time which makes the trie flush: without it the state of the side blocks was written only when the memory was full, and a crash brought the chain back to the genesis). With the defaults a crash can still bring the head back by up to 128 blocks, and the snapshot of the node can bring it further back. **Use `--gcmode archive`**: the state of every block is on disk and the head is where it was (tested on a real blockchain). A validator whose head is behind its safety data asks for the block of its highest QC and takes it when it comes.
+
+A validator which has blocks and no safety file does not start: it could vote again in a round it voted in (the Raft engine has the same rule). Restore the file from a backup; if you accept the risk, create the empty file `jolteon-rejoin` next to it.
+
+## What is not done
+
+- **Ditto**, the asynchronous fallback of the paper. Jolteon has no liveness guarantee while the network is asynchronous, or when the leaders can be attacked.
+- **No change of the validators.** The validators of the genesis are the network for good. No validator votes, no contract selection.
+- **BLS aggregate QCs.** A QC is the list of the signatures, as large as the quorum: the header of every block holds one, and a TC when it has one.
+- **A node which is not a validator** follows the chain by the normal sync, and has no `finalized` from the engine. It takes a block when the validators have certified it, not before.
+- **Accountability.** The votes are signed and can be kept, nothing checks for a validator which signed two blocks in a round.
+- Not tested with a power loss during a write of the safety file, with large blocks (a block is at most about 8 MiB, one message), with validators behind a partial mesh, or with clocks which differ by more than a round.
+- The timer is ours (the paper does not give one) and was chosen for a local network: a wide area network needs a longer `round-timeout`.
+
+## Tests
+
+- `consensus/jolteon`: the core on networks of 1, 4, 5 and 7 validators with real signatures (the happy path, a silent validator, two silent in a row, no quorum and the chain which goes on when it is back, a restart from the safety data), the voting rule and the commit rule one condition at a time, the timeouts (the f+1 echo, the TC), the votes (a quorum of valid ones, once each), a proposal whose parent is missing, a QC whose block is missing after a crash, the header rules, a real blockchain (the proposals as side blocks, the head put back, `finalized`, the flush of the state after a crash, archive mode).
+- `consensus/e2e` (`make test-e2e`): four `geth` processes with a private transaction manager: blocks, public and private transactions, the leader of every round, the QC of every block, a `finalized` block, one validator down (the chain goes on), two down (the chain stops).

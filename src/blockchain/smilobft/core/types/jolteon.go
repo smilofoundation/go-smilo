@@ -1,0 +1,250 @@
+// Copyright 2017 The go-ethereum Authors
+// This file is part of the go-ethereum library.
+//
+// The go-ethereum library is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Lesser General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// The go-ethereum library is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU Lesser General Public License for more details.
+//
+// You should have received a copy of the GNU Lesser General Public License
+// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
+
+package types
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"math/big"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/rlp"
+)
+
+// The header of a Jolteon chain (consensus/jolteon), Jolteon of Gelashvili, Kokoris-Kogias, Sonnino, Spiegelman and Xiang
+// (arXiv 2106.10362, Section 3). The extra data is 32 bytes of vanity and the RLP of JolteonExtra: the round of the
+// block, the quorum certificate (QC) of its parent, the timeout certificate (TC) of the round before when the proposer
+// entered the round by it, and the signature of the proposer. The hash of the block is the hash of the whole header:
+// it is the id which the votes sign. The coinbase is the proposer, which is the leader of the round.
+var (
+	// JolteonDigest is the mix digest of the headers of Jolteon chains ("Smilo Jolteon").
+	JolteonDigest = common.HexToHash("0x0000000000000000000000000000000000000000536d696c6f204a6f6c746f6e")
+
+	// ErrInvalidJolteonExtra is returned when the extra data of a Jolteon header is not a vanity and a JolteonExtra.
+	ErrInvalidJolteonExtra = errors.New("invalid jolteon header extra-data")
+	// ErrInvalidJolteonSignature is returned for a signature which is not in the canonical form.
+	ErrInvalidJolteonSignature = errors.New("jolteon signature is not canonical")
+	// ErrInvalidQC is returned for a quorum certificate which does not hold.
+	ErrInvalidQC = errors.New("invalid jolteon quorum certificate")
+	// ErrInvalidTC is returned for a timeout certificate which does not hold.
+	ErrInvalidTC = errors.New("invalid jolteon timeout certificate")
+)
+
+// JolteonQC is the proof that a quorum of validators voted for the block with the hash in the round: their signatures
+// over JolteonVoteHash.
+type JolteonQC struct {
+	Round uint64
+	Hash  common.Hash
+	Sigs  [][]byte
+}
+
+// JolteonTimeout is what a validator signed when it timed out in a round: the round of the highest QC it had.
+type JolteonTimeout struct {
+	HighQCRound uint64
+	Sig         []byte
+}
+
+// JolteonTC is the proof that a quorum of validators timed out in the round. It holds the highest QC of the ones the
+// timeouts name, so that the leader of the next round, and the voting rule, have it.
+type JolteonTC struct {
+	Round   uint64
+	Entries []JolteonTimeout
+	HighQC  *JolteonQC `rlp:"nil"`
+}
+
+// JolteonExtra is what the extra data of a Jolteon header holds behind its vanity.
+type JolteonExtra struct {
+	Round uint64
+	QC    *JolteonQC `rlp:"nil"`
+	TC    *JolteonTC `rlp:"nil"`
+	Seal  []byte
+}
+
+// ExtractJolteonExtra decodes the JolteonExtra of a header.
+func ExtractJolteonExtra(h *Header) (*JolteonExtra, error) {
+	if len(h.Extra) < BFTExtraVanity {
+		return nil, ErrInvalidJolteonExtra
+	}
+	extra := new(JolteonExtra)
+	if err := rlp.DecodeBytes(h.Extra[BFTExtraVanity:], extra); err != nil {
+		return nil, err
+	}
+	return extra, nil
+}
+
+// SetJolteonExtra writes the vanity (kept, zero padded) and the JolteonExtra into the extra data.
+func SetJolteonExtra(h *Header, extra *JolteonExtra) error {
+	payload, err := rlp.EncodeToBytes(extra)
+	if err != nil {
+		return err
+	}
+	vanity := append([]byte{}, h.Extra...)
+	if len(vanity) < BFTExtraVanity {
+		vanity = append(vanity, bytes.Repeat([]byte{0x00}, BFTExtraVanity-len(vanity))...)
+	}
+	h.Extra = append(vanity[:BFTExtraVanity], payload...)
+	return nil
+}
+
+// JolteonSealHash is the hash the proposer signs: the hash of the header with an empty seal.
+func JolteonSealHash(h *Header) (common.Hash, error) {
+	extra, err := ExtractJolteonExtra(h)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	extra.Seal = nil
+	c := CopyHeader(h)
+	if err := SetJolteonExtra(c, extra); err != nil {
+		return common.Hash{}, err
+	}
+	return rlpHash([]interface{}{"jolteon/seal/1", c}), nil
+}
+
+// JolteonVoteHash is what a vote signs: the round and the id of the block.
+func JolteonVoteHash(round uint64, hash common.Hash) common.Hash {
+	return rlpHash([]interface{}{"jolteon/vote/1", round, hash})
+}
+
+// JolteonTimeoutHash is what a timeout signs: the chain (the hash of its genesis block), the round and the round of the
+// highest QC of the validator. A vote is bound to a chain by the hash of the block; a timeout has none, so it has the genesis.
+func JolteonTimeoutHash(genesis common.Hash, round, highQCRound uint64) common.Hash {
+	return rlpHash([]interface{}{"jolteon/timeout/1", genesis, round, highQCRound})
+}
+
+// JolteonRecover is the address which signed the hash. Only the canonical form of a signature is accepted (v is 0 or
+// 1, s is in the lower half of the curve order): the other form can be made by anyone from a signature, and it would
+// be another hash of a block which holds it.
+func JolteonRecover(hash common.Hash, sig []byte) (common.Address, error) {
+	if len(sig) != 65 || sig[64] > 1 ||
+		!crypto.ValidateSignatureValues(sig[64], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:64]), true) {
+		return common.Address{}, ErrInvalidJolteonSignature
+	}
+	pub, err := crypto.SigToPub(hash.Bytes(), sig)
+	if err != nil {
+		return common.Address{}, err
+	}
+	return crypto.PubkeyToAddress(*pub), nil
+}
+
+// JolteonSigner recovers the proposer of the header from its seal.
+func JolteonSigner(h *Header) (common.Address, error) {
+	extra, err := ExtractJolteonExtra(h)
+	if err != nil {
+		return common.Address{}, err
+	}
+	hash, err := JolteonSealHash(h)
+	if err != nil {
+		return common.Address{}, err
+	}
+	return JolteonRecover(hash, extra.Seal)
+}
+
+// JolteonQuorum is the number of validators which make a certificate: ceil(2N/3).
+func JolteonQuorum(n int) int { return (2*n + 2) / 3 }
+
+func inSet(set []common.Address, a common.Address) bool {
+	for _, v := range set {
+		if v == a {
+			return true
+		}
+	}
+	return false
+}
+
+// signers checks a list of signatures over one hash: each from a distinct member of the set, at least the quorum.
+func signers(set []common.Address, hash common.Hash, sigs [][]byte) error {
+	if len(sigs) < JolteonQuorum(len(set)) || len(sigs) > len(set) {
+		return fmt.Errorf("%d signatures for %d validators", len(sigs), len(set))
+	}
+	seen := make(map[common.Address]bool, len(sigs))
+	for _, s := range sigs {
+		a, err := JolteonRecover(hash, s)
+		if err != nil {
+			return err
+		}
+		if !inSet(set, a) || seen[a] {
+			return fmt.Errorf("a signature of %v, a stranger or twice", a)
+		}
+		seen[a] = true
+	}
+	return nil
+}
+
+// Verify checks the QC against the validators. The QC of the genesis (round 0, no signatures) is for the caller to accept.
+func (qc *JolteonQC) Verify(set []common.Address) error {
+	if qc == nil || qc.Round == 0 {
+		return ErrInvalidQC
+	}
+	if err := signers(set, JolteonVoteHash(qc.Round, qc.Hash), qc.Sigs); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidQC, err)
+	}
+	return nil
+}
+
+// IsGenesis tells whether this is the empty certificate of the genesis block.
+func (qc *JolteonQC) IsGenesis(genesis common.Hash) bool {
+	return qc != nil && qc.Round == 0 && len(qc.Sigs) == 0 && qc.Hash == genesis
+}
+
+// MaxHighQCRound is the highest QC round which the timeouts of the TC name.
+func (tc *JolteonTC) MaxHighQCRound() uint64 {
+	var max uint64
+	for _, e := range tc.Entries {
+		if e.HighQCRound > max {
+			max = e.HighQCRound
+		}
+	}
+	return max
+}
+
+// Verify checks the TC: a quorum of distinct validators signed a timeout of the round, each with the round of its highest
+// QC below the round, and the QC the TC holds is the highest of those (a QC of the round 0 is the genesis one).
+func (tc *JolteonTC) Verify(set []common.Address, genesis common.Hash) error {
+	if tc == nil || tc.Round == 0 {
+		return ErrInvalidTC
+	}
+	if len(tc.Entries) < JolteonQuorum(len(set)) || len(tc.Entries) > len(set) {
+		return fmt.Errorf("%w: %d timeouts for %d validators", ErrInvalidTC, len(tc.Entries), len(set))
+	}
+	seen := make(map[common.Address]bool, len(tc.Entries))
+	for _, e := range tc.Entries {
+		if e.HighQCRound >= tc.Round {
+			return fmt.Errorf("%w: a QC of round %d in a timeout of round %d", ErrInvalidTC, e.HighQCRound, tc.Round)
+		}
+		a, err := JolteonRecover(JolteonTimeoutHash(genesis, tc.Round, e.HighQCRound), e.Sig)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidTC, err)
+		}
+		if !inSet(set, a) || seen[a] {
+			return fmt.Errorf("%w: a timeout of %v, a stranger or twice", ErrInvalidTC, a)
+		}
+		seen[a] = true
+	}
+	max := tc.MaxHighQCRound()
+	if tc.HighQC == nil || tc.HighQC.Round != max {
+		return fmt.Errorf("%w: the QC of the TC is not the highest of the timeouts (%d)", ErrInvalidTC, max)
+	}
+	if max == 0 {
+		if !tc.HighQC.IsGenesis(genesis) {
+			return fmt.Errorf("%w: round 0 and not the genesis QC", ErrInvalidTC)
+		}
+		return nil
+	}
+	return tc.HighQC.Verify(set)
+}
