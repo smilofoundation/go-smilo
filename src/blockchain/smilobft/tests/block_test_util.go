@@ -137,12 +137,9 @@ func (t *BlockTest) Run(snapshotter bool, scheme string) error {
 	if gblock.Root() != t.json.Genesis.StateRoot {
 		return fmt.Errorf("genesis block state root does not match test: computed=%x, test=%x", gblock.Root().Bytes()[:6], t.json.Genesis.StateRoot[:6])
 	}
-	var engine consensus.Engine
-	if t.json.SealEngine == "NoProof" {
-		engine = ethash.NewFaker()
-	} else {
-		engine = ethash.NewShared()
-	}
+	// The seals are not checked in either case: the node has no proof of work any more (go-ethereum has none since 1.12.0).
+	// The rules of the header are checked.
+	var engine consensus.Engine = ethash.NewFaker()
 	cache := &core.CacheConfig{TrieCleanLimit: 0, StateScheme: scheme}
 	if snapshotter {
 		cache.SnapshotLimit = 1

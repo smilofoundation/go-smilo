@@ -17,6 +17,9 @@ import (
 // the one of the node (see noEngineSectionEngine).
 var engineKeys = []string{"clique", "sport", "sportDAO", "istanbul", "tendermint", "qbft", "hotstuff"}
 
+// ErrNoProofOfWork is the error of a PowMode which asks for the real proof of work (the test and the shared modes).
+var ErrNoProofOfWork = errors.New("PowMode asks for proof of work, which go-smilo does not have: use a consensus engine in the genesis config")
+
 // ErrNoEngine is the error of a chain which names no engine and has no terminal total difficulty: the node would not
 // check the headers of its blocks.
 var ErrNoEngine = errors.New("the genesis config names no consensus engine and has no terminalTotalDifficulty: " +
@@ -56,12 +59,9 @@ func noEngineSectionEngine(c *params.ChainConfig, mode ethconfig.Mode) (consensu
 	case ethconfig.ModeFake:
 		log.Warn("Ethash used in fake mode: the seals are not checked")
 		return ethash.NewFaker(), nil
-	case ethconfig.ModeTest:
-		log.Warn("Ethash used in test mode")
-		return ethash.NewTester(), nil
-	case ethconfig.ModeShared:
-		log.Warn("Ethash used in shared mode")
-		return ethash.NewShared(), nil
+	case ethconfig.ModeTest, ethconfig.ModeShared:
+		// the modes of the real proof of work, which is not in the node any more (the numbers stay: a config file has them)
+		return nil, ErrNoProofOfWork
 	case ethconfig.ModeFullFake:
 		log.Error("Ethash used in full fake mode: the node accepts every header without any check")
 		return ethash.NewFullFaker(), nil

@@ -20,7 +20,6 @@ package web3ext
 var Modules = map[string]string{
 	"admin":            AdminJs,
 	"clique":           CliqueJs,
-	"ethash":           EthashJs,
 	"debug":            DebugJs,
 	"eth":              EthJs,
 	"miner":            MinerJs,
@@ -89,34 +88,6 @@ web3._extend({
 		new web3._extend.Property({
 			name: 'proposals',
 			getter: 'clique_proposals'
-		}),
-	]
-});
-`
-
-const EthashJs = `
-web3._extend({
-	property: 'ethash',
-	methods: [
-		new web3._extend.Method({
-			name: 'getWork',
-			call: 'ethash_getWork',
-			params: 0
-		}),
-		new web3._extend.Method({
-			name: 'getHashrate',
-			call: 'ethash_getHashrate',
-			params: 0
-		}),
-		new web3._extend.Method({
-			name: 'submitWork',
-			call: 'ethash_submitWork',
-			params: 3,
-		}),
-		new web3._extend.Method({
-			name: 'submitHashrate',
-			call: 'ethash_submitHashrate',
-			params: 2,
 		}),
 	]
 });
@@ -256,11 +227,6 @@ web3._extend({
 		new web3._extend.Method({
 			name: 'setHead',
 			call: 'debug_setHead',
-			params: 1
-		}),
-		new web3._extend.Method({
-			name: 'seedHash',
-			call: 'debug_seedHash',
 			params: 1
 		}),
 		new web3._extend.Method({

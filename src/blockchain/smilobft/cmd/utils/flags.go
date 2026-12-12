@@ -322,40 +322,40 @@ var (
 	// Ethash settings
 	EthashCacheDirFlag = &flags.DirectoryFlag{
 		Name:  "ethash.cachedir",
-		Usage: "Directory to store the ethash verification caches (default = inside the datadir)",
+		Usage: "Has no effect: go-smilo has no proof of work (deprecated)",
 	}
 	EthashCachesInMemoryFlag = &cli.IntFlag{
 		Name:  "ethash.cachesinmem",
-		Usage: "Number of recent ethash caches to keep in memory (16MB each)",
+		Usage: "Has no effect: go-smilo has no proof of work (deprecated)",
 		Value: ethconfig.Defaults.Ethash.CachesInMem,
 	}
 	EthashCachesOnDiskFlag = &cli.IntFlag{
 		Name:  "ethash.cachesondisk",
-		Usage: "Number of recent ethash caches to keep on disk (16MB each)",
+		Usage: "Has no effect: go-smilo has no proof of work (deprecated)",
 		Value: ethconfig.Defaults.Ethash.CachesOnDisk,
 	}
 	EthashCachesLockMmapFlag = &cli.BoolFlag{
 		Name:  "ethash.cacheslockmmap",
-		Usage: "Lock memory maps of recent ethash caches",
+		Usage: "Has no effect: go-smilo has no proof of work (deprecated)",
 	}
 	EthashDatasetDirFlag = &flags.DirectoryFlag{
 		Name:  "ethash.dagdir",
-		Usage: "Directory to store the ethash mining DAGs",
+		Usage: "Has no effect: go-smilo has no proof of work (deprecated)",
 		Value: flags.DirectoryString(ethconfig.Defaults.Ethash.DatasetDir),
 	}
 	EthashDatasetsInMemoryFlag = &cli.IntFlag{
 		Name:  "ethash.dagsinmem",
-		Usage: "Number of recent ethash mining DAGs to keep in memory (1+GB each)",
+		Usage: "Has no effect: go-smilo has no proof of work (deprecated)",
 		Value: ethconfig.Defaults.Ethash.DatasetsInMem,
 	}
 	EthashDatasetsOnDiskFlag = &cli.IntFlag{
 		Name:  "ethash.dagsondisk",
-		Usage: "Number of recent ethash mining DAGs to keep on disk (1+GB each)",
+		Usage: "Has no effect: go-smilo has no proof of work (deprecated)",
 		Value: ethconfig.Defaults.Ethash.DatasetsOnDisk,
 	}
 	EthashDatasetsLockMmapFlag = &cli.BoolFlag{
 		Name:  "ethash.dagslockmmap",
-		Usage: "Lock memory maps for recent ethash mining DAGs",
+		Usage: "Has no effect: go-smilo has no proof of work (deprecated)",
 	}
 
 	// Transaction pool settings
@@ -646,7 +646,7 @@ var (
 	}
 	FakePoWFlag = &cli.BoolFlag{
 		Name:  "fakepow",
-		Usage: "Disables proof-of-work verification",
+		Usage: "Has no effect: blocks are imported without a check of their proof of work (deprecated)",
 	}
 	NoCompactionFlag = &cli.BoolFlag{
 		Name:  "nocompaction",
@@ -2702,19 +2702,8 @@ func MakeChain(ctx *cli.Context, stack *node.Node, useExist, readOnly bool) (cha
 	if config.Clique != nil {
 		engine = clique.New(config.Clique, chainDb)
 	} else {
+		// no seal is checked: go-smilo has no proof of work (as go-ethereum since 1.12.0)
 		engine = ethash.NewFaker()
-		if !ctx.Bool(FakePoWFlag.Name) {
-			engine = ethash.New(ethash.Config{
-				CacheDir:         stack.ResolvePath(ethconfig.Defaults.Ethash.CacheDir),
-				CachesInMem:      ethconfig.Defaults.Ethash.CachesInMem,
-				CachesOnDisk:     ethconfig.Defaults.Ethash.CachesOnDisk,
-				CachesLockMmap:   ethconfig.Defaults.Ethash.CachesLockMmap,
-				DatasetDir:       stack.ResolvePath(ethconfig.Defaults.Ethash.DatasetDir),
-				DatasetsInMem:    ethconfig.Defaults.Ethash.DatasetsInMem,
-				DatasetsOnDisk:   ethconfig.Defaults.Ethash.DatasetsOnDisk,
-				DatasetsLockMmap: ethconfig.Defaults.Ethash.DatasetsLockMmap,
-			})
-		}
 	}
 	if gcmode := ctx.String(GCModeFlag.Name); gcmode != "full" && gcmode != "archive" {
 		Fatalf("--%s must be either 'full' or 'archive'", GCModeFlag.Name)

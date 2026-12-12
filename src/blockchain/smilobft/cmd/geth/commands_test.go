@@ -14,7 +14,7 @@ func TestAppHasTheCommandsOfGoSmilo(t *testing.T) {
 	want := []string{
 		"account", "attach", "console", "db", "dump", "dumpconfig", "dumpgenesis",
 		"export", "export-preimages", "genOwnershipProof", "genNodeKey", "genAutonityKeys", "import", "import-preimages", "init", "js", "license",
-		"makecache", "makedag", "removedb", "show-deprecated-flags", "snapshot", "version", "wallet",
+		"removedb", "show-deprecated-flags", "snapshot", "version", "wallet",
 	}
 	have := map[string]bool{}
 	for _, command := range app.Commands {

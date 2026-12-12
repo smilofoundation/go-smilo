@@ -82,7 +82,8 @@ Facts from earlier workers; keep them true:
 - eth_call has BlockOverrides; GraphQL numbers are hex; eth/filters is upstream 1.12.1's; RPC batch limits; env-var config GETH_<FLAG> exists; the vendored urfave/cli has no ctx.Count.
 - Test configs: ShanghaiTime/CancunTime need LondonBlock, Istanbul+Berlin+London and GasLimit >= params.MinGasLimit; upstream tests that mutate a header from CurrentBlock need types.CopyHeader.
 - Go: use sort.Slice instead of x/exp slices.SortFunc with a cmp (regression build uses an older x/exp: `make regression-geth` then `go build -mod=mod -modfile=build/regression.mod ./src/blockchain/smilobft/...`, the only accepted errors are 5 pre-existing cmd/devp2p/dns_cloudflare.go ones). Adding a vendored module needs go.mod, go.sum, vendor/modules.txt, build/regression.mod and build/regression.sum.
-- Not taken at all so far: ethash removal, checkpoint removal, pebble, the simulated beacon dev mode, verkle, beacon light client, goja, c-kzg (cgo).
+- Taken since v1.17.11.5: the removal of the proof of work of ethash (the algorithm, the sealer, the DAG, `makecache`/`makedag`, `debug_seedHash`; the rules of the header, the difficulty, the rewards and the fakers stay, as upstream kept them).
+- Not taken at all so far: checkpoint removal, pebble, the simulated beacon dev mode, verkle, beacon light client, goja, c-kzg (cgo).
 - Known, do NOT fix: core/vm/evm.go create() non-IsSmilo branch transfers to the zero address.
 - `git log` is filtered by a hook here: use `git rev-list`. A scratch clone with only the wanted upstream commits worked for big releases.
 - Do not disable any disk monitor. If `df -h /` shows under 40G free run `go clean -cache` first.
