@@ -6,6 +6,13 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
+// The network ids of Ethereum Classic and Mordor (the id of the handshake of the peers; ETC shares the id 1 with Ethereum and is told
+// apart by its genesis hash and its fork id).
+const (
+	ClassicNetworkID = 1
+	MordorNetworkID  = 7
+)
+
 var (
 	// ClassicGenesisHash is the hash of the genesis block of Ethereum Classic: the one of Ethereum (the alloc and the header are
 	// the same). A node of go-smilo gets it with noSmiloPay, which the config below has: MainnetGenesisHash is the hash of the

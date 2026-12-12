@@ -19,6 +19,8 @@ import (
 
 // --classic and --mordor: the network id, the genesis, the blocks a peer must have, the DNS tree, the bootnodes and the datadir.
 func TestClassicAndMordorPresets(t *testing.T) {
+	require.EqualValues(t, 1, params.ClassicNetworkID) // typed from core-geth (ClassicChainConfig NetworkID 1, Mordor 7)
+	require.EqualValues(t, 7, params.MordorNetworkID)
 	for _, tt := range []struct {
 		flag      string
 		networkID uint64
@@ -39,9 +41,9 @@ func TestClassicAndMordorPresets(t *testing.T) {
 				cfg := &ethconfig.Config{}
 				switch {
 				case ctx.Bool(ClassicFlag.Name):
-					setClassicPreset(ctx, cfg, 1, core.DefaultClassicGenesisBlock(), params.ClassicRequiredBlocks, params.ClassicGenesisHash)
+					setClassicPreset(ctx, cfg, params.ClassicNetworkID, core.DefaultClassicGenesisBlock(), params.ClassicRequiredBlocks, params.ClassicGenesisHash)
 				case ctx.Bool(MordorFlag.Name):
-					setClassicPreset(ctx, cfg, 7, core.DefaultMordorGenesisBlock(), params.MordorRequiredBlocks, params.MordorGenesisHash)
+					setClassicPreset(ctx, cfg, params.MordorNetworkID, core.DefaultMordorGenesisBlock(), params.MordorRequiredBlocks, params.MordorGenesisHash)
 				}
 				require.Equal(t, tt.networkID, cfg.NetworkId)
 				require.Equal(t, tt.required, cfg.RequiredBlocks)
@@ -70,7 +72,7 @@ func TestClassicAndMordorPresets(t *testing.T) {
 	app.Flags = []cli.Flag{ClassicFlag, NetworkIdFlag}
 	app.Action = func(ctx *cli.Context) error {
 		cfg := &ethconfig.Config{NetworkId: 99, RequiredBlocks: map[uint64]common.Hash{5: {1}}}
-		setClassicPreset(ctx, cfg, 1, core.DefaultClassicGenesisBlock(), params.ClassicRequiredBlocks, params.ClassicGenesisHash)
+		setClassicPreset(ctx, cfg, params.ClassicNetworkID, core.DefaultClassicGenesisBlock(), params.ClassicRequiredBlocks, params.ClassicGenesisHash)
 		require.Equal(t, uint64(99), cfg.NetworkId, "--networkid is the operator's")
 		require.Equal(t, map[uint64]common.Hash{5: {1}}, cfg.RequiredBlocks, "--eth.requiredblocks is the operator's")
 		return nil

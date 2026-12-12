@@ -2393,9 +2393,9 @@ func SetEthConfig(ctx *cli.Context, stack *node.Node, cfg *ethconfig.Config) {
 		cfg.Genesis = core.DefaultGoerliGenesisBlock()
 		setDNSDiscoveryDefaults(cfg, params.KnownDNSNetworks[params.GoerliGenesisHash])
 	case ctx.Bool(ClassicFlag.Name):
-		setClassicPreset(ctx, cfg, 1, core.DefaultClassicGenesisBlock(), params.ClassicRequiredBlocks, params.ClassicGenesisHash)
+		setClassicPreset(ctx, cfg, params.ClassicNetworkID, core.DefaultClassicGenesisBlock(), params.ClassicRequiredBlocks, params.ClassicGenesisHash)
 	case ctx.Bool(MordorFlag.Name):
-		setClassicPreset(ctx, cfg, 7, core.DefaultMordorGenesisBlock(), params.MordorRequiredBlocks, params.MordorGenesisHash)
+		setClassicPreset(ctx, cfg, params.MordorNetworkID, core.DefaultMordorGenesisBlock(), params.MordorRequiredBlocks, params.MordorGenesisHash)
 	case ctx.Bool(SportFlag.Name):
 		log.Debug("&*&*&*&* Going to setup Default SPORT genesis block")
 		if !ctx.IsSet(NetworkIdFlag.Name) {
