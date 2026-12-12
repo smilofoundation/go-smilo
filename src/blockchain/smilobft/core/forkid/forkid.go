@@ -275,6 +275,16 @@ func gatherForks(config *params.ChainConfig, genesis uint64) ([]uint64, []uint64
 			}
 		}
 	}
+	// The forks of a chain of proof of work are in its section (Etchash, and the rules of Ethereum Classic): the reflection
+	// above does not see them.
+	if config.PoW != nil {
+		if config.PoW.ECIP1099Block != nil {
+			forksByBlock = append(forksByBlock, config.PoW.ECIP1099Block.Uint64())
+		}
+		for _, rule := range config.PoW.Classic.ForkBlocksOf() {
+			forksByBlock = append(forksByBlock, rule.Uint64())
+		}
+	}
 	slices.Sort(forksByBlock)
 	slices.Sort(forksByTime)
 

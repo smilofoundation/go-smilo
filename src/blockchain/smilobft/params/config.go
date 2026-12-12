@@ -617,6 +617,7 @@ type ChainConfig struct {
 	Jolteon                *JolteonConfig           `json:"jolteon,omitempty"`
 	MonadBFT               *MonadBFTConfig          `json:"monadbft,omitempty"`
 	FastHotStuff           *FastHotStuffConfig      `json:"fasthotstuff,omitempty"`
+	PoW                    *PoWConfig               `json:"pow,omitempty"`
 	SportDAO               *SportDAOConfig          `json:"sportdao,omitempty"`
 
 	// Quorum
@@ -957,6 +958,60 @@ func (c *FastHotStuffConfig) String() string {
 	return "fasthotstuff"
 }
 
+// PoWConfig is the consensus engine config for proof of work (consensus/ethash, the real engine: it checks the seal of
+// every header). It is the key `pow` of the genesis, and not `ethash`: the built-in chain configs carry an empty
+// `ethash` section which is not an engine. A chain of proof of work is an Ethereum chain: it needs `noSmiloPay` (the
+// fees and the accounts of Ethereum) and has no `isSmilo` (CheckPoW).
+type PoWConfig struct {
+	// ECIP1099Block is the fork block of Etchash (ECIP-1099, "Calibrate Epoch Duration", Ethereum Classic): from it on an
+	// epoch of the DAG has 60000 blocks instead of 30000. Nil is Ethash, which has 30000 for ever.
+	ECIP1099Block *big.Int `json:"ecip1099Block,omitempty"`
+	// Classic is the rule set of Ethereum Classic (ClassicConfig). Nil is an Ethereum chain of proof of work.
+	Classic *ClassicConfig `json:"classic,omitempty"`
+}
+
+// ForkBlock is the fork block of Etchash as the number the engine takes, or nil.
+func (c *PoWConfig) ForkBlock() *uint64 {
+	if c == nil || c.ECIP1099Block == nil {
+		return nil
+	}
+	n := c.ECIP1099Block.Uint64()
+	return &n
+}
+
+// String implements the stringer interface, returning the consensus engine details.
+func (c *PoWConfig) String() string {
+	if c.ECIP1099Block != nil {
+		return "pow (etchash)"
+	}
+	return "pow (ethash)"
+}
+
+// CheckPoW refuses a chain of proof of work which is not an Ethereum chain: with SmiloPay the miner gets no fee and the
+// fees of the transactions are paid in a currency the proof of work does not mint; with isSmilo the old shim skipped
+// the checks of the headers.
+func (c *ChainConfig) CheckPoW() error {
+	if c.PoW == nil {
+		return nil
+	}
+	if !c.NoSmiloPay {
+		return errors.New("pow: a chain of proof of work needs \"noSmiloPay\": true (the fees and the accounts of Ethereum)")
+	}
+	if c.IsSmilo {
+		return errors.New("pow: a chain of proof of work has no \"isSmilo\"")
+	}
+	if fork := c.PoW.ECIP1099Block; fork != nil {
+		if fork.Sign() < 0 || !fork.IsUint64() {
+			return errors.New("pow: ecip1099Block is negative or does not fit in 64 bits")
+		}
+		// the epoch of the dataset must begin at the fork block, or the epoch the engine predicts for the next blocks is another one
+		if fork.Uint64()%60000 != 0 {
+			return errors.New("pow: ecip1099Block must be a multiple of 60000 (the new epoch length): the fork block is the start of an epoch")
+		}
+	}
+	return c.checkClassic()
+}
+
 // MonadBFTConfig is the consensus engine config for MonadBFT (consensus/monadbft). The quorum is ceil(2N/3); the leader of the
 // view v is the validator v mod N; at least four validators (two consecutive views have different leaders).
 type MonadBFTConfig struct {
@@ -1025,6 +1080,8 @@ func (c *ChainConfig) String() string {
 		engine = c.MonadBFT
 	case c.FastHotStuff != nil:
 		engine = c.FastHotStuff
+	case c.PoW != nil:
+		engine = c.PoW
 	case c.SportDAO != nil:
 		engine = c.SportDAO
 	case c.Tendermint != nil:
@@ -1468,6 +1525,12 @@ func (c *ChainConfig) checkCompatible(newcfg *ChainConfig, head *big.Int, headTi
 	if c.NoSmiloPay != newcfg.NoSmiloPay && head != nil && head.Sign() > 0 {
 		return newBlockCompatError("noSmiloPay", big.NewInt(0), big.NewInt(0))
 	}
+	if c.PoW != nil && newcfg.PoW != nil && isForkIncompatible(c.PoW.ECIP1099Block, newcfg.PoW.ECIP1099Block, head) {
+		return newBlockCompatError("Etchash (ECIP-1099) fork block", c.PoW.ECIP1099Block, newcfg.PoW.ECIP1099Block)
+	}
+	if err := c.checkClassicCompatible(newcfg, head); err != nil {
+		return err
+	}
 	if isForkIncompatible(c.HomesteadBlock, newcfg.HomesteadBlock, head) {
 		return newBlockCompatError("Homestead fork block", c.HomesteadBlock, newcfg.HomesteadBlock)
 	}
@@ -1871,6 +1934,11 @@ type Rules struct {
 	IsByzantium, IsConstantinople, IsPetersburg, IsIstanbul bool
 	IsBerlin, IsLondon                                      bool
 	IsMerge, IsShanghai, IsCancun, IsPrague                 bool
+	// The single EIPs which Ethereum Classic has without the bundle which has them in Ethereum (ClassicConfig). On other chains
+	// they are the bundle: IsEIP160 = IsEIP158, IsEIP3529 = IsEIP3541 = IsLondon, IsEIP3651 = IsEIP3855 = IsEIP3860 = IsShanghai.
+	IsEIP160, IsEIP3529, IsEIP3541, IsEIP3651, IsEIP3855, IsEIP3860 bool
+	// IsClassic is a chain with the rule set of Ethereum Classic: the single-EIP flags above are the ones to read (the jump table is composed from them).
+	IsClassic bool
 }
 
 // Rules ensures c's ChainID is not nil.
@@ -1897,5 +1965,12 @@ func (c *ChainConfig) Rules(num *big.Int, isMerge bool, timestamp uint64) Rules 
 		IsShanghai:       c.IsShanghai(num, timestamp),
 		IsCancun:         c.IsCancun(num, timestamp),
 		IsPrague:         c.IsPrague(num, timestamp),
+		IsEIP160:         c.IsEIP160(num),
+		IsEIP3529:        c.IsEIP3529(num),
+		IsEIP3541:        c.IsEIP3541(num),
+		IsEIP3651:        c.IsEIP3651(num, timestamp),
+		IsEIP3855:        c.IsEIP3855(num, timestamp),
+		IsEIP3860:        c.IsEIP3860(num, timestamp),
+		IsClassic:        c.IsClassic(),
 	}
 }

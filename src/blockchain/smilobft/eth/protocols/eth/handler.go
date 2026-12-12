@@ -117,6 +117,10 @@ func MakeProtocols(backend Backend, network uint64, disc enode.Iterator) []p2p.P
 	for _, version := range ProtocolVersions {
 		version := version // Closure
 
+		// an engine can leave a version out of its table (PoWProtocol has no eth/69: no total difficulty in its status)
+		if !engineProtocol.HasVersion(version) {
+			continue
+		}
 		length, ok := engineProtocol.Lengths[version]
 		if !ok {
 			panic(fmt.Sprintf("makeProtocol for unknown version: %d, protocol: %+v", version, engineProtocol))

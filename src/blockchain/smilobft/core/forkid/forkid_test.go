@@ -363,3 +363,25 @@ func TestCreationWithPragueFork(t *testing.T) {
 func binaryChecksum(b [4]byte) uint32 {
 	return uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
 }
+
+// The forks of the section of proof of work are in the id: Etchash, and every rule of Ethereum Classic which is a block, each on its
+// own (the real ones share blocks), but not the sizes (the era length, the length of the pause).
+func TestForkIDHasTheForksOfThePoWSection(t *testing.T) {
+	cfg := &params.ChainConfig{ChainID: big.NewInt(1), HomesteadBlock: big.NewInt(1000), PoW: &params.PoWConfig{
+		ECIP1099Block: big.NewInt(11),
+		Classic: &params.ClassicConfig{
+			EIP160Block: big.NewInt(1), ECIP1010PauseBlock: big.NewInt(2), ECIP1010Length: big.NewInt(77777), ECIP1017Block: big.NewInt(3),
+			ECIP1017EraRounds: big.NewInt(88888), ECIP1041Block: big.NewInt(4), EIP3529Block: big.NewInt(5), EIP3541Block: big.NewInt(6),
+			EIP3651Block: big.NewInt(7), EIP3855Block: big.NewInt(8), EIP3860Block: big.NewInt(9),
+		}}}
+	forks, _ := gatherForks(cfg, 0)
+	want := []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 1000, 77779}
+	if len(forks) != len(want) {
+		t.Fatalf("forks %v, want %v", forks, want)
+	}
+	for i := range want {
+		if forks[i] != want[i] {
+			t.Fatalf("forks %v, want %v", forks, want)
+		}
+	}
+}

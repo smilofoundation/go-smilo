@@ -75,6 +75,8 @@ It expects the genesis file as argument.`,
 			utils.TestnetFlag,
 			utils.RinkebyFlag,
 			utils.GoerliFlag,
+			utils.ClassicFlag,
+			utils.MordorFlag,
 		},
 		Category: "BLOCKCHAIN COMMANDS",
 		Description: `
@@ -372,6 +374,12 @@ func setupBFTDefaults(genesis *core.Genesis) {
 		}
 		if genesis.Config.QBFT.BlockPeriod == 0 {
 			genesis.Config.QBFT.BlockPeriod = istanbul.DefaultConfig.BlockPeriod
+		}
+	}
+
+	if genesis.Config.PoW != nil {
+		if err := genesis.Config.CheckPoW(); err != nil {
+			utils.Fatalf("%v", err)
 		}
 	}
 

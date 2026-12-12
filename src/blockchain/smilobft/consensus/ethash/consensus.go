@@ -17,6 +17,7 @@
 package ethash
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/cmn"
@@ -268,8 +269,9 @@ func (ethash *Ethash) verifyHeader(chain consensus.ChainHeaderReader, header, pa
 			return err
 		}
 	}
-	// Quorum: ethash consensus is only used in raft for Quorum, skip verifyHeader
-	if chain != nil && chain.Config().IsSmilo {
+	// Quorum: ethash consensus was used in raft for Quorum: the headers of a chain with isSmilo are not checked by the
+	// shim engines (the fakers, the tester). The engine of a `pow` chain (PowMode normal) checks every header.
+	if chain != nil && chain.Config().IsSmilo && ethash.config.PowMode != ModeNormal {
 		return nil
 	}
 
@@ -341,6 +343,9 @@ func (ethash *Ethash) CalcDifficulty(chain consensus.ChainHeaderReader, time uin
 // the difficulty that a new block should have when created at time
 // given the parent block's time and difficulty.
 func CalcDifficulty(config *params.ChainConfig, time uint64, parent *types.Header) *big.Int {
+	if config.IsClassic() {
+		return calcDifficultyClassic(config, time, parent)
+	}
 	next := new(big.Int).Add(parent.Number, big1)
 	switch {
 	case config.IsLondon(next):
@@ -518,16 +523,74 @@ var FrontierDifficultyCalculator = calcDifficultyFrontier
 var HomesteadDifficultyCalculator = calcDifficultyHomestead
 var DynamicDifficultyCalculator = makeDifficultyCalculator
 
-// verifySeal is what is left of the check of the proof of work: nothing, but the hooks of the tests (a block which fails,
-// a delay) and the quorum rule that the engines of the fakers accept every seal.
+// verifySeal checks whether a block satisfies the PoW difficulty requirements,
+// either using the usual ethash cache for it, or alternatively using a full DAG
+// to make remote mining fast.
 func (ethash *Ethash) verifySeal(chain consensus.ChainHeaderReader, header *types.Header, fulldag bool) error {
 	isSmilo := chain != nil && chain.Config().IsSmilo
-	// Quorum: ethash consensus is only used in raft for Quorum, skip verifySeal
-	if isSmilo {
+	// Quorum: see verifyHeader: only the real engine checks the seal of a chain with isSmilo
+	if isSmilo && ethash.config.PowMode != ModeNormal {
 		return nil
 	}
-	time.Sleep(ethash.fakeDelay)
-	if ethash.fakeFail == header.Number.Uint64() {
+	// If we're running a fake PoW, accept any seal as valid
+	if ethash.config.PowMode == ModeFake || ethash.config.PowMode == ModeFullFake {
+		time.Sleep(ethash.fakeDelay)
+		if ethash.fakeFail == header.Number.Uint64() {
+			return errInvalidPoW
+		}
+		return nil
+	}
+	// If we're running a shared PoW, delegate verification to it
+	if ethash.shared != nil {
+		return ethash.shared.verifySeal(chain, header, fulldag)
+	}
+	// Ensure that we have a valid difficulty for the block
+	if header.Difficulty.Sign() <= 0 {
+		return errInvalidDifficulty
+	}
+	// Recompute the digest and PoW values
+	number := header.Number.Uint64()
+
+	var (
+		digest []byte
+		result []byte
+	)
+	// If fast-but-heavy PoW verification was requested, use an ethash dataset
+	if fulldag {
+		dataset := ethash.dataset(number, true)
+		if dataset.generated() {
+			digest, result = hashimotoFull(dataset.dataset, ethash.SealHash(header).Bytes(), header.Nonce.Uint64())
+
+			// Datasets are unmapped in a finalizer. Ensure that the dataset stays alive
+			// until after the call to hashimotoFull so it's not unmapped while being used.
+			runtime.KeepAlive(dataset)
+		} else {
+			// Dataset not yet generated, don't hang, use a cache instead
+			fulldag = false
+		}
+	}
+	// If slow-but-light PoW verification was requested (or DAG not yet ready), use an ethash cache
+	if !fulldag {
+		cache := ethash.cache(number)
+
+		key, _ := ethash.epochOf(number)
+		size := datasetSize(key.epoch)
+		if ethash.config.PowMode == ModeTest {
+			size = 32 * 1024
+		}
+		// the hash the miner searched on: SealHash has the base fee of a header which has one, HashNoNonce has not
+		digest, result = hashimotoLight(size, cache.cache, ethash.SealHash(header).Bytes(), header.Nonce.Uint64())
+
+		// Caches are unmapped in a finalizer. Ensure that the cache stays alive
+		// until after the call to hashimotoLight so it's not unmapped while being used.
+		runtime.KeepAlive(cache)
+	}
+	// Verify the calculated values against the ones provided in the header
+	if !bytes.Equal(header.MixDigest[:], digest) {
+		return errInvalidMixDigest
+	}
+	target := new(big.Int).Div(two256, header.Difficulty)
+	if new(big.Int).SetBytes(result).Cmp(target) > 0 {
 		return errInvalidPoW
 	}
 	return nil
@@ -589,6 +652,10 @@ func (ethash *Ethash) SealHash(header *types.Header) (hash common.Hash) {
 // reward. The total reward consists of the static block reward and rewards for
 // included uncles. The coinbase of each uncle block is also rewarded.
 func AccumulateRewards(config *params.ChainConfig, state *state.StateDB, header *types.Header, uncles []*types.Header) {
+	if config.IsClassic() {
+		accumulateClassicRewards(config, state, header, uncles)
+		return
+	}
 	// Select the correct block reward based on chain progression
 	blockReward := FrontierBlockReward
 	if config.IsByzantium(header.Number) {

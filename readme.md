@@ -58,7 +58,8 @@ The `go-smilo` project comes with a hand full of consensus available for you.
 | `MonadBFT`   | A chained BFT engine of the Jolteon family with tail-forking resistance (a block with f+1 votes is proposed again after a failed view), no-endorsement certificates and speculative commit; fixed validators; see [docs/monadbft.md](docs/monadbft.md). |
 | `FastHotStuff` | The Jolteon engine with the view change of Fast-HotStuff: the first timeout goes to the next leader only, who proves with an aggregated QC that it extends the highest QC; the direct-chain 2-commit; fixed validators; see [docs/fasthotstuff.md](docs/fasthotstuff.md). |
 | `Clique`     | A standard version of Clique consensus. |
-| `Ethash`     | Removed: the node has no proof of work (v1.17.11.5). What is left of the package is the rules of the header and the fakers for chains driven through the Engine API (a `terminalTotalDifficulty` in the genesis) and for tests. |
+| `PoW`        | Real proof of work, back after v1.17.11.5 (`pow` genesis key): Ethash, or Etchash (the epoch length of ECIP-1099, as Ethereum Classic has it) from a fork block; an Ethereum chain (`noSmiloPay`, no `isSmilo`); see [docs/pow.md](docs/pow.md). |
+| `Ethash`     | The rules of the header and the fakers for chains driven through the Engine API (a `terminalTotalDifficulty` in the genesis) and for tests. Real proof of work is the `pow` key. |
 
 ### Full node on the main Smilo SPoRT network
 
