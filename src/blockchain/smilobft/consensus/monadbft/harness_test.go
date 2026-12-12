@@ -1,0 +1,408 @@
+// Copyright 2017 The go-ethereum Authors
+// This file is part of the go-ethereum library.
+//
+// The go-ethereum library is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Lesser General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// The go-ethereum library is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU Lesser General Public License for more details.
+//
+// You should have received a copy of the GNU Lesser General Public License
+// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
+
+package monadbft
+
+import (
+	"crypto/ecdsa"
+	"errors"
+	"math/big"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/stretchr/testify/require"
+
+	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/params"
+)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A test network: validators in one process, each with a chain of blocks which only checks the rules of the engine,
+// joined by a hub which can cut them off from each other and drop messages. The delivery is asynchronous (a goroutine
+// for each validator), as the network is: the core calls the host with its lock held.
+
+var testChainConfig = &params.ChainConfig{ChainID: big.NewInt(1337)}
+
+// fakeHost is the node of a validator: the chain, the safety file, the wire.
+type fakeHost struct {
+	h    *hub
+	idx  int
+	addr common.Address
+	key  *ecdsa.PrivateKey
+	b    *Backend
+
+	mu        sync.Mutex
+	blocks    map[common.Hash]*types.Block
+	head      *types.Block
+	finalized uint64
+	safe      uint64
+	heads     int  // the number of times the head was set
+	stores    int  // the number of times StoreBlock was called
+	noVerify  bool // StoreBlock does not check the header rules: the core is tested on its own
+	state     []byte
+	stateErr  error
+
+	inbox chan []byte
+	from  chan common.Address
+	quit  chan struct{}
+	wg    sync.WaitGroup
+}
+
+func newGenesis() *types.Block {
+	return types.NewBlockWithHeader(&types.Header{
+		Number: big.NewInt(0), Difficulty: big.NewInt(1), MixDigest: types.MonadDigest, UncleHash: nilUncleHash, Time: 1,
+		Extra: make([]byte, types.BFTExtraVanity),
+	})
+}
+
+type stubChain struct {
+	consensus.ChainReader
+	h *fakeHost
+}
+
+func (s stubChain) Config() *params.ChainConfig { return testChainConfig }
+func (s stubChain) GetHeader(hash common.Hash, number uint64) *types.Header {
+	s.h.mu.Lock()
+	defer s.h.mu.Unlock()
+	if b := s.h.blocks[hash]; b != nil && b.NumberU64() == number {
+		return b.Header()
+	}
+	return nil
+}
+func (s stubChain) GetHeaderByNumber(number uint64) *types.Header {
+	if number == 0 {
+		return s.h.h.genesis.Header()
+	}
+	return nil
+}
+
+func (f *fakeHost) Address() common.Address      { return f.addr }
+func (f *fakeHost) Validators() []common.Address { return f.h.addrs }
+func (f *fakeHost) Genesis() common.Hash         { return f.h.genesis.Hash() }
+func (f *fakeHost) Sign(hash common.Hash) ([]byte, error) {
+	return crypto.Sign(hash.Bytes(), f.key)
+}
+func (f *fakeHost) GetBlock(hash common.Hash) *types.Block {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.blocks[hash]
+}
+func (f *fakeHost) StoreBlock(b *types.Block) error {
+	f.mu.Lock()
+	f.stores++
+	if _, ok := f.blocks[b.Hash()]; ok {
+		f.mu.Unlock()
+		return nil
+	}
+	parent := f.blocks[b.ParentHash()]
+	f.mu.Unlock()
+	if parent == nil {
+		return consensus.ErrUnknownAncestor
+	}
+	if !f.noVerify {
+		if err := f.b.verifyHeader(stubChain{h: f}, b.Header(), nil); err != nil {
+			return err
+		}
+	}
+	f.mu.Lock()
+	f.blocks[b.Hash()] = b
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeHost) SetHead(b *types.Block) error {
+	f.mu.Lock()
+	f.head = b
+	f.heads++
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeHost) Safe(b *types.Block) {
+	f.mu.Lock()
+	if b.NumberU64() > f.safe {
+		f.safe = b.NumberU64()
+	}
+	f.mu.Unlock()
+}
+func (f *fakeHost) Finalize(b *types.Block) {
+	f.mu.Lock()
+	if b.NumberU64() > f.finalized {
+		f.finalized = b.NumberU64()
+	}
+	f.mu.Unlock()
+}
+func (f *fakeHost) Save(data []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stateErr != nil {
+		return f.stateErr
+	}
+	f.state = append([]byte{}, data...)
+	return nil
+}
+func (f *fakeHost) Load() ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.state, nil
+}
+func (f *fakeHost) Send(to common.Address, payload []byte) error {
+	return f.h.deliver(f.idx, to, payload)
+}
+func (f *fakeHost) Broadcast(payload []byte) error {
+	for _, a := range f.h.addrs {
+		if a != f.addr {
+			_ = f.h.deliver(f.idx, a, payload)
+		}
+	}
+	return nil
+}
+
+func (f *fakeHost) headBlock() *types.Block {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.head
+}
+
+type hub struct {
+	mu       sync.Mutex
+	hosts    []*fakeHost
+	addrs    []common.Address
+	genesis  *types.Block
+	isolated map[int]bool
+	drop     func(from, to int, payload []byte) bool
+}
+
+func (h *hub) deliver(from int, to common.Address, payload []byte) error {
+	h.mu.Lock()
+	var dst *fakeHost
+	for _, x := range h.hosts {
+		if x.addr == to {
+			dst = x
+		}
+	}
+	cut := h.isolated[from] || (dst != nil && h.isolated[dst.idx])
+	drop := h.drop
+	h.mu.Unlock()
+	if dst == nil || cut || (drop != nil && drop(from, dst.idx, payload)) {
+		return errors.New("not delivered")
+	}
+	select {
+	case dst.inbox <- append([]byte{}, payload...):
+		dst.from <- h.hosts[from].addr
+	default:
+	}
+	return nil
+}
+
+func (h *hub) isolate(i int, on bool) {
+	h.mu.Lock()
+	h.isolated[i] = on
+	h.mu.Unlock()
+}
+
+// newNetwork makes n validators with short timeouts and no block period.
+func newNetwork(t *testing.T, n int) *hub {
+	t.Helper()
+	h := &hub{isolated: map[int]bool{}, genesis: newGenesis()}
+	var keys []*ecdsa.PrivateKey
+	for i := 0; i < n; i++ {
+		k, err := crypto.GenerateKey()
+		require.NoError(t, err)
+		keys = append(keys, k)
+		h.addrs = append(h.addrs, crypto.PubkeyToAddress(k.PublicKey))
+	}
+	cfg := &params.MonadBFTConfig{Validators: h.addrs, RoundTimeout: 150}
+	for i := 0; i < n; i++ {
+		b, err := New(cfg, keys[i], nil, "")
+		require.NoError(t, err)
+		b.period = 0
+		f := &fakeHost{h: h, idx: i, addr: h.addrs[i], key: keys[i], b: b, blocks: map[common.Hash]*types.Block{h.genesis.Hash(): h.genesis},
+			head: h.genesis, inbox: make(chan []byte, 4096), from: make(chan common.Address, 4096), quit: make(chan struct{})}
+		h.hosts = append(h.hosts, f)
+	}
+	t.Cleanup(func() {
+		for _, f := range h.hosts {
+			f.halt()
+		}
+	})
+	return h
+}
+
+// start starts the core and the miner of the validator.
+func (f *fakeHost) start(t *testing.T) {
+	t.Helper()
+	f.quit = make(chan struct{})
+	f.b.mu.Lock()
+	err := f.b.startWith(f.headBlock(), f)
+	f.b.mu.Unlock()
+	require.NoError(t, err)
+	require.NotNil(t, f.b.core, "the core did not start")
+	f.wg.Add(2)
+	go f.pump(f.quit)
+	go f.mine(f.quit)
+}
+
+func (f *fakeHost) halt() {
+	if f.quit == nil {
+		return
+	}
+	close(f.quit)
+	f.wg.Wait()
+	f.quit = nil
+	f.b.Stop()
+}
+
+// pump hands the messages to the core, one at a time.
+func (f *fakeHost) pump(quit chan struct{}) {
+	defer f.wg.Done()
+	for {
+		select {
+		case <-quit:
+			return
+		case p := <-f.inbox:
+			from := <-f.from
+			f.b.mu.RLock()
+			c := f.b.core
+			f.b.mu.RUnlock()
+			if c != nil {
+				_ = c.HandleMessage(from, p)
+			}
+		}
+	}
+}
+
+// mine does what the worker does: build on the head, Seal, build again when the head moved.
+func (f *fakeHost) mine(quit chan struct{}) {
+	defer f.wg.Done()
+	for {
+		select {
+		case <-quit:
+			return
+		default:
+		}
+		parent := f.headBlock()
+		header := &types.Header{ParentHash: parent.Hash(), Number: new(big.Int).Add(parent.Number(), big.NewInt(1)), GasLimit: 1, Root: parent.Root()}
+		if err := f.b.Prepare(stubChain{h: f}, header); err != nil {
+			time.Sleep(5 * time.Millisecond)
+			continue
+		}
+		header.UncleHash = nilUncleHash
+		block := types.NewBlockWithHeader(header)
+		stop := make(chan struct{})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if _, err := f.b.Seal(stubChain{h: f}, block, stop); err != nil {
+				time.Sleep(5 * time.Millisecond)
+			}
+		}()
+	wait:
+		for f.headBlock().Hash() == parent.Hash() {
+			select {
+			case <-quit:
+				break wait
+			case <-done:
+				break wait
+			case <-time.After(2 * time.Millisecond):
+			}
+		}
+		close(stop)
+		<-done
+	}
+}
+
+func waitFor(t *testing.T, what string, d time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timeout: %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func (h *hub) minHead(of ...int) uint64 {
+	var min uint64 = 1 << 62
+	for i, f := range h.hosts {
+		if len(of) > 0 && !containsInt(of, i) {
+			continue
+		}
+		if n := f.headBlock().NumberU64(); n < min {
+			min = n
+		}
+	}
+	return min
+}
+
+func containsInt(s []int, v int) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// chainOf is the canonical chain of the host from the head back to the genesis, oldest first.
+func (f *fakeHost) chainOf() []*types.Block {
+	var out []*types.Block
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for b := f.head; b != nil; b = f.blocks[b.ParentHash()] {
+		out = append([]*types.Block{b}, out...)
+		if b.NumberU64() == 0 {
+			break
+		}
+	}
+	return out
+}
+
+// sameChains checks that every host in the list agrees on the blocks below its head... up to the shortest head minus
+// slack (the top of a chain is not committed).
+func (h *hub) sameChains(t *testing.T, of []int, slack uint64) uint64 {
+	t.Helper()
+	var min uint64 = 1 << 62
+	chains := map[int][]*types.Block{}
+	for _, i := range of {
+		chains[i] = h.hosts[i].chainOf()
+		if n := uint64(len(chains[i])) - 1; n < min {
+			min = n
+		}
+	}
+	if min < slack {
+		return 0
+	}
+	upto := min - slack
+	for n := uint64(0); n <= upto; n++ {
+		want := chains[of[0]][n].Hash()
+		for _, i := range of {
+			require.Equal(t, want, chains[i][n].Hash(), "block %d of validator %d", n, i)
+		}
+	}
+	return upto
+}
+
+func all(n int) []int {
+	out := make([]int, n)
+	for i := range out {
+		out[i] = i
+	}
+	return out
+}
