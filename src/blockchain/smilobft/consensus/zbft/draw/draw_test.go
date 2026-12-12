@@ -212,13 +212,16 @@ func TestDeriveSeed(t *testing.T) {
 		"one output":   DeriveSeed(1, 7, prev, []Contribution{[]byte("a"), nil, []byte("d")}),
 		"order":        DeriveSeed(1, 7, prev, []Contribution{[]byte("c"), nil, []byte("a")}),
 		"missing":      DeriveSeed(1, 7, prev, []Contribution{[]byte("a"), []byte("b"), []byte("c")}),
-		"empty":        DeriveSeed(1, 7, prev, []Contribution{[]byte("a"), []byte{}, []byte("c")}),
 		"shorter":      DeriveSeed(1, 7, prev, w[:2]),
 		"extra absent": DeriveSeed(1, 7, prev, append(append([]Contribution{}, w...), nil)),
 	} {
 		if other == base {
 			t.Errorf("%s: the seed did not change", name)
 		}
+	}
+	// nil and empty are the same thing: nothing
+	if DeriveSeed(1, 7, prev, []Contribution{[]byte("a"), []byte{}, []byte("c")}) != base {
+		t.Fatal("an empty contribution is not the same as a missing one")
 	}
 	// the place of a contribution matters: [x, nil] and [nil, x] differ
 	if DeriveSeed(1, 1, prev, []Contribution{[]byte("x"), nil}) == DeriveSeed(1, 1, prev, []Contribution{nil, []byte("x")}) {
@@ -286,7 +289,14 @@ func TestBelowHasNoBiasForALargeBound(t *testing.T) {
 // The input of the seed hash is read one way only: every window of up to three contributions out of a set which has
 // the absent, the empty, short ones, and ones which look like the framing, has its own seed.
 func TestDeriveSeedIsInjectiveOnSmallWindows(t *testing.T) {
-	pool := []Contribution{nil, {}, []byte("a"), []byte("ab"), {0}, {0, 0, 0, 0, 0, 0, 0, 1, 0}, {0, 0, 0, 0, 0, 0, 0, 0, 1}}
+	idx1 := []byte{0, 0, 0, 0, 0, 0, 0, 1}
+	look := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+	pool := []Contribution{nil, []byte("a"), []byte("ab"), {0}, {0, 0, 0, 0, 0, 0, 0, 1, 0}, {0, 0, 0, 0, 0, 0, 0, 0, 1}, look([]byte("b"), idx1, []byte{1}, []byte("c")), look([]byte("a"), idx1, []byte{1}, []byte("b"))}
+	// the framing look-alikes: [a, b|idx1|1|c] and [a|idx1|1|b, c] must not meet (they do without the length prefix)
+	if DeriveSeed(1, 1, seedOf(1), []Contribution{[]byte("a"), look([]byte("b"), idx1, []byte{1}, []byte("c"))}) ==
+		DeriveSeed(1, 1, seedOf(1), []Contribution{look([]byte("a"), idx1, []byte{1}, []byte("b")), []byte("c")}) {
+		t.Fatal("the framing is ambiguous")
+	}
 	prev := seedOf(1)
 	seen := map[Seed]string{}
 	var walk func(w []Contribution)
@@ -311,9 +321,93 @@ func TestDeriveSeedIsInjectiveOnSmallWindows(t *testing.T) {
 		}
 	}
 	walk(nil)
-	if len(seen) != 1+7+49+343 {
+	if want := 1 + 8 + 64 + 512; len(seen) != want {
 		t.Fatalf("%d windows walked", len(seen))
 	}
+}
+
+// Exact values, computed independently with Python fractions (Fraction, math.comb): the sums are exact, so the floats agree
+// to 1e-12.
+func TestOddsExactValues(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		got  float64
+		want float64
+	}{
+		{"binomial n=600 p=1/4", BadCommitteeBinomial(600, 1, 4), 2.971821966910835e-06},
+		{"binomial n=200 p=1/5", BadCommitteeBinomial(200, 1, 5), 5.323933363539384e-06},
+		{"binomial n=7 p=3/10", BadCommitteeBinomial(7, 3, 10), 0.3529305},
+		{"hypergeometric n=200 s=10000 adv=2500", BadCommitteeHypergeometric(200, 10000, 2500), 0.0040191055304488795},
+		{"hypergeometric n=50 s=173 adv=40", BadCommitteeHypergeometric(50, 173, 40), 0.02662236067595696},
+		{"hypergeometric n=600 s=10000 adv=2500", BadCommitteeHypergeometric(600, 10000, 2500), 1.4370419751934122e-06},
+	} {
+		if math.Abs(tt.got-tt.want)/tt.want > 1e-12 {
+			t.Errorf("%s: %.17g, want %.17g", tt.name, tt.got, tt.want)
+		}
+	}
+	if PerYear(1, 1800) != 17520 || PerYear(0.5, 3600) != 4380 || !math.IsNaN(PerYear(1, 0)) {
+		t.Fatal("PerYear")
+	}
+	if !math.IsNaN(BadCommitteeBinomial(MaxOddsN+1, 1, 2)) || !math.IsNaN(BadCommitteeHypergeometric(5, math.MaxUint64, 3)) || !math.IsNaN(BadCommitteeHypergeometric(5, 1<<63, 1<<62)) {
+		t.Fatal("the limits are NaN")
+	}
+	if BadCommitteeBinomial(3000, 1, 1000) != 0 {
+		t.Fatal("a probability below the float range is 0")
+	}
+}
+
+// The words of the stream: the counter is eight bytes, so it is pinned past 255 and past 65535 (a counter of one or two
+// bytes would pass the fixtures which need two hashes). The same words are in testdata/crosscheck.py.
+func TestStreamWords(t *testing.T) {
+	s := newStream(seedOf(0))
+	got := map[int]uint64{}
+	for i := 0; i <= 262144; i++ {
+		w := s.next64()
+		switch i {
+		case 0, 1, 4, 1020, 1024, 262144:
+			got[i] = w
+		}
+	}
+	for i, w := range pinnedWords {
+		if got[i] != w {
+			t.Errorf("word %d: %#x, want %#x", i, got[i], w)
+		}
+	}
+}
+
+// A committee which needs more than 255 hashes of the stream (1,200 members of 2,000 keys: about 1,200 words): the
+// result is pinned by its keccak, and it is the output of the independent implementation too.
+func TestLargeCommitteeFixture(t *testing.T) {
+	c, err := Committee(seedOf(5), keysN(2000), 1200)
+	if err != nil || len(c) != 1200 {
+		t.Fatalf("%v %d", err, len(c))
+	}
+	h := crypto.NewKeccakState()
+	for _, k := range c {
+		h.Write(k)
+	}
+	var sum [32]byte
+	h.Read(sum[:])
+	if got := fmt.Sprintf("%x", sum[:]); got != largeCommitteeHash {
+		t.Fatalf("committee hash %s, want %s", got, largeCommitteeHash)
+	}
+}
+
+// The input is not aliased: changing a key after the draw does not change the committee.
+func TestCommitteeCopiesTheKeys(t *testing.T) {
+	keys := [][]byte{[]byte("x"), []byte("y"), []byte("z")}
+	c, _ := Committee(seedOf(1), keys, 2)
+	first := string(c[0])
+	keys[0][0] = 'q'
+	keys[1][0] = 'q'
+	keys[2][0] = 'q'
+	if string(c[0]) != first {
+		t.Fatal("the committee aliases the input")
+	}
+	all, _ := Committee(seedOf(1), [][]byte{[]byte("x")}, 5)
+	all[0][0] = 'q'
+	// (no panic and no shared memory with the caller)
+	_ = all
 }
 
 // Small exact cases of the odds, worked by hand: four members need two adversarial ones (ceil(4/3) = 2).
@@ -329,5 +423,32 @@ func TestOddsSmallCases(t *testing.T) {
 	// ceil(100/3) = 34, not 33
 	if q := BadCommitteeBinomial(100, 1, 3); !(q < 0.5 && q > 0.4) {
 		t.Errorf("n=100 p=1/3: %v", q)
+	}
+}
+
+// The words of the stream at the counters 0, 0 (word 1), 1 (word 4), 255 (word 1020), 256 (word 1024) and 65536 (word 262144)
+// for the seed of the number 0, from the independent implementation.
+var pinnedWords = map[int]uint64{
+	0: 0x1f136f22add79bc4, 1: 0xfccb6335ac403041, 4: 0x3d16213bdbc8d076, 1020: 0xac6723cdbc05d9f3, 1024: 0xcf6cee684dee5b07, 262144: 0x9f46b9ee0424b389,
+}
+
+const largeCommitteeHash = "4ce4ec5fe54d07d8a126e24c786a2291d78aa78974ffe81c4d5802be0ab782cc"
+
+func TestKeccakVectors(t *testing.T) {
+	// the vectors which testdata/crosscheck.py asserts for its own Keccak-256
+	for in, want := range map[string]string{
+		"":    "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+		"abc": "4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45",
+	} {
+		if got := fmt.Sprintf("%x", crypto.Keccak256([]byte(in))); got != want {
+			t.Errorf("%q: %s", in, got)
+		}
+	}
+	b := make([]byte, 200)
+	for i := range b {
+		b[i] = byte(i)
+	}
+	if got := fmt.Sprintf("%x", crypto.Keccak256(b)); got != "bfb0aa97863e797943cf7c33bb7e880bb4543f3d2703c0923c6901c2af57b890" {
+		t.Errorf("200 bytes: %s", got)
 	}
 }

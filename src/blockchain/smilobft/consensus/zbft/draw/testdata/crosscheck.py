@@ -52,6 +52,9 @@ def keccak256(data: bytes) -> bytes:
 
 
 assert keccak256(b'').hex() == 'c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470'
+assert keccak256(b'abc').hex() == '4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45'
+# two blocks of the sponge (200 bytes, the rate is 136)
+assert keccak256(bytes(range(200))).hex() == 'bfb0aa97863e797943cf7c33bb7e880bb4543f3d2703c0923c6901c2af57b890'
 
 
 class Stream:
@@ -95,3 +98,12 @@ if __name__ == '__main__':
     keys = [b'key-%05d' % i for i in range(100)]
     for seed, m in ((0, 5), (1, 5), (42, 7)):
         print(seed, m, ' '.join(k.decode() for k in committee(seed_of(seed), keys, m)))
+    # the words of the stream at the counters 0, 1, 255, 256 and 65536 for the seed 0 (pinnedWords in draw_test.go)
+    s = Stream(seed_of(0))
+    for i in range(262145):
+        w = s.next64()
+        if i in (0, 1, 4, 1020, 1024, 262144):
+            print('word', i, hex(w))
+    # 1,200 members of 2,000 keys (more than 255 hashes of the stream): the keccak of the keys joined
+    big = committee(seed_of(5), [b'key-%05d' % i for i in range(2000)], 1200)
+    print('large', keccak256(b''.join(big)).hex())
