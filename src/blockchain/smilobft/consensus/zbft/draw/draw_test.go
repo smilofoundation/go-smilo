@@ -264,3 +264,70 @@ func TestOddsOfTheIssue(t *testing.T) {
 		t.Fatal("bad arguments are NaN")
 	}
 }
+
+// A bound for which the modulo bias is large: n = 3 * 2^62, so the residues below 2^62 can be reached twice by a plain
+// x % n and the others once. Uniform: a third of the values is below 2^62.
+func TestBelowHasNoBiasForALargeBound(t *testing.T) {
+	s := newStream(seedOf(99))
+	const n = uint64(3) << 62
+	const draws = 30000
+	low := 0
+	for i := 0; i < draws; i++ {
+		if s.below(n) < uint64(1)<<62 {
+			low++
+		}
+	}
+	sd := math.Sqrt(float64(draws) * (1.0 / 3) * (2.0 / 3))
+	if math.Abs(float64(low)-float64(draws)/3) > 5*sd {
+		t.Fatalf("%d of %d below 2^62, want %d +- %.0f: modulo bias", low, draws, draws/3, 5*sd)
+	}
+}
+
+// The input of the seed hash is read one way only: every window of up to three contributions out of a set which has
+// the absent, the empty, short ones, and ones which look like the framing, has its own seed.
+func TestDeriveSeedIsInjectiveOnSmallWindows(t *testing.T) {
+	pool := []Contribution{nil, {}, []byte("a"), []byte("ab"), {0}, {0, 0, 0, 0, 0, 0, 0, 1, 0}, {0, 0, 0, 0, 0, 0, 0, 0, 1}}
+	prev := seedOf(1)
+	seen := map[Seed]string{}
+	var walk func(w []Contribution)
+	walk = func(w []Contribution) {
+		key := fmt.Sprintf("%q/%v", w, func() []bool {
+			b := make([]bool, len(w))
+			for i, c := range w {
+				b[i] = c == nil
+			}
+			return b
+		}())
+		s := DeriveSeed(1, 1, prev, w)
+		if old, ok := seen[s]; ok {
+			t.Fatalf("two windows, one seed: %s and %s", old, key)
+		}
+		seen[s] = key
+		if len(w) == 3 {
+			return
+		}
+		for _, c := range pool {
+			walk(append(append([]Contribution{}, w...), c))
+		}
+	}
+	walk(nil)
+	if len(seen) != 1+7+49+343 {
+		t.Fatalf("%d windows walked", len(seen))
+	}
+}
+
+// Small exact cases of the odds, worked by hand: four members need two adversarial ones (ceil(4/3) = 2).
+func TestOddsSmallCases(t *testing.T) {
+	// binomial n=4, p=1/2: P(X >= 2) = (6+4+1)/16
+	if q := BadCommitteeBinomial(4, 1, 2); math.Abs(q-11.0/16) > 1e-12 {
+		t.Errorf("binomial: %v", q)
+	}
+	// hypergeometric: 4 drawn from 8 seats of which 2 are adversarial: P(X >= 2) = C(2,2)*C(6,2)/C(8,4) = 15/70
+	if q := BadCommitteeHypergeometric(4, 8, 2); math.Abs(q-15.0/70) > 1e-12 {
+		t.Errorf("hypergeometric: %v", q)
+	}
+	// ceil(100/3) = 34, not 33
+	if q := BadCommitteeBinomial(100, 1, 3); !(q < 0.5 && q > 0.4) {
+		t.Errorf("n=100 p=1/3: %v", q)
+	}
+}
