@@ -91,6 +91,10 @@ type Host interface {
 type Config struct {
 	BlockPeriod  time.Duration
 	RoundTimeout time.Duration
+	// MaxDrift is how far ahead of the clock the time of a block may be for this validator to vote for it (0: ten rounds).
+	MaxDrift time.Duration
+	// Now is the clock (nil: time.Now), for the tests.
+	Now func() time.Time
 }
 
 // safety is what is written to disk: what the validator promised.
@@ -99,6 +103,7 @@ type safety struct {
 	LastVote    uint64
 	LastTimeout uint64
 	QCHigh      *types.JolteonQC
+	Proposed    uint64
 }
 
 type timeoutMsg struct {
@@ -117,6 +122,11 @@ type voteMsg struct {
 type envelope struct {
 	Code uint8
 	Data []byte
+}
+
+type servedKey struct {
+	to   common.Address
+	hash common.Hash
 }
 
 type voteKey struct {
@@ -155,9 +165,11 @@ type Core struct {
 	resends     uint
 
 	votes    map[voteKey]map[common.Address][]byte
+	voted    map[uint64]map[common.Address]struct{} // who voted in which round, once each
 	timeouts map[uint64]map[common.Address]*timeoutMsg
 	seen     map[common.Hash]struct{}
-	pending  map[common.Hash]*types.Block // proposals which wait for their parent, by the hash of the parent
+	served   map[servedKey]time.Time
+	pending  map[common.Hash]*types.Block // proposals which wait for their parent, by their own hash
 	wantQC   *types.JolteonQC             // a QC of which the block is not known yet
 	wanted   map[common.Hash]struct{}     // the blocks which were asked for, and are taken when they come
 	asked    map[common.Hash]time.Time
@@ -172,7 +184,7 @@ func NewCore(be Host, cfg Config) *Core {
 	return &Core{
 		be: be, cfg: cfg, addr: be.Address(), vals: vals, n: len(vals), q: types.JolteonQuorum(len(vals)), genesis: be.Genesis(),
 		logger: log.New("engine", "jolteon", "validator", be.Address()),
-		votes:  map[voteKey]map[common.Address][]byte{}, timeouts: map[uint64]map[common.Address]*timeoutMsg{},
+		votes:  map[voteKey]map[common.Address][]byte{}, voted: map[uint64]map[common.Address]struct{}{}, served: map[servedKey]time.Time{}, timeouts: map[uint64]map[common.Address]*timeoutMsg{},
 		wanted: map[common.Hash]struct{}{}, seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*types.Block{}, asked: map[common.Hash]time.Time{},
 		verified: map[common.Hash]struct{}{}, roundCh: make(chan struct{}),
 	}
@@ -211,7 +223,7 @@ func (c *Core) Start(head *types.Block) error {
 		if err := rlp.DecodeBytes(data, &s); err != nil {
 			return fmt.Errorf("the safety data is not readable: %w", err)
 		}
-		c.round, c.lastVote, c.lastTimeout = s.Round, s.LastVote, s.LastTimeout
+		c.round, c.lastVote, c.lastTimeout, c.proposed = s.Round, s.LastVote, s.LastTimeout, s.Proposed
 		if s.QCHigh != nil {
 			c.qcHigh = s.QCHigh
 		}
@@ -220,6 +232,13 @@ func (c *Core) Start(head *types.Block) error {
 		c.round = c.qcHigh.Round + 1
 	}
 	c.started = true
+	if len(data) == 0 {
+		// the safety file exists from the start: a validator which has one and loses it is told so (see the lost safety rail)
+		if err := c.persistLocked(); err != nil {
+			c.started = false
+			return fmt.Errorf("the safety data cannot be written: %w", err)
+		}
+	}
 	if head != nil {
 		c.reconcileLocked(head)
 	}
@@ -268,7 +287,7 @@ func (c *Core) notifyLocked() {
 }
 
 func (c *Core) persistLocked() error {
-	data, err := rlp.EncodeToBytes(&safety{Round: c.round, LastVote: c.lastVote, LastTimeout: c.lastTimeout, QCHigh: c.qcHigh})
+	data, err := rlp.EncodeToBytes(&safety{Round: c.round, LastVote: c.lastVote, LastTimeout: c.lastTimeout, QCHigh: c.qcHigh, Proposed: c.proposed})
 	if err != nil {
 		return err
 	}
@@ -312,7 +331,25 @@ func blockRound(b *types.Block) (uint64, bool) {
 	return e.Round, true
 }
 
-// verifyQCLocked checks a QC, with a cache.
+func (c *Core) now() time.Time {
+	if c.cfg.Now != nil {
+		return c.cfg.Now()
+	}
+	return time.Now()
+}
+
+func (c *Core) maxDrift() time.Duration {
+	if c.cfg.MaxDrift > 0 {
+		return c.cfg.MaxDrift
+	}
+	d := 10 * (c.cfg.BlockPeriod + c.cfg.RoundTimeout)
+	if d < 30*time.Second {
+		d = 30 * time.Second
+	}
+	return d
+}
+
+// verifyQC checks a QC, with a cache.
 func (c *Core) verifyQC(qc *types.JolteonQC) error {
 	if qc == nil {
 		return types.ErrInvalidQC
@@ -399,6 +436,15 @@ func (c *Core) HandleMessage(from common.Address, payload []byte) error {
 		if err := rlp.DecodeBytes(env.Data, &h); err != nil {
 			return errBadMessage
 		}
+		// at most one answer for a block to a validator in a while: a request costs the encoding of a block
+		key := servedKey{from, h}
+		if t, ok := c.served[key]; ok && time.Since(t) < getBlockEvery {
+			break
+		}
+		if len(c.served) > 1024 {
+			c.served = map[servedKey]time.Time{}
+		}
+		c.served[key] = time.Now()
 		if b := c.be.GetBlock(h); b != nil {
 			if data, err := rlp.EncodeToBytes(b); err == nil {
 				c.sendLocked(from, msgBlock, data)
@@ -491,6 +537,11 @@ func (c *Core) advanceLocked(round uint64, tc *types.JolteonTC) {
 	for k := range c.votes {
 		if k.round+1 < round {
 			delete(c.votes, k)
+		}
+	}
+	for r := range c.voted {
+		if r+1 < round {
+			delete(c.voted, r)
 		}
 	}
 	c.armTimerLocked()
@@ -603,7 +654,13 @@ func (c *Core) Propose(b *types.Block) error {
 	if e.Round != c.round || c.leader(c.round) != c.addr || c.proposed >= c.round || b.ParentHash() != c.qcHigh.Hash {
 		return fmt.Errorf("jolteon: the proposal is not for the round (%d, now %d)", e.Round, c.round)
 	}
+	if e.TC != nil && c.qcHigh.Round < e.TC.MaxHighQCRound() {
+		return fmt.Errorf("jolteon: the QC of the leader (%d) is below the highest QC of the TC (%d)", c.qcHigh.Round, e.TC.MaxHighQCRound())
+	}
 	c.proposed = c.round
+	if err := c.persistLocked(); err != nil {
+		return err
+	}
 	c.broadcastLocked(msgProposal, b)
 	c.onProposalLocked(c.addr, b)
 	return nil
@@ -641,7 +698,7 @@ func (c *Core) onProposalLocked(from common.Address, b *types.Block) {
 
 	if c.be.GetBlock(b.ParentHash()) == nil {
 		if len(c.pending) < maxPending {
-			c.pending[b.ParentHash()] = b
+			c.pending[hash] = b
 		}
 		c.wantLocked(from, b.ParentHash())
 		return
@@ -658,19 +715,25 @@ func (c *Core) handleProposalLocked(from common.Address, b *types.Block, e *type
 	if e.Round != c.round {
 		return // an old proposal, or one of a round which this node cannot enter yet
 	}
-	if err := c.be.StoreBlock(b); err != nil {
-		c.logger.Warn("A proposal which does not pass", "round", e.Round, "hash", b.Hash(), "err", err)
-		return
-	}
 	r := e.Round
 	if r <= c.lastVote {
-		return
+		return // nothing to vote: and a block of a validator which proposes many in its round is not executed
 	}
 	ok := r == e.QC.Round+1
 	if !ok && e.TC != nil {
 		ok = r == e.TC.Round+1 && e.QC.Round >= e.TC.MaxHighQCRound()
 	}
 	if !ok {
+		return
+	}
+	// the time of a block is not in the rules of the header (every node must say the same of a block whenever it looks
+	// at it), but a validator does not vote for a block which is far ahead of its clock: it would stop the chain until then
+	if drift := c.maxDrift(); time.Unix(int64(b.Time()), 0).After(c.now().Add(drift)) {
+		c.logger.Warn("A proposal from the future, not voted for", "round", r, "time", b.Time(), "now", c.now().Unix())
+		return
+	}
+	if err := c.be.StoreBlock(b); err != nil {
+		c.logger.Warn("A proposal which does not pass", "round", e.Round, "hash", b.Hash(), "err", err)
 		return
 	}
 	sig, err := c.be.Sign(types.JolteonVoteHash(r, b.Hash()))
@@ -692,14 +755,19 @@ func (c *Core) onBlockLocked(from common.Address, b *types.Block) {
 	if c.be.GetBlock(hash) == nil && b.NumberU64() > 0 {
 		// it is stored only if it is what was asked for
 		_, wanted := c.wanted[hash]
-		_, parentOf := c.pending[hash]
+		parentOf := false
+		for _, p := range c.pending {
+			if p.ParentHash() == hash {
+				parentOf = true
+			}
+		}
 		if !wanted && !parentOf {
 			return
 		}
 		if c.be.GetBlock(b.ParentHash()) == nil {
 			c.wantLocked(from, b.ParentHash())
 			if len(c.pending) < maxPending {
-				c.pending[b.ParentHash()] = b
+				c.pending[hash] = b
 			}
 			return
 		}
@@ -724,9 +792,9 @@ func (c *Core) retryLocked(from common.Address) {
 			c.logger.Debug("The head could not be set on the block of qc_high", "err", err)
 		}
 	}
-	for parent, p := range c.pending {
-		if c.be.GetBlock(parent) != nil {
-			delete(c.pending, parent)
+	for ph, p := range c.pending {
+		if c.be.GetBlock(p.ParentHash()) != nil {
+			delete(c.pending, ph)
 			if e, err := types.ExtractJolteonExtra(p.Header()); err == nil {
 				c.handleProposalLocked(c.leader(e.Round), p, e)
 			}
@@ -745,17 +813,19 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
 	if err != nil || signer != from {
 		return
 	}
+	// one vote of a validator in a round counts, whatever the block: more would let one validator fill the table
+	if _, dup := c.voted[v.Round][from]; dup {
+		return
+	}
+	if c.voted[v.Round] == nil {
+		c.voted[v.Round] = map[common.Address]struct{}{}
+	}
+	c.voted[v.Round][from] = struct{}{}
 	key := voteKey{v.Round, v.Hash}
 	set := c.votes[key]
 	if set == nil {
-		if len(c.votes) > 4*maxAhead {
-			return
-		}
 		set = map[common.Address][]byte{}
 		c.votes[key] = set
-	}
-	if _, dup := set[from]; dup {
-		return
 	}
 	set[from] = v.Sig
 	if len(set) < c.q {
@@ -791,20 +861,23 @@ func (c *Core) onTimer(round uint64) {
 // timeoutLocked stops voting in the round and tells the validators. It is sent again, with the timer doubled, until the round changes.
 func (c *Core) timeoutLocked() {
 	r := c.round
-	first := c.lastTimeout < r
-	if first {
+	if c.lastTimeout < r || c.lastVote < r {
+		// the promise is written before the timeout leaves, and kept in memory only when it is written (a failed write is tried again by the timer)
+		oldTimeout, oldVote := c.lastTimeout, c.lastVote
 		c.lastTimeout = r
 		if c.lastVote < r {
 			c.lastVote = r
 		}
 		if err := c.persistLocked(); err != nil {
+			c.lastTimeout, c.lastVote = oldTimeout, oldVote
 			c.logger.Error("Safety data not saved, no timeout", "err", err)
+			c.armTimerLocked()
 			return
 		}
 	} else {
 		c.resends++
 	}
-	sig, err := c.be.Sign(types.JolteonTimeoutHash(r, c.qcHigh.Round))
+	sig, err := c.be.Sign(types.JolteonTimeoutHash(c.genesis, r, c.qcHigh.Round))
 	if err != nil {
 		return
 	}
@@ -822,7 +895,7 @@ func (c *Core) onTimeoutLocked(from common.Address, t *timeoutMsg) {
 	if t.Round < c.round || t.Round > c.round+maxAhead || t.HighQC == nil || t.HighQC.Round >= t.Round {
 		return
 	}
-	if signer, err := types.JolteonRecover(types.JolteonTimeoutHash(t.Round, t.HighQC.Round), t.Sig); err != nil || signer != from {
+	if signer, err := types.JolteonRecover(types.JolteonTimeoutHash(c.genesis, t.Round, t.HighQC.Round), t.Sig); err != nil || signer != from {
 		return
 	}
 	if from != c.addr && c.verifyQC(t.HighQC) != nil {

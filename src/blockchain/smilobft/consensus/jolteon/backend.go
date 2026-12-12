@@ -382,7 +382,8 @@ func (b *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-c
 	for {
 		snap := c.Snapshot()
 		changed := c.RoundChanged()
-		if snap.Leader == b.address && snap.Round > last && !snap.Proposed && snap.QCHigh.Hash == block.ParentHash() {
+		if snap.Leader == b.address && snap.Round > last && !snap.Proposed && snap.QCHigh.Hash == block.ParentHash() &&
+			(snap.TC == nil || snap.QCHigh.Round >= snap.TC.MaxHighQCRound()) {
 			if delay := time.Until(time.Unix(int64(block.Time()), 0)); delay > 0 {
 				select {
 				case <-time.After(delay):

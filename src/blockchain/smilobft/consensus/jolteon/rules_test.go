@@ -122,7 +122,7 @@ func (s *scene) tc(round uint64, high *types.JolteonQC, entries map[int]uint64) 
 		if !ok {
 			continue
 		}
-		sig, err := crypto.Sign(types.JolteonTimeoutHash(round, r).Bytes(), s.h.hosts[i].key)
+		sig, err := crypto.Sign(types.JolteonTimeoutHash(s.h.genesis.Hash(), round, r).Bytes(), s.h.hosts[i].key)
 		require.NoError(s.t, err)
 		tc.Entries = append(tc.Entries, types.JolteonTimeout{HighQCRound: r, Sig: sig})
 	}

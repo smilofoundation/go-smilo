@@ -53,6 +53,7 @@ type fakeHost struct {
 	head      *types.Block
 	finalized uint64
 	heads     int // the number of times the head was set
+	stores    int // the number of times StoreBlock was called
 	state     []byte
 	stateErr  error
 
@@ -103,6 +104,7 @@ func (f *fakeHost) GetBlock(hash common.Hash) *types.Block {
 }
 func (f *fakeHost) StoreBlock(b *types.Block) error {
 	f.mu.Lock()
+	f.stores++
 	if _, ok := f.blocks[b.Hash()]; ok {
 		f.mu.Unlock()
 		return nil

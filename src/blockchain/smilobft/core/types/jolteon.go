@@ -121,9 +121,10 @@ func JolteonVoteHash(round uint64, hash common.Hash) common.Hash {
 	return rlpHash([]interface{}{"jolteon/vote/1", round, hash})
 }
 
-// JolteonTimeoutHash is what a timeout signs: the round and the round of the highest QC of the validator.
-func JolteonTimeoutHash(round, highQCRound uint64) common.Hash {
-	return rlpHash([]interface{}{"jolteon/timeout/1", round, highQCRound})
+// JolteonTimeoutHash is what a timeout signs: the chain (the hash of its genesis block), the round and the round of the
+// highest QC of the validator. A vote is bound to a chain by the hash of the block; a timeout has none, so it has the genesis.
+func JolteonTimeoutHash(genesis common.Hash, round, highQCRound uint64) common.Hash {
+	return rlpHash([]interface{}{"jolteon/timeout/1", genesis, round, highQCRound})
 }
 
 // JolteonRecover is the address which signed the hash. Only the canonical form of a signature is accepted (v is 0 or
@@ -226,7 +227,7 @@ func (tc *JolteonTC) Verify(set []common.Address, genesis common.Hash) error {
 		if e.HighQCRound >= tc.Round {
 			return fmt.Errorf("%w: a QC of round %d in a timeout of round %d", ErrInvalidTC, e.HighQCRound, tc.Round)
 		}
-		a, err := JolteonRecover(JolteonTimeoutHash(tc.Round, e.HighQCRound), e.Sig)
+		a, err := JolteonRecover(JolteonTimeoutHash(genesis, tc.Round, e.HighQCRound), e.Sig)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalidTC, err)
 		}

@@ -41,7 +41,7 @@ func (s *scene) feed(from int, code uint8, v interface{}) {
 }
 
 func (s *scene) timeoutOf(i int, round uint64, high *types.JolteonQC) *timeoutMsg {
-	sig, err := crypto.Sign(types.JolteonTimeoutHash(round, high.Round).Bytes(), s.h.hosts[i].key)
+	sig, err := crypto.Sign(types.JolteonTimeoutHash(s.h.genesis.Hash(), round, high.Round).Bytes(), s.h.hosts[i].key)
 	require.NoError(s.t, err)
 	return &timeoutMsg{Round: round, HighQC: high, Sig: sig}
 }
