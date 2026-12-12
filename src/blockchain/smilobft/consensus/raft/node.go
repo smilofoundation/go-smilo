@@ -471,7 +471,7 @@ func (n *node) reportSnapshot(id uint64, ok bool) {
 
 // transport sends the messages of the node, one queue and one goroutine for each member: the wire can block, and the node must not.
 type transport struct {
-	n     *node
+	n     reporter
 	snd   sender
 	log   log.Logger
 	mu    sync.Mutex
@@ -480,7 +480,13 @@ type transport struct {
 	wg    sync.WaitGroup
 }
 
-func newTransport(n *node, snd sender, l log.Logger) *transport {
+// reporter is what the transport tells the library about a send: the node.
+type reporter interface {
+	reportUnreachable(id uint64)
+	reportSnapshot(id uint64, ok bool)
+}
+
+func newTransport(n reporter, snd sender, l log.Logger) *transport {
 	return &transport{n: n, snd: snd, log: l, peers: map[uint64]chan raftpb.Message{}, done: make(chan struct{})}
 }
 

@@ -244,6 +244,11 @@ func TestHandleMsgChecksTheSender(t *testing.T) {
 	send(addr2, hb(2, 1, raftpb.MsgHup, 7))
 	send(addr2, hb(0, 1, raftpb.MsgHeartbeat, 7))
 	send(addr2, hb(9, 1, raftpb.MsgHeartbeat, 7))
+	// an order to campaign at once (a transfer of the leadership), which would bump the term at once: it is not a message of the wire
+	before := m.b.nd.term.Load()
+	send(addr2, hb(2, 1, raftpb.MsgTimeoutNow, 0))
+	time.Sleep(100 * time.Millisecond)
+	assert.Equal(t, before, m.b.nd.term.Load(), "a member made this one campaign")
 	assert.Equal(t, uint64(0), lead())
 	assert.Less(t, m.b.nd.term.Load(), uint64(7))
 	// a snapshot of another cluster

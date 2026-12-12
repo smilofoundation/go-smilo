@@ -107,6 +107,8 @@ func TestWALTornTail(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(d, walFileName), full[:cut], 0o600))
 		w, st, err := openWAL(d)
 		require.NoError(t, err, "cut at %d", cut)
+		good, _ := replay(full[:cut], &walState{})
+		assert.Equal(t, good, fileSize(t, d), "the file is cut where the last good record ends, cut at %d", cut)
 		switch {
 		case cut < size1:
 			// not even the first group of records: what is whole of it only

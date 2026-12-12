@@ -1,0 +1,68 @@
+# Raft consensus
+
+> **WARNING: RAFT IS NOT BYZANTINE FAULT TOLERANT.** One leader decides the order of the blocks. A leader (or any member) which lies, is hacked, or is run by a dishonest party can write any history it wants, and no other member can detect or prove it. Use this engine only when every member belongs to ONE operator who trusts all of them. Never use it for a consortium of parties who do not trust each other, and never present the chain as "decentralised". The node says so in its log at the start and in `raft_cluster`.
+
+**TLDR:** `raft` is a crash fault tolerant engine for a cluster of one operator: a leader which the members elect orders the blocks through the Raft log (the library `go.etcd.io/raft/v3`), a block is final when a majority of the members has it in its log, there are no forks. It is chosen by the `raft` key of the genesis config. The members are the ones of the genesis: they cannot be added or removed yet (see "What is not done").
+
+## Switch it on
+
+```
+{
+  "config": {
+    "chainId": 2017,
+    "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
+    "byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
+    "isSmilo": true, "isGas": true, "isGasRefunded": true,
+    "raft": {
+      "members": ["0x<address of the node key of member 1>", "0x<member 2>", "0x<member 3>"],
+      "block-period": 1, "tick-ms": 200, "election-ticks": 10
+    }
+  },
+  "extraData": "0x0000000000000000000000000000000000000000000000000000000000000000...",
+  "mixHash": "0x000000000000000000000000000000000000000000000000536d696c6f2052616674",
+  "difficulty": "0x1",
+  "gasLimit": "0x20000000",
+  "alloc": {}
+}
+```
+
+- `members`: the addresses of the node keys. One member, or three or more: two members are refused (a cluster of two survives no failure, so it is worse than one). The Raft id of a member is its place in the list, from 1, and never changes.
+- `block-period`: the least number of seconds between two blocks (default 1). Blocks are made every period, empty or not.
+- `tick-ms` and `election-ticks`: the clock of the library, in milliseconds and in ticks (defaults 200 and 10: a member stands for election after about 2 seconds without a leader). They are not rules of the chain: every member may have others, but the members which differ elect at different speeds.
+- `extraData` is anything of 97 bytes; `mixHash` must be the Raft digest above (it tells the node the header is a Raft header).
+- **Every member starts with `--mine` and its key as the node key.** A member which does not mine does not run the engine: it counts for the majority and never answers, so the cluster may stop with one of three such members down.
+- The members find each other through static or trusted peers (the peer dropper can drop a peer which is not static or trusted). Raft messages go over the capability `raft/1`, next to `eth`.
+- A genesis which names `raft` and another engine is refused by the node.
+- The log of the node is the directory `raft` of its data directory. Keep it (and back it up with the chain).
+
+## How it works
+
+**TLDR:** the Raft log is the order of the blocks; the chain is what the log is applied to.
+
+```
+leader      the member elected by the library (PreVote and CheckQuorum on): it signs the block which its miner built
+            and proposes it to the log
+log         a block is committed when a majority of members has it; every member applies the committed entries in order
+apply       the block is inserted when it is on the head of the chain; a block at a height which has one, or on another
+            parent, is dropped, the same on every member
+```
+
+- The signature is in the extra data (32 bytes of vanity, 65 of signature, as Clique); the coinbase is the signer, and the signer is a member. The hash of a block includes its signature.
+- `Seal` waits on every member (the miner builds again only when the head moves), the leader proposes, and proposes again after a change of term or ten seconds without a commit. It never gives a block to the miner: the apply loop is the only code which writes blocks. The leader executes its own block twice.
+- Two leaders can propose at one height (after a change): the log orders them, the first one is applied, the second one is dropped on every member.
+- A block which does not pass the rules (header, body, state) is dropped by every member alike, after three tries (an error of the machine, such as the clock or the disk, is tried again for as long as it lasts: it must not make members disagree).
+- The log keeps the last 1024 applied entries and cuts the rest. A snapshot has no blocks: a member which is further behind gets only the index, and its blocks come through the normal sync of the node (the members must be eth peers). Until then its apply loop waits at the first block it cannot put on the head.
+- The log is a file of our own (`raft/raft.wal`): CRC records, written to disk before a message leaves, a torn last record is cut at the start, a bad record in the middle is refused.
+- **A node which has blocks and no log does not start** (it would forget what it promised, and the cluster can lose blocks). Restore the directory `raft` from a backup. If you accept the risk, create the empty file `raft/rejoin` and start again.
+- RPC `raft_role` (leader, follower, observer, stopped), `raft_leader`, `raft_cluster`.
+
+## What is not done
+
+- **No change of the members.** The members of the genesis are the cluster for good. Adding, removing and replacing a member (with learners, promotion and the rule that ids are never reused), and a transfer of the leadership, are not built: this is why the issue #229 stays open.
+- **Sub-second blocks and the "no block without a transaction" mode.** Blocks are made every `block-period` seconds.
+- **Blocks above about 8 MiB.** A block travels in one message of the eth protocol (10 MiB at most): the leader refuses a bigger block.
+- **A node which is not a member** follows the chain through the normal sync, a few seconds after the members (the engine does not announce its blocks).
+- **A member which is behind by more than the window needs the sync of the node** to go on: this is by design, not tested with a real downloader (the tests do it by hand).
+- **Light clients** can check one signature of a member only.
+- **No accountability**: nothing detects a member which lies.
+- Not tested with a power loss during a write of the log, with a disk which lies about `fsync`, or with clocks which differ by more than a period.
