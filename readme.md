@@ -55,6 +55,7 @@ The `go-smilo` project comes with a hand full of consensus available for you.
 | `HotStuff`   | The basic form of HotStuff, one block per height: a leader collects the votes into quorum certificates in three phases, final blocks, a quorum of ceil(2N/3) (see [HotStuff consensus](docs/hotstuff.md)). |
 | `Raft`       | A cluster of one operator: a leader orders the blocks through the Raft log (`go.etcd.io/raft/v3`). **Not Byzantine fault tolerant**; fixed members; see [docs/raft.md](docs/raft.md). |
 | `Jolteon`    | A chained BFT engine, with the 2-chain commit of the Jolteon paper: a block in every round, votes to the next leader, timeouts which make a certificate; fixed validators; see [docs/jolteon.md](docs/jolteon.md). |
+| `MonadBFT`   | A chained BFT engine of the Jolteon family with tail-forking resistance (a block with f+1 votes is proposed again after a failed view), no-endorsement certificates and speculative commit; fixed validators; see [docs/monadbft.md](docs/monadbft.md). |
 | `Clique`     | A standard version of Clique consensus. |
 | `Ethash`     | Removed: the node has no proof of work (v1.17.11.5). What is left of the package is the rules of the header and the fakers for chains driven through the Engine API (a `terminalTotalDifficulty` in the genesis) and for tests. |
 

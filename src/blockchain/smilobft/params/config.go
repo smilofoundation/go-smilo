@@ -615,6 +615,7 @@ type ChainConfig struct {
 	HotStuff               *HotStuffConfig          `json:"hotstuff,omitempty"`
 	Raft                   *RaftConfig              `json:"raft,omitempty"`
 	Jolteon                *JolteonConfig           `json:"jolteon,omitempty"`
+	MonadBFT               *MonadBFTConfig          `json:"monadbft,omitempty"`
 	SportDAO               *SportDAOConfig          `json:"sportdao,omitempty"`
 
 	// Quorum
@@ -924,6 +925,37 @@ func (c *JolteonConfig) String() string {
 	return "jolteon"
 }
 
+// MonadBFTConfig is the consensus engine config for MonadBFT (consensus/monadbft). The quorum is ceil(2N/3); the leader of the
+// view v is the validator v mod N; at least four validators (two consecutive views have different leaders).
+type MonadBFTConfig struct {
+	Validators   []common.Address `json:"validators"`    // the addresses of the node keys of the validators
+	BlockPeriod  uint64           `json:"block-period"`  // The minimum time between two blocks, in seconds
+	RoundTimeout uint64           `json:"round-timeout"` // The time a view may take on top of the block period, in milliseconds (default 2000)
+}
+
+// Check refuses a config which cannot tolerate a fault or lists an address twice.
+func (c *MonadBFTConfig) Check() error {
+	if len(c.Validators) < 4 {
+		return fmt.Errorf("monadbft: the network needs at least four validators, the genesis has %d", len(c.Validators))
+	}
+	seen := map[common.Address]bool{}
+	for _, v := range c.Validators {
+		if v == (common.Address{}) {
+			return errors.New("monadbft: a validator has the zero address")
+		}
+		if seen[v] {
+			return fmt.Errorf("monadbft: the validator %s is listed twice", v.Hex())
+		}
+		seen[v] = true
+	}
+	return nil
+}
+
+// String implements the stringer interface, returning the consensus engine details.
+func (c *MonadBFTConfig) String() string {
+	return "monadbft"
+}
+
 // TendermintConfig is the consensus engine configs for Tendermint based sealing.
 type TendermintConfig struct {
 	Epoch          uint64 `json:"epoch"`  // Epoch length to reset votes and checkpoint
@@ -957,6 +989,8 @@ func (c *ChainConfig) String() string {
 		engine = c.Raft
 	case c.Jolteon != nil:
 		engine = c.Jolteon
+	case c.MonadBFT != nil:
+		engine = c.MonadBFT
 	case c.SportDAO != nil:
 		engine = c.SportDAO
 	case c.Tendermint != nil:
