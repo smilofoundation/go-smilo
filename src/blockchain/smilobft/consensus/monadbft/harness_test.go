@@ -53,9 +53,10 @@ type fakeHost struct {
 	head      *types.Block
 	finalized uint64
 	safe      uint64
-	heads     int  // the number of times the head was set
-	stores    int  // the number of times StoreBlock was called
-	noVerify  bool // StoreBlock does not check the header rules: the core is tested on its own
+	heads     int                  // the number of times the head was set
+	stores    int                  // the number of times StoreBlock was called
+	reject    map[common.Hash]bool // StoreBlock refuses these blocks (they do not execute)
+	noVerify  bool                 // StoreBlock does not check the header rules: the core is tested on its own
 	state     []byte
 	stateErr  error
 
@@ -107,6 +108,10 @@ func (f *fakeHost) GetBlock(hash common.Hash) *types.Block {
 func (f *fakeHost) StoreBlock(b *types.Block) error {
 	f.mu.Lock()
 	f.stores++
+	if f.reject[b.Hash()] {
+		f.mu.Unlock()
+		return errors.New("the block does not execute")
+	}
 	if _, ok := f.blocks[b.Hash()]; ok {
 		f.mu.Unlock()
 		return nil
