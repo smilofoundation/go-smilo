@@ -140,7 +140,7 @@ type Snapshot struct {
 	Leader   common.Address
 	QCHigh   *types.FastHotStuffQC
 	TC       *types.FastHotStuffTC // the TC which this round was entered by, or nil
-	Proposed bool             // this node proposed in the round already
+	Proposed bool                  // this node proposed in the round already
 }
 
 // Core is the protocol of one validator.
@@ -160,8 +160,8 @@ type Core struct {
 	lastTimeout uint64
 	qcHigh      *types.FastHotStuffQC
 	tcLast      *types.FastHotStuffTC // the TC of round-1 when the round was entered by it
-	committed   uint64           // the number of the highest committed block
-	proposed    uint64           // the round of the last proposal of this node
+	committed   uint64                // the number of the highest committed block
+	proposed    uint64                // the round of the last proposal of this node
 	resends     uint
 
 	votes    map[voteKey]map[common.Address][]byte
@@ -170,7 +170,7 @@ type Core struct {
 	seen     map[common.Hash]struct{}
 	served   map[servedKey]time.Time
 	pending  map[common.Hash]*types.Block // proposals which wait for their parent, by their own hash
-	wantQC   *types.FastHotStuffQC             // a QC of which the block is not known yet
+	wantQC   *types.FastHotStuffQC        // a QC of which the block is not known yet
 	wanted   map[common.Hash]struct{}     // the blocks which were asked for, and are taken when they come
 	asked    map[common.Hash]time.Time
 	verified map[common.Hash]struct{}
