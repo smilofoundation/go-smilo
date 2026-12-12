@@ -47,6 +47,9 @@ func TestTimeoutChecks(t *testing.T) {
 	both := *good
 	both.QC = g
 	assert.Error(t, s.c.validTimeoutLockedForTest(s.h.addrs[1], &both), "a tip and a QC")
+	wrongView := *good
+	wrongView.LastQC = hp.qcs[1] // a valid QC, of view 1, for a timeout of view 1
+	assert.Error(t, s.c.validTimeoutLockedForTest(s.h.addrs[1], &wrongView), "a QC which is not of the view before")
 	none := s.timeout(1, 1, nil, g, g, nil)
 	none.QC = nil
 	assert.Error(t, s.c.validTimeoutLockedForTest(s.h.addrs[1], none), "neither")

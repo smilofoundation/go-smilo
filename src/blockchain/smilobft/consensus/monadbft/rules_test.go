@@ -306,6 +306,9 @@ func TestNoEndorsementRules(t *testing.T) {
 	otherP := s.proposal(types.NewBlockWithHeader(h), 2, nil, nil)
 	unvoted := mkTC(s.tip(otherP), 2, 1)
 	require.NoError(t, unvoted.Verify(s.mc))
+	s.c.mu.Lock()
+	delete(s.c.reqs, reqKey{s.h.addrs[3], 2*16 + uint64(msgNERequest)})
+	s.c.mu.Unlock()
 	s.rec.stateErr = assert.AnError
 	s.deliver(3, msgNERequest, unvoted)
 	assert.Empty(t, s.rec.take(msgNE), "the NE is written before it is sent")
@@ -336,8 +339,27 @@ func TestNoEndorsementRules(t *testing.T) {
 	s3 := newScene(t, 4)
 	hp3 := s3.happy(2)
 	s3.propose(hp3.props[0])
-	s3.deliver(1, msgNERequest, voted)
+	s3.propose(hp3.props[1])
+	s3.votes()
+	other3 := s3.block(hp3.blocks[1], 2, hp3.qcs[1])
+	h3 := other3.Header()
+	h3.GasLimit = 7
+	ex3, _ := types.ExtractMonadExtra(h3)
+	ex3.Seal = nil
+	require.NoError(t, types.SetMonadExtra(h3, ex3))
+	hash3, _ := types.MonadSealHash(h3)
+	ex3.Seal, _ = crypto.Sign(hash3.Bytes(), s3.key(2))
+	require.NoError(t, types.SetMonadExtra(h3, ex3))
+	tc3 := &types.MonadTC{View: 2, HighTip: s3.tip(s3.proposal(types.NewBlockWithHeader(h3), 2, nil, nil))}
+	for _, i := range []int{1, 2, 3} {
+		sig, _ := crypto.Sign(types.MonadTimeoutHash(s3.mc.Genesis, 2, 2, 1).Bytes(), s3.key(i))
+		tc3.Entries = append(tc3.Entries, types.MonadTimeout{TipView: 2, QCView: 1, Sig: sig})
+	}
+	require.NoError(t, tc3.Verify(s3.mc))
+	s3.deliver(1, msgNERequest, tc3) // validator 1 is not the leader of view 3
 	assert.Empty(t, s3.rec.take(msgNE))
+	s3.deliver(3, msgNERequest, tc3) // validator 3 is
+	assert.Len(t, s3.rec.take(msgNE), 1, "the same request from the leader gets the NE")
 }
 
 // The commit rules: a QC of a fresh proposal commits its block speculatively (Safe), and with the QC of its parent in the view before, the
@@ -364,4 +386,14 @@ func TestCommitAndSpecCommit(t *testing.T) {
 	s.c.mu.Unlock()
 	assert.Equal(t, uint64(3), s.rec.safe)
 	assert.Equal(t, uint64(2), s.rec.finalized)
+
+	// a fresh block after a gap: b4 of view 6 on the QC of view 3 (the views 4 and 5 failed): its QC makes it safe and commits nothing
+	gap := s.block(hp.blocks[3], 6, hp.qcs[3])
+	require.NoError(t, s.rec.StoreBlock(gap))
+	gapQC := s.qc(gap, 6, s.quorum()...)
+	s.c.mu.Lock()
+	s.c.processQCLocked(gapQC, s.h.addrs[1])
+	s.c.mu.Unlock()
+	assert.Equal(t, uint64(4), s.rec.safe, "the block is safe in its own view")
+	assert.Equal(t, uint64(2), s.rec.finalized, "its QC (view 6) and the QC of its parent (view 3) are not of consecutive views: nothing is committed")
 }

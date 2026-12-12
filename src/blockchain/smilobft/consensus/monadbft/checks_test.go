@@ -172,6 +172,24 @@ func TestProposalAgainChecks(t *testing.T) {
 	fresh := s.block(s.h.genesis, 2, s.genesisQC())
 	assert.Error(t, s.try(2, msgProposal, s.proposal(fresh, 2, nil, nil)))
 	assert.Empty(t, s.votes(), "a fresh block after a failed view needs a TC with a high QC or an NEC")
+	// the proposal again of another block of view 1 (the leader of view 1 equivocated) than the high tip
+	otherBlock := s.block(s.h.genesis, 1, s.genesisQC())
+	oh := otherBlock.Header()
+	oh.GasLimit = 9
+	oe, _ := types.ExtractMonadExtra(oh)
+	oe.Seal = nil
+	require.NoError(t, types.SetMonadExtra(oh, oe))
+	ohash, _ := types.MonadSealHash(oh)
+	oe.Seal, _ = crypto.Sign(ohash.Bytes(), s.key(1))
+	require.NoError(t, types.SetMonadExtra(oh, oe))
+	assert.Error(t, s.try(2, msgProposal, s.proposal(types.NewBlockWithHeader(oh), 2, tc, nil)), "not the block of the high tip")
+	// the proposal again signed by another validator than the leader of the view
+	badSig := s.proposal(hp.blocks[1], 2, tc, nil)
+	badSig.Sig, _ = crypto.Sign(types.MonadProposalID(hp.blocks[1].Hash(), 2).Bytes(), s.key(3))
+	assert.Error(t, s.try(2, msgProposal, badSig), "a proposal again which the leader of the view did not sign")
+	// the proposal again in a view which is not the one after the TC
+	assert.Error(t, s.try(3, msgProposal, s.proposal(hp.blocks[1], 3, tc, nil)), "view 3 after the TC of view 1")
+	assert.Empty(t, s.votes())
 	// the proposal again of the high tip, with its TC: voted for
 	s.propose(s.proposal(hp.blocks[1], 2, tc, nil))
 	assert.NotEmpty(t, s.votes())

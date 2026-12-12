@@ -236,6 +236,7 @@ func TestMonadTC(t *testing.T) {
 		"the high tip is not the highest":         {View: 4, Entries: s.entries(4, map[int][2]uint64{0: {3, 2}, 1: {3, 2}, 2: {0, 2}}), HighTip: s.tip(t, 3, 2, genesisQC, nil, nil)},
 		"a tip below the QCs":                     {View: 4, Entries: s.entries(4, map[int][2]uint64{0: {3, 2}, 1: {0, 3}, 2: {3, 2}}), HighTip: tip3},
 		"a tip of the same view with a higher QC": {View: 4, Entries: s.entries(4, map[int][2]uint64{0: {3, 1}, 1: {3, 2}, 2: {3, 2}}), HighTip: s.tip(t, 3, 3, s.qc(t, 1, common.Hash{1}, 0, 1, 2), &MonadTC{View: 2, Entries: s.entries(2, map[int][2]uint64{0: {0, 1}, 1: {0, 1}, 2: {0, 1}}), HighQC: s.qc(t, 1, common.Hash{1}, 0, 1, 2)}, nil)},
+		"an entry with a QC above its tip":        {View: 4, Entries: s.entries(4, map[int][2]uint64{0: {3, 2}, 1: {1, 2}, 2: {3, 2}}), HighTip: tip3},
 		"a QC view not below the tip view":        {View: 4, Entries: s.entries(4, map[int][2]uint64{0: {3, 3}, 1: {3, 3}, 2: {3, 3}}), HighTip: tip3},
 		"another chain":                           {View: 4, Entries: newMonadSetEntriesOtherChain(s, 4), HighQC: qc2},
 		"the same validator twice":                {View: 4, Entries: []MonadTimeout{hq.Entries[0], hq.Entries[0], hq.Entries[1]}, HighQC: qc2},
