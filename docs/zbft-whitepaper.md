@@ -51,6 +51,14 @@ Each of these is in the plan of issue 252; none is in the code of this branch. T
 - **Votes without an address list on chain.** Votes spread peer to peer; this only makes it harder to see where a vote came from, it is not privacy.
 - **Stage B (anonymous holders):** a seat as a private note and a zero knowledge proof which registers a key and applies the verdicts. A new construction, not reviewed by a cryptographer, not part of this branch.
 
+## 5b. Limits of this state of the staking (known, to be fixed before the PR is final)
+
+- The staker and the node are one account: the address which bonds is the address of the node key, and the tip of a block goes to it. A separate payout address and a term key come with the term keys.
+- The proof of possession is checked at the first bond with a flat gas of 250,000 for the whole bond; the cost of the two pairings was not measured.
+- Staking is public only: a private transaction or private contract which calls the staking account is refused.
+- A staker which is the only one cannot unbond, and four stakers cannot become three: the committee must stay one or at least four.
+- The parameters of the staking are in the genesis; a change after the chain has blocks is not yet refused by the compatibility check of the node (to do).
+
 ## 6. Fees and rewards
 
 Rewards are the fees: the tip of a transaction goes to the proposer of the block (the account of the key which sealed it); nothing is minted. A ZBFT chain therefore needs `isGasRefunded` false (with it the tip goes back to the sender and nothing is left to pay). A quiet chain pays little: a price of zero or a private transaction pays nothing.
@@ -58,6 +66,9 @@ Rewards are the fees: the tip of a transaction goes to the proposer of the block
 ## 7. What was tested
 
 - The engine on real processes (`consensus/e2e`): four validators with native staking make blocks, process public and private transactions, keep the same chain, end an epoch at its boundary with the committee in the header; with one validator down the chain goes on, with two down it stops and makes no block without a quorum.
+- The staking on real processes (`TestZBFTStaking`): a staker bonds two more seats, a bond of half a seat is refused and the coin stays with the sender, an unbond which would leave three stakers is refused, an unbond of one seat is accepted, a claim before the unbonding period is refused, the committee in the header of the epoch block has the new seats (two votes for the staker, one for the others), and the claim after the period pays the coin back.
+- The staking through the EVM (`core/zbft_staking_test.go`): bond, refused calls, unbond and claim in blocks of a chain which executes them; after every block the balance of the staking account is at least what it owes.
+- The staking state (`consensus/zbft/staking`, 95 percent coverage): bond and refusals (proof of another key, of another staker, of another chain, a zero proof, a host name in the enode), unbond and claim in order, the committee floor, the limit of the queue, the order of the committee, and a random sequence of operations which never breaks the coin: what is bonded and queued is what was put in less what was claimed.
 - The copy of the Tendermint tests, adapted (equal seats, the committee of the staking, no contract tests).
 - The draw: determinism, uniformity (a gross-bias check), no modulo bias, fixtures checked against an independent implementation in Python, exact odds.
 - The Tendermint chains are unchanged: their end to end test and the packages touched by the changes of the node pass.
