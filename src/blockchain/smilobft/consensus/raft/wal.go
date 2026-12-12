@@ -34,25 +34,21 @@ import (
 // hard state and the entries, and a snapshot when it comes). The state machine is the chain, so the snapshots have no
 // data: a snapshot is the index, the term and the configuration which the log was cut at.
 //
-// The file is a sequence of records: crc32c (4 bytes, of the type and the payload), the length of the payload (4
-// bytes), the type (1 byte), the payload. A record which is cut at the end of the file (a crash in the middle of a
-// write) is dropped and the file is cut there; a record with a wrong checksum with more data behind it is corruption,
-// and the log is refused.
+// The file is a sequence of records: the checksum of the length (4 bytes, crc32c), the length of the payload (4 bytes),
+// the checksum of the type and the payload (4 bytes), the type (1 byte), the payload. A record which is cut at the end
+// of the file (a crash in the middle of a write: the file ends inside it, or what is left of the file is zeros) is
+// dropped and the file is cut there. Anything else which does not read (a header with a wrong checksum, a payload with
+// a wrong checksum with more data behind it) is corruption, and the log is refused: the records behind it are
+// promises which the node made.
 const (
 	recHardState = 1 // raftpb.HardState
 	recEntries   = 2 // the entries from the first index on: they replace the ones from that index
 	recSnapshot  = 3 // raftpb.Snapshot (no data)
 
-	recHeader     = 9
+	recHeader     = 13
 	maxRecordSize = 1 << 30
 	walFileName   = "raft.wal"
-
-	// rewriteAfterBytes is how many bytes the file grows before the compaction of the log is also made on disk.
-	rewriteAfterBytes = 64 << 20
 )
-
-// rewriteAfter is rewriteAfterBytes, a variable for the tests.
-var rewriteAfter int64 = rewriteAfterBytes
 
 var (
 	castagnoli = crc32.MakeTable(crc32.Castagnoli)
@@ -63,10 +59,9 @@ var (
 
 // wal is the log on disk. An empty dir keeps nothing on disk (for a node without a data directory, and the tests).
 type wal struct {
-	mu      sync.Mutex
-	dir     string
-	f       *os.File
-	written int64 // bytes appended since the file was written
+	mu  sync.Mutex
+	dir string
+	f   *os.File
 }
 
 // walState is what a log holds when it is opened.
@@ -101,6 +96,9 @@ func openWAL(dir string) (*wal, *walState, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := st.check(); err != nil {
+		return nil, nil, err
+	}
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, nil, err
@@ -131,16 +129,25 @@ func replay(data []byte, st *walState) (int, error) {
 	pos := 0
 	for pos < len(data) {
 		if len(data)-pos < recHeader {
-			return pos, nil // torn header
+			return pos, nil // the file ends inside a header
 		}
-		sum := binary.BigEndian.Uint32(data[pos:])
+		if crc32.Checksum(data[pos+4:pos+8], castagnoli) != binary.BigEndian.Uint32(data[pos:]) {
+			if allZero(data[pos:]) {
+				return pos, nil // the file was made longer than what was written
+			}
+			return 0, fmt.Errorf("%w: the header of the record at byte %d does not read", errCorruptWAL, pos)
+		}
 		size := int(binary.BigEndian.Uint32(data[pos+4:]))
-		if size > maxRecordSize || pos+recHeader+size > len(data) {
-			return pos, nil // torn payload (or a length which is not one)
+		if size > maxRecordSize {
+			return 0, fmt.Errorf("%w: a record of %d bytes at byte %d", errCorruptWAL, size, pos)
 		}
-		body := data[pos+8 : pos+recHeader+size]
-		if crc32.Checksum(body, castagnoli) != sum {
-			if pos+recHeader+size == len(data) {
+		end := pos + recHeader + size
+		if end > len(data) {
+			return pos, nil // the file ends inside the payload
+		}
+		body := data[pos+12 : end]
+		if crc32.Checksum(body, castagnoli) != binary.BigEndian.Uint32(data[pos+8:]) {
+			if end == len(data) {
 				return pos, nil // the last record, torn inside
 			}
 			return 0, fmt.Errorf("%w: wrong checksum at byte %d", errCorruptWAL, pos)
@@ -148,9 +155,34 @@ func replay(data []byte, st *walState) (int, error) {
 		if err := st.apply(body[0], body[1:]); err != nil {
 			return 0, fmt.Errorf("%w: %v", errCorruptWAL, err)
 		}
-		pos += recHeader + size
+		pos = end
 	}
 	return pos, nil
+}
+
+func allZero(b []byte) bool {
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// check refuses a state which MemoryStorage cannot take: the log must follow its snapshot.
+func (st *walState) check() error {
+	if len(st.entries) == 0 {
+		return nil
+	}
+	if first, want := st.entries[0].Index, st.snapshot.Metadata.Index+1; first != want {
+		return fmt.Errorf("%w: the log starts at %d, after the snapshot of %d", errCorruptWAL, first, st.snapshot.Metadata.Index)
+	}
+	for i := 1; i < len(st.entries); i++ {
+		if st.entries[i].Index != st.entries[i-1].Index+1 {
+			return fmt.Errorf("%w: the entry %d follows %d", errCorruptWAL, st.entries[i].Index, st.entries[i-1].Index)
+		}
+	}
+	return nil
 }
 
 // apply adds one record to the state.
@@ -166,6 +198,9 @@ func (st *walState) apply(kind byte, payload []byte) error {
 		var snap raftpb.Snapshot
 		if err := snap.Unmarshal(payload); err != nil {
 			return err
+		}
+		if snap.Metadata.Index <= st.snapshot.Metadata.Index {
+			return nil // an older snapshot after a newer one: the log is already cut further
 		}
 		st.snapshot = snap
 		// the entries up to the snapshot are not needed any more
@@ -235,9 +270,10 @@ func decodeEntries(p []byte) ([]raftpb.Entry, error) {
 func record(kind byte, payload []byte) []byte {
 	rec := make([]byte, recHeader+len(payload))
 	binary.BigEndian.PutUint32(rec[4:], uint32(len(payload)))
-	rec[8] = kind
+	rec[12] = kind
 	copy(rec[recHeader:], payload)
-	binary.BigEndian.PutUint32(rec, crc32.Checksum(rec[8:], castagnoli))
+	binary.BigEndian.PutUint32(rec[8:], crc32.Checksum(rec[12:], castagnoli))
+	binary.BigEndian.PutUint32(rec, crc32.Checksum(rec[4:8], castagnoli))
 	return rec
 }
 
@@ -281,7 +317,6 @@ func (w *wal) append(buf []byte, sync bool) error {
 	if _, err := w.f.Write(buf); err != nil {
 		return err
 	}
-	w.written += int64(len(buf))
 	if sync {
 		return w.f.Sync()
 	}
@@ -295,13 +330,6 @@ func (w *wal) saveSnapshot(snap raftpb.Snapshot) error {
 		return err
 	}
 	return w.append(record(recSnapshot, p), true)
-}
-
-// shouldRewrite is true when the file has grown by enough since it was written for the compaction to be worth it.
-func (w *wal) shouldRewrite() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.dir != "" && w.written > rewriteAfter
 }
 
 // rewrite replaces the file by one which holds only the state given: written to a new file, synced, renamed over
@@ -361,7 +389,6 @@ func (w *wal) rewrite(hs raftpb.HardState, snap raftpb.Snapshot, ents []raftpb.E
 		w.f.Close()
 	}
 	w.f = f
-	w.written = 0
 	return nil
 }
 

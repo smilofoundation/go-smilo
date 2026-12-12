@@ -389,3 +389,53 @@ func TestSealReturnsWhenTheHeadIsPast(t *testing.T) {
 	close(stop)
 	assert.NoError(t, <-res)
 }
+
+// A MsgSnap without a snapshot is taken and ignored: it must not take the node down.
+func TestSnapshotMessageWithoutSnapshot(t *testing.T) {
+	h := newCluster(t, 3)
+	m := h.members[0]
+	m.start(t)
+	handled, err := m.b.HandleMsg(h.members[1].b.address, raftMessage(t, raftpb.Message{Type: raftpb.MsgSnap, From: 2, To: 1, Term: 3}), nil)
+	assert.True(t, handled)
+	assert.NoError(t, err)
+}
+
+// A log which cannot be read does not panic the miner: Start returns, the member says it failed, and does not take part.
+func TestStartWithACorruptLog(t *testing.T) {
+	h := newCluster(t, 3)
+	m := h.members[0]
+	require.NoError(t, os.WriteFile(filepath.Join(m.dir, walFileName), bytes.Repeat([]byte{0xAB}, 64), 0o600))
+	m.b.mu.Lock()
+	err := m.b.startWith(m.chain.head, m.insert, nil)
+	m.b.mu.Unlock()
+	require.NoError(t, err)
+	assert.Equal(t, "failed", m.b.role())
+	c := (&API{b: m.b}).Cluster()
+	assert.False(t, c.Running)
+	assert.Contains(t, c.Error, "corrupt")
+	_, err = m.b.Seal(stubChain{c: m.chain}, signed(t, m.b, m.chain.head(), nil), nil)
+	assert.Error(t, err)
+	assert.NoError(t, m.b.Stop())
+}
+
+// A shutdown in the middle of an insert is not a block which breaks the rules.
+func TestInterruptedInsertIsTriedAgain(t *testing.T) {
+	old1, old2 := pendingWait, retryWait
+	pendingWait, retryWait = 5*time.Millisecond, 5*time.Millisecond
+	defer func() { pendingWait, retryWait = old1, old2 }()
+	b, c := oneMember(t)
+	m := &tmember{b: b, chain: c}
+	b.head = c.head
+	tries := 0
+	b.insert = func(blk *types.Block) error {
+		tries++
+		if tries < 6 {
+			return errors.New("insertion is interrupted")
+		}
+		return m.insert(blk)
+	}
+	blk := signed(t, b, c.head(), nil)
+	require.NoError(t, applyTo(t, b, blk, nil))
+	assert.Equal(t, 6, tries)
+	assert.Equal(t, blk.Hash(), c.head().Hash())
+}

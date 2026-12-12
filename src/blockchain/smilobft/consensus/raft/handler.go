@@ -75,6 +75,10 @@ func (b *Backend) HandleMsg(addr common.Address, msg p2p.Msg, _ chan<- error) (b
 		return true, nil
 	}
 	if m.Type == raftpb.MsgSnap {
+		if m.Snapshot == nil {
+			b.logger.Debug("Raft: snapshot message without a snapshot", "peer", addr)
+			return true, nil
+		}
 		if err := nd.checkConfState(m.Snapshot.Metadata.ConfState); err != nil {
 			b.logger.Warn("Raft: snapshot refused", "peer", addr, "err", err)
 			return true, nil

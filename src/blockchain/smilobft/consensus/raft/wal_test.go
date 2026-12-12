@@ -121,11 +121,12 @@ func TestWALTornTail(t *testing.T) {
 			assert.Len(t, st.entries, 4, "cut at %d", cut)
 		}
 		// the file is cut where the last good record ends, and a new record follows it
-		require.NoError(t, w.save(raftpb.HardState{}, ents(9, 9, 3), raftpb.Snapshot{}, true))
+		next := uint64(len(st.entries) + 1)
+		require.NoError(t, w.save(raftpb.HardState{}, ents(next, next, 3), raftpb.Snapshot{}, true))
 		require.NoError(t, w.close())
 		_, st2, err := openWAL(d)
 		require.NoError(t, err, "cut at %d", cut)
-		assert.Equal(t, uint64(9), st2.entries[len(st2.entries)-1].Index, "cut at %d", cut)
+		assert.Equal(t, next, st2.entries[len(st2.entries)-1].Index, "cut at %d", cut)
 	}
 }
 
@@ -146,7 +147,7 @@ func TestWALCorruptionInTheMiddle(t *testing.T) {
 	path := filepath.Join(dir, walFileName)
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	data[recHeader+2] ^= 0xff // inside the first record
+	data[recHeader+2] ^= 0xff // inside the payload of the first record
 	require.NoError(t, os.WriteFile(path, data, 0o600))
 	_, _, err = openWAL(dir)
 	assert.True(t, errors.Is(err, errCorruptWAL), "%v", err)
@@ -192,7 +193,6 @@ func TestWALInMemory(t *testing.T) {
 	assert.NoError(t, w.save(raftpb.HardState{Term: 1}, ents(1, 2, 1), raftpb.Snapshot{}, true))
 	assert.NoError(t, w.saveSnapshot(snapAt(1, 1)))
 	assert.NoError(t, w.rewrite(raftpb.HardState{}, raftpb.Snapshot{}, nil))
-	assert.False(t, w.shouldRewrite())
 	assert.NoError(t, w.close())
 }
 
@@ -202,4 +202,53 @@ func TestWALEmptyFileIsFresh(t *testing.T) {
 	w, st := reopen(t, dir)
 	defer w.close()
 	assert.True(t, st.fresh)
+}
+
+// One flipped bit in the length of a record in the middle must not cut the log there: the checksum covers it.
+func TestWALLengthFlipInTheMiddle(t *testing.T) {
+	dir := t.TempDir()
+	w, _ := reopen(t, dir)
+	for i := uint64(1); i <= 3; i++ {
+		require.NoError(t, w.save(raftpb.HardState{Term: i}, ents(i, i, i), raftpb.Snapshot{}, true))
+	}
+	require.NoError(t, w.close())
+	path := filepath.Join(dir, walFileName)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	for _, at := range []int{4, 5, 6, 7} { // the bytes of the length of the first record
+		flipped := append(data[:0:0], data...)
+		flipped[at] ^= 0x80
+		require.NoError(t, os.WriteFile(path, flipped, 0o600))
+		_, _, err := openWAL(dir)
+		assert.True(t, errors.Is(err, errCorruptWAL), "byte %d: %v", at, err)
+	}
+	// but zeros at the end of the file (it was made longer than what was written) are a tail
+	require.NoError(t, os.WriteFile(path, append(data[:len(data):len(data)], make([]byte, 40)...), 0o600))
+	w, st, err := openWAL(dir)
+	require.NoError(t, err)
+	defer w.close()
+	assert.Len(t, st.entries, 3)
+	assert.Equal(t, len(data), fileSize(t, dir))
+}
+
+// An older snapshot after a newer one does not bring the log back, and a log which does not follow its snapshot is refused, not panicked on.
+func TestWALSnapshotOrderAndHoles(t *testing.T) {
+	dir := t.TempDir()
+	w, _ := reopen(t, dir)
+	require.NoError(t, w.save(raftpb.HardState{}, ents(1, 10, 1), raftpb.Snapshot{}, true))
+	require.NoError(t, w.saveSnapshot(snapAt(8, 1)))
+	require.NoError(t, w.saveSnapshot(snapAt(3, 1)))
+	require.NoError(t, w.close())
+	w, st := reopen(t, dir)
+	assert.Equal(t, uint64(8), st.snapshot.Metadata.Index)
+	require.Len(t, st.entries, 2)
+	require.NoError(t, w.close())
+
+	d := t.TempDir()
+	w, _ = reopen(t, d)
+	require.NoError(t, w.saveSnapshot(snapAt(100, 1)))
+	require.NoError(t, w.save(raftpb.HardState{}, ents(105, 106, 1), raftpb.Snapshot{}, true)) // a hole after the snapshot
+	require.NoError(t, w.close())
+	_, _, err := openWAL(d)
+	assert.True(t, errors.Is(err, errCorruptWAL), "%v", err)
 }

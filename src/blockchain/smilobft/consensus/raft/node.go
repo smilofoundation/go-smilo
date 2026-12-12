@@ -118,6 +118,7 @@ type node struct {
 	applied     atomic.Uint64
 	lastCompact uint64
 	needRewrite atomic.Bool
+	storeMu     sync.Mutex   // the log on disk and in memory change together: the run loop (a Ready), the compaction, the rewrite
 	failure     atomic.Value // error: the node stopped by itself
 	stopOnce    sync.Once
 }
@@ -237,7 +238,9 @@ func (n *node) run() {
 				n.state.Store(uint32(rd.SoftState.RaftState))
 			}
 			// 1. on disk: the entries, the hard state, the snapshot (before a message of this Ready leaves)
+			n.storeMu.Lock()
 			if err := n.wal.save(rd.HardState, rd.Entries, rd.Snapshot, rd.MustSync); err != nil {
+				n.storeMu.Unlock()
 				n.fail(fmt.Errorf("the write-ahead log: %w", err))
 				return
 			}
@@ -248,22 +251,26 @@ func (n *node) run() {
 			// 2. in memory
 			if !raft.IsEmptySnap(rd.Snapshot) {
 				if err := n.mem.ApplySnapshot(rd.Snapshot); err != nil {
+					n.storeMu.Unlock()
 					n.fail(fmt.Errorf("the snapshot: %w", err))
 					return
 				}
 			}
 			if len(rd.Entries) > 0 {
 				if err := n.mem.Append(rd.Entries); err != nil {
+					n.storeMu.Unlock()
 					n.fail(fmt.Errorf("the entries: %w", err))
 					return
 				}
 			}
 			if !raft.IsEmptyHardState(rd.HardState) {
 				if err := n.mem.SetHardState(rd.HardState); err != nil {
+					n.storeMu.Unlock()
 					n.fail(err)
 					return
 				}
 			}
+			n.storeMu.Unlock()
 			// 3. to the others
 			n.snd.sendAll(rd.Messages)
 			// 4. to the state machine
@@ -289,6 +296,8 @@ func (n *node) run() {
 // rewriteWAL writes the file again with what the memory holds (the log after the last compaction). Called from the run loop only,
 // which is the only writer.
 func (n *node) rewriteWAL() error {
+	n.storeMu.Lock()
+	defer n.storeMu.Unlock()
 	snap, err := n.mem.Snapshot()
 	if err != nil {
 		return err
@@ -413,6 +422,8 @@ func (n *node) maybeCompact() {
 		return
 	}
 	at := applied - compactWindow
+	n.storeMu.Lock()
+	defer n.storeMu.Unlock()
 	snap, err := n.mem.CreateSnapshot(at, &n.confState, nil)
 	if err != nil {
 		if !errors.Is(err, raft.ErrSnapOutOfDate) {

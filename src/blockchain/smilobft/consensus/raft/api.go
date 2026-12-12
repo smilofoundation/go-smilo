@@ -32,9 +32,11 @@ type Cluster struct {
 	Term    uint64           `json:"term"`
 	Role    string           `json:"role"`
 	Running bool             `json:"running"`
+	Error   string           `json:"error,omitempty"`
 }
 
-// Role is "leader", "follower" or "observer" (a node which is not a member), and "stopped" when the engine does not run.
+// Role is "leader", "follower", "observer" (a node which is not a member), "stopped" when the engine does not run and "failed" when the
+// node of the cluster could not start or stopped by itself (raft_cluster has the error).
 func (api *API) Role() string { return api.b.role() }
 
 // Leader is the address of the member which leads the cluster, the zero address when there is none.
@@ -58,17 +60,27 @@ func (api *API) Cluster() Cluster {
 	b.mu.RUnlock()
 	if nd != nil {
 		c.Running, c.Leader, c.Term = true, nd.leader(), nd.term.Load()
+		if err := nd.err(); err != nil {
+			c.Running, c.Error = false, err.Error()
+		}
 	}
+	b.mu.RLock()
+	if b.startErr != nil {
+		c.Error = b.startErr.Error()
+	}
+	b.mu.RUnlock()
 	return c
 }
 
 func (b *Backend) role() string {
 	b.mu.RLock()
-	nd, started := b.nd, b.started
+	nd, started, startErr := b.nd, b.started, b.startErr
 	b.mu.RUnlock()
 	switch {
 	case b.id == 0:
 		return "observer"
+	case startErr != nil || (nd != nil && nd.err() != nil):
+		return "failed"
 	case !started || nd == nil:
 		return "stopped"
 	case nd.isLeader():

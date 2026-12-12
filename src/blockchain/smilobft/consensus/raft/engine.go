@@ -114,6 +114,7 @@ type Backend struct {
 	head        func() *types.Block
 	insert      func(*types.Block) error
 	hasBad      func(common.Hash) bool
+	startErr    error // why the node did not start, nil when it did
 }
 
 // New creates the engine. dir is the directory of the log, "raft" of the data directory (empty keeps the log in memory: for a node
@@ -346,6 +347,9 @@ func (b *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-c
 	if nd == nil || head == nil {
 		return nil, errNotStarted
 	}
+	if err := nd.err(); err != nil {
+		return nil, err
+	}
 	header := block.Header()
 	number := header.Number.Uint64()
 	if chain.GetHeader(header.ParentHash, number-1) == nil {
@@ -485,9 +489,13 @@ func (b *Backend) insertBlock(block *types.Block, index uint64, insert func(*typ
 	}
 }
 
+// errInsertionInterrupted is the text of the error of the chain when it is stopped in the middle of an insert (not exported by core).
+const errInsertionInterrupted = "insertion is interrupted"
+
 // transient tells the errors of the machine from the ones of the block.
 func transient(err error) bool {
-	return errors.Is(err, consensus.ErrFutureBlock) || errors.Is(err, consensus.ErrUnknownAncestor) ||
+	return err != nil && err.Error() == errInsertionInterrupted ||
+		errors.Is(err, consensus.ErrFutureBlock) || errors.Is(err, consensus.ErrUnknownAncestor) ||
 		errors.Is(err, consensus.ErrPrunedAncestor) || errors.Is(err, core.ErrNoGenesis) || errors.Is(err, os.ErrClosed)
 }
 
@@ -526,10 +534,12 @@ func (b *Backend) startWith(currentBlock func() *types.Block, insert func(*types
 		b.started = true
 		return nil
 	}
-	if err := b.startNode(); err != nil {
-		return err
-	}
 	b.started = true
+	if err := b.startNode(); err != nil {
+		// not an error of Start: the miner panics on one. The node is a member which does not take part, and says so.
+		b.startErr = err
+		b.logger.Error("Raft: the node cannot start, this member does not take part", "err", err)
+	}
 	return nil
 }
 
@@ -551,6 +561,7 @@ func (b *Backend) startNode() error {
 		_ = os.Remove(filepath.Join(dir, rejoinFile)) // the log is there now
 	}
 	b.nd = nd
+	b.startErr = nil
 	return nil
 }
 
@@ -568,6 +579,7 @@ func (b *Backend) Stop() error {
 	nd := b.nd
 	b.nd = nil
 	b.started = false
+	b.startErr = nil
 	b.mu.Unlock()
 	if nd != nil {
 		nd.close()

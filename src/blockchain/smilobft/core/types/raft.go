@@ -18,6 +18,7 @@ package types
 
 import (
 	"errors"
+	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -33,6 +34,8 @@ var (
 
 	// ErrInvalidRaftExtra is returned when the extra data of a Raft header is not a vanity and a signature.
 	ErrInvalidRaftExtra = errors.New("invalid raft header extra-data")
+	// ErrInvalidRaftSignature is returned for a signature which is not in the canonical form.
+	ErrInvalidRaftSignature = errors.New("raft header signature is not canonical")
 )
 
 const (
@@ -58,7 +61,13 @@ func RaftSigner(h *Header) (common.Address, error) {
 	if err != nil {
 		return common.Address{}, err
 	}
-	pub, err := crypto.SigToPub(hash.Bytes(), h.Extra[RaftExtraVanity:])
+	sig := h.Extra[RaftExtraVanity:]
+	// Only the canonical form of a signature is accepted (v is 0 or 1, s is in the lower half of the curve order): the
+	// other form of the same signature can be made by anyone from a signed block, and it is another hash of the same block.
+	if sig[64] > 1 || !crypto.ValidateSignatureValues(sig[64], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:64]), true) {
+		return common.Address{}, ErrInvalidRaftSignature
+	}
+	pub, err := crypto.SigToPub(hash.Bytes(), sig)
 	if err != nil {
 		return common.Address{}, err
 	}

@@ -1,6 +1,7 @@
 package types
 
 import (
+	"errors"
 	"math/big"
 	"testing"
 
@@ -50,5 +51,40 @@ func TestRaftSealHashAndSigner(t *testing.T) {
 		if _, err := RaftSigner(bad); err == nil {
 			t.Errorf("extra of %d bytes has a signer", n)
 		}
+	}
+}
+
+// The signature of a block has one form: the other form of it can be made by anyone, and it is another hash of the same block.
+func TestRaftSignatureIsCanonical(t *testing.T) {
+	key, _ := crypto.GenerateKey()
+	h := raftHeader()
+	hash, _ := RaftSealHash(h)
+	sig, _ := crypto.Sign(hash.Bytes(), key)
+	copy(h.Extra[RaftExtraVanity:], sig)
+	want := crypto.PubkeyToAddress(key.PublicKey)
+	if got, err := RaftSigner(h); err != nil || got != want {
+		t.Fatalf("the signature of the key: %v %v", got, err)
+	}
+
+	// s -> N - s with the other recovery id: the same signer to the plain recovery, another signature
+	n := crypto.S256().Params().N
+	s := new(big.Int).SetBytes(sig[32:64])
+	high := make([]byte, 65)
+	copy(high, sig[:32])
+	copy(high[32:64], new(big.Int).Sub(n, s).FillBytes(make([]byte, 32)))
+	high[64] = sig[64] ^ 1
+	if pub, err := crypto.SigToPub(hash.Bytes(), high); err != nil || crypto.PubkeyToAddress(*pub) != want {
+		t.Fatalf("the test needs the other form to recover the same signer: %v", err)
+	}
+	sibling := CopyHeader(h)
+	copy(sibling.Extra[RaftExtraVanity:], high)
+	if _, err := RaftSigner(sibling); !errors.Is(err, ErrInvalidRaftSignature) {
+		t.Fatalf("the other form of the signature: %v", err)
+	}
+	// v as 27 and 28
+	legacy := CopyHeader(h)
+	legacy.Extra[RaftExtraVanity+64] += 27
+	if _, err := RaftSigner(legacy); !errors.Is(err, ErrInvalidRaftSignature) {
+		t.Fatalf("v of 27: %v", err)
 	}
 }
