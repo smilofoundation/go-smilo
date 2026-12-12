@@ -27,6 +27,7 @@ Seen once or twice in a sweep, never reproduced. Do not retry them blindly. If o
 
 - `rpc` `TestClientCancelWebsocket`: "connection reset by peer" in the dial of the test helper (`httpTestClient` panics). The fault injection of the test only starts after the dial.
   - Tried, no failure: 200 runs alone, 28 package runs next to six busy loops per core, 10 package runs with `GOMAXPROCS=2` and 64 parallel tests, 360 runs as 24 concurrent processes next to 48 busy loops.
+- `eth/downloader` `TestMultiSynchronisation68Snap`: "failed to synchronise blocks: peer is stalling" (`downloader_test.go:713`), once in the unit job of CI on a pull request which changed only markdown (2026-12-12, the whole sweep running on the runner). Tried, no failure: 30 runs of the test, six processes at a time, each with `GOMAXPROCS=2`, next to a verification sweep. The stall detection of the downloader is a timer (`rttMin`, `qosTuningPeers`): a loaded runner is the likely cause, not reproduced.
 - `eth/catalyst` `TestEth2NewBlock`: "invalid number of transactions, have 0 want 1", once, at a load average of 25. Same symptom as the fixed `TestEth2PrepareAndGetPayload`, but its pool add is synchronous, so that cause does not apply.
   - Tried, no failure: 60 package runs next to six busy loops per core, 40 package runs with `GOMAXPROCS=2` and 64 parallel tests.
 
