@@ -37,6 +37,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	istanbulBackend "go-smilo/src/blockchain/smilobft/consensus/istanbul/backend"
 	hotstuffBackend "go-smilo/src/blockchain/smilobft/consensus/hotstuff/backend"
+	fastHSBackend "go-smilo/src/blockchain/smilobft/consensus/fasthotstuff"
 	jolteonBackend "go-smilo/src/blockchain/smilobft/consensus/jolteon"
 	monadBackend "go-smilo/src/blockchain/smilobft/consensus/monadbft"
 	raftBackend "go-smilo/src/blockchain/smilobft/consensus/raft"
@@ -343,7 +344,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	//}
 
 	// force to set the etherbase to node key address
-	if chainConfig.Istanbul != nil || chainConfig.SportDAO != nil || chainConfig.Tendermint != nil || chainConfig.Sport != nil || chainConfig.QBFT != nil || chainConfig.HotStuff != nil || chainConfig.Raft != nil || chainConfig.Jolteon != nil || chainConfig.MonadBFT != nil {
+	if chainConfig.Istanbul != nil || chainConfig.SportDAO != nil || chainConfig.Tendermint != nil || chainConfig.Sport != nil || chainConfig.QBFT != nil || chainConfig.HotStuff != nil || chainConfig.Raft != nil || chainConfig.Jolteon != nil || chainConfig.MonadBFT != nil || chainConfig.FastHotStuff != nil {
 		log.Info("force to set the etherbase to node key address")
 		eth.etherbase = crypto.PubkeyToAddress(stack.GetNodeKey().PublicKey)
 	}
@@ -444,7 +445,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		return nil, err
 	}
 	var MinBlocksEmptyMining = big.NewInt(20000000)
-	if (chainConfig.Sport != nil || chainConfig.Istanbul != nil || chainConfig.QBFT != nil || chainConfig.HotStuff != nil || chainConfig.Raft != nil || chainConfig.Jolteon != nil || chainConfig.MonadBFT != nil ||
+	if (chainConfig.Sport != nil || chainConfig.Istanbul != nil || chainConfig.QBFT != nil || chainConfig.HotStuff != nil || chainConfig.Raft != nil || chainConfig.Jolteon != nil || chainConfig.MonadBFT != nil || chainConfig.FastHotStuff != nil ||
 		chainConfig.SportDAO != nil || chainConfig.Tendermint != nil) && config.Sport.MinBlocksEmptyMining != nil {
 		MinBlocksEmptyMining = config.Sport.MinBlocksEmptyMining
 		log.Warn("Will set MinBlocksEmptyMining", "MinBlocksEmptyMining", MinBlocksEmptyMining)
@@ -614,6 +615,14 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 			log.Warn("MonadBFT: the node has no data directory, so the safety data of the validator (what it voted) is kept in memory only: a restart can make it vote twice")
 		}
 		return monadBackend.New(chainConfig.MonadBFT, stack.GetNodeKey(), db, dir)
+	}
+	if chainConfig.FastHotStuff != nil {
+		log.Warn("FastHotStuff Consensus activated, will set it up", "chainConfig.FastHotStuff", chainConfig.FastHotStuff)
+		dir := stack.ResolvePath("")
+		if dir == "" {
+			log.Warn("FastHotStuff: the node has no data directory, so the safety data of the validator (what it voted) is kept in memory only: a restart can make it vote twice")
+		}
+		return fastHSBackend.New(chainConfig.FastHotStuff, stack.GetNodeKey(), db, dir)
 	}
 	if chainConfig.Jolteon != nil {
 		log.Warn("Jolteon Consensus activated, will set it up", "chainConfig.Jolteon", chainConfig.Jolteon)
