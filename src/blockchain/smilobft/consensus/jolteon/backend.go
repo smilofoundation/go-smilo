@@ -1,0 +1,648 @@
+// Copyright 2017 The go-ethereum Authors
+// This file is part of the go-ethereum library.
+//
+// The go-ethereum library is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Lesser General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// The go-ethereum library is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU Lesser General Public License for more details.
+//
+// You should have received a copy of the GNU Lesser General Public License
+// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
+
+package jolteon
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"errors"
+	"fmt"
+	"math/big"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/rlp"
+
+	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/misc"
+	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/rawdb"
+	"go-smilo/src/blockchain/smilobft/core/state"
+	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/ethdb"
+	"go-smilo/src/blockchain/smilobft/params"
+	"go-smilo/src/blockchain/smilobft/rpc"
+	"go-smilo/src/blockchain/smilobft/trie"
+)
+
+const (
+	// DefaultBlockPeriod is the least number of seconds between two blocks.
+	DefaultBlockPeriod = 1
+	// DefaultRoundTimeout is the time a round may take on top of the block period, in milliseconds.
+	DefaultRoundTimeout = 2000
+	// jolteonMsg is the message code of the engine (as the other engines have it).
+	jolteonMsg = 0x11
+	// rejoinFile in the directory of the safety file lets a validator which lost it start (at its own risk).
+	safetyFile = "jolteon-safety"
+	rejoinFile = "jolteon-rejoin"
+	// peerQueue is the number of messages which wait to be sent to one validator.
+	peerQueue = 256
+)
+
+var (
+	errUnknownBlock     = errors.New("unknown block")
+	errInvalidExtra     = errors.New("invalid jolteon extra data")
+	errInvalidMixDigest = errors.New("invalid mix digest")
+	errInvalidDiff      = errors.New("invalid difficulty")
+	errInvalidNonce     = errors.New("invalid nonce")
+	errInvalidUncles    = errors.New("non empty uncle hash")
+	errInvalidTimestamp = errors.New("invalid timestamp")
+	errInvalidRound     = errors.New("invalid round")
+	errInvalidLeader    = errors.New("the block is not by the leader of its round")
+	errNotStarted       = errors.New("the jolteon engine is not running")
+	errNoPeer           = errors.New("the validator is not a peer")
+
+	// ErrLostSafety is returned when the chain has blocks and the safety data of the validator is gone: it could vote
+	// twice in a round it already voted in.
+	ErrLostSafety = errors.New("jolteon: the chain has blocks, but the safety data of the validator (what it voted) is missing. " +
+		"Restore the file \"jolteon-safety\" of the data directory from a backup; if the operator accepts the risk, create the empty file \"jolteon-rejoin\" next to it and start again")
+
+	nilUncleHash = types.CalcUncleHash(nil)
+	emptyNonce   = types.BlockNonce{}
+)
+
+// Backend is the Jolteon engine of a node: consensus.Engine for the blockchain, the Backend of the core.
+type Backend struct {
+	config  *params.JolteonConfig
+	period  uint64
+	timeout time.Duration
+	key     *ecdsa.PrivateKey
+	address common.Address
+	index   int // the place of this node in the validators, -1 if it is not one
+	db      ethdb.Database
+	dir     string // the directory of the safety file, "" keeps the data in memory
+	logger  log.Logger
+
+	mu          sync.RWMutex
+	core        *Core
+	started     bool
+	chain       *core.BlockChain
+	broadcaster consensus.Broadcaster
+	queues      map[common.Address]chan []byte
+	done        chan struct{}
+	wg          sync.WaitGroup
+	memState    []byte
+	stateMu     sync.Mutex
+}
+
+// New creates the engine. dir is the data directory of the safety file ("" keeps it in memory: tests). It refuses a
+// validator which has blocks and lost its safety data.
+func New(config *params.JolteonConfig, key *ecdsa.PrivateKey, db ethdb.Database, dir string) (*Backend, error) {
+	if err := config.Check(); err != nil {
+		return nil, err
+	}
+	b := &Backend{
+		config: config, period: config.BlockPeriod, key: key, address: crypto.PubkeyToAddress(key.PublicKey), index: -1, db: db, dir: dir,
+		logger: log.New("engine", "jolteon"), timeout: time.Duration(config.RoundTimeout) * time.Millisecond,
+	}
+	if b.period == 0 {
+		b.period = DefaultBlockPeriod
+	}
+	if b.timeout == 0 {
+		b.timeout = DefaultRoundTimeout * time.Millisecond
+	}
+	for i, v := range config.Validators {
+		if v == b.address {
+			b.index = i
+		}
+	}
+	if b.index >= 0 && dir != "" && db != nil {
+		if err := checkSafety(db, dir); err != nil {
+			return nil, err
+		}
+	}
+	return b, nil
+}
+
+func checkSafety(db ethdb.Database, dir string) error {
+	hash := rawdb.ReadHeadBlockHash(db)
+	if hash == (common.Hash{}) {
+		return nil
+	}
+	if number, ok := rawdb.ReadHeaderNumber(db, hash); !ok || number == 0 {
+		return nil
+	}
+	if st, err := os.Stat(filepath.Join(dir, safetyFile)); err == nil && st.Size() > 0 {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(dir, rejoinFile)); err == nil {
+		return nil
+	}
+	return ErrLostSafety
+}
+
+func (b *Backend) isValidator(a common.Address) bool {
+	for _, v := range b.config.Validators {
+		if v == a {
+			return true
+		}
+	}
+	return false
+}
+
+// Address is the address of the key of the node.
+func (b *Backend) Address() common.Address { return b.address }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// consensus.Engine
+
+// Author is the proposer of the block: the coinbase.
+func (b *Backend) Author(header *types.Header) (common.Address, error) { return header.Coinbase, nil }
+
+// parentRound is the round of the block with the header: 0 for the genesis.
+func parentRound(h *types.Header) (uint64, error) {
+	if h.Number.Sign() == 0 {
+		return 0, nil
+	}
+	e, err := types.ExtractJolteonExtra(h)
+	if err != nil {
+		return 0, err
+	}
+	return e.Round, nil
+}
+
+// VerifyHeader checks the rules of the header. There is no check of the clock: whether a block is valid must not
+// depend on when it is looked at.
+func (b *Backend) VerifyHeader(headerChain consensus.ChainHeaderReader, header *types.Header, seal bool) error {
+	return b.verifyHeader(consensus.ToChainReader(headerChain), header, nil)
+}
+
+func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header, parents []*types.Header) error {
+	if header.Number == nil {
+		return errUnknownBlock
+	}
+	if err := misc.VerifyWithdrawalsHash(chain.Config(), header); err != nil {
+		return err
+	}
+	if header.Nonce != emptyNonce {
+		return errInvalidNonce
+	}
+	if header.MixDigest != types.JolteonDigest {
+		return errInvalidMixDigest
+	}
+	if header.UncleHash != nilUncleHash {
+		return errInvalidUncles
+	}
+	number := header.Number.Uint64()
+	if number == 0 {
+		return nil
+	}
+	extra, err := types.ExtractJolteonExtra(header)
+	if err != nil || extra.QC == nil {
+		return errInvalidExtra
+	}
+	var parent *types.Header
+	if len(parents) > 0 {
+		parent = parents[len(parents)-1]
+	} else {
+		parent = chain.GetHeader(header.ParentHash, number-1)
+	}
+	if parent == nil || parent.Number.Uint64() != number-1 || parent.Hash() != header.ParentHash {
+		return consensus.ErrUnknownAncestor
+	}
+	if parent.Time+b.period > header.Time {
+		return errInvalidTimestamp
+	}
+	if err := misc.VerifyBFTCancunHeader(chain.Config(), parent, header); err != nil {
+		return err
+	}
+	pr, err := parentRound(parent)
+	if err != nil {
+		return err
+	}
+	if extra.Round <= pr {
+		return errInvalidRound
+	}
+	// the QC of the parent
+	qc, vals := extra.QC, b.config.Validators
+	if qc.Hash != header.ParentHash || qc.Round != pr {
+		return fmt.Errorf("%w: the QC is not the parent's", types.ErrInvalidQC)
+	}
+	if number == 1 {
+		if !qc.IsGenesis(parent.Hash()) {
+			return fmt.Errorf("%w: the first block needs the genesis QC", types.ErrInvalidQC)
+		}
+	} else if err := qc.Verify(vals); err != nil {
+		return err
+	}
+	// the round: the one after the QC, or the one after the TC, with a QC as high as the ones the TC has seen
+	if extra.TC == nil {
+		if extra.Round != qc.Round+1 {
+			return fmt.Errorf("%w: round %d after the QC of round %d, and no TC", errInvalidRound, extra.Round, qc.Round)
+		}
+	} else {
+		genesis := chain.GetHeaderByNumber(0)
+		if genesis == nil {
+			return errUnknownBlock
+		}
+		if err := extra.TC.Verify(vals, genesis.Hash()); err != nil {
+			return err
+		}
+		if extra.Round != extra.TC.Round+1 || qc.Round < extra.TC.MaxHighQCRound() {
+			return fmt.Errorf("%w: round %d with the TC of round %d and the QC of round %d", errInvalidRound, extra.Round, extra.TC.Round, qc.Round)
+		}
+	}
+	if header.Difficulty == nil || header.Difficulty.Cmp(new(big.Int).SetUint64(qc.Round+1)) != 0 {
+		return errInvalidDiff
+	}
+	leader := vals[extra.Round%uint64(len(vals))]
+	if header.Coinbase != leader {
+		return errInvalidLeader
+	}
+	signer, err := types.JolteonSigner(header)
+	if err != nil {
+		return err
+	}
+	if signer != leader {
+		return errInvalidLeader
+	}
+	return nil
+}
+
+// VerifyHeaders verifies a batch of headers.
+func (b *Backend) VerifyHeaders(headerChain consensus.ChainHeaderReader, headers []*types.Header, seals []bool) (chan<- struct{}, <-chan error) {
+	chain := consensus.ToChainReader(headerChain)
+	abort := make(chan struct{})
+	results := make(chan error, len(headers))
+	go func() {
+		for i, header := range headers {
+			err := b.verifyHeader(chain, header, headers[:i])
+			select {
+			case <-abort:
+				return
+			case results <- err:
+			}
+		}
+	}()
+	return abort, results
+}
+
+// VerifyUncles: a block has no uncles.
+func (b *Backend) VerifyUncles(chain consensus.ChainReader, block *types.Block) error {
+	if len(block.Uncles()) > 0 {
+		return errInvalidUncles
+	}
+	return nil
+}
+
+// VerifySeal checks the seal of the proposer (the rest is in the header rules).
+func (b *Backend) VerifySeal(headerChain consensus.ChainHeaderReader, header *types.Header) error {
+	if header.Number == nil || header.Number.Sign() == 0 {
+		return errUnknownBlock
+	}
+	signer, err := types.JolteonSigner(header)
+	if err != nil {
+		return err
+	}
+	if signer != header.Coinbase {
+		return errInvalidLeader
+	}
+	return nil
+}
+
+// Prepare initialises the fields of a header which the state of the block depends on: they are final here, the round,
+// the QC, the TC and the seal are put in the extra data by Seal (they are not in the state).
+func (b *Backend) Prepare(headerChain consensus.ChainHeaderReader, header *types.Header) error {
+	number := header.Number.Uint64()
+	parent := headerChain.GetHeader(header.ParentHash, number-1)
+	if parent == nil {
+		return consensus.ErrUnknownAncestor
+	}
+	pr, err := parentRound(parent)
+	if err != nil {
+		return err
+	}
+	header.Coinbase = b.address
+	header.Nonce = emptyNonce
+	header.MixDigest = types.JolteonDigest
+	header.Difficulty = new(big.Int).SetUint64(pr + 1)
+	header.Extra = make([]byte, types.BFTExtraVanity)
+	header.Time = parent.Time + b.period
+	if now := uint64(time.Now().Unix()); header.Time < now {
+		header.Time = now
+	}
+	return nil
+}
+
+// Finalize assembles the block: no rewards, no uncles, no withdrawals.
+func (b *Backend) Finalize(chain consensus.ChainReader, header *types.Header, state *state.StateDB, txs []*types.Transaction,
+	uncles []*types.Header, receipts []*types.Receipt, withdrawals []*types.Withdrawal) (*types.Block, error) {
+	if len(withdrawals) > 0 {
+		return nil, errors.New("withdrawals are not supported by the engine")
+	}
+	header.Root = state.IntermediateRoot(chain.Config().IsEIP158(header.Number))
+	header.UncleHash = nilUncleHash
+	return types.NewBlock(header, &types.Body{Transactions: txs, Withdrawals: withdrawals}, receipts, trie.NewStackTrie(nil)), nil
+}
+
+// SealHash is the hash the seal of a block is over.
+func (b *Backend) SealHash(header *types.Header) common.Hash {
+	h, err := types.JolteonSealHash(header)
+	if err != nil {
+		return common.Hash{}
+	}
+	return h
+}
+
+// CalcDifficulty is the round of the parent plus one.
+func (b *Backend) CalcDifficulty(headerChain consensus.ChainHeaderReader, time uint64, parent *types.Header) *big.Int {
+	pr, _ := parentRound(parent)
+	return new(big.Int).SetUint64(pr + 1)
+}
+
+// Seal waits on every validator (the miner builds again only when the head moves). The leader of a round whose
+// head is the block of the highest QC makes the proposal of the block it has: the round, the QC, the TC and the seal go
+// into the header, and the core takes it as the others do. It never returns a block: the blocks are put in the chain by the core.
+func (b *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-chan struct{}) (*types.Block, error) {
+	b.mu.RLock()
+	c := b.core
+	b.mu.RUnlock()
+	if c == nil {
+		return nil, errNotStarted
+	}
+	var last uint64
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		snap := c.Snapshot()
+		changed := c.RoundChanged()
+		if snap.Leader == b.address && snap.Round > last && !snap.Proposed && snap.QCHigh.Hash == block.ParentHash() {
+			if delay := time.Until(time.Unix(int64(block.Time()), 0)); delay > 0 {
+				select {
+				case <-time.After(delay):
+				case <-stop:
+					return nil, nil
+				}
+				continue // the round may have changed while waiting
+			}
+			signed, err := b.proposal(block, snap)
+			if err != nil {
+				b.logger.Error("A proposal could not be made", "err", err)
+			} else if err := c.Propose(signed); err != nil {
+				b.logger.Debug("Proposal not taken", "err", err)
+			}
+			last = snap.Round
+		}
+		select {
+		case <-stop:
+			return nil, nil
+		case <-changed:
+		case <-tick.C:
+		}
+	}
+}
+
+// proposal puts the round, the QC, the TC and the seal into the header of the block.
+func (b *Backend) proposal(block *types.Block, snap Snapshot) (*types.Block, error) {
+	header := block.Header()
+	if err := types.SetJolteonExtra(header, &types.JolteonExtra{Round: snap.Round, QC: snap.QCHigh, TC: snap.TC}); err != nil {
+		return nil, err
+	}
+	hash, err := types.JolteonSealHash(header)
+	if err != nil {
+		return nil, err
+	}
+	sig, err := crypto.Sign(hash.Bytes(), b.key)
+	if err != nil {
+		return nil, err
+	}
+	extra, _ := types.ExtractJolteonExtra(header)
+	extra.Seal = sig
+	if err := types.SetJolteonExtra(header, extra); err != nil {
+		return nil, err
+	}
+	return block.WithSeal(header), nil
+}
+
+// APIs returns the RPC API of the engine.
+func (b *Backend) APIs(headerChain consensus.ChainHeaderReader) []rpc.API {
+	return []rpc.API{{Namespace: "jolteon", Version: "1.0", Service: &API{b: b}, Public: true}}
+}
+
+// ProtocolOld implements consensus.BFT: the name and the message codes of the eth protocol the engine runs over.
+func (b *Backend) ProtocolOld() consensus.Protocol { return consensus.JolteonProtocol }
+
+// Close implements consensus.Engine.
+func (b *Backend) Close() error { return b.Stop() }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// consensus.BFT
+
+// Start implements consensus.BFT: the core is started on the safety data of the validator.
+func (b *Backend) Start(_ context.Context, chain consensus.ChainReader, currentBlock func() *types.Block, hasBadBlock func(hash common.Hash) bool) error {
+	bc, ok := chain.(*core.BlockChain)
+	if !ok {
+		return errors.New("jolteon: the chain is not a blockchain")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.started {
+		return errors.New("the jolteon engine is already started")
+	}
+	b.chain = bc
+	return b.startWith(currentBlock(), &chainBackend{b})
+}
+
+// startWith starts the core with the head of the chain and the host it runs on. Call with the lock.
+func (b *Backend) startWith(head *types.Block, host Host) error {
+	b.started = true
+	if b.index < 0 {
+		b.logger.Warn("This node is not a validator of the Jolteon network of the genesis: it follows the chain, and does not take part")
+		return nil
+	}
+	b.done = make(chan struct{})
+	b.queues = map[common.Address]chan []byte{}
+	c := NewCore(host, Config{BlockPeriod: time.Duration(b.period) * time.Second, RoundTimeout: b.timeout})
+	if err := c.Start(head); err != nil {
+		// not an error of Start: the miner panics on one. The validator does not take part, and says so.
+		b.logger.Error("Jolteon: the core cannot start, this validator does not take part", "err", err)
+		close(b.done)
+		b.done = nil
+		return nil
+	}
+	b.core = c
+	return nil
+}
+
+// Stop implements consensus.BFT: messages are dropped until Start again.
+func (b *Backend) Stop() error {
+	b.mu.Lock()
+	c, done := b.core, b.done
+	b.core, b.started, b.done = nil, false, nil
+	b.mu.Unlock()
+	if c != nil {
+		c.Stop()
+	}
+	if done != nil {
+		close(done)
+		b.wg.Wait()
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// the Host of the core
+
+type chainBackend struct{ b *Backend }
+
+func (c *chainBackend) Address() common.Address      { return c.b.address }
+func (c *chainBackend) Validators() []common.Address { return c.b.config.Validators }
+func (c *chainBackend) Genesis() common.Hash         { return c.b.chain.Genesis().Hash() }
+func (c *chainBackend) Sign(hash common.Hash) ([]byte, error) {
+	return crypto.Sign(hash.Bytes(), c.b.key)
+}
+func (c *chainBackend) GetBlock(hash common.Hash) *types.Block { return c.b.chain.GetBlockByHash(hash) }
+
+// StoreBlock executes the block and keeps it, without making it the head. A block which is there with its state is not done again.
+func (c *chainBackend) StoreBlock(blk *types.Block) error {
+	if c.b.chain.HasBlockAndState(blk.Hash(), blk.NumberU64()) {
+		return nil
+	}
+	err := c.b.chain.InsertBlockWithoutSetHead(blk)
+	if errors.Is(err, core.ErrKnownBlock) {
+		return nil
+	}
+	return err
+}
+
+// SetHead makes the block the head, unless it is.
+func (c *chainBackend) SetHead(blk *types.Block) error {
+	if c.b.chain.CurrentBlock().Hash() == blk.Hash() {
+		return nil
+	}
+	_, err := c.b.chain.SetCanonical(blk)
+	return err
+}
+
+func (c *chainBackend) Finalize(blk *types.Block) { c.b.chain.SetFinalized(blk.Header()) }
+
+func (c *chainBackend) Save(data []byte) error {
+	if c.b.dir == "" {
+		c.b.stateMu.Lock()
+		c.b.memState = append([]byte{}, data...)
+		c.b.stateMu.Unlock()
+		return nil
+	}
+	return writeFileSynced(filepath.Join(c.b.dir, safetyFile), data)
+}
+
+func (c *chainBackend) Load() ([]byte, error) {
+	if c.b.dir == "" {
+		c.b.stateMu.Lock()
+		defer c.b.stateMu.Unlock()
+		return c.b.memState, nil
+	}
+	data, err := os.ReadFile(filepath.Join(c.b.dir, safetyFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return data, err
+}
+
+// Send and Broadcast put the payload in the queue of the validator: the wire can block, and the core must not.
+func (c *chainBackend) Send(to common.Address, payload []byte) error {
+	return c.b.enqueue(to, payload)
+}
+
+func (c *chainBackend) Broadcast(payload []byte) error {
+	for _, v := range c.b.config.Validators {
+		if v != c.b.address {
+			_ = c.b.enqueue(v, payload)
+		}
+	}
+	return nil
+}
+
+func (b *Backend) enqueue(to common.Address, payload []byte) error {
+	b.mu.Lock()
+	if b.done == nil {
+		b.mu.Unlock()
+		return errNotStarted
+	}
+	q, ok := b.queues[to]
+	if !ok {
+		q = make(chan []byte, peerQueue)
+		b.queues[to] = q
+		b.wg.Add(1)
+		go b.sendLoop(to, q, b.done)
+	}
+	b.mu.Unlock()
+	select {
+	case q <- payload:
+		return nil
+	default:
+		return errors.New("the queue of the validator is full")
+	}
+}
+
+func (b *Backend) sendLoop(to common.Address, q chan []byte, done chan struct{}) {
+	defer b.wg.Done()
+	for {
+		select {
+		case <-done:
+			return
+		case payload := <-q:
+			b.mu.RLock()
+			bc := b.broadcaster
+			b.mu.RUnlock()
+			if bc == nil {
+				continue
+			}
+			if p, ok := bc.FindPeers([]common.Address{to})[to]; ok {
+				if err := p.Send(jolteonMsg, payload); err != nil {
+					b.logger.Trace("Message not sent", "to", to, "err", err)
+				}
+			}
+		}
+	}
+}
+
+// writeFileSynced writes the file so that it is complete on disk when it returns, or the old one is still there.
+func writeFileSynced(path string, data []byte) error {
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	d, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+var _ = rlp.EncodeToBytes
