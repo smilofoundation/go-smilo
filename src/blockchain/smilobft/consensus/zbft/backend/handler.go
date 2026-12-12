@@ -313,8 +313,8 @@ func (sb *Backend) saveFutureMsg(myHeight uint64, msg message.Msg, errCh chan<- 
 // node can be that many blocks behind after the time it needs to boot.
 func futureHeightThreshold(config *params.ChainConfig) uint64 {
 	blockPeriod := uint64(1)
-	if config != nil && config.AutonityContractConfig != nil && config.AutonityContractConfig.BlockPeriod > 0 {
-		blockPeriod = config.AutonityContractConfig.BlockPeriod
+	if config != nil && config.ZBFT != nil && config.ZBFT.BlockPeriod > 0 {
+		blockPeriod = config.ZBFT.BlockPeriod
 	}
 	return uint64(params.BootingTime / (time.Duration(blockPeriod) * time.Second))
 }
