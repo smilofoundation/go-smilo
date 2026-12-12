@@ -668,7 +668,14 @@ func powEngine(stack *node.Node, chainConfig *params.ChainConfig, config *ethcon
 	}
 	cfg := config.Ethash
 	cfg.PowMode = ethash.ModeNormal
+	if config.PowMode == ethconfig.ModeTest {
+		// a developer network: a tiny cache and dataset, so a block is found in a moment. The seals are searched and
+		// checked, but there is no security in them: the node says so
+		log.Warn("Proof of work in test mode: a tiny dataset, no security")
+		cfg.PowMode = ethash.ModeTest
+	}
 	cfg.ECIP1099Block = chainConfig.PoW.ForkBlock()
+	cfg.PoWChain = true
 	if stack != nil {
 		cfg.CacheDir = stack.ResolvePath(cfg.CacheDir)
 	}

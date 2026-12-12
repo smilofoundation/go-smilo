@@ -167,7 +167,7 @@ func TestEngineSectionsNamesEveryEngine(t *testing.T) {
 // (no eth/69), and it needs an Ethereum chain: noSmiloPay, and no isSmilo.
 func TestPoWKeyIsTheRealEngine(t *testing.T) {
 	c := &params.ChainConfig{ChainID: big.NewInt(7), NoSmiloPay: true, PoW: &params.PoWConfig{ECIP1099Block: big.NewInt(100)}}
-	for _, mode := range []ethconfig.Mode{ethconfig.ModeNormal, ethconfig.ModeFullFake, ethconfig.ModeFake} {
+	for _, mode := range []ethconfig.Mode{ethconfig.ModeNormal, ethconfig.ModeFullFake, ethconfig.ModeFake, ethconfig.ModeTest} {
 		e, err := createEngine(t, c, mode)
 		if err != nil {
 			t.Fatalf("mode %d: %v", mode, err)

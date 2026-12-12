@@ -461,6 +461,10 @@ type Config struct {
 	// It is set from the chain config (`pow.ecip1099Block`) when the engine is made, not in the config file.
 	ECIP1099Block *uint64 `toml:"-"`
 
+	// PoWChain says the engine is the engine of a chain with the genesis key `pow`: it speaks the protocol of proof of
+	// work (PoWProtocol) and nothing is skipped for isSmilo. Not a key of the config file.
+	PoWChain bool `toml:"-"`
+
 	// go-ethereum 1.10.2 has NotifyFull here (the remote sealer notifies with block headers).
 	// It is not taken: go-smilo has no remote sealer, and the field would be a new key of the
 	// config file which the releases before refuse.
@@ -730,7 +734,7 @@ func SeedHash(block uint64, ecip1099Block *uint64) []byte {
 // ProtocolOld implements consensus.Engine: the real engine has the protocol of proof of work (eth/68 and below, which
 // have the total difficulty in the status), the fakers and the tester have the one of eth.
 func (ethash *Ethash) ProtocolOld() consensus.Protocol {
-	if ethash.config.PowMode == ModeNormal && ethash.shared == nil {
+	if ethash.config.PoWChain {
 		return consensus.PoWProtocol
 	}
 	return consensus.EthProtocol
