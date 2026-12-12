@@ -113,6 +113,9 @@ func TestClassicCompatibility(t *testing.T) {
 		head   int64
 		bad    bool
 	}{
+		"era length, chain past 1017":   {func(c *ClassicConfig) { c.ECIP1017EraRounds = big.NewInt(1_000_000) }, 5_500_000, true},
+		"era length, chain before 1017": {func(c *ClassicConfig) { c.ECIP1017EraRounds = big.NewInt(1_000_000) }, 4_000_000, false},
+		"pause length, chain past it":   {func(c *ClassicConfig) { c.ECIP1010Length = big.NewInt(1_000_000) }, 3_500_000, true},
 		"spiral moved, chain past it":   {func(c *ClassicConfig) { c.EIP3855Block = big.NewInt(20_000_000) }, 19_500_000, true},
 		"spiral moved, chain before it": {func(c *ClassicConfig) { c.EIP3855Block = big.NewInt(20_000_000) }, 15_000_000, false},
 		"mystique moved, chain past it": {func(c *ClassicConfig) { c.EIP3529Block = big.NewInt(15_000_000) }, 14_600_000, true},
@@ -135,5 +138,32 @@ func TestClassicCompatibility(t *testing.T) {
 	other.PoW = &PoWConfig{ECIP1099Block: stored.PoW.ECIP1099Block}
 	if err := stored.CheckCompatible(&other, 20_000_000, 0, false); err == nil {
 		t.Error("the classic section dropped: accepted")
+	}
+}
+
+// Every single EIP has its own block: a config with all of them apart (the real ones share blocks), so a flag which reads the
+// block of another EIP shows.
+func TestClassicEIPsHaveTheirOwnBlocks(t *testing.T) {
+	c := &ChainConfig{ChainID: big.NewInt(1), NoSmiloPay: true, EIP150Block: big.NewInt(0), EIP158Block: big.NewInt(100), BerlinBlock: big.NewInt(0),
+		PoW: &PoWConfig{Classic: &ClassicConfig{
+			EIP160Block: big.NewInt(10), EIP3529Block: big.NewInt(20), EIP3541Block: big.NewInt(30), EIP3651Block: big.NewInt(40),
+			EIP3855Block: big.NewInt(50), EIP3860Block: big.NewInt(60),
+		}}}
+	for _, tt := range []struct {
+		block int64
+		flags [6]bool // 160, 3529, 3541, 3651, 3855, 3860
+	}{
+		{9, [6]bool{false, false, false, false, false, false}},
+		{10, [6]bool{true, false, false, false, false, false}},
+		{20, [6]bool{true, true, false, false, false, false}},
+		{30, [6]bool{true, true, true, false, false, false}},
+		{40, [6]bool{true, true, true, true, false, false}},
+		{50, [6]bool{true, true, true, true, true, false}},
+		{60, [6]bool{true, true, true, true, true, true}},
+	} {
+		r := c.Rules(big.NewInt(tt.block), false, 0)
+		if got := [6]bool{r.IsEIP160, r.IsEIP3529, r.IsEIP3541, r.IsEIP3651, r.IsEIP3855, r.IsEIP3860}; got != tt.flags {
+			t.Errorf("block %d: flags %v, want %v", tt.block, got, tt.flags)
+		}
 	}
 }
