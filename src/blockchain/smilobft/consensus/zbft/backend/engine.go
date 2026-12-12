@@ -1,16 +1,14 @@
 package backend
 
 import (
-	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	"math/big"
 	"time"
 
 	"go-smilo/src/blockchain/smilobft/cmn"
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130/bindings"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
@@ -18,7 +16,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/events"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
@@ -30,7 +27,6 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/event"
 )
 
 // ErrStartedEngine is returned if the engine is already started
@@ -380,11 +376,7 @@ func (sb *Backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 	epochInfo, err := sb.EpochByHeight(header.Number.Uint64())
 	if err != nil {
 		// we are expected to land here on epoch boundaries
-		parentState, _, stateErr := sb.blockchain.StateAt(parentHeader.Root)
-		if stateErr != nil {
-			return fmt.Errorf("error while fetching the state of the parent of height %d: %w", header.Number.Uint64(), stateErr)
-		}
-		epochInfo, err = sb.blockchain.ProtocolContracts().CallEpochByHeight(parentState, parentHeader, header.Number)
+		epochInfo, err = sb.epochAtBoundary(parentHeader, header.Number)
 		if err != nil {
 			return fmt.Errorf("error while fetching epoch information for height %d: %w", header.Number.Uint64(), err)
 		}
@@ -485,7 +477,10 @@ func (sb *Backend) FinalizeAndAssemble(chain consensus.ChainReader, header *type
 		sb.logger.Error("AutonityContractFinalize", "err", err.Error())
 		return nil, nil, err
 	}
-	*receipts = append(*receipts, receipt)
+	// a ZBFT chain has no receipt for the finalization: there is no contract to call
+	if receipt != nil {
+		*receipts = append(*receipts, receipt)
+	}
 	// No block rewards in BFT, so the state remains as is and uncles are dropped
 	header.Root = state.IntermediateRoot(chain.Config().IsEIP158(header.Number))
 	header.UncleHash = nilUncleHash
@@ -495,22 +490,21 @@ func (sb *Backend) FinalizeAndAssemble(chain consensus.ChainReader, header *type
 	return types.NewBlock(header, &types.Body{Transactions: txs, Withdrawals: withdrawals}, *receipts, trie.NewStackTrie(nil)), contractsConfig, nil
 }
 
-// AutonityContractFinalize is called to finalize the protocol contracts. It returns as well the
-// epoch if the block ends the epoch, with the committee of the next one.
+// AutonityContractFinalize is the finalization of a block of a ZBFT chain: there is no contract, so there is no receipt;
+// it returns the epoch if the block ends the epoch, with the committee of the next one, and the config of the chain.
 func (sb *Backend) AutonityContractFinalize(
 	header *types.Header,
 	_ consensus.ChainReader,
-	state *state.StateDB,
+	_ *state.StateDB,
 	_ []*types.Transaction,
 	_ []*types.Receipt,
 ) (*types.Receipt, *types.Epoch, *types.ContractsConfig, error) {
-
-	receipt, epochInfo, contractsConfig, err := sb.blockchain.ProtocolContracts().FinalizeAndGetCommittee(header, state)
+	epoch, contractsConfig, err := sb.finalizeNative(header)
 	if err != nil {
-		sb.logger.Error("Autonity Contract finalize", "err", err)
+		sb.logger.Error("ZBFT finalize", "err", err)
 		return nil, nil, nil, err
 	}
-	return receipt, epochInfo, contractsConfig, nil
+	return nil, epoch, contractsConfig, nil
 }
 
 // Seal generates a new block for the given input block with the local miner's
@@ -654,14 +648,12 @@ func (sb *Backend) Start(ctx context.Context, chain consensus.ChainReader, curre
 	sb.currentBlock = currentBlock
 	sb.hasBadBlock = hasBadBlock
 
-	sb.wg.Add(1)
-	go sb.faultyValidatorsWatcher(ctx)
 	sb.router.Start(ctx, sb.BlockChain())
 
 	sb.startRateLimiterGCRoutine()
 
 	// Start Tendermint
-	sb.core.Start(ctx, sb.blockchain.ProtocolContracts())
+	sb.core.Start(ctx)
 	sb.aggregator.start(ctx)
 	sb.coreRunning.CompareAndSwap(false, true)
 	return nil
@@ -736,118 +728,6 @@ func (sb *Backend) jail(offender common.Address, epochOfJailing uint64) {
 	rawdb.WriteJailedCount(batch, epochOfJailing, jailedCount+1)
 	if err := batch.Write(); err != nil {
 		sb.logger.Crit("Batch write failed", "err", err)
-	}
-}
-
-func (sb *Backend) faultyValidatorsWatcher(ctx context.Context) {
-	// subscribe to relevant events
-	var subscriptions event.SubscriptionScope
-	newEpochEventCh := make(chan *bindings.AutonityNewEpoch)
-	newFaultProofCh := make(chan *bindings.AccountabilityNewFaultProof)
-	if sb.blockchain.ProtocolContracts().Accountability == nil || sb.blockchain.ProtocolContracts().AutonityFilterer == nil {
-		// no backend to read the events of the contracts from
-		sb.wg.Done()
-		return
-	}
-	subNewEpochEvent, err := sb.blockchain.ProtocolContracts().WatchNewEpoch(nil, newEpochEventCh)
-	if err != nil {
-		sb.logger.Error("Could not watch the new epoch events of the Autonity contract", "err", err)
-		sb.wg.Done()
-		return
-	}
-	subNewFaultProofs, err := sb.blockchain.ProtocolContracts().WatchNewFaultProof(nil, newFaultProofCh, nil)
-	if err != nil {
-		sb.logger.Error("Could not watch the fault proofs of the accountability contract", "err", err)
-		subNewEpochEvent.Unsubscribe()
-		sb.wg.Done()
-		return
-	}
-	subscriptions.Track(subNewEpochEvent)
-	subscriptions.Track(subNewFaultProofs)
-	defer func() {
-		subscriptions.Close()
-		sb.wg.Done()
-	}()
-
-	// re-initialize jailed metadata from disk
-	currentHeader := sb.blockchain.CurrentBlock()
-	state, _, err := sb.blockchain.StateAt(currentHeader.Root)
-	if err != nil {
-		sb.logger.Crit("Could not retrieve state at head block", "err", err)
-	}
-	lastEpochIDBig, err := sb.blockchain.ProtocolContracts().AutonityContract.CallGetEpochID(state, currentHeader)
-	if err != nil {
-		sb.logger.Crit("Could not retrieve epoch id", "err", err)
-	}
-	lastEpochID := lastEpochIDBig.Uint64()
-	jailedCount := rawdb.ReadJailedCount(sb.database, lastEpochID)
-	jailedAddresses := make([]common.Address, 0, jailedCount)
-	emptyAddress := common.Address{}
-	for i := 0; i < int(jailedCount); i++ {
-		address := rawdb.ReadJailedAddress(sb.database, lastEpochID, uint64(i))
-		if !bytes.Equal(address[:], emptyAddress[:]) {
-			jailedAddresses = append(jailedAddresses, address)
-		}
-	}
-	sb.jailed.Lock()
-	for _, address := range jailedAddresses {
-		sb.jailed.validators[address] = lastEpochID
-	}
-	sb.jailed.Unlock()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-subNewFaultProofs.Err():
-			return
-		case <-sb.stopped:
-			return
-		case ev := <-newFaultProofCh:
-			// a fault proof against our own node has been finalized on-chain
-			// we cannot do anything about it now, let's just write a summary for the validator operator
-			if ev.Offender == sb.address {
-				event, err := sb.blockchain.ProtocolContracts().GetEvent(nil, ev.Id)
-				if err != nil {
-					// this should never happen
-					sb.logger.Crit("Can't retrieve accountability event", "id", ev.Id)
-				}
-				eventType := autonity.AccountabilityEventType(event.EventType).String()
-				rule := autonity.Rule(event.Rule).String()
-				explanation := autonity.Rule(event.Rule).Explanation()
-				sb.logger.Warn("Your validator has been found guilty of consensus misbehaviour", "address", event.Offender, "event id", ev.Id.Uint64(), "event type", eventType, "rule", rule, "block", event.Block.Uint64(), "epoch", event.Epoch.Uint64(), "faulty message hash", common.BigToHash(event.MessageHash))
-				sb.logger.Warn(explanation)
-			}
-			epochOfJailing := ev.Epoch.Uint64()
-			if epochOfJailing < lastEpochID {
-				// we don't care about these jailed validators as they are not in the committee anymore
-				continue
-			}
-			sb.jail(ev.Offender, epochOfJailing)
-		case offender := <-sb.jailingCh:
-			sb.jail(offender, lastEpochID)
-		case ev := <-newEpochEventCh:
-			// remove jailed validators from db
-			// they cannot be in committee and their messages are discarded
-			jailedCount := rawdb.ReadJailedCount(sb.database, lastEpochID)
-			batch := sb.database.NewBatch()
-			for i := 0; i < int(jailedCount); i++ {
-				rawdb.DeleteJailedAddress(batch, lastEpochID, uint64(i))
-			}
-			rawdb.DeleteJailedCount(batch, lastEpochID)
-			if err := batch.Write(); err != nil {
-				sb.logger.Crit("Failed to remove jailed validator from db", "err", err)
-			}
-			// remove from map
-			sb.jailed.Lock()
-			for k, epochID := range sb.jailed.validators {
-				if epochID <= lastEpochID {
-					delete(sb.jailed.validators, k)
-				}
-			}
-			sb.jailed.Unlock()
-			lastEpochID = ev.Epoch.Uint64()
-		}
 	}
 }
 

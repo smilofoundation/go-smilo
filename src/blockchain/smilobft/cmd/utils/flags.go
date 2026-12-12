@@ -24,6 +24,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
 	"go-smilo/src/blockchain/smilobft/consensus/acn"
+	zbftacn "go-smilo/src/blockchain/smilobft/consensus/zbft/acn"
 	"go-smilo/src/blockchain/smilobft/core/txpool/blobpool"
 	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
@@ -2470,7 +2471,14 @@ func setDNSDiscoveryDefaults(cfg *ethconfig.Config, url string) {
 // RegisterConsensusService starts the consensus network (ACN) of a Tendermint node. A light client
 // (no backend) and the other engines have none.
 func RegisterConsensusService(stack *node.Node, backend *eth.Smilo, netID uint64) {
-	if backend == nil || backend.BlockChain().Config().Tendermint == nil {
+	if backend == nil {
+		return
+	}
+	if backend.BlockChain().Config().ZBFT != nil {
+		zbftacn.New(stack, backend, netID)
+		return
+	}
+	if backend.BlockChain().Config().Tendermint == nil {
 		return
 	}
 	acn.New(stack, backend, netID)

@@ -1082,6 +1082,17 @@ func (bc *BlockChain) SnapSyncComplete(hash common.Hash) error {
 	if _, err := trie.NewStateTrie(trie.StateTrieID(root), bc.triedb); err != nil {
 		return err
 	}
+	// a ZBFT chain has no contract: its contracts config is the one of the config of the chain
+	if bc.chainConfig.ZBFT != nil {
+		batch := bc.db.NewBatchWithReader()
+		rawdb.WriteContractsConfig(batch, block.NumberU64(), ZBFTContractsConfig(bc.chainConfig.ZBFT, bc.genesisBlock.GasLimit()))
+		if block.IsEpochHead() {
+			rawdb.WriteEpochHeaderHash(batch, block.Hash())
+		}
+		if err := batch.Write(); err != nil {
+			return fmt.Errorf("failed to commit the sync head: %w", err)
+		}
+	}
 	// fetch the contracts config from the state, as it is not part of the state snapshot (Autonity 1.1.1)
 	if bc.chainConfig.Tendermint != nil && bc.protocolContracts != nil {
 		syncState, err := state.New(block.Root(), bc.stateCache)
@@ -3688,7 +3699,7 @@ func (bc *BlockChain) processFromCache(block *types.Block, statedb, privateState
 		return st.receipts, st.privateReceipts, st.logs, st.usedGas, st.contractsConfig, nil
 	}
 	receipts, privateReceipts, logs, usedGas, epoch, contractsConfig, err := bc.processor.Process(block, *statedb, *privateState, bc.vmConfig)
-	if err == nil && bc.chainConfig.Tendermint != nil && !block.Header().Epoch.Equal(epoch) {
+	if err == nil && bc.chainConfig.IsEpochChain() && !block.Header().Epoch.Equal(epoch) {
 		// the header of a block of a Tendermint chain has the epoch the block ends, and a quorum signed it: the epoch
 		// which the finalization of the contracts gives has to be the same
 		return receipts, privateReceipts, logs, usedGas, contractsConfig, consensus.ErrInconsistentEpochInfo

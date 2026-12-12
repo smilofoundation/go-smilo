@@ -71,8 +71,7 @@ func New(stack *node.Node, backend *eth.Smilo, netID uint64) {
 	if handler, ok := acn.chain.Engine().(consensus.Handler); ok {
 		handler.SetBroadcaster(acn)
 	}
-	// once p2p protocol handler is initialized, set it for accountability module for the off-chain accountability protocol.
-	backend.FD().SetBroadcaster(acn)
+	// (the fault detector of Tendermint chains is not started for ZBFT yet: there is nothing to give it a broadcaster)
 }
 
 // errACNStopped is returned to a peer which connects while the consensus network is stopping.

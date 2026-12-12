@@ -656,7 +656,11 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 			for range drain {
 			}
 		}()
-		return zbftBackend.New(db, &zbftCfg, nodeKey, consensusKey, vmConfig, nil, evMux, nil, drain, stack.Logger()), nil
+		engine := zbftBackend.New(db, &zbftCfg, nodeKey, consensusKey, vmConfig, nil, evMux, nil, drain, stack.Logger())
+		if err := engine.SetStaticMembers(chainConfig.ZBFT); err != nil {
+			return nil, err
+		}
+		return engine, nil
 	}
 	if chainConfig.Tendermint != nil {
 		log.Warn("$$$ Tendermint Consensus activated, will set it up", "chainConfig.Tendermint", chainConfig.Tendermint, "chainConfig", chainConfig)

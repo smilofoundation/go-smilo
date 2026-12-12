@@ -4,7 +4,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/internal/lazylog"
 	"context"
 	"go-smilo/src/blockchain/smilobft/cmn"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"math/big"
 	"math/rand"
 	"sync"
@@ -172,8 +171,6 @@ type Core struct {
 	precommitTimeout *Timeout
 
 	// End of Tendermint FSM fields
-
-	protocolContracts *autonity.ProtocolContracts
 
 	// tendermint behaviour interfaces, can be used in customizing the behaviours
 	// during malicious testing
@@ -434,7 +431,7 @@ func (c *Core) setInitialState(r int64) {
 		if c.epoch.EpochBlock.Cmp(epoch.EpochBlock) != 0 {
 			log.Debug("on epoch rotation, update committee!", "number", lastBlockMined.Number())
 			c.epoch = epoch
-			committeeSet := com.NewWeightedRandomSamplingCommittee(lastHeader, epoch.Committee, c.protocolContracts)
+			committeeSet := com.NewWeightedRandomSamplingCommittee(lastHeader, epoch.Committee)
 			c.setCommitteeSet(committeeSet)
 		}
 

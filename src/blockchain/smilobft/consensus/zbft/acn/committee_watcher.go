@@ -5,9 +5,15 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/p2p/enode"
 
 	"github.com/ethereum/go-ethereum/log"
 )
+
+// enodeSource is the engine which knows the enodes of a committee.
+type enodeSource interface {
+	EnodesOf(committee *types.Committee) []*enode.Node
+}
 
 func (acn *ACN) watchCommittee(ctx context.Context) {
 	if !acn.startRunner() {
@@ -20,36 +26,29 @@ func (acn *ACN) watchCommittee(ctx context.Context) {
 	epochHeadCh := make(chan core.EpochHeadEvent)
 	epochHeadSub := acn.chain.SubscribeEpochHeadEvent(epochHeadCh)
 
-	updateConsensusEnodes := func(header *types.Header) {
-		state, _, err := acn.chain.StateAt(header.Root)
-		if err != nil {
-			acn.log.Error("Could not retrieve state at head block", "err", err)
+	// the enodes of the committee come from the engine (the config of the genesis for now): nothing is read from a contract
+	updateConsensusEnodes := func(committee *types.Committee) {
+		engine, ok := acn.chain.Engine().(enodeSource)
+		if !ok {
+			acn.log.Error("The consensus engine has no enodes for the committee")
 			return
 		}
-		enodesList, err := acn.chain.ProtocolContracts().CallGetCommitteeEnodes(state, header, true)
-		if err != nil {
-			acn.log.Error("Could not retrieve consensus whitelist at head block", "err", err)
-			return
-		}
-		acn.server.UpdateConsensusEnodes(enodesList.List, enodesList.List)
+		list := engine.EnodesOf(committee)
+		acn.server.UpdateConsensusEnodes(list, list)
 	}
 
 	wasValidating := false
 
-	// read the committee base on latest state.
+	// read the committee from the epoch of the head
 	currentHead := acn.chain.CurrentBlock()
-	currentState, _, err := acn.chain.StateAt(currentHead.Root)
-	if err != nil {
-		panic(err)
-	}
-	epoch, err := acn.chain.ProtocolContracts().CallEpochByHeight(currentState, currentHead, currentHead.Number)
+	epoch, err := acn.chain.EpochByHeight(currentHead.Number.Uint64())
 	if err != nil {
 		panic(err)
 	}
 
 	committee := epoch.Committee
 	if committee.MemberByAddress(acn.address) != nil { //nolint
-		updateConsensusEnodes(currentHead)
+		updateConsensusEnodes(committee)
 		wasValidating = true
 	}
 
@@ -75,7 +74,7 @@ func (acn *ACN) watchCommittee(ctx context.Context) {
 					}
 					continue
 				}
-				updateConsensusEnodes(ev.Header)
+				updateConsensusEnodes(committee)
 				wasValidating = true
 			// Err() channel will be closed when unsubscribing.
 			case <-epochHeadSub.Err():

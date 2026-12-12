@@ -11,7 +11,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/events"
 	routerInterfaces "go-smilo/src/blockchain/smilobft/consensus/zbft/router/interfaces"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/router/ping"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	ethcore "go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
@@ -117,7 +116,7 @@ type Backend interface {
 }
 
 type Core interface {
-	Start(ctx context.Context, contract *autonity.ProtocolContracts)
+	Start(ctx context.Context)
 	Stop()
 	CoreState() CoreState
 	Broadcaster() Broadcaster

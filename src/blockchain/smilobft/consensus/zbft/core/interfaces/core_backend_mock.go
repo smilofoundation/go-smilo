@@ -12,7 +12,6 @@ import (
 	events "go-smilo/src/blockchain/smilobft/consensus/zbft/events"
 	interfaces "go-smilo/src/blockchain/smilobft/consensus/zbft/router/interfaces"
 	ping "go-smilo/src/blockchain/smilobft/consensus/zbft/router/ping"
-	autonity_tendermint_0130 "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	core "go-smilo/src/blockchain/smilobft/core"
 	types "go-smilo/src/blockchain/smilobft/core/types"
 	blst "go-smilo/src/blockchain/smilobft/crypto/blst"
@@ -631,15 +630,15 @@ func (mr *MockCoreMockRecorder) Round() *gomock.Call {
 }
 
 // Start mocks base method.
-func (m *MockCore) Start(ctx context.Context, contract *autonity_tendermint_0130.ProtocolContracts) {
+func (m *MockCore) Start(ctx context.Context) {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "Start", ctx, contract)
+	m.ctrl.Call(m, "Start", ctx)
 }
 
 // Start indicates an expected call of Start.
-func (mr *MockCoreMockRecorder) Start(ctx, contract interface{}) *gomock.Call {
+func (mr *MockCoreMockRecorder) Start(ctx interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Start", reflect.TypeOf((*MockCore)(nil).Start), ctx, contract)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Start", reflect.TypeOf((*MockCore)(nil).Start), ctx)
 }
 
 // Stop mocks base method.

@@ -2,7 +2,6 @@ package committee
 
 import (
 	"errors"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 	"math/big"
 	"sync"
 
@@ -126,16 +125,14 @@ type WeightedRandomSamplingCommittee struct {
 	totalVotingPower *big.Int
 	quorum           *big.Int
 	previousHeader   *types.Header
-	autonityContract *autonity.ProtocolContracts
 }
 
-func NewWeightedRandomSamplingCommittee(previousHeader *types.Header, committee *types.Committee, autonityContract *autonity.ProtocolContracts) *WeightedRandomSamplingCommittee {
+func NewWeightedRandomSamplingCommittee(previousHeader *types.Header, committee *types.Committee) *WeightedRandomSamplingCommittee {
 	return &WeightedRandomSamplingCommittee{
 		committee:        committee,
 		totalVotingPower: committee.TotalVotingPower(),
 		quorum:           bft.Quorum(committee.TotalVotingPower()),
 		previousHeader:   previousHeader,
-		autonityContract: autonityContract,
 	}
 }
 
@@ -169,7 +166,7 @@ func (w *WeightedRandomSamplingCommittee) MemberByAddress(addr common.Address) (
 
 // Get the round proposer
 func (w *WeightedRandomSamplingCommittee) GetProposer(round int64) *types.CommitteeMember {
-	proposer := w.autonityContract.Proposer(w.committee, nil, w.previousHeader.Number.Uint64(), round)
+	proposer := w.committee.Proposer(w.previousHeader.Number.Uint64(), round)
 	member := w.committee.MemberByAddress(proposer)
 	if member == nil {
 		log.Crit("Cannot find elected proposer from current committee")

@@ -698,7 +698,7 @@ func (self *worker) commitNewWork(timestamp int64) {
 	if self.chainConfig.IsShanghai(header.Number, header.Time) {
 		withdrawals = []*types.Withdrawal{}
 	}
-	if epochEngine, ok := self.engine.(consensus.EpochEngine); ok && self.chainConfig.Tendermint != nil {
+	if epochEngine, ok := self.engine.(consensus.EpochEngine); ok && self.chainConfig.IsEpochChain() {
 		// the receipt of the finalization of the protocol contracts is the last one of the block (Autonity 1.1.1)
 		work.Block, work.contractsConfig, err = epochEngine.FinalizeAndAssemble(self.chain, header, work.state, work.txs, uncles, &work.receipts, withdrawals)
 	} else {

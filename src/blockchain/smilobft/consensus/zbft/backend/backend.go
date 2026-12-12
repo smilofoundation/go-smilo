@@ -3,6 +3,8 @@ package backend
 import (
 	"crypto/ecdsa"
 	"errors"
+	"go-smilo/src/blockchain/smilobft/p2p/enode"
+	"go-smilo/src/blockchain/smilobft/params"
 	"math"
 	"reflect"
 	"sync"
@@ -10,15 +12,15 @@ import (
 	"time"
 
 	"go-smilo/src/blockchain/smilobft/cmn"
-	tendermintConfig "go-smilo/src/blockchain/smilobft/consensus/zbft/config"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/helpers"
+	tendermintConfig "go-smilo/src/blockchain/smilobft/consensus/zbft/config"
 
 	ring "github.com/zfjagann/golang-ring"
 
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
 	"go-smilo/src/blockchain/smilobft/consensus"
-	tendermintCore "go-smilo/src/blockchain/smilobft/consensus/zbft/core"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
+	tendermintCore "go-smilo/src/blockchain/smilobft/consensus/zbft/core"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/interfaces"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/events"
@@ -155,6 +157,9 @@ type Backend struct {
 	aggregatorMessageCh chan events.UnverifiedMessageEvent // to send events to the aggregator
 	afdDispatchCh       chan<- events.MessageEventer       // to send events to the fault detector
 	jailingCh           chan common.Address
+
+	zbft                *params.ZBFTConfig             // the config of the genesis (SetStaticMembers)
+	enodes              map[common.Address]*enode.Node // the enodes of the members of the committee
 	proposedBlockHash   common.Hash
 	sealMu              sync.Mutex
 	coreStarting        atomicBool
@@ -476,29 +481,27 @@ func (sb *Backend) HasBadProposal(hash common.Hash) bool {
 	return sb.hasBadBlock(hash)
 }
 
+// GetContractABI is the ABI of the Autonity contract: a ZBFT chain has none.
 func (sb *Backend) GetContractABI() *abi.ABI {
-	// after the contract is upgradable, call it from contract object rather than from conf.
-	return sb.blockchain.ProtocolContracts().ABI()
+	return nil
 }
 
 func (sb *Backend) CoreState() interfaces.CoreState {
 	return sb.core.CoreState()
 }
 
-// CommitteeEnodes retrieve the list of validators enodes for the current block
+// CommitteeEnodes retrieve the list of validators enodes for the current block: the ones of the config of the genesis.
 func (sb *Backend) CommitteeEnodes() []string {
-	header := sb.blockchain.CurrentBlock()
-	stateDB, _, err := sb.blockchain.StateAt(header.Root)
+	epoch, err := sb.blockchain.EpochByHeight(sb.blockchain.CurrentBlock().Number.Uint64())
 	if err != nil {
-		sb.logger.Error("Failed to get state", "err", err, "height", header.Number.Uint64())
+		sb.logger.Error("Failed to get the epoch of the head", "err", err)
 		return nil
 	}
-	enodes, err := sb.blockchain.ProtocolContracts().CallGetCommitteeEnodes(stateDB, header, false)
-	if err != nil {
-		sb.logger.Error("Failed to get block committee", "err", err)
-		return nil
+	var out []string
+	for _, n := range sb.EnodesOf(epoch.Committee) {
+		out = append(out, n.String())
 	}
-	return enodes.StrList
+	return out
 }
 
 // called by tendermint core to dump core state

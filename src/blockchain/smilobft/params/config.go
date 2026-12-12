@@ -1958,3 +1958,9 @@ func (c *ChainConfig) Rules(num *big.Int, isMerge bool, timestamp uint64) Rules 
 		IsPrague:         c.IsPrague(num, timestamp),
 	}
 }
+
+// IsEpochChain tells whether the chain has the engines which end an epoch with a committee in the header (the Tendermint
+// family): Tendermint, and ZBFT.
+func (c *ChainConfig) IsEpochChain() bool {
+	return c.Tendermint != nil || c.ZBFT != nil
+}

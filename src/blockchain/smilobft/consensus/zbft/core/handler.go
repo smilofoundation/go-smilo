@@ -11,7 +11,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/events"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/metrics"
@@ -23,7 +22,7 @@ const (
 )
 
 // Start implements core.Tendermint.Start
-func (c *Core) Start(ctx context.Context, contract *autonity.ProtocolContracts) {
+func (c *Core) Start(ctx context.Context) {
 	chainHead := c.backend.HeadBlock().Header()
 	epoch, err := c.Backend().EpochByHeight(chainHead.Number.Uint64() + 1)
 	if err != nil {
@@ -31,8 +30,7 @@ func (c *Core) Start(ctx context.Context, contract *autonity.ProtocolContracts) 
 	}
 
 	c.epoch = epoch
-	c.protocolContracts = contract
-	committeeSet := com.NewWeightedRandomSamplingCommittee(chainHead, epoch.Committee, c.protocolContracts)
+	committeeSet := com.NewWeightedRandomSamplingCommittee(chainHead, epoch.Committee)
 	c.setCommitteeSet(committeeSet)
 
 	ctx, c.cancel = context.WithCancel(ctx)

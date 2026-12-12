@@ -95,6 +95,8 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 		if err == nil {
 			contractMinGasPrice.SetUint64(minGasPrice)
 		}
+	} else if p.bc.Config().ZBFT != nil {
+		// a ZBFT chain has no minimum base fee of a contract: the pool and the config of the chain say what a transaction pays
 	} else if p.bc.Config().Tendermint != nil && p.protocolContracts != nil {
 		// the minimum base fee of the contracts config of the previous block (Autonity 1.1.1)
 		if eip1559, err := p.bc.Eip1559ParamsByHeight(block.NumberU64()); err == nil && eip1559.MinBaseFee != nil {
@@ -128,6 +130,8 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 					return nil, nil, nil, 0, nil, nil, errors.New("autonityContract, gas price must be greater minGasPrice")
 				}
 			}
+		} else if p.bc.Config().ZBFT != nil {
+			// see above
 		} else if p.bc.Config().Tendermint != nil && p.protocolContracts != nil {
 			if contractMinGasPrice.Uint64() != 0 {
 				if tx.GasPrice().Cmp(contractMinGasPrice) == -1 {
@@ -180,15 +184,15 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 			log.Error("Could not ApplyPerformRedistribution on smart contract, ", "err", err)
 			return nil, nil, nil, 0, nil, nil, err
 		}
-	} else if p.bc.chainConfig.Tendermint != nil && p.protocolContracts != nil {
-		// the Tendermint chains finalize below
+	} else if p.bc.chainConfig.ZBFT != nil || (p.bc.chainConfig.Tendermint != nil && p.protocolContracts != nil) {
+		// the Tendermint and ZBFT chains finalize below
 	} else {
 		msg := "Wont set Istanbul Tendermint SportDAO ApplyPerformRedistribution, is this correct ? "
 		log.Warn(msg)
 		//panic(msg)
 	}
 	// Finalize the block, applying any consensus engine specific extras (e.g. block rewards)
-	if epochEngine, ok := p.engine.(consensus.EpochEngine); ok && p.bc.chainConfig.Tendermint != nil {
+	if epochEngine, ok := p.engine.(consensus.EpochEngine); ok && p.bc.chainConfig.IsEpochChain() {
 		// The finalization of the protocol contracts of a Tendermint chain has a receipt, the last of the block,
 		// and gives the epoch the block ends (nil if none) and the contracts config (Autonity 1.1.1).
 		receipt, epoch, contractsConfig, err := epochEngine.FinalizeEpoch(p.bc, header, statedb, block.Transactions(), block.Uncles(), receipts)
@@ -196,8 +200,11 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 			log.Error("could not finalize block", "err", err)
 			return nil, nil, nil, 0, nil, nil, err
 		}
-		receipts = append(receipts, receipt)
-		allLogs = append(allLogs, receipt.Logs...)
+		// a ZBFT chain has no contract to finalize and so no receipt for it
+		if receipt != nil {
+			receipts = append(receipts, receipt)
+			allLogs = append(allLogs, receipt.Logs...)
+		}
 		return receipts, privateReceipts, allLogs, *usedGas, epoch, contractsConfig, nil
 	}
 	p.engine.Finalize(p.bc, header, statedb, block.Transactions(), block.Uncles(), receipts, block.Withdrawals())
