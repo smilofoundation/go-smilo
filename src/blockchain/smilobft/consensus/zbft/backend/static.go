@@ -23,7 +23,8 @@ func (sb *Backend) SetStaticMembers(cfg *params.ZBFTConfig) error {
 	}
 	enodes := make(map[common.Address]*enode.Node, len(cfg.Committee))
 	for _, m := range cfg.Committee {
-		n, err := enode.ParseV4(m.Enode)
+		// the endpoint of the consensus network (the `acn` query of the url), not the one of the eth protocol
+		n, err := enode.ParseACNV4(m.Enode)
 		if err != nil {
 			return fmt.Errorf("zbft: the enode of %s is not valid: %w", m.Address.Hex(), err)
 		}

@@ -619,7 +619,7 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 		}
 		return monadBackend.New(chainConfig.MonadBFT, stack.GetNodeKey(), db, dir)
 	}
-	if chainConfig.FastHotStuff != nil || chainConfig.ZBFT != nil {
+	if chainConfig.FastHotStuff != nil {
 		log.Warn("FastHotStuff Consensus activated, will set it up", "chainConfig.FastHotStuff", chainConfig.FastHotStuff)
 		dir := stack.ResolvePath("")
 		if dir == "" {

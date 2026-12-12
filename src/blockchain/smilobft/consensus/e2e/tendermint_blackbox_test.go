@@ -485,10 +485,12 @@ func genesisIsTendermint(t *testing.T, genesis string) bool {
 	var parsed struct {
 		Config struct {
 			Tendermint *json.RawMessage `json:"tendermint"`
+			ZBFT       *json.RawMessage `json:"zbft"`
 		} `json:"config"`
 	}
 	require.NoError(t, json.Unmarshal(data, &parsed))
-	return parsed.Config.Tendermint != nil
+	// ZBFT has the consensus network (ACN) and the keys file of Tendermint
+	return parsed.Config.Tendermint != nil || parsed.Config.ZBFT != nil
 }
 
 func writeJSON(t *testing.T, path string, value interface{}) {

@@ -617,7 +617,7 @@ func (sb *Backend) AddSeal(block *types.Block) (*types.Block, error) {
 func (sb *Backend) APIs(headerChain consensus.ChainHeaderReader) []rpc.API {
 	chain := consensus.ToChainReader(headerChain)
 	return []rpc.API{{
-		Namespace: "tendermint",
+		Namespace: "zbft",
 		Version:   "1.0",
 		Service:   &API{chain: chain, tendermint: sb},
 		Public:    true,
