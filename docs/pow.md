@@ -25,7 +25,7 @@
 - A genesis which names `pow` and another engine is refused by the node.
 - Mine with `--mine --miner.etherbase <address> --miner.threads <n>`. The node mines with the CPU. **The first dataset is about 1 GB and takes a while to make**, and stopping the miner waits for it. The caches (about 16 MB at the start, 128 KB more for each epoch) and the datasets go to the directories of the node config (`Ethash.CacheDir`, `Ethash.DatasetDir`): `geth makecache <block> <dir> [etchash fork block]` and `geth makedag ...` make them before.
 - The node speaks eth/68 on such a chain (and 67, 65), not eth/69: the status of eth/69 has no total difficulty, which the sync of a chain of proof of work needs.
-- A developer network can use the tiny dataset: `PowMode = 1` in the config file of the node (`[Eth]`). The seals are searched and checked, but there is no security in them: the node says so.
+- A developer network can use the tiny dataset: `PowMode = 2` in the config file of the node (`[Eth]`). The seals are searched and checked, but there is no security in them: the node says so.
 - `debug.seedHash(n)` is the seed of the epoch of block `n` (the epoch of the chain, not the block number divided by 30000).
 
 ## What Etchash changes (ECIP-1099)
