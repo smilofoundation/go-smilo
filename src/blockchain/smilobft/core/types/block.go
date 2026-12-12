@@ -333,7 +333,7 @@ func (h *Header) Hash() common.Hash {
 		if qbftHeader := QBFTFilteredHeader(h); qbftHeader != nil {
 			return rlpHash(qbftHeader)
 		}
-	} else if h.MixDigest == BFTDigest || h.MixDigest == TendermintDigest {
+	} else if h.MixDigest == BFTDigest || IsTendermintHeaderDigest(h.MixDigest) {
 		// Seal is reserved in extra-data. To prove block is signed by the proposer.
 		if posHeader := BFTFilteredHeader(h, true); posHeader != nil {
 			return rlpHash(posHeader)
@@ -417,7 +417,7 @@ func (h *Header) DecodeRLP(s *rlp.Stream) error {
 		return fmt.Errorf("too large block extradata: size %d", eLen)
 	}
 
-	if origin.MixDigest == TendermintDigest {
+	if IsTendermintHeaderDigest(origin.MixDigest) {
 		hExtra := &headerExtra{}
 		if err := rlp.DecodeBytes(origin.Extra, hExtra); err != nil {
 			return err
@@ -618,7 +618,7 @@ func (h *Header) EncodeRLP(w io.Writer) error {
 	}
 
 	original := h.original()
-	if h.MixDigest == TendermintDigest {
+	if IsTendermintHeaderDigest(h.MixDigest) {
 		extra, err := rlp.EncodeToBytes(hExtra)
 		if err != nil {
 			return err

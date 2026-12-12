@@ -65,7 +65,7 @@ func (h Header) MarshalJSON() ([]byte, error) {
 	enc.ParentBeaconRoot = h.ParentBeaconRoot
 	enc.RequestsHash = h.RequestsHash
 	enc.Hash = h.Hash()
-	if h.MixDigest == TendermintDigest {
+	if IsTendermintHeaderDigest(h.MixDigest) {
 		return json.Marshal(&struct {
 			*Header
 			ProposerSeal       hexutil.Bytes       `json:"proposerSeal"`
@@ -169,7 +169,7 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 	if dec.BaseFee != nil {
 		h.BaseFee = (*big.Int)(dec.BaseFee)
 	}
-	if h.MixDigest == TendermintDigest {
+	if IsTendermintHeaderDigest(h.MixDigest) {
 		// Only a Tendermint header has these fields. They are not read from the others: a node
 		// of an earlier release sends them for every header, with other types (round as a number).
 		var bft struct {

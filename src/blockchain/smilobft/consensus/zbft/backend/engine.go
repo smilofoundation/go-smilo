@@ -143,7 +143,7 @@ func (sb *Backend) verifyHeader(config *params.ChainConfig, header *types.Header
 		return errInvalidNonce
 	}
 	// Ensure that the mix digest is zero as we don't have fork protection currently
-	if header.MixDigest != types.TendermintDigest {
+	if header.MixDigest != types.ZBFTDigest {
 		return errInvalidMixDigest
 	}
 	// Ensure that the block doesn't contain interface{} uncles which are meaningless in BFT
@@ -365,7 +365,7 @@ func (sb *Backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 	}
 	header.Coinbase = sb.Address()
 	header.Nonce = emptyNonce
-	header.MixDigest = types.TendermintDigest
+	header.MixDigest = types.ZBFTDigest
 	// use the same difficulty for all blocks
 	header.Difficulty = defaultDifficulty
 
@@ -696,7 +696,7 @@ func (sb *Backend) Close() error {
 
 // ProtocolOld implements consensus.Engine.ProtocolOld
 func (sb *Backend) ProtocolOld() consensus.Protocol {
-	return consensus.TendermintProtocol
+	return consensus.ZBFTProtocol
 }
 
 func (sb *Backend) SealHash(header *types.Header) common.Hash {

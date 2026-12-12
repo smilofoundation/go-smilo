@@ -38,6 +38,9 @@ var (
 	//TODO differentiate the digest between IBFT and Tendermint
 	BFTDigest        = common.HexToHash("0x63746963616c2062797a616e74696e65206661756c7420746f6c6572616e6365")
 	TendermintDigest = common.HexToHash("0x0000000000000000536d696c6f2054656e6465726d696e74204d61696e6e6574") // Smilo Tendermint Mainnet
+	// ZBFTDigest is the mix digest of the headers of ZBFT chains ("Smilo ZBFT"): the header is the one of Tendermint
+	// (the epoch with the committee, the quorum certificate, the seals), under its own digest.
+	ZBFTDigest = common.HexToHash("0x000000000000000000000000000000000000000000536d696c6f205a424654")
 
 	BFTExtraVanity = 32 // Fixed number of extra-data bytes reserved for validator vanity
 	BFTExtraSeal   = 65 // Fixed number of extra-data bytes reserved for validator seal
@@ -118,7 +121,7 @@ func ExtractBFTExtra(extra []byte) (*BFTExtra, error) {
 // decoded/encoded by rlp.
 func BFTFilteredHeader(h *Header, keepSeal bool) *Header {
 	newHeader := CopyHeader(h)
-	if h.MixDigest == TendermintDigest {
+	if IsTendermintHeaderDigest(h.MixDigest) {
 		if !keepSeal {
 			newHeader.ProposerSeal = []byte{}
 		}
@@ -160,7 +163,7 @@ func SigHash(header *Header) common.Hash {
 		log.Error("can't encode header", "err", err, "header", header)
 		return common.Hash{}
 	}
-	if header.MixDigest == TendermintDigest {
+	if IsTendermintHeaderDigest(header.MixDigest) {
 		// Autonity 0.13.0 hashes with blake2b
 		return blake2b.Sum256(inputData)
 	}
@@ -187,7 +190,7 @@ func ECRecover(header *Header) (common.Address, error) {
 
 // Ecrecover extracts the Ethereum account address from a signed header of any of the BFT engines.
 func Ecrecover(header *Header) (common.Address, error) {
-	if header.MixDigest == TendermintDigest {
+	if IsTendermintHeaderDigest(header.MixDigest) {
 		return ECRecover(header)
 	}
 	hash := header.Hash()
@@ -244,7 +247,7 @@ func PrepareExtra(extraData []byte, vals []common.Address) ([]byte, error) {
 
 // WriteSeal writes the extra-data field of the given header with the given seals.
 func WriteSeal(h *Header, seal []byte) error {
-	if h.MixDigest == TendermintDigest {
+	if IsTendermintHeaderDigest(h.MixDigest) {
 		if len(seal) != BFTExtraSeal {
 			return ErrInvalidSignature
 		}
@@ -334,4 +337,10 @@ func GetSignatureAddress(data []byte, sig []byte) (common.Address, error) {
 		return common.Address{}, err
 	}
 	return crypto.PubkeyToAddress(*pubkey), nil
+}
+
+// IsTendermintHeaderDigest tells whether a mix digest is the one of a header with the Tendermint layout: Tendermint
+// chains and ZBFT chains.
+func IsTendermintHeaderDigest(d common.Hash) bool {
+	return d == TendermintDigest || d == ZBFTDigest
 }

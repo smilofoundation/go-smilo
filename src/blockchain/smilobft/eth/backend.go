@@ -39,6 +39,9 @@ import (
 	hotstuffBackend "go-smilo/src/blockchain/smilobft/consensus/hotstuff/backend"
 	fastHSBackend "go-smilo/src/blockchain/smilobft/consensus/fasthotstuff"
 	jolteonBackend "go-smilo/src/blockchain/smilobft/consensus/jolteon"
+	zbftBackend "go-smilo/src/blockchain/smilobft/consensus/zbft/backend"
+	zbftConfig "go-smilo/src/blockchain/smilobft/consensus/zbft/config"
+	zbftEvents "go-smilo/src/blockchain/smilobft/consensus/zbft/events"
 	monadBackend "go-smilo/src/blockchain/smilobft/consensus/monadbft"
 	raftBackend "go-smilo/src/blockchain/smilobft/consensus/raft"
 	qbftBackend "go-smilo/src/blockchain/smilobft/consensus/qbft/backend"
@@ -344,7 +347,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	//}
 
 	// force to set the etherbase to node key address
-	if chainConfig.Istanbul != nil || chainConfig.SportDAO != nil || chainConfig.Tendermint != nil || chainConfig.Sport != nil || chainConfig.QBFT != nil || chainConfig.HotStuff != nil || chainConfig.Raft != nil || chainConfig.Jolteon != nil || chainConfig.MonadBFT != nil || chainConfig.FastHotStuff != nil {
+	if chainConfig.Istanbul != nil || chainConfig.SportDAO != nil || chainConfig.Tendermint != nil || chainConfig.Sport != nil || chainConfig.QBFT != nil || chainConfig.HotStuff != nil || chainConfig.Raft != nil || chainConfig.Jolteon != nil || chainConfig.MonadBFT != nil || chainConfig.FastHotStuff != nil || chainConfig.ZBFT != nil {
 		log.Info("force to set the etherbase to node key address")
 		eth.etherbase = crypto.PubkeyToAddress(stack.GetNodeKey().PublicKey)
 	}
@@ -445,7 +448,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		return nil, err
 	}
 	var MinBlocksEmptyMining = big.NewInt(20000000)
-	if (chainConfig.Sport != nil || chainConfig.Istanbul != nil || chainConfig.QBFT != nil || chainConfig.HotStuff != nil || chainConfig.Raft != nil || chainConfig.Jolteon != nil || chainConfig.MonadBFT != nil || chainConfig.FastHotStuff != nil ||
+	if (chainConfig.Sport != nil || chainConfig.Istanbul != nil || chainConfig.QBFT != nil || chainConfig.HotStuff != nil || chainConfig.Raft != nil || chainConfig.Jolteon != nil || chainConfig.MonadBFT != nil || chainConfig.FastHotStuff != nil || chainConfig.ZBFT != nil ||
 		chainConfig.SportDAO != nil || chainConfig.Tendermint != nil) && config.Sport.MinBlocksEmptyMining != nil {
 		MinBlocksEmptyMining = config.Sport.MinBlocksEmptyMining
 		log.Warn("Will set MinBlocksEmptyMining", "MinBlocksEmptyMining", MinBlocksEmptyMining)
@@ -616,7 +619,7 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 		}
 		return monadBackend.New(chainConfig.MonadBFT, stack.GetNodeKey(), db, dir)
 	}
-	if chainConfig.FastHotStuff != nil {
+	if chainConfig.FastHotStuff != nil || chainConfig.ZBFT != nil {
 		log.Warn("FastHotStuff Consensus activated, will set it up", "chainConfig.FastHotStuff", chainConfig.FastHotStuff)
 		dir := stack.ResolvePath("")
 		if dir == "" {
@@ -639,6 +642,21 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 			log.Warn("Raft: the node has no data directory, so its log is kept in memory only: a restart loses what the node promised")
 		}
 		return raftBackend.New(chainConfig.Raft, stack.GetNodeKey(), db, walDir)
+	}
+	if chainConfig.ZBFT != nil {
+		log.Warn("ZBFT Consensus activated, will set it up", "chainConfig.ZBFT", chainConfig.ZBFT)
+		nodeKey, consensusKey := stack.Config().AutonityKeys()
+		zbftCfg := zbftConfig.Config{BlockPeriod: config.Tendermint.BlockPeriod, ProposerPolicy: zbftConfig.ProposerPolicy(config.Tendermint.ProposerPolicy), MinBlocksEmptyMining: config.Tendermint.MinBlocksEmptyMining}
+		if chainConfig.ZBFT.BlockPeriod != 0 {
+			zbftCfg.BlockPeriod = chainConfig.ZBFT.BlockPeriod
+		}
+		// the fault detector is not started for ZBFT yet: its messages are taken from the channel and dropped
+		drain := make(chan zbftEvents.MessageEventer, 1000)
+		go func() {
+			for range drain {
+			}
+		}()
+		return zbftBackend.New(db, &zbftCfg, nodeKey, consensusKey, vmConfig, nil, evMux, nil, drain, stack.Logger()), nil
 	}
 	if chainConfig.Tendermint != nil {
 		log.Warn("$$$ Tendermint Consensus activated, will set it up", "chainConfig.Tendermint", chainConfig.Tendermint, "chainConfig", chainConfig)

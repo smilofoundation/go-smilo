@@ -393,6 +393,18 @@ func setupBFTDefaults(genesis *core.Genesis) {
 		}
 	}
 
+	if genesis.Config.ZBFT != nil {
+		if err := genesis.Config.ZBFT.Check(); err != nil {
+			utils.Fatalf("%v", err)
+		}
+		if genesis.Config.ZBFT.BlockPeriod == 0 {
+			genesis.Config.ZBFT.BlockPeriod = 1
+		}
+		if genesis.Config.ZBFT.EpochPeriod == 0 {
+			genesis.Config.ZBFT.EpochPeriod = 1800
+		}
+	}
+
 	if genesis.Config.Jolteon != nil {
 		if err := genesis.Config.Jolteon.Check(); err != nil {
 			utils.Fatalf("%v", err)

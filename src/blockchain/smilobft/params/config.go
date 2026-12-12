@@ -24,6 +24,7 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/log"
 	"golang.org/x/crypto/sha3"
 
@@ -617,6 +618,7 @@ type ChainConfig struct {
 	Jolteon                *JolteonConfig           `json:"jolteon,omitempty"`
 	MonadBFT               *MonadBFTConfig          `json:"monadbft,omitempty"`
 	FastHotStuff           *FastHotStuffConfig      `json:"fasthotstuff,omitempty"`
+	ZBFT                   *ZBFTConfig              `json:"zbft,omitempty"`
 	SportDAO               *SportDAOConfig          `json:"sportdao,omitempty"`
 
 	// Quorum
@@ -988,6 +990,61 @@ func (c *MonadBFTConfig) String() string {
 	return "monadbft"
 }
 
+// ZBFTConfig is the consensus engine config for ZBFT (consensus/zbft, issue 252): the Tendermint algorithm with native
+// staking (no Autonity contract). In this state of the engine the committee is the one of the genesis.
+type ZBFTConfig struct {
+	BlockPeriod    uint64 `json:"block-period"`    // The least time between two blocks, in seconds (default 1)
+	RequestTimeout uint64 `json:"request-timeout"` // Not used by the core yet (the timeouts of the round are the ones of Tendermint)
+	EpochPeriod    uint64 `json:"epoch-period"`    // The number of blocks of an epoch (default 1800)
+
+	// Committee is the committee of the genesis block: the members, with the address of the node key, the BLS key
+	// of the consensus key and the enode of the node (the network is the one of the ACN, which has no address list on
+	// chain yet).
+	Committee []ZBFTMember `json:"committee"`
+}
+
+// ZBFTMember is a member of the genesis committee.
+type ZBFTMember struct {
+	Address      common.Address `json:"address"`
+	ConsensusKey hexutil.Bytes  `json:"consensusKey"` // the public key of the BLS consensus key, 48 bytes
+	Enode        string         `json:"enode"`
+}
+
+// Check refuses a config which cannot tolerate a fault (two or three members), lists an address or a key twice, or
+// has a key which is not a BLS public key.
+func (c *ZBFTConfig) Check() error {
+	if n := len(c.Committee); n != 1 && n < 4 {
+		return fmt.Errorf("zbft: the committee needs one member or at least four, the genesis has %d", n)
+	}
+	addrs := map[common.Address]bool{}
+	keys := map[string]bool{}
+	for i, m := range c.Committee {
+		if m.Address == (common.Address{}) {
+			return fmt.Errorf("zbft: the member %d has the zero address", i)
+		}
+		if addrs[m.Address] {
+			return fmt.Errorf("zbft: the address %s is listed twice", m.Address.Hex())
+		}
+		addrs[m.Address] = true
+		if len(m.ConsensusKey) != 48 {
+			return fmt.Errorf("zbft: the consensus key of %s is %d bytes, a BLS public key has 48", m.Address.Hex(), len(m.ConsensusKey))
+		}
+		if keys[string(m.ConsensusKey)] {
+			return fmt.Errorf("zbft: the consensus key of %s is used twice", m.Address.Hex())
+		}
+		keys[string(m.ConsensusKey)] = true
+		if m.Enode == "" {
+			return fmt.Errorf("zbft: the member %s has no enode", m.Address.Hex())
+		}
+	}
+	return nil
+}
+
+// String implements the stringer interface, returning the consensus engine details.
+func (c *ZBFTConfig) String() string {
+	return "zbft"
+}
+
 // TendermintConfig is the consensus engine configs for Tendermint based sealing.
 type TendermintConfig struct {
 	Epoch          uint64 `json:"epoch"`  // Epoch length to reset votes and checkpoint
@@ -1025,6 +1082,8 @@ func (c *ChainConfig) String() string {
 		engine = c.MonadBFT
 	case c.FastHotStuff != nil:
 		engine = c.FastHotStuff
+	case c.ZBFT != nil:
+		engine = c.ZBFT
 	case c.SportDAO != nil:
 		engine = c.SportDAO
 	case c.Tendermint != nil:
