@@ -107,6 +107,7 @@ func TestProposeRefusesAStaleTC(t *testing.T) {
 // A proposal whose QC is not the one of its parent is no proposal: the QC proves the parent, and nothing else.
 func TestProposalNeedsTheQCOfItsParent(t *testing.T) {
 	s := newScene(t, 4)
+	s.rec.noVerify = true // the rule of the core alone: the header rules would refuse it too
 	q := s.quorum()
 	b1 := s.block(s.h.genesis, 1, s.qc(s.h.genesis, 0), nil)
 	s.propose(b1)
@@ -118,4 +119,34 @@ func TestProposalNeedsTheQCOfItsParent(t *testing.T) {
 	assert.Empty(t, s.votes(), "the QC is not the parent's")
 	s.propose(s.block(b1, 2, s.qc(b1, 1, q...), nil))
 	assert.Len(t, s.votes(), 1, "with the QC of the parent it is voted for")
+}
+
+// The timeouts which f+1 validators made make this validator time out: its own goes to all validators, not only to the
+// next leader (the validators which echo are the ones which saw a stall).
+func TestEchoTimeoutGoesToAll(t *testing.T) {
+	s := newScene(t, 4) // f = 1, round 1: the leader of round 2 is validator 2
+	g := s.qc(s.h.genesis, 0)
+	s.feed(1, msgTimeout, s.timeoutOf(1, 1, g))
+	s.feed(3, msgTimeout, s.timeoutOf(3, 1, g))
+	out := s.rec.take(msgTimeout)
+	require.Len(t, out, 1)
+	assert.Equal(t, common.Address{}, out[0].to)
+}
+
+// A TC which is not the one of the round before the proposal does not justify it, even with a QC above everything in it:
+// the TC of an earlier round is a proof of what the validators held then, not now (checked by the core, and by the header rules).
+func TestStaleTCDoesNotJustifyAProposal(t *testing.T) {
+	s := newScene(t, 4)
+	s.rec.noVerify = true
+	g := s.qc(s.h.genesis, 0)
+	for _, i := range []int{1, 2, 3} {
+		s.feed(i, msgTimeout, s.timeoutOf(i, 4, g)) // a TC of round 4: round 5 is entered, the leader is validator 1
+	}
+	require.Equal(t, uint64(5), s.round())
+	s.rec.take(msgVote)
+	stale := s.tc(2, g, map[int]uint64{1: 0, 2: 0, 3: 0})
+	s.propose(s.block(s.h.genesis, 5, g, stale))
+	assert.Empty(t, s.votes(), "a TC of round 2 in round 5")
+	s.propose(s.block(s.h.genesis, 5, g, s.tc(4, g, map[int]uint64{1: 0, 2: 0, 3: 0})))
+	assert.Len(t, s.votes(), 1, "the TC of round 4 does")
 }
