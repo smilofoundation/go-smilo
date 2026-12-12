@@ -122,3 +122,4 @@
   - `v1.17.11.5`: the proof of work of ethash removed: the rules of the header, the fakers and the config keys stay (go-ethereum 1.17.11, Autonity stays 1.1.2)
   - `v1.17.11.6`: Raft consensus engine (`raft`, crash fault tolerant, one operator, not Byzantine) (go-ethereum 1.17.11, Autonity stays 1.1.2)
   - `v1.17.11.7`: Jolteon consensus engine (`jolteon`, chained, 2-chain commit) (go-ethereum 1.17.11, Autonity stays 1.1.2)
+  - `v1.17.11.8`: MonadBFT consensus engine (`monadbft`, chained, tail-forking resistance) (go-ethereum 1.17.11, Autonity stays 1.1.2)
