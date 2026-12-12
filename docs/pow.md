@@ -72,6 +72,8 @@ ETC took parts of the Ethereum forks and has rules of its own, so a chain of ETC
 ## What is not done
 
 - A remote sealer (`eth_getWork`, `eth_submitWork`): not in the node. Only the CPU miner.
+- **Snap sync of Ethereum Classic is not a goal** (it would need all bodies and receipts, and it runs no EVM): the acceptance is full sync. The default `--syncmode` of the node is `snap`: use `--syncmode full` for `--classic` and `--mordor` until a snap sync of them is tested (on Mordor it started and reached its first third in a review run; not completed, not tested on ETC).
+- `geth dumpgenesis` prints the genesis and then exits with an error and "no network preset provided" (the same on master: the command takes one preset only).
 - A test with real datasets (1 GB): the tests use the test mode (tiny dataset) and a real cache of epoch 0 for the check of a header.
 - The `eth_hashrate` of a chain with a terminal total difficulty (the beacon engine does not forward it).
 - Flood tests of the header path: a header needs a known parent, so the epoch and the difficulty are not chosen by the sender, and a bad seal drops the peer (read in the code, not tested under load).
@@ -81,3 +83,7 @@ ETC took parts of the Ethereum forks and has rules of its own, so a chain of ETC
 - `consensus/ethash`: the algorithm and the test mode, the epoch length at the fork block (the numbers of the ECIP: epoch 390 of 30000 blocks is epoch 195 of 60000), the seed hash, the keys of the caches across the fork, the removal of old files of both lengths, the seal of a header with a base fee, the real engine refuses an unsealed header of an `isSmilo` chain.
 - `eth`: the key `pow` is the real engine whatever the node `PowMode` is, the protocol has no eth/69, the chains it refuses, one engine only.
 - `params`: the config, `CheckPoW`, the fork block compatibility.
+- `core`: the genesis hashes and the 42 + 23 fork ids of ETC and Mordor, a chain with the rules of ETC through the state processor, the EVM rules of Mystique and Spiral with gas worked out by hand (refund cap, 0xEF code by creation, CREATE and CREATE2, warm coinbase, PUSH0, initcode gas and limit).
+- `consensus/ethash/classic_test.go`: the difficulty of 886 real blocks (577 ETC, 309 Mordor) around every fork and the real numbers of the eras, the rewards of 114 real blocks (64 ETC with 18 with uncles, 50 Mordor with 10), the table of ECIP-1017. The data are in `testdata/`, fetched on 2026-12-12 by `docs/local/scripts/etc-vectors*.py` and `etc-rewards.py`.
+- `core/vm`: the tables of ETC by block, and the tables of every other chain as before.
+- `consensus/e2e` (`TestClassicNetwork`) and the Docker spec `SFS-CLASSIC-01`: nodes with the classic rules, a creation with PUSH0 fails before the Spiral block and runs after it.
