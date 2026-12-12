@@ -153,9 +153,18 @@ func TestProposalAgainIsVotedAndTheTipIsTheHighTip(t *testing.T) {
 	hp2 := s2.happy(2)
 	s2.propose(hp2.props[0])
 	s2.votes()
-	s2.deliver(2, msgTC, tc)
-	wrong := s2.proposal(hp2.blocks[2], 2, tc, nil) // the block of view 2: not the high tip
-	s2.propose(wrong)
+	tip1b := s2.tip(hp2.props[0])
+	tc2 := &types.MonadTC{View: 1, HighTip: tip1b}
+	for _, i := range []int{1, 2, 3} {
+		sig, err := crypto.Sign(types.MonadTimeoutHash(s2.mc.Genesis, 1, 1, 0).Bytes(), s2.key(i))
+		require.NoError(t, err)
+		tc2.Entries = append(tc2.Entries, types.MonadTimeout{TipView: 1, QCView: 0, Sig: sig})
+	}
+	require.NoError(t, tc2.Verify(s2.mc))
+	s2.deliver(2, msgTC, tc2)
+	require.Equal(t, uint64(2), s2.view())
+	wrong := s2.proposal(hp2.blocks[2], 2, tc2, nil) // the block of view 2: not the high tip
+	assert.Error(t, s2.try(2, msgProposal, wrong), "a proposal again of a block which is not the high tip")
 	assert.Empty(t, s2.votes())
 }
 
@@ -208,7 +217,7 @@ func TestMissingHighTipGivesAnNEC(t *testing.T) {
 	}
 	s.deliver(1, msgNE, ne(1))
 	s.deliver(1, msgNE, ne(1)) // twice
-	s.deliver(2, msgNE, ne(1)) // the NE of 1 sent by 2
+	assert.Error(t, s.try(2, msgNE, ne(1)), "the NE of 1 sent by 2")
 	assert.Nil(t, s.c.Snapshot().Need)
 	s.deliver(2, msgNE, ne(2))
 	s.deliver(3, msgNE, ne(3))
@@ -302,7 +311,7 @@ func TestNoEndorsementRules(t *testing.T) {
 	assert.Empty(t, s.rec.take(msgNE), "the NE is written before it is sent")
 	s.rec.stateErr = nil
 	s.c.mu.Lock()
-	delete(s.c.reqs, reqKey{s.h.addrs[3], 2*2 + uint64(msgNERequest&1)})
+	delete(s.c.reqs, reqKey{s.h.addrs[3], 2*16 + uint64(msgNERequest)})
 	s.c.mu.Unlock()
 	s.deliver(3, msgNERequest, unvoted)
 	got := s.rec.take(msgNE)

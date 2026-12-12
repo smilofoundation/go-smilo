@@ -83,6 +83,12 @@ func TestHeaderRules(t *testing.T) {
 	// any later view
 	qc7 := s.qc(b1, 7, s.quorum()...)
 	assert.NoError(t, b.verifyHeader(chain, s.block(b1, 9, qc7).Header(), nil), "a QC of a proposal again of the parent")
+	// the QC of a block cannot be of a view before the view the block was made in
+	b3 := s.block(hp.blocks[2], 5, s.qc(hp.blocks[2], 4, s.quorum()...)) // the parent b2 was made in view 2, its QC is of view 4: fine
+	require.NoError(t, s.rec.StoreBlock(hp.blocks[2]))
+	require.NoError(t, b.verifyHeader(chain, b3.Header(), nil))
+	low := s.block(hp.blocks[2], 5, s.qc(hp.blocks[2], 1, s.quorum()...)) // a QC of view 1 for a block made in view 2
+	assert.True(t, errors.Is(b.verifyHeader(chain, low.Header(), nil), errInvalidView), "a QC which is older than its block")
 	// the QC: another block, too few signatures, a stranger, a signature twice
 	assert.Error(t, b.verifyHeader(chain, s.block(b1, 2, &types.MonadQC{View: 1, BlockHash: common.Hash{1}, Sigs: qc1.Sigs}).Header(), nil))
 	assert.Error(t, b.verifyHeader(chain, s.block(b1, 2, &types.MonadQC{View: 1, BlockHash: b1.Hash(), Sigs: qc1.Sigs[:2]}).Header(), nil))
@@ -127,7 +133,7 @@ func TestProposalChecks(t *testing.T) {
 	// a proposal whose signature is of another validator
 	bad := *hp.props[1]
 	bad.Sig, _ = crypto.Sign(types.MonadProposalID(bad.Block.Hash(), 2).Bytes(), s.key(3))
-	s.propose(&bad)
+	assert.Error(t, s.try(2, msgProposal, &bad), "the proposal is not signed by the leader")
 	assert.Empty(t, s.votes())
 	// a proposal of a view the validator is not in, far ahead
 	far := s.proposal(s.block(hp.blocks[2], 1000, hp.qcs[2]), 1000, nil, nil)
@@ -160,11 +166,11 @@ func TestProposalAgainChecks(t *testing.T) {
 	require.NoError(t, tc.Verify(s.mc))
 	s.deliver(2, msgTC, tc)
 	// a proposal again with no TC
-	s.propose(s.proposal(hp.blocks[1], 2, nil, nil))
+	assert.Error(t, s.try(2, msgProposal, s.proposal(hp.blocks[1], 2, nil, nil)))
 	assert.Empty(t, s.votes())
 	// a fresh block of view 2 on the genesis QC after a failed view, with no TC and no NEC
 	fresh := s.block(s.h.genesis, 2, s.genesisQC())
-	s.propose(s.proposal(fresh, 2, nil, nil))
+	assert.Error(t, s.try(2, msgProposal, s.proposal(fresh, 2, nil, nil)))
 	assert.Empty(t, s.votes(), "a fresh block after a failed view needs a TC with a high QC or an NEC")
 	// the proposal again of the high tip, with its TC: voted for
 	s.propose(s.proposal(hp.blocks[1], 2, tc, nil))

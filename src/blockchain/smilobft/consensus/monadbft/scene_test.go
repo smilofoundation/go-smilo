@@ -137,12 +137,16 @@ func (s *scene) proposal(b *types.Block, view uint64, tc *types.MonadTC, nec *ty
 
 func (s *scene) tip(p *proposalMsg) *types.MonadTip { return tipOf(p) }
 
-func (s *scene) deliver(from int, code uint8, v interface{}) {
+// try gives the core the message and returns what it answers: an error is a message which the peer is dropped for.
+func (s *scene) try(from int, code uint8, v interface{}) error {
 	data, err := rlp.EncodeToBytes(v)
 	require.NoError(s.t, err)
 	env, _ := rlp.EncodeToBytes(&envelope{Code: code, Data: data})
-	require.NoError(s.t, s.c.HandleMessage(s.h.addrs[from], env))
+	return s.c.HandleMessage(s.h.addrs[from], env)
 }
+
+// deliver is try for a message which may be refused without a fuss: the test looks at what the core did.
+func (s *scene) deliver(from int, code uint8, v interface{}) { _ = s.try(from, code, v) }
 
 func (s *scene) propose(p *proposalMsg) {
 	s.deliver(int(p.View%uint64(len(s.h.hosts))), msgProposal, p)

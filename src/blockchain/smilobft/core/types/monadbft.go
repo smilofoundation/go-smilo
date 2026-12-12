@@ -246,6 +246,9 @@ func (c MonadChain) VerifyFreshTip(t *MonadTip) error {
 		return nil
 	}
 	if t.NEC != nil {
+		if t.TC != nil {
+			return fmt.Errorf("%w: a tip with an NEC has no TC (tips do not nest)", ErrInvalidMonadTip)
+		}
 		if err := t.NEC.Verify(c.Validators, c.Genesis); err != nil {
 			return err
 		}

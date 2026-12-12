@@ -514,6 +514,13 @@ func (c *chainBackend) SetHead(blk *types.Block) error {
 	return err
 }
 
+func (c *chainBackend) FinalizedNumber() uint64 {
+	if fin := c.b.chain.CurrentFinalBlock(); fin != nil {
+		return fin.Number.Uint64()
+	}
+	return 0
+}
+
 func (c *chainBackend) Safe(blk *types.Block) { c.b.chain.SetSafe(blk.Header()) }
 
 func (c *chainBackend) Finalize(blk *types.Block) { c.b.chain.SetFinalized(blk.Header()) }

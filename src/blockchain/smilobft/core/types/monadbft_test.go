@@ -191,6 +191,10 @@ func TestMonadFreshTip(t *testing.T) {
 	if err := s.chain.VerifyFreshTip(bad); err == nil {
 		t.Error("a tip signed by another validator")
 	}
+	// a tip with both an NEC and a TC: tips do not nest, the NEC stands for the TC
+	if err := s.chain.VerifyFreshTip(s.tip(t, 2, 3, qc1, tc2, nec)); err == nil {
+		t.Error("a tip with an NEC and a TC")
+	}
 	// a tip with a TC which has a high tip is not fresh: tips do not nest
 	hi := &MonadTC{View: 2, Entries: s.entries(2, map[int][2]uint64{0: {1, 0}, 1: {1, 0}, 2: {1, 0}}), HighTip: s.tip(t, 1, 1, genesisQC, nil, nil)}
 	if err := hi.Verify(s.chain); err != nil {

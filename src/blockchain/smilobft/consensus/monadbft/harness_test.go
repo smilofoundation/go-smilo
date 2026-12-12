@@ -53,6 +53,8 @@ type fakeHost struct {
 	head      *types.Block
 	finalized uint64
 	safe      uint64
+	safeCalls []uint64
+	finCalls  []uint64
 	heads     int                  // the number of times the head was set
 	stores    int                  // the number of times StoreBlock was called
 	reject    map[common.Hash]bool // StoreBlock refuses these blocks (they do not execute)
@@ -138,8 +140,14 @@ func (f *fakeHost) SetHead(b *types.Block) error {
 	f.mu.Unlock()
 	return nil
 }
+func (f *fakeHost) FinalizedNumber() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.finalized
+}
 func (f *fakeHost) Safe(b *types.Block) {
 	f.mu.Lock()
+	f.safeCalls = append(f.safeCalls, b.NumberU64())
 	if b.NumberU64() > f.safe {
 		f.safe = b.NumberU64()
 	}
@@ -147,6 +155,7 @@ func (f *fakeHost) Safe(b *types.Block) {
 }
 func (f *fakeHost) Finalize(b *types.Block) {
 	f.mu.Lock()
+	f.finCalls = append(f.finCalls, b.NumberU64())
 	if b.NumberU64() > f.finalized {
 		f.finalized = b.NumberU64()
 	}

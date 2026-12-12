@@ -79,8 +79,9 @@ type Host interface {
 	GetBlock(hash common.Hash) *types.Block
 	StoreBlock(b *types.Block) error
 	// SetHead makes the block the head of the chain (the block of the highest QC). Safe says the block is speculatively committed,
-	// Finalize that it is committed (with its ancestors).
+	// Finalize that it is committed (with its ancestors). FinalizedNumber is the number of the finalized block of the chain.
 	SetHead(b *types.Block) error
+	FinalizedNumber() uint64
 	Safe(b *types.Block)
 	Finalize(b *types.Block)
 	// Save keeps the safety data on disk before a message which depends on it leaves; Load returns what was saved, nil if nothing.
@@ -198,12 +199,14 @@ type Core struct {
 	voted        []common.Hash
 	neSent       []uint64
 	committed    uint64
+	safeNumber   uint64
 	resends      uint
 	timedOut     uint64 // the view this node broadcast a timeout in last
 
 	need     *Need
 	rec      *recovery
 	votes    map[common.Hash]map[common.Address][]byte
+	voteView map[common.Hash]uint64
 	voters   map[uint64]map[common.Address]struct{}
 	timeouts map[uint64]map[common.Address]*timeoutMsg
 	seen     map[common.Hash]struct{}
@@ -224,7 +227,7 @@ func NewCore(be Host, cfg Config) *Core {
 	return &Core{
 		be: be, cfg: cfg, addr: be.Address(), chain: types.MonadChain{Validators: vals, Genesis: be.Genesis()}, n: len(vals),
 		q: types.JolteonQuorum(len(vals)), genesis: be.Genesis(), logger: log.New("engine", "monadbft", "validator", be.Address()),
-		votes: map[common.Hash]map[common.Address][]byte{}, voters: map[uint64]map[common.Address]struct{}{},
+		votes: map[common.Hash]map[common.Address][]byte{}, voteView: map[common.Hash]uint64{}, voters: map[uint64]map[common.Address]struct{}{},
 		timeouts: map[uint64]map[common.Address]*timeoutMsg{}, seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*proposalMsg{},
 		asked: map[common.Hash]time.Time{}, served: map[servedKey]time.Time{}, reqs: map[reqKey]struct{}{}, wanted: map[common.Hash]struct{}{},
 		verified: map[common.Hash]struct{}{}, changed: make(chan struct{}),
@@ -287,6 +290,8 @@ func (c *Core) Start(head *types.Block) error {
 	if c.view <= c.highQC.View {
 		c.view = c.highQC.View + 1
 	}
+	c.committed = c.be.FinalizedNumber()
+	c.safeNumber = c.committed
 	c.started = true
 	if len(data) == 0 {
 		if err := c.persistLocked(); err != nil {
@@ -493,31 +498,31 @@ func (c *Core) HandleMessage(from common.Address, payload []byte) error {
 		if err := decode(&p); err != nil || p.Block == nil {
 			return errBadMessage
 		}
-		c.onProposalLocked(from, &p)
+		return c.onProposalLocked(from, &p)
 	case msgVote:
 		var v voteMsg
 		if err := decode(&v); err != nil {
 			return err
 		}
-		c.onVoteLocked(from, &v)
+		return c.onVoteLocked(from, &v)
 	case msgTimeout:
 		var t timeoutMsg
 		if err := decode(&t); err != nil {
 			return err
 		}
-		c.onTimeoutMsgLocked(from, &t)
+		return c.onTimeoutMsgLocked(from, &t)
 	case msgTC:
 		var tc types.MonadTC
 		if err := decode(&tc); err != nil {
 			return err
 		}
-		c.onTCLocked(from, &tc)
+		return c.onTCLocked(from, &tc)
 	case msgProposalRequest, msgNERequest:
 		var tc types.MonadTC
 		if err := decode(&tc); err != nil {
 			return err
 		}
-		c.onRequestLocked(from, env.Code, &tc)
+		return c.onRequestLocked(from, env.Code, &tc)
 	case msgProposalResponse:
 		var b types.Block
 		if err := decode(&b); err != nil {
@@ -529,7 +534,7 @@ func (c *Core) HandleMessage(from common.Address, payload []byte) error {
 		if err := decode(&ne); err != nil {
 			return err
 		}
-		c.onNELocked(from, &ne)
+		return c.onNELocked(from, &ne)
 	case msgGetBlock:
 		var h common.Hash
 		if err := decode(&h); err != nil {
@@ -634,6 +639,17 @@ func (c *Core) incrementLocked(certView uint64, tc *types.MonadTC) {
 			delete(c.voters, v)
 		}
 	}
+	for id, v := range c.voteView {
+		if v+1 < c.view {
+			delete(c.voteView, id)
+			delete(c.votes, id)
+		}
+	}
+	for id, p := range c.pending {
+		if p.View < c.view {
+			delete(c.pending, id)
+		}
+	}
 	for k := range c.reqs {
 		if k.view+1 < c.view {
 			delete(c.reqs, k)
@@ -687,7 +703,10 @@ func (c *Core) commitLocked(qc *types.MonadQC, b *types.Block, bv uint64) {
 	if b.NumberU64() == 0 || bv != qc.View {
 		return // not a fresh proposal: a QC of a proposal again never commits
 	}
-	c.be.Safe(b)
+	if b.NumberU64() > c.safeNumber {
+		c.safeNumber = b.NumberU64()
+		c.be.Safe(b)
+	}
 	_, e, _ := blockView(b)
 	if e == nil || qc.View != e.QC.View+1 {
 		return
@@ -705,12 +724,16 @@ func (c *Core) reconcileLocked(head *types.Block) {
 			c.processQCLocked(e.QC, c.addr)
 		}
 	}
-	if head.Hash() != c.highQC.BlockHash {
-		if b := c.be.GetBlock(c.highQC.BlockHash); b != nil {
+	target := c.highQC.BlockHash
+	if c.need != nil && c.need.View == c.view {
+		target = c.need.QC.BlockHash // the block the leader must extend: the head stays there for the worker
+	}
+	if head.Hash() != target {
+		if b := c.be.GetBlock(target); b != nil {
 			if err := c.be.SetHead(b); err != nil {
 				c.logger.Error("The head could not be put back", "err", err)
 			}
-		} else if c.highQC.View > 0 {
+		} else if target == c.highQC.BlockHash && c.highQC.View > 0 {
 			c.wantLocked(c.addr, c.highQC.BlockHash)
 		}
 	}
@@ -720,7 +743,7 @@ func (c *Core) reconcileLocked(head *types.Block) {
 func (c *Core) OnHead(head *types.Block) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.started || head == nil || head.Hash() == c.highQC.BlockHash {
+	if !c.started || head == nil {
 		return
 	}
 	c.reconcileLocked(head)
@@ -770,6 +793,9 @@ func (c *Core) validProposalLocked(p *proposalMsg, e *types.MonadExtra) error {
 			return err
 		}
 	}
+	if e.QC.View+1 == p.View && (p.TC != nil || p.NEC != nil) {
+		return errors.New("a proposal after the QC of the view before has no TC and no NEC")
+	}
 	if isFresh(p, e) {
 		return c.verifyTip(tipOf(p))
 	}
@@ -782,21 +808,21 @@ func (c *Core) validProposalLocked(p *proposalMsg, e *types.MonadExtra) error {
 	return nil
 }
 
-func (c *Core) onProposalLocked(from common.Address, p *proposalMsg) {
+func (c *Core) onProposalLocked(from common.Address, p *proposalMsg) error {
 	if p.View < c.view || p.View > c.view+maxAhead || from != c.leader(p.View) {
-		return
+		return nil
 	}
 	_, e, ok := blockView(p.Block)
 	if !ok || e == nil || p.Block.NumberU64() == 0 || p.Block.Coinbase() != c.leader(e.BlockView) {
-		return
+		return nil
 	}
 	id := types.MonadProposalID(p.Block.Hash(), p.View)
 	if _, dup := c.seen[id]; dup {
-		return
+		return nil
 	}
 	if err := c.validProposalLocked(p, e); err != nil {
 		c.logger.Debug("A proposal which is not valid", "view", p.View, "err", err)
-		return
+		return fmt.Errorf("monadbft: a proposal which is not valid: %w", err)
 	}
 	if len(c.seen) > 4*verifiedMax {
 		c.seen = map[common.Hash]struct{}{}
@@ -807,9 +833,10 @@ func (c *Core) onProposalLocked(from common.Address, p *proposalMsg) {
 			c.pending[id] = p
 		}
 		c.wantLocked(from, p.Block.ParentHash())
-		return
+		return nil
 	}
 	c.handleProposalLocked(from, p, e)
+	return nil
 }
 
 func (c *Core) handleProposalLocked(from common.Address, p *proposalMsg, e *types.MonadExtra) {
@@ -911,16 +938,16 @@ func (c *Core) retryLocked(from common.Address) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Votes, timeouts, certificates.
 
-func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
+func (c *Core) onVoteLocked(from common.Address, v *voteMsg) error {
 	if c.leader(v.View+1) != c.addr || v.View < c.view || v.View > c.view+maxAhead || v.View <= c.highQC.View {
-		return
+		return nil
 	}
 	signer, err := types.JolteonRecover(types.MonadVoteHash(v.View, v.BlockHash), v.Sig)
 	if err != nil || signer != from {
-		return
+		return fmt.Errorf("monadbft: a vote which is not the sender's")
 	}
 	if _, dup := c.voters[v.View][from]; dup {
-		return
+		return nil
 	}
 	if c.voters[v.View] == nil {
 		c.voters[v.View] = map[common.Address]struct{}{}
@@ -931,10 +958,11 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
 	if set == nil {
 		set = map[common.Address][]byte{}
 		c.votes[id] = set
+		c.voteView[id] = v.View
 	}
 	set[from] = v.Sig
 	if len(set) < c.q {
-		return
+		return nil
 	}
 	qc := &types.MonadQC{View: v.View, BlockHash: v.BlockHash}
 	signers := make([]common.Address, 0, len(set))
@@ -946,9 +974,11 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
 		qc.Sigs = append(qc.Sigs, set[a])
 	}
 	delete(c.votes, id)
+	delete(c.voteView, id)
 	c.remember(rlpHash(qc))
 	c.processQCLocked(qc, c.addr)
 	c.proposeOnQCLocked(qc)
+	return nil
 }
 
 // proposeOnQCLocked is CreateProposalBasedOnQC: this validator leads the view after the QC, and needs a block which extends it.
@@ -1032,6 +1062,10 @@ func (c *Core) recoverLocked(tc *types.MonadTC) {
 	c.rec = &recovery{tc: tc, nes: map[common.Address][]byte{}, requested: map[common.Address]bool{}}
 	c.broadcastLocked(msgNERequest, tc)
 	c.requestBatchLocked()
+	// the leader is one of the 2f+1: its own no-endorsement counts, if the rule allows it
+	if ne := c.makeNELocked(tc); ne != nil {
+		c.rec.nes[c.addr] = ne.Sig
+	}
 }
 
 // requestBatchLocked asks f+1 validators which were not asked for the block, those who timed out with the high tip first, and again later.
@@ -1092,20 +1126,20 @@ func (c *Core) onProposalResponseLocked(from common.Address, b *types.Block) {
 	}
 }
 
-func (c *Core) onNELocked(from common.Address, ne *neMsg) {
+func (c *Core) onNELocked(from common.Address, ne *neMsg) error {
 	r := c.rec
 	if r == nil || ne.View != r.tc.View+1 || ne.QCView != tipQCView(r.tc.HighTip) {
-		return
+		return nil
 	}
 	if signer, err := types.JolteonRecover(types.MonadNEHash(c.genesis, ne.View, ne.QCView), ne.Sig); err != nil || signer != from {
-		return
+		return fmt.Errorf("monadbft: a no-endorsement which is not the sender's")
 	}
 	if _, dup := r.nes[from]; dup {
-		return
+		return nil
 	}
 	r.nes[from] = ne.Sig
 	if len(r.nes) < c.q || c.proposed >= c.view {
-		return
+		return nil
 	}
 	nec := &types.MonadNEC{View: ne.View, HighTipQCView: ne.QCView}
 	signers := make([]common.Address, 0, len(r.nes))
@@ -1124,6 +1158,7 @@ func (c *Core) onNELocked(from common.Address, ne *neMsg) {
 	// a fresh block on the QC of the tip, with the TC and the NEC
 	qc := tipQC(tc.HighTip)
 	c.setNeedLocked(&Need{View: c.view, QC: qc, TC: tc, NEC: nec})
+	return nil
 }
 
 func tipQC(t *types.MonadTip) *types.MonadQC {
@@ -1134,16 +1169,16 @@ func tipQC(t *types.MonadTip) *types.MonadQC {
 func tipQCView(t *types.MonadTip) uint64 { return tipQC(t).View }
 
 // onRequestLocked is a ProposalRequest or an NERequest: from the leader of the view after the TC, with a TC which has a high tip.
-func (c *Core) onRequestLocked(from common.Address, code uint8, tc *types.MonadTC) {
+func (c *Core) onRequestLocked(from common.Address, code uint8, tc *types.MonadTC) error {
 	if tc.View+1 < c.view || tc.View > c.view+maxAhead || from != c.leader(tc.View+1) || tc.HighTip == nil {
-		return
+		return nil
 	}
-	key := reqKey{from, tc.View*2 + uint64(code&1)}
+	key := reqKey{from, tc.View*16 + uint64(code)}
 	if _, dup := c.reqs[key]; dup {
-		return
+		return nil
 	}
 	if err := c.verifyTC(tc); err != nil {
-		return
+		return fmt.Errorf("monadbft: a request with a TC which does not hold: %w", err)
 	}
 	c.reqs[key] = struct{}{}
 	c.incrementLocked(tc.View, tc)
@@ -1153,30 +1188,39 @@ func (c *Core) onRequestLocked(from common.Address, code uint8, tc *types.MonadT
 			c.sendLocked(from, msgProposalResponse, b)
 		}
 	case msgNERequest:
-		// no NE for a block this validator voted for, and one NE in a view
-		id := tc.HighTip.ProposalID()
-		for _, v := range c.voted {
-			if v == id {
-				return
-			}
+		if ne := c.makeNELocked(tc); ne != nil {
+			c.sendLocked(from, msgNE, ne)
 		}
-		for _, v := range c.neSent {
-			if v == tc.View+1 {
-				return
-			}
-		}
-		qcView := tipQCView(tc.HighTip)
-		sig, err := c.be.Sign(types.MonadNEHash(c.genesis, tc.View+1, qcView))
-		if err != nil {
-			return
-		}
-		c.neSent = append(c.neSent, tc.View+1)
-		if err := c.persistLocked(); err != nil {
-			c.logger.Error("Safety data not saved, no NE", "err", err)
-			return
-		}
-		c.sendLocked(from, msgNE, &neMsg{View: tc.View + 1, QCView: qcView, Sig: sig})
 	}
+	return nil
+}
+
+// makeNELocked is ProcessNERequest: the no-endorsement of this validator for the high tip of the TC, or nil. None for a block this
+// validator voted for, and one in a view; it is written to disk before it is given out.
+func (c *Core) makeNELocked(tc *types.MonadTC) *neMsg {
+	id := tc.HighTip.ProposalID()
+	for _, v := range c.voted {
+		if v == id {
+			return nil
+		}
+	}
+	for _, v := range c.neSent {
+		if v == tc.View+1 {
+			return nil
+		}
+	}
+	qcView := tipQCView(tc.HighTip)
+	sig, err := c.be.Sign(types.MonadNEHash(c.genesis, tc.View+1, qcView))
+	if err != nil {
+		return nil
+	}
+	c.neSent = append(c.neSent, tc.View+1)
+	if err := c.persistLocked(); err != nil {
+		c.neSent = c.neSent[:len(c.neSent)-1]
+		c.logger.Error("Safety data not saved, no NE", "err", err)
+		return nil
+	}
+	return &neMsg{View: tc.View + 1, QCView: qcView, Sig: sig}
 }
 
 // timeoutLocked stops voting in the view and tells the validators; it is sent again, with the timer doubled, until the view changes.
@@ -1275,18 +1319,16 @@ func (c *Core) validTimeoutLocked(from common.Address, m *timeoutMsg) error {
 	return nil
 }
 
-func (c *Core) onTimeoutMsgLocked(from common.Address, m *timeoutMsg) {
+func (c *Core) onTimeoutMsgLocked(from common.Address, m *timeoutMsg) error {
 	if m.View < c.view || m.View > c.view+maxAhead {
-		return
+		return nil
 	}
 	if old := c.timeouts[m.View][from]; old != nil {
-		return
+		return nil
 	}
-	if from != c.addr {
-		if err := c.validTimeoutLocked(from, m); err != nil {
-			c.logger.Debug("A timeout which is not valid", "err", err)
-			return
-		}
+	if err := c.validTimeoutLocked(from, m); err != nil {
+		c.logger.Debug("A timeout which is not valid", "err", err)
+		return err
 	}
 	if c.timeouts[m.View] == nil {
 		c.timeouts[m.View] = map[common.Address]*timeoutMsg{}
@@ -1327,6 +1369,7 @@ func (c *Core) onTimeoutMsgLocked(from common.Address, m *timeoutMsg) {
 	if set := c.timeouts[m.View]; len(set) >= c.q && m.View >= c.view {
 		c.formTCLocked(m.View, set, from)
 	}
+	return nil
 }
 
 // formTCLocked is HandleTimeout of Algorithm 3: the TC of a quorum of timeouts, with the high tip or the high QC.
@@ -1383,17 +1426,18 @@ func (c *Core) formTCLocked(view uint64, set map[common.Address]*timeoutMsg, hin
 	c.acceptTCLocked(tc, hint)
 }
 
-func (c *Core) onTCLocked(from common.Address, tc *types.MonadTC) {
+func (c *Core) onTCLocked(from common.Address, tc *types.MonadTC) error {
 	if tc.View < c.view || tc.View > c.view+maxAhead {
-		return
+		return nil
 	}
 	if err := c.verifyTC(tc); err != nil {
-		return
+		return fmt.Errorf("monadbft: a TC which does not hold: %w", err)
 	}
 	if c.timedOut < tc.View && c.timeouts[tc.View][c.addr] == nil {
 		c.broadcastLocked(msgTC, tc)
 	}
 	c.acceptTCLocked(tc, from)
+	return nil
 }
 
 // acceptTCLocked enters the view after the TC, and makes the proposal if this validator leads it.
