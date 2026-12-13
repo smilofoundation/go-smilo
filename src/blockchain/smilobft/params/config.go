@@ -1072,6 +1072,15 @@ type ZBFTConfig struct {
 	// can propose before the parent block exists, so the proposer cannot be attacked ahead. Needs terms (the seal key is the key of
 	// the VRF). LotteryWinners is the number of members who win in expectation (default 2), LotteryWindowMS how long a member waits
 	// for other proposals after the first one (default 200).
+	// The penalties, in basis points of the stake of the staker (seats and unbonding queue): SlashEquivocationBps for a proof of
+	// two signed statements of a key for the same height and round (default 1000), SlashRevealBps for each missed reveal of the
+	// beacon (default 10). ReporterShareBps is the share of an equivocation penalty which is the reward of the reporter (default
+	// 1000), paid from the penalty when it is burned. JailTerms is how many terms a guilty staker is out of the committee (default 2).
+	SlashEquivocationBps uint64 `json:"slash-equivocation-bps,omitempty"`
+	SlashRevealBps       uint64 `json:"slash-reveal-bps,omitempty"`
+	ReporterShareBps     uint64 `json:"reporter-share-bps,omitempty"`
+	JailTerms            uint64 `json:"jail-terms,omitempty"`
+
 	Lottery         bool   `json:"lottery,omitempty"`
 	LotteryWinners  uint64 `json:"lottery-winners,omitempty"`
 	LotteryWindowMS uint64 `json:"lottery-window-ms,omitempty"`
@@ -1105,6 +1114,24 @@ const DefaultZBFTMaxCommitteeSize = 100
 
 // Check refuses a config which cannot tolerate a fault (two or three stakers), lists an address or a key twice, has no seat
 // size, or has a staker with a key or a proof of the wrong size. The proofs and the enodes are checked by the genesis builder.
+// Slashing are the penalties of the chain with the defaults: equivocation, missed reveal, reporter share (basis points) and jail terms.
+func (c *ZBFTConfig) Slashing() (equivocation, reveal, reporter, jailTerms uint64) {
+	equivocation, reveal, reporter, jailTerms = c.SlashEquivocationBps, c.SlashRevealBps, c.ReporterShareBps, c.JailTerms
+	if equivocation == 0 {
+		equivocation = 1000
+	}
+	if reveal == 0 {
+		reveal = 10
+	}
+	if reporter == 0 {
+		reporter = 1000
+	}
+	if jailTerms == 0 {
+		jailTerms = 2
+	}
+	return
+}
+
 // LotteryParams are the expected number of winners of the lottery of a round and the window of the collection, with the defaults.
 func (c *ZBFTConfig) LotteryParams() (winners uint64, windowMS uint64) {
 	winners, windowMS = c.LotteryWinners, c.LotteryWindowMS
@@ -1123,6 +1150,9 @@ func (c *ZBFTConfig) EngineTransport() bool {
 }
 
 func (c *ZBFTConfig) Check() error {
+	if c.SlashEquivocationBps > 10000 || c.SlashRevealBps > 10000 || c.ReporterShareBps > 10000 {
+		return fmt.Errorf("zbft: a penalty or a share is above 100%% (10000 basis points)")
+	}
 	if c.Lottery && c.TermLength == 0 {
 		return fmt.Errorf("zbft: the lottery needs terms (term-length): its key is the seal key of the term")
 	}

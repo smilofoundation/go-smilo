@@ -26,23 +26,28 @@ import (
 //	0x03 claim:  nothing, no value
 //	0x04 term keys: the term (8 bytes), the number of keys n (1 byte), then n times: seal address (20), BLS key (48), proof of
 //	             possession (96), signature of the seal key (65); no value
+//	0x05 evidence of an equivocation: the RLP of staking.Equivocation (the seal address and two signed statements); no value. The
+//	             staker of the key is punished, the sender earns a share (staking/evidence.go)
 const (
 	StakingOpBond     = 0x01
 	StakingOpUnbond   = 0x02
 	StakingOpClaim    = 0x03
 	StakingOpTermKeys = 0x04
+	StakingOpEvidence = 0x05
 
 	stakingGasBond     = 250_000 // two pairings for the proof, the writes of the record
 	stakingGasUnbond   = 80_000
 	stakingGasClaim    = 60_000
 	stakingGasPerEntry = 10_000
 	stakingGasTermKey  = 300_000 // a pairing for the proof of possession, the recovery of the seal key, the writes of the record
+	stakingGasEvidence = 450_000 // two signatures to verify (a pairing each), the writes of the penalty
 )
 
 var (
 	stakingBondTopic    = crypto.Keccak256Hash([]byte("Bond(address,uint256)"))
 	stakingUnbondTopic  = crypto.Keccak256Hash([]byte("Unbond(address,uint256)"))
 	stakingClaimTopic   = crypto.Keccak256Hash([]byte("Claim(address,uint256)"))
+	stakingSlashTopic   = crypto.Keccak256Hash([]byte("Slash(address,uint256)"))
 	errStakingPrivate   = errors.New("staking: the staking account is public only")
 	errStakingReadOnly  = errors.New("staking: the call is read only")
 	errStakingInput     = errors.New("staking: the input is not valid")
@@ -160,6 +165,24 @@ func (evm *EVM) runZBFTStaking(caller common.Address, input []byte, gas uint64, 
 		if err := staking.RegisterTermKeys(db, p, caller, term, height, keys); err != nil {
 			return revertWith(gas, err)
 		}
+		return nil, gas, nil
+	case StakingOpEvidence:
+		if gas < stakingGasEvidence {
+			return nil, 0, ErrOutOfGas
+		}
+		gas -= stakingGasEvidence
+		if !value.IsZero() {
+			return revertWith(gas, errStakingNoValue)
+		}
+		ev, err := staking.DecodeEvidence(input[1:])
+		if err != nil {
+			return revertWith(gas, err)
+		}
+		penalty, err := staking.ReportEquivocation(db, p, caller, ev, height)
+		if err != nil {
+			return revertWith(gas, err)
+		}
+		evm.stakingLog(stakingSlashTopic, ev.Seal, penalty)
 		return nil, gas, nil
 	case StakingOpClaim:
 		cost := stakingGasClaim + stakingGasPerEntry*staking.QueueLen(db, caller)

@@ -54,6 +54,8 @@ type Params struct {
 	TermFreeze uint64
 	// EpochPeriod is the blocks of an epoch (the committee is drawn for each epoch).
 	EpochPeriod uint64
+	// The penalties (basis points of the stake), the reporter's share of an equivocation penalty, and the terms a guilty staker is jailed.
+	SlashEquivocationBps, SlashRevealBps, ReporterShareBps, JailTerms uint64
 }
 
 // Limits.
@@ -109,6 +111,8 @@ const (
 	cStakers
 	cActive
 	cNextSeq
+	cPool   // coin set aside for the reporters of equivocations (a share of the burned penalties)
+	cCredit // the rewards the reporters have earned and not claimed
 )
 
 func slot(kind byte, a common.Hash, i uint64) common.Hash {
@@ -371,14 +375,19 @@ func Claim(db StateDB, p *Params, staker common.Address, height uint64) (*big.In
 		head++
 		taken++
 	}
-	if taken == 0 {
+	reward := payReward(db, staker)
+	if taken == 0 && reward.Sign() == 0 {
 		return nil, 0, ErrNothingToClaim
 	}
-	db.SetState(Address, slot(kQueueHead, addrHash(staker), 0), hashOfU64(head))
-	if err := subCounter(db, cUnbonding, total); err != nil {
-		return nil, 0, err
+	if taken > 0 {
+		db.SetState(Address, slot(kQueueHead, addrHash(staker), 0), hashOfU64(head))
+		if err := subCounter(db, cUnbonding, total); err != nil {
+			return nil, 0, err
+		}
+		// the debts which are less than a seat are paid out of what is released
+		total = deductDebt(db, p, staker, total)
 	}
-	return total, taken, nil
+	return total.Add(total, reward), taken, nil
 }
 
 // QueueLen is the number of entries in the unbonding queue of the staker.

@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
 	"math/big"
 	"net"
 	"testing"
@@ -188,10 +189,11 @@ func TestZBFTTransport(t *testing.T) {
 }
 
 // zbftTermConfig is a config with terms: n stakers with one seat each, each with one term key (a seal key and its own BLS key).
-func zbftTermConfig(t *testing.T, n int, maxCommittee uint64) (*params.ZBFTConfig, []common.Address) {
+func zbftTermConfig(t *testing.T, n int, maxCommittee uint64) (*params.ZBFTConfig, []common.Address, map[common.Address]blst.SecretKey) {
 	cfg := &params.ZBFTConfig{BlockPeriod: 1, EpochPeriod: 50, SeatSize: big.NewInt(1000), UnbondingPeriod: 20, Transport: "engine",
 		TermLength: 500, TermFreeze: 100, MaxCommitteeSize: maxCommittee}
 	var seals []common.Address
+	secrets := map[common.Address]blst.SecretKey{}
 	for i := 0; i < n; i++ {
 		nk, err := crypto.GenerateKey()
 		require.NoError(t, err)
@@ -214,14 +216,15 @@ func zbftTermConfig(t *testing.T, n int, maxCommittee uint64) (*params.ZBFTConfi
 			TermKeys: []params.ZBFTTermKey{{Seal: sealAddr, BLS: tk, POP: tbk.POPProof(msg).Marshal(), SealSig: sig}},
 		})
 		seals = append(seals, sealAddr)
+		secrets[sealAddr] = tbk
 	}
-	return cfg, seals
+	return cfg, seals, secrets
 }
 
 // With terms the committee is made of the term keys, one vote each, drawn from the keys of the term by the seed of the epoch: the genesis
 // epoch has the committee of the epoch 0, and the next epochs, whose seeds are made at the end of each epoch, others.
 func TestZBFTCommitteeIsDrawnFromTheTerm(t *testing.T) {
-	cfg, seals := zbftTermConfig(t, 12, 5)
+	cfg, seals, _ := zbftTermConfig(t, 12, 5)
 	require.NoError(t, cfg.Check())
 	g := &Genesis{Config: zbftTestChainConfig(cfg), GasLimit: 30_000_000}
 	block := g.ToBlock(nil)
@@ -268,4 +271,42 @@ func TestZBFTCommitteeIsDrawnFromTheTerm(t *testing.T) {
 	// no seed for an epoch which the chain has not reached
 	_, ok = staking.SeedOf(db, 50)
 	require.False(t, ok)
+}
+
+// A key which was proved guilty of an equivocation, and the keys of a jailed staker, are not in the committee of the next epochs, and the
+// penalty is the debt of the staker.
+func TestZBFTCommitteeExcludesTheGuilty(t *testing.T) {
+	cfg, _, secrets := zbftTermConfig(t, 12, 12)
+	require.NoError(t, cfg.Check())
+	g := &Genesis{Config: zbftTestChainConfig(cfg), GasLimit: 30_000_000}
+	db, err := state.New(common.Hash{}, state.NewDatabaseForTesting())
+	require.NoError(t, err)
+	require.NoError(t, g.initZBFTStaking(db))
+	chainCfg := zbftTestChainConfig(cfg)
+	p := ZBFTStakingParams(chainCfg)
+
+	before, err := ZBFTCommitteeOf(db, chainCfg, 2)
+	require.NoError(t, err)
+	require.Equal(t, 12, before.Len())
+	victim := before.Members[3].Address
+	key, ok := staking.SealOwner(db, victim)
+	require.True(t, ok)
+	bk := secrets[victim]
+	sign := func(code uint8, value common.Hash) staking.Statement {
+		in := message.VoteSignatureInput(5, 1, code, value)
+		return staking.Statement{Code: code, Height: 5, Round: 1, Value: value, Sig: bk.Sign(in[:]).Marshal()}
+	}
+	ev := &staking.Equivocation{Seal: victim, A: sign(message.PrevoteCode, common.Hash{1}), B: sign(message.PrevoteCode, common.Hash{2})}
+	_, err = staking.ReportEquivocation(db, p, common.Address{0xee}, ev, 10)
+	require.NoError(t, err)
+
+	after, err := ZBFTCommitteeOf(db, chainCfg, 2)
+	require.NoError(t, err)
+	require.Equal(t, 11, after.Len(), "the guilty key is out")
+	require.Nil(t, after.MemberByAddress(victim))
+	// the staker is jailed too: its other keys (none here) and the next terms. The keys of other stakers stay.
+	require.True(t, staking.Jailed(db, key.Staker, 0))
+	for _, m := range after.Members {
+		require.NotEqual(t, victim, m.Address)
+	}
 }

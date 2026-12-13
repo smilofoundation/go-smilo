@@ -22,11 +22,14 @@ import (
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/interfaces"
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
+	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/rpc"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 )
 
 // API is a user facing RPC API to dump BFT state
@@ -78,4 +81,44 @@ func (api *API) GetCommitteeEnodes() []string {
 // Get current tendermint's core state
 func (api *API) GetCoreState() interfaces.CoreState {
 	return api.tendermint.CoreState()
+}
+
+// StakerInfo is what the staking state holds of a staker: its seats, its debts (wei), the term until which it is jailed (exclusive) and the
+// reward of a reporter which it has not claimed.
+type StakerInfo struct {
+	Seats          uint64       `json:"seats"`
+	QueuedSeats    uint64       `json:"queuedSeats"`
+	DebtEvidence   *hexutil.Big `json:"debtEquivocation"`
+	DebtReveal     *hexutil.Big `json:"debtReveal"`
+	JailedUntil    uint64       `json:"jailedUntilTerm"`
+	RewardUnpaid   *hexutil.Big `json:"reward"`
+	PoolOfReporter *hexutil.Big `json:"pool"`
+}
+
+func (api *API) headState() (*state.StateDB, error) {
+	db, _, err := api.tendermint.blockchain.StateAt(api.tendermint.blockchain.CurrentBlock().Root)
+	return db, err
+}
+
+// GetStaker is the staking record of a staker at the head.
+func (api *API) GetStaker(staker common.Address) (*StakerInfo, error) {
+	db, err := api.headState()
+	if err != nil {
+		return nil, err
+	}
+	ev, rv := staking.Debts(db, staker)
+	return &StakerInfo{
+		Seats: staking.Seats(db, staker), QueuedSeats: staking.QueuedSeats(db, staker),
+		DebtEvidence: (*hexutil.Big)(ev), DebtReveal: (*hexutil.Big)(rv),
+		JailedUntil: staking.JailedUntil(db, staker), RewardUnpaid: (*hexutil.Big)(staking.Credit(db, staker)), PoolOfReporter: (*hexutil.Big)(staking.Pool(db)),
+	}, nil
+}
+
+// IsGuilty says whether the term key (seal address) was proved guilty of an equivocation.
+func (api *API) IsGuilty(seal common.Address) (bool, error) {
+	db, err := api.headState()
+	if err != nil {
+		return false, err
+	}
+	return staking.Guilty(db, seal), nil
 }

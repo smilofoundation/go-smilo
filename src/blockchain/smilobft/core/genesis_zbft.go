@@ -90,7 +90,19 @@ func ZBFTCommitteeOf(db staking.StateDB, config *params.ChainConfig, nextBlock u
 		}
 		return ZBFTCommitteeFromMembers(members)
 	}
-	keys := staking.TermKeys(db, p.TermOf(nextBlock))
+	term := p.TermOf(nextBlock)
+	keys := staking.TermKeys(db, term)
+	// a key proved guilty of an equivocation, and the keys of a jailed staker, are out of the committee from here on; if that would leave
+	// a committee which a BFT chain cannot have, the chain keeps going with all of them (a penalty is a debt anyway)
+	var clean []staking.TermKey
+	for _, k := range keys {
+		if !staking.Guilty(db, k.Seal) && !staking.Jailed(db, k.Staker, term) {
+			clean = append(clean, k)
+		}
+	}
+	if len(clean) == 1 || len(clean) >= 4 {
+		keys = clean
+	}
 	// the committee of the epoch is drawn from the keys of the term by the seed of the epoch (two epochs old): by tickets, so a key
 	// which is added or removed changes at most one place
 	if p.MaxCommitteeSize > 0 && len(keys) > p.MaxCommitteeSize {

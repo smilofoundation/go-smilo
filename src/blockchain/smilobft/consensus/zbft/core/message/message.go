@@ -117,6 +117,12 @@ func proposalSignaturePayload(round uint64, height uint64, validRound uint64, is
 	return out
 }
 
+// ProposalSignatureInput is what the proposer signs for a proposal: the code, the round, the height, the valid round (and whether it is nil),
+// the block and the proof of the lottery when there is one. The proof of an equivocation uses it.
+func ProposalSignatureInput(round, height, validRound uint64, validRoundNil bool, block common.Hash, vrfKey, vrfProof []byte) common.Hash {
+	return autcrypto.Hash(proposalSignaturePayload(round, height, validRound, validRoundNil, block, vrfKey, vrfProof))
+}
+
 // HasVRF says whether the proposal carries the proof of a lottery.
 func (p *Propose) HasVRF() bool { return len(p.vrfProof) > 0 }
 

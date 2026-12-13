@@ -22,6 +22,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -578,4 +579,62 @@ func TestZBFTLottery(t *testing.T) {
 		}
 		require.Equal(t, want, h, "node %d has another block 60", i)
 	}
+}
+
+// A term key which signs two prevotes for the same round is punished: anybody sends the evidence to the staking account, the staker has
+// the debt of 10% of its stake, is jailed for two terms, the key is guilty, and the reporter earns a share. The committee has four members
+// here, so the chain keeps the guilty key in the committee (a committee of three is not one) and goes on past the next epoch.
+func TestZBFTEquivocationEvidence(t *testing.T) {
+	nw, terms := startTermNetwork(t, 3000)
+	waitForBlock(t, nw.nodes, 12)
+	accused, reporter := 1, 0
+	seal := crypto.PubkeyToAddress(terms[accused].seal.PublicKey)
+	// the evidence is for a block which is made and not older than the unbonding period (10 blocks here)
+	var head hexutil.Uint64
+	require.NoError(t, nw.nodes[0].client.Call(&head, "eth_blockNumber"))
+	height := uint64(head) - 1
+	statement := func(value common.Hash) staking.Statement {
+		in := message.VoteSignatureInput(height, 0, message.PrevoteCode, value)
+		// the BLS key of the term key 0 of a node is its node key (startTermNetwork)
+		return staking.Statement{Code: message.PrevoteCode, Height: height, Round: 0, Value: value, Sig: nw.nodes[accused].blsKey.Sign(in[:]).Marshal()}
+	}
+	ev := staking.EvidenceFor(seal, statement(common.Hash{1}), statement(common.Hash{2}))
+	raw, err := staking.EncodeEvidence(ev)
+	require.NoError(t, err)
+	data := append([]byte{vm.StakingOpEvidence}, raw...)
+	send := func(from int, data []byte, status uint64) {
+		sendAndWaitStatus(t, nw.nodes, from, map[string]interface{}{
+			"from": nw.nodes[from].address, "to": params.ZBFTStakingAddress, "data": hexutil.Encode(data), "gas": "0x100000", "gasPrice": "0x3b9aca00",
+		}, status)
+	}
+
+	// a statement which is not signed by the key is refused, with no effect
+	bad := staking.EvidenceFor(seal, statement(common.Hash{1}), statement(common.Hash{2}))
+	bad.B.Value = common.Hash{3}
+	badRaw, _ := staking.EncodeEvidence(bad)
+	send(reporter, append([]byte{vm.StakingOpEvidence}, badRaw...), 0)
+	var info map[string]interface{}
+	require.NoError(t, nw.nodes[0].client.Call(&info, "zbft_getStaker", nw.nodes[accused].address))
+	require.Equal(t, "0x0", info["debtEquivocation"], "no penalty for a bad evidence")
+
+	send(reporter, data, 1)
+	require.NoError(t, nw.nodes[0].client.Call(&info, "zbft_getStaker", nw.nodes[accused].address))
+	// one seat of the seat size: 10% of it
+	want := new(big.Int).Div(big.NewInt(seatSize), big.NewInt(10))
+	require.Equal(t, hexutil.EncodeBig(want), info["debtEquivocation"])
+	require.Equal(t, float64(2), info["jailedUntilTerm"])
+	var guilty bool
+	require.NoError(t, nw.nodes[0].client.Call(&guilty, "zbft_isGuilty", seal))
+	require.True(t, guilty)
+	var rep map[string]interface{}
+	require.NoError(t, nw.nodes[0].client.Call(&rep, "zbft_getStaker", nw.nodes[reporter].address))
+	require.Equal(t, hexutil.EncodeBig(new(big.Int).Div(want, big.NewInt(10))), rep["reward"], "the reporter earns 10% of the penalty")
+	// the same key is not punished twice
+	send(reporter, data, 0)
+
+	// the chain goes on past the next epoch boundary with the committee it has
+	waitForBlock(t, nw.nodes, 2*zbftEpochPeriod+5)
+	var committee struct{ Members []interface{} }
+	require.NoError(t, nw.nodes[0].client.Call(&committee, "zbft_getCommittee", hexutil.EncodeUint64(2*zbftEpochPeriod+3)))
+	require.Len(t, committee.Members, 4)
 }
