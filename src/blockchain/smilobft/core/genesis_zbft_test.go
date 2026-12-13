@@ -186,3 +186,86 @@ func TestZBFTTransport(t *testing.T) {
 	var none *params.ZBFTConfig
 	require.False(t, none.EngineTransport())
 }
+
+// zbftTermConfig is a config with terms: n stakers with one seat each, each with one term key (a seal key and its own BLS key).
+func zbftTermConfig(t *testing.T, n int, maxCommittee uint64) (*params.ZBFTConfig, []common.Address) {
+	cfg := &params.ZBFTConfig{BlockPeriod: 1, EpochPeriod: 50, SeatSize: big.NewInt(1000), UnbondingPeriod: 20, Transport: "engine",
+		TermLength: 500, TermFreeze: 100, MaxCommitteeSize: maxCommittee}
+	var seals []common.Address
+	for i := 0; i < n; i++ {
+		nk, err := crypto.GenerateKey()
+		require.NoError(t, err)
+		bk, err := blst.RandKey()
+		require.NoError(t, err)
+		addr := crypto.PubkeyToAddress(nk.PublicKey)
+		key := bk.PublicKey().Marshal()
+		// the staker's own key and a term key: another seal key, another BLS key
+		seal, err := crypto.GenerateKey()
+		require.NoError(t, err)
+		tbk, err := blst.RandKey()
+		require.NoError(t, err)
+		sealAddr := crypto.PubkeyToAddress(seal.PublicKey)
+		tk := tbk.PublicKey().Marshal()
+		msg := staking.TermKeyMessage(big.NewInt(61), 0, addr, sealAddr, tk)
+		sig, err := crypto.Sign(crypto.Keccak256(msg), seal)
+		require.NoError(t, err)
+		cfg.Stakers = append(cfg.Stakers, params.ZBFTStaker{
+			Address: addr, Seats: 1, ConsensusKey: key, POP: bk.POPProof(staking.POPMessage(big.NewInt(61), addr, key)).Marshal(),
+			TermKeys: []params.ZBFTTermKey{{Seal: sealAddr, BLS: tk, POP: tbk.POPProof(msg).Marshal(), SealSig: sig}},
+		})
+		seals = append(seals, sealAddr)
+	}
+	return cfg, seals
+}
+
+// With terms the committee is made of the term keys, one vote each, drawn from the keys of the term by the seed of the epoch: the genesis
+// epoch has the committee of the epoch 0, and the next epochs, whose seeds are made at the end of each epoch, others.
+func TestZBFTCommitteeIsDrawnFromTheTerm(t *testing.T) {
+	cfg, seals := zbftTermConfig(t, 12, 5)
+	require.NoError(t, cfg.Check())
+	g := &Genesis{Config: zbftTestChainConfig(cfg), GasLimit: 30_000_000}
+	block := g.ToBlock(nil)
+	committee := block.Header().Epoch.Committee
+	require.Equal(t, 5, committee.Len(), "the committee has the size of the config, of the 12 keys")
+	inSeals := map[common.Address]bool{}
+	for _, s := range seals {
+		inSeals[s] = true
+	}
+	for _, m := range committee.Members {
+		require.True(t, inSeals[m.Address], "a member is a term key, not a staker")
+		require.Equal(t, int64(1), m.VotingPower.Int64(), "one vote each")
+	}
+	// the committee of the next epochs from the state of the genesis: another seed for each epoch, so other committees
+	db, err := state.New(common.Hash{}, state.NewDatabaseForTesting())
+	require.NoError(t, err)
+	require.NoError(t, g.initZBFTStaking(db))
+	chainCfg := zbftTestChainConfig(cfg)
+	p := ZBFTStakingParams(chainCfg)
+	seen := map[string]bool{}
+	for epoch := uint64(0); epoch < 6; epoch++ {
+		if epoch >= 2 {
+			staking.AdvanceSeed(db, epoch-2) // the end of the epoch epoch-2 makes the seed of the epoch epoch
+		}
+		c, err := ZBFTCommitteeOf(db, chainCfg, p.EpochPeriod*epoch+1)
+		require.NoError(t, err)
+		var ids string
+		for _, m := range c.Members {
+			ids += m.Address.Hex()
+		}
+		seen[ids] = true
+		// the same epoch gives the same committee (the draw is a function of the state)
+		again, err := ZBFTCommitteeOf(db, chainCfg, p.EpochPeriod*epoch+2)
+		require.NoError(t, err)
+		require.Equal(t, c.Members, again.Members)
+	}
+	require.Greater(t, len(seen), 3, "the committees of the epochs differ")
+	// the seeds are made once: advancing the same epoch again changes nothing
+	s2, ok := staking.SeedOf(db, 4)
+	require.True(t, ok)
+	staking.AdvanceSeed(db, 2)
+	s2b, _ := staking.SeedOf(db, 4)
+	require.Equal(t, s2, s2b)
+	// no seed for an epoch which the chain has not reached
+	_, ok = staking.SeedOf(db, 50)
+	require.False(t, ok)
+}

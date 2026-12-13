@@ -8,6 +8,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/draw"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/tracing"
@@ -44,6 +45,7 @@ func (g *Genesis) initZBFTStaking(statedb *state.StateDB) error {
 		return err
 	}
 	if cfg.Terms() {
+		staking.InitSeeds(statedb, p)
 		for _, s := range cfg.Stakers {
 			keys := make([]staking.TermKeyInput, len(s.TermKeys))
 			for i, k := range s.TermKeys {
@@ -89,8 +91,26 @@ func ZBFTCommitteeOf(db staking.StateDB, config *params.ChainConfig, nextBlock u
 		return ZBFTCommitteeFromMembers(members)
 	}
 	keys := staking.TermKeys(db, p.TermOf(nextBlock))
+	// the committee of the epoch is drawn from the keys of the term by the seed of the epoch (two epochs old): by tickets, so a key
+	// which is added or removed changes at most one place
 	if p.MaxCommitteeSize > 0 && len(keys) > p.MaxCommitteeSize {
-		keys = keys[:p.MaxCommitteeSize]
+		seed, ok := staking.SeedOf(db, p.EpochOf(nextBlock))
+		if !ok {
+			return nil, fmt.Errorf("zbft: no seed for the epoch %d", p.EpochOf(nextBlock))
+		}
+		bls := make([][]byte, len(keys))
+		for i, k := range keys {
+			bls[i] = k.BLS
+		}
+		chosen, err := draw.Select(seed, bls, p.MaxCommitteeSize)
+		if err != nil {
+			return nil, fmt.Errorf("zbft: the draw: %w", err)
+		}
+		drawn := make([]staking.TermKey, len(chosen))
+		for i, idx := range chosen {
+			drawn[i] = keys[idx]
+		}
+		keys = drawn
 	}
 	if !(len(keys) == 1 || len(keys) >= 4) {
 		return nil, fmt.Errorf("zbft: the term has %d keys, a BFT network needs one or at least four", len(keys))

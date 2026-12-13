@@ -1180,6 +1180,14 @@ func (c *ZBFTConfig) Check() error {
 // Terms says whether the chain has terms with keys of their own.
 func (c *ZBFTConfig) Terms() bool { return c != nil && c.TermLength > 0 }
 
+// EpochPeriodBlocks is the blocks of an epoch, with the default.
+func (c *ZBFTConfig) EpochPeriodBlocks() uint64 {
+	if c.EpochPeriod == 0 {
+		return 1800
+	}
+	return c.EpochPeriod
+}
+
 // TermFreezeBlocks is how many blocks before a term the registration of its keys closes.
 func (c *ZBFTConfig) TermFreezeBlocks() uint64 {
 	if c.TermFreeze != 0 {

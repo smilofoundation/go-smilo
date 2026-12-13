@@ -52,6 +52,8 @@ type Params struct {
 	// before the start of a term the registration of its keys closes (the seed of its first epoch is known from then on).
 	TermLength uint64
 	TermFreeze uint64
+	// EpochPeriod is the blocks of an epoch (the committee is drawn for each epoch).
+	EpochPeriod uint64
 }
 
 // Limits.

@@ -101,6 +101,10 @@ func (sb *Backend) finalizeNative(header *types.Header, db *state.StateDB) (*typ
 		return nil, cfg, nil
 	}
 	committee := info.Epoch.Committee.Copy()
+	if sb.zbft.Terms() {
+		// the seed of the epoch after the next is made now: it is used two epochs from here
+		staking.AdvanceSeed(db, sb.stakingParams().EpochOf(n))
+	}
 	if next, err := core.ZBFTCommitteeOf(db, sb.blockchain.Config(), n+1); err == nil {
 		committee = next
 	} else {
