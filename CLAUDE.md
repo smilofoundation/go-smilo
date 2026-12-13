@@ -42,6 +42,8 @@ make test-regression                                 # Docker specs
 
 ## Working rules
 
+- **Done means done.** A pull request is merged, and a release is tagged, only when the work is complete: every item of the plan is built, every test passes (a test which is flaky or broken is fixed or its cause found, not noted), the docs and the limits are true. No merge "with the rest in a follow-up", no TODO list in the pull request, the release notes or the issue, no issue closed with items left. If an item cannot be done, it is not hidden in a ticket: the pull request is not merged until it is done or the owner has said, in this conversation, to cut it. A limit which is a real property of the design (a bias, a thing no test can prove) is written in the docs; an unfinished item is not a limit. When something is found after a merge, reopen the issue and finish it before anything else.
+- **Never ask the owner what to do next.** The standing goal is the list of open issues (for consensus engines: the issues of the label `consensus-engine`, tracking issue #238). Pick the next one yourself: first anything left over from the last round, then the open issues in order, and start. Ask only for what you cannot get yourself (a paper behind a login, a key, a decision which changes the product), say what you did meanwhile, and go on with the next issue while you wait.
 - Commits, pull requests and tags carry no AI attribution lines. The author of a commit is the person of the repository, never a placeholder name.
 - `master` is protected, for admins too: the `ci` check must pass on a branch which is up to date with `master`. So merge one pull request at a time.
 - Merge with merge commits.
