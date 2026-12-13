@@ -16,6 +16,10 @@ type dbWAL struct {
 	db ethdb.Database
 }
 
+func (sb *Backend) RecoveryHeight(height uint64) bool {
+	return sb.zbft != nil && sb.zbft.RecoveryAtBlock(height) != nil
+}
+
 func newDBWAL(db ethdb.Database) *dbWAL { return &dbWAL{db: db} }
 
 func (w *dbWAL) Load() (*core.WALState, error) {

@@ -138,6 +138,40 @@ func ZBFTCommitteeOf(db staking.StateDB, config *params.ChainConfig, nextBlock u
 	return committee, nil
 }
 
+// ZBFTRecoveryCommittee is the committee of a recovery fork.
+func ZBFTRecoveryCommittee(f *params.ZBFTRecoveryFork) (*types.Committee, error) {
+	list := make([]types.CommitteeMember, len(f.Members))
+	for i, m := range f.Members {
+		list[i] = types.CommitteeMember{Address: m.Address, VotingPower: big.NewInt(1), ConsensusKeyBytes: append([]byte(nil), m.ConsensusKey...)}
+	}
+	committee := &types.Committee{Members: list}
+	if err := committee.Enrich(); err != nil {
+		return nil, fmt.Errorf("zbft: the committee of the recovery at %d is not valid: %w", f.Block, err)
+	}
+	return committee, nil
+}
+
+// ZBFTRecoveryEpoch applies the recovery forks of the config to the epoch which holds the height: from the block of a fork to the end of
+// its epoch the committee is the one of the fork. The epoch comes back as it is when no fork holds the height, and as a copy otherwise.
+// One place for the lookup of a height (HeaderChain.EpochByHeight) and for the verification of a batch of headers, which follows the
+// epochs of the headers and so would otherwise check the blocks of a recovery against the committee which is gone.
+func ZBFTRecoveryEpoch(config *params.ChainConfig, info *types.EpochInfo, height uint64) (*types.EpochInfo, error) {
+	if config == nil || config.ZBFT == nil || len(config.ZBFT.RecoveryForks) == 0 || info == nil || info.EpochBlock == nil {
+		return info, nil
+	}
+	f := config.ZBFT.RecoveryAt(height, info.EpochBlock.Uint64())
+	if f == nil {
+		return info, nil
+	}
+	committee, err := ZBFTRecoveryCommittee(f)
+	if err != nil {
+		return nil, err
+	}
+	out := &types.EpochInfo{Epoch: *info.Epoch.Copy(), EpochBlock: new(big.Int).Set(info.EpochBlock)}
+	out.Committee = committee
+	return out, nil
+}
+
 // ZBFTEpoch is the epoch of the genesis block of a ZBFT chain: the committee of the stakers, the first epoch ending after
 // the epoch period, and the parameters of the fees.
 func ZBFTEpoch(cfg *params.ZBFTConfig, committee *types.Committee) *types.Epoch {

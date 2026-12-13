@@ -250,7 +250,11 @@ func InitGenesisTermKeys(db StateDB, p *Params, staker common.Address, keys []Te
 // ParamsOf are the parameters of the staking of a chain from its config (one place for the node, the EVM and the genesis builder).
 func ParamsOf(chainID *big.Int, z *params.ZBFTConfig) *Params {
 	eq, rv, rep, jail := z.Slashing()
-	return &Params{ChainID: chainID, SeatSize: z.SeatSize, UnbondingPeriod: z.UnbondingPeriod, MaxCommitteeSize: z.MaxCommittee(),
+	p := &Params{ChainID: chainID, SeatSize: z.SeatSize, UnbondingPeriod: z.UnbondingPeriod, MaxCommitteeSize: z.MaxCommittee(),
 		NoEnode: z.EngineTransport(), TermLength: z.TermLength, TermFreeze: z.TermFreezeBlocks(), EpochPeriod: z.EpochPeriodBlocks(),
 		SlashEquivocationBps: eq, SlashRevealBps: rv, ReporterShareBps: rep, JailTerms: jail}
+	for _, f := range z.RecoveryForks {
+		p.RecoveryBlocks = append(p.RecoveryBlocks, f.Block)
+	}
+	return p
 }

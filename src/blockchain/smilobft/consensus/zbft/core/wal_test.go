@@ -104,6 +104,51 @@ func TestWALRestartKeepsTheSignedAndTheLock(t *testing.T) {
 	require.True(t, c3.walGuard(0, message.PrevoteCode, common.HexToHash("0xcc")), "a new height signs freely")
 }
 
+// The log of the height of a recovery fork is the old committee's: it is dropped once, the committee of the fork signs the height afresh,
+// and its own log is kept after that (a restart of the new committee at that height must not sign twice).
+type recoveryBackend struct {
+	*interfaces.MockBackend
+	height uint64
+}
+
+func (r recoveryBackend) RecoveryHeight(h uint64) bool { return h == r.height }
+
+func TestWALRecoveryForkDropsTheOldLogOnce(t *testing.T) {
+	e := NewConsensusEnv(t, nil)
+	ctrl := gomock.NewController(t)
+	t.Cleanup(ctrl.Finish)
+	h := common.HexToHash("0xaa")
+	old := &WALState{Height: e.curHeight.Uint64(), LockedRound: 1, Signed: []WALSigned{{Round: 0, Code: message.PrevoteCode, Value: h}}}
+	newCore := func(w WAL, fork uint64) *Core {
+		env := NewConsensusEnv(t, nil)
+		env.setupCore(recoveryBackend{interfaces.NewMockBackend(ctrl), fork}, env.clientAddress)
+		env.core.SetWAL(w)
+		env.core.setHeight(e.curHeight)
+		return env.core
+	}
+
+	// the height is the fork height: the old log is dropped and the node signs another value at the same round
+	w := &memWAL{state: old}
+	c := newCore(w, e.curHeight.Uint64())
+	c.lockedRound, c.validRound = -1, -1
+	c.walNewHeight()
+	require.Equal(t, int64(-1), c.lockedRound, "the lock of the old committee is not taken")
+	require.True(t, c.walGuard(0, message.PrevoteCode, common.HexToHash("0xbb")))
+	require.True(t, w.state.Recovered)
+
+	// the committee of the fork restarts at that height: its own log is kept
+	c2 := newCore(&memWAL{state: w.state}, e.curHeight.Uint64())
+	c2.walNewHeight()
+	require.False(t, c2.walGuard(0, message.PrevoteCode, common.HexToHash("0xcc")), "the new committee signed another value at this round before it restarted")
+	require.True(t, c2.walGuard(0, message.PrevoteCode, common.HexToHash("0xbb")))
+
+	// another height: the log is taken as before
+	c3 := newCore(&memWAL{state: old}, e.curHeight.Uint64()+100)
+	c3.walNewHeight()
+	require.Equal(t, int64(0), c3.lockedRound)
+	require.False(t, c3.walGuard(0, message.PrevoteCode, common.HexToHash("0xbb")))
+}
+
 // A log which cannot be read or written stops the node from signing: a node which cannot remember must not sign.
 func TestWALBrokenLogSignsNothing(t *testing.T) {
 	_, c := walCore(t, &memWAL{loadErr: errors.New("corrupt")})

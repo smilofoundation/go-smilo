@@ -1868,6 +1868,9 @@ func RPCMarshalHeader(head *types.Header) map[string]interface{} {
 		result["quorumCertificate"] = head.QuorumCertificate
 		result["round"] = hexutil.Uint64(head.Round)
 		result["proposerSeal"] = hexutil.Bytes(head.ProposerSeal)
+		if head.Reveal != nil {
+			result["reveal"] = head.Reveal // ZBFT: the reveal of the beacon, in the block only when a member reveals in it
+		}
 	}
 
 	if head.BaseFee != nil {

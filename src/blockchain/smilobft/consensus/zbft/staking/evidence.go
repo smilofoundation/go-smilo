@@ -22,13 +22,14 @@ import (
 // key again makes none. The staker is out of the committee for JailTerms terms. The reporter earns a share of the penalty.
 
 var (
-	ErrEvidenceWindow  = errors.New("staking: the evidence is too old, or is for a block which is not made yet")
-	ErrEvidenceInvalid = errors.New("staking: the evidence is not valid")
-	ErrUnknownSeal     = errors.New("staking: the seal address is not a registered term key")
-	ErrEvidenceTerm    = errors.New("staking: the key was not the key of the term of that height")
-	ErrSameStatement   = errors.New("staking: the two statements are the same: no equivocation")
-	ErrAlreadyGuilty   = errors.New("staking: the key was proved guilty before")
-	ErrEvidenceSig     = errors.New("staking: a signature of the evidence does not verify")
+	ErrEvidenceRecovery = errors.New("staking: no evidence for the height of a recovery fork: the old committee and the committee of the fork signed it")
+	ErrEvidenceWindow   = errors.New("staking: the evidence is too old, or is for a block which is not made yet")
+	ErrEvidenceInvalid  = errors.New("staking: the evidence is not valid")
+	ErrUnknownSeal      = errors.New("staking: the seal address is not a registered term key")
+	ErrEvidenceTerm     = errors.New("staking: the key was not the key of the term of that height")
+	ErrSameStatement    = errors.New("staking: the two statements are the same: no equivocation")
+	ErrAlreadyGuilty    = errors.New("staking: the key was proved guilty before")
+	ErrEvidenceSig      = errors.New("staking: a signature of the evidence does not verify")
 )
 
 // Statement is a message of the consensus which a term key signed.
@@ -108,6 +109,11 @@ func CheckEvidence(db StateDB, p *Params, e *Equivocation, height uint64) (TermK
 	// the statement is of a block which was made, not too long ago: the unbonding period holds the stake of the accused until then
 	if a.Height >= height || height-a.Height > p.UnbondingPeriod {
 		return TermKey{}, ErrEvidenceWindow
+	}
+	for _, r := range p.RecoveryBlocks {
+		if a.Height == r {
+			return TermKey{}, ErrEvidenceRecovery
+		}
 	}
 	if p.TermOf(a.Height) != key.Term {
 		return TermKey{}, ErrEvidenceTerm

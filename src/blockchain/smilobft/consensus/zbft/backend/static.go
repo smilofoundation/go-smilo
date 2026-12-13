@@ -28,7 +28,12 @@ func (sb *Backend) SetConfig(cfg *params.ZBFTConfig) error {
 	if f, ok := sb.router.(interface{ SetFanout(k int) }); ok {
 		if cfg.EngineTransport() {
 			f.SetFanout(router.DefaultFanout)
-			sb.relayOnce.Do(func() { go sb.offerLoop(sb.relayStop) })
+			sb.relayOnce.Do(func() {
+				go sb.offerLoop(sb.relayStop)
+				if sb.zbft.Terms() && sb.zbft.EngineTransport() {
+					go sb.beaconLoop(sb.relayStop)
+				}
+			})
 		} else {
 			f.SetFanout(0)
 		}
@@ -97,13 +102,34 @@ func (sb *Backend) finalizeNative(header *types.Header, db *state.StateDB) (*typ
 	if err != nil {
 		return nil, nil, fmt.Errorf("the epoch of the height %d: %w", n, err)
 	}
+	sp := sb.stakingParams()
+	if f := sb.zbft.RecoveryAtBlock(n); f != nil {
+		// the social recovery starts here: the stakers it lists are out of the committee of the terms to come
+		for _, staker := range f.Eject {
+			staking.Eject(db, staker, sp.TermOf(n)+uint64(sp.JailTerms))
+		}
+	}
+	var members []staking.BeaconMember
+	if sb.zbft.Terms() {
+		members = beaconMembers(info.Epoch.Committee)
+		// the reveal which the block carries is checked and kept: the block is invalid with a reveal out of its window, a second reveal
+		// of a member, or a signature which is not the member's
+		if header.Reveal != nil {
+			epoch := sp.EpochOf(n)
+			if err := staking.CheckReveal(db, sp, epoch, n, header.Reveal.Index, header.Reveal.Sig, members); err != nil {
+				return nil, nil, fmt.Errorf("the reveal of the block %d: %w", n, err)
+			}
+			staking.RecordReveal(db, epoch, header.Reveal.Index, header.Reveal.Sig)
+		}
+	}
 	if info.Epoch.NextEpochBlock.Uint64() != n {
 		return nil, cfg, nil
 	}
 	committee := info.Epoch.Committee.Copy()
 	if sb.zbft.Terms() {
-		// the seed of the epoch after the next is made now: it is used two epochs from here
-		staking.AdvanceSeed(db, sb.stakingParams().EpochOf(n))
+		// the seed of the epoch after the next is made now, from the reveals (it is used two epochs from here), and the members who did
+		// not reveal are fined
+		staking.EndEpoch(db, sp, sp.EpochOf(n), n, members)
 	}
 	if next, err := core.ZBFTCommitteeOf(db, sb.blockchain.Config(), n+1); err == nil {
 		committee = next
@@ -127,5 +153,6 @@ func (sb *Backend) epochAtBoundary(parent *types.Header, height *big.Int) (*type
 	if parent.Epoch == nil || parent.Number.Uint64()+1 != height.Uint64() {
 		return nil, errors.New("the parent does not end an epoch")
 	}
-	return &types.EpochInfo{EpochBlock: new(big.Int).Set(parent.Number), Epoch: *parent.Epoch.Copy()}, nil
+	info := &types.EpochInfo{EpochBlock: new(big.Int).Set(parent.Number), Epoch: *parent.Epoch.Copy()}
+	return core.ZBFTRecoveryEpoch(sb.blockchain.Config(), info, height.Uint64())
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/stretchr/testify/require"
 
+	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
@@ -309,4 +310,84 @@ func TestZBFTCommitteeExcludesTheGuilty(t *testing.T) {
 	for _, m := range after.Members {
 		require.NotEqual(t, victim, m.Address)
 	}
+}
+
+// A recovery fork replaces the committee from its block to the end of the epoch which holds it, in the lookup of the epoch of a height:
+// the blocks before it and the epochs after it have the committee of the chain.
+func TestZBFTRecoveryForkChangesTheCommitteeOfItsEpoch(t *testing.T) {
+	cfg := zbftTestConfig(t, 4)
+	bk, err := blst.RandKey()
+	require.NoError(t, err)
+	seal, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	member := crypto.PubkeyToAddress(seal.PublicKey)
+
+	db := rawdb.NewMemoryDatabase()
+	g := &Genesis{Config: zbftTestChainConfig(cfg), GasLimit: 30_000_000}
+	block, err := g.Commit(db, triedb.NewDatabase(db, nil))
+	require.NoError(t, err)
+	// the fork is in the config of the node after the genesis (the check of the config needs terms, the lookup does not)
+	cfg.RecoveryForks = []params.ZBFTRecoveryFork{{Block: 20, Members: []params.ZBFTRecoveryMember{{Address: member, ConsensusKey: bk.PublicKey().Marshal()}}}}
+	hc, err := NewHeaderChain(db, g.Config, ethash.NewFaker(), func() bool { return false })
+	require.NoError(t, err)
+	hc.SetCurrentHeadEpochHeader(block.Header())
+
+	committeeAt := func(h uint64) int {
+		info, err := hc.EpochByHeight(h)
+		require.NoError(t, err)
+		return len(info.Epoch.Committee.Members)
+	}
+	require.Equal(t, 4, committeeAt(1))
+	require.Equal(t, 4, committeeAt(19))
+	require.Equal(t, 1, committeeAt(20), "the fork block")
+	require.Equal(t, 1, committeeAt(35))
+	require.Equal(t, 1, committeeAt(50), "the end of the epoch")
+	info, err := hc.EpochByHeight(30)
+	require.NoError(t, err)
+	require.Equal(t, member, info.Epoch.Committee.Members[0].Address)
+	require.Equal(t, int64(1), info.Epoch.Committee.Members[0].VotingPower.Int64())
+	require.Equal(t, uint64(50), info.Epoch.NextEpochBlock.Uint64(), "the epoch keeps its boundaries")
+
+	// a fork which lists a key which is not a BLS key fails the lookup, it does not make a committee
+	cfg.RecoveryForks[0].Members[0].ConsensusKey = []byte{1, 2, 3}
+	_, err = hc.EpochByHeight(30)
+	require.Error(t, err)
+	require.Equal(t, 4, committeeAt(19), "the blocks before the fork do not read the fork")
+}
+
+// ZBFTRecoveryEpoch gives the committee of the fork to the epoch which holds the fork block and to no other, and never changes the epoch
+// it is given (the epochs are cached and shared).
+func TestZBFTRecoveryEpochDoesNotTouchItsInput(t *testing.T) {
+	cfg := zbftTestConfig(t, 4)
+	bk, err := blst.RandKey()
+	require.NoError(t, err)
+	seal, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	chain := zbftTestChainConfig(cfg)
+	member := params.ZBFTRecoveryMember{Address: crypto.PubkeyToAddress(seal.PublicKey), ConsensusKey: bk.PublicKey().Marshal()}
+	cfg.RecoveryForks = []params.ZBFTRecoveryFork{{Block: 20, Members: []params.ZBFTRecoveryMember{member}}}
+
+	db := rawdb.NewMemoryDatabase()
+	g := &Genesis{Config: zbftTestChainConfig(&params.ZBFTConfig{BlockPeriod: 1, EpochPeriod: 50, SeatSize: big.NewInt(1000), UnbondingPeriod: 20, Stakers: cfg.Stakers}), GasLimit: 30_000_000}
+	block, err := g.Commit(db, triedb.NewDatabase(db, nil))
+	require.NoError(t, err)
+	in := &types.EpochInfo{Epoch: *block.Header().Epoch.Copy(), EpochBlock: big.NewInt(0)}
+	before := len(in.Committee.Members)
+
+	out, err := ZBFTRecoveryEpoch(chain, in, 30)
+	require.NoError(t, err)
+	require.Len(t, out.Committee.Members, 1)
+	require.Len(t, in.Committee.Members, before, "the epoch it was given is the same")
+	require.NotSame(t, in, out)
+
+	same, err := ZBFTRecoveryEpoch(chain, in, 19)
+	require.NoError(t, err)
+	require.Same(t, in, same, "no fork holds the height")
+	later := &types.EpochInfo{Epoch: *block.Header().Epoch.Copy(), EpochBlock: big.NewInt(50)}
+	same, err = ZBFTRecoveryEpoch(chain, later, 60)
+	require.NoError(t, err)
+	require.Same(t, later, same, "the epoch after the fork is the chain's")
+	nilCfg, err := ZBFTRecoveryEpoch(nil, in, 30)
+	require.NoError(t, err)
+	require.Same(t, in, nilCfg)
 }

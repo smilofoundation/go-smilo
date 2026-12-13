@@ -126,3 +126,41 @@ func (api *API) IsGuilty(seal common.Address) (bool, error) {
 	}
 	return staking.Guilty(db, seal), nil
 }
+
+// BeaconInfo is the state of the beacon of an epoch at the head.
+type BeaconInfo struct {
+	Seed    common.Hash `json:"seed"`
+	Known   bool        `json:"known"`
+	Reveals []uint64    `json:"reveals"` // the indexes of the members which revealed in the epoch
+}
+
+// GetBeacon is the seed of an epoch and the members who revealed in it so far (the committee is the one of the head).
+func (api *API) GetBeacon(epoch uint64) (*BeaconInfo, error) {
+	db, err := api.headState()
+	if err != nil {
+		return nil, err
+	}
+	out := &BeaconInfo{Reveals: []uint64{}}
+	if seed, ok := staking.SeedOf(db, epoch); ok {
+		out.Seed, out.Known = common.Hash(seed), true
+	}
+	committee, err := api.tendermint.blockchain.CommitteeByHeight(api.tendermint.blockchain.CurrentBlock().Number.Uint64() + 1)
+	if err != nil {
+		return nil, err
+	}
+	for i := 0; i < committee.Len(); i++ {
+		if _, ok := staking.RevealOf(db, epoch, uint64(i)); ok {
+			out.Reveals = append(out.Reveals, uint64(i))
+		}
+	}
+	return out, nil
+}
+
+// GetMissed is the number of misses of reveals in a row of a term key (seal address).
+func (api *API) GetMissed(seal common.Address) (uint64, error) {
+	db, err := api.headState()
+	if err != nil {
+		return 0, err
+	}
+	return staking.Missed(db, seal), nil
+}

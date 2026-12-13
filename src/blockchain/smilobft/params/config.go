@@ -28,6 +28,7 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 	"golang.org/x/crypto/sha3"
 
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/params/forks"
 )
 
@@ -1085,9 +1086,57 @@ type ZBFTConfig struct {
 	LotteryWinners  uint64 `json:"lottery-winners,omitempty"`
 	LotteryWindowMS uint64 `json:"lottery-window-ms,omitempty"`
 
+	// RecoveryForks are the social recovery of a chain whose committee cannot make blocks (more than a third of it is gone for good):
+	// the operators agree on a height above the head of every node and put a fork in the config of all the nodes, with the members
+	// which are alive. From that height to the end of its epoch the committee is the one of the fork, and the stakers it lists are
+	// jailed (they are out of the draw of the next epochs). Needs terms. A recovery changes what the chain replays to: it is a hard fork.
+	RecoveryForks []ZBFTRecoveryFork `json:"recovery-forks,omitempty"`
+
 	// Stakers are the stakers of the genesis block. Their coin is the balance of the staking account of the genesis (seats x
 	// seat size, taken from nothing: it is the initial stake), so the alloc of the genesis must not give coin to it.
 	Stakers []ZBFTStaker `json:"stakers"`
+}
+
+// ZBFTRecoveryFork replaces the committee from its Block to the end of the epoch which holds it, and jails the stakers it lists.
+type ZBFTRecoveryFork struct {
+	Block   uint64               `json:"block"`
+	Members []ZBFTRecoveryMember `json:"members"` // one, or at least four
+	Eject   []common.Address     `json:"eject,omitempty"`
+}
+
+// ZBFTRecoveryMember is a member of the committee of a recovery: the seal address of its term key and its BLS key (48 bytes).
+type ZBFTRecoveryMember struct {
+	Address      common.Address `json:"address"`
+	ConsensusKey hexutil.Bytes  `json:"consensusKey"`
+}
+
+// RecoveryAt is the recovery fork which holds the committee of a height: the last fork whose block is above the first block of the epoch
+// (epochBlock is the last block of the epoch before) and not above the height. nil if there is none.
+func (c *ZBFTConfig) RecoveryAt(height, epochBlock uint64) *ZBFTRecoveryFork {
+	if c == nil {
+		return nil
+	}
+	var found *ZBFTRecoveryFork
+	for i := range c.RecoveryForks {
+		f := &c.RecoveryForks[i]
+		if f.Block > epochBlock && f.Block <= height {
+			found = f
+		}
+	}
+	return found
+}
+
+// RecoveryAtBlock is the fork which starts at the block, if any.
+func (c *ZBFTConfig) RecoveryAtBlock(block uint64) *ZBFTRecoveryFork {
+	if c == nil {
+		return nil
+	}
+	for i := range c.RecoveryForks {
+		if c.RecoveryForks[i].Block == block {
+			return &c.RecoveryForks[i]
+		}
+	}
+	return nil
 }
 
 // ZBFTTermKey is a key of a term, with its proofs (consensus/zbft/staking.TermKeyMessage).
@@ -1164,11 +1213,44 @@ func (c *ZBFTConfig) Check() error {
 		if c.TermLength%period != 0 {
 			return fmt.Errorf("zbft: term-length %d is not a multiple of the epoch period %d", c.TermLength, period)
 		}
+		if !c.EngineTransport() {
+			return errors.New("zbft: terms need the engine transport (transport: engine): the reveals of the beacon travel on its channel")
+		}
 		if c.TermFreezeBlocks() >= c.TermLength {
 			return fmt.Errorf("zbft: term-freeze %d is not shorter than the term %d", c.TermFreezeBlocks(), c.TermLength)
 		}
 	} else if c.TermFreeze != 0 {
 		return errors.New("zbft: term-freeze without term-length")
+	}
+	if len(c.RecoveryForks) > 0 {
+		if !c.Terms() {
+			return errors.New("zbft: recovery-forks need terms")
+		}
+		last := uint64(0)
+		for i, f := range c.RecoveryForks {
+			if f.Block == 0 || f.Block <= last {
+				return fmt.Errorf("zbft: recovery fork %d: the blocks must be above 0 and ascending", i)
+			}
+			last = f.Block
+			if n := len(f.Members); n != 1 && n < 4 {
+				return fmt.Errorf("zbft: recovery fork %d has %d members, a BFT network needs one or at least four", i, n)
+			}
+			seen := map[common.Address]bool{}
+			keys := map[string]bool{}
+			for _, m := range f.Members {
+				if m.Address == (common.Address{}) || seen[m.Address] {
+					return fmt.Errorf("zbft: recovery fork %d lists the address %s twice or the zero address", i, m.Address.Hex())
+				}
+				seen[m.Address] = true
+				if len(m.ConsensusKey) != 48 || keys[string(m.ConsensusKey)] {
+					return fmt.Errorf("zbft: recovery fork %d: the key of %s is not 48 bytes or is used twice", i, m.Address.Hex())
+				}
+				if _, err := blst.PublicKeyFromBytes(m.ConsensusKey); err != nil {
+					return fmt.Errorf("zbft: recovery fork %d: the key of %s is not a BLS public key: %w", i, m.Address.Hex(), err)
+				}
+				keys[string(m.ConsensusKey)] = true
+			}
+		}
 	}
 	if c.Transport != "" && c.Transport != "acn" && c.Transport != "engine" {
 		return fmt.Errorf("zbft: transport %q is not acn or engine", c.Transport)

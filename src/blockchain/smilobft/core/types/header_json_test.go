@@ -226,7 +226,7 @@ func TestOtherHeadersHaveNoBFTFieldsInJSON(t *testing.T) {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"epoch", "proposerSeal", "round", "quorumCertificate", "committedSeals", "activityProof", "activityProofRound"} {
+	for _, name := range []string{"epoch", "proposerSeal", "round", "quorumCertificate", "committedSeals", "activityProof", "activityProofRound", "reveal"} {
 		if _, ok := fields[name]; ok {
 			t.Errorf("a header of another engine has the field %q: %s", name, data)
 		}
@@ -259,6 +259,7 @@ func TestCopyHeaderKeepsEveryField(t *testing.T) {
 	requestsHash := common.Hash{0x33}
 	header.RequestsHash = &requestsHash
 	header.Extra = []byte{9}
+	header.Reveal = &Reveal{Index: 3, Sig: []byte{1}}
 
 	original := reflect.ValueOf(*header)
 	cpy := reflect.ValueOf(*CopyHeader(header))

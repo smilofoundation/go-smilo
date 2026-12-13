@@ -15,7 +15,7 @@ import (
 // committee is known two epochs ahead and nobody can influence it); the reveals of the beacon are mixed into it when they exist.
 
 const (
-	kSeed = 17 // epoch -> seed
+	kSeed = 23 // epoch -> seed
 
 	seedGenesisTag  = "ZBFT-GENESIS-SEED"
 	seedFallbackTag = "ZBFT-SEED-FALLBACK"

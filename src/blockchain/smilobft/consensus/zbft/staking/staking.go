@@ -56,6 +56,9 @@ type Params struct {
 	EpochPeriod uint64
 	// The penalties (basis points of the stake), the reporter's share of an equivocation penalty, and the terms a guilty staker is jailed.
 	SlashEquivocationBps, SlashRevealBps, ReporterShareBps, JailTerms uint64
+	// RecoveryBlocks are the blocks of the recovery forks of the chain: the messages signed at such a height by the old committee and by
+	// the committee of the fork are no evidence against each other (the same keys sign again at the same height and round).
+	RecoveryBlocks []uint64
 }
 
 // Limits.

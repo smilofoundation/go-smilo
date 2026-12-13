@@ -42,8 +42,9 @@ var (
 // Protocol implements consensus.Handler.Protocol
 func (sb *Backend) Protocol() (protocolName string, extraMsgCodes uint64) {
 	if sb.zbft.EngineTransport() {
-		// the messages of the consensus go over the engine channel of the eth protocol (codes 0x11 to 0x15, the ones of the ACN)
-		return "zbft", 5
+		// the messages of the consensus go over the engine channel of the eth protocol (codes 0x11 to 0x15, the ones of the ACN, and
+		// 0x16 for the reveals of the beacon)
+		return "zbft", 6
 	}
 	// no message code: the messages of the consensus go over the consensus network (ACN), not over the eth protocol
 	return "tendermint", 0
@@ -68,11 +69,16 @@ func (sb *Backend) HandleUnhandledMsgs(ctx context.Context) {
 
 // HandleMsg implements consensus.Handler.HandleMsg
 func (sb *Backend) HandleMsg(sender common.Address, msg p2p.Msg, errCh chan<- error) (bool, error) {
-	if msg.Code < message.ProposeNetworkMsg || msg.Code > message.AccountabilityNetworkMsg {
+	if msg.Code < message.ProposeNetworkMsg || msg.Code > message.RevealNetworkMsg {
 		return false, nil
 	}
 
 	switch msg.Code {
+	case message.RevealNetworkMsg:
+		if !sb.zbft.EngineTransport() || !sb.zbft.Terms() {
+			return true, nil
+		}
+		return true, sb.handleReveal(sender, msg)
 	case message.ProposeNetworkMsg:
 		return handleConsensusMsg(sb, sender, msg, errCh, new(message.Propose))
 	case message.PrevoteNetworkMsg:

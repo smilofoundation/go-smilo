@@ -508,6 +508,7 @@ func TestZBFTTermRotation(t *testing.T) {
 	registerKeys(t, nw, 0, 1, terms[0].next, 0)
 
 	// the term 1 starts at 91: the blocks after it are signed by the new keys, and the first term-0 epoch boundaries went before
+	waitForBlock(t, nw.nodes, 60) // a wait is 90 seconds and a block takes one: 95 blocks in one wait have no margin on a loaded machine
 	waitForBlock(t, nw.nodes, 100)
 	newSeals := map[common.Address]common.Address{}
 	oldSeals := map[common.Address]bool{}
@@ -637,4 +638,167 @@ func TestZBFTEquivocationEvidence(t *testing.T) {
 	var committee struct{ Members []interface{} }
 	require.NoError(t, nw.nodes[0].client.Call(&committee, "zbft_getCommittee", hexutil.EncodeUint64(2*zbftEpochPeriod+3)))
 	require.Len(t, committee.Members, 4)
+}
+
+// The beacon: every member reveals in its window of the epoch, the reveals are in the headers of the blocks and in the state, the seed of the
+// epoch two ahead is made from them (it is not the fallback seed), nobody is fined, and all the nodes agree.
+func TestZBFTBeacon(t *testing.T) {
+	nw, _ := startTermNetwork(t, 3000)
+	waitForBlock(t, nw.nodes, 45) // one block a second: a wait is 90 seconds at most
+	waitForBlock(t, nw.nodes, 95) // the epochs 0, 1 and 2 (30 blocks each) are over at 90
+	byEpoch := map[uint64]map[uint64]bool{}
+	for number := uint64(1); number <= 95; number++ {
+		var raw json.RawMessage
+		require.NoError(t, nw.nodes[0].client.Call(&raw, "eth_getBlockByNumber", hexutil.EncodeUint64(number), false))
+		var header types.Header
+		require.NoError(t, json.Unmarshal(raw, &header))
+		if header.Reveal == nil {
+			continue
+		}
+		epoch := (number - 1) / zbftEpochPeriod
+		require.Less(t, header.Reveal.Index, uint64(len(nw.nodes)))
+		// the reveal is in the window of its member: 30 blocks, 4 members, windows of 7 (the last takes 9)
+		window, ok := staking.RevealWindow(zbftEpochPeriod, number, len(nw.nodes))
+		require.True(t, ok)
+		require.Equal(t, window, header.Reveal.Index, "block %d", number)
+		if byEpoch[epoch] == nil {
+			byEpoch[epoch] = map[uint64]bool{}
+		}
+		require.False(t, byEpoch[epoch][header.Reveal.Index], "the member %d revealed twice in the epoch %d", header.Reveal.Index, epoch)
+		byEpoch[epoch][header.Reveal.Index] = true
+	}
+	for epoch := uint64(0); epoch < 3; epoch++ {
+		require.Len(t, byEpoch[epoch], len(nw.nodes), "every member revealed in the epoch %d: %v", epoch, byEpoch[epoch])
+	}
+	// the seeds: the same on every node, all different, and the ones made from reveals
+	var seeds []common.Hash
+	for epoch := uint64(0); epoch <= 4; epoch++ {
+		var first beaconInfo
+		for i, n := range nw.nodes {
+			var info beaconInfo
+			require.NoError(t, n.client.Call(&info, "zbft_getBeacon", epoch))
+			require.True(t, info.Known, "the seed of the epoch %d", epoch)
+			if i == 0 {
+				first = info
+				seeds = append(seeds, info.Seed)
+			} else {
+				require.Equal(t, first.Seed, info.Seed, "node %d, epoch %d", i, epoch)
+			}
+		}
+	}
+	for i := range seeds {
+		for j := i + 1; j < len(seeds); j++ {
+			require.NotEqual(t, seeds[i], seeds[j], "the seeds of the epochs %d and %d", i, j)
+		}
+	}
+	// nobody missed: no debt and no miss in a row
+	for _, n := range nw.nodes {
+		var info map[string]interface{}
+		require.NoError(t, nw.nodes[0].client.Call(&info, "zbft_getStaker", n.address))
+		require.Equal(t, "0x0", info["debtReveal"], "debt of %s", n.address.Hex())
+	}
+	checkZBFTChain(t, nw.nodes, 30)
+}
+
+type beaconInfo struct {
+	Seed    common.Hash `json:"seed"`
+	Known   bool        `json:"known"`
+	Reveals []uint64    `json:"reveals"`
+}
+
+// The social recovery: two of the four members are gone for good and the quorum is lost, the chain halts. The operators of the others put a
+// recovery fork in the config: from the block above the head the committee is the member which is alive, the dead stakers are jailed, and
+// the chain goes on to the end of the epoch.
+func TestZBFTRecovery(t *testing.T) {
+	nw, terms := startTermNetwork(t, 3000)
+	waitForBlock(t, nw.nodes, 35)
+	nw.nodes[2].stopGeth()
+	nw.nodes[3].stopGeth()
+
+	// it halts: no block for a while
+	time.Sleep(6 * time.Second)
+	var head [2]uint64
+	for i := range head {
+		var err error
+		head[i], err = blockNumber(nw.nodes[i].client)
+		require.NoError(t, err)
+	}
+	time.Sleep(10 * time.Second)
+	for i := range head {
+		now, err := blockNumber(nw.nodes[i].client)
+		require.NoError(t, err)
+		require.Equal(t, head[i], now, "node %d made a block without the quorum", i)
+	}
+	fork := head[0]
+	if head[1] > fork {
+		fork = head[1]
+	}
+	fork++ // above the head of every node that is alive
+
+	// the config of the fork: the member which is alive (the term key of node 0), and the stakers which are not
+	var genesis map[string]interface{}
+	raw, err := os.ReadFile(filepath.Join(nw.dir, "genesis.json"))
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &genesis))
+	zbftCfg := genesis["config"].(map[string]interface{})["zbft"].(map[string]interface{})
+	zbftCfg["recovery-forks"] = []map[string]interface{}{{
+		"block": fork,
+		"members": []map[string]interface{}{{
+			"address": crypto.PubkeyToAddress(terms[0].seal.PublicKey).Hex(), "consensusKey": hexutil.Encode(nw.nodes[0].blsKey.PublicKey().Marshal()),
+		}},
+		"eject": []string{nw.nodes[2].address.Hex(), nw.nodes[3].address.Hex()},
+	}}
+	recovered := filepath.Join(nw.dir, "genesis-recovery.json")
+	writeJSON(t, recovered, genesis)
+	nw.restartGeth(0, recovered)
+	nw.restartGeth(1, recovered)
+	// the peers are not kept over a restart (no discovery, no static nodes): the node which is not in the committee follows the member
+	var linked bool
+	require.NoError(t, nw.nodes[1].client.Call(&linked, "admin_addPeer", enodeOf(nw.nodes[0])))
+
+	// the chain goes on past the fork block, to the end of the epoch (60), with the one member
+	last := nw.nodes[:2]
+	waitForBlock(t, last, 58)
+	seal := crypto.PubkeyToAddress(terms[0].seal.PublicKey)
+	for number := fork; number <= 58; number++ {
+		var raw json.RawMessage
+		require.NoError(t, last[1].client.Call(&raw, "eth_getBlockByNumber", hexutil.EncodeUint64(number), false))
+		var header types.Header
+		require.NoError(t, json.Unmarshal(raw, &header))
+		signer, err := types.ECRecover(&header)
+		require.NoError(t, err)
+		require.Equal(t, seal, signer, "block %d", number)
+	}
+	var committee struct{ Members []interface{} }
+	require.NoError(t, last[1].client.Call(&committee, "zbft_getCommittee", hexutil.EncodeUint64(fork)))
+	require.Len(t, committee.Members, 1)
+	// before the fork the committee was the four
+	require.NoError(t, last[1].client.Call(&committee, "zbft_getCommittee", hexutil.EncodeUint64(fork-1)))
+	require.Len(t, committee.Members, 4)
+	// the dead stakers are jailed until the term 2 (the term 0 and the two terms of the penalty), the live ones are not
+	for i, want := range []float64{0, 0, 2, 2} {
+		var info map[string]interface{}
+		require.NoError(t, last[0].client.Call(&info, "zbft_getStaker", nw.nodes[i].address))
+		require.Equal(t, want, info["jailedUntilTerm"], "node %d", i)
+	}
+	// both nodes agree on the chain
+	var a, b types.Header
+	for i, h := range []*types.Header{&a, &b} {
+		var raw json.RawMessage
+		require.NoError(t, last[i].client.Call(&raw, "eth_getBlockByNumber", hexutil.EncodeUint64(58), false))
+		require.NoError(t, json.Unmarshal(raw, h))
+	}
+	require.Equal(t, a.Hash(), b.Hash())
+
+	// a node which is new syncs the chain from the genesis through the fork: it verifies the headers of the epoch of the recovery in
+	// batches, against the committee of the fork
+	late := startRelay(t, nw, recovered, "late")
+	var added bool
+	require.NoError(t, late.client.Call(&added, "admin_addPeer", enodeOf(nw.nodes[0])))
+	waitForBlock(t, []*node{late}, 58)
+	var l types.Header
+	var rawLate json.RawMessage
+	require.NoError(t, late.client.Call(&rawLate, "eth_getBlockByNumber", hexutil.EncodeUint64(58), false))
+	require.NoError(t, json.Unmarshal(rawLate, &l))
+	require.Equal(t, a.Hash(), l.Hash(), "the node which synced has the chain of the recovery")
 }

@@ -54,6 +54,7 @@ var (
 	errInvalidNonce = errors.New("invalid nonce")
 	// errInvalidUncleHash is returned if a block contains a non-empty uncle list.
 	errInvalidUncleHash = errors.New("non empty uncle hash")
+	errUnexpectedReveal = errors.New("a reveal in the header of a chain without terms")
 	// errInvalidTimestamp is returned if the timestamp of a block is lower than the previous block's timestamp + the minimum block period.
 	errInvalidTimestamp = errors.New("invalid timestamp")
 	// errInvalidRound is returned if the round exceed maximum round number.
@@ -146,6 +147,11 @@ func (sb *Backend) verifyHeader(config *params.ChainConfig, header *types.Header
 	if header.MixDigest != types.ZBFTDigest {
 		return errInvalidMixDigest
 	}
+	// a reveal is the contribution of a member to the seed of a chain with terms: nowhere else it means anything, and a block which
+	// carries one only to be bigger is not valid
+	if header.Reveal != nil && !sb.zbft.Terms() {
+		return errUnexpectedReveal
+	}
 	// Ensure that the block doesn't contain interface{} uncles which are meaningless in BFT
 	if header.UncleHash != nilUncleHash {
 		return errInvalidUncleHash
@@ -210,9 +216,22 @@ func (sb *Backend) verifyHeaderSignatures(header *types.Header, epoch *types.Epo
 	return sb.verifyQuorumCertificate(header, epoch.Committee)
 }
 
+// activityStart is the block before the first one whose votes the committee of the height signed: the last block of the epoch before, or
+// the block before a recovery fork inside the epoch (the votes of the blocks before the fork are the old committee's, so the proof of a
+// block of the fork can not rest on them).
+func (sb *Backend) activityStart(epoch *types.EpochInfo, height uint64) uint64 {
+	start := epoch.EpochBlock.Uint64()
+	if sb.zbft != nil {
+		if f := sb.zbft.RecoveryAt(height, start); f != nil {
+			return f.Block - 1
+		}
+	}
+	return start
+}
+
 // verify activity proof during header verification
 func (sb *Backend) verifyActivityProof(header *types.Header, epoch *types.EpochInfo, hash HashGetter) error {
-	mustBeEmpty := header.Number.Uint64() <= epoch.EpochBlock.Uint64()+epoch.OmissionDelta.Uint64()
+	mustBeEmpty := header.Number.Uint64() <= sb.activityStart(epoch, header.Number.Uint64())+epoch.OmissionDelta.Uint64()
 
 	if mustBeEmpty && header.ActivityProof != nil {
 		return errNotEmptyActivityProof
@@ -280,8 +299,14 @@ func (sb *Backend) VerifyHeaders(chain consensus.ChainHeaderReader, headers []*t
 			if parent == nil {
 				err = consensus.ErrUnknownAncestor
 			} else {
-				// check header against parent and parent epoch head.
-				err = sb.verifyHeader(chainConfig, header, parent, epoch, hash)
+				// check header against parent and parent epoch head. The committee of a recovery fork holds from its block to the end of
+				// its epoch: a batch follows the epochs of the headers, so it is applied to each header.
+				headerEpoch, rerr := core.ZBFTRecoveryEpoch(chainConfig, epoch, header.Number.Uint64())
+				if rerr != nil {
+					err = rerr
+				} else {
+					err = sb.verifyHeader(chainConfig, header, parent, headerEpoch, hash)
+				}
 			}
 
 			if err != nil {
@@ -394,6 +419,8 @@ func (sb *Backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 	}
 	header.ActivityProof = proof
 	header.ActivityProofRound = round
+	// the reveal of the member whose window this block is in, for the beacon
+	header.Reveal = sb.pendingReveal(parentHeader, header.Number.Uint64(), epochInfo.Epoch.Committee)
 	return nil
 }
 
@@ -401,7 +428,7 @@ func (sb *Backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 // of height: `h-delta`. The proposer is incentivised to include as many signers as possible.
 // If the proposer does not have to OR cannot provide a valid activity proof, it should leave the proof empty (internal pointers set to nil)
 func (sb *Backend) assembleActivityProof(h uint64, epochInfo *types.EpochInfo) (*types.AggregateSignature, uint64, error) {
-	epochBlock := epochInfo.EpochBlock.Uint64()
+	epochBlock := sb.activityStart(epochInfo, h)
 	delta := epochInfo.OmissionDelta.Uint64()
 
 	// for the 1st delta blocks of the epoch, the proposer does not have to provide an activity proof

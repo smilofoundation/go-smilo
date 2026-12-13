@@ -54,6 +54,8 @@ const (
 	PrecommitNetworkMsg      uint64 = 0x13
 	SyncNetworkMsg           uint64 = 0x14
 	AccountabilityNetworkMsg uint64 = 0x15
+	// RevealNetworkMsg carries the reveal of a member of the committee for the beacon (a node which is not in the committee relays it)
+	RevealNetworkMsg uint64 = 0x16
 )
 
 // NetworkCodes maps msg code to its raw msg ID for msg relaying in ACN network.

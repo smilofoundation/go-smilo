@@ -34,6 +34,9 @@ type WALState struct {
 	LockedBlock []byte // the RLP of the block, empty if none
 	ValidBlock  []byte
 	Signed      []WALSigned
+	// Recovered is set on the log of the height of a recovery fork once the log of the old committee was dropped (a restart of the new
+	// committee at that height keeps its own log).
+	Recovered bool `rlp:"optional"`
 }
 
 // SetWAL gives the core its log. Without one the core runs as the copy of Tendermint did (no memory of a restart).
@@ -55,6 +58,17 @@ func (c *Core) walNewHeight() {
 			c.walBroken = true
 			c.walState = nil
 			return // the next height starts with a log of its own
+		} else if st != nil && st.Height == height && !st.Recovered && c.recoveryHeight(height) {
+			// the log is of the old committee: the committee of the fork signs the height afresh (see params.ZBFTRecoveryFork)
+			c.logger.Warn("WAL: the height is the one of a recovery fork, the log of the old committee is dropped", "height", height, "signed", len(st.Signed))
+			c.walState = &WALState{Height: height, Recovered: true}
+			if err := c.wal.Save(c.walState); err != nil {
+				c.logger.Error("WAL: cannot write the log, the node signs nothing at this height", "err", err)
+				c.walBroken = true
+				return
+			}
+			c.walBroken = false
+			return
 		} else if st != nil && st.Height == height {
 			c.walState = st
 			c.walRestoreLocks(st)
@@ -69,6 +83,12 @@ func (c *Core) walNewHeight() {
 		return
 	}
 	c.walBroken = false
+}
+
+// recoveryHeight says whether the height is the block of a recovery fork of the chain (the backend knows the config).
+func (c *Core) recoveryHeight(height uint64) bool {
+	r, ok := c.backend.(interface{ RecoveryHeight(uint64) bool })
+	return ok && r.RecoveryHeight(height)
 }
 
 func (c *Core) walRestoreLocks(st *WALState) {

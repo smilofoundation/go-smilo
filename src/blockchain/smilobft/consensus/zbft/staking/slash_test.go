@@ -288,6 +288,12 @@ func TestReportEquivocationRefusals(t *testing.T) {
 		e, _ := Debts(f.db, f.staker.addr)
 		require.Zero(t, e.Sign(), name)
 	}
+	// the height of a recovery fork: the old committee and the committee of the fork both signed there, so neither is evidence
+	recovery := *slashParams
+	recovery.RecoveryBlocks = []uint64{5}
+	_, err0 := ReportEquivocation(f.db, &recovery, rep, good(), 10)
+	requireIs(t, err0, ErrEvidenceRecovery)
+	require.False(t, Guilty(f.db, f.seal))
 	// a chain without terms has no evidence
 	noTerms := *slashParams
 	noTerms.TermLength = 0

@@ -68,6 +68,13 @@ func Guilty(db StateDB, seal common.Address) bool {
 	return db.GetState(Address, slot(kGuilty, addrHash(seal), 0)) != (common.Hash{})
 }
 
+// Eject jails a staker until the term (the social recovery of a chain, see params.ZBFTRecoveryFork): it is out of the committee of every
+// term before it.
+func Eject(db StateDB, staker common.Address, untilTerm uint64) {
+	Init(db)
+	jail(db, staker, untilTerm)
+}
+
 func jail(db StateDB, staker common.Address, until uint64) {
 	if until > JailedUntil(db, staker) {
 		db.SetState(Address, slot(kJail, addrHash(staker), 0), hashOfU64(until))
