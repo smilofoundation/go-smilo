@@ -1,6 +1,7 @@
 package staking
 
 import (
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/draw"
 	"math/big"
 	"testing"
 
@@ -137,6 +138,11 @@ func TestEndEpochMakesTheSeedAndPunishesTheMisses(t *testing.T) {
 		require.Equal(t, uint64(want/100), Missed(f.db, f.members[i].Seal))
 	}
 	require.Equal(t, total, sumCounters(f.db), "a debt below a seat moves no coin")
+	// the reveals are pruned: the seed is what is left of them (the state does not grow with the epochs)
+	for i := range f.members {
+		_, kept := RevealOf(f.db, 0, uint64(i))
+		require.False(t, kept, "the reveal of the member %d is still in the state", i)
+	}
 	// once: the same epoch again changes nothing
 	EndEpoch(f.db, beaconParams, 0, 20, f.members)
 	_, rv := Debts(f.db, f.stakers[2].addr)
@@ -230,4 +236,57 @@ func TestEject(t *testing.T) {
 	require.Equal(t, uint64(3), JailedUntil(db, a), "a shorter jail does not replace a longer one")
 	Eject(db, a, 5)
 	require.Equal(t, uint64(5), JailedUntil(db, a))
+}
+
+// A recovery fork in an epoch: the reveals recorded for the committee which is gone are cleared (they were made by indexes of that
+// committee), the epoch is marked, the reveals made after the fork count in the seed, and nobody of the new committee is fined or has a
+// miss for that epoch (a window which closed before the fork could not be used); the epoch after is judged as always.
+func TestRecoveryClearsTheRevealsAndFinesNobodyInItsEpoch(t *testing.T) {
+	f := newBeaconFixture(t)
+	for _, i := range []int{0, 1} { // revealed before the fork, by the old committee
+		RecordReveal(f.db, 0, uint64(i), f.reveal(t, 0, i))
+	}
+	require.False(t, Recovered(f.db, 0))
+	StartRecovery(f.db, beaconParams, 0)
+	require.True(t, Recovered(f.db, 0))
+	require.False(t, Recovered(f.db, 1), "only the epoch of the fork")
+	for i := 0; i < 5; i++ {
+		_, kept := RevealOf(f.db, 0, uint64(i))
+		require.False(t, kept, "the reveal of the index %d of the old committee is gone", i)
+	}
+	RecordReveal(f.db, 0, 3, f.reveal(t, 0, 3)) // a member of the new committee, in its window
+	EndEpoch(f.db, beaconParams, 0, 20, f.members)
+	for i := range f.members {
+		_, rv := Debts(f.db, f.stakers[i].addr)
+		require.Zero(t, rv.Sign(), "member %d is not fined in the epoch of the fork", i)
+		require.Zero(t, Missed(f.db, f.members[i].Seal), "member %d has no miss", i)
+	}
+	seed, ok := SeedOf(f.db, 2)
+	require.True(t, ok)
+	s1, _ := SeedOf(f.db, 1)
+	require.NotEqual(t, FallbackSeed(s1, 0), seed, "the reveal after the fork is in the seed")
+
+	// the same epoch with the old reveals kept and no clearing gives another seed (the old reveals do not count)
+	g := newBeaconFixture(t)
+	for _, i := range []int{0, 1, 3} {
+		RecordReveal(g.db, 0, uint64(i), g.reveal(t, 0, i))
+	}
+	EndEpoch(g.db, beaconParams, 0, 20, g.members)
+	other, _ := SeedOf(g.db, 2)
+	require.NotEqual(t, other, seed)
+
+	// the next epoch is not marked: a miss is fined
+	h := newBeaconFixture(t)
+	StartRecovery(h.db, beaconParams, 0)
+	EndEpoch(h.db, beaconParams, 0, 20, h.members)
+	EndEpoch(h.db, beaconParams, 1, 40, h.members)
+	_, rv := Debts(h.db, h.stakers[0].addr)
+	require.Equal(t, int64(100), rv.Int64(), "the epoch after the fork is judged as always")
+}
+
+func mustSeed(t *testing.T, db StateDB, epoch uint64) draw.Seed {
+	t.Helper()
+	s, ok := SeedOf(db, epoch)
+	require.True(t, ok)
+	return s
 }

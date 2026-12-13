@@ -1053,9 +1053,9 @@ type ZBFTConfig struct {
 	BlockPeriod    uint64 `json:"block-period"`    // The least time between two blocks, in seconds (default 1)
 	RequestTimeout uint64 `json:"request-timeout"` // Not used by the core yet (the timeouts of the round are the ones of Tendermint)
 	EpochPeriod    uint64 `json:"epoch-period"`    // The number of blocks of an epoch (default 1800)
-	// Transport is how the consensus messages travel: "acn" (default: the consensus network between the members of the committee,
-	// from the enodes of the staking state) or "engine" (the engine channel of the eth protocol, `zbft/1`: to the committee peers
-	// found by address, with no consensus network).
+	// Transport is how the consensus messages travel. There is one: "engine" (the `zbft` capability of the eth p2p server: to the
+	// committee peers found by address; a chain keeps no enode of a staker). The key may be left out; any other value is refused (the
+	// "acn" transport, with the enodes in the staking state, was removed).
 	Transport string `json:"transport,omitempty"`
 
 	SeatSize         *big.Int `json:"seat-size"`          // the coin of one seat, in wei
@@ -1078,9 +1078,14 @@ type ZBFTConfig struct {
 	// beacon (default 10). ReporterShareBps is the share of an equivocation penalty which is the reward of the reporter (default
 	// 1000), paid from the penalty when it is burned. JailTerms is how many terms a guilty staker is out of the committee (default 2).
 	SlashEquivocationBps uint64 `json:"slash-equivocation-bps,omitempty"`
-	SlashRevealBps       uint64 `json:"slash-reveal-bps,omitempty"`
-	ReporterShareBps     uint64 `json:"reporter-share-bps,omitempty"`
-	JailTerms            uint64 `json:"jail-terms,omitempty"`
+	// SlashCorrelationBps is added to the penalty of an equivocation for each other key of the same term which is proved guilty (default
+	// 100), in whichever order they are reported: a cartel which signs two things with many keys pays more for each than one key which
+	// slips, and the penalty is at most the whole stake. With N guilty keys (up to 64 of a term count) a staker owes about
+	// SlashEquivocationBps + (N-1) * SlashCorrelationBps of the stake it had when its key was reported.
+	SlashCorrelationBps uint64 `json:"slash-correlation-bps,omitempty"`
+	SlashRevealBps      uint64 `json:"slash-reveal-bps,omitempty"`
+	ReporterShareBps    uint64 `json:"reporter-share-bps,omitempty"`
+	JailTerms           uint64 `json:"jail-terms,omitempty"`
 
 	Lottery         bool   `json:"lottery,omitempty"`
 	LotteryWinners  uint64 `json:"lottery-winners,omitempty"`
@@ -1155,7 +1160,6 @@ type ZBFTStaker struct {
 	POP          hexutil.Bytes  `json:"pop"`          // the proof of possession of the key, 96 bytes (consensus/zbft/staking.POPMessage)
 	// TermKeys are the keys of the term 0 of the staker when the chain has terms (at least one, at most its seats).
 	TermKeys []ZBFTTermKey `json:"termKeys,omitempty"`
-	Enode    string        `json:"enode"` // with the endpoint of the consensus network (the acn query)
 }
 
 // DefaultZBFTMaxCommitteeSize is the size of the committee when the config has none.
@@ -1181,6 +1185,14 @@ func (c *ZBFTConfig) Slashing() (equivocation, reveal, reporter, jailTerms uint6
 	return
 }
 
+// CorrelationBps is SlashCorrelationBps with its default (100).
+func (c *ZBFTConfig) CorrelationBps() uint64 {
+	if c.SlashCorrelationBps == 0 {
+		return 100
+	}
+	return c.SlashCorrelationBps
+}
+
 // LotteryParams are the expected number of winners of the lottery of a round and the window of the collection, with the defaults.
 func (c *ZBFTConfig) LotteryParams() (winners uint64, windowMS uint64) {
 	winners, windowMS = c.LotteryWinners, c.LotteryWindowMS
@@ -1193,13 +1205,8 @@ func (c *ZBFTConfig) LotteryParams() (winners uint64, windowMS uint64) {
 	return
 }
 
-// EngineTransport says whether the consensus messages go over the engine channel of the eth protocol.
-func (c *ZBFTConfig) EngineTransport() bool {
-	return c != nil && c.Transport == "engine"
-}
-
 func (c *ZBFTConfig) Check() error {
-	if c.SlashEquivocationBps > 10000 || c.SlashRevealBps > 10000 || c.ReporterShareBps > 10000 {
+	if c.SlashEquivocationBps > 10000 || c.SlashRevealBps > 10000 || c.ReporterShareBps > 10000 || c.SlashCorrelationBps > 10000 {
 		return fmt.Errorf("zbft: a penalty or a share is above 100%% (10000 basis points)")
 	}
 	if c.Lottery && c.TermLength == 0 {
@@ -1213,13 +1220,10 @@ func (c *ZBFTConfig) Check() error {
 		if c.TermLength%period != 0 {
 			return fmt.Errorf("zbft: term-length %d is not a multiple of the epoch period %d", c.TermLength, period)
 		}
-		if !c.EngineTransport() {
-			return errors.New("zbft: terms need the engine transport (transport: engine): the reveals of the beacon travel on its channel")
-		}
-		// the seed of the first epoch of a term is known one epoch before it begins: the keys must be closed by then, or a registrant
-		// could grind its keys against the seed
-		if c.TermFreezeBlocks() < period {
-			return fmt.Errorf("zbft: term-freeze %d is shorter than the epoch period %d: the seed of the term would be known before the registration closes", c.TermFreezeBlocks(), period)
+		// The seed of the first epoch E of a term is made from the reveals of the epoch E-2 and known at its end: the keys must be closed
+		// before the first reveal of that epoch is made, or a registrant could grind its keys against the seed (it is two epochs).
+		if c.TermFreezeBlocks() < 2*period {
+			return fmt.Errorf("zbft: term-freeze %d is shorter than two epochs (%d): the registration must close before the reveals which make the seed of the term", c.TermFreezeBlocks(), 2*period)
 		}
 		if c.TermFreezeBlocks() >= c.TermLength {
 			return fmt.Errorf("zbft: term-freeze %d is not shorter than the term %d", c.TermFreezeBlocks(), c.TermLength)
@@ -1233,8 +1237,8 @@ func (c *ZBFTConfig) Check() error {
 		}
 		last := uint64(0)
 		for i, f := range c.RecoveryForks {
-			if f.Block == 0 || f.Block <= last {
-				return fmt.Errorf("zbft: recovery fork %d: the blocks must be above 0 and ascending", i)
+			if f.Block < 2 || f.Block <= last {
+				return fmt.Errorf("zbft: recovery fork %d: the blocks must be above 1 (a fork at the first block is a new genesis) and ascending", i)
 			}
 			last = f.Block
 			if n := len(f.Members); n != 1 && n < 4 {
@@ -1257,8 +1261,8 @@ func (c *ZBFTConfig) Check() error {
 			}
 		}
 	}
-	if c.Transport != "" && c.Transport != "acn" && c.Transport != "engine" {
-		return fmt.Errorf("zbft: transport %q is not acn or engine", c.Transport)
+	if c.Transport != "" && c.Transport != "engine" {
+		return fmt.Errorf("zbft: transport %q is not engine (the acn transport was removed: the chain keeps no enode of a staker)", c.Transport)
 	}
 	if c.SeatSize == nil || c.SeatSize.Sign() <= 0 {
 		return errors.New("zbft: seat-size is needed (the coin of one seat, in wei)")
@@ -1306,13 +1310,6 @@ func (c *ZBFTConfig) Check() error {
 			}
 		} else if len(m.TermKeys) != 0 {
 			return fmt.Errorf("zbft: the staker %s has term keys but the chain has no terms (term-length)", m.Address.Hex())
-		}
-		if c.EngineTransport() {
-			if m.Enode != "" {
-				return fmt.Errorf("zbft: the staker %s has an enode: with the engine transport the chain keeps none", m.Address.Hex())
-			}
-		} else if m.Enode == "" {
-			return fmt.Errorf("zbft: the staker %s has no enode", m.Address.Hex())
 		}
 	}
 	return nil
@@ -1941,7 +1938,7 @@ func (c *ChainConfig) checkCompatible(newcfg *ChainConfig, head *big.Int, headTi
 	if newcfg.MaxCodeSizeChangeBlock != nil && isForkIncompatible(c.MaxCodeSizeChangeBlock, newcfg.MaxCodeSizeChangeBlock, head) {
 		return newBlockCompatError("max code size change fork block", c.MaxCodeSizeChangeBlock, newcfg.MaxCodeSizeChangeBlock)
 	}
-	return nil
+	return c.checkZBFTCompatible(newcfg, head)
 }
 
 //func (c *ChainConfig) GetEnodeWhitelist() []string {

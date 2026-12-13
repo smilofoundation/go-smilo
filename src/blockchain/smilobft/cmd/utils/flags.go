@@ -24,7 +24,6 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
 	"go-smilo/src/blockchain/smilobft/consensus/acn"
-	zbftacn "go-smilo/src/blockchain/smilobft/consensus/zbft/acn"
 	"go-smilo/src/blockchain/smilobft/core/txpool/blobpool"
 	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
@@ -2576,10 +2575,7 @@ func RegisterConsensusService(stack *node.Node, backend *eth.Smilo, netID uint64
 		return
 	}
 	if backend.BlockChain().Config().ZBFT != nil {
-		if !backend.BlockChain().Config().ZBFT.EngineTransport() {
-			zbftacn.New(stack, backend, netID)
-		}
-		return
+		return // ZBFT has no consensus network: its messages travel on the engine channel
 	}
 	if backend.BlockChain().Config().Tendermint == nil {
 		return

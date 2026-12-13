@@ -153,3 +153,22 @@ func TestGenesisTermKeys(t *testing.T) {
 	require.Equal(t, int64(2000), b)
 	require.Zero(t, u)
 }
+
+// Whatever the freeze is, a key is never registered once the seed of the first epoch of its term is made: the registrant would
+// choose its key knowing the draw.
+func TestRegisterTermKeysClosedBySeed(t *testing.T) {
+	p := *termParams
+	p.EpochPeriod, p.TermFreeze = 20, 5 // a freeze which alone would leave the registration open until the block 95
+	db := newMem()
+	a := newActor(t, 0)
+	require.NoError(t, a.bond(t, db, &p, 5))
+	k, _ := newTermKey(t, &p, a.addr, 1)
+	// the term 1 starts at the block 101, in the epoch 5, whose seed is made at the end of the epoch 3 (the block 80)
+	require.Equal(t, uint64(5), p.EpochOf(p.TermStart(1)))
+	setSeed(db, 5, FallbackSeed(GenesisSeed(p.ChainID), 4))
+	requireIs(t, RegisterTermKeys(db, &p, a.addr, 1, 85, []TermKeyInput{k}), ErrTermClosed)
+	// the seed is not made yet in another database: the freeze alone decides
+	db2 := newMem()
+	require.NoError(t, a.bond(t, db2, &p, 5))
+	require.NoError(t, RegisterTermKeys(db2, &p, a.addr, 1, 85, []TermKeyInput{k}))
+}

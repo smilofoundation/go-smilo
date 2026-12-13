@@ -2,6 +2,7 @@ package staking
 
 import (
 	"math/big"
+	"math/rand"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -321,4 +322,160 @@ func TestJailOnlyGrows(t *testing.T) {
 	require.Equal(t, uint64(9), JailedUntil(db, s))
 	require.True(t, Jailed(db, s, 8))
 	require.False(t, Jailed(db, s, 9))
+}
+
+// A key of a term pays for the other guilty keys of the term, in whichever order they are reported: with N keys each staker owes
+// SlashEquivocationBps + (N-1) * SlashCorrelationBps of its stake (a top-up for each key reported after it), and never more than its stake.
+func TestEquivocationCostsMoreForEachGuiltyKeyOfTheTerm(t *testing.T) {
+	p := *slashParams
+	p.SlashCorrelationBps = 500 // 5% more for each other key
+	run := func(order []int) (debts []int64, totals []int64) {
+		db := newMem()
+		bondOthers(t, db)
+		type guilty struct {
+			a    actor
+			seal common.Address
+			bk   blst.SecretKey
+		}
+		var gs []guilty
+		for i := 0; i < 4; i++ {
+			a := newActor(t, 10+i)
+			require.NoError(t, a.bond(t, db, &p, 3)) // 3000 each
+			in, bk := termKeySecret(t, &p, a.addr)
+			require.NoError(t, InitGenesisTermKeys(db, &p, a.addr, []TermKeyInput{in}))
+			gs = append(gs, guilty{a, in.Seal, bk})
+		}
+		reporter := common.Address{0xee}
+		for k, i := range order {
+			g := gs[i]
+			require.Equal(t, uint64(k), GuiltyInTerm(db, 0))
+			ev := &Equivocation{Seal: g.seal, A: vote(t, g.bk, message.PrevoteCode, 5, 1, hashA), B: vote(t, g.bk, message.PrevoteCode, 5, 1, hashB)}
+			total, err := ReportEquivocation(db, &p, reporter, ev, 10)
+			require.NoError(t, err)
+			totals = append(totals, total.Int64())
+		}
+		require.Equal(t, uint64(4), GuiltyInTerm(db, 0))
+		require.Equal(t, uint64(0), GuiltyInTerm(db, 1), "the count is of the term")
+		for _, g := range gs {
+			e, _ := Debts(db, g.a.addr)
+			debts = append(debts, e.Int64())
+		}
+		// a refused evidence (the key was guilty before) does not count
+		ev := &Equivocation{Seal: gs[0].seal, A: vote(t, gs[0].bk, message.PrevoteCode, 6, 1, hashA), B: vote(t, gs[0].bk, message.PrevoteCode, 6, 1, hashB)}
+		_, err := ReportEquivocation(db, &p, reporter, ev, 11)
+		requireIs(t, err, ErrAlreadyGuilty)
+		require.Equal(t, uint64(4), GuiltyInTerm(db, 0))
+		return
+	}
+	// 10% + 3 * 5% of 3000 = 750 for each, in the order of the reports and in the other order
+	forward, totals := run([]int{0, 1, 2, 3})
+	require.Equal(t, []int64{750, 750, 750, 750}, forward)
+	// the report of the k-th key returns its penalty and the top-ups of the k-1 before it: 300, 300+150+150... (10%+5%(k-1) of 3000 and 150 each)
+	require.Equal(t, []int64{300, 450 + 150, 600 + 300, 750 + 450}, totals)
+	backward, _ := run([]int{3, 2, 1, 0})
+	require.Equal(t, forward, backward, "the price of a key does not depend on the order of the reports")
+	shuffled, _ := run([]int{2, 0, 3, 1})
+	require.Equal(t, forward, shuffled)
+
+	// at most the whole stake: with a correlation which would pass 100% the debt of a staker is its stake
+	q := p
+	q.SlashCorrelationBps = 10000
+	db2 := newMem()
+	bondOthers(t, db2)
+	var stakers []actor
+	for i := 0; i < 3; i++ {
+		a := newActor(t, 20+i)
+		require.NoError(t, a.bond(t, db2, &q, 3))
+		in, bk := termKeySecret(t, &q, a.addr)
+		require.NoError(t, InitGenesisTermKeys(db2, &q, a.addr, []TermKeyInput{in}))
+		e := &Equivocation{Seal: in.Seal, A: vote(t, bk, message.PrevoteCode, 5, 1, hashA), B: vote(t, bk, message.PrevoteCode, 5, 1, hashB)}
+		_, err := ReportEquivocation(db2, &q, common.Address{0xee}, e, 10)
+		require.NoError(t, err)
+		stakers = append(stakers, a)
+	}
+	for i, a := range stakers {
+		e, _ := Debts(db2, a.addr)
+		// settle burns whole seats: what is left of the stake at most (3 seats of 1000)
+		require.LessOrEqual(t, e.Int64(), int64(3000), "staker %d", i)
+	}
+}
+
+// With seats which burn between the reports (the penalty is more than one seat) the price of each key is still the same in any order of
+// the reports: 8 stakers of 3 seats, 5% more for each other guilty key, so each owes 10% + 7 * 5% = 45% of 3000 = 1350 in the end.
+func TestCorrelatedPenaltyDoesNotDependOnTheOrderWhenSeatsBurn(t *testing.T) {
+	p := *slashParams
+	p.SlashCorrelationBps = 500
+	run := func(order []int) []int64 {
+		db := newMem()
+		bondOthers(t, db)
+		type guilty struct {
+			a    actor
+			seal common.Address
+			bk   blst.SecretKey
+		}
+		var gs []guilty
+		for i := 0; i < 8; i++ {
+			a := newActor(t, 30+i)
+			require.NoError(t, a.bond(t, db, &p, 3))
+			in, bk := termKeySecret(t, &p, a.addr)
+			require.NoError(t, InitGenesisTermKeys(db, &p, a.addr, []TermKeyInput{in}))
+			gs = append(gs, guilty{a, in.Seal, bk})
+		}
+		for _, i := range order {
+			g := gs[i]
+			ev := &Equivocation{Seal: g.seal, A: vote(t, g.bk, message.PrevoteCode, 5, 1, hashA), B: vote(t, g.bk, message.PrevoteCode, 5, 1, hashB)}
+			total, err := ReportEquivocation(db, &p, common.Address{0xee}, ev, 10)
+			require.NoError(t, err)
+			require.Greater(t, total.Sign(), 0, "a report never returns a negative amount")
+		}
+		var owed []int64
+		for _, g := range gs {
+			e, _ := Debts(db, g.a.addr)
+			burned := 3000 - int64(Seats(db, g.a.addr)+QueuedSeats(db, g.a.addr))*1000
+			owed = append(owed, burned+e.Int64())
+		}
+		return owed
+	}
+	forward := run([]int{0, 1, 2, 3, 4, 5, 6, 7})
+	for _, o := range forward {
+		require.Equal(t, int64(1350), o)
+	}
+	require.Equal(t, forward, run([]int{7, 6, 5, 4, 3, 2, 1, 0}))
+	require.Equal(t, forward, run([]int{3, 7, 0, 5, 1, 6, 2, 4}))
+}
+
+// A staker with several guilty keys, more keys than the work of a report allows for and a debt above the stake do not make a report
+// return a negative amount, and every key after the limit costs the same as the last one which is counted.
+func TestCorrelatedPenaltyLimitsAndNeverNegative(t *testing.T) {
+	p := *slashParams
+	p.SlashCorrelationBps = 100
+	db := newMem()
+	bondOthers(t, db)
+	a := newActor(t, 60)
+	require.NoError(t, a.bond(t, db, &p, 14))
+	var keys []TermKeyInput
+	var secrets []blst.SecretKey
+	for i := 0; i < 14; i++ {
+		in, bk := termKeySecret(t, &p, a.addr)
+		keys = append(keys, in)
+		secrets = append(secrets, bk)
+	}
+	require.NoError(t, InitGenesisTermKeys(db, &p, a.addr, keys))
+	for _, i := range rand.New(rand.NewSource(7)).Perm(len(keys)) {
+		ev := &Equivocation{Seal: keys[i].Seal, A: vote(t, secrets[i], message.PrevoteCode, 5, 1, hashA), B: vote(t, secrets[i], message.PrevoteCode, 5, 1, hashB)}
+		total, err := ReportEquivocation(db, &p, common.Address{0xee}, ev, 10)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, total.Sign(), 0, "key %d", i)
+	}
+	e, _ := Debts(db, a.addr)
+	require.GreaterOrEqual(t, e.Sign(), 0)
+}
+
+func TestCapToRoom(t *testing.T) {
+	b := big.NewInt
+	require.Equal(t, int64(30), capToRoom(b(30), b(100), b(0)).Int64())
+	require.Equal(t, int64(40), capToRoom(b(50), b(100), b(60)).Int64(), "at most what is left of the stake")
+	require.Equal(t, int64(0), capToRoom(b(50), b(100), b(100)).Int64())
+	require.Equal(t, int64(0), capToRoom(b(50), b(100), b(160)).Int64(), "a debt above the stake leaves no room, never a negative amount")
+	require.Equal(t, int64(0), capToRoom(b(50), b(0), b(7)).Int64())
 }

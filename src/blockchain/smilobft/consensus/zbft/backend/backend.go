@@ -3,7 +3,6 @@ package backend
 import (
 	"crypto/ecdsa"
 	"errors"
-	"go-smilo/src/blockchain/smilobft/p2p/enode"
 	"go-smilo/src/blockchain/smilobft/params"
 	"math"
 	"reflect"
@@ -164,9 +163,7 @@ type Backend struct {
 	afdDispatchCh       chan<- events.MessageEventer       // to send events to the fault detector
 	jailingCh           chan common.Address
 
-	zbft                *params.ZBFTConfig             // the config of the genesis (SetStaticMembers)
-	enodes              map[common.Address]*enode.Node // the enodes of the members of the committee (read from the staking state)
-	enodesMu            sync.Mutex
+	zbft                *params.ZBFTConfig // the config of the genesis (SetStaticMembers)
 	proposedBlockHash   common.Hash
 	sealMu              sync.Mutex
 	coreStarting        atomicBool
@@ -193,10 +190,15 @@ type Backend struct {
 	relayStop      chan struct{}       // ends the offer loop
 	reveals        *revealPool         // the reveals of the beacon which were checked
 	revealSending  sync.Map            // the sends of reveals in flight (revealSend): one at a time to a peer for a reveal
+	revealSentAt   sync.Map            // when a reveal was sent to a peer (revealSend -> time.Time): it is sent again after revealResend, until it is on the chain
 	payout         common.Address      // the staker which gets the fees of the blocks of this node (a chain with terms)
 	keyMu          sync.RWMutex        // the keys of the node (address, seal key, BLS key) change with the term
 	termKeys       map[uint64]termSecret
 	relayOnce      sync.Once
+	evidenceMu     sync.Mutex
+	evidenceSender func(data []byte) error        // sends the evidence of an equivocation as a transaction (SetEvidenceSender)
+	guiltyHook     func(seal common.Address) bool // for a test: another answer to "is the key guilty on the chain"
+	evidenceSent   map[[32]byte]struct{}          // the evidence which was sent (by the hash of its data)
 	relayCloseOnce sync.Once
 	vmConfig       *vm.Config
 
@@ -264,9 +266,7 @@ func (sb *Backend) Address() common.Address {
 
 // Broadcast implements tendermint.Backend.Broadcast
 func (sb *Backend) Broadcast(committee *types.Committee, message message.Msg) {
-	if sb.zbft.EngineTransport() {
-		sb.relayStore.remember(message)
-	}
+	sb.relayStore.remember(message)
 	// send to self (directly to Core and FD, no need to verify local messages)
 	go sb.gossiper.Gossip(committee, message, sb.Address())
 	// a goroutine is required here to avoid creating a deadlock, broadcast can be called from the messageEventHandler itself
@@ -286,9 +286,7 @@ func (sb *Backend) AskSync(committee *types.Committee, syncMsg *message.AskSyncM
 
 // Gossip implements tendermint.Backend.Gossip
 func (sb *Backend) Gossip(committee *types.Committee, msg message.Msg, sender common.Address) {
-	if sb.zbft.EngineTransport() {
-		sb.relayStore.remember(msg)
-	}
+	sb.relayStore.remember(msg)
 	sb.gossiper.Gossip(committee, msg, sender)
 }
 
@@ -299,9 +297,7 @@ func (sb *Backend) SlowGossip(committee *types.Committee, msg message.Msg, sende
 	} else {
 		sb.logger.Error("Failed to get clustering threshold, using default", "err", err, "height", msg.H())
 	}
-	if sb.zbft.EngineTransport() {
-		sb.relayStore.remember(msg)
-	}
+	sb.relayStore.remember(msg)
 	sb.gossiper.SlowGossip(committee, msg, sender, clusteringThreshold)
 }
 
@@ -527,20 +523,6 @@ func (sb *Backend) Evidence() []hexutil.Bytes {
 
 func (sb *Backend) CoreState() interfaces.CoreState {
 	return sb.core.CoreState()
-}
-
-// CommitteeEnodes retrieve the list of validators enodes for the current block: the ones of the config of the genesis.
-func (sb *Backend) CommitteeEnodes() []string {
-	epoch, err := sb.blockchain.EpochByHeight(sb.blockchain.CurrentBlock().Number.Uint64())
-	if err != nil {
-		sb.logger.Error("Failed to get the epoch of the head", "err", err)
-		return nil
-	}
-	var out []string
-	for _, n := range sb.EnodesOf(epoch.Committee) {
-		out = append(out, n.String())
-	}
-	return out
 }
 
 // called by tendermint core to dump core state

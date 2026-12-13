@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io/ioutil"
 	"math/big"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/draw"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -39,17 +39,16 @@ const (
 	seatSize            = 1000000000000000000 // one coin
 )
 
-// startZBFT starts the validators of a ZBFT network on real processes: the committee is the one of the genesis, the nodes
-// find each other through the consensus network (ACN) and the enodes of the genesis, and peer on the eth network too.
+// startZBFT starts the validators of a ZBFT network on real processes: the committee is the one of the genesis, the consensus messages
+// travel on the engine channel of the eth protocol, and the validators are eth peers of each other.
 func startZBFT(t *testing.T) *network {
 	return startZBFTWith(t, "")
 }
 
-// startZBFTWith starts the network with a transport of the consensus messages: "" or "acn" (the consensus network) or "engine" (the
-// engine channel of the eth protocol).
+// startZBFTWith starts the network with the transport key of the genesis: "" (left out) or "engine"; the engine channel is the only one.
 func startZBFTWith(t *testing.T, transport string) *network {
 	nw := newNetwork(t)
-	nw.startValidators(writeZBFTGenesisWith(t, nw.dir, nw.nodes, transport), "eth,net,web3,personal,zbft,admin")
+	nw.startValidators(writeZBFTGenesisWith(t, nw.dir, nw.nodes, transport), "eth,net,web3,personal,zbft,zbftadmin,admin")
 	for i, n := range nw.nodes {
 		for _, other := range nw.nodes[i+1:] {
 			url := enode.NewV4(&other.key.PublicKey, []byte{127, 0, 0, 1}, other.p2pPort, other.p2pPort).URLv4()
@@ -170,15 +169,9 @@ func writeZBFTGenesisWith(t *testing.T, dir string, nodes []*node, transport str
 	alloc := map[string]interface{}{}
 	var stakers []map[string]interface{}
 	for _, n := range nodes {
-		// the enode has the endpoint of the consensus network (acn) too
-		url := enode.AppendConsensusEndpoint("127.0.0.1", fmt.Sprint(n.acnPort),
-			enode.NewV4(&n.key.PublicKey, net.ParseIP("127.0.0.1"), n.p2pPort, n.p2pPort).URLv4())
-		key := n.blsKey.PublicKey().Marshal()
-		if transport == "engine" {
-			url = "" // the chain keeps no enode: the consensus messages travel on the engine channel
-		}
+		key := n.blsKey.PublicKey().Marshal() // the chain keeps no enode of a staker: the consensus messages travel on the engine channel
 		stakers = append(stakers, map[string]interface{}{
-			"address": n.address.Hex(), "seats": 1, "consensusKey": hexutil.Encode(key), "enode": url,
+			"address": n.address.Hex(), "seats": 1, "consensusKey": hexutil.Encode(key),
 			"pop": hexutil.Encode(n.blsKey.POPProof(staking.POPMessage(big.NewInt(chainID), n.address, key)).Marshal()),
 		})
 		alloc[n.address.Hex()] = map[string]string{"balance": "0x100000000000000000000000000000000"}
@@ -313,7 +306,7 @@ func enodeOf(n *node) string {
 func TestZBFTEngineTransportThroughRelays(t *testing.T) {
 	nw := newNetwork(t)
 	genesis := writeZBFTGenesisWith(t, nw.dir, nw.nodes, "engine")
-	nw.startValidators(genesis, "eth,net,web3,personal,zbft,admin")
+	nw.startValidators(genesis, "eth,net,web3,personal,zbft,zbftadmin,admin")
 	relays := []*node{startRelay(t, nw, genesis, "r0"), startRelay(t, nw, genesis, "r1")}
 	for _, v := range nw.nodes {
 		for _, r := range relays {
@@ -444,7 +437,7 @@ func startTermNetworkLottery(t *testing.T, termLength uint64, lottery bool) (*ne
 	nw.nodeArgs = func(i int, n *node) []string {
 		return []string{"--zbft.sealkey", terms[i].keyFile, "--zbft.keys", terms[i].keysFile, "--zbft.payout", n.address.Hex()}
 	}
-	nw.startValidators(genesis, "eth,net,web3,personal,zbft,admin")
+	nw.startValidators(genesis, "eth,net,web3,personal,zbft,zbftadmin,admin")
 	for i, n := range nw.nodes {
 		for _, other := range nw.nodes[i+1:] {
 			var added bool
@@ -618,7 +611,17 @@ func TestZBFTEquivocationEvidence(t *testing.T) {
 	require.NoError(t, nw.nodes[0].client.Call(&info, "zbft_getStaker", nw.nodes[accused].address))
 	require.Equal(t, "0x0", info["debtEquivocation"], "no penalty for a bad evidence")
 
-	send(reporter, data, 1)
+	// the node sends it from its own account (the path of the evidence which the node finds: it builds, signs and pools the transaction)
+	require.NoError(t, nw.nodes[reporter].client.Call(nil, "zbftadmin_reportEvidence", hexutil.Bytes(data)))
+	eventually(t, 60*time.Second, "the evidence on the chain", func() error {
+		if err := nw.nodes[0].client.Call(&info, "zbft_getStaker", nw.nodes[accused].address); err != nil {
+			return err
+		}
+		if info["debtEquivocation"] == "0x0" {
+			return fmt.Errorf("not yet")
+		}
+		return nil
+	})
 	require.NoError(t, nw.nodes[0].client.Call(&info, "zbft_getStaker", nw.nodes[accused].address))
 	// one seat of the seat size: 10% of it
 	want := new(big.Int).Div(big.NewInt(seatSize), big.NewInt(10))
@@ -690,6 +693,10 @@ func TestZBFTBeacon(t *testing.T) {
 		for j := i + 1; j < len(seeds); j++ {
 			require.NotEqual(t, seeds[i], seeds[j], "the seeds of the epochs %d and %d", i, j)
 		}
+	}
+	// the reveals are mixed in: the seed of the epoch two ahead is not the fallback (what the chain would make with no reveal)
+	for epoch := uint64(0); epoch+2 < uint64(len(seeds)); epoch++ {
+		require.NotEqual(t, common.Hash(staking.FallbackSeed(draw.Seed(seeds[epoch+1]), epoch)), seeds[epoch+2], "the seed of the epoch %d has no reveal in it", epoch+2)
 	}
 	// nobody missed: no debt and no miss in a row
 	for _, n := range nw.nodes {
@@ -801,4 +808,254 @@ func TestZBFTRecovery(t *testing.T) {
 	require.NoError(t, late.client.Call(&rawLate, "eth_getBlockByNumber", hexutil.EncodeUint64(58), false))
 	require.NoError(t, json.Unmarshal(rawLate, &l))
 	require.Equal(t, a.Hash(), l.Hash(), "the node which synced has the chain of the recovery")
+}
+
+// restartAllGeth stops the geth process of every node (an interrupt: each one closes its database and its WAL) and starts them all again
+// with the same arguments, on the genesis file which is given. The peers are not kept over a restart: they are added again.
+func restartAllGeth(t *testing.T, nw *network, genesis string) {
+	t.Helper()
+	for _, n := range nw.nodes {
+		n.interruptGeth()
+	}
+	for _, n := range nw.nodes {
+		run(t, nw.root, nw.geth, "--datadir", n.dir, "init", genesis)
+		stop, interrupt := startCmd(t, n.dir, "geth-restart.log", []string{"PRIVATE_CONFIG=" + filepath.Join(n.dir, "bb.ipc")}, nw.geth, n.gethArgs...)
+		n.stopGeth, n.interruptGeth = stop, interrupt
+		nw.stops = append(nw.stops, stop)
+	}
+	for i, n := range nw.nodes {
+		n := n
+		eventually(t, 60*time.Second, fmt.Sprintf("rpc endpoint of node %d after the restart", i), func() error {
+			_, err := blockNumber(n.client)
+			return err
+		})
+	}
+	for i, n := range nw.nodes {
+		for _, other := range nw.nodes[i+1:] {
+			var added bool
+			require.NoError(t, n.client.Call(&added, "admin_addPeer", enodeOf(other)))
+		}
+	}
+}
+
+// Every validator is stopped and started again: the chain goes on from the head every node had (the databases and the WALs are the ones
+// of the processes before), all nodes have the same blocks before and after, and nobody is fined for what the stop did (no equivocation,
+// no missed reveal: the windows are by block, not by time).
+func TestZBFTRestartOfAllValidators(t *testing.T) {
+	nw, _ := startTermNetwork(t, 3000)
+	nodes := nw.nodes
+	waitForBlock(t, nodes, 12)
+	before := make([]uint64, len(nodes))
+	for i := range nodes {
+		var err error
+		before[i], err = blockNumber(nodes[i].client)
+		require.NoError(t, err)
+	}
+	restartAllGeth(t, nw, filepath.Join(nw.dir, "genesis.json"))
+	for i := range nodes {
+		number, err := blockNumber(nodes[i].client)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, number+1, before[i], "node %d lost its chain over the restart", i)
+	}
+	const blocks = 50
+	waitForBlock(t, nodes, blocks) // past the first epoch boundary (30), whose end makes the seed from the reveals of the nodes
+	checkZBFTChain(t, nodes, blocks)
+	for _, n := range nodes {
+		var info map[string]interface{}
+		require.NoError(t, nodes[0].client.Call(&info, "zbft_getStaker", n.address))
+		require.Equal(t, "0x0", info["debtEquivocation"], "no equivocation of %s over the restart", n.address.Hex())
+		require.Equal(t, "0x0", info["debtReveal"], "no missed reveal of %s over the restart", n.address.Hex())
+		require.Equal(t, float64(0), info["jailedUntilTerm"])
+	}
+}
+
+// A member which does not reveal is fined: one of the four validators is stopped, the chain goes on with the three, and at the end of an
+// epoch the staker has a debt for the reveal it did not make and a miss in a row; the ones who revealed have neither. The seeds still
+// come from the reveals of the three.
+func TestZBFTBeaconFinesTheMemberWhichDoesNotReveal(t *testing.T) {
+	nw, terms := startTermNetwork(t, 3000)
+	nodes := nw.nodes
+	waitForBlock(t, nodes, 3)
+	nodes[3].stopGeth()
+	alive := nodes[:3]
+	waitForBlock(t, alive, 70) // the epochs 0 and 1 (30 blocks each) are over at 60
+	absent := terms[3].seal.PublicKey
+	var missed uint64
+	require.NoError(t, alive[0].client.Call(&missed, "zbft_getMissed", crypto.PubkeyToAddress(absent)))
+	require.GreaterOrEqual(t, missed, uint64(1), "the member which did not reveal has a miss")
+	var info map[string]interface{}
+	require.NoError(t, alive[0].client.Call(&info, "zbft_getStaker", nodes[3].address))
+	require.NotEqual(t, "0x0", info["debtReveal"], "the member which did not reveal owes the fine")
+	for i := 0; i < 3; i++ {
+		var ok map[string]interface{}
+		require.NoError(t, alive[0].client.Call(&ok, "zbft_getStaker", nodes[i].address))
+		require.Equal(t, "0x0", ok["debtReveal"], "node %d revealed: no fine", i)
+		var m uint64
+		require.NoError(t, alive[0].client.Call(&m, "zbft_getMissed", crypto.PubkeyToAddress(terms[i].seal.PublicKey)))
+		require.Equal(t, uint64(0), m, "node %d revealed: no miss", i)
+	}
+	// the three nodes agree on the chain
+	var ref common.Hash
+	for i, n := range alive {
+		var raw json.RawMessage
+		require.NoError(t, n.client.Call(&raw, "eth_getBlockByNumber", hexutil.EncodeUint64(65), false))
+		var header types.Header
+		require.NoError(t, json.Unmarshal(raw, &header))
+		if i == 0 {
+			ref = header.Hash()
+		}
+		require.Equal(t, ref, header.Hash(), "node %d", i)
+	}
+}
+
+// A recovery fork with four members: two of the four validators are down and the quorum is lost; the operators stop everything and
+// start the four again with a fork whose committee is the four term keys (a fork re-seats a committee: the members are the ones of the
+// config). The chain goes on from the fork block with a quorum of three of the four, the blocks carry the aggregate of three signatures
+// (the one member of the other recovery test has a trivial one), and a node which is new syncs through the fork.
+func TestZBFTRecoveryWithFourMembers(t *testing.T) {
+	nw, terms := startTermNetwork(t, 3000)
+	nodes := nw.nodes
+	waitForBlock(t, nodes, 35)
+	nodes[2].stopGeth()
+	nodes[3].stopGeth()
+	time.Sleep(6 * time.Second)
+	fork := uint64(0)
+	for _, n := range nodes[:2] {
+		head, err := blockNumber(n.client)
+		require.NoError(t, err)
+		if head > fork {
+			fork = head
+		}
+	}
+	fork++ // above the head of every node
+
+	var genesis map[string]interface{}
+	raw, err := os.ReadFile(filepath.Join(nw.dir, "genesis.json"))
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &genesis))
+	var members []map[string]interface{}
+	for i, n := range nodes {
+		members = append(members, map[string]interface{}{
+			"address": crypto.PubkeyToAddress(terms[i].seal.PublicKey).Hex(), "consensusKey": hexutil.Encode(n.blsKey.PublicKey().Marshal()),
+		})
+	}
+	genesis["config"].(map[string]interface{})["zbft"].(map[string]interface{})["recovery-forks"] = []map[string]interface{}{{"block": fork, "members": members}}
+	recovered := filepath.Join(nw.dir, "genesis-recovery.json")
+	writeJSON(t, recovered, genesis)
+	restartAllGeth(t, nw, recovered)
+
+	const last = 58 // the end of the epoch of the fork (blocks 31 to 60)
+	waitForBlock(t, nodes, last)
+	var committee struct{ Members []interface{} }
+	require.NoError(t, nodes[0].client.Call(&committee, "zbft_getCommittee", hexutil.EncodeUint64(fork)))
+	require.Len(t, committee.Members, 4)
+	seals := map[common.Address]bool{}
+	for i := range nodes {
+		seals[crypto.PubkeyToAddress(terms[i].seal.PublicKey)] = true
+	}
+	var ref common.Hash
+	for i, n := range nodes {
+		for number := fork; number <= last; number++ {
+			var raw json.RawMessage
+			require.NoError(t, n.client.Call(&raw, "eth_getBlockByNumber", hexutil.EncodeUint64(number), false))
+			var header types.Header
+			require.NoError(t, json.Unmarshal(raw, &header))
+			signer, err := types.ECRecover(&header)
+			require.NoError(t, err)
+			require.True(t, seals[signer], "block %d is sealed by a member of the fork", number)
+			if number == last {
+				if i == 0 {
+					ref = header.Hash()
+				}
+				require.Equal(t, ref, header.Hash(), "node %d", i)
+			}
+		}
+	}
+	late := startRelay(t, nw, recovered, "late")
+	var added bool
+	require.NoError(t, late.client.Call(&added, "admin_addPeer", enodeOf(nodes[0])))
+	waitForBlock(t, []*node{late}, last)
+	var rawLate json.RawMessage
+	require.NoError(t, late.client.Call(&rawLate, "eth_getBlockByNumber", hexutil.EncodeUint64(last), false))
+	var l types.Header
+	require.NoError(t, json.Unmarshal(rawLate, &l))
+	require.Equal(t, ref, l.Hash(), "the node which synced has the chain of the recovery")
+}
+
+// A partition in two halves of two validators: neither half has the quorum (three of four), so the chain stops on both sides and makes no
+// block; when the halves are connected again the chain goes on, on one chain, and nobody is fined or jailed for the stop.
+func TestZBFTPartitionAndHeal(t *testing.T) {
+	nw, _ := startTermNetwork(t, 3000)
+	nodes := nw.nodes
+	waitForBlock(t, nodes, 8)
+	sides := [][]*node{nodes[:2], nodes[2:]}
+	for _, a := range sides[0] {
+		for _, b := range sides[1] {
+			var removed bool
+			require.NoError(t, a.client.Call(&removed, "admin_removePeer", enodeOf(b)))
+			require.NoError(t, b.client.Call(&removed, "admin_removePeer", enodeOf(a)))
+		}
+	}
+	for i, n := range nodes {
+		n := n
+		eventually(t, 30*time.Second, fmt.Sprintf("the partition of node %d", i), func() error {
+			var peers []struct{ ID string }
+			if err := n.client.Call(&peers, "admin_peers"); err != nil {
+				return err
+			}
+			for _, p := range peers {
+				for _, other := range sides[1-indexOfSide(sides, n)] {
+					if p.ID == enode.PubkeyToIDV4(&other.key.PublicKey).String() {
+						return fmt.Errorf("node %d is still a peer of a node of the other side", i)
+					}
+				}
+			}
+			return nil
+		})
+	}
+	time.Sleep(6 * time.Second) // what was in flight
+	frozen := make([]uint64, len(nodes))
+	for i, n := range nodes {
+		var err error
+		frozen[i], err = blockNumber(n.client)
+		require.NoError(t, err)
+	}
+	time.Sleep(20 * time.Second)
+	for i, n := range nodes {
+		number, err := blockNumber(n.client)
+		require.NoError(t, err)
+		require.Equal(t, frozen[i], number, "node %d made a block in a half without the quorum", i)
+	}
+	// connected again
+	for _, a := range sides[0] {
+		for _, b := range sides[1] {
+			var added bool
+			require.NoError(t, a.client.Call(&added, "admin_addPeer", enodeOf(b)))
+		}
+	}
+	top := frozen[0]
+	for _, f := range frozen {
+		if f > top {
+			top = f
+		}
+	}
+	waitForBlock(t, nodes, top+15)
+	checkZBFTChain(t, nodes, int64(top)+10)
+	for _, n := range nodes {
+		var info map[string]interface{}
+		require.NoError(t, nodes[0].client.Call(&info, "zbft_getStaker", n.address))
+		require.Equal(t, "0x0", info["debtEquivocation"], "no equivocation of %s in the partition", n.address.Hex())
+		require.Equal(t, float64(0), info["jailedUntilTerm"])
+	}
+}
+
+func indexOfSide(sides [][]*node, n *node) int {
+	for i, side := range sides {
+		for _, m := range side {
+			if m == n {
+				return i
+			}
+		}
+	}
+	return -1
 }

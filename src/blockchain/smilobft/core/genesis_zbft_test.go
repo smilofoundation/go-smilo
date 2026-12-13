@@ -1,10 +1,8 @@
 package core
 
 import (
-	"fmt"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
 	"math/big"
-	"net"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -18,7 +16,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
-	"go-smilo/src/blockchain/smilobft/p2p/enode"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/triedb"
 )
@@ -32,9 +29,8 @@ func zbftTestConfig(t *testing.T, n int) *params.ZBFTConfig {
 		require.NoError(t, err)
 		addr := crypto.PubkeyToAddress(nk.PublicKey)
 		key := bk.PublicKey().Marshal()
-		url := enode.AppendConsensusEndpoint("127.0.0.1", fmt.Sprint(30000+i), enode.NewV4(&nk.PublicKey, net.ParseIP("127.0.0.1"), 31000+i, 31000+i).URLv4())
 		cfg.Stakers = append(cfg.Stakers, params.ZBFTStaker{
-			Address: addr, Seats: uint64(i + 1), ConsensusKey: key, Enode: url,
+			Address: addr, Seats: uint64(i + 1), ConsensusKey: key,
 			POP: bk.POPProof(staking.POPMessage(big.NewInt(61), addr, key)).Marshal(),
 		})
 	}
@@ -133,7 +129,6 @@ func TestZBFTGenesisRefusals(t *testing.T) {
 		"no seats":         func(c *params.ZBFTConfig) { c.Stakers[1].Seats = 0 },
 		"short key":        func(c *params.ZBFTConfig) { c.Stakers[1].ConsensusKey = c.Stakers[1].ConsensusKey[:40] },
 		"same key":         func(c *params.ZBFTConfig) { c.Stakers[1].ConsensusKey = c.Stakers[0].ConsensusKey },
-		"no enode":         func(c *params.ZBFTConfig) { c.Stakers[1].Enode = "" },
 		"not a bls point":  func(c *params.ZBFTConfig) { c.Stakers[1].ConsensusKey = make([]byte, 48) },
 		"proof of another": func(c *params.ZBFTConfig) { c.Stakers[1].POP = c.Stakers[0].POP },
 		"no proof":         func(c *params.ZBFTConfig) { c.Stakers[1].POP = make([]byte, 96) },
@@ -158,35 +153,20 @@ func TestZBFTGenesisRefusals(t *testing.T) {
 	require.Error(t, err)
 }
 
-// The transport of the consensus messages: "" and "acn" are the consensus network, "engine" the engine channel of the eth protocol; any
-// other value is refused.
+// The transport of the consensus messages is the engine channel, the only one: the key may be left out or be "engine"; any other value
+// (the removed "acn" among them) is refused, and the genesis keeps no enode of a staker.
 func TestZBFTTransport(t *testing.T) {
 	cfg := zbftTestConfig(t, 4)
-	for transport, want := range map[string]bool{"": false, "acn": false} {
+	for _, transport := range []string{"", "engine"} {
 		cfg.Transport = transport
 		require.NoError(t, cfg.Check(), transport)
-		require.Equal(t, want, cfg.EngineTransport(), transport)
+		g := &Genesis{Config: zbftTestChainConfig(cfg), GasLimit: 30_000_000}
+		require.NotPanics(t, func() { g.ToBlock(nil) }, transport)
 	}
-	// the engine transport keeps no enode: stakers with one are refused, without one are right
-	cfg.Transport = "engine"
-	require.Error(t, cfg.Check(), "an enode with the engine transport")
-	for i := range cfg.Stakers {
-		cfg.Stakers[i].Enode = ""
+	for _, transport := range []string{"acn", "udp"} {
+		cfg.Transport = transport
+		require.Error(t, cfg.Check(), transport)
 	}
-	require.NoError(t, cfg.Check())
-	require.True(t, cfg.EngineTransport())
-	cfg.Stakers[0].Enode = "enode://x"
-	require.Error(t, cfg.Check())
-	cfg.Stakers[0].Enode = ""
-	// and the staking of such a genesis keeps none
-	g := &Genesis{Config: zbftTestChainConfig(cfg), GasLimit: 30_000_000}
-	require.NotPanics(t, func() { g.ToBlock(nil) })
-	cfg.Transport = ""
-	require.Error(t, cfg.Check(), "the consensus network needs the enodes")
-	cfg.Transport = "udp"
-	require.Error(t, cfg.Check())
-	var none *params.ZBFTConfig
-	require.False(t, none.EngineTransport())
 }
 
 // zbftTermConfig is a config with terms: n stakers with one seat each, each with one term key (a seal key and its own BLS key).
@@ -390,4 +370,75 @@ func TestZBFTRecoveryEpochDoesNotTouchItsInput(t *testing.T) {
 	nilCfg, err := ZBFTRecoveryEpoch(nil, in, 30)
 	require.NoError(t, err)
 	require.Same(t, in, nilCfg)
+}
+
+// The committee of a recovery fork is built once (the keys are decoded once) and each call gets a copy: a caller which changes it does not
+// change the next one, and a fork with other members has another committee.
+func TestZBFTRecoveryCommitteeIsCachedAndCopied(t *testing.T) {
+	member := func() params.ZBFTRecoveryMember {
+		nk, err := crypto.GenerateKey()
+		require.NoError(t, err)
+		bk, err := blst.RandKey()
+		require.NoError(t, err)
+		return params.ZBFTRecoveryMember{Address: crypto.PubkeyToAddress(nk.PublicKey), ConsensusKey: bk.PublicKey().Marshal()}
+	}
+	f := &params.ZBFTRecoveryFork{Block: 10, Members: []params.ZBFTRecoveryMember{member()}}
+	a, err := ZBFTRecoveryCommittee(f)
+	require.NoError(t, err)
+	b, err := ZBFTRecoveryCommittee(f)
+	require.NoError(t, err)
+	require.NotSame(t, a, b)
+	require.True(t, a.Equal(b))
+	want := b.Copy()
+	for _, changed := range []*types.Committee{a, b} { // the first call builds, the second one is served from the cache
+		changed.Members[0].VotingPower.SetInt64(99)
+		changed.Members[0].ConsensusKeyBytes[0] ^= 0xff
+	}
+	c, err := ZBFTRecoveryCommittee(f)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), c.Members[0].VotingPower.Int64(), "a change of a copy does not reach the next call")
+	require.True(t, c.Equal(want))
+	// changed in place: another committee
+	f.Members[0] = member()
+	d, err := ZBFTRecoveryCommittee(f)
+	require.NoError(t, err)
+	require.False(t, d.Equal(c))
+	require.Equal(t, f.Members[0].Address, d.Members[0].Address)
+}
+
+// A node which has blocks takes a new genesis file (geth init) only when it is a recovery fork above its head: a change of the parameters,
+// or of a fork the chain has already reached, is refused (the second with the block to rewind to).
+func TestZBFTSetupGenesisOfAChainWithBlocks(t *testing.T) {
+	cfg, _, _ := zbftTermConfig(t, 4, 4)
+	newGenesis := func(forks ...params.ZBFTRecoveryFork) *Genesis {
+		c := *cfg
+		c.RecoveryForks = forks
+		return &Genesis{Config: zbftTestChainConfig(&c), GasLimit: 30_000_000}
+	}
+	db := rawdb.NewMemoryDatabase()
+	tdb := triedb.NewDatabase(db, triedb.HashDefaults)
+	_, _, err := SetupGenesisBlock(db, tdb, newGenesis())
+	require.NoError(t, err)
+	head := &types.Header{Number: big.NewInt(5), Difficulty: big.NewInt(1)}
+	rawdb.WriteHeader(db, head)
+	rawdb.WriteHeadHeaderHash(db, head.Hash())
+
+	member := params.ZBFTRecoveryMember{Address: common.Address{1}, ConsensusKey: cfg.Stakers[0].ConsensusKey}
+	// a fork above the head: taken
+	_, _, err = SetupGenesisBlock(db, tdb, newGenesis(params.ZBFTRecoveryFork{Block: 6, Members: []params.ZBFTRecoveryMember{member}}))
+	require.NoError(t, err)
+	// the same file again: taken
+	_, _, err = SetupGenesisBlock(db, tdb, newGenesis(params.ZBFTRecoveryFork{Block: 6, Members: []params.ZBFTRecoveryMember{member}}))
+	require.NoError(t, err)
+	// moved to a block the head has reached: refused, rewind to the block before it
+	_, _, err = SetupGenesisBlock(db, tdb, newGenesis(params.ZBFTRecoveryFork{Block: 4, Members: []params.ZBFTRecoveryMember{member}}))
+	compat, ok := err.(*params.ConfigCompatError)
+	require.True(t, ok, "got %v", err)
+	require.Equal(t, uint64(3), compat.RewindToBlock)
+	// a change of a parameter: refused
+	changed := newGenesis(params.ZBFTRecoveryFork{Block: 6, Members: []params.ZBFTRecoveryMember{member}})
+	changed.Config.ZBFT.Lottery = true
+	_, _, err = SetupGenesisBlock(db, tdb, changed)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "can not change")
 }

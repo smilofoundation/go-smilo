@@ -19,15 +19,20 @@ import (
 // and nobody can claim it. The balance of the account is at least bonded + unbonding + burned + pool.
 
 const (
-	kDebt   = 17 // (staker, class) -> the debt in wei
-	kJail   = 18 // staker -> the term until which it is out of the committee (exclusive)
-	kGuilty = 19 // seal address -> 1 once proved guilty of an equivocation
-	kCredit = 20 // reporter -> the reward it earned and has not claimed
+	kDebt        = 17 // (staker, class) -> the debt in wei
+	kJail        = 18 // staker -> the term until which it is out of the committee (exclusive)
+	kGuilty      = 19 // seal address -> 1 once proved guilty of an equivocation
+	kGuiltyList  = 26 // (term, i) -> the staker of the i-th guilty key of the term; (term, maxCorrelated+i) -> its stake when it was reported (the first maxCorrelated keys)
+	kGuiltyCount = 25 // term -> the number of keys of the term proved guilty (23 is the seed, 24 the recovery mark)
+	kCredit      = 20 // reporter -> the reward it earned and has not claimed
 
 	debtEquivocation = 0
 	debtReveal       = 1
 
 	bps = 10000
+
+	// maxCorrelated is how many guilty keys of a term raise the penalty of the others (the work of a report is bounded by it).
+	maxCorrelated = 64
 )
 
 var ErrNoSuchDebt = errors.New("staking: no such debt")

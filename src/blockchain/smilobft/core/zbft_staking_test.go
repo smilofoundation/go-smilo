@@ -3,7 +3,6 @@ package core
 import (
 	"github.com/ethereum/go-ethereum/common"
 	"math/big"
-	"net"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/crypto"
@@ -15,18 +14,15 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
-	"go-smilo/src/blockchain/smilobft/p2p/enode"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/triedb"
 )
 
-// bondInput is the input of a first bond: the flag, the key, the proof, the enode.
-func bondInput(key, pop []byte, enodeURL string) []byte {
+// bondInput is the input of a first bond: the flag, the key, the proof.
+func bondInput(key, pop []byte) []byte {
 	in := []byte{vm.StakingOpBond, 1}
 	in = append(in, key...)
-	in = append(in, pop...)
-	in = append(in, byte(len(enodeURL)>>8), byte(len(enodeURL)))
-	return append(in, enodeURL...)
+	return append(in, pop...)
 }
 
 func unbondInput(seats uint64) []byte {
@@ -51,8 +47,6 @@ func TestZBFTStakingThroughTheEVM(t *testing.T) {
 	require.NoError(t, err)
 	key := bk.PublicKey().Marshal()
 	pop := bk.POPProof(staking.POPMessage(big.NewInt(61), userAddr, key)).Marshal()
-	nk, _ := crypto.GenerateKey()
-	url := enode.AppendConsensusEndpoint("127.0.0.1", "30099", enode.NewV4(&nk.PublicKey, net.ParseIP("127.0.0.1"), 31099, 31099).URLv4())
 
 	funds := new(big.Int).Mul(big.NewInt(1e18), big.NewInt(1000))
 	g := &Genesis{Config: chainCfg, GasLimit: 190_000_000, Alloc: types.GenesisAlloc{userAddr: {Balance: funds}}}
@@ -72,9 +66,9 @@ func TestZBFTStakingThroughTheEVM(t *testing.T) {
 		b.SetMixDigest(common.Hash{}) // the engine of this test is the faker: its blocks are not ZBFT blocks
 		switch i {
 		case 0: // bond two seats
-			send(b, 2*seat, bondInput(key, pop, url))
+			send(b, 2*seat, bondInput(key, pop))
 		case 1: // half a seat: refused, the coin stays with the sender
-			send(b, 500, bondInput(nil, nil, ""))
+			send(b, 500, bondInput(nil, nil))
 		case 2: // a plain transfer with no operation: refused, no donation
 			send(b, 7, nil)
 		case 3: // unbond one seat

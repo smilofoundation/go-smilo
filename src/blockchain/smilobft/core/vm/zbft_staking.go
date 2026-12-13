@@ -20,8 +20,8 @@ import (
 //
 // The input is an operation byte and its fields:
 //
-//	0x01 bond:   flag (1 byte: 1 = first bond), then if flag is 1: consensus key (48), proof of possession (96), the length
-//	             of the enode (2 bytes, big endian) and the enode; the value of the call is the coin of the seats
+//	0x01 bond:   flag (1 byte: 1 = first bond), then if flag is 1: consensus key (48) and proof of possession (96) (the chain
+//	             keeps no enode); the value of the call is the coin of the seats
 //	0x02 unbond: the number of seats (8 bytes, big endian), no value
 //	0x03 claim:  nothing, no value
 //	0x04 term keys: the term (8 bytes), the number of keys n (1 byte), then n times: seal address (20), BLS key (48), proof of
@@ -97,7 +97,6 @@ func (evm *EVM) runZBFTStaking(caller common.Address, input []byte, gas uint64, 
 			return revertWith(gas, errStakingInput)
 		}
 		var key, pop []byte
-		var enode string
 		rest := input[2:]
 		switch input[1] {
 		case 0:
@@ -105,19 +104,14 @@ func (evm *EVM) runZBFTStaking(caller common.Address, input []byte, gas uint64, 
 				return revertWith(gas, errStakingInput)
 			}
 		case 1:
-			if len(rest) < 48+96+2 {
+			if len(rest) != 48+96 {
 				return revertWith(gas, errStakingInput)
 			}
 			key, pop = rest[:48], rest[48:144]
-			n := int(rest[144])<<8 | int(rest[145])
-			if (n == 0 && !p.NoEnode) || n > staking.MaxEnodeSize || len(rest) != 146+n {
-				return revertWith(gas, errStakingInput)
-			}
-			enode = string(rest[146:])
 		default:
 			return revertWith(gas, errStakingInput)
 		}
-		if err := staking.Bond(db, p, caller, value.ToBig(), key, pop, enode); err != nil {
+		if err := staking.Bond(db, p, caller, value.ToBig(), key, pop); err != nil {
 			return revertWith(gas, err)
 		}
 		evm.stakingLog(stakingBondTopic, caller, value.ToBig())

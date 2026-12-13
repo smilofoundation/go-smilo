@@ -73,11 +73,6 @@ func (api *API) GetContractABI() *abi.ABI {
 	return api.tendermint.GetContractABI()
 }
 
-// Get current white list
-func (api *API) GetCommitteeEnodes() []string {
-	return api.tendermint.CommitteeEnodes()
-}
-
 // Get current tendermint's core state
 func (api *API) GetCoreState() interfaces.CoreState {
 	return api.tendermint.CoreState()
@@ -132,6 +127,9 @@ type BeaconInfo struct {
 	Seed    common.Hash `json:"seed"`
 	Known   bool        `json:"known"`
 	Reveals []uint64    `json:"reveals"` // the indexes of the members which revealed in the epoch
+	// Pruned says the epoch is over: its reveals were deleted from the state when the seed was made from them (they are in the headers of
+	// the epoch), so Reveals is empty and says nothing.
+	Pruned bool `json:"pruned"`
 }
 
 // GetBeacon is the seed of an epoch and the members who revealed in it so far (the committee is the one of the head).
@@ -141,6 +139,9 @@ func (api *API) GetBeacon(epoch uint64) (*BeaconInfo, error) {
 		return nil, err
 	}
 	out := &BeaconInfo{Reveals: []uint64{}}
+	if cur := api.tendermint.stakingParams().EpochOf(api.tendermint.blockchain.CurrentBlock().Number.Uint64() + 1); api.tendermint.zbft.Terms() && epoch < cur {
+		out.Pruned = true
+	}
 	if seed, ok := staking.SeedOf(db, epoch); ok {
 		out.Seed, out.Known = common.Hash(seed), true
 	}
@@ -169,4 +170,50 @@ func (api *API) GetMissed(seal common.Address) (uint64, error) {
 		return 0, err
 	}
 	return staking.Missed(db, seal), nil
+}
+
+// AdminAPI is what an operator of the node does with its account: the namespace `zbftadmin`, which is not in the default list of modules.
+type AdminAPI struct {
+	tendermint *Backend
+}
+
+// ReportEvidence sends the evidence (the data of a transaction to the staking account: 0x05 and the encoding, as `zbft_getEvidence` lists
+// it) from the account of the node, the way the node does for the evidence it finds. The evidence is checked against the head first
+// (signatures, the key, the window), a key which is guilty already is refused, and a piece which was sent is not sent again: the call
+// spends the gas of the node only for evidence which the chain will take. The reward of the reporter goes to the account of the node.
+func (api *AdminAPI) ReportEvidence(data hexutil.Bytes) error {
+	sb := api.tendermint
+	if len(data) < 2 || data[0] != 0x05 {
+		return fmt.Errorf("not the data of an evidence")
+	}
+	ev, err := staking.DecodeEvidence(data[1:])
+	if err != nil {
+		return err
+	}
+	sb.evidenceMu.Lock()
+	send := sb.evidenceSender
+	sb.evidenceMu.Unlock()
+	if send == nil {
+		return fmt.Errorf("the node has no account to send it from")
+	}
+	head := sb.blockchain.CurrentBlock()
+	db, _, err := sb.blockchain.StateAt(head.Root)
+	if err != nil {
+		return err
+	}
+	if sb.guiltyOnChain(db, ev.Seal) {
+		return staking.ErrAlreadyGuilty
+	}
+	if _, err := staking.CheckEvidence(db, sb.stakingParams(), ev, head.Number.Uint64()+1); err != nil {
+		return err
+	}
+	key := sealKey(ev.Seal)
+	if !sb.claimEvidence(key) {
+		return fmt.Errorf("evidence against this key was sent already")
+	}
+	if err := send(data); err != nil {
+		sb.releaseEvidence(key)
+		return err
+	}
+	return nil
 }

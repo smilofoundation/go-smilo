@@ -385,6 +385,12 @@ func SetupGenesisBlockWithOverride(db ethdb.Database, triedb *triedb.Database, g
 	if head == nil {
 		return newcfg, stored, fmt.Errorf("missing head header")
 	}
+	if height != 0 && (storedcfg.ZBFT != nil || newcfg.ZBFT != nil) {
+		// the parameters of a ZBFT chain which has blocks can not change (the recovery forks have their own rule in CheckCompatible)
+		if err := storedcfg.ZBFT.CheckChange(newcfg.ZBFT); err != nil {
+			return newcfg, stored, err
+		}
+	}
 	compatErr := storedcfg.CheckCompatible(newcfg, height, head.Time, GetIsSmiloEIP155Activated(db))
 	if compatErr != nil && ((height != 0 && compatErr.RewindToBlock != 0) || (head.Time != 0 && compatErr.RewindToTime != 0)) {
 		return newcfg, stored, compatErr
