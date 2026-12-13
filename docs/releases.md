@@ -125,3 +125,4 @@
   - `v1.17.11.8`: MonadBFT consensus engine (`monadbft`, chained, tail-forking resistance) (go-ethereum 1.17.11, Autonity stays 1.1.2)
   - `v1.17.11.9`: Fast-HotStuff consensus engine (`fasthotstuff`, chained, the Jolteon engine with the Fast-HotStuff view change) (go-ethereum 1.17.11, Autonity stays 1.1.2)
   - `v1.17.11.10`: proof of work back (`pow`: Ethash, or Etchash from a fork block; an Ethereum chain: `noSmiloPay`) (go-ethereum 1.17.11, Autonity stays 1.1.2)
+  - `v1.17.11.11`: ZBFT consensus engine (`zbft`: Tendermint with native staking, term keys, a drawn committee, a beacon, evidence and penalties, a recovery fork) (go-ethereum 1.17.11, Autonity stays 1.1.2)
