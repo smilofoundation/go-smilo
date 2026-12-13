@@ -47,6 +47,7 @@ func New(backend interfaces.Backend, services *interfaces.Services, address comm
 		validRound:             -1,
 		curRoundMessages:       roundMessage,
 		proposeTimeout:         NewTimeout(Propose, logger),
+		lotteryTimeout:         NewTimeout(Propose, logger),
 		prevoteTimeout:         NewTimeout(Prevote, logger),
 		precommitTimeout:       NewTimeout(Precommit, logger),
 		newHeight:              time.Now(),
@@ -171,6 +172,8 @@ type Core struct {
 	validValue  *types.Block
 
 	proposeTimeout   *Timeout
+	lotteryTimeout   *Timeout // the window of the collection of the proposals of the lottery
+	ticket           *lotteryTicket
 	prevoteTimeout   *Timeout
 	precommitTimeout *Timeout
 
@@ -402,9 +405,19 @@ func (c *Core) StartRound(ctx context.Context, round int64) {
 	c.SetStep(ctx, Propose)
 	c.logger.Info("Starting new Round", "Height", c.Height(), "Round", round)
 
+	c.drawLottery()
+	lottery := c.lotteryOn()
+	// With the lottery every node waits for the proposals, whether it proposes or not (the one which cannot is not the only
+	// one to propose, and the one which can may have no candidate block).
+	if lottery {
+		timeoutDuration := c.timeoutPropose(round)
+		c.syncState.updateSyncTimeout(timeoutDuration)
+		c.proposeTimeout.ScheduleTimeout(timeoutDuration, round, c.Height(), c.onTimeoutPropose)
+	}
+
 	// If the node is the proposer for this round then it would propose validValue or a new block, otherwise,
 	// proposeTimeout is started, where the node waits for a proposal from the proposer of the current round.
-	if c.IsProposer() {
+	if c.canPropose() {
 		// validValue and validRound represent a block they received a quorum of prevote and the round quorum was
 		// received, respectively. If the block is not committed in that round then the round is changed.
 		// The new proposer will chose the validValue, if present, which was set in one of the previous rounds otherwise
@@ -420,7 +433,7 @@ func (c *Core) StartRound(ctx context.Context, round int64) {
 				c.proposer.SendProposal(ctx, newValue)
 			}
 		}
-	} else {
+	} else if !lottery {
 		timeoutDuration := c.timeoutPropose(round)
 		c.syncState.updateSyncTimeout(timeoutDuration)
 		c.proposeTimeout.ScheduleTimeout(timeoutDuration, round, c.Height(), c.onTimeoutPropose)
@@ -477,6 +490,9 @@ func (c *Core) setInitialState(r int64) {
 	}
 
 	c.proposeTimeout.Reset(Propose)
+	if c.lotteryTimeout != nil {
+		c.lotteryTimeout.Reset(Propose)
+	}
 	c.prevoteTimeout.Reset(Prevote)
 	c.precommitTimeout.Reset(Precommit)
 
@@ -551,6 +567,10 @@ func (c *Core) SetStep(ctx context.Context, step Step) {
 func (c *Core) stopAllTimeouts() {
 	if err := c.proposeTimeout.StopTimer(); err != nil {
 		c.logger.Debug("Cannot stop propose timer", "c.step", c.step, "err", err)
+	}
+	// the window of the lottery ends with the propose step (and it is not running when a round starts: Reset stopped it)
+	if c.lotteryTimeout != nil {
+		_ = c.lotteryTimeout.StopTimer()
 	}
 	if err := c.prevoteTimeout.StopTimer(); err != nil {
 		c.logger.Debug("Cannot stop prevote timer", "c.step", c.step, "err", err)

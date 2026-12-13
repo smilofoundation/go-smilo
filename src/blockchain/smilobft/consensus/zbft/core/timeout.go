@@ -26,6 +26,8 @@ type TimeoutEvent struct {
 	RoundWhenCalled  int64
 	HeightWhenCalled *big.Int
 	Step             Step // Propose,Prevote,Precommit
+	// Lottery marks the end of the window in which the proposals of the lottery are collected (the step is Propose)
+	Lottery bool
 }
 
 type Timeout struct {

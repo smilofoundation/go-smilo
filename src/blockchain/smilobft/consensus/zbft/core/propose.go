@@ -27,7 +27,7 @@ func (c *Proposer) SendProposal(_ context.Context, block *types.Block) {
 	if c.Height().Cmp(block.Number()) != 0 {
 		panic("proposal block height incorrect")
 	}
-	if !c.IsProposer() {
+	if !c.canPropose() {
 		panic("not proposer")
 	}
 
@@ -53,7 +53,8 @@ func (c *Proposer) SendProposal(_ context.Context, block *types.Block) {
 	if !c.walGuard(c.Round(), message.ProposalCode, block.Hash()) {
 		return
 	}
-	proposal := message.NewPropose(c.Round(), c.Height().Uint64(), c.validRound, block, c.backend.Sign, self)
+	vrfKey, vrfProof := c.lotteryProof()
+	proposal := message.NewProposeVRF(c.Round(), c.Height().Uint64(), c.validRound, block, c.backend.Sign, self, vrfKey, vrfProof)
 	c.sentProposal = true
 	c.backend.SetProposedBlockHash(block.Hash())
 	c.LogProposalMessageEvent("MessageEvent(Proposal): Sent", proposal)
@@ -81,22 +82,38 @@ func (c *Proposer) HandleProposal(ctx context.Context, proposal *message.Propose
 	// proposal is either for current round or old round
 	roundMessages := c.messages.GetOrCreate(proposal.R())
 
-	// if we already have a proposal for this round - ignore
-	// the first proposal sent by the sender in a round is always the only one we consider.
-	if roundMessages.Proposal() != nil {
-		return constants.ErrAlreadyHaveProposal
-	}
+	lottery := c.lotteryOn()
+	if lottery {
+		// the first proposal of a signer in a round is the only one we consider, there can be one per winner of the lottery
+		if roundMessages.HasProposalFrom(proposal.Signer()) {
+			return constants.ErrAlreadyHaveProposal
+		}
+		if err := c.lotteryAccept(proposal); err != nil {
+			c.logger.Warn("Ignoring proposal of the lottery", "signer", proposal.Signer(), "err", err)
+			return constants.ErrNotFromProposer
+		}
+	} else {
+		// if we already have a proposal for this round - ignore
+		// the first proposal sent by the sender in a round is always the only one we consider.
+		if roundMessages.Proposal() != nil {
+			return constants.ErrAlreadyHaveProposal
+		}
 
-	// check if proposal comes from the correct proposer for pair (h,r)
-	if !c.IsFromProposer(proposal.R(), proposal.Signer()) {
-		c.logger.Warn("Ignoring proposal from non-proposer", "signer", proposal.Signer())
-		return constants.ErrNotFromProposer
+		// check if proposal comes from the correct proposer for pair (h,r)
+		if !c.IsFromProposer(proposal.R(), proposal.Signer()) {
+			c.logger.Warn("Ignoring proposal from non-proposer", "signer", proposal.Signer())
+			return constants.ErrNotFromProposer
+		}
 	}
 
 	if proposal.R() < c.Round() {
 		// old round proposal, check if we have quorum precommits on it
 		// Save it, but do not verify the proposal yet unless we have enough precommits for it.
-		roundMessages.SetProposal(proposal, false)
+		if lottery {
+			roundMessages.AddProposal(proposal, false)
+		} else {
+			roundMessages.SetProposal(proposal, false)
+		}
 
 		// Line 49 in Algorithm 1 of The latest gossip on BFT consensus
 		// check if we have a quorum of precommits for this proposal
@@ -148,7 +165,8 @@ func (c *Proposer) HandleProposal(ctx context.Context, proposal *message.Propose
 		// Proposal is invalid here, we need to prevote nil.
 		// However, we may have already sent a prevote nil in the past without having processed the proposal
 		// because of a timeout, so we need to check if we are still in the Propose step.
-		if c.step == Propose {
+		// (with the lottery another winner may have a valid proposal: the timeout of the step prevotes nil if none comes)
+		if c.step == Propose && !lottery {
 			c.prevoter.SendPrevote(ctx, true)
 			// do not to accept another proposal in current round
 			c.SetStep(ctx, Prevote)
@@ -160,7 +178,11 @@ func (c *Proposer) HandleProposal(ctx context.Context, proposal *message.Propose
 	// notify miner
 	go c.Backend().ProposalVerified(proposal.Block())
 	// Set the proposal for the current round
-	c.curRoundMessages.SetProposal(proposal, true)
+	if lottery {
+		c.curRoundMessages.AddProposal(proposal, true)
+	} else {
+		c.curRoundMessages.SetProposal(proposal, true)
+	}
 	c.LogProposalMessageEvent("MessageEvent(Proposal): Received", proposal)
 
 	// check upon conditions for current round proposal
@@ -184,7 +206,7 @@ func (c *Proposer) HandleNewCandidateBlockMsg(ctx context.Context, candidateBloc
 
 	// if current node is the proposer of current height and current round at step PROPOSE without available candidate
 	// block sent before, if the incoming candidate block is the one it missed, send it now.
-	if c.IsProposer() && c.step == Propose && !c.sentProposal && c.Height().Cmp(number) == 0 {
+	if c.canPropose() && c.step == Propose && !c.sentProposal && c.Height().Cmp(number) == 0 {
 		c.logger.Debug("NewCandidateBlockEvent: Sending proposal that was missed before", "number", number.Uint64())
 		c.proposer.SendProposal(ctx, candidateBlock)
 	}

@@ -71,7 +71,16 @@ func (c *Precommiter) HandlePrecommit(ctx context.Context, precommit *message.Pr
 		}
 
 		// Line 49 in Algorithm 1 of The latest gossip on BFT consensus
-		_ = c.quorumPrecommitsCheck(ctx, oldRoundProposal, roundMessages.IsProposalVerified())
+		if c.lotteryOn() {
+			// the quorum can be on any of the proposals of the round
+			for _, p := range roundMessages.Proposals() {
+				if c.quorumPrecommitsCheck(ctx, p, roundMessages.IsProposalVerifiedFor(p.Block().Hash())) {
+					break
+				}
+			}
+		} else {
+			_ = c.quorumPrecommitsCheck(ctx, oldRoundProposal, roundMessages.IsProposalVerified())
+		}
 		return errors.Join(constants.ErrOldRoundMessage, redundancyError(precommitContributed))
 	}
 

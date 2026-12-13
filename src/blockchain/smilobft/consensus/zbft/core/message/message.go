@@ -74,6 +74,11 @@ type Propose struct {
 	// populated at PreValidate phase
 	signerIndex int      // index of the signer in the committee
 	power       *big.Int // power of signer
+	// the proof of the lottery of the proposer (consensus/zbft/core/lottery.go): the public key of the seal key of the member (33 bytes,
+	// compressed) and the proof of its VRF; empty on a chain with no lottery. The output is known when the proof was checked.
+	vrfKey    []byte
+	vrfProof  []byte
+	vrfOutput []byte
 	base
 }
 
@@ -91,6 +96,50 @@ type extPropose struct {
 	// If tampered with, the signature will fail anyways because we will fetch the wrong key.
 	Signer    common.Address
 	Signature *blst.BlsSignature
+	// the lottery of the proposer, when the chain has one (covered by the signature)
+	VRFKey   []byte `rlp:"optional"`
+	VRFProof []byte `rlp:"optional"`
+}
+
+// Sizes of the proof of the lottery: a compressed key of secp256k1 and the proof of consensus/sport/vrf (gamma 33, c 16, s 32).
+const (
+	VRFKeySize   = 33
+	VRFProofSize = 81
+)
+
+// proposalSignaturePayload is what the signature of a proposal covers: the lottery proof when it has one.
+func proposalSignaturePayload(round uint64, height uint64, validRound uint64, isNil bool, block common.Hash, vrfKey, vrfProof []byte) []byte {
+	items := []interface{}{ProposalCode, round, height, validRound, isNil, block}
+	if len(vrfProof) > 0 {
+		items = append(items, vrfKey, vrfProof)
+	}
+	out, _ := rlp.EncodeToBytes(items)
+	return out
+}
+
+// HasVRF says whether the proposal carries the proof of a lottery.
+func (p *Propose) HasVRF() bool { return len(p.vrfProof) > 0 }
+
+// VRFKey is the public key of the seal key which won the lottery, VRFProof the proof.
+func (p *Propose) VRFKey() []byte   { return p.vrfKey }
+func (p *Propose) VRFProof() []byte { return p.vrfProof }
+
+// SetVRFOutput is called by the core when it has checked the proof: the output decides which of several proposals of a round is the
+// best.
+func (p *Propose) SetVRFOutput(out []byte) { p.vrfOutput = append([]byte(nil), out...) }
+
+// Rank is the order of the proposals of a round: the smaller is the better one. A proposal with no checked output is the worst.
+func (p *Propose) Rank() [32]byte {
+	if len(p.vrfOutput) == 0 {
+		var worst [32]byte
+		for i := range worst {
+			worst[i] = 0xff
+		}
+		return worst
+	}
+	var r [32]byte
+	copy(r[:], autcrypto.Hash(p.vrfOutput).Bytes())
+	return r
 }
 
 func (p *Propose) Code() uint8 {
@@ -125,6 +174,11 @@ func (p *Propose) ToLight() *LightProposal {
 }
 
 func NewPropose(r int64, h uint64, vr int64, block *types.Block, signer Signer, self *types.CommitteeMember) *Propose {
+	return NewProposeVRF(r, h, vr, block, signer, self, nil, nil)
+}
+
+// NewProposeVRF is a proposal with the proof of the lottery of its proposer.
+func NewProposeVRF(r int64, h uint64, vr int64, block *types.Block, signer Signer, self *types.CommitteeMember, vrfKey, vrfProof []byte) *Propose {
 	isValidRoundNil := false
 	validRound := uint64(0)
 	if vr == -1 {
@@ -134,7 +188,7 @@ func NewPropose(r int64, h uint64, vr int64, block *types.Block, signer Signer, 
 	}
 
 	// Calculate signature first
-	signaturePayload, _ := rlp.EncodeToBytes([]interface{}{ProposalCode, uint64(r), h, validRound, isValidRoundNil, block.Hash()})
+	signaturePayload := proposalSignaturePayload(uint64(r), h, validRound, isValidRoundNil, block.Hash(), vrfKey, vrfProof)
 	signatureInput := autcrypto.Hash(signaturePayload)
 	signature := signer(signatureInput)
 
@@ -149,6 +203,8 @@ func NewPropose(r int64, h uint64, vr int64, block *types.Block, signer Signer, 
 		ProposalBlock:   block,
 		Signer:          validator,
 		Signature:       signature.(*blst.BlsSignature),
+		VRFKey:          vrfKey,
+		VRFProof:        vrfProof,
 	})
 
 	return &Propose{
@@ -157,6 +213,8 @@ func NewPropose(r int64, h uint64, vr int64, block *types.Block, signer Signer, 
 		signer:      validator,
 		signerIndex: int(self.Index),
 		power:       self.VotingPower,
+		vrfKey:      vrfKey,
+		vrfProof:    vrfProof,
 		base: base{
 			height:         h,
 			round:          r,
@@ -206,6 +264,10 @@ func (p *Propose) DecodeRLP(s *rlp.Stream) error {
 	if ext.ProposalBlock.HasCommitInformation() {
 		return constants.ErrInvalidMessage
 	}
+	// the proof of the lottery: both or none, of the right size
+	if (len(ext.VRFKey) != 0 || len(ext.VRFProof) != 0) && (len(ext.VRFKey) != VRFKeySize || len(ext.VRFProof) != VRFProofSize) {
+		return constants.ErrInvalidMessage
+	}
 	if ext.IsValidRoundNil {
 		if ext.ValidRound != 0 {
 			return constants.ErrInvalidMessage
@@ -224,8 +286,9 @@ func (p *Propose) DecodeRLP(s *rlp.Stream) error {
 	p.signer = ext.Signer
 	p.signature = ext.Signature
 	p.payload = payload
+	p.vrfKey, p.vrfProof, p.vrfOutput = ext.VRFKey, ext.VRFProof, nil
 	// precompute hash and signature hash
-	signaturePayload, _ := rlp.EncodeToBytes([]interface{}{ProposalCode, ext.Round, ext.Height, ext.ValidRound, ext.IsValidRoundNil, p.block.Hash()})
+	signaturePayload := proposalSignaturePayload(ext.Round, ext.Height, ext.ValidRound, ext.IsValidRoundNil, p.block.Hash(), ext.VRFKey, ext.VRFProof)
 	p.signatureInput = autcrypto.Hash(signaturePayload)
 	p.hash = autcrypto.Hash(payload)
 	p.verified = false

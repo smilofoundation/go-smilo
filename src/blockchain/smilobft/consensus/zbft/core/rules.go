@@ -25,6 +25,11 @@ func (c *Core) newProposalCheck(ctx context.Context, proposal *message.Propose) 
 	if c.step != Propose || proposal.ValidRound() != -1 {
 		return
 	}
+	if c.lotteryOn() {
+		// the proposals of the round are collected for a window, then the best is prevoted
+		c.lotteryConsider(ctx)
+		return
+	}
 	// When lockedRound is set to interface{} value other than -1 lockedValue is also
 	// set to a non nil value. So we can be sure that we will only try to access
 	// lockedValue when it is non nil.
@@ -42,6 +47,10 @@ func (c *Core) newProposalCheck(ctx context.Context, proposal *message.Propose) 
 func (c *Core) oldProposalCheck(ctx context.Context, proposal *message.Propose) {
 	vr := proposal.ValidRound()
 	if c.step != Propose || vr == -1 || vr >= c.Round() {
+		return
+	}
+	if c.lotteryOn() {
+		c.lotteryConsider(ctx)
 		return
 	}
 
@@ -83,6 +92,8 @@ func (c *Core) quorumPrevotesCheck(ctx context.Context, proposal *message.Propos
 			PrevoteQuorumBlockTSDeltaBg.Add(time.Since(c.currBlockTimeStamp).Nanoseconds())
 		}
 		if c.step == Prevote {
+			// the vote is for the proposal of the quorum, not for another one of the round
+			c.curRoundMessages.SetPrimary(proposal.Block().Hash())
 			c.lockedValue = proposal.Block()
 			c.lockedRound = c.Round()
 			c.walSaveLocks() // the lock is written before the precommit which depends on it
@@ -213,7 +224,12 @@ func (c *Core) currentPrevoteChecks(ctx context.Context) {
 	// fetch current proposal
 	curProposal := c.curRoundMessages.Proposal()
 
-	if curProposal != nil {
+	if c.lotteryOn() {
+		// Line 36 for each proposal of the round (the quorum can be on any of them)
+		for _, p := range c.verifiedProposals() {
+			c.quorumPrevotesCheck(ctx, p)
+		}
+	} else if curProposal != nil {
 		// Line 36 in Algorithm 1 of The latest gossip on BFT consensus
 		// check if we have quorum prevotes for the proposal
 		c.quorumPrevotesCheck(ctx, curProposal)
@@ -242,9 +258,15 @@ func (c *Core) stepChangeChecks(ctx context.Context) {
 func (c *Core) currentPrecommitChecks(ctx context.Context) {
 	curProposal := c.curRoundMessages.Proposal()
 
-	// Line 49 in Algorithm 1 of The latest gossip on BFT consensus
-	// check if we reached quorum precommits for the current proposal
-	if curProposal != nil {
+	if c.lotteryOn() {
+		for _, p := range c.verifiedProposals() {
+			if committed := c.quorumPrecommitsCheck(ctx, p, true); committed {
+				return
+			}
+		}
+	} else if curProposal != nil {
+		// Line 49 in Algorithm 1 of The latest gossip on BFT consensus
+		// check if we reached quorum precommits for the current proposal
 		// if we commit, no need to check the other rules
 		if committed := c.quorumPrecommitsCheck(ctx, curProposal, true); committed {
 			return
@@ -254,4 +276,15 @@ func (c *Core) currentPrecommitChecks(ctx context.Context) {
 	// Line 47 in Algorithm 1 of The latest gossip on BFT consensus
 	// check if we need to schedule the precommit timeout
 	c.precommitTimeoutCheck()
+}
+
+// verifiedProposals are the verified proposals of the current round.
+func (c *Core) verifiedProposals() []*message.Propose {
+	var out []*message.Propose
+	for _, p := range c.curRoundMessages.Proposals() {
+		if c.curRoundMessages.IsProposalVerifiedFor(p.Block().Hash()) {
+			out = append(out, p)
+		}
+	}
+	return out
 }

@@ -163,6 +163,10 @@ func (c *Core) handleTimeout(ctx context.Context, timeoutE TimeoutEvent) {
 	}
 	switch timeoutE.Step {
 	case Propose:
+		if timeoutE.Lottery {
+			c.handleTimeoutLottery(ctx, timeoutE)
+			return
+		}
 		c.handleTimeoutPropose(ctx, timeoutE)
 	case Prevote:
 		c.handleTimeoutPrevote(ctx, timeoutE)

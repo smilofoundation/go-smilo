@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
+	"go-smilo/src/blockchain/smilobft/consensus/sport/vrf"
 	tendermintCore "go-smilo/src/blockchain/smilobft/consensus/zbft/core"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"math/big"
@@ -831,4 +832,26 @@ func (sb *Backend) RotateKeys(height uint64) (common.Address, bool) {
 	}
 	sb.logger.Info("The keys of the node are the ones of the term", "term", term, "address", addr)
 	return addr, true
+}
+
+// Lottery says whether the chain has the lottery of the proposer, the expected number of winners of a round and the window in which a
+// member collects the proposals of a round (core.lotteryBackend).
+func (sb *Backend) Lottery() (bool, uint64, time.Duration) {
+	if sb.zbft == nil || !sb.zbft.Lottery {
+		return false, 0, 0
+	}
+	winners, windowMS := sb.zbft.LotteryParams()
+	return true, winners, time.Duration(windowMS) * time.Millisecond
+}
+
+// LotteryProve is the ticket of the node for alpha: the output of the VRF of its seal key, the proof and the public key (compressed).
+func (sb *Backend) LotteryProve(alpha []byte) (beta, proof, pub []byte, err error) {
+	sb.keyMu.RLock()
+	key := sb.nodeKey
+	sb.keyMu.RUnlock()
+	beta, proof, err = vrf.Prove(key, alpha)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return beta, proof, crypto.CompressPubkey(&key.PublicKey), nil
 }

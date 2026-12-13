@@ -141,6 +141,31 @@ func (s *RoundMessages) AddProposal(proposal *Propose, verified bool) bool {
 	return true
 }
 
+// SetPrimary makes the stored proposal of the block the primary one of the round: the one the votes of this node are for (the vote
+// functions take the block from the primary). It returns false when there is no such proposal.
+func (s *RoundMessages) SetPrimary(hash common.Hash) bool {
+	s.Lock()
+	defer s.Unlock()
+	sp := s.proposals[hash]
+	if sp == nil {
+		return false
+	}
+	s.proposal, s.verifiedProposal = sp.proposal, sp.verified
+	return true
+}
+
+// HasProposalFrom says whether the round has a proposal of that signer.
+func (s *RoundMessages) HasProposalFrom(signer common.Address) bool {
+	s.RLock()
+	defer s.RUnlock()
+	for _, sp := range s.proposals {
+		if sp.proposal.Signer() == signer {
+			return true
+		}
+	}
+	return false
+}
+
 // ProposalFor is the proposal of the round for the block hash, or nil.
 func (s *RoundMessages) ProposalFor(hash common.Hash) *Propose {
 	s.RLock()

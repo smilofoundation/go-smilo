@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -388,6 +389,11 @@ func termProofs(t *testing.T, term uint64, staker common.Address, seal *ecdsa.Pr
 // genesis (a seal key made for it, the BLS key of the node as its BLS key, a staker key which is another BLS key), and each node has
 // the keys of the term 1 too (they are registered by a transaction, and the node takes them when the term 1 starts).
 func startTermNetwork(t *testing.T, termLength uint64) (*network, []termNode) {
+	return startTermNetworkLottery(t, termLength, false)
+}
+
+// startTermNetworkLottery is startTermNetwork with the lottery of the proposer on or off.
+func startTermNetworkLottery(t *testing.T, termLength uint64, lottery bool) (*network, []termNode) {
 	nw := newNetwork(t)
 	terms := make([]termNode, len(nw.nodes))
 	stakers := []map[string]interface{}{}
@@ -429,6 +435,7 @@ func startTermNetwork(t *testing.T, termLength uint64) (*network, []termNode) {
 			"zbft": map[string]interface{}{
 				"block-period": 1, "epoch-period": zbftEpochPeriod, "seat-size": seatSize, "unbonding-period": zbftUnbondingPeriod,
 				"transport": "engine", "term-length": termLength, "term-freeze": 60, "stakers": stakers,
+				"lottery": lottery, "lottery-winners": 2, "lottery-window-ms": 150,
 			},
 		},
 		"difficulty": "0x1", "gasLimit": "0x20000000", "alloc": alloc,
@@ -523,4 +530,52 @@ func TestZBFTTermRotation(t *testing.T) {
 		}
 	}
 	checkZBFTChain(t, nw.nodes, 40)
+}
+
+// With the lottery of the proposer, the members which win the ticket of a round propose next to the proposer of the round and the
+// members prevote the best ticket: the chain goes on at the pace of the chain with a single proposer, every member's blocks are in it,
+// and the blocks are signed by the term keys.
+func TestZBFTLottery(t *testing.T) {
+	nw, terms := startTermNetworkLottery(t, 3000, true)
+	start := time.Now()
+	waitForBlock(t, nw.nodes, 60)
+	elapsed := time.Since(start)
+	require.Less(t, elapsed.Seconds(), 150.0, "60 blocks with the lottery took too long")
+	sealOf := map[common.Address]common.Address{}
+	for i, n := range nw.nodes {
+		sealOf[crypto.PubkeyToAddress(terms[i].seal.PublicKey)] = n.address
+	}
+	proposers := map[common.Address]int{}
+	for number := int64(1); number <= 60; number++ {
+		var raw json.RawMessage
+		require.NoError(t, nw.nodes[0].client.Call(&raw, "eth_getBlockByNumber", hexutil.EncodeUint64(uint64(number)), false))
+		var header types.Header
+		require.NoError(t, json.Unmarshal(raw, &header))
+		signer, err := types.ECRecover(&header)
+		require.NoError(t, err)
+		_, ok := sealOf[signer]
+		require.True(t, ok, "block %d is signed by %s which is not a term key", number, signer.Hex())
+		proposers[signer]++
+	}
+	require.Len(t, proposers, len(nw.nodes), "every member proposed some block: %v", proposers)
+	// the lottery engaged: more proposals were sent than blocks were made (the winners propose next to the proposer of the round)
+	sent := 0
+	for _, n := range nw.nodes {
+		logs, err := os.ReadFile(filepath.Join(n.dir, "geth.log"))
+		require.NoError(t, err)
+		sent += strings.Count(string(logs), "MessageEvent(Proposal): Sent")
+	}
+	require.Greater(t, sent, 60*3/2, "proposals sent by the %d nodes: the lottery did not add proposals", len(nw.nodes))
+	t.Logf("proposals sent: %d for 60 blocks", sent)
+	// every node has the same chain
+	var want common.Hash
+	for i, n := range nw.nodes {
+		var raw map[string]interface{}
+		require.NoError(t, n.client.Call(&raw, "eth_getBlockByNumber", "0x3c", false))
+		h := common.HexToHash(raw["hash"].(string))
+		if i == 0 {
+			want = h
+		}
+		require.Equal(t, want, h, "node %d has another block 60", i)
+	}
 }

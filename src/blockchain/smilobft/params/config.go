@@ -1066,6 +1066,15 @@ type ZBFTConfig struct {
 	// closes (default two epochs).
 	TermLength uint64 `json:"term-length,omitempty"`
 	TermFreeze uint64 `json:"term-freeze,omitempty"`
+	// Lottery turns on the lottery of the proposer (consensus/zbft/core/lottery.go): each member of the committee has a VRF ticket for
+	// each round, and the members whose ticket is below the threshold propose next to the proposer of the round (who is always
+	// allowed, so a round is never without a proposal); the members prevote the proposal with the smallest ticket. Nobody knows who
+	// can propose before the parent block exists, so the proposer cannot be attacked ahead. Needs terms (the seal key is the key of
+	// the VRF). LotteryWinners is the number of members who win in expectation (default 2), LotteryWindowMS how long a member waits
+	// for other proposals after the first one (default 200).
+	Lottery         bool   `json:"lottery,omitempty"`
+	LotteryWinners  uint64 `json:"lottery-winners,omitempty"`
+	LotteryWindowMS uint64 `json:"lottery-window-ms,omitempty"`
 
 	// Stakers are the stakers of the genesis block. Their coin is the balance of the staking account of the genesis (seats x
 	// seat size, taken from nothing: it is the initial stake), so the alloc of the genesis must not give coin to it.
@@ -1096,12 +1105,27 @@ const DefaultZBFTMaxCommitteeSize = 100
 
 // Check refuses a config which cannot tolerate a fault (two or three stakers), lists an address or a key twice, has no seat
 // size, or has a staker with a key or a proof of the wrong size. The proofs and the enodes are checked by the genesis builder.
+// LotteryParams are the expected number of winners of the lottery of a round and the window of the collection, with the defaults.
+func (c *ZBFTConfig) LotteryParams() (winners uint64, windowMS uint64) {
+	winners, windowMS = c.LotteryWinners, c.LotteryWindowMS
+	if winners == 0 {
+		winners = 2
+	}
+	if windowMS == 0 {
+		windowMS = 200
+	}
+	return
+}
+
 // EngineTransport says whether the consensus messages go over the engine channel of the eth protocol.
 func (c *ZBFTConfig) EngineTransport() bool {
 	return c != nil && c.Transport == "engine"
 }
 
 func (c *ZBFTConfig) Check() error {
+	if c.Lottery && c.TermLength == 0 {
+		return fmt.Errorf("zbft: the lottery needs terms (term-length): its key is the seal key of the term")
+	}
 	if c.TermLength > 0 {
 		period := c.EpochPeriod
 		if period == 0 {
