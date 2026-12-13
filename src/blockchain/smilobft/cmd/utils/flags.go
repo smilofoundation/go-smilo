@@ -2475,7 +2475,9 @@ func RegisterConsensusService(stack *node.Node, backend *eth.Smilo, netID uint64
 		return
 	}
 	if backend.BlockChain().Config().ZBFT != nil {
-		zbftacn.New(stack, backend, netID)
+		if !backend.BlockChain().Config().ZBFT.EngineTransport() {
+			zbftacn.New(stack, backend, netID)
+		}
 		return
 	}
 	if backend.BlockChain().Config().Tendermint == nil {

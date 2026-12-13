@@ -32,8 +32,14 @@ const (
 // startZBFT starts the validators of a ZBFT network on real processes: the committee is the one of the genesis, the nodes
 // find each other through the consensus network (ACN) and the enodes of the genesis, and peer on the eth network too.
 func startZBFT(t *testing.T) *network {
+	return startZBFTWith(t, "")
+}
+
+// startZBFTWith starts the network with a transport of the consensus messages: "" or "acn" (the consensus network) or "engine" (the
+// engine channel of the eth protocol).
+func startZBFTWith(t *testing.T, transport string) *network {
 	nw := newNetwork(t)
-	nw.startValidators(writeZBFTGenesis(t, nw.dir, nw.nodes), "eth,net,web3,personal,zbft,admin")
+	nw.startValidators(writeZBFTGenesisWith(t, nw.dir, nw.nodes, transport), "eth,net,web3,personal,zbft,admin")
 	for i, n := range nw.nodes {
 		for _, other := range nw.nodes[i+1:] {
 			url := enode.NewV4(&other.key.PublicKey, []byte{127, 0, 0, 1}, other.p2pPort, other.p2pPort).URLv4()
@@ -42,6 +48,27 @@ func startZBFT(t *testing.T) *network {
 		}
 	}
 	return nw
+}
+
+// The same network with the consensus messages on the engine channel of the eth protocol (no consensus network): the validators are
+// eth peers of each other and the chain is the same on all.
+func TestZBFTEngineTransport(t *testing.T) {
+	nw := startZBFTWith(t, "engine")
+	nodes := nw.nodes
+	waitForBlock(t, nodes, 3)
+	checkTransactions(t, nodes)
+	const blocks = 40
+	waitForBlock(t, nodes, blocks)
+	checkZBFTChain(t, nodes, blocks)
+	// the capability of the engine is the one of this transport
+	var peers []struct {
+		Caps []string `json:"caps"`
+	}
+	require.NoError(t, nodes[0].client.Call(&peers, "admin_peers"))
+	require.NotEmpty(t, peers)
+	for _, p := range peers {
+		require.Contains(t, p.Caps, "zbft/1")
+	}
 }
 
 // A ZBFT network of four validators produces blocks and processes public and private transactions; all nodes have the same
@@ -126,6 +153,10 @@ func checkZBFTChain(t *testing.T, nodes []*node, blocks int64) {
 }
 
 func writeZBFTGenesis(t *testing.T, dir string, nodes []*node) string {
+	return writeZBFTGenesisWith(t, dir, nodes, "")
+}
+
+func writeZBFTGenesisWith(t *testing.T, dir string, nodes []*node, transport string) string {
 	alloc := map[string]interface{}{}
 	var stakers []map[string]interface{}
 	for _, n := range nodes {
@@ -139,15 +170,19 @@ func writeZBFTGenesis(t *testing.T, dir string, nodes []*node) string {
 		})
 		alloc[n.address.Hex()] = map[string]string{"balance": "0x100000000000000000000000000000000"}
 	}
+	zbft := map[string]interface{}{
+		"block-period": 1, "epoch-period": zbftEpochPeriod, "seat-size": seatSize, "unbonding-period": zbftUnbondingPeriod, "stakers": stakers,
+	}
+	if transport != "" {
+		zbft["transport"] = transport
+	}
 	path := filepath.Join(dir, "genesis.json")
 	writeJSON(t, path, map[string]interface{}{
 		"config": map[string]interface{}{
 			"chainId": chainID, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
 			"byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
 			"isSmilo": true, "isGas": true, "isGasRefunded": false,
-			"zbft": map[string]interface{}{
-				"block-period": 1, "epoch-period": zbftEpochPeriod, "seat-size": seatSize, "unbonding-period": zbftUnbondingPeriod, "stakers": stakers,
-			},
+			"zbft": zbft,
 		},
 		"difficulty": "0x1",
 		"gasLimit":   "0x20000000",

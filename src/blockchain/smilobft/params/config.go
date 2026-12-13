@@ -997,6 +997,10 @@ type ZBFTConfig struct {
 	BlockPeriod    uint64 `json:"block-period"`    // The least time between two blocks, in seconds (default 1)
 	RequestTimeout uint64 `json:"request-timeout"` // Not used by the core yet (the timeouts of the round are the ones of Tendermint)
 	EpochPeriod    uint64 `json:"epoch-period"`    // The number of blocks of an epoch (default 1800)
+	// Transport is how the consensus messages travel: "acn" (default: the consensus network between the members of the committee,
+	// from the enodes of the staking state) or "engine" (the engine channel of the eth protocol, `zbft/1`: to the committee peers
+	// found by address, with no consensus network).
+	Transport string `json:"transport,omitempty"`
 
 	SeatSize         *big.Int `json:"seat-size"`          // the coin of one seat, in wei
 	UnbondingPeriod  uint64   `json:"unbonding-period"`   // the blocks between an unbond and the release of its coin
@@ -1021,7 +1025,15 @@ const DefaultZBFTMaxCommitteeSize = 100
 
 // Check refuses a config which cannot tolerate a fault (two or three stakers), lists an address or a key twice, has no seat
 // size, or has a staker with a key or a proof of the wrong size. The proofs and the enodes are checked by the genesis builder.
+// EngineTransport says whether the consensus messages go over the engine channel of the eth protocol.
+func (c *ZBFTConfig) EngineTransport() bool {
+	return c != nil && c.Transport == "engine"
+}
+
 func (c *ZBFTConfig) Check() error {
+	if c.Transport != "" && c.Transport != "acn" && c.Transport != "engine" {
+		return fmt.Errorf("zbft: transport %q is not acn or engine", c.Transport)
+	}
 	if c.SeatSize == nil || c.SeatSize.Sign() <= 0 {
 		return errors.New("zbft: seat-size is needed (the coin of one seat, in wei)")
 	}

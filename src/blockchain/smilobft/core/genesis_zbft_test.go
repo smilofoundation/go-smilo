@@ -155,3 +155,18 @@ func TestZBFTGenesisRefusals(t *testing.T) {
 	_, err := g2.toBlock(nil, nil)
 	require.Error(t, err)
 }
+
+// The transport of the consensus messages: "" and "acn" are the consensus network, "engine" the engine channel of the eth protocol; any
+// other value is refused.
+func TestZBFTTransport(t *testing.T) {
+	cfg := zbftTestConfig(t, 4)
+	for transport, want := range map[string]bool{"": false, "acn": false, "engine": true} {
+		cfg.Transport = transport
+		require.NoError(t, cfg.Check(), transport)
+		require.Equal(t, want, cfg.EngineTransport(), transport)
+	}
+	cfg.Transport = "udp"
+	require.Error(t, cfg.Check())
+	var none *params.ZBFTConfig
+	require.False(t, none.EngineTransport())
+}
