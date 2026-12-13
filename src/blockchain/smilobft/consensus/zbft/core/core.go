@@ -1,17 +1,17 @@
 package core
 
 import (
-	"go-smilo/src/blockchain/smilobft/internal/lazylog"
 	"context"
 	"go-smilo/src/blockchain/smilobft/cmn"
+	"go-smilo/src/blockchain/smilobft/internal/lazylog"
 	"math/big"
 	"math/rand"
 	"sync"
 	"sync/atomic" // nolint
 	"time"
 
-	com "go-smilo/src/blockchain/smilobft/consensus/zbft/core/committee"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
+	com "go-smilo/src/blockchain/smilobft/consensus/zbft/core/committee"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/interfaces"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/events"
@@ -161,6 +161,10 @@ type Core struct {
 	sentPrecommit         bool
 	setValidRoundAndValue bool
 
+	wal         WAL // the log of the height in progress (nil: none)
+	walState    *WALState
+	walLoaded   bool // the log was read since the process started
+	walBroken   bool // the log cannot be read or written: nothing is signed
 	lockedRound int64
 	validRound  int64
 	lockedValue *types.Block
@@ -450,6 +454,7 @@ func (c *Core) setInitialState(r int64) {
 		c.lockedValue = nil
 		c.validRound = -1
 		c.validValue = nil
+		c.walNewHeight() // a restart in the middle of the height takes the lock back
 		c.messages.Reset()
 		c.futureRoundLock.Lock()
 		c.futureRound = make(map[int64][]events.MessageEvent)

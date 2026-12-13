@@ -85,11 +85,13 @@ func (c *Core) quorumPrevotesCheck(ctx context.Context, proposal *message.Propos
 		if c.step == Prevote {
 			c.lockedValue = proposal.Block()
 			c.lockedRound = c.Round()
+			c.walSaveLocks() // the lock is written before the precommit which depends on it
 			c.precommiter.SendPrecommit(ctx, false)
 			c.SetStep(ctx, Precommit)
 		}
 		c.validValue = proposal.Block()
 		c.validRound = c.Round()
+		c.walSaveLocks()
 		c.setValidRoundAndValue = true
 	}
 }

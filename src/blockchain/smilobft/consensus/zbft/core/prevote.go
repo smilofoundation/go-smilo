@@ -39,6 +39,9 @@ func (c *Prevoter) SendPrevote(ctx context.Context, isNil bool) {
 		c.logger.Error("Validator is no longer in current committee", "err", err, "validator", c.address.String())
 		return
 	}
+	if !c.walGuard(c.Round(), message.PrevoteCode, value) {
+		return
+	}
 	prevote := message.NewPrevote(c.Round(), c.Height().Uint64(), value, c.backend.Sign, self, c.CommitteeSet().Committee().Len())
 	c.LogPrevoteMessageEvent("MessageEvent(Prevote): Sent", prevote)
 	c.sentPrevote = true

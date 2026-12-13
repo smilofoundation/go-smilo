@@ -8,7 +8,9 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/core"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
+	"go-smilo/src/blockchain/smilobft/core/rawdb"
 )
 
 // A peer which sends more than its budget is not relayed: the burst, the rate, a bucket for each peer.
@@ -53,4 +55,26 @@ func TestRelayStore(t *testing.T) {
 	require.LessOrEqual(t, len(s.msgs), relayKeep)
 	require.Len(t, s.order, len(s.msgs))
 	require.Empty(t, s.pending(100))
+}
+
+// The log of the core in the database: nothing at first, then what was saved comes back, one record replaced at each write.
+func TestDBWAL(t *testing.T) {
+	w := newDBWAL(rawdb.NewMemoryDatabase())
+	st, err := w.Load()
+	require.NoError(t, err)
+	require.Nil(t, st)
+	want := &core.WALState{Height: 9, LockedRound: 3, ValidRound: 4, LockedBlock: []byte{1, 2, 3}, ValidBlock: []byte{},
+		Signed: []core.WALSigned{{Round: 2, Code: message.PrevoteCode, Value: common.HexToHash("0xaa")}}}
+	require.NoError(t, w.Save(want))
+	got, err := w.Load()
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+	want.Height = 10
+	want.Signed = nil
+	require.NoError(t, w.Save(want))
+	got, err = w.Load()
+	require.NoError(t, err)
+	require.Equal(t, uint64(10), got.Height)
+	require.Empty(t, got.Signed)
+	require.Equal(t, []byte{1, 2, 3}, got.LockedBlock)
 }

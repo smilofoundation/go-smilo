@@ -39,6 +39,9 @@ func (c *Precommiter) SendPrecommit(_ context.Context, isNil bool) {
 		c.logger.Error("Validator is no longer in current committee", "err", err, "validator", c.address.String())
 		return
 	}
+	if !c.walGuard(c.Round(), message.PrecommitCode, value) {
+		return
+	}
 	precommit := message.NewPrecommit(c.Round(), c.Height().Uint64(), value, c.backend.Sign, self, c.CommitteeSet().Committee().Len())
 	c.LogPrecommitMessageEvent("Precommit sent", precommit)
 	c.sentPrecommit = true

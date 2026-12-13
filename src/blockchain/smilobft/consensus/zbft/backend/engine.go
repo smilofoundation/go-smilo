@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
+	tendermintCore "go-smilo/src/blockchain/smilobft/consensus/zbft/core"
 	"math/big"
 	"time"
 
@@ -651,6 +652,11 @@ func (sb *Backend) Start(ctx context.Context, chain consensus.ChainReader, curre
 	sb.router.Start(ctx, sb.BlockChain())
 
 	sb.startRateLimiterGCRoutine()
+
+	// the log of the height in progress: a restart takes the locks and the signed messages back
+	if c, ok := sb.core.(interface{ SetWAL(tendermintCore.WAL) }); ok && sb.database != nil {
+		c.SetWAL(newDBWAL(sb.database))
+	}
 
 	// Start Tendermint
 	sb.core.Start(ctx)

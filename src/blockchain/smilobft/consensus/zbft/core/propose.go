@@ -50,6 +50,9 @@ func (c *Proposer) SendProposal(_ context.Context, block *types.Block) {
 		return
 	}
 
+	if !c.walGuard(c.Round(), message.ProposalCode, block.Hash()) {
+		return
+	}
 	proposal := message.NewPropose(c.Round(), c.Height().Uint64(), c.validRound, block, c.backend.Sign, self)
 	c.sentProposal = true
 	c.backend.SetProposedBlockHash(block.Hash())
