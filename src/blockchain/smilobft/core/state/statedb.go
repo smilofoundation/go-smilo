@@ -1514,7 +1514,7 @@ func (s *StateDB) Prepare(rules params.Rules, sender, coinbase common.Address, d
 				al.AddSlot(el.Address, key)
 			}
 		}
-		if rules.IsShanghai { // EIP-3651: warm coinbase
+		if rules.IsEIP3651 { // EIP-3651: warm coinbase
 			al.AddAddress(coinbase)
 		}
 	}

@@ -135,6 +135,10 @@ func remoteConsole(ctx *cli.Context) error {
 				path = filepath.Join(path, "sport")
 			} else if ctx.Bool(utils.GoerliFlag.Name) {
 				path = filepath.Join(path, "goerli")
+			} else if ctx.Bool(utils.ClassicFlag.Name) {
+				path = filepath.Join(path, "classic")
+			} else if ctx.Bool(utils.MordorFlag.Name) {
+				path = filepath.Join(path, "mordor")
 			}
 		}
 		endpoint = fmt.Sprintf("%s/geth.ipc", path)

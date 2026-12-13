@@ -515,7 +515,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 	sender := msg.From
 	homestead := st.evm.ChainConfig().IsHomestead(st.evm.Context.BlockNumber)
 	istanbul := st.evm.ChainConfig().IsIstanbul(st.evm.Context.BlockNumber)
-	shanghai := st.evm.ChainConfig().IsShanghai(st.evm.Context.BlockNumber, st.evm.Context.BlockTime())
+	shanghai := st.evm.ChainConfig().IsEIP3860(st.evm.Context.BlockNumber, st.evm.Context.BlockTime())
 
 	contractCreation := msg.To == nil
 	isSmilo := st.evm.ChainConfig().IsSmilo
@@ -643,7 +643,11 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		ret, leftoverGas, vmerr = evm.Call(sender, to, data, st.gasRemaining, value, isPrivate)
 	}
 	if vmerr != nil {
-		log.Info("VM returned with error", "err", vmerr)
+		if st.evm.ChainConfig().PoW != nil {
+			log.Debug("VM returned with error", "err", vmerr) // a chain of proof of work has many: not a line of Info for each
+		} else {
+			log.Info("VM returned with error", "err", vmerr)
+		}
 		// The only possible consensus-error would be if there wasn't
 		// sufficient balance to make the transfer happen. The first
 		// balance transfer may never fail.
@@ -718,9 +722,9 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 }
 
 // refundQuotient is the cap of the gas refund: gas used divided by 2, and by 5 since EIP-3529
-// (London, which no network of go-smilo has).
+// (London, or Mystique of Ethereum Classic).
 func (st *StateTransition) refundQuotient() uint64 {
-	if st.evm.ChainConfig().IsLondon(st.evm.Context.BlockNumber) {
+	if st.evm.ChainConfig().IsEIP3529(st.evm.Context.BlockNumber) {
 		return params.RefundQuotientEIP3529
 	}
 	return params.RefundQuotient

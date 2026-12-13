@@ -1,6 +1,7 @@
 package eth
 
 import (
+	"strings"
 	"errors"
 	"github.com/ethereum/go-ethereum/common"
 	"math/big"
@@ -8,6 +9,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/clique"
+	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/eth/ethconfig"
@@ -151,6 +153,7 @@ func TestEngineSectionsNamesEveryEngine(t *testing.T) {
 		{MonadBFT: &params.MonadBFTConfig{}},
 		{FastHotStuff: &params.FastHotStuffConfig{}},
 		{ZBFT: &params.ZBFTConfig{}},
+		{PoW: &params.PoWConfig{}},
 	} {
 		got := engineSections(c)
 		if len(got) != 1 || got[0] != engineKeys[i] {
@@ -160,4 +163,66 @@ func TestEngineSectionsNamesEveryEngine(t *testing.T) {
 	if got := engineSections(&params.ChainConfig{Ethash: new(params.EthashConfig)}); len(got) != 0 {
 		t.Errorf("an empty ethash section is not an engine, got %v", got)
 	}
+}
+
+// The key `pow` is an engine: the real ethash, whatever PowMode the node config has, with the protocol of proof of work
+// (no eth/69), and it needs an Ethereum chain: noSmiloPay, and no isSmilo.
+func TestPoWKeyIsTheRealEngine(t *testing.T) {
+	c := &params.ChainConfig{ChainID: big.NewInt(7), NoSmiloPay: true, PoW: &params.PoWConfig{ECIP1099Block: big.NewInt(120000)}}
+	for _, mode := range []ethconfig.Mode{ethconfig.ModeNormal, ethconfig.ModeFullFake, ethconfig.ModeFake, ethconfig.ModeTest} {
+		e, err := createEngine(t, c, mode)
+		if err != nil {
+			t.Fatalf("mode %d: %v", mode, err)
+		}
+		pow, ok := e.(*ethash.Ethash)
+		if !ok {
+			t.Fatalf("mode %d: engine %T", mode, e)
+		}
+		defer pow.Close()
+		if pow.ProtocolOld().Consensus != "pow" || pow.ProtocolOld().HasVersion(69) {
+			t.Fatalf("protocol %+v", pow.ProtocolOld())
+		}
+		// the real engine refuses a header which is right in everything but its seal, also with the PowMode of the fakers: the
+		// error is the one of the seal (a faker would take it, an unknown parent would give another error)
+		parent := &types.Header{Number: big.NewInt(0), Time: 1000, Difficulty: big.NewInt(131072), GasLimit: 8_000_000, UncleHash: types.EmptyUncleHash}
+		child := &types.Header{
+			Number: big.NewInt(1), ParentHash: parent.Hash(), Time: 1010, GasLimit: 8_000_000, UncleHash: types.EmptyUncleHash,
+			Difficulty: ethash.CalcDifficulty(c, 1010, parent),
+		}
+		err = pow.VerifyHeader(fakeHeaderChain{cfg: c, parent: parent}, child, true)
+		if err == nil || !(strings.Contains(err.Error(), "invalid mix digest") || strings.Contains(err.Error(), "invalid proof-of-work")) {
+			t.Fatalf("mode %d: the engine of a pow chain did not refuse the seal of a header: %v", mode, err)
+		}
+	}
+	for name, bad := range map[string]*params.ChainConfig{
+		"no noSmiloPay": {ChainID: big.NewInt(7), PoW: &params.PoWConfig{}},
+		"isSmilo":       {ChainID: big.NewInt(7), NoSmiloPay: true, IsSmilo: true, PoW: &params.PoWConfig{}},
+		"negative fork": {ChainID: big.NewInt(7), NoSmiloPay: true, PoW: &params.PoWConfig{ECIP1099Block: big.NewInt(-1)}},
+	} {
+		if e, err := createEngine(t, bad, ethconfig.ModeNormal); err == nil || e != nil {
+			t.Errorf("%s: engine %v, error %v", name, e, err)
+		}
+	}
+	// and it is one engine among the others
+	if err := checkEngineSections(&params.ChainConfig{PoW: &params.PoWConfig{}, QBFT: &params.QBFTConfig{}}); err == nil {
+		t.Fatal("pow and qbft in one genesis")
+	}
+	if got := engineSections(&params.ChainConfig{PoW: &params.PoWConfig{}}); len(got) != 1 || got[0] != "pow" {
+		t.Fatalf("sections %v", got)
+	}
+}
+
+// fakeHeaderChain is a chain reader with a config and one header, the parent.
+type fakeHeaderChain struct {
+	consensus.ChainHeaderReader
+	cfg    *params.ChainConfig
+	parent *types.Header
+}
+
+func (f fakeHeaderChain) Config() *params.ChainConfig                 { return f.cfg }
+func (f fakeHeaderChain) GetHeader(hash common.Hash, number uint64) *types.Header {
+	if f.parent != nil && f.parent.Hash() == hash && f.parent.Number.Uint64() == number {
+		return f.parent
+	}
+	return nil
 }

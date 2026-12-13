@@ -366,7 +366,7 @@ func (pool *LegacyPool) Init(gasTip uint64, head *types.Header, reserver txpool.
 	// Update all fork indicator by next pending block number.
 	next := new(big.Int).Add(head.Number, big.NewInt(1))
 	pool.istanbul.Store(pool.chainconfig.IsIstanbul(next))
-	pool.shanghai.Store(pool.chainconfig.IsShanghai(next, uint64(time.Now().Unix())))
+	pool.shanghai.Store(pool.chainconfig.IsEIP3860(next, uint64(time.Now().Unix())))
 	pool.eip2718.Store(pool.chainconfig.IsBerlin(next))
 	pool.eip1559.Store(pool.chainconfig.IsLondon(next))
 	pool.prague.Store(pool.chainconfig.IsPrague(next, uint64(time.Now().Unix())))
@@ -1783,7 +1783,7 @@ func (pool *LegacyPool) reset(oldHead, newHead *types.Header) {
 	// Update all fork indicator by next pending block number.
 	next := new(big.Int).Add(newHead.Number, big.NewInt(1))
 	pool.istanbul.Store(pool.chainconfig.IsIstanbul(next))
-	pool.shanghai.Store(pool.chainconfig.IsShanghai(next, uint64(time.Now().Unix())))
+	pool.shanghai.Store(pool.chainconfig.IsEIP3860(next, uint64(time.Now().Unix())))
 	pool.eip2718.Store(pool.chainconfig.IsBerlin(next))
 	pool.eip1559.Store(pool.chainconfig.IsLondon(next))
 	pool.prague.Store(pool.chainconfig.IsPrague(next, uint64(time.Now().Unix())))

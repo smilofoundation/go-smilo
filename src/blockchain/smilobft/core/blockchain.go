@@ -2107,7 +2107,9 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 		}
 	} else {
 		msg := "Wont set Istanbul Tendermint SportDAO UpdateEnodesWhitelist, is this correct ? "
-		log.Warn(msg)
+		if bc.chainConfig.PoW == nil {
+			log.Warn(msg)
+		}
 		//panic(msg)
 	}
 

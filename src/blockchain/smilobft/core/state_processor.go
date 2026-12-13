@@ -104,7 +104,9 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 		}
 	} else {
 		msg := "Wont set Istanbul Tendermint SportDAO GetMinimumGasPrice, is this correct ? "
-		log.Warn(msg)
+		if p.config.PoW == nil { // a chain of proof of work has no such contract: no line for each block
+			log.Warn(msg)
+		}
 		//panic(msg)
 	}
 	// EIP-4788: the beacon block root of the parent goes to the beacon roots contract, before any transaction.
@@ -140,7 +142,9 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 			}
 		} else {
 			msg := "Wont set Istanbul Tendermint SportDAO Process, is this correct ? "
-			log.Warn(msg)
+			if p.config.PoW == nil { // and none for each transaction
+				log.Warn(msg)
+			}
 			//panic(msg)
 		}
 
@@ -188,7 +192,9 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 		// the Tendermint and ZBFT chains finalize below
 	} else {
 		msg := "Wont set Istanbul Tendermint SportDAO ApplyPerformRedistribution, is this correct ? "
-		log.Warn(msg)
+		if p.config.PoW == nil {
+			log.Warn(msg)
+		}
 		//panic(msg)
 	}
 	// Finalize the block, applying any consensus engine specific extras (e.g. block rewards)

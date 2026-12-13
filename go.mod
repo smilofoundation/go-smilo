@@ -25,6 +25,7 @@ require (
 	github.com/dlclark/regexp2 v1.4.1-0.20201116162257-a2a8dda75c91 // indirect
 	github.com/docker/docker v1.13.1
 	github.com/dop251/goja v0.0.0-20220405120441-9037c2b61cbf
+	github.com/edsrzf/mmap-go v0.0.0-20170320065105-0bce6a688712
 	github.com/ethereum/go-ethereum v1.17.11
 	github.com/fatih/color v1.7.0
 	github.com/fjl/memsize v0.0.0-20180929194037-2a09253e352a

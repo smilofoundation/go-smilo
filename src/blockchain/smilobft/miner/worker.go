@@ -611,7 +611,7 @@ func (self *worker) commitNewWork(timestamp int64) {
 		Number:     num.Add(num, common.Big1),
 		GasLimit:   core.CalcGasLimitMin(self.chainConfig.MinGasLimit(), parent.GasUsed(), parent.GasLimit(), self.config.GasFloor, self.config.GasCeil),
 		Extra:      self.extra,
-		Time:       uint64(timestamp),
+		Time:       uint64(tstamp), // not the timestamp which the caller has: it can be the parent's second (an engine which does not set the time in Prepare, as ethash, needs the time after its parent)
 	}
 	// Only set the coinbase if we are mining (avoid spurious block rewards)
 	if atomic.LoadInt32(&self.mining) == 1 {
