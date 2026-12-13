@@ -473,6 +473,7 @@ func (c *Core) handleMsg(ctx context.Context, msg message.Msg) error {
 		panic("Processing future height message")
 	}
 
+	c.detect(msg)
 	var err error
 	switch m := msg.(type) {
 	case *message.Propose:

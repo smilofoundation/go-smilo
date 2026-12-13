@@ -34,6 +34,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/cmn/fixsizecache"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 )
@@ -510,6 +511,14 @@ func (sb *Backend) HasBadProposal(hash common.Hash) bool {
 
 // GetContractABI is the ABI of the Autonity contract: a ZBFT chain has none.
 func (sb *Backend) GetContractABI() *abi.ABI {
+	return nil
+}
+
+// Evidence is the evidence of equivocations the node has seen at the current height (the data of the transactions to the staking account).
+func (sb *Backend) Evidence() []hexutil.Bytes {
+	if c, ok := sb.core.(interface{ Evidence() []hexutil.Bytes }); ok {
+		return c.Evidence()
+	}
 	return nil
 }
 

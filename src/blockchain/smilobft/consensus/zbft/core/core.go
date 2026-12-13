@@ -48,6 +48,7 @@ func New(backend interfaces.Backend, services *interfaces.Services, address comm
 		curRoundMessages:       roundMessage,
 		proposeTimeout:         NewTimeout(Propose, logger),
 		lotteryTimeout:         NewTimeout(Propose, logger),
+		detector:               newDetector(),
 		prevoteTimeout:         NewTimeout(Prevote, logger),
 		precommitTimeout:       NewTimeout(Precommit, logger),
 		newHeight:              time.Now(),
@@ -174,6 +175,7 @@ type Core struct {
 	proposeTimeout   *Timeout
 	lotteryTimeout   *Timeout // the window of the collection of the proposals of the lottery
 	ticket           *lotteryTicket
+	detector         *Detector // the equivocations seen this height
 	prevoteTimeout   *Timeout
 	precommitTimeout *Timeout
 

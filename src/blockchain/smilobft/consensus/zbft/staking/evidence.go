@@ -88,6 +88,9 @@ func (s *Statement) signatureInput() (common.Hash, error) {
 	return common.Hash{}, ErrEvidenceInvalid
 }
 
+// SignatureInput is the hash the signature of the statement covers (the node builds statements from the messages it receives).
+func (s *Statement) SignatureInput() (common.Hash, error) { return s.signatureInput() }
+
 // CheckEvidence verifies the evidence against the registry of the term keys at a height (the height of the block which carries it):
 // it returns the key it accuses. It changes nothing.
 func CheckEvidence(db StateDB, p *Params, e *Equivocation, height uint64) (TermKey, error) {
