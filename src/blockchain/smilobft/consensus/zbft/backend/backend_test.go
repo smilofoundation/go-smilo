@@ -9,7 +9,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/triedb"
 	"math"
 	"math/big"
-	"net"
 	"os"
 	"reflect"
 	"sync/atomic"
@@ -118,6 +117,7 @@ func TestAskSync(t *testing.T) {
 	b := &Backend{
 		database:      rawdb.NewMemoryDatabase(),
 		knownMessages: knownMessages,
+		relayStore:    newRelayStore(),
 		gossiper:      NewGossiper(knownMessages, localAddress, log.New(), make(chan struct{}), rt),
 		logger:        log.New("backend", "test", "id", 0),
 		blockchain:    newTestBlockchain(),
@@ -165,6 +165,7 @@ func BenchmarkGossip(b *testing.B) {
 	bk := &Backend{
 		database:      rawdb.NewMemoryDatabase(),
 		knownMessages: knownMessages,
+		relayStore:    newRelayStore(),
 		gossiper:      NewGossiper(knownMessages, sender, log.New(), make(chan struct{}), rt),
 	}
 	bk.SetBroadcaster(broadcaster)
@@ -228,6 +229,7 @@ func TestGossip(t *testing.T) {
 	b := &Backend{
 		database:      rawdb.NewMemoryDatabase(),
 		knownMessages: knownMessages,
+		relayStore:    newRelayStore(),
 		gossiper:      NewGossiper(knownMessages, common.Address{}, log.New(), make(chan struct{}), rt),
 	}
 	b.SetBroadcaster(broadcaster)
@@ -504,10 +506,9 @@ func getGenesisAndKeys(n int) (*core.Genesis, []*ecdsa.PrivateKey, []blst.Secret
 	genesis.Config.OracleContractConfig = nil
 	zbft := &params.ZBFTConfig{BlockPeriod: 1, EpochPeriod: 50, SeatSize: big.NewInt(100), UnbondingPeriod: 10}
 	for i := range nodeKeys {
-		url := enode.AppendConsensusEndpoint("127.0.0.1", fmt.Sprint(30000+i), enode.NewV4(&nodeKeys[i].PublicKey, net.ParseIP("127.0.0.1"), 31000+i, 31000+i).URLv4())
 		key := consensusKeys[i].PublicKey().Marshal()
 		zbft.Stakers = append(zbft.Stakers, params.ZBFTStaker{
-			Address: addrs[i], Seats: 1, ConsensusKey: key, Enode: url,
+			Address: addrs[i], Seats: 1, ConsensusKey: key,
 			POP: consensusKeys[i].POPProof(staking.POPMessage(genesis.Config.ChainID, addrs[i], key)).Marshal(),
 		})
 	}

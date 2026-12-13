@@ -5,14 +5,11 @@ import (
 	"fmt"
 	"math/big"
 
-	"github.com/ethereum/go-ethereum/common"
-
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/router"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
-	"go-smilo/src/blockchain/smilobft/p2p/enode"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
@@ -26,59 +23,21 @@ func (sb *Backend) SetConfig(cfg *params.ZBFTConfig) error {
 	}
 	sb.zbft = cfg
 	if f, ok := sb.router.(interface{ SetFanout(k int) }); ok {
-		if cfg.EngineTransport() {
-			f.SetFanout(router.DefaultFanout)
-			sb.relayOnce.Do(func() {
-				go sb.offerLoop(sb.relayStop)
-				if sb.zbft.Terms() && sb.zbft.EngineTransport() {
-					go sb.beaconLoop(sb.relayStop)
-				}
-			})
-		} else {
-			f.SetFanout(0)
-		}
+		f.SetFanout(router.DefaultFanout)
+		sb.relayOnce.Do(func() {
+			go sb.offerLoop(sb.relayStop)
+			go sb.evidenceLoop(sb.relayStop)
+			if sb.zbft.Terms() {
+				go sb.beaconLoop(sb.relayStop)
+			}
+		})
 	}
-	sb.enodesMu.Lock()
-	sb.enodes = map[common.Address]*enode.Node{}
-	sb.enodesMu.Unlock()
 	return nil
 }
 
 // stakingParams are the parameters of the staking of the chain.
 func (sb *Backend) stakingParams() *staking.Params {
 	return core.ZBFTStakingParams(sb.blockchain.Config())
-}
-
-// EnodesOf are the enodes of the members of the committee, read from the staking state of the head (an enode is registered
-// once and does not change, so what was read is kept).
-func (sb *Backend) EnodesOf(committee *types.Committee) []*enode.Node {
-	var out []*enode.Node
-	var db *state.StateDB
-	for _, m := range committee.Members {
-		sb.enodesMu.Lock()
-		n, ok := sb.enodes[m.Address]
-		sb.enodesMu.Unlock()
-		if !ok {
-			if db == nil {
-				var err error
-				if db, _, err = sb.blockchain.StateAt(sb.blockchain.CurrentBlock().Root); err != nil {
-					sb.logger.Error("The state of the head for the enodes of the committee", "err", err)
-					return out
-				}
-			}
-			parsed, err := enode.ParseACNV4NoResolve(staking.EnodeOf(db, m.Address))
-			if err != nil {
-				sb.logger.Error("The enode of a member of the committee does not parse", "member", m.Address, "err", err)
-				continue
-			}
-			n = parsed
-			sb.enodesMu.Lock()
-			sb.enodes[m.Address] = n
-			sb.enodesMu.Unlock()
-		}
-		out = append(out, n)
-	}
-	return out
 }
 
 func (sb *Backend) epochPeriod() uint64 {
@@ -107,6 +66,10 @@ func (sb *Backend) finalizeNative(header *types.Header, db *state.StateDB) (*typ
 		// the social recovery starts here: the stakers it lists are out of the committee of the terms to come
 		for _, staker := range f.Eject {
 			staking.Eject(db, staker, sp.TermOf(n)+uint64(sp.JailTerms))
+		}
+		if sb.zbft.Terms() {
+			// the reveals of the committee which is gone are cleared, and no member of the fork is fined for a window which closed before it
+			staking.StartRecovery(db, sp, sp.EpochOf(n))
 		}
 	}
 	var members []staking.BeaconMember

@@ -115,11 +115,11 @@ func TestAccountabilityMessage(t *testing.T) {
 func TestProtocol(t *testing.T) {
 	b := &Backend{}
 	name, code := b.Protocol()
-	if name != "tendermint" {
-		t.Fatalf("expected 'tendermint', got %v", name)
+	if name != "zbft" {
+		t.Fatalf("expected 'zbft', got %v", name)
 	}
-	// the messages of the consensus go over the consensus network (ACN): no capability next to eth
-	if code != 0 {
-		t.Fatalf("expected 0, got %v", code)
+	// the messages of the consensus go over the engine channel next to eth: six codes
+	if code != 6 {
+		t.Fatalf("expected 6, got %v", code)
 	}
 }

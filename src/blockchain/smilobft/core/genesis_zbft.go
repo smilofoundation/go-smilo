@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
@@ -38,7 +39,7 @@ func (g *Genesis) initZBFTStaking(statedb *state.StateDB) error {
 	regs := make([]staking.Register, len(cfg.Stakers))
 	total := new(big.Int)
 	for i, s := range cfg.Stakers {
-		regs[i] = staking.Register{Address: s.Address, Seats: s.Seats, Key: s.ConsensusKey, POP: s.POP, Enode: s.Enode}
+		regs[i] = staking.Register{Address: s.Address, Seats: s.Seats, Key: s.ConsensusKey, POP: s.POP}
 		total.Add(total, new(big.Int).Mul(new(big.Int).SetUint64(s.Seats), cfg.SeatSize))
 	}
 	if err := staking.InitGenesis(statedb, p, regs); err != nil {
@@ -138,8 +139,22 @@ func ZBFTCommitteeOf(db staking.StateDB, config *params.ChainConfig, nextBlock u
 	return committee, nil
 }
 
-// ZBFTRecoveryCommittee is the committee of a recovery fork.
+// recoveryCommittees keeps the committee of each recovery fork (by its members, addresses and keys: two forks with the same members have
+// the same committee, and a fork which is changed in place has another key): the keys of a committee are decoded (a decompression and a check of the subgroup for each) once, not at each lookup of
+// an epoch, which a node in the epoch of a recovery makes for every block, header and message.
+var recoveryCommittees sync.Map // string (members of the fork) -> *types.Committee
+
+// ZBFTRecoveryCommittee is the committee of a recovery fork: a copy, which the caller can change.
 func ZBFTRecoveryCommittee(f *params.ZBFTRecoveryFork) (*types.Committee, error) {
+	var id []byte
+	for _, m := range f.Members {
+		id = append(id, m.Address.Bytes()...)
+		id = append(id, byte(len(m.ConsensusKey)))
+		id = append(id, m.ConsensusKey...)
+	}
+	if c, ok := recoveryCommittees.Load(string(id)); ok {
+		return c.(*types.Committee).Copy(), nil
+	}
 	list := make([]types.CommitteeMember, len(f.Members))
 	for i, m := range f.Members {
 		list[i] = types.CommitteeMember{Address: m.Address, VotingPower: big.NewInt(1), ConsensusKeyBytes: append([]byte(nil), m.ConsensusKey...)}
@@ -148,6 +163,7 @@ func ZBFTRecoveryCommittee(f *params.ZBFTRecoveryFork) (*types.Committee, error)
 	if err := committee.Enrich(); err != nil {
 		return nil, fmt.Errorf("zbft: the committee of the recovery at %d is not valid: %w", f.Block, err)
 	}
+	recoveryCommittees.Store(string(id), committee.Copy())
 	return committee, nil
 }
 

@@ -13,7 +13,7 @@ import (
 // What ZBFTConfig.Check refuses: each setting which would make the engine run in a way it does not support.
 func TestZBFTConfigCheck(t *testing.T) {
 	good := func() *ZBFTConfig {
-		return &ZBFTConfig{BlockPeriod: 1, EpochPeriod: 30, Transport: "engine", TermLength: 90, TermFreeze: 30}
+		return &ZBFTConfig{BlockPeriod: 1, EpochPeriod: 30, Transport: "engine", TermLength: 90, TermFreeze: 60}
 	}
 	// the settings below are checked before the seats and the stakers (which this test does not build): a valid one gets as far as them
 	if err := good().Check(); err == nil || !strings.Contains(err.Error(), "seat-size") {
@@ -23,17 +23,17 @@ func TestZBFTConfigCheck(t *testing.T) {
 		change func(c *ZBFTConfig)
 		want   string
 	}{
-		"lottery without terms":     {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.Lottery = 0, 0, true }, "lottery needs terms"},
-		"terms on the ACN":          {func(c *ZBFTConfig) { c.Transport = "acn" }, "engine transport"},
-		"terms with no transport":   {func(c *ZBFTConfig) { c.Transport = "" }, "engine transport"},
-		"term not a multiple":       {func(c *ZBFTConfig) { c.TermLength = 100 }, "multiple"},
-		"freeze shorter than an epoch": {func(c *ZBFTConfig) { c.TermFreeze = 29 }, "shorter than the epoch period"},
-		"freeze as long as a term":  {func(c *ZBFTConfig) { c.TermFreeze = 90 }, "term-freeze"},
-		"freeze without terms":      {func(c *ZBFTConfig) { c.TermLength, c.Transport = 0, "engine" }, "term-freeze"},
-		"penalty above 100%":        {func(c *ZBFTConfig) { c.SlashEquivocationBps = 10001 }, "basis points"},
-		"reveal penalty above 100%": {func(c *ZBFTConfig) { c.SlashRevealBps = 10001 }, "basis points"},
-		"share above 100%":          {func(c *ZBFTConfig) { c.ReporterShareBps = 10001 }, "basis points"},
-		"unknown transport":         {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.Transport = 0, 0, "udp" }, "not acn or engine"},
+		"lottery without terms":          {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.Lottery = 0, 0, true }, "lottery needs terms"},
+		"the removed ACN":                {func(c *ZBFTConfig) { c.Transport = "acn" }, "acn transport was removed"},
+		"term not a multiple":            {func(c *ZBFTConfig) { c.TermLength = 100 }, "multiple"},
+		"freeze shorter than two epochs": {func(c *ZBFTConfig) { c.TermFreeze = 59 }, "shorter than two epochs"},
+		"freeze as long as a term":       {func(c *ZBFTConfig) { c.TermFreeze = 90 }, "term-freeze"},
+		"freeze without terms":           {func(c *ZBFTConfig) { c.TermLength, c.Transport = 0, "engine" }, "term-freeze"},
+		"penalty above 100%":             {func(c *ZBFTConfig) { c.SlashEquivocationBps = 10001 }, "basis points"},
+		"reveal penalty above 100%":      {func(c *ZBFTConfig) { c.SlashRevealBps = 10001 }, "basis points"},
+		"correlation above 100%":         {func(c *ZBFTConfig) { c.SlashCorrelationBps = 10001 }, "basis points"},
+		"share above 100%":               {func(c *ZBFTConfig) { c.ReporterShareBps = 10001 }, "basis points"},
+		"unknown transport":              {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.Transport = 0, 0, "udp" }, "is not engine"},
 	} {
 		c := good()
 		tc.change(c)
@@ -95,7 +95,7 @@ func TestZBFTRecoveryAt(t *testing.T) {
 
 func TestZBFTRecoveryForksCheck(t *testing.T) {
 	base := func() *ZBFTConfig {
-		return &ZBFTConfig{EpochPeriod: 30, Transport: "engine", TermLength: 90, TermFreeze: 30,
+		return &ZBFTConfig{EpochPeriod: 30, Transport: "engine", TermLength: 90, TermFreeze: 60,
 			RecoveryForks: []ZBFTRecoveryFork{{Block: 40, Members: recoveryMembers(4)}}}
 	}
 	// the checks of the fork come before the seats and the stakers

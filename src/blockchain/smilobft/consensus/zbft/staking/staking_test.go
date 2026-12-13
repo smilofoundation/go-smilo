@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math/big"
 	"math/rand"
-	"net"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -14,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
-	"go-smilo/src/blockchain/smilobft/p2p/enode"
 )
 
 // memState is a state which the staking can use in a test: a map for the storage and a nonce.
@@ -48,7 +46,6 @@ type actor struct {
 	addr   common.Address
 	key    []byte
 	secret blst.SecretKey
-	enode  string
 }
 
 func newActor(t *testing.T, i int) actor {
@@ -56,8 +53,7 @@ func newActor(t *testing.T, i int) actor {
 	require.NoError(t, err)
 	sk, err := blst.RandKey()
 	require.NoError(t, err)
-	url := enode.AppendConsensusEndpoint("127.0.0.1", fmt.Sprint(30000+i), enode.NewV4(&nk.PublicKey, net.ParseIP("127.0.0.1"), 31000+i, 31000+i).URLv4())
-	return actor{addr: crypto.PubkeyToAddress(nk.PublicKey), key: sk.PublicKey().Marshal(), secret: sk, enode: url}
+	return actor{addr: crypto.PubkeyToAddress(nk.PublicKey), key: sk.PublicKey().Marshal(), secret: sk}
 }
 
 func (a actor) pop(p *Params) []byte {
@@ -65,7 +61,7 @@ func (a actor) pop(p *Params) []byte {
 }
 
 func (a actor) bond(t *testing.T, db StateDB, p *Params, seats int64) error {
-	return Bond(db, p, a.addr, big.NewInt(seats*1000), a.key, a.pop(p), a.enode)
+	return Bond(db, p, a.addr, big.NewInt(seats*1000), a.key, a.pop(p))
 }
 
 func coins(db StateDB) (bonded, unbonding int64) {
@@ -79,18 +75,17 @@ func TestBondFirstAndFurther(t *testing.T) {
 	require.NoError(t, a.bond(t, db, testParams, 3))
 	require.Equal(t, uint64(3), Seats(db, a.addr))
 	require.Equal(t, a.key, KeyOf(db, a.addr))
-	require.Equal(t, a.enode, EnodeOf(db, a.addr))
 	require.Equal(t, uint64(1), db.nonce, "the account has a nonce: the clearing of empty accounts does not take it")
 	b, u := coins(db)
 	require.Equal(t, int64(3000), b)
 	require.Zero(t, u)
 	require.Equal(t, uint64(1), ActiveStakers(db))
 	// a further bond: seats only, no key, no proof, no enode
-	require.NoError(t, Bond(db, testParams, a.addr, big.NewInt(2000), nil, nil, ""))
+	require.NoError(t, Bond(db, testParams, a.addr, big.NewInt(2000), nil, nil))
 	require.Equal(t, uint64(5), Seats(db, a.addr))
 	require.Equal(t, uint64(1), ActiveStakers(db))
 	// with a key it is refused
-	requireIs(t, Bond(db, testParams, a.addr, big.NewInt(1000), a.key, a.pop(testParams), a.enode), ErrKeyGiven)
+	requireIs(t, Bond(db, testParams, a.addr, big.NewInt(1000), a.key, a.pop(testParams)), ErrKeyGiven)
 }
 
 func TestBondRefusals(t *testing.T) {
@@ -98,18 +93,16 @@ func TestBondRefusals(t *testing.T) {
 	a, other := newActor(t, 0), newActor(t, 1)
 	pop := a.pop(testParams)
 	for name, err := range map[string]error{
-		"zero value":        Bond(db, testParams, a.addr, big.NewInt(0), a.key, pop, a.enode),
-		"half a seat":       Bond(db, testParams, a.addr, big.NewInt(1500), a.key, pop, a.enode),
-		"negative":          Bond(db, testParams, a.addr, big.NewInt(-1000), a.key, pop, a.enode),
-		"nil":               Bond(db, testParams, a.addr, nil, a.key, pop, a.enode),
-		"no key":            Bond(db, testParams, a.addr, big.NewInt(1000), nil, nil, ""),
-		"short key":         Bond(db, testParams, a.addr, big.NewInt(1000), a.key[:40], pop, a.enode),
-		"key of zeros":      Bond(db, testParams, a.addr, big.NewInt(1000), make([]byte, 48), pop, a.enode),
-		"proof of another":  Bond(db, testParams, a.addr, big.NewInt(1000), a.key, other.pop(testParams), a.enode),
-		"proof for another": Bond(db, testParams, other.addr, big.NewInt(1000), a.key, pop, a.enode),
-		"zero proof":        Bond(db, testParams, a.addr, big.NewInt(1000), a.key, make([]byte, 96), a.enode),
-		"no enode":          Bond(db, testParams, a.addr, big.NewInt(1000), a.key, pop, ""),
-		"host name":         Bond(db, testParams, a.addr, big.NewInt(1000), a.key, pop, "enode://"+fmt.Sprintf("%x", crypto.FromECDSAPub(&mustKey(t).PublicKey)[1:])+"@127.0.0.1:30303?acn=example.com:30001"),
+		"zero value":        Bond(db, testParams, a.addr, big.NewInt(0), a.key, pop),
+		"half a seat":       Bond(db, testParams, a.addr, big.NewInt(1500), a.key, pop),
+		"negative":          Bond(db, testParams, a.addr, big.NewInt(-1000), a.key, pop),
+		"nil":               Bond(db, testParams, a.addr, nil, a.key, pop),
+		"no key":            Bond(db, testParams, a.addr, big.NewInt(1000), nil, nil),
+		"short key":         Bond(db, testParams, a.addr, big.NewInt(1000), a.key[:40], pop),
+		"key of zeros":      Bond(db, testParams, a.addr, big.NewInt(1000), make([]byte, 48), pop),
+		"proof of another":  Bond(db, testParams, a.addr, big.NewInt(1000), a.key, other.pop(testParams)),
+		"proof for another": Bond(db, testParams, other.addr, big.NewInt(1000), a.key, pop),
+		"zero proof":        Bond(db, testParams, a.addr, big.NewInt(1000), a.key, make([]byte, 96)),
 	} {
 		require.Error(t, err, name)
 	}
@@ -119,11 +112,11 @@ func TestBondRefusals(t *testing.T) {
 	// the proof is for chain 1337: on another chain it does not hold
 	otherChain := *testParams
 	otherChain.ChainID = big.NewInt(1)
-	requireIs(t, Bond(db, &otherChain, a.addr, big.NewInt(1000), a.key, pop, a.enode), ErrBadPOP)
+	requireIs(t, Bond(db, &otherChain, a.addr, big.NewInt(1000), a.key, pop), ErrBadPOP)
 	// a key registered by one staker is not registered by another, also after the first has no seats
 	require.NoError(t, a.bond(t, db, testParams, 1))
-	thief := actor{addr: other.addr, key: a.key, secret: a.secret, enode: other.enode}
-	requireIs(t, Bond(db, testParams, thief.addr, big.NewInt(1000), thief.key, thief.pop(testParams), thief.enode), ErrKeyUsed)
+	thief := actor{addr: other.addr, key: a.key, secret: a.secret}
+	requireIs(t, Bond(db, testParams, thief.addr, big.NewInt(1000), thief.key, thief.pop(testParams)), ErrKeyUsed)
 }
 
 func mustKey(t *testing.T) *ecdsa.PrivateKey {
@@ -203,7 +196,7 @@ func TestCommitteeFloorAndQueueLimit(t *testing.T) {
 	}
 	bigState := newMem()
 	b := newActor(t, 0)
-	require.NoError(t, Bond(bigState, testParams, b.addr, new(big.Int).Mul(big.NewInt(MaxQueue+5), big.NewInt(1000)), b.key, b.pop(testParams), b.enode))
+	require.NoError(t, Bond(bigState, testParams, b.addr, new(big.Int).Mul(big.NewInt(MaxQueue+5), big.NewInt(1000)), b.key, b.pop(testParams)))
 	for i := 0; i < MaxQueue; i++ {
 		require.NoError(t, Unbond(bigState, testParams, b.addr, 1, uint64(i)))
 	}
@@ -233,7 +226,7 @@ func TestCommitteeOrder(t *testing.T) {
 	// a staker with no seats is not in it, and comes back with a bond
 	require.NoError(t, Unbond(db, testParams, actors[3].addr, 1, 1))
 	require.Len(t, Stakers(db), 5)
-	require.NoError(t, Bond(db, testParams, actors[3].addr, big.NewInt(1000), nil, nil, ""))
+	require.NoError(t, Bond(db, testParams, actors[3].addr, big.NewInt(1000), nil, nil))
 	require.Len(t, Stakers(db), 6)
 }
 
@@ -255,7 +248,7 @@ func TestCoinIsConserved(t *testing.T) {
 		switch r.Intn(3) {
 		case 0:
 			n := int64(r.Intn(3) + 1)
-			if Bond(db, testParams, a.addr, big.NewInt(n*1000), nil, nil, "") == nil {
+			if Bond(db, testParams, a.addr, big.NewInt(n*1000), nil, nil) == nil {
 				in += n * 1000
 			}
 		case 1:
@@ -280,7 +273,7 @@ func TestGenesisInit(t *testing.T) {
 	regs := make([]Register, 4)
 	for i := range regs {
 		a := newActor(t, i)
-		regs[i] = Register{Address: a.addr, Seats: uint64(i + 1), Key: a.key, POP: a.pop(testParams), Enode: a.enode}
+		regs[i] = Register{Address: a.addr, Seats: uint64(i + 1), Key: a.key, POP: a.pop(testParams)}
 	}
 	require.NoError(t, InitGenesis(db, testParams, regs))
 	require.Equal(t, uint64(1), db.nonce)
@@ -296,7 +289,7 @@ func TestGenesisInit(t *testing.T) {
 // The slots do not collide: records of different stakers and kinds have their own.
 func TestSlotsAreSeparate(t *testing.T) {
 	seen := map[common.Hash]string{}
-	for kind := byte(1); kind <= 11; kind++ {
+	for kind := byte(1); kind <= 26; kind++ { // every kind in use (the highest is kGuiltyCount)
 		for i := uint64(0); i < 4; i++ {
 			for _, a := range []common.Hash{{}, addrHash(common.Address{1}), addrHash(common.Address{2})} {
 				s := slot(kind, a, i)
@@ -308,31 +301,4 @@ func TestSlotsAreSeparate(t *testing.T) {
 			}
 		}
 	}
-}
-
-// An enode without the acn endpoint has the default port of the consensus network on its host (an IP address): it parses.
-func TestEnodeWithoutTheAcnEndpoint(t *testing.T) {
-	k := mustKey(t)
-	url := "enode://" + fmt.Sprintf("%x", crypto.FromECDSAPub(&k.PublicKey)[1:]) + "@127.0.0.1:30303"
-	require.NoError(t, CheckEnode(url))
-	require.Error(t, CheckEnode(""))
-	require.Error(t, CheckEnode(url+"?acn=example.com:1"))
-	require.Error(t, CheckEnode(string(make([]byte, MaxEnodeSize+1))))
-}
-
-// On a chain whose consensus messages travel on the engine channel the chain keeps no enode of a staker: a bond with one is
-// refused, a bond without one works, the staker has no enode and counts as any other.
-func TestBondWithoutEnode(t *testing.T) {
-	p := *testParams
-	p.NoEnode = true
-	db := newMem()
-	a := newActor(t, 0)
-	requireIs(t, Bond(db, &p, a.addr, big.NewInt(1000), a.key, a.pop(&p), a.enode), ErrEnodeGiven)
-	require.Equal(t, uint64(0), Seats(db, a.addr), "a refused bond changes nothing")
-	require.NoError(t, Bond(db, &p, a.addr, big.NewInt(2000), a.key, a.pop(&p), ""))
-	require.Equal(t, uint64(2), Seats(db, a.addr))
-	require.Equal(t, "", EnodeOf(db, a.addr))
-	require.Equal(t, a.key, KeyOf(db, a.addr))
-	// a chain which has the enodes still needs one
-	requireIs(t, Bond(newMem(), testParams, a.addr, big.NewInt(1000), a.key, a.pop(testParams), ""), ErrKeyRequired)
 }

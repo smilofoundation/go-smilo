@@ -30,6 +30,11 @@ Seen once or twice in a sweep, never reproduced. Do not retry them blindly. If o
 - `eth/downloader` `TestMultiSynchronisation68Snap`: "failed to synchronise blocks: peer is stalling" (`downloader_test.go:713`), once in the unit job of CI on a pull request which changed only markdown (2026-12-12, the whole sweep running on the runner). Tried, no failure: 30 runs of the test, six processes at a time, each with `GOMAXPROCS=2`, next to a verification sweep. The stall detection of the downloader is a timer (`rttMin`, `qosTuningPeers`): a loaded runner is the likely cause, not reproduced.
 - `eth/catalyst` `TestEth2NewBlock`: "invalid number of transactions, have 0 want 1", once, at a load average of 25. Same symptom as the fixed `TestEth2PrepareAndGetPayload`, but its pool add is synchronous, so that cause does not apply.
   - Tried, no failure: 60 package runs next to six busy loops per core, 40 package runs with `GOMAXPROCS=2` and 64 parallel tests.
+- `consensus/e2e` `TestZBFTLivenessAndSafety`: the network stayed at block 0 once in a full ZBFT end to end run (2026-12-13, 90 seconds, with the ACN transport, which is gone since `v1.17.11.12`). Passed 2 of 2 alone.
+  - Tried, no failure: 8 runs one after the other next to two busy loops per core (16 cores, 32 loops), 61 to 82 seconds each, on the engine transport.
+- `consensus/zbft/backend` package run: killed at 33 minutes once in a sweep under load (2026-12-13). The package takes 376 seconds alone: `TestVerifyHeaders`, `TestVerifyErrorHeaders` and `TestVerifyHeadersAbortValidation` build 100 blocks each at one block a second (about 100 seconds each, by design), so a sweep which loads the machine multiplies a long run.
+  - Tried, no failure: 2 runs of the whole package next to two busy loops per core, 7.8 minutes each (`TestUnhandledMsgs` goes from 9 to 70 seconds under that load, the three above stay at 104).
+- `whisper/whisperv6` `TestSimulation`: "Test was not complete (1 round): timeout 50 seconds", once in the sweep of the ZBFT completion (2026-12-13), while another test run used the machine. Passed 3 of 3 alone (24 to 28 seconds). A fixed 50 second budget on a loaded host is the likely cause, not reproduced under load.
 
 ## Seen and left alone
 

@@ -41,13 +41,9 @@ var (
 
 // Protocol implements consensus.Handler.Protocol
 func (sb *Backend) Protocol() (protocolName string, extraMsgCodes uint64) {
-	if sb.zbft.EngineTransport() {
-		// the messages of the consensus go over the engine channel of the eth protocol (codes 0x11 to 0x15, the ones of the ACN, and
-		// 0x16 for the reveals of the beacon)
-		return "zbft", 6
-	}
-	// no message code: the messages of the consensus go over the consensus network (ACN), not over the eth protocol
-	return "tendermint", 0
+	// the messages of the consensus go over the engine channel of the eth protocol (codes 0x11 to 0x15 and 0x16 for the reveals of the
+	// beacon)
+	return "zbft", 6
 }
 
 func (sb *Backend) HandleUnhandledMsgs(ctx context.Context) {
@@ -75,7 +71,7 @@ func (sb *Backend) HandleMsg(sender common.Address, msg p2p.Msg, errCh chan<- er
 
 	switch msg.Code {
 	case message.RevealNetworkMsg:
-		if !sb.zbft.EngineTransport() || !sb.zbft.Terms() {
+		if !sb.zbft.Terms() {
 			return true, nil
 		}
 		return true, sb.handleReveal(sender, msg)
@@ -143,11 +139,9 @@ func handleConsensusMsg(sb *Backend, sender common.Address, p2pMsg p2p.Msg, errC
 	bReader.Seek(0, io.SeekStart)
 	p2pMsg.Payload = bReader
 	if !sb.coreRunning.Load() {
-		if sb.zbft.EngineTransport() {
-			// a node which does not run the core still spreads what it has checked
-			if err := sb.relayMsg(sender, p2pMsg, hash, msg); err != nil {
-				return true, err
-			}
+		// a node which does not run the core still spreads what it has checked
+		if err := sb.relayMsg(sender, p2pMsg, hash, msg); err != nil {
+			return true, err
 		}
 		sb.pendingMessages.Enqueue(UnhandledMsg{addr: sender, msg: p2pMsg})
 		return true, nil // return nil to avoid shutting down connection during block sync.

@@ -29,8 +29,9 @@ const (
 	revealTag = "ZBFT-REVEAL-v1"
 	seedTagV2 = "ZBFT-SEED-v2"
 
-	kReveal = 21 // (epoch, index) -> keccak of the signature
-	kMissed = 22 // seal address -> the misses in a row
+	kReveal    = 21 // (epoch, index) -> keccak of the signature
+	kMissed    = 22 // seal address -> the misses in a row
+	kRecovered = 24 // epoch -> 1 if a recovery fork began in it (kind 23 is the seed)
 
 	// MissLimit is the misses in a row after which the staker is out of the draw for the next term.
 	MissLimit = 3
@@ -70,6 +71,25 @@ func RevealWindow(period, height uint64, n int) (uint64, bool) {
 func RevealOf(db StateDB, epoch, index uint64) (common.Hash, bool) {
 	h := db.GetState(Address, slot(kReveal, hashOfU64(epoch), index))
 	return h, h != (common.Hash{})
+}
+
+// StartRecovery is called at the block where a recovery fork begins, in the epoch of the block: the reveals recorded so far were made by
+// the members of the committee which is gone (indexes of that committee), so they are cleared, and the epoch is marked: its members can
+// reveal only in the windows which are left (the windows of the new committee are cut over the whole epoch), so none is fined for a window
+// which closed before the fork. The reveals made from now on count in the seed.
+func StartRecovery(db StateDB, p *Params, epoch uint64) {
+	Init(db)
+	for i := uint64(0); i < p.EpochPeriod; i++ {
+		if _, ok := RevealOf(db, epoch, i); ok {
+			db.SetState(Address, slot(kReveal, hashOfU64(epoch), i), common.Hash{})
+		}
+	}
+	db.SetState(Address, slot(kRecovered, common.Hash{}, epoch), hashOfU64(1))
+}
+
+// Recovered says whether a recovery fork began in the epoch.
+func Recovered(db StateDB, epoch uint64) bool {
+	return db.GetState(Address, slot(kRecovered, common.Hash{}, epoch)) != (common.Hash{})
 }
 
 // BeaconMember is a member of a committee of an epoch, by index.
@@ -149,7 +169,8 @@ func seedWith(prev draw.Seed, epoch uint64, reveals []common.Hash, indexes []uin
 }
 
 // EndEpoch is called at the last block of an epoch with the committee of that epoch (by index): it makes the seed of the epoch two ahead
-// from the reveals, and punishes the members who did not reveal. endHeight is the last block of the epoch.
+// from the reveals, and punishes the members who did not reveal. endHeight is the last block of the epoch. The reveals of the epoch are
+// deleted from the state once they are in the seed (a finished epoch keeps no reveal: its seed is what is left of them).
 func EndEpoch(db StateDB, p *Params, epoch, endHeight uint64, members []BeaconMember) {
 	// once only: the seed of the epoch two ahead is the mark that the epoch has ended (a block applied twice punishes once)
 	if _, done := SeedOf(db, epoch+2); done {
@@ -161,6 +182,7 @@ func EndEpoch(db StateDB, p *Params, epoch, endHeight uint64, members []BeaconMe
 	}
 	var hashes []common.Hash
 	var indexes []uint64
+	recovered := Recovered(db, epoch)
 	for i := range members {
 		if uint64(i) >= p.EpochPeriod {
 			// a committee larger than the epoch has no window for the members past the length of the epoch: they could not reveal, so
@@ -169,12 +191,17 @@ func EndEpoch(db StateDB, p *Params, epoch, endHeight uint64, members []BeaconMe
 		}
 		h, ok := RevealOf(db, epoch, uint64(i))
 		if ok {
+			// the seed keeps what the reveal gave: the record has done its work, and the state does not grow with the epochs
+			db.SetState(Address, slot(kReveal, hashOfU64(epoch), uint64(i)), common.Hash{})
 			hashes = append(hashes, h)
 			indexes = append(indexes, uint64(i))
 			if missed(db, members[i].Seal) != 0 {
 				db.SetState(Address, slot(kMissed, addrHash(members[i].Seal), 0), common.Hash{})
 			}
 			continue
+		}
+		if recovered {
+			continue // its window closed before the fork, or the committee is not the one the epoch began with: no fine, no miss
 		}
 		key, registered := SealOwner(db, members[i].Seal)
 		n := missed(db, members[i].Seal) + 1

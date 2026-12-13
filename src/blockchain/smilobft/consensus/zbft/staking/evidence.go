@@ -157,16 +157,53 @@ func ReportEquivocation(db StateDB, p *Params, reporter common.Address, e *Equiv
 	}
 	Init(db)
 	db.SetState(Address, slot(kGuilty, addrHash(e.Seal), 0), hashOfU64(1))
-	penalty := penaltyOf(Stake(db, p, key.Staker), p.SlashEquivocationBps)
+	// A key of a term pays for the other keys of the term which are guilty, whichever was reported first. The stake each owes a
+	// fraction of is the one it had when its own key was reported (kept with it), so that what the seats burned by the other reports
+	// leave is not what the later ones are charged on: for a staker with one guilty key, with N guilty keys in the term (N up to
+	// maxCorrelated) it owes stake * (base + (N-1) * correlation), in any order of the reports. The key reported when `before` keys were
+	// guilty pays base + before * correlation, and the staker of each earlier key is charged the correlation once more. A cartel which
+	// chooses the order does not choose its price. More than maxCorrelated keys of a term cost each key reported after them as much as
+	// the last one (the work of a report is bounded).
+	before := GuiltyInTerm(db, key.Term)
+	db.SetState(Address, slot(kGuiltyCount, common.Hash{}, key.Term), hashOfU64(before+1))
+	counted := before
+	if counted > maxCorrelated-1 {
+		counted = maxCorrelated - 1
+	}
+	rate := p.SlashEquivocationBps + counted*p.SlashCorrelationBps
+	if rate > bps {
+		rate = bps
+	}
+	stake := Stake(db, p, key.Staker)
+	penalty := penaltyOf(stake, rate)
+	penalty = capToRoom(penalty, stake, debtOf(db, key.Staker, debtEquivocation))
+	total := new(big.Int).Set(penalty)
 	jail(db, key.Staker, p.TermOf(height)+p.JailTerms)
 	AddDebt(db, p, key.Staker, debtEquivocation, penalty)
+	if before < maxCorrelated {
+		for i := uint64(0); i < before; i++ {
+			earlier := common.BytesToAddress(db.GetState(Address, slot(kGuiltyList, hashOfU64(key.Term), i)).Bytes())
+			snap := new(big.Int).SetBytes(db.GetState(Address, slot(kGuiltyList, hashOfU64(key.Term), maxCorrelated+i)).Bytes())
+			extra := penaltyOf(snap, p.SlashCorrelationBps)
+			extra = capToRoom(extra, Stake(db, p, earlier), debtOf(db, earlier, debtEquivocation))
+			AddDebt(db, p, earlier, debtEquivocation, extra)
+			total.Add(total, extra)
+		}
+		db.SetState(Address, slot(kGuiltyList, hashOfU64(key.Term), before), common.BytesToHash(key.Staker.Bytes()))
+		db.SetState(Address, slot(kGuiltyList, hashOfU64(key.Term), maxCorrelated+before), hashOfBig(stake))
+	}
 	// the reward is credited, and paid from the pool when the penalty is burned (the claim of the reporter pays as much as the pool has)
-	reward := poolPart(p, debtEquivocation, penalty)
+	reward := poolPart(p, debtEquivocation, total)
 	if reward.Sign() > 0 {
 		db.SetState(Address, slot(kCredit, addrHash(reporter), 0), hashOfBig(new(big.Int).Add(Credit(db, reporter), reward)))
 		addCounter(db, cCredit, reward)
 	}
-	return penalty, nil
+	return total, nil
+}
+
+// GuiltyInTerm is the number of keys of the term which were proved guilty.
+func GuiltyInTerm(db StateDB, term uint64) uint64 {
+	return u64(db.GetState(Address, slot(kGuiltyCount, common.Hash{}, term)))
 }
 
 // EvidenceFor builds the evidence of two signed messages of a key (for the detector and the tools).
@@ -175,4 +212,16 @@ func EvidenceFor(seal common.Address, a, b Statement) *Equivocation {
 		a, b = b, a
 	}
 	return &Equivocation{Seal: seal, A: a, B: b}
+}
+
+// capToRoom limits an amount to what is left of the stake after the debt the staker has already (never below zero).
+func capToRoom(amount, stake, debt *big.Int) *big.Int {
+	room := new(big.Int).Sub(stake, debt)
+	if room.Sign() < 0 {
+		room.SetInt64(0)
+	}
+	if amount.Cmp(room) > 0 {
+		return room
+	}
+	return amount
 }

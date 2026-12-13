@@ -473,6 +473,10 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		log.Info("Unprotected transactions allowed")
 	}
 	eth.APIBackend.gpo = gasprice.NewOracle(eth.APIBackend, config.GPO, config.Miner.GasPrice)
+	// a ZBFT node sends the evidence of an equivocation it sees to the staking account, from its own account
+	if sender, ok := eth.engine.(interface{ SetEvidenceSender(func(data []byte) error) }); ok && chainConfig.ZBFT != nil {
+		sender.SetEvidenceSender(eth.sendEvidence)
+	}
 
 	if chainConfig.Tendermint != nil {
 		// Once the chain is initialised, load the precompiled contracts of the accountability in the EVM before
@@ -771,6 +775,33 @@ func (s *Smilo) APIs() []rpc.API {
 
 func (s *Smilo) ResetWithGenesisBlock(gb *types.Block) {
 	s.blockchain.ResetWithGenesisBlock(gb)
+}
+
+// sendEvidence sends the data of a transaction to the staking account (the evidence of an equivocation, which the engine found) from the
+// account of the node: the etherbase, which has to be unlocked. The reward of the reporter goes to it.
+func (s *Smilo) sendEvidence(data []byte) error {
+	base, err := s.Etherbase()
+	if err != nil {
+		return err
+	}
+	account := accounts.Account{Address: base}
+	wallet, err := s.accountManager.Find(account)
+	if err != nil {
+		return err
+	}
+	price, err := s.APIBackend.SuggestGasTipCap(context.Background())
+	if gwei := big.NewInt(params.GWei); err != nil || price == nil || price.Cmp(gwei) < 0 {
+		price = gwei
+	}
+	tx := types.NewTx(&types.LegacyTx{Nonce: s.txPool.Nonce(base), To: &params.ZBFTStakingAddress, Gas: 1_000_000, GasPrice: price, Data: data})
+	signed, err := wallet.SignTx(account, tx, s.chainConfig.ChainID)
+	if err != nil {
+		return err
+	}
+	if errs := s.txPool.Add([]*types.Transaction{signed}, true, false); len(errs) > 0 && errs[0] != nil {
+		return errs[0]
+	}
+	return nil
 }
 
 func (s *Smilo) Etherbase() (eb common.Address, err error) {

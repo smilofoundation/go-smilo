@@ -14,6 +14,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/router"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
+	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/p2p"
 )
@@ -33,15 +34,54 @@ const (
 	revealLoopInterval = time.Second
 	maxRevealEpochs    = 4
 	maxRevealMsg       = 512
+	// revealResend is how long a node waits before it sends a reveal which is not on the chain yet to the same peer again: a peer which is
+	// behind (not in the epoch of the reveal yet) drops it without a word, and a send which worked says nothing of what the peer did with it
+	revealResend = 10 * time.Second
+	// revealSentKeep is how long the record of a send is kept (a reveal is on the chain long before)
+	revealSentKeep = time.Minute
 )
 
 // revealPool keeps the reveals which were checked, by epoch and index.
 type revealPool struct {
 	mu    sync.Mutex
 	items map[uint64]map[uint64][]byte
+	// committee is the fingerprint of the committee the reveals of an epoch were checked against
+	committee map[uint64]common.Hash
 }
 
-func newRevealPool() *revealPool { return &revealPool{items: map[uint64]map[uint64][]byte{}} }
+func newRevealPool() *revealPool {
+	return &revealPool{items: map[uint64]map[uint64][]byte{}, committee: map[uint64]common.Hash{}}
+}
+
+// align makes the pool of an epoch the one of the committee given: the reveals are by index, so when the committee of the epoch is not the
+// one they were checked against (a recovery fork replaced it) they are for other members and are dropped (a reveal which is not the
+// member's would make every block of its window invalid).
+func (p *revealPool) align(epoch uint64, c *types.Committee) {
+	var buf bytes.Buffer
+	for i := range c.Members {
+		buf.Write(c.Members[i].Address.Bytes())
+		buf.Write(c.Members[i].ConsensusKeyBytes)
+	}
+	fp := crypto.Keccak256Hash(buf.Bytes())
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if old, ok := p.committee[epoch]; ok && old != fp {
+		delete(p.items, epoch)
+	}
+	p.committee[epoch] = fp
+	for e := range p.committee {
+		if epoch > maxRevealEpochs && e < epoch-maxRevealEpochs {
+			delete(p.committee, e)
+		}
+	}
+}
+
+// remove drops the reveal of a member (one which does not verify against the committee the node has now).
+func (p *revealPool) remove(epoch, index uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.items[epoch], index)
+}
 
 func (p *revealPool) add(epoch, index uint64, sig []byte) bool {
 	p.mu.Lock()
@@ -54,6 +94,7 @@ func (p *revealPool) add(epoch, index uint64, sig []byte) bool {
 		for e := range p.items {
 			if epoch > maxRevealEpochs && e < epoch-maxRevealEpochs {
 				delete(p.items, e)
+				delete(p.committee, e)
 			}
 		}
 	}
@@ -62,6 +103,24 @@ func (p *revealPool) add(epoch, index uint64, sig []byte) bool {
 	}
 	m[index] = append([]byte(nil), sig...)
 	return true
+}
+
+// has says whether the pool has a reveal of the epoch.
+func (p *revealPool) has(epoch uint64) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.items[epoch]) > 0
+}
+
+// epochItems are the reveals of an epoch which the pool has, by index (copies).
+func (p *revealPool) epochItems(epoch uint64) map[uint64][]byte {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make(map[uint64][]byte, len(p.items[epoch]))
+	for i, sig := range p.items[epoch] {
+		out[i] = append([]byte(nil), sig...)
+	}
+	return out
 }
 
 func (p *revealPool) get(epoch, index uint64) []byte {
@@ -107,15 +166,22 @@ func (sb *Backend) handleReveal(sender common.Address, p2pMsg p2p.Msg) error {
 	if r.Epoch != sp.EpochOf(next) {
 		return nil // an epoch which is over, or not begun: the chain does not need it
 	}
-	// what costs nothing before what opens the state: a reveal we have, or of no member
-	if sb.reveals.get(r.Epoch, r.Index) != nil {
-		return nil
-	}
 	committee, err := sb.blockchain.CommitteeByHeight(next)
 	if err != nil {
 		return nil
 	}
+	sb.reveals.align(r.Epoch, committee)
+	// what costs nothing before what opens the state: a reveal we have, or of no member
+	if sb.reveals.get(r.Epoch, r.Index) != nil {
+		return nil
+	}
+	// near a recovery fork the committee of this node may be the old one or the new one: a reveal which does not fit is dropped, it is
+	// not the fault of the peer (the peer would be cut off by every node which is a block behind, again and again)
+	near := sb.nearRecovery(next, 2*sp.EpochPeriod)
 	if r.Index >= uint64(committee.Len()) {
+		if near {
+			return nil
+		}
 		return staking.ErrRevealIndex
 	}
 	db, _, err := sb.blockchain.StateAt(head.Root)
@@ -126,6 +192,9 @@ func (sb *Backend) handleReveal(sender common.Address, p2pMsg p2p.Msg) error {
 		return nil // it is on the chain; nothing is kept of it, so a peer cannot fill the cache of the relay with them
 	}
 	if err := staking.CheckRevealSig(db, sp, r.Epoch, r.Index, r.Sig, beaconMembers(committee)); err != nil {
+		if near {
+			return nil
+		}
 		return err
 	}
 	sb.relayKnown.Add(hash, true)
@@ -134,13 +203,15 @@ func (sb *Backend) handleReveal(sender common.Address, p2pMsg p2p.Msg) error {
 	return nil
 }
 
-// revealSend names a send of a reveal to a peer which is not done.
+// revealSend names a send of a reveal to a peer.
 type revealSend struct {
 	peer string
 	hash common.Hash
 }
 
-// sendReveal sends a reveal to the engine peers which have not got it (but the one it came from).
+// sendReveal sends a reveal to the engine peers (but the one it came from) which were not sent it in the last revealResend: a send which
+// worked does not mean the peer kept it (one which is behind drops a reveal of an epoch it has not reached), so the reveals which are not
+// on the chain are sent again by the loop until they are.
 func (sb *Backend) sendReveal(raw []byte, hash common.Hash, from common.Address) {
 	lister, ok := sb.Broadcaster.(router.PeerLister)
 	if !ok {
@@ -150,12 +221,16 @@ func (sb *Backend) sendReveal(raw []byte, hash common.Hash, from common.Address)
 	if from != (common.Address{}) {
 		origin, _ = sb.Broadcaster.FindPeer(from)
 	}
+	now := time.Now()
 	for _, p := range lister.AllPeers() {
-		if p == origin || p.Cache().Contains(hash) {
+		if p == origin {
+			continue
+		}
+		key := revealSend{peer: p.String(), hash: hash}
+		if at, ok := sb.revealSentAt.Load(key); ok && now.Sub(at.(time.Time)) < revealResend {
 			continue
 		}
 		// one send at a time to a peer for a reveal: the loop comes round every second, a slow peer must not collect goroutines
-		key := revealSend{peer: p.String(), hash: hash}
 		if _, busy := sb.revealSending.LoadOrStore(key, struct{}{}); busy {
 			continue
 		}
@@ -166,9 +241,39 @@ func (sb *Backend) sendReveal(raw []byte, hash common.Hash, from common.Address)
 				sb.logger.Debug("Beacon: failed to send a reveal", "peer", p.String(), "err", err)
 				return
 			}
-			p.Cache().Add(hash, true)
+			sb.revealSentAt.Store(key, time.Now())
 		}(p)
 	}
+}
+
+// regossipReveals sends again the reveals of the epoch which the node has and the chain has not, and forgets the old records of sends.
+// A node which was behind when a reveal went by has dropped it; this is how it gets it when it is in the epoch.
+func (sb *Backend) regossipReveals(epoch uint64, db *state.StateDB, committee *types.Committee) {
+	sp := sb.stakingParams()
+	members := beaconMembers(committee)
+	for idx, sig := range sb.reveals.epochItems(epoch) {
+		if _, done := staking.RevealOf(db, epoch, idx); done {
+			continue
+		}
+		// what is not the reveal of the member of the committee of the head (a pool from before a recovery fork, or a race with it) is
+		// not sent: a peer would take it for a fault
+		if err := staking.CheckRevealSig(db, sp, epoch, idx, sig, members); err != nil {
+			sb.reveals.remove(epoch, idx)
+			continue
+		}
+		raw, err := rlp.EncodeToBytes(&revealMsg{Epoch: epoch, Index: idx, Sig: sig})
+		if err != nil {
+			continue
+		}
+		sb.sendReveal(raw, crypto.Keccak256Hash(raw), common.Address{})
+	}
+	now := time.Now()
+	sb.revealSentAt.Range(func(k, v interface{}) bool {
+		if now.Sub(v.(time.Time)) > revealSentKeep {
+			sb.revealSentAt.Delete(k)
+		}
+		return true
+	})
 }
 
 // beaconLoop makes the reveal of the node when its window opens, and sends it until it is on the chain.
@@ -209,6 +314,13 @@ func (sb *Backend) tickBeacon() {
 		}
 	}
 	epoch := sp.EpochOf(next)
+	sb.reveals.align(epoch, committee)
+	// the reveals the node has which are not on the chain are sent again (to the peers which were not sent them lately)
+	if sb.reveals.has(epoch) {
+		if db, _, err := sb.blockchain.StateAt(head.Root); err == nil {
+			sb.regossipReveals(epoch, db, committee)
+		}
+	}
 	// the reveal is sent from two blocks before the window of the member opens, so the proposer of its first block has it
 	due := false
 	for h := next; h <= next+2 && sp.EpochOf(h) == epoch; h++ {
@@ -227,6 +339,10 @@ func (sb *Backend) tickBeacon() {
 		return // it is on the chain
 	}
 	sig := sb.reveals.get(epoch, uint64(idx))
+	if sig != nil && staking.CheckRevealSig(db, sp, epoch, uint64(idx), sig, beaconMembers(committee)) != nil {
+		sb.reveals.remove(epoch, uint64(idx)) // not the reveal of this member: a recovery fork changed the committee
+		sig = nil
+	}
 	if sig == nil {
 		seed, ok := staking.SeedOf(db, epoch)
 		if !ok {
@@ -262,6 +378,7 @@ func (sb *Backend) pendingReveal(parent *types.Header, height uint64, committee 
 	if !ok {
 		return nil
 	}
+	sb.reveals.align(epoch, committee)
 	sig := sb.reveals.get(epoch, idx)
 	if sig == nil {
 		return nil
@@ -273,5 +390,20 @@ func (sb *Backend) pendingReveal(parent *types.Header, height uint64, committee 
 	if _, done := staking.RevealOf(db, epoch, idx); done {
 		return nil
 	}
+	// a reveal which is not the member's (the committee was replaced by a recovery fork after it was checked) would make the block invalid
+	if err := staking.CheckRevealSig(db, sp, epoch, idx, sig, beaconMembers(committee)); err != nil {
+		sb.reveals.remove(epoch, idx)
+		return nil
+	}
 	return &types.Reveal{Index: idx, Sig: append([]byte(nil), sig...)}
+}
+
+// nearRecovery says whether a recovery fork of the config is within `span` blocks of the height.
+func (sb *Backend) nearRecovery(height, span uint64) bool {
+	for _, f := range sb.zbft.RecoveryForks {
+		if f.Block+span >= height && height+span >= f.Block {
+			return true
+		}
+	}
+	return false
 }

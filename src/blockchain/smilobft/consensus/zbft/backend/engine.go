@@ -659,6 +659,11 @@ func (sb *Backend) APIs(headerChain consensus.ChainHeaderReader) []rpc.API {
 		Version:   "1.0",
 		Service:   &API{chain: chain, tendermint: sb},
 		Public:    true,
+	}, {
+		Namespace: "zbftadmin",
+		Version:   "1.0",
+		Service:   &AdminAPI{tendermint: sb},
+		Public:    false, // no effect in the rpc package: the module is off unless the operator lists zbftadmin in the modules of an endpoint
 	}}
 }
 

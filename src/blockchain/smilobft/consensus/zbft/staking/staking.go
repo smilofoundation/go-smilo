@@ -27,7 +27,6 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
-	"go-smilo/src/blockchain/smilobft/p2p/enode"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
@@ -45,9 +44,6 @@ type Params struct {
 	SeatSize         *big.Int // the coin of one seat
 	UnbondingPeriod  uint64   // blocks between an unbond and the release of its coin
 	MaxCommitteeSize int      // at most this many stakers are in the committee
-	// NoEnode is a chain whose consensus messages travel on the engine channel (transport "engine"): the chain does not know where a
-	// staker is, a bond must carry no enode and none is kept.
-	NoEnode bool
 	// TermLength is the blocks of a term (0: no terms, the committee is made of the stakers as before). TermFreeze is how many blocks
 	// before the start of a term the registration of its keys closes (the seed of its first epoch is known from then on).
 	TermLength uint64
@@ -56,6 +52,8 @@ type Params struct {
 	EpochPeriod uint64
 	// The penalties (basis points of the stake), the reporter's share of an equivocation penalty, and the terms a guilty staker is jailed.
 	SlashEquivocationBps, SlashRevealBps, ReporterShareBps, JailTerms uint64
+	// SlashCorrelationBps is added to the penalty of an equivocation for each key of the term which was guilty before.
+	SlashCorrelationBps uint64
 	// RecoveryBlocks are the blocks of the recovery forks of the chain: the messages signed at such a height by the old committee and by
 	// the committee of the fork are no evidence against each other (the same keys sign again at the same height and round).
 	RecoveryBlocks []uint64
@@ -63,8 +61,6 @@ type Params struct {
 
 // Limits.
 const (
-	// MaxEnodeSize bounds the enode which a staker registers.
-	MaxEnodeSize = 1024
 	// MaxSeats bounds the seats of one staker (and keeps a seat count in 32 bits).
 	MaxSeats = 1 << 32
 	// MaxQueue bounds the entries of the unbonding queue of one staker: a claim walks them.
@@ -79,8 +75,6 @@ var (
 	ErrKeyGiven       = errors.New("staking: the staker has a key already: no key, proof or enode with a further bond")
 	ErrBadKey         = errors.New("staking: the consensus key is not a valid BLS public key")
 	ErrBadPOP         = errors.New("staking: the proof of possession does not hold")
-	ErrEnodeGiven     = errors.New("staking: this chain keeps no enode of a staker (the consensus messages travel on the engine channel): bond without one")
-	ErrBadEnode       = errors.New("staking: the enode is not valid (an IP address, and the acn endpoint, are needed)")
 	ErrCommitteeFloor = errors.New("staking: the committee would have two or three members, or none")
 	ErrQueueFull      = errors.New("staking: the unbonding queue is full, claim first")
 	ErrNothingToClaim = errors.New("staking: nothing to claim")
@@ -98,7 +92,6 @@ const (
 	kSeats     = 3
 	kSeq       = 4
 	kKey       = 5
-	kEnode     = 6
 	kKeyOwner  = 7
 	kQueueHead = 8
 	kQueueTail = 9
@@ -199,23 +192,6 @@ func KeyOf(db StateDB, staker common.Address) []byte {
 	return out
 }
 
-// EnodeOf is the enode a staker registered.
-func EnodeOf(db StateDB, staker common.Address) string {
-	if !registered(db, staker) {
-		return ""
-	}
-	n := u64(db.GetState(Address, slot(kEnode, addrHash(staker), 0)))
-	if n == 0 || n > MaxEnodeSize {
-		return ""
-	}
-	out := make([]byte, 0, n)
-	for i := uint64(0); i*32 < n; i++ {
-		w := db.GetState(Address, slot(kEnode, addrHash(staker), i+1))
-		out = append(out, w[:]...)
-	}
-	return string(out[:n])
-}
-
 // popMessage is what the staker signs with the consensus key: the tag, the chain, the staker and the key. The staker is the
 // sender of the transaction, never a field of the input.
 func popMessage(chainID *big.Int, staker common.Address, key []byte) []byte {
@@ -232,20 +208,9 @@ func POPMessage(chainID *big.Int, staker common.Address, key []byte) []byte {
 	return popMessage(chainID, staker, key)
 }
 
-// CheckEnode validates an enode the way the chain does: no host name, the acn endpoint, a bounded size.
-func CheckEnode(s string) error {
-	if len(s) == 0 || len(s) > MaxEnodeSize {
-		return ErrBadEnode
-	}
-	if _, err := enode.ParseACNV4NoResolve(s); err != nil {
-		return fmt.Errorf("%w: %v", ErrBadEnode, err)
-	}
-	return nil
-}
-
 // Bond adds seats to a staker: value is the coin of the call, a whole number of seats. The first bond of a staker registers
-// the consensus key (with its proof of possession) and the enode; a further bond has none of them. The caller moved the coin.
-func Bond(db StateDB, p *Params, staker common.Address, value *big.Int, key, pop []byte, enodeURL string) error {
+// the consensus key (with its proof of possession); a further bond has none. The caller moved the coin.
+func Bond(db StateDB, p *Params, staker common.Address, value *big.Int, key, pop []byte) error {
 	if value == nil || value.Sign() <= 0 {
 		return ErrValue
 	}
@@ -263,7 +228,7 @@ func Bond(db StateDB, p *Params, staker common.Address, value *big.Int, key, pop
 	Init(db)
 	first := !registered(db, staker)
 	if first {
-		if len(key) != blst.BLSPubkeyLength || len(pop) != blst.BLSSignatureLength || (enodeURL == "" && !p.NoEnode) {
+		if len(key) != blst.BLSPubkeyLength || len(pop) != blst.BLSSignatureLength {
 			return ErrKeyRequired
 		}
 		pub, err := blst.PublicKeyFromBytes(key)
@@ -276,13 +241,6 @@ func Bond(db StateDB, p *Params, staker common.Address, value *big.Int, key, pop
 		}
 		if !sig.POPVerify(pub, popMessage(p.ChainID, staker, key)) {
 			return ErrBadPOP
-		}
-		if p.NoEnode {
-			if enodeURL != "" {
-				return ErrEnodeGiven
-			}
-		} else if err := CheckEnode(enodeURL); err != nil {
-			return err
 		}
 		owner := slot(kKeyOwner, common.BytesToHash(crypto.Keccak256(key)), 0)
 		if db.GetState(Address, owner) != (common.Hash{}) {
@@ -298,18 +256,11 @@ func Bond(db StateDB, p *Params, staker common.Address, value *big.Int, key, pop
 		copy(b[:16], key[32:])
 		db.SetState(Address, slot(kKey, addrHash(staker), 0), a)
 		db.SetState(Address, slot(kKey, addrHash(staker), 1), b)
-		db.SetState(Address, slot(kEnode, addrHash(staker), 0), hashOfU64(uint64(len(enodeURL))))
-		raw := []byte(enodeURL)
-		for i := 0; i*32 < len(raw); i++ {
-			var w common.Hash
-			copy(w[:], raw[i*32:])
-			db.SetState(Address, slot(kEnode, addrHash(staker), uint64(i)+1), w)
-		}
 		// the array of the stakers
 		count := counter(db, cStakers).Uint64()
 		db.SetState(Address, slot(kStaker, common.Hash{}, count), addrHash(staker))
 		setCounter(db, cStakers, new(big.Int).SetUint64(count+1))
-	} else if len(key) != 0 || len(pop) != 0 || enodeURL != "" {
+	} else if len(key) != 0 || len(pop) != 0 {
 		return ErrKeyGiven
 	}
 	if Seats(db, staker) == 0 {
@@ -403,7 +354,6 @@ type Member struct {
 	Address common.Address
 	Seats   uint64
 	Key     []byte
-	Enode   string
 	Seq     uint64
 }
 
@@ -418,7 +368,7 @@ func Stakers(db StateDB) []Member {
 		if seats == 0 {
 			continue
 		}
-		out = append(out, Member{Address: addr, Seats: seats, Key: KeyOf(db, addr), Enode: EnodeOf(db, addr), Seq: u64(db.GetState(Address, slot(kSeq, addrHash(addr), 0)))})
+		out = append(out, Member{Address: addr, Seats: seats, Key: KeyOf(db, addr), Seq: u64(db.GetState(Address, slot(kSeq, addrHash(addr), 0)))})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i], out[j]
@@ -448,7 +398,6 @@ type Register struct {
 	Seats   uint64
 	Key     []byte
 	POP     []byte
-	Enode   string
 }
 
 // InitGenesis writes the stakers of the genesis into the state, checking each (the proof of possession, the enode, the key
@@ -458,7 +407,7 @@ func InitGenesis(db StateDB, p *Params, stakers []Register) error {
 	Init(db)
 	for _, r := range stakers {
 		value := new(big.Int).Mul(new(big.Int).SetUint64(r.Seats), p.SeatSize)
-		if err := Bond(db, p, r.Address, value, r.Key, r.POP, r.Enode); err != nil {
+		if err := Bond(db, p, r.Address, value, r.Key, r.POP); err != nil {
 			return fmt.Errorf("the staker %s: %w", r.Address.Hex(), err)
 		}
 	}

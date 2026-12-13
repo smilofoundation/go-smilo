@@ -7,6 +7,7 @@ package backend
 import (
 	"bytes"
 	"context"
+	"io"
 	"math/big"
 	"reflect"
 	"testing"
@@ -37,13 +38,17 @@ func TestUnhandledMsgs(t *testing.T) {
 		if err := engine.Close(); err != nil {
 			t.Fatalf("can't stop the engine")
 		}
-		//we generate a bunch of messages overflowing max capacity
+		// a bunch of messages overflowing the capacity: valid prevotes of heights far ahead (the node keeps them without relaying: it
+		// checks on the engine channel that a message decodes, and the committee of such a height is not known)
+		member := blockchain.Genesis().Header().Epoch.Committee.Members[0]
+		payloads := make([][]byte, 2*ringCapacity)
 		for i := int64(0); i < 2*ringCapacity; i++ {
-			counter := big.NewInt(i).Bytes()
-			msg := makeMsg(message.PrevoteNetworkMsg, append(counter, []byte("data")...))
-			addr := common.BytesToAddress(append(counter, []byte("addr")...))
+			vote := message.NewPrevote(0, uint64(1_000_000+i), common.Hash{}, backend.Sign, &member, 1)
+			payloads[i] = vote.Payload()
+			msg := p2p.Msg{Code: message.PrevoteNetworkMsg, Size: uint32(len(vote.Payload())), Payload: bytes.NewReader(vote.Payload())} // #nosec
+			addr := common.BytesToAddress(append(big.NewInt(i).Bytes(), []byte("addr")...))
 			if result, err := backend.HandleMsg(addr, msg, nil); !result || err != nil {
-				t.Fatalf("handleMsg should have been successful")
+				t.Fatalf("handleMsg should have been successful: %v", err)
 			}
 		}
 
@@ -58,12 +63,11 @@ func TestUnhandledMsgs(t *testing.T) {
 			if savedMsg.(UnhandledMsg).msg.Code != message.PrevoteNetworkMsg {
 				t.Fatalf("wrong msg code")
 			}
-			var payload []byte
-			if err := savedMsg.(UnhandledMsg).msg.Decode(&payload); err != nil {
-				t.Fatalf("couldnt decode payload")
+			payload, err := io.ReadAll(savedMsg.(UnhandledMsg).msg.Payload)
+			if err != nil {
+				t.Fatalf("couldnt read payload")
 			}
-			expectedPayload := append(counter, []byte("data")...)
-			if !reflect.DeepEqual(addr, expectedAddr) || !bytes.Equal(payload, expectedPayload) {
+			if !reflect.DeepEqual(addr, expectedAddr) || !bytes.Equal(payload, payloads[i+ringCapacity]) {
 				t.Fatalf("message lost or not expected")
 			}
 		}

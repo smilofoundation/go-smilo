@@ -202,7 +202,13 @@ func RegisterTermKeys(db StateDB, p *Params, staker common.Address, term, height
 	if term != p.TermOf(height)+1 {
 		return ErrTermNotNext
 	}
-	if start := p.TermStart(term); height+p.TermFreeze >= start {
+	start := p.TermStart(term)
+	if height+p.TermFreeze >= start {
+		return ErrTermClosed
+	}
+	// whatever the freeze is, a key is never registered once the seed of the first epoch of its term is made: the registrant would
+	// choose its key knowing the draw
+	if _, known := SeedOf(db, p.EpochOf(start)); known {
 		return ErrTermClosed
 	}
 	seats := Seats(db, staker)
@@ -251,8 +257,8 @@ func InitGenesisTermKeys(db StateDB, p *Params, staker common.Address, keys []Te
 func ParamsOf(chainID *big.Int, z *params.ZBFTConfig) *Params {
 	eq, rv, rep, jail := z.Slashing()
 	p := &Params{ChainID: chainID, SeatSize: z.SeatSize, UnbondingPeriod: z.UnbondingPeriod, MaxCommitteeSize: z.MaxCommittee(),
-		NoEnode: z.EngineTransport(), TermLength: z.TermLength, TermFreeze: z.TermFreezeBlocks(), EpochPeriod: z.EpochPeriodBlocks(),
-		SlashEquivocationBps: eq, SlashRevealBps: rv, ReporterShareBps: rep, JailTerms: jail}
+		TermLength: z.TermLength, TermFreeze: z.TermFreezeBlocks(), EpochPeriod: z.EpochPeriodBlocks(),
+		SlashEquivocationBps: eq, SlashRevealBps: rv, ReporterShareBps: rep, JailTerms: jail, SlashCorrelationBps: z.CorrelationBps()}
 	for _, f := range z.RecoveryForks {
 		p.RecoveryBlocks = append(p.RecoveryBlocks, f.Block)
 	}
