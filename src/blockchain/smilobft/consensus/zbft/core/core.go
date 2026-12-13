@@ -454,6 +454,14 @@ func (c *Core) setInitialState(r int64) {
 		c.lockedValue = nil
 		c.validRound = -1
 		c.validValue = nil
+		// a node which has the keys of the next term takes them before anything is signed at the height
+		if r, ok := c.backend.(interface {
+			RotateKeys(height uint64) (common.Address, bool)
+		}); ok {
+			if addr, changed := r.RotateKeys(c.Height().Uint64()); changed {
+				c.address = addr
+			}
+		}
 		c.walNewHeight() // a restart in the middle of the height takes the lock back
 		c.messages.Reset()
 		c.futureRoundLock.Lock()

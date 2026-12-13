@@ -862,6 +862,10 @@ var (
 		Name:  "zbft.sealkey",
 		Usage: "ZBFT: file of the seal key of the term key of this node (the member of the committee is this key; default: the node key)",
 	}
+	ZBFTKeysFlag = &cli.StringFlag{
+		Name:  "zbft.keys",
+		Usage: `ZBFT: file with the term keys of this node: a JSON list of {"term": n, "seal": "<hex of the seal key>", "bls": "<hex of the BLS key>"}`,
+	}
 	ZBFTPayoutFlag = &cli.StringFlag{
 		Name:  "zbft.payout",
 		Usage: "ZBFT: the staker which gets the fees of the blocks this node proposes (a chain with terms; default: the address of the seal key)",
@@ -1197,6 +1201,31 @@ func setZBFTKeys(ctx *cli.Context, cfg *node.Config) {
 			Fatalf("Option %q: %v", ZBFTSealKeyFlag.Name, err)
 		}
 		cfg.ZBFTSealKey = key
+	}
+	if file := ctx.String(ZBFTKeysFlag.Name); file != "" {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			Fatalf("Option %q: %v", ZBFTKeysFlag.Name, err)
+		}
+		var list []struct {
+			Term uint64 `json:"term"`
+			Seal string `json:"seal"`
+			BLS  string `json:"bls"`
+		}
+		if err := json.Unmarshal(raw, &list); err != nil {
+			Fatalf("Option %q: %v", ZBFTKeysFlag.Name, err)
+		}
+		for _, e := range list {
+			seal, err := crypto.HexToECDSA(strings.TrimPrefix(e.Seal, "0x"))
+			if err != nil {
+				Fatalf("Option %q: the seal key of the term %d: %v", ZBFTKeysFlag.Name, e.Term, err)
+			}
+			bls, err := blst.SecretKeyFromHex(strings.TrimPrefix(e.BLS, "0x"))
+			if err != nil {
+				Fatalf("Option %q: the BLS key of the term %d: %v", ZBFTKeysFlag.Name, e.Term, err)
+			}
+			cfg.ZBFTTermKeys = append(cfg.ZBFTTermKeys, node.ZBFTTermSecret{Term: e.Term, SealKey: seal, BLSKey: bls})
+		}
 	}
 	if payout := ctx.String(ZBFTPayoutFlag.Name); payout != "" {
 		if !common.IsHexAddress(payout) {

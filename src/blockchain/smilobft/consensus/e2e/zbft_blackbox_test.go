@@ -23,6 +23,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/ethclient"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
@@ -364,16 +365,30 @@ func TestZBFTEngineTransportThroughRelays(t *testing.T) {
 	}
 }
 
-// A chain with terms: each node votes and proposes with a term key (a seal key and a BLS key made for it) which is not its node key and
-// not the address of its staker; the committee is made of the term keys; the fees go to the staker. The chain runs, every proposer is a
-// term key, the coinbase of a block is the staker of the key which proposed it, and the registration of the keys of the next term is
-// accepted or refused by the proofs.
-func TestZBFTTermKeys(t *testing.T) {
+// termNode is a node of a chain with terms: its seal key of the term 0 and, for the term 1, a seal key and a BLS key, with their proofs.
+type termNode struct {
+	seal     *ecdsa.PrivateKey
+	keyFile  string // --zbft.sealkey
+	keysFile string // --zbft.keys (the keys of the terms)
+	next     staking.TermKeyInput
+	nextSeal *ecdsa.PrivateKey
+	nextBLS  blst.SecretKey
+}
+
+func termProofs(t *testing.T, term uint64, staker common.Address, seal *ecdsa.PrivateKey, bls blst.SecretKey) staking.TermKeyInput {
+	sealAddr := crypto.PubkeyToAddress(seal.PublicKey)
+	pub := bls.PublicKey().Marshal()
+	msg := staking.TermKeyMessage(big.NewInt(chainID), term, staker, sealAddr, pub)
+	sealSig, err := crypto.Sign(crypto.Keccak256(msg), seal)
+	require.NoError(t, err)
+	return staking.TermKeyInput{Seal: sealAddr, BLS: pub, POP: bls.POPProof(msg).Marshal(), SealSig: sealSig}
+}
+
+// startTermNetwork starts a chain with terms of `termLength` blocks on the engine transport: the term 0 keys of every node are in the
+// genesis (a seal key made for it, the BLS key of the node as its BLS key, a staker key which is another BLS key), and each node has
+// the keys of the term 1 too (they are registered by a transaction, and the node takes them when the term 1 starts).
+func startTermNetwork(t *testing.T, termLength uint64) (*network, []termNode) {
 	nw := newNetwork(t)
-	type termNode struct {
-		seal    *ecdsa.PrivateKey
-		keyFile string
-	}
 	terms := make([]termNode, len(nw.nodes))
 	stakers := []map[string]interface{}{}
 	alloc := map[string]interface{}{}
@@ -382,12 +397,16 @@ func TestZBFTTermKeys(t *testing.T) {
 		require.NoError(t, err)
 		keyFile := filepath.Join(nw.dir, fmt.Sprintf("seal%d", i))
 		require.NoError(t, crypto.SaveECDSA(keyFile, seal))
-		terms[i] = termNode{seal: seal, keyFile: keyFile}
-		sealAddr := crypto.PubkeyToAddress(seal.PublicKey)
-		termBLS := n.blsKey.PublicKey().Marshal() // the BLS key of the node is the BLS key of its term key
-		msg := staking.TermKeyMessage(big.NewInt(chainID), 0, n.address, sealAddr, termBLS)
-		sealSig, err := crypto.Sign(crypto.Keccak256(msg), seal)
+		nextSeal, err := crypto.GenerateKey()
 		require.NoError(t, err)
+		nextBLS, err := blst.RandKey()
+		require.NoError(t, err)
+		keysFile := filepath.Join(nw.dir, fmt.Sprintf("keys%d.json", i))
+		writeJSON(t, keysFile, []map[string]interface{}{{
+			"term": 1, "seal": hexutil.Encode(crypto.FromECDSA(nextSeal)), "bls": hexutil.Encode(nextBLS.Marshal()),
+		}})
+		terms[i] = termNode{seal: seal, keyFile: keyFile, keysFile: keysFile, next: termProofs(t, 1, n.address, nextSeal, nextBLS), nextSeal: nextSeal, nextBLS: nextBLS}
+		first := termProofs(t, 0, n.address, seal, n.blsKey) // the BLS key of the node is the BLS key of its term key 0
 		// the key which the staker bonded with is another one: a BLS key is used once
 		stakerKey, err := blst.RandKey()
 		require.NoError(t, err)
@@ -396,7 +415,7 @@ func TestZBFTTermKeys(t *testing.T) {
 			"address": n.address.Hex(), "seats": 1, "consensusKey": hexutil.Encode(sk),
 			"pop": hexutil.Encode(stakerKey.POPProof(staking.POPMessage(big.NewInt(chainID), n.address, sk)).Marshal()),
 			"termKeys": []map[string]interface{}{{
-				"seal": sealAddr.Hex(), "bls": hexutil.Encode(termBLS), "pop": hexutil.Encode(n.blsKey.POPProof(msg).Marshal()), "sealSig": hexutil.Encode(sealSig),
+				"seal": first.Seal.Hex(), "bls": hexutil.Encode(first.BLS), "pop": hexutil.Encode(first.POP), "sealSig": hexutil.Encode(first.SealSig),
 			}},
 		})
 		alloc[n.address.Hex()] = map[string]string{"balance": "0x100000000000000000000000000000000"}
@@ -409,13 +428,13 @@ func TestZBFTTermKeys(t *testing.T) {
 			"isSmilo": true, "isGas": true, "isGasRefunded": false,
 			"zbft": map[string]interface{}{
 				"block-period": 1, "epoch-period": zbftEpochPeriod, "seat-size": seatSize, "unbonding-period": zbftUnbondingPeriod,
-				"transport": "engine", "term-length": 3000, "term-freeze": 60, "stakers": stakers,
+				"transport": "engine", "term-length": termLength, "term-freeze": 60, "stakers": stakers,
 			},
 		},
 		"difficulty": "0x1", "gasLimit": "0x20000000", "alloc": alloc,
 	})
 	nw.nodeArgs = func(i int, n *node) []string {
-		return []string{"--zbft.sealkey", terms[i].keyFile, "--zbft.payout", n.address.Hex()}
+		return []string{"--zbft.sealkey", terms[i].keyFile, "--zbft.keys", terms[i].keysFile, "--zbft.payout", n.address.Hex()}
 	}
 	nw.startValidators(genesis, "eth,net,web3,personal,zbft,admin")
 	for i, n := range nw.nodes {
@@ -424,34 +443,84 @@ func TestZBFTTermKeys(t *testing.T) {
 			require.NoError(t, n.client.Call(&added, "admin_addPeer", enodeOf(other)))
 		}
 	}
+	return nw, terms
+}
+
+// registerKeys is the transaction of a staker which registers a key for the next term (staking operation 0x04).
+func registerKeys(t *testing.T, nw *network, i int, term uint64, k staking.TermKeyInput, status uint64) txReceipt {
+	data := make([]byte, 0, 10+20+48+96+65)
+	data = append(data, vm.StakingOpTermKeys)
+	data = append(data, hexutil.MustDecode(fmt.Sprintf("0x%016x", term))...)
+	data = append(data, 1)
+	data = append(data, k.Seal.Bytes()...)
+	data = append(data, k.BLS...)
+	data = append(data, k.POP...)
+	data = append(data, k.SealSig...)
+	return sendAndWaitStatus(t, nw.nodes, i, map[string]interface{}{
+		"from": nw.nodes[i].address, "to": params.ZBFTStakingAddress, "data": hexutil.Encode(data), "gas": "0x7a120", "gasPrice": "0x3b9aca00",
+	}, status)
+}
+
+// A chain with terms: each node votes and proposes with a term key (a seal key and a BLS key made for it) which is not its node key and
+// not the address of its staker; the committee is made of the term keys; the fees go to the staker. The chain runs, every proposer is a
+// term key, the coinbase of a block is the staker of the key which proposed it.
+func TestZBFTTermKeys(t *testing.T) {
+	nw, terms := startTermNetwork(t, 3000)
 	waitForBlock(t, nw.nodes, 40) // past the first epoch boundary: the committee of the keys is read from the state
 	sealOf := map[common.Address]common.Address{}
 	for i, n := range nw.nodes {
 		sealOf[crypto.PubkeyToAddress(terms[i].seal.PublicKey)] = n.address // seal address -> staker
 	}
 	for number := int64(1); number <= 40; number++ {
-		var block struct {
-			Miner common.Address `json:"miner"`
-		}
-		require.NoError(t, nw.nodes[0].client.Call(&block, "eth_getBlockByNumber", hexutil.EncodeUint64(uint64(number)), false))
-		// the miner (coinbase) of a block is the staker of a term key: not a seal address, not a node key which is not a staker
-		isStaker := false
-		for _, n := range nw.nodes {
-			if n.address == block.Miner {
-				isStaker = true
-			}
-		}
-		require.True(t, isStaker, "block %d: the coinbase %s is not a staker", number, block.Miner.Hex())
+		var raw json.RawMessage
+		require.NoError(t, nw.nodes[0].client.Call(&raw, "eth_getBlockByNumber", hexutil.EncodeUint64(uint64(number)), false))
+		var header types.Header
+		require.NoError(t, json.Unmarshal(raw, &header))
+		signer, err := types.ECRecover(&header)
+		require.NoError(t, err)
+		staker, ok := sealOf[signer]
+		require.True(t, ok, "block %d is signed by %s which is not a term key of the genesis", number, signer.Hex())
+		require.Equal(t, staker, header.Coinbase, "block %d: the fees go to the staker of the key", number)
+		require.NotEqual(t, signer, header.Coinbase, "the term key is not the staker")
 	}
-	// the proposer of a block signs with its seal key: the recovered signer is one of the seal addresses, and the coinbase is its staker
-	var raw json.RawMessage
-	require.NoError(t, nw.nodes[0].client.Call(&raw, "eth_getBlockByNumber", "0x5", false))
-	var header types.Header
-	require.NoError(t, json.Unmarshal(raw, &header))
-	signer, err := types.ECRecover(&header)
-	require.NoError(t, err)
-	staker, ok := sealOf[signer]
-	require.True(t, ok, "block 5 is signed by %s which is not a term key of the genesis", signer.Hex())
-	require.Equal(t, staker, header.Coinbase)
-	require.NotEqual(t, signer, header.Coinbase, "the term key is not the staker")
+}
+
+// The keys of the next term are registered by the stakers, and when the term changes the nodes take them: the committee of the new
+// term is made of the new keys, and the chain goes on with them. A registration with a proof made for another staker is refused.
+func TestZBFTTermRotation(t *testing.T) {
+	const termLength = 90 // three epochs: the registration closes at the block 30 (60 blocks before the term 1 which starts at 91)
+	nw, terms := startTermNetwork(t, termLength)
+	waitForBlock(t, nw.nodes, 5)
+	// a key which node 1 made for itself is not accepted from node 0 (the proof names the staker)
+	registerKeys(t, nw, 0, 1, terms[1].next, 0)
+	for i := range nw.nodes {
+		registerKeys(t, nw, i, 1, terms[i].next, 1)
+	}
+	// a second registration of the same key is refused
+	registerKeys(t, nw, 0, 1, terms[0].next, 0)
+
+	// the term 1 starts at 91: the blocks after it are signed by the new keys, and the first term-0 epoch boundaries went before
+	waitForBlock(t, nw.nodes, 100)
+	newSeals := map[common.Address]common.Address{}
+	oldSeals := map[common.Address]bool{}
+	for i, n := range nw.nodes {
+		newSeals[terms[i].next.Seal] = n.address
+		oldSeals[crypto.PubkeyToAddress(terms[i].seal.PublicKey)] = true
+	}
+	for number := uint64(1); number <= 100; number++ {
+		var raw json.RawMessage
+		require.NoError(t, nw.nodes[0].client.Call(&raw, "eth_getBlockByNumber", hexutil.EncodeUint64(number), false))
+		var header types.Header
+		require.NoError(t, json.Unmarshal(raw, &header))
+		signer, err := types.ECRecover(&header)
+		require.NoError(t, err)
+		if number <= termLength {
+			require.True(t, oldSeals[signer], "block %d is signed by %s: a key of the term 0 is expected", number, signer.Hex())
+		} else {
+			staker, ok := newSeals[signer]
+			require.True(t, ok, "block %d is signed by %s: a key of the term 1 is expected", number, signer.Hex())
+			require.Equal(t, staker, header.Coinbase)
+		}
+	}
+	checkZBFTChain(t, nw.nodes, 40)
 }

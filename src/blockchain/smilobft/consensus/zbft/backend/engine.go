@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
@@ -611,7 +612,10 @@ func (sb *Backend) ProposedBlockHash() common.Hash {
 func (sb *Backend) AddSeal(block *types.Block) (*types.Block, error) {
 	header := block.Header()
 	hashData := types.SigHash(header)
-	signature, err := crypto.Sign(hashData[:], sb.nodeKey)
+	sb.keyMu.RLock()
+	key := sb.nodeKey
+	sb.keyMu.RUnlock()
+	signature, err := crypto.Sign(hashData[:], key)
 	if err != nil {
 		return nil, err
 	}
@@ -786,4 +790,45 @@ func (sb *Backend) checkPayout(header *types.Header, db *state.StateDB) error {
 		return errInvalidCoinbase
 	}
 	return nil
+}
+
+// SetTermKey gives the engine the secret keys of the node for a term: from the first block of the term the node votes and proposes with
+// them (RotateKeys).
+func (sb *Backend) SetTermKey(term uint64, seal *ecdsa.PrivateKey, bls blst.SecretKey) {
+	sb.keyMu.Lock()
+	defer sb.keyMu.Unlock()
+	if sb.termKeys == nil {
+		sb.termKeys = make(map[uint64]termSecret)
+	}
+	sb.termKeys[term] = termSecret{seal: seal, bls: bls}
+}
+
+// RotateKeys switches the node to the keys of the term of the height, if it has some for it and it is not on them already. The core
+// calls it when a height starts, before anything is signed at it. It reports the address of the node after the call and whether it changed.
+func (sb *Backend) RotateKeys(height uint64) (common.Address, bool) {
+	if !sb.zbft.Terms() {
+		return sb.Address(), false
+	}
+	term := sb.stakingParams().TermOf(height)
+	sb.keyMu.Lock()
+	k, ok := sb.termKeys[term]
+	if !ok {
+		defer sb.keyMu.Unlock()
+		return sb.address, false
+	}
+	addr := crypto.PubkeyToAddress(k.seal.PublicKey)
+	if addr == sb.address {
+		defer sb.keyMu.Unlock()
+		return sb.address, false
+	}
+	sb.address, sb.nodeKey, sb.consensusKey = addr, k.seal, k.bls
+	sb.keyMu.Unlock()
+	if g, ok := sb.gossiper.(interface{ SetAddress(common.Address) }); ok {
+		g.SetAddress(addr)
+	}
+	if r, ok := sb.router.(interface{ SetSelf(common.Address) }); ok {
+		r.SetSelf(addr)
+	}
+	sb.logger.Info("The keys of the node are the ones of the term", "term", term, "address", addr)
+	return addr, true
 }

@@ -58,3 +58,8 @@ func (m *Router) forwardFanout(msg message.Msg, sender common.Address, k int) {
 		}(p)
 	}
 }
+
+// SetSelf is the member which this node is now (a new term key): the messages it sends are its own.
+func (m *Router) SetSelf(a common.Address) {
+	m.self = a
+}

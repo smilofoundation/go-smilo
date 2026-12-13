@@ -69,6 +69,11 @@ func (g *Gossiper) Address() common.Address {
 	return g.address
 }
 
+// SetAddress is the member which this node is now (a new term key).
+func (g *Gossiper) SetAddress(a common.Address) {
+	g.address = a
+}
+
 func (g *Gossiper) UpdateStopChannel(stopCh chan struct{}) {
 	g.stopped = stopCh
 }

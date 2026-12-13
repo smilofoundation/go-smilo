@@ -167,6 +167,7 @@ var (
 		utils.NodeKeyFileFlag,
 		utils.ZBFTSealKeyFlag,
 		utils.ZBFTPayoutFlag,
+		utils.ZBFTKeysFlag,
 		utils.NodeKeyHexFlag,
 		utils.AutonityKeysFileFlag,
 		utils.AutonityKeysHexFlag,

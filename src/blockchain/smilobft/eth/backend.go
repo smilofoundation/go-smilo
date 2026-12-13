@@ -670,6 +670,9 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 			payout = config.Miner.Etherbase
 		}
 		engine.SetPayout(payout)
+		for _, k := range stack.Config().ZBFTTermKeys {
+			engine.SetTermKey(k.Term, k.SealKey, k.BLSKey)
+		}
 		return engine, nil
 	}
 	if chainConfig.Tendermint != nil {

@@ -190,6 +190,8 @@ type Backend struct {
 	relayStore     *relayStore         // the messages offered again to the peers which lack them (engine transport)
 	relayStop      chan struct{}       // ends the offer loop
 	payout         common.Address      // the staker which gets the fees of the blocks of this node (a chain with terms)
+	keyMu          sync.RWMutex        // the keys of the node (address, seal key, BLS key) change with the term
+	termKeys       map[uint64]termSecret
 	relayOnce      sync.Once
 	relayCloseOnce sync.Once
 	vmConfig       *vm.Config
@@ -251,6 +253,8 @@ func (sb *Backend) MessageCh() <-chan events.UnverifiedMessageEvent {
 
 // Address implements tendermint.Backend.Address
 func (sb *Backend) Address() common.Address {
+	sb.keyMu.RLock()
+	defer sb.keyMu.RUnlock()
 	return sb.address
 }
 
@@ -487,8 +491,10 @@ func (sb *Backend) VerifyProposal(proposalBlock *types.Block) (time.Duration, er
 
 // Sign implements tendermint.Backend.Sign
 func (sb *Backend) Sign(data common.Hash) blst.Signature {
-	signature := sb.consensusKey.Sign(data[:])
-	return signature
+	sb.keyMu.RLock()
+	key := sb.consensusKey
+	sb.keyMu.RUnlock()
+	return key.Sign(data[:])
 }
 
 func (sb *Backend) HeadBlock() *types.Block {
@@ -563,4 +569,9 @@ func (b *atomicBool) CompareAndSwap(old, new bool) bool {
 		n = 1
 	}
 	return atomic.CompareAndSwapUint32(&b.v, o, n)
+}
+
+type termSecret struct {
+	seal *ecdsa.PrivateKey
+	bls  blst.SecretKey
 }
