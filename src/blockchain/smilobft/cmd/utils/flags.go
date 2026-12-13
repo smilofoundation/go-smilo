@@ -858,6 +858,14 @@ var (
 		Name:  "nodekey",
 		Usage: "P2P node key file (the node key only: a Tendermint node takes both keys from --autonitykeys)",
 	}
+	ZBFTSealKeyFlag = &cli.StringFlag{
+		Name:  "zbft.sealkey",
+		Usage: "ZBFT: file of the seal key of the term key of this node (the member of the committee is this key; default: the node key)",
+	}
+	ZBFTPayoutFlag = &cli.StringFlag{
+		Name:  "zbft.payout",
+		Usage: "ZBFT: the staker which gets the fees of the blocks this node proposes (a chain with terms; default: the address of the seal key)",
+	}
 	NodeKeyHexFlag = &cli.StringFlag{
 		Name:  "nodekeyhex",
 		Usage: "P2P node key as hex (for testing)",
@@ -1178,6 +1186,23 @@ func setNodeKey(ctx *cli.Context, cfg *node.Config) {
 			Fatalf("Option %q: %v", NodeKeyHexFlag.Name, err)
 		}
 		cfg.P2P.PrivateKey = key
+	}
+}
+
+// setZBFTKeys loads the seal key and the payout of a ZBFT term key.
+func setZBFTKeys(ctx *cli.Context, cfg *node.Config) {
+	if file := ctx.String(ZBFTSealKeyFlag.Name); file != "" {
+		key, err := crypto.LoadECDSA(file)
+		if err != nil {
+			Fatalf("Option %q: %v", ZBFTSealKeyFlag.Name, err)
+		}
+		cfg.ZBFTSealKey = key
+	}
+	if payout := ctx.String(ZBFTPayoutFlag.Name); payout != "" {
+		if !common.IsHexAddress(payout) {
+			Fatalf("Option %q: %q is not an address", ZBFTPayoutFlag.Name, payout)
+		}
+		cfg.ZBFTPayout = common.HexToAddress(payout)
 	}
 }
 
@@ -1735,6 +1760,7 @@ func setConsensusP2PConfig(ctx *cli.Context, cfg *p2p.Config) {
 func SetNodeConfig(ctx *cli.Context, cfg *node.Config) {
 	setNodeKey(ctx, cfg)
 	setAutonityKeys(ctx, cfg)
+	setZBFTKeys(ctx, cfg)
 	setP2PConfig(ctx, &cfg.P2P)
 	setConsensusP2PConfig(ctx, &cfg.ConsensusP2P)
 	setIPC(ctx, cfg)

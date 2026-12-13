@@ -24,15 +24,19 @@ import (
 //	             of the enode (2 bytes, big endian) and the enode; the value of the call is the coin of the seats
 //	0x02 unbond: the number of seats (8 bytes, big endian), no value
 //	0x03 claim:  nothing, no value
+//	0x04 term keys: the term (8 bytes), the number of keys n (1 byte), then n times: seal address (20), BLS key (48), proof of
+//	             possession (96), signature of the seal key (65); no value
 const (
-	StakingOpBond   = 0x01
-	StakingOpUnbond = 0x02
-	StakingOpClaim  = 0x03
+	StakingOpBond     = 0x01
+	StakingOpUnbond   = 0x02
+	StakingOpClaim    = 0x03
+	StakingOpTermKeys = 0x04
 
 	stakingGasBond     = 250_000 // two pairings for the proof, the writes of the record
 	stakingGasUnbond   = 80_000
 	stakingGasClaim    = 60_000
 	stakingGasPerEntry = 10_000
+	stakingGasTermKey  = 300_000 // a pairing for the proof of possession, the recovery of the seal key, the writes of the record
 )
 
 var (
@@ -53,7 +57,7 @@ func (evm *EVM) stakingParams() (*staking.Params, error) {
 	if z == nil {
 		return nil, errStakingNoChanges
 	}
-	return &staking.Params{ChainID: evm.chainConfig.ChainID, SeatSize: z.SeatSize, UnbondingPeriod: z.UnbondingPeriod, MaxCommitteeSize: z.MaxCommittee()}, nil
+	return staking.ParamsOf(evm.chainConfig.ChainID, z), nil
 }
 
 // revertWith is a failed call which keeps its leftover gas: the error is ErrExecutionReverted, the reason is the output.
@@ -129,6 +133,33 @@ func (evm *EVM) runZBFTStaking(caller common.Address, input []byte, gas uint64, 
 			return revertWith(gas, err)
 		}
 		evm.stakingLog(stakingUnbondTopic, caller, new(big.Int).SetUint64(seats))
+		return nil, gas, nil
+	case StakingOpTermKeys:
+		if len(input) < 1+8+1 {
+			return revertWith(gas, errStakingInput)
+		}
+		n := int(input[9])
+		const entry = 20 + 48 + 96 + 65
+		if n == 0 || n > staking.MaxTermKeysPerCall || len(input) != 10+n*entry {
+			return revertWith(gas, errStakingInput)
+		}
+		if cost := uint64(n) * stakingGasTermKey; gas < cost {
+			return nil, 0, ErrOutOfGas
+		} else {
+			gas -= cost
+		}
+		if !value.IsZero() {
+			return revertWith(gas, errStakingNoValue)
+		}
+		term := new(big.Int).SetBytes(input[1:9]).Uint64()
+		keys := make([]staking.TermKeyInput, n)
+		for i := range keys {
+			e := input[10+i*entry : 10+(i+1)*entry]
+			keys[i] = staking.TermKeyInput{Seal: common.BytesToAddress(e[:20]), BLS: e[20:68], POP: e[68:164], SealSig: e[164:]}
+		}
+		if err := staking.RegisterTermKeys(db, p, caller, term, height, keys); err != nil {
+			return revertWith(gas, err)
+		}
 		return nil, gas, nil
 	case StakingOpClaim:
 		cost := stakingGasClaim + stakingGasPerEntry*staking.QueueLen(db, caller)

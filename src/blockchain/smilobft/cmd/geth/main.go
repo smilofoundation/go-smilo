@@ -165,6 +165,8 @@ var (
 		utils.DiscoveryV5Flag,
 		utils.NetrestrictFlag,
 		utils.NodeKeyFileFlag,
+		utils.ZBFTSealKeyFlag,
+		utils.ZBFTPayoutFlag,
 		utils.NodeKeyHexFlag,
 		utils.AutonityKeysFileFlag,
 		utils.AutonityKeysHexFlag,

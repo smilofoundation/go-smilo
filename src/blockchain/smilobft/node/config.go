@@ -68,7 +68,11 @@ const (
 // all registered services.
 type Config struct {
 	// ConsensusKey, it is used by consensus engine.
-	ConsensusKey blst.SecretKey `toml:"-"` // a secret: never written to a config file
+	// ZBFTSealKey is the seal key of the ZBFT term key of the node (the member of the committee is this key, not the node key); nil: the
+	// node key. ZBFTPayout is the staker which gets the fees of the blocks the node proposes (a chain with terms).
+	ZBFTSealKey  *ecdsa.PrivateKey `toml:"-"`
+	ZBFTPayout   common.Address    `toml:"-"`
+	ConsensusKey blst.SecretKey    `toml:"-"` // a secret: never written to a config file
 
 	// Name sets the instance name of the node. It must not contain the / character and is
 	// used in the devp2p node identifier. The instance name of geth is "geth". If no

@@ -48,6 +48,10 @@ type Params struct {
 	// NoEnode is a chain whose consensus messages travel on the engine channel (transport "engine"): the chain does not know where a
 	// staker is, a bond must carry no enode and none is kept.
 	NoEnode bool
+	// TermLength is the blocks of a term (0: no terms, the committee is made of the stakers as before). TermFreeze is how many blocks
+	// before the start of a term the registration of its keys closes (the seed of its first epoch is known from then on).
+	TermLength uint64
+	TermFreeze uint64
 }
 
 // Limits.

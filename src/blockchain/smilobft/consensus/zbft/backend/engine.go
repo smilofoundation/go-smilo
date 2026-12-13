@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	tendermintCore "go-smilo/src/blockchain/smilobft/consensus/zbft/core"
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"math/big"
 	"time"
 
@@ -321,7 +322,8 @@ func (sb *Backend) verifySigner(header *types.Header, committee *types.Committee
 	if err != nil {
 		return err
 	}
-	if header.Coinbase != signer {
+	// with terms the signer is a term key and the fees go to its staker: that is checked where the state is (checkPayout)
+	if header.Coinbase != signer && !sb.zbft.Terms() {
 		return errInvalidCoinbase
 	}
 	// Signer should be in the validator set of previous block's extraData.
@@ -360,7 +362,7 @@ func (sb *Backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 		// the worker prepares its first block when the miner is created, before the engine is started
 		sb.blockchain = chain.(*core.BlockChain)
 	}
-	header.Coinbase = sb.Address()
+	header.Coinbase = sb.coinbase()
 	header.Nonce = emptyNonce
 	header.MixDigest = types.ZBFTDigest
 	// use the same difficulty for all blocks
@@ -451,6 +453,9 @@ func (sb *Backend) FinalizeEpoch(chain consensus.ChainReader, header *types.Head
 		sb.blockchain = chain.(*core.BlockChain) // in the case of Finalize() called before the engine start()
 	}
 	state.SetTxContext(cmn.ACHash(header.Number), len(txs))
+	if err := sb.checkPayout(header, state); err != nil {
+		return nil, nil, nil, err
+	}
 	receipt, epochInfo, contractsConfig, err := sb.AutonityContractFinalize(header, chain, state, txs, receipts)
 	if err != nil {
 		return nil, nil, nil, err
@@ -747,4 +752,38 @@ func (sb *Backend) IsJailed(address common.Address) bool {
 	defer sb.jailed.RUnlock()
 	_, ok := sb.jailed.validators[address]
 	return ok
+}
+
+// coinbase is the account which gets the fees of the blocks of this node: the staker of its term key when the chain has terms (the
+// payout of the node, `SetPayout`), else the address of the node.
+func (sb *Backend) coinbase() common.Address {
+	if sb.zbft.Terms() && sb.payout != (common.Address{}) {
+		return sb.payout
+	}
+	return sb.Address()
+}
+
+// SetPayout gives the engine the account which gets the fees of the blocks the node proposes (a chain with terms).
+func (sb *Backend) SetPayout(payout common.Address) {
+	sb.payout = payout
+}
+
+// checkPayout is the rule of the fees of a chain with terms: the coinbase of a block is the staker of the term key which signed it.
+// A block which is not signed yet (the one the node builds) is not checked: the node sets its own payout.
+func (sb *Backend) checkPayout(header *types.Header, db *state.StateDB) error {
+	if !sb.zbft.Terms() || len(header.ProposerSeal) == 0 {
+		return nil
+	}
+	signer, err := types.ECRecover(header)
+	if err != nil {
+		return err
+	}
+	staker, ok := staking.PayoutOf(db, signer)
+	if !ok {
+		return errUnauthorized
+	}
+	if header.Coinbase != staker {
+		return errInvalidCoinbase
+	}
+	return nil
 }

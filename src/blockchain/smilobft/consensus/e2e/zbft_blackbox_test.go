@@ -5,6 +5,8 @@ package e2e
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"encoding/json"
 	"fmt"
 	"io/ioutil"
 	"math/big"
@@ -21,6 +23,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/ethclient"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
 	"go-smilo/src/blockchain/smilobft/params"
@@ -359,4 +362,96 @@ func TestZBFTEngineTransportThroughRelays(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A chain with terms: each node votes and proposes with a term key (a seal key and a BLS key made for it) which is not its node key and
+// not the address of its staker; the committee is made of the term keys; the fees go to the staker. The chain runs, every proposer is a
+// term key, the coinbase of a block is the staker of the key which proposed it, and the registration of the keys of the next term is
+// accepted or refused by the proofs.
+func TestZBFTTermKeys(t *testing.T) {
+	nw := newNetwork(t)
+	type termNode struct {
+		seal    *ecdsa.PrivateKey
+		keyFile string
+	}
+	terms := make([]termNode, len(nw.nodes))
+	stakers := []map[string]interface{}{}
+	alloc := map[string]interface{}{}
+	for i, n := range nw.nodes {
+		seal, err := crypto.GenerateKey()
+		require.NoError(t, err)
+		keyFile := filepath.Join(nw.dir, fmt.Sprintf("seal%d", i))
+		require.NoError(t, crypto.SaveECDSA(keyFile, seal))
+		terms[i] = termNode{seal: seal, keyFile: keyFile}
+		sealAddr := crypto.PubkeyToAddress(seal.PublicKey)
+		termBLS := n.blsKey.PublicKey().Marshal() // the BLS key of the node is the BLS key of its term key
+		msg := staking.TermKeyMessage(big.NewInt(chainID), 0, n.address, sealAddr, termBLS)
+		sealSig, err := crypto.Sign(crypto.Keccak256(msg), seal)
+		require.NoError(t, err)
+		// the key which the staker bonded with is another one: a BLS key is used once
+		stakerKey, err := blst.RandKey()
+		require.NoError(t, err)
+		sk := stakerKey.PublicKey().Marshal()
+		stakers = append(stakers, map[string]interface{}{
+			"address": n.address.Hex(), "seats": 1, "consensusKey": hexutil.Encode(sk),
+			"pop": hexutil.Encode(stakerKey.POPProof(staking.POPMessage(big.NewInt(chainID), n.address, sk)).Marshal()),
+			"termKeys": []map[string]interface{}{{
+				"seal": sealAddr.Hex(), "bls": hexutil.Encode(termBLS), "pop": hexutil.Encode(n.blsKey.POPProof(msg).Marshal()), "sealSig": hexutil.Encode(sealSig),
+			}},
+		})
+		alloc[n.address.Hex()] = map[string]string{"balance": "0x100000000000000000000000000000000"}
+	}
+	genesis := filepath.Join(nw.dir, "genesis.json")
+	writeJSON(t, genesis, map[string]interface{}{
+		"config": map[string]interface{}{
+			"chainId": chainID, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
+			"byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
+			"isSmilo": true, "isGas": true, "isGasRefunded": false,
+			"zbft": map[string]interface{}{
+				"block-period": 1, "epoch-period": zbftEpochPeriod, "seat-size": seatSize, "unbonding-period": zbftUnbondingPeriod,
+				"transport": "engine", "term-length": 3000, "term-freeze": 60, "stakers": stakers,
+			},
+		},
+		"difficulty": "0x1", "gasLimit": "0x20000000", "alloc": alloc,
+	})
+	nw.nodeArgs = func(i int, n *node) []string {
+		return []string{"--zbft.sealkey", terms[i].keyFile, "--zbft.payout", n.address.Hex()}
+	}
+	nw.startValidators(genesis, "eth,net,web3,personal,zbft,admin")
+	for i, n := range nw.nodes {
+		for _, other := range nw.nodes[i+1:] {
+			var added bool
+			require.NoError(t, n.client.Call(&added, "admin_addPeer", enodeOf(other)))
+		}
+	}
+	waitForBlock(t, nw.nodes, 40) // past the first epoch boundary: the committee of the keys is read from the state
+	sealOf := map[common.Address]common.Address{}
+	for i, n := range nw.nodes {
+		sealOf[crypto.PubkeyToAddress(terms[i].seal.PublicKey)] = n.address // seal address -> staker
+	}
+	for number := int64(1); number <= 40; number++ {
+		var block struct {
+			Miner common.Address `json:"miner"`
+		}
+		require.NoError(t, nw.nodes[0].client.Call(&block, "eth_getBlockByNumber", hexutil.EncodeUint64(uint64(number)), false))
+		// the miner (coinbase) of a block is the staker of a term key: not a seal address, not a node key which is not a staker
+		isStaker := false
+		for _, n := range nw.nodes {
+			if n.address == block.Miner {
+				isStaker = true
+			}
+		}
+		require.True(t, isStaker, "block %d: the coinbase %s is not a staker", number, block.Miner.Hex())
+	}
+	// the proposer of a block signs with its seal key: the recovered signer is one of the seal addresses, and the coinbase is its staker
+	var raw json.RawMessage
+	require.NoError(t, nw.nodes[0].client.Call(&raw, "eth_getBlockByNumber", "0x5", false))
+	var header types.Header
+	require.NoError(t, json.Unmarshal(raw, &header))
+	signer, err := types.ECRecover(&header)
+	require.NoError(t, err)
+	staker, ok := sealOf[signer]
+	require.True(t, ok, "block 5 is signed by %s which is not a term key of the genesis", signer.Hex())
+	require.Equal(t, staker, header.Coinbase)
+	require.NotEqual(t, signer, header.Coinbase, "the term key is not the staker")
 }

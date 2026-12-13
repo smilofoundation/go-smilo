@@ -657,10 +657,19 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 			for range drain {
 			}
 		}()
+		// the member of the committee is the seal key (the term key), the node key is only the identity of the node on the network
+		if sealKey := stack.Config().ZBFTSealKey; sealKey != nil {
+			nodeKey = sealKey
+		}
 		engine := zbftBackend.New(db, &zbftCfg, nodeKey, consensusKey, vmConfig, nil, evMux, nil, drain, stack.Logger())
 		if err := engine.SetConfig(chainConfig.ZBFT); err != nil {
 			return nil, err
 		}
+		payout := stack.Config().ZBFTPayout
+		if payout == (common.Address{}) {
+			payout = config.Miner.Etherbase
+		}
+		engine.SetPayout(payout)
 		return engine, nil
 	}
 	if chainConfig.Tendermint != nil {

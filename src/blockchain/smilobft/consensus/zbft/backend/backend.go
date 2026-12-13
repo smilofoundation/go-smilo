@@ -189,6 +189,7 @@ type Backend struct {
 	relayBudget    *relayBudget        // what each peer may send to be relayed
 	relayStore     *relayStore         // the messages offered again to the peers which lack them (engine transport)
 	relayStop      chan struct{}       // ends the offer loop
+	payout         common.Address      // the staker which gets the fees of the blocks of this node (a chain with terms)
 	relayOnce      sync.Once
 	relayCloseOnce sync.Once
 	vmConfig       *vm.Config

@@ -42,7 +42,6 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/holiman/uint256"
 
-	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/ethdb"
@@ -546,7 +545,7 @@ func (g *Genesis) toBlock(db ethdb.Database, tdb *triedb.Database) (*types.Block
 		if err := g.initZBFTStaking(statedb); err != nil {
 			return nil, err
 		}
-		committee, err := ZBFTCommitteeFromMembers(staking.Committee(statedb, ZBFTStakingParams(g.Config)))
+		committee, err := ZBFTCommitteeOf(statedb, g.Config, 1)
 		if err != nil {
 			return nil, err
 		}

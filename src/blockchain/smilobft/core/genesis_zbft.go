@@ -23,7 +23,7 @@ func (g *Genesis) usesZBFT() bool {
 
 // ZBFTStakingParams are the parameters of the native staking of a chain.
 func ZBFTStakingParams(config *params.ChainConfig) *staking.Params {
-	return &staking.Params{ChainID: config.ChainID, SeatSize: config.ZBFT.SeatSize, UnbondingPeriod: config.ZBFT.UnbondingPeriod, MaxCommitteeSize: config.ZBFT.MaxCommittee(), NoEnode: config.ZBFT.EngineTransport()}
+	return staking.ParamsOf(config.ChainID, config.ZBFT)
 }
 
 // initZBFTStaking writes the stakers of the genesis into the state of the staking account and gives the account the coin of
@@ -43,6 +43,17 @@ func (g *Genesis) initZBFTStaking(statedb *state.StateDB) error {
 	if err := staking.InitGenesis(statedb, p, regs); err != nil {
 		return err
 	}
+	if cfg.Terms() {
+		for _, s := range cfg.Stakers {
+			keys := make([]staking.TermKeyInput, len(s.TermKeys))
+			for i, k := range s.TermKeys {
+				keys[i] = staking.TermKeyInput{Seal: k.Seal, BLS: k.BLS, POP: k.POP, SealSig: k.SealSig}
+			}
+			if err := staking.InitGenesisTermKeys(statedb, p, s.Address, keys); err != nil {
+				return fmt.Errorf("the term keys of %s: %w", s.Address.Hex(), err)
+			}
+		}
+	}
 	coin, overflow := uint256.FromBig(total)
 	if overflow {
 		return errors.New("zbft: the stake of the genesis does not fit 256 bits")
@@ -57,6 +68,36 @@ func ZBFTCommitteeFromMembers(members []staking.Member) (*types.Committee, error
 	list := make([]types.CommitteeMember, len(members))
 	for i, m := range members {
 		list[i] = types.CommitteeMember{Address: m.Address, VotingPower: new(big.Int).SetUint64(m.Seats), ConsensusKeyBytes: append([]byte(nil), m.Key...)}
+	}
+	committee := &types.Committee{Members: list}
+	if err := committee.Enrich(); err != nil {
+		return nil, fmt.Errorf("zbft: the committee is not valid: %w", err)
+	}
+	return committee, nil
+}
+
+// ZBFTCommitteeOf is the committee of the epoch which starts at `nextBlock`, from the staking state: the stakers (one vote for each
+// seat) on a chain without terms, the keys registered for the term of that block on a chain with terms (one vote each, in the order of
+// their registration, the first MaxCommitteeSize of them). nil if the staking has no committee which a BFT network can run.
+func ZBFTCommitteeOf(db staking.StateDB, config *params.ChainConfig, nextBlock uint64) (*types.Committee, error) {
+	p := ZBFTStakingParams(config)
+	if !config.ZBFT.Terms() {
+		members := staking.Committee(db, p)
+		if !(len(members) == 1 || len(members) >= 4) {
+			return nil, fmt.Errorf("zbft: the staking has %d members, a BFT network needs one or at least four", len(members))
+		}
+		return ZBFTCommitteeFromMembers(members)
+	}
+	keys := staking.TermKeys(db, p.TermOf(nextBlock))
+	if p.MaxCommitteeSize > 0 && len(keys) > p.MaxCommitteeSize {
+		keys = keys[:p.MaxCommitteeSize]
+	}
+	if !(len(keys) == 1 || len(keys) >= 4) {
+		return nil, fmt.Errorf("zbft: the term has %d keys, a BFT network needs one or at least four", len(keys))
+	}
+	list := make([]types.CommitteeMember, len(keys))
+	for i, k := range keys {
+		list[i] = types.CommitteeMember{Address: k.Seal, VotingPower: big.NewInt(1), ConsensusKeyBytes: append([]byte(nil), k.BLS...)}
 	}
 	committee := &types.Committee{Members: list}
 	if err := committee.Enrich(); err != nil {

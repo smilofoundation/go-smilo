@@ -152,8 +152,8 @@ func TestEngineSectionsNamesEveryEngine(t *testing.T) {
 		{Jolteon: &params.JolteonConfig{}},
 		{MonadBFT: &params.MonadBFTConfig{}},
 		{FastHotStuff: &params.FastHotStuffConfig{}},
-		{ZBFT: &params.ZBFTConfig{}},
 		{PoW: &params.PoWConfig{}},
+		{ZBFT: &params.ZBFTConfig{}},
 	} {
 		got := engineSections(c)
 		if len(got) != 1 || got[0] != engineKeys[i] {

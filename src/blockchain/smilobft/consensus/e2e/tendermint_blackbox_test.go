@@ -62,6 +62,8 @@ type network struct {
 	stops []func()
 	// extraArgs are added to the command line of every geth of startValidators
 	extraArgs []string
+	// nodeArgs are added to the command line of the geth of one node (its index and node)
+	nodeArgs func(i int, n *node) []string
 }
 
 func (n *network) stop() {
@@ -222,6 +224,9 @@ func (nw *network) startValidators(genesis, rpcAPI string) {
 			args = append(args, "--snapshot")
 		}
 		args = append(args, nw.extraArgs...)
+		if nw.nodeArgs != nil {
+			args = append(args, nw.nodeArgs(i, n)...)
+		}
 		stop := start(t, n.dir, "geth.log", []string{"PRIVATE_CONFIG=" + filepath.Join(n.dir, "bb.ipc")}, geth, args...)
 		nw.stops = append(nw.stops, stop)
 	}

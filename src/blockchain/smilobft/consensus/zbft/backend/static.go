@@ -101,14 +101,10 @@ func (sb *Backend) finalizeNative(header *types.Header, db *state.StateDB) (*typ
 		return nil, cfg, nil
 	}
 	committee := info.Epoch.Committee.Copy()
-	if members := staking.Committee(db, sb.stakingParams()); validCommitteeSize(len(members)) {
-		if next, err := core.ZBFTCommitteeFromMembers(members); err == nil {
-			committee = next
-		} else {
-			sb.logger.Error("The committee of the staking is not valid: the committee of the epoch before stays", "err", err)
-		}
+	if next, err := core.ZBFTCommitteeOf(db, sb.blockchain.Config(), n+1); err == nil {
+		committee = next
 	} else {
-		sb.logger.Error("The staking has no committee for a BFT network: the committee of the epoch before stays", "members", len(members))
+		sb.logger.Error("The staking gives no committee: the committee of the epoch before stays", "err", err)
 	}
 	return &types.Epoch{
 		Committee:          committee,

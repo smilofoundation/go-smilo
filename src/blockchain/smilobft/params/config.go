@@ -1060,10 +1060,24 @@ type ZBFTConfig struct {
 	SeatSize         *big.Int `json:"seat-size"`          // the coin of one seat, in wei
 	UnbondingPeriod  uint64   `json:"unbonding-period"`   // the blocks between an unbond and the release of its coin
 	MaxCommitteeSize uint64   `json:"max-committee-size"` // at most this many stakers are in the committee (default 100)
+	// TermLength is the blocks of a term, a multiple of the epoch period; 0: no terms (the committee is made of the stakers, with
+	// the keys they bonded with). With terms each seat has a key registered for the term (consensus/zbft/staking/termkeys.go) and the
+	// committee is made of these keys, one vote each. TermFreeze is how many blocks before a term the registration of its keys
+	// closes (default two epochs).
+	TermLength uint64 `json:"term-length,omitempty"`
+	TermFreeze uint64 `json:"term-freeze,omitempty"`
 
 	// Stakers are the stakers of the genesis block. Their coin is the balance of the staking account of the genesis (seats x
 	// seat size, taken from nothing: it is the initial stake), so the alloc of the genesis must not give coin to it.
 	Stakers []ZBFTStaker `json:"stakers"`
+}
+
+// ZBFTTermKey is a key of a term, with its proofs (consensus/zbft/staking.TermKeyMessage).
+type ZBFTTermKey struct {
+	Seal    common.Address `json:"seal"`
+	BLS     hexutil.Bytes  `json:"bls"`
+	POP     hexutil.Bytes  `json:"pop"`
+	SealSig hexutil.Bytes  `json:"sealSig"`
 }
 
 // ZBFTStaker is a staker of the genesis.
@@ -1072,7 +1086,9 @@ type ZBFTStaker struct {
 	Seats        uint64         `json:"seats"`
 	ConsensusKey hexutil.Bytes  `json:"consensusKey"` // the public key of the BLS consensus key, 48 bytes
 	POP          hexutil.Bytes  `json:"pop"`          // the proof of possession of the key, 96 bytes (consensus/zbft/staking.POPMessage)
-	Enode        string         `json:"enode"`        // with the endpoint of the consensus network (the acn query)
+	// TermKeys are the keys of the term 0 of the staker when the chain has terms (at least one, at most its seats).
+	TermKeys []ZBFTTermKey `json:"termKeys,omitempty"`
+	Enode    string        `json:"enode"` // with the endpoint of the consensus network (the acn query)
 }
 
 // DefaultZBFTMaxCommitteeSize is the size of the committee when the config has none.
@@ -1086,6 +1102,20 @@ func (c *ZBFTConfig) EngineTransport() bool {
 }
 
 func (c *ZBFTConfig) Check() error {
+	if c.TermLength > 0 {
+		period := c.EpochPeriod
+		if period == 0 {
+			period = 1800
+		}
+		if c.TermLength%period != 0 {
+			return fmt.Errorf("zbft: term-length %d is not a multiple of the epoch period %d", c.TermLength, period)
+		}
+		if c.TermFreezeBlocks() >= c.TermLength {
+			return fmt.Errorf("zbft: term-freeze %d is not shorter than the term %d", c.TermFreezeBlocks(), c.TermLength)
+		}
+	} else if c.TermFreeze != 0 {
+		return errors.New("zbft: term-freeze without term-length")
+	}
 	if c.Transport != "" && c.Transport != "acn" && c.Transport != "engine" {
 		return fmt.Errorf("zbft: transport %q is not acn or engine", c.Transport)
 	}
@@ -1097,6 +1127,7 @@ func (c *ZBFTConfig) Check() error {
 	}
 	addrs := map[common.Address]bool{}
 	keys := map[string]bool{}
+	sealKeys := map[common.Address]bool{}
 	for i, m := range c.Stakers {
 		if m.Address == (common.Address{}) {
 			return fmt.Errorf("zbft: the staker %d has the zero address", i)
@@ -1118,6 +1149,23 @@ func (c *ZBFTConfig) Check() error {
 			return fmt.Errorf("zbft: the consensus key of %s is used twice", m.Address.Hex())
 		}
 		keys[string(m.ConsensusKey)] = true
+		if c.Terms() {
+			if len(m.TermKeys) == 0 || uint64(len(m.TermKeys)) > m.Seats {
+				return fmt.Errorf("zbft: the staker %s has %d term keys for %d seats: at least one, at most its seats", m.Address.Hex(), len(m.TermKeys), m.Seats)
+			}
+			for _, k := range m.TermKeys {
+				if len(k.BLS) != 48 || len(k.POP) != 96 || len(k.SealSig) != 65 {
+					return fmt.Errorf("zbft: a term key of %s has a wrong size (bls 48, pop 96, sealSig 65)", m.Address.Hex())
+				}
+				if sealKeys[k.Seal] || keys[string(k.BLS)] {
+					return fmt.Errorf("zbft: a term key of %s is used twice", m.Address.Hex())
+				}
+				sealKeys[k.Seal] = true
+				keys[string(k.BLS)] = true
+			}
+		} else if len(m.TermKeys) != 0 {
+			return fmt.Errorf("zbft: the staker %s has term keys but the chain has no terms (term-length)", m.Address.Hex())
+		}
 		if c.EngineTransport() {
 			if m.Enode != "" {
 				return fmt.Errorf("zbft: the staker %s has an enode: with the engine transport the chain keeps none", m.Address.Hex())
@@ -1127,6 +1175,21 @@ func (c *ZBFTConfig) Check() error {
 		}
 	}
 	return nil
+}
+
+// Terms says whether the chain has terms with keys of their own.
+func (c *ZBFTConfig) Terms() bool { return c != nil && c.TermLength > 0 }
+
+// TermFreezeBlocks is how many blocks before a term the registration of its keys closes.
+func (c *ZBFTConfig) TermFreezeBlocks() uint64 {
+	if c.TermFreeze != 0 {
+		return c.TermFreeze
+	}
+	period := c.EpochPeriod
+	if period == 0 {
+		period = 1800
+	}
+	return 2 * period
 }
 
 // MaxCommittee is the size of the committee, with the default.
