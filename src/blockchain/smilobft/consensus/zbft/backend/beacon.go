@@ -95,7 +95,7 @@ func (sb *Backend) handleReveal(sender common.Address, p2pMsg p2p.Msg) error {
 		return errDecodeFailed
 	}
 	hash := crypto.Keccak256Hash(raw)
-	if sb.relayKnown.Contains(hash) || sb.blockchain == nil {
+	if !sb.coreRunning.Load() || sb.relayKnown.Contains(hash) || sb.blockchain == nil {
 		return nil
 	}
 	if !sb.relayBudget.allow(sender, time.Now()) {
@@ -134,6 +134,12 @@ func (sb *Backend) handleReveal(sender common.Address, p2pMsg p2p.Msg) error {
 	return nil
 }
 
+// revealSend names a send of a reveal to a peer which is not done.
+type revealSend struct {
+	peer string
+	hash common.Hash
+}
+
 // sendReveal sends a reveal to the engine peers which have not got it (but the one it came from).
 func (sb *Backend) sendReveal(raw []byte, hash common.Hash, from common.Address) {
 	lister, ok := sb.Broadcaster.(router.PeerLister)
@@ -148,7 +154,13 @@ func (sb *Backend) sendReveal(raw []byte, hash common.Hash, from common.Address)
 		if p == origin || p.Cache().Contains(hash) {
 			continue
 		}
+		// one send at a time to a peer for a reveal: the loop comes round every second, a slow peer must not collect goroutines
+		key := revealSend{peer: p.String(), hash: hash}
+		if _, busy := sb.revealSending.LoadOrStore(key, struct{}{}); busy {
+			continue
+		}
 		go func(p consensus.Peer) {
+			defer sb.revealSending.Delete(key)
 			if err := p.SendRaw(message.RevealNetworkMsg, raw); err != nil {
 				// the peer is not marked: the next round of the loop sends it again
 				sb.logger.Debug("Beacon: failed to send a reveal", "peer", p.String(), "err", err)
@@ -174,7 +186,8 @@ func (sb *Backend) beaconLoop(stop <-chan struct{}) {
 }
 
 func (sb *Backend) tickBeacon() {
-	if sb.blockchain == nil || sb.Broadcaster == nil || !sb.coreRunning.Load() {
+	// coreRunning is set by Start after the chain and the broadcaster were: read it first, the loop begins when the config is set
+	if !sb.coreRunning.Load() || sb.blockchain == nil || sb.Broadcaster == nil {
 		return
 	}
 	sp := sb.stakingParams()

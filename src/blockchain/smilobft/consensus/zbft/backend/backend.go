@@ -192,6 +192,7 @@ type Backend struct {
 	relayStore     *relayStore         // the messages offered again to the peers which lack them (engine transport)
 	relayStop      chan struct{}       // ends the offer loop
 	reveals        *revealPool         // the reveals of the beacon which were checked
+	revealSending  sync.Map            // the sends of reveals in flight (revealSend): one at a time to a peer for a reveal
 	payout         common.Address      // the staker which gets the fees of the blocks of this node (a chain with terms)
 	keyMu          sync.RWMutex        // the keys of the node (address, seal key, BLS key) change with the term
 	termKeys       map[uint64]termSecret

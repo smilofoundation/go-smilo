@@ -144,7 +144,13 @@ func (api *API) GetBeacon(epoch uint64) (*BeaconInfo, error) {
 	if seed, ok := staking.SeedOf(db, epoch); ok {
 		out.Seed, out.Known = common.Hash(seed), true
 	}
-	committee, err := api.tendermint.blockchain.CommitteeByHeight(api.tendermint.blockchain.CurrentBlock().Number.Uint64() + 1)
+	// the members of the epoch asked for: its first block, or the next block if the epoch is not begun
+	sp := api.tendermint.stakingParams()
+	height := epoch*sp.EpochPeriod + 1
+	if next := api.tendermint.blockchain.CurrentBlock().Number.Uint64() + 1; height > next {
+		height = next
+	}
+	committee, err := api.tendermint.blockchain.CommitteeByHeight(height)
 	if err != nil {
 		return nil, err
 	}

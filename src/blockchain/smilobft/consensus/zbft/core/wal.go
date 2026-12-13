@@ -51,6 +51,12 @@ func (c *Core) walNewHeight() {
 		return
 	}
 	height := c.Height().Uint64()
+	if c.walLoaded && !c.walBroken && c.walState != nil && c.walState.Height == height {
+		// the same height again in this process (the engine was stopped and started, or the round machine began the height again): the
+		// log of the height is the one in memory, an empty one would let the node sign another value where it signed already
+		c.walRestoreLocks(c.walState)
+		return
+	}
 	if !c.walLoaded {
 		c.walLoaded = true
 		if st, err := c.wal.Load(); err != nil {

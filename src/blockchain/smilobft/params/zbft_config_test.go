@@ -27,6 +27,7 @@ func TestZBFTConfigCheck(t *testing.T) {
 		"terms on the ACN":          {func(c *ZBFTConfig) { c.Transport = "acn" }, "engine transport"},
 		"terms with no transport":   {func(c *ZBFTConfig) { c.Transport = "" }, "engine transport"},
 		"term not a multiple":       {func(c *ZBFTConfig) { c.TermLength = 100 }, "multiple"},
+		"freeze shorter than an epoch": {func(c *ZBFTConfig) { c.TermFreeze = 29 }, "shorter than the epoch period"},
 		"freeze as long as a term":  {func(c *ZBFTConfig) { c.TermFreeze = 90 }, "term-freeze"},
 		"freeze without terms":      {func(c *ZBFTConfig) { c.TermLength, c.Transport = 0, "engine" }, "term-freeze"},
 		"penalty above 100%":        {func(c *ZBFTConfig) { c.SlashEquivocationBps = 10001 }, "basis points"},

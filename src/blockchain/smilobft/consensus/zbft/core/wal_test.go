@@ -149,6 +149,21 @@ func TestWALRecoveryForkDropsTheOldLogOnce(t *testing.T) {
 	require.False(t, c3.walGuard(0, message.PrevoteCode, common.HexToHash("0xbb")))
 }
 
+// The same height begun again in one process (Stop then Start of the engine) keeps the log of the height and its locks.
+func TestWALSameHeightAgainKeepsTheLog(t *testing.T) {
+	w := &memWAL{}
+	_, c := walCore(t, w)
+	c.walNewHeight()
+	require.True(t, c.walGuard(0, message.PrevoteCode, common.HexToHash("0xaa")))
+	c.lockedRound, c.validRound = 0, 0
+	c.walSaveLocks()
+	c.lockedRound, c.validRound = -1, -1 // setInitialState resets the locks before walNewHeight
+	c.walNewHeight()
+	require.False(t, c.walGuard(0, message.PrevoteCode, common.HexToHash("0xbb")), "the node signed another value where it had signed")
+	require.True(t, c.walGuard(0, message.PrevoteCode, common.HexToHash("0xaa")))
+	require.Equal(t, int64(0), c.lockedRound, "the lock of the height is taken back")
+}
+
 // A log which cannot be read or written stops the node from signing: a node which cannot remember must not sign.
 func TestWALBrokenLogSignsNothing(t *testing.T) {
 	_, c := walCore(t, &memWAL{loadErr: errors.New("corrupt")})
@@ -173,4 +188,23 @@ func TestWALBrokenLogSignsNothing(t *testing.T) {
 	c.wal = nil
 	require.True(t, c.walGuard(0, message.PrevoteCode, common.HexToHash("0x01")))
 	require.True(t, c.walGuard(0, message.PrevoteCode, common.HexToHash("0x02")))
+}
+
+// A recovery fork inside an epoch changes the committee with the same epoch block: a core which is running must take it at the height.
+func TestCoreTakesTheCommitteeOfAForkInsideTheEpoch(t *testing.T) {
+	e := NewConsensusEnv(t, nil)
+	ctrl := gomock.NewController(t)
+	t.Cleanup(ctrl.Finish)
+	backend := interfaces.NewMockBackend(ctrl)
+	e.setupCore(backend, e.clientAddress)
+	require.Greater(t, e.core.epoch.Committee.Len(), 1)
+	head := types.NewBlockWithHeader(&types.Header{Number: new(big.Int).Sub(e.curHeight, common.Big1)})
+	backend.EXPECT().HeadBlock().Return(head).AnyTimes()
+	fork := &types.EpochInfo{EpochBlock: e.core.epoch.EpochBlock, Epoch: *e.core.epoch.Epoch.Copy()}
+	fork.Committee = &types.Committee{Members: []types.CommitteeMember{e.core.epoch.Committee.Members[0]}}
+	backend.EXPECT().EpochByHeight(gomock.Any()).Return(fork, nil).AnyTimes()
+
+	e.core.setInitialState(0)
+	require.Equal(t, 1, e.core.epoch.Committee.Len())
+	require.Equal(t, 1, e.core.CommitteeSet().Committee().Len(), "the committee of the round machine is the one of the fork")
 }

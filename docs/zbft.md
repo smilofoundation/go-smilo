@@ -78,4 +78,7 @@ A committee of `n` members is bad when at least `ceil(n/3)` are adversarial. Wit
 - The count of misses in a row is per key, and a key lives one term: "three in a row" does not cross a term.
 - A reveal recorded before a recovery fork belongs to the index it had in the old committee; the epoch of the fork credits it to the member with that index of the new one (deterministic, so nodes agree, but wrong for the epoch of the fork).
 - The router of a node which does not restart keeps the old committee for the fork epoch: restart every node at a fork.
+- The state of the beacon is not pruned: a reveal is one slot (about one for each member of the committee for each epoch, 100 slots at the default size, a few million a year at 30 minute epochs). Zeroing the slots of old epochs after the seed is made would save the disk and lose `getBeacon` for those epochs; it is not done.
+- `term-freeze` must be at least one epoch (the seed of the first epoch of a term is known one epoch before it begins); the default is two. An epoch should have at least three blocks for each member of the committee, or the windows of the reveals are too short for a reveal to arrive in time (the config does not check it: the size of the committee is not known at the genesis).
+- The recovery committee is decoded from its BLS keys each time the header chain asks for the epoch of a fork height (a few milliseconds a key, for the headers of the one epoch of the fork).
 - Staking is public only. The anonymous stage B of the issue (seats as private notes) is not built.

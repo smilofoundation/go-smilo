@@ -184,7 +184,7 @@ func EndEpoch(db StateDB, p *Params, epoch, endHeight uint64, members []BeaconMe
 		}
 		AddDebt(db, p, key.Staker, debtReveal, penaltyOf(Stake(db, p, key.Staker), p.SlashRevealBps))
 		if n >= MissLimit {
-			jail(db, key.Staker, p.TermOf(endHeight)+2)
+			jail(db, key.Staker, p.TermOf(endHeight)+p.JailTerms)
 		}
 	}
 	setSeed(db, epoch+2, seedWith(prev, epoch, hashes, indexes))

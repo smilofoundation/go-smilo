@@ -1087,7 +1087,7 @@ type ZBFTConfig struct {
 	LotteryWindowMS uint64 `json:"lottery-window-ms,omitempty"`
 
 	// RecoveryForks are the social recovery of a chain whose committee cannot make blocks (more than a third of it is gone for good):
-	// the operators agree on a height above the head of every node and put a fork in the config of all the nodes, with the members
+	// the operators agree on the block right after the highest head of the nodes which are alive and put a fork in the config of all the nodes, with the members
 	// which are alive. From that height to the end of its epoch the committee is the one of the fork, and the stakers it lists are
 	// jailed (they are out of the draw of the next epochs). Needs terms. A recovery changes what the chain replays to: it is a hard fork.
 	RecoveryForks []ZBFTRecoveryFork `json:"recovery-forks,omitempty"`
@@ -1215,6 +1215,11 @@ func (c *ZBFTConfig) Check() error {
 		}
 		if !c.EngineTransport() {
 			return errors.New("zbft: terms need the engine transport (transport: engine): the reveals of the beacon travel on its channel")
+		}
+		// the seed of the first epoch of a term is known one epoch before it begins: the keys must be closed by then, or a registrant
+		// could grind its keys against the seed
+		if c.TermFreezeBlocks() < period {
+			return fmt.Errorf("zbft: term-freeze %d is shorter than the epoch period %d: the seed of the term would be known before the registration closes", c.TermFreezeBlocks(), period)
 		}
 		if c.TermFreezeBlocks() >= c.TermLength {
 			return fmt.Errorf("zbft: term-freeze %d is not shorter than the term %d", c.TermFreezeBlocks(), c.TermLength)

@@ -458,7 +458,8 @@ func (c *Core) setInitialState(r int64) {
 		if err != nil {
 			panic("failed to fetch epoch info: " + err.Error())
 		}
-		if c.epoch.EpochBlock.Cmp(epoch.EpochBlock) != 0 {
+		// the committee changes at the end of an epoch, and at the block of a recovery fork inside an epoch (same epoch block)
+		if c.epoch.EpochBlock.Cmp(epoch.EpochBlock) != 0 || !c.epoch.Committee.Equal(epoch.Committee) {
 			log.Debug("on epoch rotation, update committee!", "number", lastBlockMined.Number())
 			c.epoch = epoch
 			committeeSet := com.NewWeightedRandomSamplingCommittee(lastHeader, epoch.Committee)
