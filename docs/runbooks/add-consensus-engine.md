@@ -206,6 +206,16 @@ Each entry: what bit, how it was found, what to do. Add to this list in every ro
 
 - **A state which a consensus rule writes needs a number of its own and a test of the pool of numbers:** `kGuiltyCount` is 25, the recovery mark 24, the seed 23. `TestSlotsAreSeparate` runs over every kind up to the highest one: raise its bound with the new kind.
 
+### The eleventh round (ZBFT keys, #252)
+
+- **A check which sees only aggregates proves nothing about a key:** the equivocation detector looked at messages with one signer, but the aggregator hands the core aggregates, so detection depended on which votes were dispatched alone; the byzantine end to end test passed by luck of the batches. Feed a detector at the point where a message still has one signer (after the signature check, before the aggregation), and test the wiring with a compile-time assertion, because an interface assertion which fails is silent.
+- **Doc claims about cost need the code path read first:** "the core checks each vote alone" was written from a benchmark and was false (the aggregator batches with `FastAggregateVerifyBatch`). Read how the code really does it before an inference from a micro benchmark goes into the docs.
+- **A mutant which survives may be the test:** a test written with the constant it checks (`20+detectorHeights`) passes with any value. Use literals for the expected side, then mutate the constant (0, 8, 32) and see each one killed.
+- **Saturate every `a + b` of a window, and the `+ 1` after it:** a saturating add in `EvidenceEnd` was undone by the `+ 1` in the caller. Test the caller with a value just under the wrap.
+- **A function called for every block must be safe if it is called twice:** write the last block it acted on in the state (`kPrune` slot 2), and test that a second call does nothing.
+- **A fault for an end to end test is a build tag and an environment variable, in a file of its own:** `byzantine_on.go` (`//go:build faulty`) and `byzantine_off.go`; a normal build cannot honour the variable. The network of the test must give the faulty binary to one node, also when the node restarts.
+- **Stopping a gate to fix a finding costs less than a gate on a head you will change:** the second review came while the gate ran; stop it by its task id, fix, amend, and run it again from the sweep.
+
 ### The ZBFT lesson (the done gate)
 
 - **Merged with items left, and then asked what is next:** ZBFT was merged, tagged and its issue closed with these left: removal of ACN/enodes for the engine, the freeze of the registration by the seed, a unit test of a header batch which crosses a recovery fork, pruning of the reveal state, a WAL restart e2e, and two unexplained flakes (`TestZBFTLivenessAndSafety` stuck at block 0 once; the backend unit run killed at 33 minutes under load). The owner reopened it. The gate above exists for this. The plan list of the first day is what is checked at the end, not the list of what remained.
