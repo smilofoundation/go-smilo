@@ -305,18 +305,29 @@ func (c *Core) Broadcaster() interfaces.Broadcaster {
 }
 
 func (c *Core) Commit(ctx context.Context, round int64, messages *message.RoundMessages) {
-	c.SetStep(ctx, PrecommitDone)
-	// for metrics
-	start := time.Now()
 	proposal := messages.Proposal()
 	if proposal == nil {
 		// Should never happen really. Let's panic to catch bugs.
 		panic("Core commit called with empty proposal")
 	}
+	c.CommitProposal(ctx, round, messages, proposal)
+}
+
+// CommitProposal commits the proposal which has the quorum of precommits of the round. It is the proposal of the quorum, not the
+// primary one of the round: with several proposals in a round the quorum can be for another than the stored first.
+func (c *Core) CommitProposal(ctx context.Context, round int64, messages *message.RoundMessages, proposal *message.Propose) {
+	c.SetStep(ctx, PrecommitDone)
+	// for metrics
+	start := time.Now()
 	proposalHash := proposal.Block().Header().Hash()
 	c.logger.Debug("Committing a block", "hash", proposalHash, "number", proposal.Block().Number().Uint64())
 
 	precommitWithQuorum := messages.PrecommitFor(proposalHash)
+	if precommitWithQuorum == nil {
+		// no precommit for this block: not a quorum for it (a bug of the caller, but not a reason to crash the node)
+		c.logger.Error("Commit of a proposal without precommits", "hash", proposalHash)
+		return
+	}
 	quorumCertificate := types.NewAggregateSignature(precommitWithQuorum.Signature().(*blst.BlsSignature), precommitWithQuorum.Signers())
 
 	if err := c.backend.Commit(proposal.Block(), round, quorumCertificate); err != nil {

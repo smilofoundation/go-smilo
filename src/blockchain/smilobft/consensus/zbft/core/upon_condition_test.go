@@ -1404,3 +1404,43 @@ func (e *ConsensusENV) checkState(t *testing.T, h *big.Int, r int64, s Step, lv 
 	assert.Equal(t, vv, e.core.validValue)
 	assert.Equal(t, vr, e.core.validRound)
 }
+
+// With several proposals in a round the quorum of precommits can be for another one than the primary: the block which is committed is
+// the one of the quorum. And a proposal which has no precommits is not committed (and does not crash the node).
+func TestCommitProposalOfTheQuorumNotThePrimary(t *testing.T) {
+	e := NewConsensusEnv(t, func(e *ConsensusENV) { e.step = Precommit })
+	lastHeader := &types.Header{Number: big.NewInt(e.curHeight.Int64()).Sub(e.curHeight, common.Big1)}
+	primary := generateBlockProposal(e.curRound, e.curHeight, e.curRound, false, signer(e, e.curRound), member(e, e.curRound), lastHeader)
+	other := generateBlockProposal(e.curRound, e.curHeight, e.curRound, false, signer(e, 1), member(e, 1), lastHeader)
+	require.NotEqual(t, primary.Block().Hash(), other.Block().Hash())
+
+	ctrl := gomock.NewController(t)
+	defer waitForExpects(ctrl)
+	backendMock := interfaces.NewMockBackend(ctrl)
+	e.setupCore(backendMock, e.clientAddress)
+	rm := e.core.curRoundMessages
+	rm.SetProposal(primary, true)
+	require.True(t, rm.AddProposal(other, true))
+
+	// the quorum of precommits is for `other`
+	quorum := message.NewFakePrecommit(message.Fake{
+		FakeValue:     other.Block().Hash(),
+		FakeSigners:   signersWithPower(2, e.committeeSize, e.core.CommitteeSet().Quorum()),
+		FakeSignerKey: testConsensusKey.PublicKey(),
+		FakeSignature: testSignature,
+	})
+	rm.AddPrecommit(quorum)
+
+	committed := make(chan *types.Block, 2)
+	backendMock.EXPECT().Commit(gomock.Any(), e.curRound, gomock.Any()).Times(1).Do(
+		func(b *types.Block, _ int64, _ *types.AggregateSignature) { committed <- b })
+
+	require.NotNil(t, rm.PrecommitFor(other.Block().Hash()), "the quorum certificate of the proposal")
+	require.Nil(t, rm.PrecommitFor(primary.Block().Hash()))
+	// the proposal with no precommits: nothing is committed, no panic
+	e.core.CommitProposal(context.Background(), e.curRound, rm, primary)
+	require.Empty(t, committed)
+	// the proposal of the quorum
+	e.core.CommitProposal(context.Background(), e.curRound, rm, other)
+	require.Equal(t, other.Block().Hash(), (<-committed).Hash())
+}

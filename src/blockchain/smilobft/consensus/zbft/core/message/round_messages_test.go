@@ -76,3 +76,42 @@ func TestGetMessages(t *testing.T) {
 		}
 	}
 }
+
+// A round can hold several proposals (the winners of a lottery): by the hash of the block, with their own verified flag; the
+// primary one is what the single-proposal code reads; a signer has one proposal in a round.
+func TestRoundMessagesSeveralProposals(t *testing.T) {
+	rm := NewRoundMessages()
+	blockA := types.NewBlockWithHeader(&types.Header{Number: common.Big1, Extra: []byte("a")})
+	blockB := types.NewBlockWithHeader(&types.Header{Number: common.Big1, Extra: []byte("b")})
+	blockC := types.NewBlockWithHeader(&types.Header{Number: common.Big1, Extra: []byte("c")})
+	a := NewPropose(1, 2, -1, blockA, defaultSigner, testCommitteeMember)
+	b := NewPropose(1, 2, -1, blockB, defaultSigner, testCommitteeMember)
+	require.Nil(t, rm.Proposal())
+	require.Empty(t, rm.Proposals())
+
+	require.True(t, rm.AddProposal(a, false))
+	require.Equal(t, a, rm.Proposal(), "the first one is the primary")
+	require.False(t, rm.IsProposalVerified())
+	// the same signer (the test signer is one) has another block: refused, the first is the only one considered
+	require.False(t, rm.AddProposal(b, true))
+	require.Len(t, rm.Proposals(), 1)
+	require.Nil(t, rm.ProposalFor(blockB.Hash()))
+	// the same block again is stored again: the verified flag is the new one
+	require.True(t, rm.AddProposal(a, true))
+	require.True(t, rm.IsProposalVerifiedFor(blockA.Hash()))
+	require.False(t, rm.IsProposalVerifiedFor(blockC.Hash()), "unknown block is not verified")
+	// the old API sets the primary one and keeps the others
+	rm.SetProposal(b, true)
+	require.Equal(t, b, rm.Proposal())
+	require.Len(t, rm.Proposals(), 2)
+	require.Equal(t, a, rm.ProposalFor(blockA.Hash()))
+	require.True(t, rm.IsProposalVerifiedFor(blockB.Hash()))
+	// every proposal is in the messages of the round, once
+	count := 0
+	for _, m := range rm.AllMessages() {
+		if _, ok := m.(*Propose); ok {
+			count++
+		}
+	}
+	require.Equal(t, 2, count)
+}

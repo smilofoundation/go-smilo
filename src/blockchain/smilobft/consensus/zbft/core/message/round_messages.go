@@ -84,6 +84,9 @@ func (s *Map) GetRounds() []int64 {
 
 // RoundMessages stores all message received for a specific round.
 type RoundMessages struct {
+	// The proposals of the round, by the hash of the block (a round can have several: a chain of ZBFT draws its proposers by a
+	// lottery). `proposal` and `verifiedProposal` are the primary one, which the single-proposal code reads: the last one set.
+	proposals        map[common.Hash]*storedProposal
 	verifiedProposal bool
 	proposal         *Propose
 	prevotes         *Set
@@ -93,8 +96,14 @@ type RoundMessages struct {
 }
 
 // we need a reference to proposal also for proposing a proposal with vr!=0 if needed
+type storedProposal struct {
+	proposal *Propose
+	verified bool
+}
+
 func NewRoundMessages() *RoundMessages {
 	return &RoundMessages{
+		proposals:        make(map[common.Hash]*storedProposal),
 		prevotes:         NewSet(),
 		precommits:       NewSet(),
 		power:            NewAggregatedPower(),
@@ -102,12 +111,65 @@ func NewRoundMessages() *RoundMessages {
 	}
 }
 
+// SetProposal stores the proposal and makes it the primary one of the round. A proposal of the same block already stored
+// is replaced (it was stored unverified, now it is verified).
 func (s *RoundMessages) SetProposal(proposal *Propose, verified bool) {
 	s.Lock()
 	defer s.Unlock()
 	s.proposal = proposal
 	s.verifiedProposal = verified
+	s.proposals[proposal.block.Hash()] = &storedProposal{proposal: proposal, verified: verified}
 	s.power.Set(proposal.SignerIndex(), proposal.Power())
+}
+
+// AddProposal stores a proposal of the round without making it the primary one (unless there is none): the proposals of other
+// winners of the lottery. The block of the same hash from the same signer is replaced. It returns false when the signer has
+// another proposal in the round already (the first proposal of a signer is the only one considered).
+func (s *RoundMessages) AddProposal(proposal *Propose, verified bool) bool {
+	s.Lock()
+	defer s.Unlock()
+	for hash, sp := range s.proposals {
+		if sp.proposal.Signer() == proposal.Signer() && hash != proposal.block.Hash() {
+			return false
+		}
+	}
+	s.proposals[proposal.block.Hash()] = &storedProposal{proposal: proposal, verified: verified}
+	if s.proposal == nil {
+		s.proposal, s.verifiedProposal = proposal, verified
+	}
+	s.power.Set(proposal.SignerIndex(), proposal.Power())
+	return true
+}
+
+// ProposalFor is the proposal of the round for the block hash, or nil.
+func (s *RoundMessages) ProposalFor(hash common.Hash) *Propose {
+	s.RLock()
+	defer s.RUnlock()
+	if sp := s.proposals[hash]; sp != nil {
+		return sp.proposal
+	}
+	return nil
+}
+
+// IsProposalVerifiedFor says whether the proposal of that block was verified (false when there is none).
+func (s *RoundMessages) IsProposalVerifiedFor(hash common.Hash) bool {
+	s.RLock()
+	defer s.RUnlock()
+	if sp := s.proposals[hash]; sp != nil {
+		return sp.verified
+	}
+	return false
+}
+
+// Proposals are all the proposals of the round, in no order.
+func (s *RoundMessages) Proposals() []*Propose {
+	s.RLock()
+	defer s.RUnlock()
+	out := make([]*Propose, 0, len(s.proposals))
+	for _, sp := range s.proposals {
+		out = append(out, sp.proposal)
+	}
+	return out
 }
 
 // total power for round (each signer counted only once, regardless of msg type)
@@ -192,8 +254,13 @@ func (s *RoundMessages) PrecommitsFor(hash common.Hash) []Vote {
 }
 
 // used to create the quorum certificate when we managed to finalize a block and to gossip quorum of precommits
+// It returns nil when there is no precommit for the hash (the aggregation of no vote panics).
 func (s *RoundMessages) PrecommitFor(hash common.Hash) *Precommit {
-	return AggregatePrecommitsSingle(s.PrecommitsFor(hash))
+	votes := s.PrecommitsFor(hash)
+	if len(votes) == 0 {
+		return nil
+	}
+	return AggregatePrecommitsSingle(votes)
 }
 
 func (s *RoundMessages) Proposal() *Propose {
@@ -224,9 +291,14 @@ func (s *RoundMessages) AllMessages() []Msg {
 	prevotes := s.prevotes.Messages()
 	precommits := s.precommits.Messages()
 
-	result := make([]Msg, 0, len(prevotes)+len(precommits)+1)
+	result := make([]Msg, 0, len(prevotes)+len(precommits)+len(s.proposals)+1)
 	if s.proposal != nil {
 		result = append(result, Msg(s.proposal))
+	}
+	for hash, sp := range s.proposals {
+		if s.proposal == nil || hash != s.proposal.block.Hash() {
+			result = append(result, Msg(sp.proposal))
+		}
 	}
 
 	result = append(result, prevotes...)
