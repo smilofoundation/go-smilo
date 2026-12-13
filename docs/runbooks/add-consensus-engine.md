@@ -2,6 +2,18 @@
 
 **TLDR:** one engine, one branch named after the engine, one pull request, one tag. The pull request holds everything the engine needs to work: the prerequisites in the node, the engine, its tests, the docs. Never a half engine, never two engines in one pull request. Each round has two adversarial reviews, one of the plan before the code and one of the code after it.
 
+## The done gate (before the pull request is opened, before it is merged, before the tag, before the issue is closed)
+
+**TLDR:** the ZBFT round (2026-12-13) was merged and tagged with a list of items left, tests unexplained and an issue closed with "not done" lines; the owner called it half done. This gate stops that. A round is finished only when every line below is true. Nothing here is a suggestion.
+
+1. **The plan is built.** Write the list of items of the plan (and of the issue) at the start. Before the pull request, tick each one with the commit or test which shows it. An item which is not built is built now. The only way to drop an item is the owner saying so in the conversation, and then the plan, the docs and the issue say it was cut, with the date.
+2. **No test is left broken, flaky or unexplained.** A test which failed, hung or was killed at any point of the round is run alone three times, its log read, its cause found and fixed (or the test shown to be wrong and fixed). "Known flake" is for a flake already in [Test flakes: log](../flakes.md) with its cause; a new one is a finding to fix in this round.
+3. **The text has no leftovers.** Search the pull request body, the release notes, the docs of the engine and the issue comment for: `not done`, `not built`, `not yet`, `TODO`, `follow-up`, `later`, `left`, `unverified`, `no test of`. Every hit is either fixed or is a property of the design that cannot be removed (a bias, a theorem nobody proved). A line which says work was not done is a defect of the round, not a limit.
+4. **Self-check before the merge:** read the "Known issues" of the release notes as the owner would. If any line is work I could have done in this round, do it. Then the gate is passed.
+5. **The issue closes clean.** The closing comment lists what was built and what was run. It never lists missing items. If something is found after the merge, reopen the issue and finish it before any new work.
+6. **The next round is not a question.** When a round ends, take the next item without asking: first what this round left behind (there should be none after the gate), then the open issues of the label in order. Ask the owner only for what cannot be had (a paper, a key), and work on the next issue meanwhile.
+
+
 The candidates and the research are in the issues of the label `consensus-engine` (tracking issue #238). Read [Fees and SmiloPay](../fees.md) and the [upgrade gotchas](../upgrade-gotchas.md) first. The gotchas which are only about adding engines are at the end of this file.
 
 ## Rules of a round
@@ -175,3 +187,7 @@ Each entry: what bit, how it was found, what to do. Add to this list in every ro
 - **The seed of a beacon has a bias and the docs must say how big it is:** one bit for EACH member which reveals after another, not for the last one; a coalition of k members chooses among 2^k seeds. The fine is the price. Write the real number in the docs before the review does.
 - **Never `git add -A` in a worktree whose `docs/local` is not ignored:** the git-ignore of `docs/local` is in the main checkout only; the logs of the e2e runs showed as untracked in the worktree. Add paths.
 - **Two e2e sets at once break each other:** a job started as `( ... ) &` inside one call kept running after its log was replaced, and the second run timed out at block 97 under the load. Use `run_in_background` on the command, and look at the task before starting another.
+
+### The ZBFT lesson (the done gate)
+
+- **Merged with items left, and then asked what is next:** ZBFT was merged, tagged and its issue closed with these left: removal of ACN/enodes for the engine, the freeze of the registration by the seed, a unit test of a header batch which crosses a recovery fork, pruning of the reveal state, a WAL restart e2e, and two unexplained flakes (`TestZBFTLivenessAndSafety` stuck at block 0 once; the backend unit run killed at 33 minutes under load). The owner reopened it. The gate above exists for this. The plan list of the first day is what is checked at the end, not the list of what remained.
