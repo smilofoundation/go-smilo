@@ -181,7 +181,7 @@ func TestReportEquivocationPunishes(t *testing.T) {
 	requireIs(t, err, ErrNothingToClaim)
 	// the staker unbonds and claims: the debt is burned out of its coin, the pool is filled, the reporter is paid
 	require.NoError(t, Unbond(f.db, slashParams, f.staker.addr, 3, 12))
-	_, _, err = Claim(f.db, slashParams, f.staker.addr, 12+slashParams.UnbondingPeriod)
+	_, _, err = Claim(f.db, slashParams, f.staker.addr, slashParams.EvidenceEnd(0)+1) // the stake is locked until the evidence window of its key (term 0) closes
 	require.NoError(t, err)
 	require.Equal(t, int64(30), Pool(f.db).Int64())
 	paid, taken, err := Claim(f.db, slashParams, reporter, 20)

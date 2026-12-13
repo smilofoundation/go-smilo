@@ -7,7 +7,7 @@
 //   - the counters: coin bonded, coin in the unbonding queues, coin burned (a slash, later), the number of stakers, the
 //     number of stakers with seats, the sequence of the next staker;
 //   - an array of the stakers in the order of their first bond;
-//   - for each staker: its seats, its sequence number, its consensus key (BLS, 48 bytes), its enode, and a queue of the
+//   - for each staker: its seats, its sequence number, its consensus key (BLS, 48 bytes), and a queue of the
 //     seats which were unbonded, each with its release block;
 //   - for each consensus key the staker which registered it, for ever: a key is used once.
 //
@@ -20,6 +20,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"sort"
 
@@ -71,8 +72,8 @@ var (
 	ErrValue          = errors.New("staking: the value is not a whole number of seats")
 	ErrNoSeats        = errors.New("staking: no such seats")
 	ErrKeyUsed        = errors.New("staking: the consensus key is registered by another staker")
-	ErrKeyRequired    = errors.New("staking: the first bond needs a consensus key, a proof of possession and an enode")
-	ErrKeyGiven       = errors.New("staking: the staker has a key already: no key, proof or enode with a further bond")
+	ErrKeyRequired    = errors.New("staking: the first bond needs a consensus key and a proof of possession")
+	ErrKeyGiven       = errors.New("staking: the staker has a key already: no key or proof with a further bond")
 	ErrBadKey         = errors.New("staking: the consensus key is not a valid BLS public key")
 	ErrBadPOP         = errors.New("staking: the proof of possession does not hold")
 	ErrCommitteeFloor = errors.New("staking: the committee would have two or three members, or none")
@@ -302,10 +303,25 @@ func Unbond(db StateDB, p *Params, staker common.Address, seats uint64, height u
 	if have == seats {
 		_ = subCounter(db, cActive, big.NewInt(1))
 	}
-	// the entry: the seats and the release block, one word
+	// the entry: the seats and the release block, one word. The coin is not released before the evidence against the keys of the staker
+	// can not come any more: after the last term it has a key for (a staker which leaves with a key for the term to come stays liable).
+	release := height + p.UnbondingPeriod
+	if release < height { // a period which wraps is a release which never comes
+		release = math.MaxUint64
+	}
+	if p.TermLength > 0 {
+		if last, ok := LastKeyTerm(db, staker); ok {
+			// the first block at which the evidence is closed (a window with no end stays no end)
+			if end := p.EvidenceEnd(last); end == math.MaxUint64 {
+				release = math.MaxUint64
+			} else if end+1 > release {
+				release = end + 1
+			}
+		}
+	}
 	var w common.Hash
 	binary.BigEndian.PutUint64(w[8:16], seats)
-	binary.BigEndian.PutUint64(w[24:], height+p.UnbondingPeriod)
+	binary.BigEndian.PutUint64(w[24:], release)
 	db.SetState(Address, slot(kQueue, addrHash(staker), tail), w)
 	db.SetState(Address, slot(kQueueTail, addrHash(staker), 0), hashOfU64(tail+1))
 	return nil

@@ -11,6 +11,7 @@ import (
 	"io/ioutil"
 	"math/big"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -388,7 +389,15 @@ func startTermNetwork(t *testing.T, termLength uint64) (*network, []termNode) {
 
 // startTermNetworkLottery is startTermNetwork with the lottery of the proposer on or off.
 func startTermNetworkLottery(t *testing.T, termLength uint64, lottery bool) (*network, []termNode) {
+	return startTermNetworkWith(t, termLength, lottery, nil)
+}
+
+// startTermNetworkWith is startTermNetworkLottery with a function which changes the network before the nodes start.
+func startTermNetworkWith(t *testing.T, termLength uint64, lottery bool, setup func(nw *network)) (*network, []termNode) {
 	nw := newNetwork(t)
+	if setup != nil {
+		setup(nw)
+	}
 	terms := make([]termNode, len(nw.nodes))
 	stakers := []map[string]interface{}{}
 	alloc := map[string]interface{}{}
@@ -525,6 +534,29 @@ func TestZBFTTermRotation(t *testing.T) {
 		}
 	}
 	checkZBFTChain(t, nw.nodes, 40)
+
+	// the window of the evidence of the term 0 closed at the block 100 (the unbonding period is 10): its keys are deleted from the state,
+	// and a node which syncs the whole chain from the genesis gets through that block to the same chain
+	waitForBlock(t, nw.nodes, 110)
+	for _, n := range nw.nodes {
+		var pruned uint64
+		require.NoError(t, n.client.Call(&pruned, "zbft_getPrunedTerms"))
+		require.GreaterOrEqual(t, pruned, uint64(1), "the keys of the term 0 are deleted")
+	}
+	head, err := blockNumber(nw.nodes[0].client)
+	require.NoError(t, err)
+	late := startRelay(t, nw, nw.genesisFile, "late")
+	var added bool
+	require.NoError(t, late.client.Call(&added, "admin_addPeer", enodeOf(nw.nodes[0])))
+	waitForBlock(t, []*node{late}, head)
+	var want, got types.Header
+	var raw json.RawMessage
+	require.NoError(t, nw.nodes[0].client.Call(&raw, "eth_getBlockByNumber", hexutil.EncodeUint64(head), false))
+	require.NoError(t, json.Unmarshal(raw, &want))
+	require.NoError(t, late.client.Call(&raw, "eth_getBlockByNumber", hexutil.EncodeUint64(head), false))
+	require.NoError(t, json.Unmarshal(raw, &got))
+	require.Equal(t, want.Hash(), got.Hash(), "the node which synced from the genesis has the same chain")
+	require.Equal(t, want.Root, got.Root, "and the same state, with the keys deleted")
 }
 
 // With the lottery of the proposer, the members which win the ticket of a round propose next to the proposer of the round and the
@@ -1058,4 +1090,58 @@ func indexOfSide(sides [][]*node, n *node) int {
 		}
 	}
 	return -1
+}
+
+// A validator which signs two prevotes of one round (a geth built with the tag faulty and ZBFT_BYZANTINE=prevote: consensus/zbft/core/
+// byzantine_on.go) is found by the other nodes, which send the evidence from their own accounts with no help: the key is guilty on the
+// chain, the staker has the debt of its penalty and is jailed, and the chain goes on. This is the whole path: the detector of the core,
+// the evidence list, the sender of the node, the transaction, the staking account.
+func TestZBFTByzantineValidator(t *testing.T) {
+	const byzantine = 3
+	nw, terms := startTermNetworkWith(t, 3000, false, func(nw *network) {
+		faulty := filepath.Join(nw.dir, "geth-faulty")
+		cmd := exec.Command("go", "build", "-tags", "faulty", "-o", faulty, "./src/blockchain/smilobft/cmd/geth")
+		cmd.Dir = nw.root
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+		nw.nodeGeth = func(i int) string {
+			if i == byzantine {
+				return faulty
+			}
+			return ""
+		}
+		nw.nodeEnv = func(i int) []string {
+			if i == byzantine {
+				return []string{"ZBFT_BYZANTINE=prevote"}
+			}
+			return nil
+		}
+	})
+	seal := crypto.PubkeyToAddress(terms[byzantine].seal.PublicKey)
+	eventually(t, 3*time.Minute, "the byzantine key proved guilty on the chain", func() error {
+		var guilty bool
+		if err := nw.nodes[0].client.Call(&guilty, "zbft_isGuilty", seal); err != nil {
+			return err
+		}
+		if !guilty {
+			return fmt.Errorf("not guilty yet")
+		}
+		return nil
+	})
+	var info map[string]interface{}
+	require.NoError(t, nw.nodes[0].client.Call(&info, "zbft_getStaker", nw.nodes[byzantine].address))
+	require.NotEqual(t, "0x0", info["debtEquivocation"], "the staker owes the penalty")
+	// no honest key is guilty
+	for i := range nw.nodes {
+		if i == byzantine {
+			continue
+		}
+		var guilty bool
+		require.NoError(t, nw.nodes[0].client.Call(&guilty, "zbft_isGuilty", crypto.PubkeyToAddress(terms[i].seal.PublicKey)))
+		require.False(t, guilty, "node %d is honest", i)
+	}
+	head, err := blockNumber(nw.nodes[0].client)
+	require.NoError(t, err)
+	waitForBlock(t, nw.nodes, head+15)
+	checkZBFTChain(t, nw.nodes, 10)
 }
