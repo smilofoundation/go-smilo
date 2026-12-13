@@ -1,41 +1,81 @@
-# ZBFT (draft, not usable)
+# ZBFT
 
-**TLDR:** ZBFT is the planned consensus engine of issue #252: the Tendermint algorithm with native staking, term keys, a random committee, a secret proposer and verdicts for keys. **Nothing of the engine exists yet and the `zbft` genesis key does not exist.** What is in the node today is one pure package, `consensus/zbft/draw`: the committee draw, the seed function (version 1, a proposal) and the exact odds of a bad committee. This page says what the package does and, as the issue asks, what must hold for the engine to be safe, and what is not verified.
+**TLDR:** ZBFT is the consensus engine of issue #252: the Tendermint algorithm with native staking in the node (no contract, no operator key), keys which change every term, a committee drawn at random from them, a proposer chosen by a lottery, penalties for keys which sign two things, and a beacon which makes the seed of the draw. It is the engine with the genesis key `zbft`. [The white paper](zbft-whitepaper.md) says why and how; this page is the reference: the genesis keys, the staking transactions, the node flags, the RPC calls, what the tests show and what is not verified.
 
-## `consensus/zbft/draw`
+## Genesis keys (`config.zbft`)
 
-- `Committee(seed, keys, m)` draws `m` distinct keys from the keys of a term, each with the same chance (one seat, one vote). The keys are sorted (ascending bytes) first, so the order in which they registered does not matter; the committee comes back in that order and a member's index is its place in it. Integer arithmetic only: a stream of `keccak256("zbft/draw/1", seed, counter)`, a uniform integer below a bound with no modulo bias (the threshold method), a partial Fisher-Yates shuffle. A key twice or an empty key is refused. If `m` is not below the number of keys, all of them are the committee. The committee holds copies of the keys. Cost (measured by the code review): 1,000,000 keys and 500 members take about 0.6 s and 32 MB, almost all of it the sort: a node should keep the keys of a term sorted. Once per epoch that is acceptable.
-- `DeriveSeed(chainID, epoch, previousSeed, window)` is the seed of an epoch from the contributions of the blocks of a window, in block order. A block with no contribution (nil or empty: the same thing) is part of the hash (a missing winner changes the seed: it is not skipped). The encoding is injective: fixed tag, chain, epoch, previous seed, count, then for each block its place, a marker and, if there is one, the length and the bytes. **Version 1 is a proposal.** Which blocks feed it, how many, what a withheld block gives to an attacker: see "Seed" below. Do not build on the exact input before that is settled.
-- `BadCommitteeBinomial`, `BadCommitteeHypergeometric`, `PerYear`: the probability that at least a third of a committee is adversarial (with and without replacement), exact sums turned into a float at the end (a probability below about 5e-324 comes out as 0: "below that", not "impossible"); `n` is at most `MaxOddsN` (5000), else NaN. Tools for choosing the size of the committee and for the tests, not part of the consensus.
-- Tests: determinism, the order of the keys, edges, a gross-bias check of single keys and pairs (60,000 draws, 5 standard deviations: it sees a bias of a few percent, not less; the proof that the draw is uniform is the algorithm, a partial Fisher-Yates over an unbiased integer), no modulo bias (also for a bound of 3 x 2^62, where it is large), fixtures, the words of the stream at the counters 0, 255, 256 and 65536, a committee of 1,200 members, the seed function and its framing, the odds of the issue and exact values. The fixtures are also the output of `consensus/zbft/draw/testdata/crosscheck.py`, plain Python with its own Keccak-256 and sampling. **It is a transliteration of the same algorithm**: it catches errors of the Go code (and of its Keccak use), not errors of the design.
+- `block-period`, `epoch-period` (blocks of an epoch, default 1800), `seat-size` (wei of one seat), `unbonding-period` (blocks), `max-committee-size` (default 100), `stakers` (the stakers of the genesis block: address, seats, BLS key with its proof of possession).
+- `transport`: `"engine"` sends the consensus messages over the `zbft` capability of the p2p server next to `eth`, to a few random peers (fanout 8); a node which is not in the committee relays them. `"acn"` is the consensus network of the Tendermint chains (the enodes of the members). **Terms need `"engine"`.**
+- `term-length` (blocks, a multiple of the epoch period; 0 = no terms) and `term-freeze` (blocks before a term when the registration of its keys closes, default two epochs). With terms every seat has a key for each term; the committee is made of these keys, one vote each. Each staker lists the keys of the term 0 in `termKeys`.
+- `lottery` (needs terms), `lottery-winners` (default 2), `lottery-window-ms` (default 200): the proposer lottery below.
+- `slash-equivocation-bps` (default 1000 = 10%), `slash-reveal-bps` (default 10 = 0.1%), `reporter-share-bps` (default 1000 = 10% of what an equivocation burns), `jail-terms` (default 2).
+- `recovery-forks`: the social recovery below. Needs terms.
 
-## What must hold for the engine (from the plan review of 2026-12-12)
+## Staking transactions
+
+Ordinary transactions sent to the reserved account `0x...5a42` (`params.ZBFTStakingAddress`); the node runs them (`core/vm/zbft_staking.go`). A private transaction or a call by CALLCODE, DELEGATECALL or STATICCALL is refused.
+
+- `0x01` bond (the value is a whole number of seats; the first bond registers the BLS key with its proof of possession).
+- `0x02` unbond (seats go to a queue and wait the unbonding period; refused if it would leave two or three stakers).
+- `0x03` claim (the queue entries which are due, minus debts, plus the reward of a reporter).
+- `0x04` term keys (the keys of a term: seal address, BLS key, proof of possession, seal signature; one registration per key, ever; closes `term-freeze` blocks before the term).
+- `0x05` evidence of an equivocation (below).
+
+## Node flags (chains with terms)
+
+- `--zbft.keys <file>`: the term keys of the node, a JSON list of `{"term", "seal", "bls"}` (hex). The node signs with the key of the term of the height and changes at the term boundary.
+- `--zbft.sealkey <file>`: the seal key of the term 0 (default the node key). `--zbft.payout <address>`: the staker who gets the fees of the blocks this node proposes.
+- One node runs one key. A staker with k seats runs k nodes.
+
+## What the engine does
+
+- **Epochs and committee.** The last block of an epoch has the committee of the next one in its header. With terms it is drawn (`consensus/zbft/draw`, `Select`: the top `max-committee-size` of `keccak(tag, seed, key)`, so a key which joins or leaves changes at most one place) from the keys of the term, with the seed of the epoch. Keys proved guilty and stakers in jail are left out; if that would leave a committee which a BFT chain cannot have (two, three or none) the chain keeps them (liveness before penalty).
+- **Beacon (the seed).** The seed of the epoch two ahead is made at the end of an epoch from the reveals of the members. A reveal is the BLS signature of the member's term key over `(chain id, epoch, seed of the epoch)`: one key has one signature on one message, so a member can reveal it or not, never choose it. The blocks of an epoch are cut in as many windows as there are members; member i reveals in the window i, the reveal travels as a message (code 0x16 of the `zbft` capability) and the proposer puts it in the header of its block (an optional last field: headers without one encode as before). Checked on every block (window, member, signature, once). A missing reveal is a debt of `slash-reveal-bps` of the stake; three misses in a row jail the staker until the term after next. What is left to a member is one bit: to reveal or to lose the fine. **Every member has that bit, not only the last:** the signatures are fixed in advance, so a member which reveals after others sees what the seed would be with and without its reveal, and a coalition of k members chooses among 2^k seeds. Members reveal in the order of their index, which is the order of the registration of their keys when the term has no more keys than `max-committee-size`. This is a bias, not a proof of randomness; its cost is the fine (0.1% of the stake by default), and the proposer of a block of a window can leave a reveal out (the member is fined for it). An epoch should have at least as many blocks as the committee has members (a member past the length of the epoch has no window; it is not fined), and three times as many keeps every window long enough for a reveal to arrive.
+- **Lottery of the proposer** (`lottery`). Each member has a VRF ticket (ECVRF on secp256k1, the seal key) for each round of each height. The members whose ticket is below `winners/n` propose next to the proposer of the round, who is always allowed (a round never has no proposal). Nobody knows who may propose before the parent block exists. The members wait `lottery-window-ms` after the first proposal and prevote the one with the smallest ticket, under the Tendermint rules of locks (a node locked on another value does not change).
+- **Penalties.** Debts in wei, taken from the bonded seats by whole seats (bonded first, then the newest of the queue) and from claims below a seat. Evidence of an equivocation (two signed prevotes, two signed precommits or two proposals of one key for one height and round) is a transaction `0x05`, checked on chain with the BLS key of the term key, inside the unbonding period and the term of the key, once per key: the key is guilty, the staker is jailed `jail-terms` terms, 10% of what is burned is the reward of the reporter (`claim`). The core watches the messages it sees and keeps the evidence (`zbft_getEvidence`); it does not send it.
+- **Social recovery** (`recovery-forks`). If more than a third of the committee is gone for good, the chain halts: no rule is safe which lets fewer than two thirds of the committee decide on their own. The operators agree on the block **right after the highest head of the nodes which are alive** (all of them must be at that head: a later block can never be reached, the committee which is gone still owns the blocks in between) and put `{"block": H, "members": [{"address": <seal address>, "consensusKey": <BLS key>}], "eject": [<stakers>]}` in the `zbft` config of every node (`geth init` again with the new genesis, then restart each node and connect them again; stop a node with SIGINT, not SIGKILL: a node which is killed rewinds to the last block with a state on disk). The members must be **registered term keys** of the term (the fees of a block go to the staker of its key: a seal address which is not registered makes the blocks invalid). From H to the end of its epoch the committee is the members listed (one, or at least four); the log of the old committee at the height H is dropped once (the new committee signs it afresh), and no evidence is accepted for the height H (the old and the new committee both signed it); at H the stakers in `eject` are jailed, so the epochs after it are drawn without them. It is a hard fork: it changes what the chain replays to, and a node whose head is already above H must not get the fork (nothing refuses it: the node would compute other committees for blocks it has). If the stakers left after the ejection would be two or three, the chain keeps all of them (see above) and halts again at the end of the epoch: eject only if enough remain.
+
+## RPC (`zbft_`)
+
+- `getCommittee(number)`, `getStaker(address)` (seats, queue, debts, jail, unpaid reward, pool), `isGuilty(seal)`, `getEvidence()`, `getBeacon(epoch)` (seed, who revealed), `getMissed(seal)` (misses of reveals in a row).
+- The headers of the RPC carry `reveal` when the block has one.
+
+## Safety: what must hold
 
 Agreement of Tendermint (never two committed values at one height) does not depend on who proposes: votes are counted per block hash. It needs:
 
-- **H1** the committee of a height is a deterministic function of the finalized chain before its epoch starts: the seed, the registrations, the draw, the canonical order. Every honest node must compute the same one.
-- **H2** the adversarial voting power in that committee is at most F (a third, rounded down as `bft.F`), and the quorum is `ceil(2P/3)`.
+- **H1** the committee of a height is a deterministic function of the chain before its epoch starts (the seed, the registrations, the draw, the order). Every honest node computes the same one.
+- **H2** the adversarial voting power in that committee is at most F (a third, rounded down), and the quorum is `ceil(2P/3)`.
 - **H3** a correct node prevotes at most once and precommits at most once in a round.
-- **H4** the locking rules: precommit a value only after a quorum of prevotes for it; prevote another value than the locked one only if the lock round is not above the valid round and a quorum of prevotes backs the valid round.
+- **H4** the locks: precommit a value only after a quorum of prevotes for it; prevote another value than the locked one only if the lock round is not above the valid round and a quorum of prevotes backs the valid round.
 
-What the code does today and a secret proposer with several winners in a round changes (Tendermint copy, not yet written): the round messages hold one proposal per round (`message/round_messages.go`), the quorum checks run only for that proposal, and `SendPrevote`/`SendPrecommit` take the value from it. If a quorum check were made to run for another proposal B while `SendPrecommit` still read the stored proposal A, a node could lock B and precommit A, which breaks H4. The accountability rules (PN, PO, PVN, PVO) and `isProposerValid` assume one known proposer per round.
+The lottery makes several proposals possible in a round. The core keeps them apart (one per signer), runs the quorum checks for each, and takes the value of a vote from the proposal the vote is for, so a node cannot lock one value and precommit another (the tests of the locks with several proposals are in `consensus/zbft/core/lottery_test.go`).
 
-## Committee odds (reproduced by the tests)
+## Committee odds (a model: reproduced by the tests of `consensus/zbft/draw`)
 
-A committee of `n` members is bad when at least `ceil(n/3)` are adversarial. With the binomial model of the issue (each member adversarial with probability p, independent), 30 minute epochs (17,520 a year):
+A committee of `n` members is bad when at least `ceil(n/3)` are adversarial. With each member adversarial with probability p, independent, and 30 minute epochs (17,520 a year):
 
 - p = 20%: n = 100: 12.9 a year; n = 200: once in 10.7 years; n = 400: once in about 321,000 years.
 - p = 25%: n = 100: 483 a year; n = 200: 76.5 a year; n = 400: 1.5 a year; n = 600: once in 19 years.
-- Without replacement, 25%, n = 200: 70 a year with 10,000 seats, 49 with 2,000, 28 with 1,000.
-- **The issue's rule that a rotation needs 80% of the seats lets a coalition of 20% reach 25% of the committee**, so the 25% row is the one to read for it.
+- A rule which lets a coalition of 20% of the seats reach 25% of the committee (a rotation which needs 80% of the seats) is read in the 25% row.
 - A bad committee is a stall for certain, and a break of safety only if the adversary also controls the network. Offline honest members count against liveness and are not in these numbers.
 
-## Seed
+## What the tests show
 
-- A VRF output cannot be ground for a fixed key and input, but a winner can withhold its block: the cost is one failed round and the lost reward, and it is not punishable when the winner is secret (a silent winner looks like a non-winner).
-- The plan review's model (not a proof): if only the last adversarial blocks before the seed is fixed are informed, the chance of an attacker to get a bad committee grows by `(1-p)/(1-2p)` (1.33 at p = 0.2, 1.5 at 0.25, 1.97 at 0.33; n = 200, p = 0.2: once in 10.7 years becomes once in 8.0). If the seed hashes many blocks and the adversary controls many of them, each of its blocks is a bit: 17 bits take n = 200, p = 0.2 from 5e-6 to about 1/2 per epoch. Tendermint adds choices Algorand does not have (several winners per round, several rounds per height, a winner can send its proposal to only part of the nodes).
-- Open: which outputs feed the seed, how many blocks, what a missing winner contributes, whether a delayed or threshold source is needed. This needs a cryptographic review.
+- Unit: `consensus/zbft/staking` (staking, term keys, seeds, slashing, evidence, beacon: mutation checked), `consensus/zbft/draw`, `consensus/zbft/core` (lottery, detector, the copy of the Tendermint tests), `core/types` (header with a reveal: encoding, JSON, copy, hash; the goldens of the other headers unchanged), `params` (the checks of the config), `core` (genesis, committee draw and exclusion, recovery lookup).
+- Real processes (`consensus/e2e`, `TEST_MODE=blackbox`): `TestZBFTNetwork`, `TestZBFTLivenessAndSafety` (one node down: the chain goes on; two: it stops), `TestZBFTStaking`, `TestZBFTEngineTransport` (and through relays), `TestZBFTTermKeys`, `TestZBFTTermRotation`, `TestZBFTLottery`, `TestZBFTEquivocationEvidence`, `TestZBFTBeacon`, `TestZBFTRecovery`.
 
-## Not verified
+## Not verified, and limits
 
-- That Tendermint's accountability holds with a sampled committee and a secret proposer; the soundness of stage B; the seed bias beyond the model; that the engine runs at all (nothing of it is written).
+- That Tendermint's accountability rules hold with a lottery of proposers and a drawn committee: the safety of the votes does not depend on who proposes (votes count by block hash), but this was argued and tested, not proved.
+- The seed has the bias above and was not reviewed by a cryptographer. The odds of a bad committee are a model (binomial, independent members), not a measurement.
+- Behaviour on a wide area network, with large blocks, packet loss or a power loss was not tested (only on one host).
+- A node of the committee which restarts takes its locks back from a log (`WAL`); a restart in the middle of the signing of a vote was tested through the unit tests of the log only.
+- The window of the lottery is a fixed time, not adaptive; a node locked on another value waits for the timeout instead of prevoting nil at once (slower, safe).
+- The detector does not send evidence; the committee exclusion keeps guilty keys when it would leave an invalid committee (a four member chain cannot exclude).
+- A recovery needs the operators to agree out of band; it is a hard fork, and a recovery which leaves two or three stakers halts again.
+- A staker can unbond and claim during a term and keep its term keys: its keys stay in the committee, and the fines of the beacon and of evidence are taken from the stake which is left (bonded and queued). Nothing ties the unbonding period to the length of a term; evidence is also limited to the unbonding period. Choose an unbonding period at least as long as a term plus its freeze.
+- The count of misses in a row is per key, and a key lives one term: "three in a row" does not cross a term.
+- A reveal recorded before a recovery fork belongs to the index it had in the old committee; the epoch of the fork credits it to the member with that index of the new one (deterministic, so nodes agree, but wrong for the epoch of the fork).
+- The router of a node which does not restart keeps the old committee for the fork epoch: restart every node at a fork.
+- Staking is public only. The anonymous stage B of the issue (seats as private notes) is not built.
