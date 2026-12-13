@@ -12,12 +12,16 @@ import (
 )
 
 // The detector of equivocations. The votes of a round are aggregated as they arrive (BLS), and the signature of one voter cannot be taken
-// out of an aggregate, so the detector looks at the messages one by one, as they come off the wire with one signer: the first statement
+// out of an aggregate, so the detector looks at the votes one by one, after the aggregator checked them and before it aggregates them
+// (ObserveVotes, called by the aggregator), and at the proposals and the votes the core handles with one signer: the first statement
 // of a signer for (height, round, code) is kept, and a second one which differs is the evidence (staking.Equivocation), which anybody can
-// send to the staking account (operation 0x05). The detector only keeps the current height, bounded.
+// send to the staking account (operation 0x05). The detector keeps the last detectorHeights heights, bounded.
 
 const (
 	maxDetectorEntries = 1 << 16
+	// detectorHeights is how many heights back the detector keeps the statements: the second vote of an equivocation can come late (after
+	// the block, from the stale messages of the aggregator, or from a peer which was behind).
+	detectorHeights = 16
 	maxEvidenceKept    = 32
 )
 
@@ -77,10 +81,21 @@ func (d *Detector) Observe(msg message.Msg, signer common.Address) *staking.Equi
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if msg.H() != d.height {
+	if msg.H()+detectorHeights < d.height {
+		return nil // too old: the detector keeps the last detectorHeights heights
+	}
+	if msg.H() > d.height {
 		d.height = msg.H()
-		d.seen = map[statementKey]staking.Statement{}
-		d.known = map[statementKey]bool{}
+		for k := range d.seen {
+			if k.height+detectorHeights < d.height {
+				delete(d.seen, k)
+			}
+		}
+		for k := range d.known {
+			if k.height+detectorHeights < d.height {
+				delete(d.known, k)
+			}
+		}
 	}
 	key := statementKey{height: st.Height, round: int64(st.Round), code: st.Code, signer: signer}
 	first, had := d.seen[key]
@@ -150,6 +165,35 @@ func (c *Core) detect(msg message.Msg) {
 		raw, _ := staking.EncodeEvidence(ev)
 		log.Warn("Equivocation detected: the evidence is the data of a transaction to the staking account (0x05 and this)",
 			"signer", signer, "height", msg.H(), "round", msg.R(), "code", msg.Code(), "evidence", hexutil.Encode(raw))
+	}
+}
+
+// ObserveVotes is called by the aggregator with the votes of a verified batch before it aggregates them: each has one signer, so the
+// detector sees every vote and not only those which were dispatched alone. The committee is the one of the height of the vote.
+func (c *Core) ObserveVotes(votes []message.Vote) {
+	if c.detector == nil || len(votes) == 0 {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			c.logger.Error("The detector of equivocations failed", "panic", r)
+		}
+	}()
+	committee, err := c.backend.CommitteeByHeight(votes[0].H())
+	if err != nil || committee == nil {
+		return
+	}
+	for _, v := range votes {
+		idx := v.Signers().FlattenUniq()
+		if len(idx) != 1 || idx[0] >= committee.Len() {
+			continue
+		}
+		signer := committee.Members[idx[0]].Address
+		if ev := c.detector.Observe(v, signer); ev != nil {
+			raw, _ := staking.EncodeEvidence(ev)
+			log.Warn("Equivocation detected: the evidence is the data of a transaction to the staking account (0x05 and this)",
+				"signer", signer, "height", v.H(), "round", v.R(), "code", v.Code(), "evidence", hexutil.Encode(raw))
+		}
 	}
 }
 

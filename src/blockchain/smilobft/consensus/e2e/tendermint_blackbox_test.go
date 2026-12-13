@@ -67,7 +67,11 @@ type network struct {
 	// extraArgs are added to the command line of every geth of startValidators
 	extraArgs []string
 	// nodeArgs are added to the command line of the geth of one node (its index and node)
-	nodeArgs func(i int, n *node) []string
+	nodeArgs    func(i int, n *node) []string
+	genesisFile string // the genesis file the validators were started with
+	// nodeGeth and nodeEnv choose the binary and add environment variables for one node (the byzantine node of a test)
+	nodeGeth func(i int) string
+	nodeEnv  func(i int) []string
 }
 
 func (n *network) stop() {
@@ -198,6 +202,7 @@ func usesSnapshot(node int) bool {
 // startValidators initialises the nodes with the genesis file and starts them.
 func (nw *network) startValidators(genesis, rpcAPI string) {
 	t, root, dir, geth, nodes := nw.t, nw.root, nw.dir, nw.geth, nw.nodes
+	nw.genesisFile = genesis
 	password := filepath.Join(dir, "password")
 	tendermint := genesisIsTendermint(t, genesis)
 	require.NoError(t, ioutil.WriteFile(password, []byte(keyPassword), 0600))
@@ -231,7 +236,14 @@ func (nw *network) startValidators(genesis, rpcAPI string) {
 		if nw.nodeArgs != nil {
 			args = append(args, nw.nodeArgs(i, n)...)
 		}
-		stop, interrupt := startCmd(t, n.dir, "geth.log", []string{"PRIVATE_CONFIG=" + filepath.Join(n.dir, "bb.ipc")}, geth, args...)
+		bin, env := geth, []string{"PRIVATE_CONFIG=" + filepath.Join(n.dir, "bb.ipc")}
+		if nw.nodeGeth != nil && nw.nodeGeth(i) != "" {
+			bin = nw.nodeGeth(i)
+		}
+		if nw.nodeEnv != nil {
+			env = append(env, nw.nodeEnv(i)...)
+		}
+		stop, interrupt := startCmd(t, n.dir, "geth.log", env, bin, args...)
 		n.stopGeth, n.interruptGeth, n.gethArgs = stop, interrupt, args
 		nw.stops = append(nw.stops, stop)
 	}
@@ -255,7 +267,14 @@ func (nw *network) restartGeth(i int, genesis string) {
 	t, n := nw.t, nw.nodes[i]
 	n.interruptGeth()
 	run(t, nw.root, nw.geth, "--datadir", n.dir, "init", genesis)
-	stop, interrupt := startCmd(t, n.dir, "geth-restart.log", []string{"PRIVATE_CONFIG=" + filepath.Join(n.dir, "bb.ipc")}, nw.geth, n.gethArgs...)
+	bin, env := nw.geth, []string{"PRIVATE_CONFIG=" + filepath.Join(n.dir, "bb.ipc")}
+	if nw.nodeGeth != nil && nw.nodeGeth(i) != "" {
+		bin = nw.nodeGeth(i)
+	}
+	if nw.nodeEnv != nil {
+		env = append(env, nw.nodeEnv(i)...)
+	}
+	stop, interrupt := startCmd(t, n.dir, "geth-restart.log", env, bin, n.gethArgs...)
 	n.stopGeth, n.interruptGeth = stop, interrupt
 	nw.stops = append(nw.stops, stop)
 	eventually(t, 60*time.Second, "rpc endpoint after the restart", func() error {

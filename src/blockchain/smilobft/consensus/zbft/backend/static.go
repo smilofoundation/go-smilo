@@ -74,6 +74,8 @@ func (sb *Backend) finalizeNative(header *types.Header, db *state.StateDB) (*typ
 	}
 	var members []staking.BeaconMember
 	if sb.zbft.Terms() {
+		// the keys of the terms whose evidence window is closed are deleted, a chunk in a block (nothing is read of them any more)
+		staking.PruneKeys(db, sp, n)
 		members = beaconMembers(info.Epoch.Committee)
 		// the reveal which the block carries is checked and kept: the block is invalid with a reveal out of its window, a second reveal
 		// of a member, or a signature which is not the member's

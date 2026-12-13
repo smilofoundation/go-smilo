@@ -3,6 +3,7 @@ package staking
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -28,7 +29,9 @@ const (
 	kTermList   = 13 // (term, j) -> seal address
 	kSealInfo   = 14 // seal address -> 0 staker, 1 term, 2 and 3 the BLS key
 	kStakerTerm = 15 // (staker, term) -> number of keys of the staker in the term
-	kSealUsed   = 16 // seal address -> 1 once registered (kept when the info is deleted: never reused)
+	kSealUsed   = 16 // seal address -> 1 once registered, 2 when its record was deleted (kept for ever: a seal address is never reused)
+	kLastKey    = 27 // staker -> the last term it has a key for, plus one (the stake is locked until the evidence window of that term closes)
+	kPrune      = 28 // 0 -> the number of terms whose keys are deleted, 1 -> the keys of the next one which are deleted, 2 -> the last block which pruned
 
 	// MaxTermKeysPerCall bounds one registration (a proof of possession costs a pairing).
 	MaxTermKeysPerCall = 32
@@ -104,8 +107,8 @@ func stakerTermCount(db StateDB, staker common.Address, term uint64) uint64 {
 // SealOwner is the key of a seal address: its staker, BLS key and term. false if it was never registered.
 func SealOwner(db StateDB, seal common.Address) (TermKey, bool) {
 	s := addrHash(seal)
-	if db.GetState(Address, slot(kSealUsed, s, 0)) == (common.Hash{}) {
-		return TermKey{}, false
+	if db.GetState(Address, slot(kSealUsed, s, 0)) != hashOfU64(1) {
+		return TermKey{}, false // never registered, or its record was deleted after its evidence window
 	}
 	var bls [48]byte
 	a, b := db.GetState(Address, slot(kSealInfo, s, 2)), db.GetState(Address, slot(kSealInfo, s, 3))
@@ -154,7 +157,71 @@ func addTermKey(db StateDB, staker common.Address, term uint64, seal common.Addr
 	db.SetState(Address, slot(kTermList, hashOfU64(term), n), s)
 	db.SetState(Address, slot(kTermCount, common.Hash{}, term), hashOfU64(n+1))
 	db.SetState(Address, slot(kStakerTerm, addrHash(staker), term), hashOfU64(stakerTermCount(db, staker, term)+1))
+	if term+1 > u64(db.GetState(Address, slot(kLastKey, addrHash(staker), 0))) {
+		db.SetState(Address, slot(kLastKey, addrHash(staker), 0), hashOfU64(term+1))
+	}
 }
+
+// LastKeyTerm is the last term the staker has a key for (registered, also for a term to come).
+func LastKeyTerm(db StateDB, staker common.Address) (uint64, bool) {
+	v := u64(db.GetState(Address, slot(kLastKey, addrHash(staker), 0)))
+	if v == 0 {
+		return 0, false
+	}
+	return v - 1, true
+}
+
+// EvidenceEnd is the last block at which evidence against a key of the term can be in a block: the evidence is of a statement of the term
+// (up to its last block) and at most UnbondingPeriod blocks old.
+func (p *Params) EvidenceEnd(term uint64) uint64 {
+	end := p.TermStart(term+1) - 1
+	if end+p.UnbondingPeriod < end { // an unbonding period which wraps is a window with no end, not a short one
+		return math.MaxUint64
+	}
+	return end + p.UnbondingPeriod
+}
+
+// PruneChunk is how many keys of a term which is over are deleted in a block.
+const PruneChunk = 256
+
+// PruneKeys deletes the records of the keys of the terms whose evidence window is closed (a statement of such a key can not be proved
+// any more), PruneChunk keys in a block: the seal info, the entry of the list of the term. The seal address stays marked used (value 2) and
+// the BLS key stays in the table of used keys, so neither is ever registered again. It is called for every block, from the end of the block
+// (the state it writes is part of the state root). Once for a block: the last block which pruned is in the slot 2 of kPrune, written only by a block which prunes.
+func PruneKeys(db StateDB, p *Params, height uint64) {
+	if p.TermLength == 0 {
+		return
+	}
+	term, idx := u64(db.GetState(Address, slot(kPrune, common.Hash{}, 0))), u64(db.GetState(Address, slot(kPrune, common.Hash{}, 1)))
+	if height <= p.EvidenceEnd(term) {
+		return // the window of the oldest term which still has keys is open
+	}
+	// once for a block: a second call on the same state for the same block (it has none today) would delete another chunk and the nodes
+	// which called it twice would have another state root
+	if last := u64(db.GetState(Address, slot(kPrune, common.Hash{}, 2))); last >= height {
+		return
+	}
+	db.SetState(Address, slot(kPrune, common.Hash{}, 2), hashOfU64(height))
+	n := termCount(db, term)
+	list := hashOfU64(term)
+	for i := 0; i < PruneChunk && idx < n; i, idx = i+1, idx+1 {
+		seal := db.GetState(Address, slot(kTermList, list, idx))
+		s := common.BytesToHash(seal.Bytes())
+		for j := uint64(0); j < 4; j++ {
+			db.SetState(Address, slot(kSealInfo, s, j), common.Hash{})
+		}
+		db.SetState(Address, slot(kSealUsed, s, 0), hashOfU64(2))
+		db.SetState(Address, slot(kTermList, list, idx), common.Hash{})
+	}
+	if idx >= n {
+		term, idx = term+1, 0
+	}
+	db.SetState(Address, slot(kPrune, common.Hash{}, 0), hashOfU64(term))
+	db.SetState(Address, slot(kPrune, common.Hash{}, 1), hashOfU64(idx))
+}
+
+// KeysPruned is the number of terms whose keys are deleted.
+func KeysPruned(db StateDB) uint64 { return u64(db.GetState(Address, slot(kPrune, common.Hash{}, 0))) }
 
 // checkTermKey verifies the two proofs of a key and that neither of its keys was registered before.
 func checkTermKey(db StateDB, p *Params, staker common.Address, term uint64, in TermKeyInput) error {

@@ -12,6 +12,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/interfaces"
+	tendermintCore "go-smilo/src/blockchain/smilobft/consensus/zbft/core"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/events"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
@@ -360,6 +361,10 @@ func (a *aggregator) DispatchFaultDetectorEvents(_ context.Context) {
 	}()
 }
 
+// the aggregator hands the votes to the detector of equivocations of the core before it aggregates them: if the core stops having
+// this method the detector would see only the votes which are dispatched alone, with no test failing but the one of this line
+var _ interface{ ObserveVotes([]message.Vote) } = (*tendermintCore.Core)(nil)
+
 // validates a batch of messages, returns valid votes
 func (a *aggregator) validateBatch(batch []events.UnverifiedMessageEvent) (valid []message.Vote, invalid []uint) {
 	publicKeys := make([]blst.PublicKey, len(batch))
@@ -477,6 +482,10 @@ func (a *aggregator) processBatches(batches [][]events.UnverifiedMessageEvent, e
 		validVotes, invalids := a.validateBatch(batch)
 		sent += len(validVotes)
 		if len(validVotes) > 0 {
+			// the detector of equivocations looks at each vote before it is aggregated (an aggregate proves nothing of one signer)
+			if obs, ok := a.core.(interface{ ObserveVotes([]message.Vote) }); ok {
+				obs.ObserveVotes(validVotes)
+			}
 			// dispatch messages to core and FD
 			// repetitive code but I didn't find a way to declare aggregateVotes so that it works both with prevote and precommit
 			switch validVotes[0].(type) {

@@ -24,14 +24,14 @@ The stake is the native coin. Nothing is minted: the supply is fixed by the gene
 
 ```
 staker --bond (value = k seats)--> staking account (a reserved address, storage in the state)
-staker --unbond (seats)---------> unbonding queue (released after the unbonding period)
+staker --unbond (seats)---------> unbonding queue (released after the unbonding period, and after the evidence window of its term keys)
 staker --claim------------------> the coin of the queue entries which are due
 ```
 
 - A **seat** is a fixed amount of coin (the `seat-size` of the genesis). A staker has a whole number of seats. One seat is one vote.
 - The records are in the storage of one reserved account (`0x...5a42`). The account has no code and a nonce of 1 (an account with no code and a nonce of 0 is deleted by the clearing of empty accounts, and its storage with it). The transactions are ordinary transactions sent to the account: the node handles a call to it (`core/vm/zbft_staking.go`); a call by CALLCODE, DELEGATECALL or STATICCALL does nothing, and staking is refused in a private transaction.
 - The first bond of a staker registers its **consensus key** (a BLS key) with a **proof of possession** (a signature by the key over a message with the tag `ZBFT-POP-v1`, the chain id, the staker and the key: it cannot be copied by another staker or on another chain). The chain keeps no enode of a staker (the consensus messages go over the engine channel of the p2p server, to the peers found by their address). A key is registered once, for ever.
-- An **unbond** takes seats out of the committee of the next epoch; the coin waits in a queue for the unbonding period. It is refused if it would leave two or three stakers, or none: a BFT network needs one or at least four.
+- An **unbond** takes seats out of the committee of the next epoch; the coin waits in a queue for the unbonding period. It is refused if it would leave two or three stakers, or none: a BFT network needs one or at least four. A staker which has term keys is not released before the evidence against them can not come any more (the end of the last term it has a key for, plus the evidence window), so a penalty can always be taken from its stake. The keys of a term are deleted from the state when its window closes; the seal address and the BLS key stay marked used.
 - The account holds at least what it owes (bonded seats and the queues). More is possible (anyone can send it coin, or destroy a contract into it): that surplus is a donation and belongs to nobody; the code never reads a balance to decide an amount.
 - The parameters (`seat-size`, `unbonding-period`, `max-committee-size`) are in the genesis and change only by a hard fork. There is no operator.
 

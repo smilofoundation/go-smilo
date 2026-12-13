@@ -132,6 +132,15 @@ type BeaconInfo struct {
 	Pruned bool `json:"pruned"`
 }
 
+// GetPrunedTerms is how many terms have their key records deleted (the terms whose evidence window is closed).
+func (api *API) GetPrunedTerms() (uint64, error) {
+	db, err := api.headState()
+	if err != nil {
+		return 0, err
+	}
+	return staking.KeysPruned(db), nil
+}
+
 // GetBeacon is the seed of an epoch and the members who revealed in it so far (the committee is the one of the head).
 func (api *API) GetBeacon(epoch uint64) (*BeaconInfo, error) {
 	db, err := api.headState()

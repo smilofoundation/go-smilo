@@ -6,8 +6,10 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/require"
 
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/interfaces"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -117,4 +119,55 @@ func TestDetectorIsBoundedAndIgnoresAggregates(t *testing.T) {
 	c := &Core{logger: log.Root()}
 	c.detect(message.NewPrevote(1, 1, common.Hash{1}, sign, m, 4))
 	require.Nil(t, c.Evidence())
+}
+
+// The aggregator hands the detector every verified vote before it aggregates them, so a vote which was dispatched inside a batch with
+// others is seen as well as one which came alone.
+func TestObserveVotesSeesEveryVoteOfABatch(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	committeeSet, keys := NewTestCommitteeSetWithKeys(4)
+	members := committeeSet.Committee().Members
+	backendMock := interfaces.NewMockBackend(ctrl)
+	backendMock.EXPECT().CommitteeByHeight(uint64(7)).Return(committeeSet.Committee(), nil).AnyTimes()
+	c := New(backendMock, nil, common.Address{}, log.Root())
+	csize := committeeSet.Committee().Len()
+	hashA, hashB := common.Hash{0xa}, common.Hash{0xb}
+	vote := func(i int, v common.Hash) message.Vote {
+		m := &members[i]
+		return message.NewPrevote(1, 7, v, makeSigner(keys[m.Address].consensus), m, csize)
+	}
+
+	// a batch of the votes for A of all members (the first vote of member 2 is in it), then member 2 votes for B alone
+	c.ObserveVotes([]message.Vote{vote(0, hashA), vote(1, hashA), vote(2, hashA), vote(3, hashA)})
+	require.Empty(t, c.Evidence())
+	c.ObserveVotes([]message.Vote{vote(2, hashB)})
+	require.Len(t, c.Evidence(), 1)
+	ev, err := staking.DecodeEvidence(c.Evidence()[0][1:])
+	require.NoError(t, err)
+	require.Equal(t, members[2].Address, ev.Seal)
+
+	// a late vote of an older height does not make the detector forget the height it keeps
+	backendMock.EXPECT().CommitteeByHeight(uint64(6)).Return(committeeSet.Committee(), nil).AnyTimes()
+	old := message.NewPrevote(1, 6, hashA, makeSigner(keys[members[1].Address].consensus), &members[1], csize)
+	c.ObserveVotes([]message.Vote{old})
+	c.ObserveVotes([]message.Vote{vote(1, hashB)})
+	require.Len(t, c.Evidence(), 2, "member 1 voted A in the batch and now B at the same height and round")
+
+	// the second vote of an equivocation which comes after the core went on to the next heights is still seen, up to detectorHeights back
+	backendMock.EXPECT().CommitteeByHeight(gomock.Any()).Return(committeeSet.Committee(), nil).AnyTimes()
+	at := func(h uint64, i int, v common.Hash) message.Vote {
+		return message.NewPrevote(1, h, v, makeSigner(keys[members[i].Address].consensus), &members[i], csize)
+	}
+	c.ObserveVotes([]message.Vote{at(20, 0, hashA)})
+	c.ObserveVotes([]message.Vote{at(36, 3, hashA)}) // the core is 16 heights ahead
+	c.ObserveVotes([]message.Vote{at(20, 0, hashB)})
+	require.Len(t, c.Evidence(), 3, "the equivocation of height 20 is found with the detector at 36")
+	c.ObserveVotes([]message.Vote{at(37, 3, hashA)})
+	c.ObserveVotes([]message.Vote{at(20, 1, hashB)}) // 17 back: forgotten, so this is a first statement
+	c.ObserveVotes([]message.Vote{at(20, 1, hashA)})
+	require.Len(t, c.Evidence(), 3, "too old: not observed")
+
+	// no panic with an empty batch or a committee error
+	c.ObserveVotes(nil)
 }
