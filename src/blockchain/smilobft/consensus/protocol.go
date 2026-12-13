@@ -89,6 +89,13 @@ var (
 		Lengths:   map[uint]uint64{eth69: 18, eth68: 17, eth67: 17, eth65: 17},
 	}
 
+	ZBFTProtocol = Protocol{
+		Name:      "eth",
+		Consensus: "zbft",
+		Versions:  []uint{eth69, eth68, eth67, eth65},
+		Lengths:   map[uint]uint64{eth69: 18, eth68: 17, eth67: 17, eth65: 17},
+	}
+
 	// PoWProtocol has no eth/69: its status has no total difficulty, which the sync of a chain of proof of work needs.
 	PoWProtocol = Protocol{
 		Name:      "eth",

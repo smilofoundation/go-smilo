@@ -102,6 +102,12 @@ func (b *BlockGen) SetExtra(data []byte) {
 	b.header.Extra = data
 }
 
+// SetMixDigest sets the mix digest of the generated block (the blocks inherit the one of their parent: a test of a chain whose
+// genesis has the digest of an engine, which runs another engine, needs blocks which do not).
+func (b *BlockGen) SetMixDigest(h common.Hash) {
+	b.header.MixDigest = h
+}
+
 // SetNonce sets the nonce field of the generated block.
 func (b *BlockGen) SetNonce(nonce types.BlockNonce) {
 	b.header.Nonce = nonce

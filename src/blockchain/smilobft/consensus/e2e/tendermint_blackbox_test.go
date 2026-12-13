@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,16 +41,19 @@ const (
 )
 
 type node struct {
-	dir       string
-	address   common.Address
-	key       *ecdsa.PrivateKey
-	blsKey    blst.SecretKey // the consensus key of a Tendermint validator
-	p2pPort   int
-	acnPort   int // the consensus network (ACN) of a Tendermint chain
-	rpcPort   int
-	bbPort    int
-	publicKey string // blackbox public key, the privateFor identifier
-	client    *rpc.Client
+	dir           string
+	address       common.Address
+	key           *ecdsa.PrivateKey
+	blsKey        blst.SecretKey // the consensus key of a Tendermint validator
+	p2pPort       int
+	acnPort       int // the consensus network (ACN) of a Tendermint chain
+	rpcPort       int
+	bbPort        int
+	publicKey     string // blackbox public key, the privateFor identifier
+	client        *rpc.Client
+	stopGeth      func()   // stops the geth process of the node
+	interruptGeth func()   // asks it to end and waits (it writes its state)
+	gethArgs      []string // what it was started with
 }
 
 // network is a set of validators with their private transaction managers.
@@ -62,6 +66,8 @@ type network struct {
 	stops []func()
 	// extraArgs are added to the command line of every geth of startValidators
 	extraArgs []string
+	// nodeArgs are added to the command line of the geth of one node (its index and node)
+	nodeArgs func(i int, n *node) []string
 }
 
 func (n *network) stop() {
@@ -222,7 +228,11 @@ func (nw *network) startValidators(genesis, rpcAPI string) {
 			args = append(args, "--snapshot")
 		}
 		args = append(args, nw.extraArgs...)
-		stop := start(t, n.dir, "geth.log", []string{"PRIVATE_CONFIG=" + filepath.Join(n.dir, "bb.ipc")}, geth, args...)
+		if nw.nodeArgs != nil {
+			args = append(args, nw.nodeArgs(i, n)...)
+		}
+		stop, interrupt := startCmd(t, n.dir, "geth.log", []string{"PRIVATE_CONFIG=" + filepath.Join(n.dir, "bb.ipc")}, geth, args...)
+		n.stopGeth, n.interruptGeth, n.gethArgs = stop, interrupt, args
 		nw.stops = append(nw.stops, stop)
 	}
 	for _, n := range nodes {
@@ -237,6 +247,21 @@ func (nw *network) startValidators(genesis, rpcAPI string) {
 			return err
 		})
 	}
+}
+
+// restartGeth stops the geth process of a node and starts it again with the same arguments on a new genesis file (`geth init` on the
+// same data directory: the config of the chain is the one which changes, as it does when operators agree on a fork).
+func (nw *network) restartGeth(i int, genesis string) {
+	t, n := nw.t, nw.nodes[i]
+	n.interruptGeth()
+	run(t, nw.root, nw.geth, "--datadir", n.dir, "init", genesis)
+	stop, interrupt := startCmd(t, n.dir, "geth-restart.log", []string{"PRIVATE_CONFIG=" + filepath.Join(n.dir, "bb.ipc")}, nw.geth, n.gethArgs...)
+	n.stopGeth, n.interruptGeth = stop, interrupt
+	nw.stops = append(nw.stops, stop)
+	eventually(t, 60*time.Second, "rpc endpoint after the restart", func() error {
+		_, err := blockNumber(n.client)
+		return err
+	})
 }
 
 func TestTendermintPrivateTransactions(t *testing.T) {
@@ -488,10 +513,12 @@ func genesisIsTendermint(t *testing.T, genesis string) bool {
 	var parsed struct {
 		Config struct {
 			Tendermint *json.RawMessage `json:"tendermint"`
+			ZBFT       *json.RawMessage `json:"zbft"`
 		} `json:"config"`
 	}
 	require.NoError(t, json.Unmarshal(data, &parsed))
-	return parsed.Config.Tendermint != nil
+	// ZBFT has the consensus network (ACN) and the keys file of Tendermint
+	return parsed.Config.Tendermint != nil || parsed.Config.ZBFT != nil
 }
 
 func writeJSON(t *testing.T, path string, value interface{}) {
@@ -530,6 +557,13 @@ func run(t *testing.T, dir, name string, args ...string) {
 
 // start runs a long lived process logging to dir/logName, and returns its killer.
 func start(t *testing.T, dir, logName string, env []string, name string, args ...string) func() {
+	stop, _ := startCmd(t, dir, logName, env, name, args...)
+	return stop
+}
+
+// startCmd is start, and a second function which asks the process to end (SIGINT) and waits for it: a geth which ends so writes its state
+// (one which is killed starts again from the last block with a state on disk, as after a power loss).
+func startCmd(t *testing.T, dir, logName string, env []string, name string, args ...string) (stop, interrupt func()) {
 	log, err := os.Create(filepath.Join(dir, logName))
 	require.NoError(t, err)
 	cmd := exec.Command(name, args...)
@@ -537,9 +571,22 @@ func start(t *testing.T, dir, logName string, env []string, name string, args ..
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdout, cmd.Stderr = log, log
 	require.NoError(t, cmd.Start())
-	return func() {
+	done := make(chan struct{})
+	var once sync.Once
+	reap := func() { once.Do(func() { _ = cmd.Wait(); _ = log.Close(); close(done) }) }
+	stop = func() {
 		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		_ = log.Close()
+		reap()
 	}
+	interrupt = func() {
+		_ = cmd.Process.Signal(os.Interrupt)
+		waited := make(chan struct{})
+		go func() { reap(); close(waited) }()
+		select {
+		case <-waited:
+		case <-time.After(60 * time.Second):
+			stop()
+		}
+	}
+	return stop, interrupt
 }

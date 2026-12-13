@@ -1,0 +1,810 @@
+package backend
+
+import (
+	"go-smilo/src/blockchain/smilobft/internal/lazylog"
+	"context"
+	"fmt"
+	"math/big"
+	"reflect"
+	"strings"
+	"sync"
+	"time"
+
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/interfaces"
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/events"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/metrics"
+)
+
+const (
+	aggregationPeriod            = 150 * time.Millisecond
+	oldMessagesAggregationPeriod = 2 * time.Second
+	oldMessagesStatsPeriod       = 2 * time.Second
+)
+
+// aggregator metrics
+var (
+	ProposalBg  = bufferedGauge{} // time it takes to process a proposal as received by backend
+	PrevoteBg   = bufferedGauge{} // time it takes to process a prevote as received by backend
+	PrecommitBg = bufferedGauge{} // time it takes to process a precommit as received by backend
+
+	// packet meters
+	ProposalPackets  = metrics.NewRegisteredMeter("aggregator/proposal/packets", nil)  //nolint:goconst
+	PrevotePackets   = metrics.NewRegisteredMeter("aggregator/prevote/packets", nil)   //nolint:goconst
+	PrecommitPackets = metrics.NewRegisteredMeter("aggregator/precommit/packets", nil) //nolint:goconst
+
+	BatchesBg                  = bufferedGauge{} // size of batches (aggregated together with a single fastAggregateVerify)
+	InvalidBg                  = bufferedGauge{} // number of invalid sigs
+	BackendAggregatorTransitBg = bufferedGauge{} // measures time for message passing from backend to aggregator
+)
+
+func recordMessageProcessingTime(code uint8, start time.Time) {
+	if !metrics.Enabled() {
+		return
+	}
+	switch code {
+	case message.ProposalCode:
+		ProposalBg.Add(time.Since(start).Nanoseconds())
+		ProposalPackets.Mark(1)
+	case message.PrevoteCode:
+		PrevoteBg.Add(time.Since(start).Nanoseconds())
+		PrevotePackets.Mark(1)
+	case message.PrecommitCode:
+		PrecommitBg.Add(time.Since(start).Nanoseconds())
+		PrecommitPackets.Mark(1)
+	}
+}
+
+type eventBuilder func(msg message.Msg, event events.UnverifiedMessageEvent, disseminated bool) interface{}
+
+// function to create the event for current height messages (they get picked up by Core and by the FD)
+func currentHeightEventBuilder(msg message.Msg, event events.UnverifiedMessageEvent, disseminated bool) interface{} {
+	return events.NewMessageEvent(msg, event.ErrCh, event.Sender, time.Now(), disseminated)
+}
+
+// function to create the event for old height messages (they get picked up only by the FD)
+func oldHeightEventBuilder(msg message.Msg, event events.UnverifiedMessageEvent, _ bool) interface{} {
+	return events.NewOldMessageEvent(msg, event.ErrCh, event.Sender, time.Now())
+}
+
+func newAggregator(backend interfaces.Backend, core interfaces.Core, logger log.Logger, afdDispatchCh chan<- events.MessageEventer) *aggregator {
+	return &aggregator{
+		backend:           backend,
+		core:              core,
+		staleMessages:     make(map[common.Hash][]events.UnverifiedMessageEvent),
+		messages:          make(map[uint64]map[int64]*RoundInfo),
+		logger:            logger,
+		messagesFrom:      make(map[common.Address][]common.Hash),
+		toIgnore:          make(map[common.Hash]struct{}),
+		afdDispatchCh:     afdDispatchCh,
+		internalCoreCh:    make(chan events.MessageEventer, 1),
+		internalFdCh:      make(chan events.MessageEventer, 1),
+		internalBacklogCh: make(chan events.UnverifiedMessageEvent, 1000),
+		signerSetCache:    newAggregatorCache(),
+	}
+}
+
+type RoundInfo struct {
+	proposals  []events.UnverifiedMessageEvent
+	prevotes   map[common.Hash][]events.UnverifiedMessageEvent
+	precommits map[common.Hash][]events.UnverifiedMessageEvent
+}
+
+func NewRoundInfo() *RoundInfo {
+	return &RoundInfo{
+		proposals:  make([]events.UnverifiedMessageEvent, 0),
+		prevotes:   make(map[common.Hash][]events.UnverifiedMessageEvent),
+		precommits: make(map[common.Hash][]events.UnverifiedMessageEvent),
+	}
+}
+
+type aggregator struct {
+	backend interfaces.Backend
+	core    interfaces.Core
+
+	staleMessages map[common.Hash][]events.UnverifiedMessageEvent
+
+	msgMu        sync.RWMutex // protects the messages map and messagesFrom map
+	messages     map[uint64]map[int64]*RoundInfo
+	messagesFrom map[common.Address][]common.Hash
+
+	toIgnore map[common.Hash]struct{}
+
+	signerSetCache *aggregatorCache
+	afdDispatchCh  chan<- events.MessageEventer
+
+	internalCoreCh    chan events.MessageEventer
+	internalFdCh      chan events.MessageEventer
+	internalBacklogCh chan events.UnverifiedMessageEvent // backlog for messages that were filtered by cache, but reinjected
+
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	logger log.Logger
+}
+
+func (a *aggregator) start(ctx context.Context) {
+	a.logger.Info("Starting the aggregator routine")
+	ctx, a.cancel = context.WithCancel(ctx)
+	// if the aggregator was previously stopped, these will be nil, we have to recreate them
+	if a.internalCoreCh == nil {
+		a.internalCoreCh = make(chan events.MessageEventer, 1) // buffered to avoid deadlock
+	}
+	if a.internalFdCh == nil {
+		a.internalFdCh = make(chan events.MessageEventer, 1) // buffered to avoid deadlock
+	}
+	if a.internalBacklogCh == nil {
+		a.internalBacklogCh = make(chan events.UnverifiedMessageEvent, 1000) // buffered to avoid deadlock
+	}
+	a.wg.Add(1)
+	go a.loop(ctx)
+}
+
+func (a *aggregator) handleInvalidMessage(errorCh chan<- error, err error, sender common.Address) {
+	tryDisconnect(errorCh, err)
+	for _, hash := range a.messagesFrom[sender] {
+		a.toIgnore[hash] = struct{}{}
+	}
+}
+
+func tryDisconnect(errorCh chan<- error, err error) {
+	select {
+	case errorCh <- err:
+	default: // do nothing
+	}
+}
+
+func (a *aggregator) saveMessage(e events.UnverifiedMessageEvent) {
+	a.msgMu.Lock()
+	defer a.msgMu.Unlock()
+	h := e.Message.H()
+	r := e.Message.R()
+	c := e.Message.Code()
+	v := e.Message.Value()
+
+	if _, ok := a.messages[h]; !ok {
+		a.messages[h] = make(map[int64]*RoundInfo)
+	}
+
+	if _, ok := a.messages[h][r]; !ok {
+		a.messages[h][r] = NewRoundInfo()
+	}
+
+	roundInfo := a.messages[h][r]
+
+	switch c {
+	case message.ProposalCode:
+		// unreachable ??
+		roundInfo.proposals = append(roundInfo.proposals, e)
+	case message.PrevoteCode:
+		roundInfo.prevotes[v] = append(roundInfo.prevotes[v], e)
+	case message.PrecommitCode:
+		roundInfo.precommits[v] = append(roundInfo.precommits[v], e)
+	}
+}
+
+func (a *aggregator) empty(h uint64, r int64) bool {
+	a.msgMu.Lock()
+	defer a.msgMu.Unlock()
+	if _, ok := a.messages[h]; !ok {
+		return true
+	}
+
+	if _, ok := a.messages[h][r]; !ok {
+		return true
+	}
+	return false
+}
+
+func (a *aggregator) processRound(h uint64, r int64) {
+	if a.empty(h, r) {
+		return
+	}
+
+	a.msgMu.Lock()
+	roundInfo := a.messages[h][r]
+	a.msgMu.Unlock()
+
+	for _, proposalEvent := range roundInfo.proposals {
+		if a.toSkip(proposalEvent.Message) {
+			continue
+		}
+		a.processProposal(proposalEvent, currentHeightEventBuilder)
+	}
+
+	nBatches := len(roundInfo.prevotes) + len(roundInfo.precommits)
+	batches := make([][]events.UnverifiedMessageEvent, nBatches)
+	i := 0
+
+	// batch prevotes
+	for _, events := range roundInfo.prevotes {
+		batches[i] = events
+		i++
+	}
+
+	// batch precommits
+	for _, events := range roundInfo.precommits {
+		batches[i] = events
+		i++
+	}
+
+	a.processBatches(batches, currentHeightEventBuilder)
+
+	//clean up
+	a.msgMu.Lock()
+	delete(a.messages[h], r)
+	a.msgMu.Unlock()
+}
+
+func (a *aggregator) processVotes(h uint64, r int64, c uint8) {
+	if a.empty(h, r) {
+		return
+	}
+
+	a.msgMu.Lock()
+	roundInfo := a.messages[h][r]
+	a.msgMu.Unlock()
+
+	// fill up batches matrix
+	switch c {
+	case message.PrevoteCode:
+		nBatches := len(roundInfo.prevotes)
+		batches := make([][]events.UnverifiedMessageEvent, nBatches)
+
+		i := 0
+		for _, events := range roundInfo.prevotes {
+			batches[i] = events
+			i++
+		}
+
+		a.processBatches(batches, currentHeightEventBuilder)
+
+		// clean up. Use `clear` instead of `make` so that we stop iterating over the map if we end up here from RoundChangeEvent
+		for k := range roundInfo.prevotes {
+			delete(roundInfo.prevotes, k)
+		}
+	case message.PrecommitCode:
+		nBatches := len(roundInfo.precommits)
+		batches := make([][]events.UnverifiedMessageEvent, nBatches)
+
+		i := 0
+		for _, events := range roundInfo.precommits {
+			batches[i] = events
+			i++
+		}
+
+		a.processBatches(batches, currentHeightEventBuilder)
+
+		// clean up
+		for k := range roundInfo.precommits {
+			delete(roundInfo.precommits, k)
+		}
+	default:
+		a.logger.Crit("Unexpected code", "c", c)
+	}
+
+}
+
+func (a *aggregator) processVotesFor(h uint64, r int64, c uint8, v common.Hash) {
+	if a.empty(h, r) {
+		return
+	}
+
+	a.msgMu.Lock()
+	roundInfo := a.messages[h][r]
+	a.msgMu.Unlock()
+
+	switch c {
+	case message.PrevoteCode:
+		batch, ok := roundInfo.prevotes[v]
+		if !ok {
+			return
+		}
+		a.processBatches([][]events.UnverifiedMessageEvent{batch}, currentHeightEventBuilder)
+
+		// clean up
+		delete(roundInfo.prevotes, v)
+	case message.PrecommitCode:
+		batch, ok := roundInfo.precommits[v]
+		if !ok {
+			return
+		}
+		a.processBatches([][]events.UnverifiedMessageEvent{batch}, currentHeightEventBuilder)
+		// clean up
+		delete(roundInfo.precommits, v)
+	default:
+		a.logger.Crit("Unexpected code", "c", c)
+	}
+}
+
+func (a *aggregator) DispatchCoreEvents(_ context.Context) {
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		for {
+			select {
+			case event, ok := <-a.internalCoreCh:
+				if !ok {
+					a.logger.Warn("Aggregator internal core channel closed, stopping dispatching to core")
+
+					return
+				}
+				// This is the only place that blocks for the Core
+				if ev, ok := event.(events.MessageEvent); ok { // only new message events are send to core
+					a.backend.DispatchToCore(ev)
+				}
+			}
+		}
+	}()
+}
+
+func (a *aggregator) DispatchFaultDetectorEvents(_ context.Context) {
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		for {
+			select {
+			case event, ok := <-a.internalFdCh:
+				if !ok {
+					a.logger.Warn("Aggregator internal fault detector channel closed, stopping dispatching to FD")
+					return
+				}
+				// This is the only place that blocks the fault detector
+				a.backend.DispatchToFD(event)
+			}
+		}
+	}()
+}
+
+// validates a batch of messages, returns valid votes
+func (a *aggregator) validateBatch(batch []events.UnverifiedMessageEvent) (valid []message.Vote, invalid []uint) {
+	publicKeys := make([]blst.PublicKey, len(batch))
+	signatures := make([]blst.Signature, len(batch))
+	messages := make([]message.Vote, len(batch))
+	senders := make([]common.Address, len(batch))
+	errChs := make([]chan<- error, len(batch))
+
+	for i, e := range batch {
+		m := e.Message
+		messages[i] = m.(message.Vote)
+		publicKeys[i] = m.SignerKey()
+		signatures[i] = m.Signature()
+		senders[i] = e.Sender
+		errChs[i] = e.ErrCh
+	}
+
+	// if all messages in the batch got skipped, move to the next batch
+	if len(signatures) == 0 {
+		return nil, nil
+	}
+
+	hash := batch[0].Message.SignatureInput()
+
+	if blst.FastAggregateVerifyBatch(signatures, publicKeys, hash) {
+		// all signatures are valid
+		return messages, nil
+	}
+
+	validVotes := make([]message.Vote, 0, len(batch))
+
+	// at least one of the signatures is invalid, find at which index
+	invalids := blst.FindInvalid(signatures, publicKeys, hash)
+
+	// remove invalid messages and sent the rest of the batch
+	// NOTE: the following loop relies on blst.FindInvalid returning invalid indexes sorted according to ascending order
+	j := 0
+	for i, msg := range messages {
+		// #nosec
+		if j < len(invalids) && uint(i) == invalids[j] {
+			j++
+			a.signerSetCache.invalidateVotes(msg)
+			continue
+		}
+		validVotes = append(validVotes, msg)
+	}
+
+	var filtered []events.UnverifiedMessageEvent
+	switch batch[0].Message.(type) {
+	case *message.Prevote, *message.Precommit:
+		filtered = a.signerSetCache.emptyFiltered(
+			batch[0].Message.H(),
+			batch[0].Message.R(),
+			batch[0].Message.Code(),
+			batch[0].Message.Value(),
+		)
+	default:
+		// len(filtered) = 0
+	}
+	warned := false
+	for i, e := range filtered {
+		select {
+		case a.internalBacklogCh <- e:
+		// reinject the filtered messages to the backlog
+		default:
+			if !warned {
+				log.Warn(
+					"Aggregator backlog channel is full, dropping messages",
+					"number of messages dropped",
+					len(filtered)-i,
+					"height", batch[0].Message.H(),
+					"round", batch[0].Message.R(),
+					"code", batch[0].Message.Code(),
+					"value", batch[0].Message.Value(),
+				)
+				warned = true
+			}
+		}
+	}
+
+	return validVotes, invalids
+}
+
+func (a *aggregator) filterSkipped(evs []events.UnverifiedMessageEvent) []events.UnverifiedMessageEvent {
+	filtered := make([]events.UnverifiedMessageEvent, 0, len(evs))
+	for _, e := range evs {
+		m := e.Message
+		// skip messages to be ignored or that are already in core
+		if a.toSkip(m) {
+			continue
+		}
+		filtered = append(filtered, e)
+	}
+	return filtered
+}
+
+// a batch is a set of messages for same (height,round,code,value) ---> can be aggregated using FastAggregateVerify
+func (a *aggregator) processBatches(batches [][]events.UnverifiedMessageEvent, eventer eventBuilder) {
+	if len(batches) == 0 {
+		return
+	}
+
+	processed := 0 // messages that go in the aggregator
+	sent := 0      // messages that out of the aggregator (to Core and FD as valid msgs)
+	for _, batch := range batches {
+		if len(batch) == 0 {
+			continue
+		}
+		if metrics.Enabled() {
+			BatchesBg.Add(int64(len(batch)))
+		}
+		processed += len(batch)
+		// we need to filter first so that invalids indexes will actually be correct
+		batch = a.filterSkipped(batch) // filter out messages that are to be skipped
+		validVotes, invalids := a.validateBatch(batch)
+		sent += len(validVotes)
+		if len(validVotes) > 0 {
+			// dispatch messages to core and FD
+			// repetitive code but I didn't find a way to declare aggregateVotes so that it works both with prevote and precommit
+			switch validVotes[0].(type) {
+			case *message.Prevote:
+				aggregateVotes := message.AggregatePrevotes(validVotes)
+				for _, aggregateVote := range aggregateVotes {
+					a.signerSetCache.addVote(aggregateVote, stepDispatched)
+					a.internalCoreCh <- eventer(aggregateVote, events.UnverifiedMessageEvent{Sender: a.backend.Address()}, false).(events.MessageEventer)
+					a.internalFdCh <- eventer(aggregateVote, events.UnverifiedMessageEvent{Sender: a.backend.Address()}, false).(events.MessageEventer)
+				}
+			case *message.Precommit:
+				aggregateVotes := message.AggregatePrecommits(validVotes)
+				for _, aggregateVote := range aggregateVotes {
+					a.signerSetCache.addVote(aggregateVote, stepDispatched)
+					a.internalCoreCh <- eventer(aggregateVote, events.UnverifiedMessageEvent{Sender: a.backend.Address()}, false).(events.MessageEventer)
+					a.internalFdCh <- eventer(aggregateVote, events.UnverifiedMessageEvent{Sender: a.backend.Address()}, false).(events.MessageEventer)
+				}
+			default:
+				a.logger.Crit("messages being aggregated are not votes", "type", reflect.TypeOf(validVotes[0]))
+			}
+		}
+
+		// disconnect validators who sent us invalid votes at p2p layer and ignore the msgs coming from them
+		if metrics.Enabled() {
+			InvalidBg.Add(int64(len(invalids)))
+		}
+		for _, index := range invalids {
+			a.logger.Info("Received invalid bls signature from", "peer", batch[index].Sender)
+			a.handleInvalidMessage(batch[index].ErrCh, message.ErrBadSignature, batch[index].Sender)
+		}
+	}
+	a.logger.Debug("Aggregator processed messages", "processed", processed, "sent", sent)
+}
+
+func (a *aggregator) processProposal(proposalEvent events.UnverifiedMessageEvent, eventer eventBuilder) {
+	proposal := proposalEvent.Message
+	a.signerSetCache.addEvent(proposalEvent, stepDispatched)
+	a.internalCoreCh <- eventer(proposal, proposalEvent, proposalEvent.Disseminated).(events.MessageEventer) // send to core
+	a.internalFdCh <- eventer(proposal, proposalEvent, proposalEvent.Disseminated).(events.MessageEventer)   // send to fault detector
+}
+
+// assumes current or old round vote
+// if add == true, the msg is saved in the aggregator.
+// if add == false, the msg is not saved and only the power checks are done.
+func (a *aggregator) handleVote(voteEvent events.UnverifiedMessageEvent, quorum *big.Int) {
+	vote := voteEvent.Message.(message.Vote)
+	height := vote.H()
+	round := vote.R()
+	code := vote.Code()
+	value := vote.Value()
+
+	a.saveMessage(voteEvent)
+
+	//// check if we reached quorum voting power on a specific value
+	votingPowerReceived := a.signerSetCache.presentPowerForValue(height, round, value, code, stepReceived)
+	if votingPowerReceived.Cmp(quorum) >= 0 {
+		votingPowerDispatched := a.signerSetCache.presentPowerForValue(height, round, value, code, stepDispatched)
+		if votingPowerDispatched.Cmp(quorum) < 0 {
+			// we have enough votes, but not enough dispatched, so process the votes
+			a.processVotesFor(height, round, code, value)
+			return
+		}
+	}
+
+	//// check if we have reached a quorum of votes for a specific round (regardless of value)
+	totalPowerReceived := a.signerSetCache.totalPowerForCode(height, round, code, stepReceived)
+	if totalPowerReceived.Cmp(quorum) >= 0 {
+		totalPowerDispatched := a.signerSetCache.totalPowerForCode(height, round, code, stepDispatched)
+		if totalPowerDispatched.Cmp(quorum) < 0 {
+			a.processVotes(height, round, code)
+			return
+		}
+	}
+}
+
+func (a *aggregator) toSkip(msg message.Msg) bool {
+	_, ignore := a.toIgnore[msg.Hash()]
+	return ignore
+}
+
+func (a *aggregator) handleEvent(event events.UnverifiedMessageEvent) {
+	start := time.Now()
+	msg := event.Message
+	sender := event.Sender
+
+	a.messagesFrom[sender] = append(a.messagesFrom[sender], msg.Hash())
+
+	// NOTE: Aggregator and Core run asynchronously. The code needs to take into account that Core can change state at interface{} point here.
+	// This also implies that height checks still needs to be done in Core.
+	coreHeight := a.core.Height().Uint64()
+	committee, err := a.backend.CommitteeByHeight(msg.H())
+	if err != nil {
+		panic(fmt.Sprintf("cannot get committee of height: %d", msg.H()))
+	}
+	if a.signerSetCache.filter(event) {
+		return // already processed a message with more signers
+	}
+	// mark committee size for the height to avoid interface{} more calls to CommitteeByHeight
+	a.signerSetCache.markCommittee(msg.H(), committee)
+	a.signerSetCache.addEvent(event, stepReceived)
+
+	if msg.H() < coreHeight {
+		signatureInput := msg.SignatureInput()
+		a.staleMessages[signatureInput] = append(a.staleMessages[signatureInput], event)
+		return
+	}
+	if msg.H() > coreHeight {
+		// future messages are dealt with at backend peer handler level
+		a.logger.Crit("future message in aggregator", "msgHeight", msg.H(), "coreHeight", coreHeight)
+	}
+
+	switch msg.(type) {
+	case *message.Propose:
+		a.processProposal(event, currentHeightEventBuilder)
+	}
+
+	quorum := bft.Quorum(committee.TotalVotingPower())
+
+	coreRound := a.core.Round()
+	if msg.R() > coreRound {
+		// NOTE: here we could be buffering a proposal for future round, or a complex vote aggregate.
+		a.saveMessage(event)
+
+		// check power of ALL messages for that round, including proposals
+		// if > 1/3 (ie. bft.F) then process that round
+		receivedPowerForRound := a.signerSetCache.totalPowerForRound(msg.H(), msg.R(), stepReceived)
+		if receivedPowerForRound.Cmp(bft.F(committee.TotalVotingPower())) > 0 {
+			dispatchedPowerForRound := a.signerSetCache.totalPowerForRound(msg.H(), msg.R(), stepDispatched)
+			if dispatchedPowerForRound.Cmp(bft.F(committee.TotalVotingPower())) <= 0 {
+				a.processRound(msg.H(), msg.R())
+			}
+		}
+		recordMessageProcessingTime(msg.Code(), start)
+		return
+	}
+
+	// current or old round here
+	switch msg.(type) {
+	case *message.Propose:
+		// do nothing, proposal already processed
+	case *message.Prevote, *message.Precommit:
+		a.handleVote(event, quorum)
+	default:
+		a.logger.Crit("unknown message type arrived in aggregator")
+	}
+	recordMessageProcessingTime(msg.Code(), start)
+}
+
+func (a *aggregator) oldHeightStats() {
+	a.logger.Debug("Stale message statistics", "stats", lazylog.Lazy{Fn: func() interface{} {
+		stats := make(map[uint64]map[int64][3]int)
+		for _, batch := range a.staleMessages {
+			for _, event := range batch {
+				height := event.Message.H()
+				round := event.Message.R()
+				code := event.Message.Code()
+
+				if stats[height] == nil {
+					stats[height] = make(map[int64][3]int)
+				}
+
+				counts := stats[height][round]
+				counts[code]++
+				stats[height][round] = counts
+			}
+		}
+
+		sb := strings.Builder{}
+		sb.Grow(len(stats) * 100)
+
+		sb.WriteString("Stale message Statistics by Height and Round\n")
+		for height, rounds := range stats {
+			for round, counts := range rounds {
+				fmt.Fprintf(&sb, "H: %d R: %d | ", height, round)
+				if counts[message.ProposalCode] > 0 {
+					fmt.Fprintf(&sb, "proposals: %d ", counts[message.ProposalCode])
+				}
+				if counts[message.PrevoteCode] > 0 {
+					fmt.Fprintf(&sb, "prevotes: %d ", counts[message.PrevoteCode])
+				}
+				if counts[message.PrecommitCode] > 0 {
+					fmt.Fprintf(&sb, "precommits: %d ", counts[message.PrecommitCode])
+				}
+				sb.WriteByte('\n')
+			}
+			sb.WriteString("-------------------------------------")
+		}
+		return sb.String()
+	}})
+}
+
+func (a *aggregator) loop(ctx context.Context) {
+	defer a.wg.Done()
+	a.DispatchCoreEvents(ctx)
+	a.DispatchFaultDetectorEvents(ctx)
+
+	aggTicker := time.NewTicker(aggregationPeriod)
+	defer aggTicker.Stop()
+	oldMessagesTicker := time.NewTicker(oldMessagesAggregationPeriod)
+	defer oldMessagesTicker.Stop()
+
+	oldMessagesStatsTicker := time.NewTicker(oldMessagesStatsPeriod)
+	defer oldMessagesStatsTicker.Stop()
+
+	// channel where the aggregator will receive msgs from the backend handlers
+	messageCh := a.backend.MessageCh()
+loop:
+	for {
+		select {
+		case event, ok := <-messageCh:
+			if !ok {
+				break loop
+			}
+			if metrics.Enabled() {
+				BackendAggregatorTransitBg.Add(time.Since(event.Posted).Nanoseconds())
+			}
+			a.handleEvent(event)
+			//Note: core events are not sent to the aggregator anymore, code remains here for later evaluation
+		case event, ok := <-a.internalBacklogCh:
+			// handle backlog messages that were filtered by cache, but reinjected
+			if !ok {
+				break loop
+			}
+			a.handleEvent(event)
+		case <-aggTicker.C:
+			coreHeight := a.core.Height().Uint64()
+
+			// process all messages in the aggregator
+			for h, roundMap := range a.messages {
+				for r, roundInfo := range roundMap {
+					// if old height messages, move them to the staleMessages data structure. They are not useful for Core anymore.
+					if h < coreHeight {
+						//proposals
+						for _, proposal := range roundInfo.proposals {
+							signatureInput := proposal.Message.SignatureInput()
+							a.staleMessages[signatureInput] = append(a.staleMessages[signatureInput], proposal)
+						}
+						// prevotes
+						for _, sameValueVotes := range roundInfo.prevotes {
+							if len(sameValueVotes) == 0 {
+								continue
+							}
+							signatureInput := sameValueVotes[0].Message.SignatureInput() // all votes have same (h,r,c,v)
+							a.staleMessages[signatureInput] = append(a.staleMessages[signatureInput], sameValueVotes...)
+						}
+						// precommits
+						for _, sameValueVotes := range roundInfo.precommits {
+							if len(sameValueVotes) == 0 {
+								continue
+							}
+							signatureInput := sameValueVotes[0].Message.SignatureInput() // all votes have same (h,r,c,v)
+							a.staleMessages[signatureInput] = append(a.staleMessages[signatureInput], sameValueVotes...)
+						}
+						delete(a.messages[h], r)
+						continue
+					}
+					// if current height, process them
+					a.processRound(h, r)
+				}
+			}
+			// cleanup
+			for k := range a.messagesFrom {
+				delete(a.messagesFrom, k)
+			}
+			for k := range a.toIgnore {
+				delete(a.toIgnore, k)
+			}
+			a.cleanUp(coreHeight)
+		case <-oldMessagesTicker.C:
+			a.logger.Trace("Processing stale messages in the aggregator")
+			var batches [][]events.UnverifiedMessageEvent
+			for _, batch := range a.staleMessages {
+				// if batch of proposals, validate them individually
+				if batch[0].Message.Code() == message.ProposalCode {
+					for _, proposalEvent := range batch {
+						if a.toSkip(proposalEvent.Message) {
+							continue
+						}
+						a.processProposal(proposalEvent, oldHeightEventBuilder)
+					}
+					continue
+				}
+				batches = append(batches, batch)
+			}
+			a.processBatches(batches, oldHeightEventBuilder)
+			for k := range a.staleMessages {
+				delete(a.staleMessages, k)
+			}
+		case <-oldMessagesStatsTicker.C:
+			a.oldHeightStats()
+		case <-ctx.Done():
+			break loop
+		}
+	}
+	close(a.internalCoreCh)
+	close(a.internalFdCh)
+	close(a.internalBacklogCh)
+}
+
+func (a *aggregator) cleanUp(coreHeight uint64) {
+	a.msgMu.Lock()
+	defer a.msgMu.Unlock()
+	minHeight := coreHeight
+
+	// clean up messages from the aggregator that are older than core height
+	for h := range a.messages {
+		if h < coreHeight {
+			// remove messages from the aggregator that are older than core height
+			delete(a.messages, h)
+		}
+	}
+
+	// clean up stale messages that are older than core height
+	for _, batch := range a.staleMessages {
+		if batch[0].Message.H() < minHeight {
+			minHeight = batch[0].Message.H()
+		}
+	}
+
+	// clean up cache
+	a.signerSetCache.pruneToHeight(minHeight)
+}
+
+func (a *aggregator) stop() {
+	a.logger.Info("Stopping the aggregator routine")
+	a.cancel()
+	a.wg.Wait()
+	a.internalCoreCh = nil
+	a.internalFdCh = nil
+	a.internalBacklogCh = nil
+}

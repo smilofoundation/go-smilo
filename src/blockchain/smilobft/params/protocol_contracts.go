@@ -167,6 +167,9 @@ var (
 
 	DeployerAddress                       = common.Address{}
 	AutonityContractAddress               = crypto.CreateAddress(DeployerAddress, 0)
+	// ZBFTStakingAddress is the reserved account which holds the stake of a ZBFT chain (consensus/zbft/staking). It is not a
+	// precompile of the table: the EVM handles a call to it (core/vm/zbft_staking.go).
+	ZBFTStakingAddress = common.HexToAddress("0x0000000000000000000000000000000000005a42")
 	AccountabilityContractAddress         = crypto.CreateAddress(DeployerAddress, 1)
 	OracleContractAddress                 = crypto.CreateAddress(DeployerAddress, 2)
 	ACUContractAddress                    = crypto.CreateAddress(DeployerAddress, 3)

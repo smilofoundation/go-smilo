@@ -63,8 +63,8 @@ func (w *worker) getSealingBlock(parentHash common.Hash, timestamp uint64, coinb
 		txs := types.NewTransactionsByPriceAndNonce(work.signer, pending, header.BaseFee)
 		work.commitTransactions(new(event.Feed), txs, w.chain, coinbase)
 	}
-	if _, ok := w.engine.(consensus.EpochEngine); ok && w.chainConfig.Tendermint != nil {
-		return nil, nil, nil, nil, errors.New("the Engine API does not build the blocks of a Tendermint chain")
+	if _, ok := w.engine.(consensus.EpochEngine); ok && w.chainConfig.IsEpochChain() {
+		return nil, nil, nil, nil, errors.New("the Engine API does not build the blocks of a Tendermint or ZBFT chain")
 	}
 	// The requests of the block (Prague): the header commits to them
 	requests, err := setRequests(w.chain, w.chainConfig, header, work.state, work.receipts)

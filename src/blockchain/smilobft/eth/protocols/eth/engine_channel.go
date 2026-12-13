@@ -165,6 +165,12 @@ func (p *Peer) setEngineRW(rw p2p.MsgReadWriter) {
 	p.lock.Unlock()
 }
 
+// HasEngineChannel says whether the peer runs the capability of the engine (a message of the engine can be sent to it).
+func (p *Peer) HasEngineChannel() bool {
+	_, ok := p.engineChannel()
+	return ok
+}
+
 // engineChannel returns the channel of the engine of the peer, and false if it has none.
 func (p *Peer) engineChannel() (p2p.MsgReadWriter, bool) {
 	p.lock.RLock()

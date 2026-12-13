@@ -771,10 +771,12 @@ func (hc *HeaderChain) EpochByHeight(height uint64) (*types.EpochInfo, error) {
 			return nil, consensus.ErrOutOfEpochRange
 		}
 	}
-	return &types.EpochInfo{
+	info := &types.EpochInfo{
 		EpochBlock: new(big.Int).Set(epochHead.Number),
 		Epoch:      *epochHead.Epoch.Copy(),
-	}, nil
+	}
+	// the social recovery: from the fork block to the end of its epoch the committee is the one of the fork
+	return ZBFTRecoveryEpoch(hc.config, info, height)
 }
 
 // Eip1559ParamsByHeight returns the eip1559 parameters of the epoch of a block height.

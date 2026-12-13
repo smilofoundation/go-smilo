@@ -15,7 +15,7 @@ import (
 // engineKeys are the keys of the genesis config which name a consensus engine, in the order of CreateConsensusEngine.
 // `ethash` is not one of them: the built-in configs carry an empty ethash section, and the engine of such a chain is
 // the one of the node (see noEngineSectionEngine). Proof of work is the key `pow`.
-var engineKeys = []string{"clique", "sport", "sportDAO", "istanbul", "tendermint", "qbft", "hotstuff", "raft", "jolteon", "monadbft", "fasthotstuff", "pow"}
+var engineKeys = []string{"clique", "sport", "sportDAO", "istanbul", "tendermint", "qbft", "hotstuff", "raft", "jolteon", "monadbft", "fasthotstuff", "pow", "zbft"}
 
 // ErrNoProofOfWork is the error of a PowMode which asks for the real proof of work (the test and the shared modes).
 var ErrNoProofOfWork = errors.New("PowMode asks for proof of work, without the pow key in the genesis config: add pow (with noSmiloPay), or use another consensus engine")
@@ -28,7 +28,7 @@ var ErrNoEngine = errors.New("the genesis config names no consensus engine and h
 // engineSections lists the engines which the chain config names.
 func engineSections(c *params.ChainConfig) []string {
 	var names []string
-	for i, set := range []bool{c.Clique != nil, c.Sport != nil, c.SportDAO != nil, c.Istanbul != nil, c.Tendermint != nil, c.QBFT != nil, c.HotStuff != nil, c.Raft != nil, c.Jolteon != nil, c.MonadBFT != nil, c.FastHotStuff != nil, c.PoW != nil} {
+	for i, set := range []bool{c.Clique != nil, c.Sport != nil, c.SportDAO != nil, c.Istanbul != nil, c.Tendermint != nil, c.QBFT != nil, c.HotStuff != nil, c.Raft != nil, c.Jolteon != nil, c.MonadBFT != nil, c.FastHotStuff != nil, c.PoW != nil, c.ZBFT != nil} {
 		if set {
 			names = append(names, engineKeys[i])
 		}

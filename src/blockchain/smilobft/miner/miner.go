@@ -94,7 +94,7 @@ func New(eth Backend, config *Config, chainConfig *params.ChainConfig, mux *cmn.
 		worker:   newWorker(config, chainConfig, engine, common.Address{}, eth, mux, minBlocksEmptyMining),
 		canStart: 1,
 		// a Tendermint validator starts consensus once it is in sync with its peers (Autonity 0.13.0), see update
-		waitForSync: chainConfig != nil && chainConfig.Tendermint != nil,
+		waitForSync: chainConfig != nil && chainConfig.IsEpochChain(),
 	}
 	if miner.waitForSync {
 		miner.canStart = 0

@@ -410,7 +410,7 @@ func (self *worker) update() {
 					txs[acc] = append(txs[acc], tx)
 				}
 				txset := types.NewTransactionsByPriceAndNonce(self.current.signer, txs, self.current.header.BaseFee)
-				self.current.commitTransactions(&self.pendingLogsFeed, txset, self.chain, self.coinbase)
+				self.current.commitTransactions(&self.pendingLogsFeed, txset, self.chain, self.feeRecipient(self.current.header))
 				self.updateSnapshot()
 				self.currentMu.Unlock()
 			} else if self.current.header != nil && self.current.Block != nil {
@@ -662,7 +662,7 @@ func (self *worker) commitNewWork(timestamp int64) {
 
 	txs := types.NewTransactionsByPriceAndNonce(self.current.signer, pending, header.BaseFee)
 
-	work.commitTransactions(&self.pendingLogsFeed, txs, self.chain, self.coinbase)
+	work.commitTransactions(&self.pendingLogsFeed, txs, self.chain, self.feeRecipient(header))
 
 	// The requests of the block (Prague): the system calls come after the transactions, the header commits to them
 	if _, err := setRequests(self.chain, self.chainConfig, header, work.state, work.receipts); err != nil {
@@ -698,7 +698,7 @@ func (self *worker) commitNewWork(timestamp int64) {
 	if self.chainConfig.IsShanghai(header.Number, header.Time) {
 		withdrawals = []*types.Withdrawal{}
 	}
-	if epochEngine, ok := self.engine.(consensus.EpochEngine); ok && self.chainConfig.Tendermint != nil {
+	if epochEngine, ok := self.engine.(consensus.EpochEngine); ok && self.chainConfig.IsEpochChain() {
 		// the receipt of the finalization of the protocol contracts is the last one of the block (Autonity 1.1.1)
 		work.Block, work.contractsConfig, err = epochEngine.FinalizeAndAssemble(self.chain, header, work.state, work.txs, uncles, &work.receipts, withdrawals)
 	} else {
@@ -834,6 +834,17 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 		// not under the miner's locks, a subscriber can be slow
 		go pendingLogs.Send(cpy)
 	}
+}
+
+// feeRecipient is the account the transactions of the block are executed with as the coinbase. On a ZBFT chain it is the coinbase of the
+// header, which the engine sets (the payout of the staker of the key which signs): the nodes which verify the block execute it with that
+// one, and a block made with the etherbase of the miner has another state root when the two differ. On the other chains it is the
+// coinbase of the miner, as it was.
+func (self *worker) feeRecipient(header *types.Header) common.Address {
+	if self.chainConfig != nil && self.chainConfig.ZBFT != nil && header != nil {
+		return header.Coinbase
+	}
+	return self.coinbase
 }
 
 func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, coinbase common.Address, gp *core.GasPool) (error, []*types.Log) {

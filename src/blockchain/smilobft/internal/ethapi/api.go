@@ -1857,7 +1857,7 @@ func RPCMarshalHeader(head *types.Header) map[string]interface{} {
 		"receiptsRoot":     head.ReceiptHash,
 	}
 
-	if head.MixDigest == types.TendermintDigest {
+	if types.IsTendermintHeaderDigest(head.MixDigest) {
 		// the same fields and the same form as types.Header.MarshalJSON, which a client reads them with
 		if head.Epoch != nil {
 			// the epoch is in the header of the blocks which end one: the committee of the next epoch
@@ -1868,6 +1868,9 @@ func RPCMarshalHeader(head *types.Header) map[string]interface{} {
 		result["quorumCertificate"] = head.QuorumCertificate
 		result["round"] = hexutil.Uint64(head.Round)
 		result["proposerSeal"] = hexutil.Bytes(head.ProposerSeal)
+		if head.Reveal != nil {
+			result["reveal"] = head.Reveal // ZBFT: the reveal of the beacon, in the block only when a member reveals in it
+		}
 	}
 
 	if head.BaseFee != nil {

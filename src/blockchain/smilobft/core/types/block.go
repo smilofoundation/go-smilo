@@ -71,8 +71,8 @@ const (
 	// bls sig + signers bitmap (2 bit for each val) + signers coefficients (2 bytes for each val)
 	maximumAggregateSignatureSize = blst.BLSSignatureLength + 1000/4 + 2*1000
 	// ProposerSeal + Round + ActivityProofRound + QuorumCertificate + ActivityProof
-	maximumHeaderExtraSize = crypto.SignatureLength + uint64Length + uint64Length + 2*maximumAggregateSignatureSize
-	maximumHeaderSize      = maximumOriginalHeaderSize + maximumHeaderExtraSize //nolint
+	maximumHeaderExtraSize = crypto.SignatureLength + uint64Length + uint64Length + 2*maximumAggregateSignatureSize + uint64Length + blst.BLSSignatureLength // + the Reveal
+	maximumHeaderSize      = maximumOriginalHeaderSize + maximumHeaderExtraSize                                                                              //nolint
 
 	/* ===========
 	*  max epoch header sizes, assuming 1000 committee members
@@ -182,6 +182,24 @@ type Header struct {
 	QuorumCertificate *AggregateSignature `json:"quorumCertificate"   gencodec:"optional"`
 	Epoch             *Epoch              `json:"epoch"               gencodec:"optional"`
 	ActivityProof     *AggregateSignature `json:"activityProof"       gencodec:"optional"`
+	// Reveal is the contribution of a member of the committee to the random seed of ZBFT chains (nil on the others, and on a block which
+	// carries none): it is an optional last field of the extra, so a header which has none encodes as before.
+	Reveal *Reveal `json:"reveal,omitempty"    gencodec:"optional"`
+}
+
+// Reveal is the reveal of the member of the committee at Index: its BLS signature (96 bytes) over the message of the beacon of the epoch
+// (consensus/zbft/staking.RevealInput). The signature of a key on a message is one only, so the member cannot choose it; it can only
+// reveal it or not.
+type Reveal struct {
+	Index uint64        `json:"index"`
+	Sig   hexutil.Bytes `json:"sig"`
+}
+
+func (r *Reveal) Copy() *Reveal {
+	if r == nil {
+		return nil
+	}
+	return &Reveal{Index: r.Index, Sig: append([]byte(nil), r.Sig...)}
 }
 
 type AggregateSignature struct {
@@ -291,6 +309,8 @@ type headerExtra struct {
 	QuorumCertificate *AggregateSignature `rlp:"nil" json:"quorumCertificate" gencodec:"required"`
 	Epoch             *Epoch              `rlp:"nil" json:"epoch"             gencodec:"required"`
 	ActivityProof     *AggregateSignature `rlp:"nil" json:"activityProof"     gencodec:"required"`
+	// Reveal is last and optional: a header with none has the encoding it had before the field existed (the golden tests)
+	Reveal *Reveal `rlp:"optional" json:"reveal" gencodec:"optional"`
 }
 
 // headerMarshaling is used by gencodec (which can be invoked by running go
@@ -333,7 +353,7 @@ func (h *Header) Hash() common.Hash {
 		if qbftHeader := QBFTFilteredHeader(h); qbftHeader != nil {
 			return rlpHash(qbftHeader)
 		}
-	} else if h.MixDigest == BFTDigest || h.MixDigest == TendermintDigest {
+	} else if h.MixDigest == BFTDigest || IsTendermintHeaderDigest(h.MixDigest) {
 		// Seal is reserved in extra-data. To prove block is signed by the proposer.
 		if posHeader := BFTFilteredHeader(h, true); posHeader != nil {
 			return rlpHash(posHeader)
@@ -417,10 +437,21 @@ func (h *Header) DecodeRLP(s *rlp.Stream) error {
 		return fmt.Errorf("too large block extradata: size %d", eLen)
 	}
 
-	if origin.MixDigest == TendermintDigest {
+	if IsTendermintHeaderDigest(origin.MixDigest) {
 		hExtra := &headerExtra{}
 		if err := rlp.DecodeBytes(origin.Extra, hExtra); err != nil {
 			return err
+		}
+
+		if hExtra.Reveal != nil {
+			// only a ZBFT header has a reveal: a node of an earlier release cannot decode the field, so another engine which accepted it
+			// would split from them
+			if origin.MixDigest != ZBFTDigest {
+				return errors.New("a reveal in the header of another engine")
+			}
+			if len(hExtra.Reveal.Sig) != blst.BLSSignatureLength {
+				return fmt.Errorf("invalid reveal length: %d", len(hExtra.Reveal.Sig))
+			}
 		}
 
 		// only genesis is allowed to have an empty proposer seal
@@ -563,6 +594,7 @@ func (h *Header) DecodeRLP(s *rlp.Stream) error {
 
 		}
 
+		h.Reveal = hExtra.Reveal
 		h.QuorumCertificate = hExtra.QuorumCertificate
 		h.ActivityProof = hExtra.ActivityProof
 		h.ActivityProofRound = hExtra.ActivityProofRound
@@ -615,10 +647,11 @@ func (h *Header) EncodeRLP(w io.Writer) error {
 		Epoch:              h.Epoch,
 		ActivityProof:      h.ActivityProof,
 		ActivityProofRound: h.ActivityProofRound,
+		Reveal:             h.Reveal,
 	}
 
 	original := h.original()
-	if h.MixDigest == TendermintDigest {
+	if IsTendermintHeaderDigest(h.MixDigest) {
 		extra, err := rlp.EncodeToBytes(hExtra)
 		if err != nil {
 			return err
@@ -850,6 +883,7 @@ func CopyHeader(h *Header) *Header {
 		Epoch:              epoch,
 		ActivityProof:      activityProof,
 		ActivityProofRound: h.ActivityProofRound,
+		Reveal:             h.Reveal.Copy(),
 	}
 	if h.WithdrawalsHash != nil {
 		cpy.WithdrawalsHash = new(common.Hash)

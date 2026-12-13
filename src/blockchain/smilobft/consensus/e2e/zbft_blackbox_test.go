@@ -1,0 +1,804 @@
+//go:build linux
+// +build linux
+
+package e2e
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"encoding/json"
+	"fmt"
+	"io/ioutil"
+	"math/big"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/stretchr/testify/require"
+
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
+	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/core/vm"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
+	"go-smilo/src/blockchain/smilobft/ethclient"
+	"go-smilo/src/blockchain/smilobft/p2p/enode"
+	"go-smilo/src/blockchain/smilobft/params"
+	"go-smilo/src/blockchain/smilobft/rpc"
+)
+
+const (
+	zbftEpochPeriod     = 30
+	zbftUnbondingPeriod = 10
+	seatSize            = 1000000000000000000 // one coin
+)
+
+// startZBFT starts the validators of a ZBFT network on real processes: the committee is the one of the genesis, the nodes
+// find each other through the consensus network (ACN) and the enodes of the genesis, and peer on the eth network too.
+func startZBFT(t *testing.T) *network {
+	return startZBFTWith(t, "")
+}
+
+// startZBFTWith starts the network with a transport of the consensus messages: "" or "acn" (the consensus network) or "engine" (the
+// engine channel of the eth protocol).
+func startZBFTWith(t *testing.T, transport string) *network {
+	nw := newNetwork(t)
+	nw.startValidators(writeZBFTGenesisWith(t, nw.dir, nw.nodes, transport), "eth,net,web3,personal,zbft,admin")
+	for i, n := range nw.nodes {
+		for _, other := range nw.nodes[i+1:] {
+			url := enode.NewV4(&other.key.PublicKey, []byte{127, 0, 0, 1}, other.p2pPort, other.p2pPort).URLv4()
+			var added bool
+			require.NoError(t, n.client.Call(&added, "admin_addPeer", url))
+		}
+	}
+	return nw
+}
+
+// The same network with the consensus messages on the engine channel of the eth protocol (no consensus network): the validators are
+// eth peers of each other and the chain is the same on all.
+func TestZBFTEngineTransport(t *testing.T) {
+	nw := startZBFTWith(t, "engine")
+	nodes := nw.nodes
+	waitForBlock(t, nodes, 3)
+	checkTransactions(t, nodes)
+	const blocks = 40
+	waitForBlock(t, nodes, blocks)
+	checkZBFTChain(t, nodes, blocks)
+	// the capability of the engine is the one of this transport
+	var peers []struct {
+		Caps []string `json:"caps"`
+	}
+	require.NoError(t, nodes[0].client.Call(&peers, "admin_peers"))
+	require.NotEmpty(t, peers)
+	for _, p := range peers {
+		require.Contains(t, p.Caps, "zbft/1")
+	}
+}
+
+// A ZBFT network of four validators produces blocks and processes public and private transactions; all nodes have the same
+// chain, every block is proposed by a member of the committee, and the blocks have the ZBFT digest.
+func TestZBFTNetwork(t *testing.T) {
+	nw := startZBFT(t)
+	nodes := nw.nodes
+
+	waitForBlock(t, nodes, 3)
+	checkTransactions(t, nodes)
+	const blocks = 40 // past the first epoch boundary (the epoch period of the genesis is 30)
+	waitForBlock(t, nodes, blocks)
+	checkZBFTChain(t, nodes, blocks)
+}
+
+// With one validator down (three of four are a quorum) the chain goes on. With two down the quorum is gone and the chain
+// stops: it does not make a block without a quorum.
+func TestZBFTLivenessAndSafety(t *testing.T) {
+	nw := startZBFT(t)
+	nodes := nw.nodes
+	waitForBlock(t, nodes, 3)
+
+	stopNode := func(i int) { nw.stops[len(nodes)+i]() } // after the blackbox processes, in the order of the nodes
+	stopNode(0)
+	alive := nodes[1:]
+	head, err := blockNumber(alive[0].client)
+	require.NoError(t, err)
+	waitForBlock(t, alive, head+5)
+
+	stopNode(1)
+	alive = nodes[2:]
+	time.Sleep(5 * time.Second) // what was in flight
+	frozen, err := blockNumber(alive[0].client)
+	require.NoError(t, err)
+	time.Sleep(25 * time.Second)
+	for i, n := range alive {
+		number, err := blockNumber(n.client)
+		require.NoError(t, err)
+		require.LessOrEqual(t, number, frozen+1, "node %d made blocks without a quorum", i+2)
+	}
+}
+
+// checkZBFTChain checks the blocks 1 to `blocks` of every node: the same hashes, the digest, the proposer is in the
+// committee, and the epoch of the genesis and of the first epoch boundary.
+func checkZBFTChain(t *testing.T, nodes []*node, blocks int64) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	committee := map[common.Address]bool{}
+	for _, n := range nodes {
+		committee[n.address] = true
+	}
+	var reference []common.Hash
+	for i, n := range nodes {
+		client := ethclient.NewClient(n.client)
+		for number := int64(0); number <= blocks; number++ {
+			header, err := client.HeaderByNumber(ctx, big.NewInt(number))
+			require.NoError(t, err)
+			if i == 0 {
+				reference = append(reference, header.Hash())
+			}
+			require.Equal(t, reference[number], header.Hash(), "block %d of node %d", number, i)
+			if i != 0 {
+				continue
+			}
+			require.Equal(t, types.ZBFTDigest, header.MixDigest, "block %d", number)
+			require.Equal(t, int64(1), header.Difficulty.Int64())
+			if number == 0 {
+				require.NotNil(t, header.Epoch, "the genesis block has the epoch")
+				require.Equal(t, len(nodes), header.Epoch.Committee.Len())
+				require.Equal(t, int64(len(nodes)), header.Epoch.Committee.TotalVotingPower().Int64(), "a seat each")
+				continue
+			}
+			require.True(t, committee[header.Coinbase], "block %d: the proposer %s is not in the committee", number, header.Coinbase)
+			if number == 30 {
+				require.NotNil(t, header.Epoch, "block 30 ends the first epoch: it has the next one")
+				require.Equal(t, uint64(0), header.Epoch.PreviousEpochBlock.Uint64(), "the previous epoch head of the second epoch is the genesis")
+				require.Equal(t, uint64(60), header.Epoch.NextEpochBlock.Uint64())
+			}
+		}
+	}
+}
+
+func writeZBFTGenesis(t *testing.T, dir string, nodes []*node) string {
+	return writeZBFTGenesisWith(t, dir, nodes, "")
+}
+
+func writeZBFTGenesisWith(t *testing.T, dir string, nodes []*node, transport string) string {
+	alloc := map[string]interface{}{}
+	var stakers []map[string]interface{}
+	for _, n := range nodes {
+		// the enode has the endpoint of the consensus network (acn) too
+		url := enode.AppendConsensusEndpoint("127.0.0.1", fmt.Sprint(n.acnPort),
+			enode.NewV4(&n.key.PublicKey, net.ParseIP("127.0.0.1"), n.p2pPort, n.p2pPort).URLv4())
+		key := n.blsKey.PublicKey().Marshal()
+		if transport == "engine" {
+			url = "" // the chain keeps no enode: the consensus messages travel on the engine channel
+		}
+		stakers = append(stakers, map[string]interface{}{
+			"address": n.address.Hex(), "seats": 1, "consensusKey": hexutil.Encode(key), "enode": url,
+			"pop": hexutil.Encode(n.blsKey.POPProof(staking.POPMessage(big.NewInt(chainID), n.address, key)).Marshal()),
+		})
+		alloc[n.address.Hex()] = map[string]string{"balance": "0x100000000000000000000000000000000"}
+	}
+	zbft := map[string]interface{}{
+		"block-period": 1, "epoch-period": zbftEpochPeriod, "seat-size": seatSize, "unbonding-period": zbftUnbondingPeriod, "stakers": stakers,
+	}
+	if transport != "" {
+		zbft["transport"] = transport
+	}
+	path := filepath.Join(dir, "genesis.json")
+	writeJSON(t, path, map[string]interface{}{
+		"config": map[string]interface{}{
+			"chainId": chainID, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
+			"byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
+			"isSmilo": true, "isGas": true, "isGasRefunded": false,
+			"zbft": zbft,
+		},
+		"difficulty": "0x1",
+		"gasLimit":   "0x20000000",
+		"alloc":      alloc,
+	})
+	return path
+}
+
+// The staking works through transactions to the staking account: a staker bonds more seats, one unbond is refused (it would
+// leave three stakers) and one is accepted, the coin comes back with a claim after the unbonding period, and the committee
+// of the next epoch has the seats which the staking has then.
+func TestZBFTStaking(t *testing.T) {
+	nw := startZBFT(t)
+	nodes := nw.nodes
+	waitForBlock(t, nodes, 3)
+	staker := nodes[0]
+	account := func(a common.Address, tag string) *big.Int {
+		var b hexutil.Big
+		require.NoError(t, nodes[1].client.Call(&b, "eth_getBalance", a, tag))
+		return b.ToInt()
+	}
+	coin := big.NewInt(seatSize)
+	send := func(from *node, value *big.Int, data string, status uint64) txReceipt {
+		return sendAndWaitStatus(t, nodes, indexOf(nodes, from), map[string]interface{}{
+			"from": from.address, "to": params.ZBFTStakingAddress, "value": hexutil.EncodeBig(value), "data": data, "gas": "0x7a120", "gasPrice": "0x3b9aca00",
+		}, status)
+	}
+	base := account(params.ZBFTStakingAddress, "latest")
+	require.Equal(t, new(big.Int).Mul(big.NewInt(4), coin), base, "the stake of the genesis: four seats")
+
+	// bond two more seats
+	send(staker, new(big.Int).Mul(big.NewInt(2), coin), "0x0100", 1)
+	require.Equal(t, new(big.Int).Mul(big.NewInt(6), coin), account(params.ZBFTStakingAddress, "latest"))
+	// half a seat is refused: the coin goes back
+	before := account(params.ZBFTStakingAddress, "latest")
+	send(staker, new(big.Int).Div(coin, big.NewInt(2)), "0x0100", 0)
+	require.Equal(t, before, account(params.ZBFTStakingAddress, "latest"))
+	// a staker with one seat can not leave: four stakers would be three
+	send(nodes[1], big.NewInt(0), "0x020000000000000001", 0)
+	// the staker with three seats unbonds one
+	unbonded := send(staker, big.NewInt(0), "0x020000000000000001", 1)
+	require.Equal(t, new(big.Int).Mul(big.NewInt(6), coin), account(params.ZBFTStakingAddress, "latest"), "the coin waits in the queue")
+	// a claim before the unbonding period is refused
+	send(staker, big.NewInt(0), "0x03", 0)
+
+	// the epoch which starts after block 30 has the seats: 3 - 1 = 2 for the staker, 1 for the others
+	waitForBlock(t, nodes, 31)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	header, err := ethclient.NewClient(nodes[2].client).HeaderByNumber(ctx, big.NewInt(30))
+	require.NoError(t, err)
+	require.NotNil(t, header.Epoch, "block 30 ends the epoch")
+	power := map[common.Address]int64{}
+	for _, m := range header.Epoch.Committee.Members {
+		power[m.Address] = m.VotingPower.Int64()
+	}
+	require.Equal(t, int64(2), power[staker.address])
+	for _, n := range nodes[1:] {
+		require.Equal(t, int64(1), power[n.address])
+	}
+
+	// the coin comes back after the unbonding period
+	waitForBlock(t, nodes, unbonded.BlockNumber.ToInt().Uint64()+zbftUnbondingPeriod+1)
+	claimBefore := account(staker.address, "latest")
+	send(staker, big.NewInt(0), "0x03", 1)
+	require.Equal(t, new(big.Int).Mul(big.NewInt(5), coin), account(params.ZBFTStakingAddress, "latest"), "the seat left the account")
+	require.True(t, account(staker.address, "latest").Cmp(new(big.Int).Add(claimBefore, new(big.Int).Div(coin, big.NewInt(2)))) > 0, "the coin of a seat went back to the staker")
+	// the chain went on through all of it
+	waitForBlock(t, nodes, 45)
+	checkZBFTChain(t, nodes, 40)
+}
+
+func indexOf(nodes []*node, n *node) int {
+	for i := range nodes {
+		if nodes[i] == n {
+			return i
+		}
+	}
+	return -1
+}
+
+// startRelay starts a full node which is not a validator (no stake, no key in the committee, no mining) with the genesis of the network.
+func startRelay(t *testing.T, nw *network, genesis string, name string) *node {
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	ports := freePorts(t, 2)
+	n := &node{dir: filepath.Join(nw.dir, name), key: key, address: crypto.PubkeyToAddress(key.PublicKey), p2pPort: ports[0], rpcPort: ports[1]}
+	require.NoError(t, os.MkdirAll(n.dir, 0700))
+	require.NoError(t, ioutil.WriteFile(filepath.Join(n.dir, "nodekey"), []byte(fmt.Sprintf("%x", crypto.FromECDSA(key))), 0600))
+	run(t, nw.root, nw.geth, "--datadir", n.dir, "init", genesis)
+	args := []string{"--datadir", n.dir, "--nodekey", filepath.Join(n.dir, "nodekey"), "--networkid", fmt.Sprint(chainID),
+		"--port", fmt.Sprint(n.p2pPort), "--nat", "none", "--nodiscover",
+		"--rpc", "--rpcaddr", "127.0.0.1", "--rpcport", fmt.Sprint(n.rpcPort), "--rpcapi", "eth,net,web3,admin",
+		"--ipcdisable", "--nousb", "--syncmode", "full"}
+	nw.stops = append(nw.stops, start(t, n.dir, "geth.log", nil, nw.geth, args...))
+	eventually(t, 60*time.Second, "rpc endpoint of the relay", func() error {
+		client, err := rpc.Dial(fmt.Sprintf("http://127.0.0.1:%d", n.rpcPort))
+		if err != nil {
+			return err
+		}
+		n.client = client
+		_, err = blockNumber(client)
+		return err
+	})
+	return n
+}
+
+func enodeOf(n *node) string {
+	return enode.NewV4(&n.key.PublicKey, []byte{127, 0, 0, 1}, n.p2pPort, n.p2pPort).URLv4()
+}
+
+// On the engine transport the validators need no connection to each other: here each is connected to the relays only (no validator is
+// a peer of another validator), and the chain goes on: the votes travel through nodes which are not in the committee, which check
+// and send them on. The relays have the same chain.
+func TestZBFTEngineTransportThroughRelays(t *testing.T) {
+	nw := newNetwork(t)
+	genesis := writeZBFTGenesisWith(t, nw.dir, nw.nodes, "engine")
+	nw.startValidators(genesis, "eth,net,web3,personal,zbft,admin")
+	relays := []*node{startRelay(t, nw, genesis, "r0"), startRelay(t, nw, genesis, "r1")}
+	for _, v := range nw.nodes {
+		for _, r := range relays {
+			var added bool
+			require.NoError(t, v.client.Call(&added, "admin_addPeer", enodeOf(r)))
+		}
+	}
+	var added bool
+	require.NoError(t, relays[0].client.Call(&added, "admin_addPeer", enodeOf(relays[1])))
+
+	time.Sleep(8 * time.Second)
+	for i, v := range append(append([]*node{}, nw.nodes...), relays...) {
+		var peers []struct {
+			ID   string   `json:"id"`
+			Caps []string `json:"caps"`
+		}
+		require.NoError(t, v.client.Call(&peers, "admin_peers"))
+		for _, p := range peers {
+			t.Logf("node %d peer %s caps %v", i, p.ID[:8], p.Caps)
+		}
+	}
+	waitForBlock(t, nw.nodes, 12)
+	waitForBlock(t, relays, 12)
+	all := append(append([]*node{}, nw.nodes...), relays...)
+	head, err := blockNumber(nw.nodes[0].client)
+	require.NoError(t, err)
+	var reference string
+	for i, n := range all {
+		var block struct {
+			Hash string `json:"hash"`
+		}
+		require.NoError(t, n.client.Call(&block, "eth_getBlockByNumber", hexutil.EncodeUint64(head-3), false))
+		if i == 0 {
+			reference = block.Hash
+		}
+		require.Equal(t, reference, block.Hash, "node %d", i)
+	}
+	// no validator is a peer of another validator
+	for _, v := range nw.nodes {
+		var peers []struct {
+			ID string `json:"id"`
+		}
+		require.NoError(t, v.client.Call(&peers, "admin_peers"))
+		for _, p := range peers {
+			for _, other := range nw.nodes {
+				if other != v {
+					require.NotEqual(t, enode.PubkeyToIDV4(&other.key.PublicKey).String(), p.ID, "a validator is a peer of a validator")
+				}
+			}
+		}
+	}
+}
+
+// termNode is a node of a chain with terms: its seal key of the term 0 and, for the term 1, a seal key and a BLS key, with their proofs.
+type termNode struct {
+	seal     *ecdsa.PrivateKey
+	keyFile  string // --zbft.sealkey
+	keysFile string // --zbft.keys (the keys of the terms)
+	next     staking.TermKeyInput
+	nextSeal *ecdsa.PrivateKey
+	nextBLS  blst.SecretKey
+}
+
+func termProofs(t *testing.T, term uint64, staker common.Address, seal *ecdsa.PrivateKey, bls blst.SecretKey) staking.TermKeyInput {
+	sealAddr := crypto.PubkeyToAddress(seal.PublicKey)
+	pub := bls.PublicKey().Marshal()
+	msg := staking.TermKeyMessage(big.NewInt(chainID), term, staker, sealAddr, pub)
+	sealSig, err := crypto.Sign(crypto.Keccak256(msg), seal)
+	require.NoError(t, err)
+	return staking.TermKeyInput{Seal: sealAddr, BLS: pub, POP: bls.POPProof(msg).Marshal(), SealSig: sealSig}
+}
+
+// startTermNetwork starts a chain with terms of `termLength` blocks on the engine transport: the term 0 keys of every node are in the
+// genesis (a seal key made for it, the BLS key of the node as its BLS key, a staker key which is another BLS key), and each node has
+// the keys of the term 1 too (they are registered by a transaction, and the node takes them when the term 1 starts).
+func startTermNetwork(t *testing.T, termLength uint64) (*network, []termNode) {
+	return startTermNetworkLottery(t, termLength, false)
+}
+
+// startTermNetworkLottery is startTermNetwork with the lottery of the proposer on or off.
+func startTermNetworkLottery(t *testing.T, termLength uint64, lottery bool) (*network, []termNode) {
+	nw := newNetwork(t)
+	terms := make([]termNode, len(nw.nodes))
+	stakers := []map[string]interface{}{}
+	alloc := map[string]interface{}{}
+	for i, n := range nw.nodes {
+		seal, err := crypto.GenerateKey()
+		require.NoError(t, err)
+		keyFile := filepath.Join(nw.dir, fmt.Sprintf("seal%d", i))
+		require.NoError(t, crypto.SaveECDSA(keyFile, seal))
+		nextSeal, err := crypto.GenerateKey()
+		require.NoError(t, err)
+		nextBLS, err := blst.RandKey()
+		require.NoError(t, err)
+		keysFile := filepath.Join(nw.dir, fmt.Sprintf("keys%d.json", i))
+		writeJSON(t, keysFile, []map[string]interface{}{{
+			"term": 1, "seal": hexutil.Encode(crypto.FromECDSA(nextSeal)), "bls": hexutil.Encode(nextBLS.Marshal()),
+		}})
+		terms[i] = termNode{seal: seal, keyFile: keyFile, keysFile: keysFile, next: termProofs(t, 1, n.address, nextSeal, nextBLS), nextSeal: nextSeal, nextBLS: nextBLS}
+		first := termProofs(t, 0, n.address, seal, n.blsKey) // the BLS key of the node is the BLS key of its term key 0
+		// the key which the staker bonded with is another one: a BLS key is used once
+		stakerKey, err := blst.RandKey()
+		require.NoError(t, err)
+		sk := stakerKey.PublicKey().Marshal()
+		stakers = append(stakers, map[string]interface{}{
+			"address": n.address.Hex(), "seats": 1, "consensusKey": hexutil.Encode(sk),
+			"pop": hexutil.Encode(stakerKey.POPProof(staking.POPMessage(big.NewInt(chainID), n.address, sk)).Marshal()),
+			"termKeys": []map[string]interface{}{{
+				"seal": first.Seal.Hex(), "bls": hexutil.Encode(first.BLS), "pop": hexutil.Encode(first.POP), "sealSig": hexutil.Encode(first.SealSig),
+			}},
+		})
+		alloc[n.address.Hex()] = map[string]string{"balance": "0x100000000000000000000000000000000"}
+	}
+	genesis := filepath.Join(nw.dir, "genesis.json")
+	writeJSON(t, genesis, map[string]interface{}{
+		"config": map[string]interface{}{
+			"chainId": chainID, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
+			"byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
+			"isSmilo": true, "isGas": true, "isGasRefunded": false,
+			"zbft": map[string]interface{}{
+				"block-period": 1, "epoch-period": zbftEpochPeriod, "seat-size": seatSize, "unbonding-period": zbftUnbondingPeriod,
+				"transport": "engine", "term-length": termLength, "term-freeze": 60, "stakers": stakers,
+				"lottery": lottery, "lottery-winners": 2, "lottery-window-ms": 150,
+			},
+		},
+		"difficulty": "0x1", "gasLimit": "0x20000000", "alloc": alloc,
+	})
+	nw.nodeArgs = func(i int, n *node) []string {
+		return []string{"--zbft.sealkey", terms[i].keyFile, "--zbft.keys", terms[i].keysFile, "--zbft.payout", n.address.Hex()}
+	}
+	nw.startValidators(genesis, "eth,net,web3,personal,zbft,admin")
+	for i, n := range nw.nodes {
+		for _, other := range nw.nodes[i+1:] {
+			var added bool
+			require.NoError(t, n.client.Call(&added, "admin_addPeer", enodeOf(other)))
+		}
+	}
+	return nw, terms
+}
+
+// registerKeys is the transaction of a staker which registers a key for the next term (staking operation 0x04).
+func registerKeys(t *testing.T, nw *network, i int, term uint64, k staking.TermKeyInput, status uint64) txReceipt {
+	data := make([]byte, 0, 10+20+48+96+65)
+	data = append(data, vm.StakingOpTermKeys)
+	data = append(data, hexutil.MustDecode(fmt.Sprintf("0x%016x", term))...)
+	data = append(data, 1)
+	data = append(data, k.Seal.Bytes()...)
+	data = append(data, k.BLS...)
+	data = append(data, k.POP...)
+	data = append(data, k.SealSig...)
+	return sendAndWaitStatus(t, nw.nodes, i, map[string]interface{}{
+		"from": nw.nodes[i].address, "to": params.ZBFTStakingAddress, "data": hexutil.Encode(data), "gas": "0x7a120", "gasPrice": "0x3b9aca00",
+	}, status)
+}
+
+// A chain with terms: each node votes and proposes with a term key (a seal key and a BLS key made for it) which is not its node key and
+// not the address of its staker; the committee is made of the term keys; the fees go to the staker. The chain runs, every proposer is a
+// term key, the coinbase of a block is the staker of the key which proposed it.
+func TestZBFTTermKeys(t *testing.T) {
+	nw, terms := startTermNetwork(t, 3000)
+	waitForBlock(t, nw.nodes, 40) // past the first epoch boundary: the committee of the keys is read from the state
+	sealOf := map[common.Address]common.Address{}
+	for i, n := range nw.nodes {
+		sealOf[crypto.PubkeyToAddress(terms[i].seal.PublicKey)] = n.address // seal address -> staker
+	}
+	for number := int64(1); number <= 40; number++ {
+		var raw json.RawMessage
+		require.NoError(t, nw.nodes[0].client.Call(&raw, "eth_getBlockByNumber", hexutil.EncodeUint64(uint64(number)), false))
+		var header types.Header
+		require.NoError(t, json.Unmarshal(raw, &header))
+		signer, err := types.ECRecover(&header)
+		require.NoError(t, err)
+		staker, ok := sealOf[signer]
+		require.True(t, ok, "block %d is signed by %s which is not a term key of the genesis", number, signer.Hex())
+		require.Equal(t, staker, header.Coinbase, "block %d: the fees go to the staker of the key", number)
+		require.NotEqual(t, signer, header.Coinbase, "the term key is not the staker")
+	}
+}
+
+// The keys of the next term are registered by the stakers, and when the term changes the nodes take them: the committee of the new
+// term is made of the new keys, and the chain goes on with them. A registration with a proof made for another staker is refused.
+func TestZBFTTermRotation(t *testing.T) {
+	const termLength = 90 // three epochs: the registration closes at the block 30 (60 blocks before the term 1 which starts at 91)
+	nw, terms := startTermNetwork(t, termLength)
+	waitForBlock(t, nw.nodes, 5)
+	// a key which node 1 made for itself is not accepted from node 0 (the proof names the staker)
+	registerKeys(t, nw, 0, 1, terms[1].next, 0)
+	for i := range nw.nodes {
+		registerKeys(t, nw, i, 1, terms[i].next, 1)
+	}
+	// a second registration of the same key is refused
+	registerKeys(t, nw, 0, 1, terms[0].next, 0)
+
+	// the term 1 starts at 91: the blocks after it are signed by the new keys, and the first term-0 epoch boundaries went before
+	waitForBlock(t, nw.nodes, 60) // a wait is 90 seconds and a block takes one: 95 blocks in one wait have no margin on a loaded machine
+	waitForBlock(t, nw.nodes, 100)
+	newSeals := map[common.Address]common.Address{}
+	oldSeals := map[common.Address]bool{}
+	for i, n := range nw.nodes {
+		newSeals[terms[i].next.Seal] = n.address
+		oldSeals[crypto.PubkeyToAddress(terms[i].seal.PublicKey)] = true
+	}
+	for number := uint64(1); number <= 100; number++ {
+		var raw json.RawMessage
+		require.NoError(t, nw.nodes[0].client.Call(&raw, "eth_getBlockByNumber", hexutil.EncodeUint64(number), false))
+		var header types.Header
+		require.NoError(t, json.Unmarshal(raw, &header))
+		signer, err := types.ECRecover(&header)
+		require.NoError(t, err)
+		if number <= termLength {
+			require.True(t, oldSeals[signer], "block %d is signed by %s: a key of the term 0 is expected", number, signer.Hex())
+		} else {
+			staker, ok := newSeals[signer]
+			require.True(t, ok, "block %d is signed by %s: a key of the term 1 is expected", number, signer.Hex())
+			require.Equal(t, staker, header.Coinbase)
+		}
+	}
+	checkZBFTChain(t, nw.nodes, 40)
+}
+
+// With the lottery of the proposer, the members which win the ticket of a round propose next to the proposer of the round and the
+// members prevote the best ticket: the chain goes on at the pace of the chain with a single proposer, every member's blocks are in it,
+// and the blocks are signed by the term keys.
+func TestZBFTLottery(t *testing.T) {
+	nw, terms := startTermNetworkLottery(t, 3000, true)
+	start := time.Now()
+	waitForBlock(t, nw.nodes, 60)
+	elapsed := time.Since(start)
+	require.Less(t, elapsed.Seconds(), 150.0, "60 blocks with the lottery took too long")
+	sealOf := map[common.Address]common.Address{}
+	for i, n := range nw.nodes {
+		sealOf[crypto.PubkeyToAddress(terms[i].seal.PublicKey)] = n.address
+	}
+	proposers := map[common.Address]int{}
+	for number := int64(1); number <= 60; number++ {
+		var raw json.RawMessage
+		require.NoError(t, nw.nodes[0].client.Call(&raw, "eth_getBlockByNumber", hexutil.EncodeUint64(uint64(number)), false))
+		var header types.Header
+		require.NoError(t, json.Unmarshal(raw, &header))
+		signer, err := types.ECRecover(&header)
+		require.NoError(t, err)
+		_, ok := sealOf[signer]
+		require.True(t, ok, "block %d is signed by %s which is not a term key", number, signer.Hex())
+		proposers[signer]++
+	}
+	require.Len(t, proposers, len(nw.nodes), "every member proposed some block: %v", proposers)
+	// the lottery engaged: more proposals were sent than blocks were made (the winners propose next to the proposer of the round)
+	sent := 0
+	for _, n := range nw.nodes {
+		logs, err := os.ReadFile(filepath.Join(n.dir, "geth.log"))
+		require.NoError(t, err)
+		sent += strings.Count(string(logs), "MessageEvent(Proposal): Sent")
+	}
+	require.Greater(t, sent, 60*3/2, "proposals sent by the %d nodes: the lottery did not add proposals", len(nw.nodes))
+	t.Logf("proposals sent: %d for 60 blocks", sent)
+	// every node has the same chain
+	var want common.Hash
+	for i, n := range nw.nodes {
+		var raw map[string]interface{}
+		require.NoError(t, n.client.Call(&raw, "eth_getBlockByNumber", "0x3c", false))
+		h := common.HexToHash(raw["hash"].(string))
+		if i == 0 {
+			want = h
+		}
+		require.Equal(t, want, h, "node %d has another block 60", i)
+	}
+}
+
+// A term key which signs two prevotes for the same round is punished: anybody sends the evidence to the staking account, the staker has
+// the debt of 10% of its stake, is jailed for two terms, the key is guilty, and the reporter earns a share. The committee has four members
+// here, so the chain keeps the guilty key in the committee (a committee of three is not one) and goes on past the next epoch.
+func TestZBFTEquivocationEvidence(t *testing.T) {
+	nw, terms := startTermNetwork(t, 3000)
+	waitForBlock(t, nw.nodes, 12)
+	accused, reporter := 1, 0
+	seal := crypto.PubkeyToAddress(terms[accused].seal.PublicKey)
+	// the evidence is for a block which is made and not older than the unbonding period (10 blocks here)
+	var head hexutil.Uint64
+	require.NoError(t, nw.nodes[0].client.Call(&head, "eth_blockNumber"))
+	height := uint64(head) - 1
+	statement := func(value common.Hash) staking.Statement {
+		in := message.VoteSignatureInput(height, 0, message.PrevoteCode, value)
+		// the BLS key of the term key 0 of a node is its node key (startTermNetwork)
+		return staking.Statement{Code: message.PrevoteCode, Height: height, Round: 0, Value: value, Sig: nw.nodes[accused].blsKey.Sign(in[:]).Marshal()}
+	}
+	ev := staking.EvidenceFor(seal, statement(common.Hash{1}), statement(common.Hash{2}))
+	raw, err := staking.EncodeEvidence(ev)
+	require.NoError(t, err)
+	data := append([]byte{vm.StakingOpEvidence}, raw...)
+	send := func(from int, data []byte, status uint64) {
+		sendAndWaitStatus(t, nw.nodes, from, map[string]interface{}{
+			"from": nw.nodes[from].address, "to": params.ZBFTStakingAddress, "data": hexutil.Encode(data), "gas": "0x100000", "gasPrice": "0x3b9aca00",
+		}, status)
+	}
+
+	// a statement which is not signed by the key is refused, with no effect
+	bad := staking.EvidenceFor(seal, statement(common.Hash{1}), statement(common.Hash{2}))
+	bad.B.Value = common.Hash{3}
+	badRaw, _ := staking.EncodeEvidence(bad)
+	send(reporter, append([]byte{vm.StakingOpEvidence}, badRaw...), 0)
+	var info map[string]interface{}
+	require.NoError(t, nw.nodes[0].client.Call(&info, "zbft_getStaker", nw.nodes[accused].address))
+	require.Equal(t, "0x0", info["debtEquivocation"], "no penalty for a bad evidence")
+
+	send(reporter, data, 1)
+	require.NoError(t, nw.nodes[0].client.Call(&info, "zbft_getStaker", nw.nodes[accused].address))
+	// one seat of the seat size: 10% of it
+	want := new(big.Int).Div(big.NewInt(seatSize), big.NewInt(10))
+	require.Equal(t, hexutil.EncodeBig(want), info["debtEquivocation"])
+	require.Equal(t, float64(2), info["jailedUntilTerm"])
+	var guilty bool
+	require.NoError(t, nw.nodes[0].client.Call(&guilty, "zbft_isGuilty", seal))
+	require.True(t, guilty)
+	var rep map[string]interface{}
+	require.NoError(t, nw.nodes[0].client.Call(&rep, "zbft_getStaker", nw.nodes[reporter].address))
+	require.Equal(t, hexutil.EncodeBig(new(big.Int).Div(want, big.NewInt(10))), rep["reward"], "the reporter earns 10% of the penalty")
+	// the same key is not punished twice
+	send(reporter, data, 0)
+
+	// the chain goes on past the next epoch boundary with the committee it has
+	waitForBlock(t, nw.nodes, 2*zbftEpochPeriod+5)
+	var committee struct{ Members []interface{} }
+	require.NoError(t, nw.nodes[0].client.Call(&committee, "zbft_getCommittee", hexutil.EncodeUint64(2*zbftEpochPeriod+3)))
+	require.Len(t, committee.Members, 4)
+}
+
+// The beacon: every member reveals in its window of the epoch, the reveals are in the headers of the blocks and in the state, the seed of the
+// epoch two ahead is made from them (it is not the fallback seed), nobody is fined, and all the nodes agree.
+func TestZBFTBeacon(t *testing.T) {
+	nw, _ := startTermNetwork(t, 3000)
+	waitForBlock(t, nw.nodes, 45) // one block a second: a wait is 90 seconds at most
+	waitForBlock(t, nw.nodes, 95) // the epochs 0, 1 and 2 (30 blocks each) are over at 90
+	byEpoch := map[uint64]map[uint64]bool{}
+	for number := uint64(1); number <= 95; number++ {
+		var raw json.RawMessage
+		require.NoError(t, nw.nodes[0].client.Call(&raw, "eth_getBlockByNumber", hexutil.EncodeUint64(number), false))
+		var header types.Header
+		require.NoError(t, json.Unmarshal(raw, &header))
+		if header.Reveal == nil {
+			continue
+		}
+		epoch := (number - 1) / zbftEpochPeriod
+		require.Less(t, header.Reveal.Index, uint64(len(nw.nodes)))
+		// the reveal is in the window of its member: 30 blocks, 4 members, windows of 7 (the last takes 9)
+		window, ok := staking.RevealWindow(zbftEpochPeriod, number, len(nw.nodes))
+		require.True(t, ok)
+		require.Equal(t, window, header.Reveal.Index, "block %d", number)
+		if byEpoch[epoch] == nil {
+			byEpoch[epoch] = map[uint64]bool{}
+		}
+		require.False(t, byEpoch[epoch][header.Reveal.Index], "the member %d revealed twice in the epoch %d", header.Reveal.Index, epoch)
+		byEpoch[epoch][header.Reveal.Index] = true
+	}
+	for epoch := uint64(0); epoch < 3; epoch++ {
+		require.Len(t, byEpoch[epoch], len(nw.nodes), "every member revealed in the epoch %d: %v", epoch, byEpoch[epoch])
+	}
+	// the seeds: the same on every node, all different, and the ones made from reveals
+	var seeds []common.Hash
+	for epoch := uint64(0); epoch <= 4; epoch++ {
+		var first beaconInfo
+		for i, n := range nw.nodes {
+			var info beaconInfo
+			require.NoError(t, n.client.Call(&info, "zbft_getBeacon", epoch))
+			require.True(t, info.Known, "the seed of the epoch %d", epoch)
+			if i == 0 {
+				first = info
+				seeds = append(seeds, info.Seed)
+			} else {
+				require.Equal(t, first.Seed, info.Seed, "node %d, epoch %d", i, epoch)
+			}
+		}
+	}
+	for i := range seeds {
+		for j := i + 1; j < len(seeds); j++ {
+			require.NotEqual(t, seeds[i], seeds[j], "the seeds of the epochs %d and %d", i, j)
+		}
+	}
+	// nobody missed: no debt and no miss in a row
+	for _, n := range nw.nodes {
+		var info map[string]interface{}
+		require.NoError(t, nw.nodes[0].client.Call(&info, "zbft_getStaker", n.address))
+		require.Equal(t, "0x0", info["debtReveal"], "debt of %s", n.address.Hex())
+	}
+	checkZBFTChain(t, nw.nodes, 30)
+}
+
+type beaconInfo struct {
+	Seed    common.Hash `json:"seed"`
+	Known   bool        `json:"known"`
+	Reveals []uint64    `json:"reveals"`
+}
+
+// The social recovery: two of the four members are gone for good and the quorum is lost, the chain halts. The operators of the others put a
+// recovery fork in the config: from the block above the head the committee is the member which is alive, the dead stakers are jailed, and
+// the chain goes on to the end of the epoch.
+func TestZBFTRecovery(t *testing.T) {
+	nw, terms := startTermNetwork(t, 3000)
+	waitForBlock(t, nw.nodes, 35)
+	nw.nodes[2].stopGeth()
+	nw.nodes[3].stopGeth()
+
+	// it halts: no block for a while
+	time.Sleep(6 * time.Second)
+	var head [2]uint64
+	for i := range head {
+		var err error
+		head[i], err = blockNumber(nw.nodes[i].client)
+		require.NoError(t, err)
+	}
+	time.Sleep(10 * time.Second)
+	for i := range head {
+		now, err := blockNumber(nw.nodes[i].client)
+		require.NoError(t, err)
+		require.Equal(t, head[i], now, "node %d made a block without the quorum", i)
+	}
+	fork := head[0]
+	if head[1] > fork {
+		fork = head[1]
+	}
+	fork++ // above the head of every node that is alive
+
+	// the config of the fork: the member which is alive (the term key of node 0), and the stakers which are not
+	var genesis map[string]interface{}
+	raw, err := os.ReadFile(filepath.Join(nw.dir, "genesis.json"))
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &genesis))
+	zbftCfg := genesis["config"].(map[string]interface{})["zbft"].(map[string]interface{})
+	zbftCfg["recovery-forks"] = []map[string]interface{}{{
+		"block": fork,
+		"members": []map[string]interface{}{{
+			"address": crypto.PubkeyToAddress(terms[0].seal.PublicKey).Hex(), "consensusKey": hexutil.Encode(nw.nodes[0].blsKey.PublicKey().Marshal()),
+		}},
+		"eject": []string{nw.nodes[2].address.Hex(), nw.nodes[3].address.Hex()},
+	}}
+	recovered := filepath.Join(nw.dir, "genesis-recovery.json")
+	writeJSON(t, recovered, genesis)
+	nw.restartGeth(0, recovered)
+	nw.restartGeth(1, recovered)
+	// the peers are not kept over a restart (no discovery, no static nodes): the node which is not in the committee follows the member
+	var linked bool
+	require.NoError(t, nw.nodes[1].client.Call(&linked, "admin_addPeer", enodeOf(nw.nodes[0])))
+
+	// the chain goes on past the fork block, to the end of the epoch (60), with the one member
+	last := nw.nodes[:2]
+	waitForBlock(t, last, 58)
+	seal := crypto.PubkeyToAddress(terms[0].seal.PublicKey)
+	for number := fork; number <= 58; number++ {
+		var raw json.RawMessage
+		require.NoError(t, last[1].client.Call(&raw, "eth_getBlockByNumber", hexutil.EncodeUint64(number), false))
+		var header types.Header
+		require.NoError(t, json.Unmarshal(raw, &header))
+		signer, err := types.ECRecover(&header)
+		require.NoError(t, err)
+		require.Equal(t, seal, signer, "block %d", number)
+	}
+	var committee struct{ Members []interface{} }
+	require.NoError(t, last[1].client.Call(&committee, "zbft_getCommittee", hexutil.EncodeUint64(fork)))
+	require.Len(t, committee.Members, 1)
+	// before the fork the committee was the four
+	require.NoError(t, last[1].client.Call(&committee, "zbft_getCommittee", hexutil.EncodeUint64(fork-1)))
+	require.Len(t, committee.Members, 4)
+	// the dead stakers are jailed until the term 2 (the term 0 and the two terms of the penalty), the live ones are not
+	for i, want := range []float64{0, 0, 2, 2} {
+		var info map[string]interface{}
+		require.NoError(t, last[0].client.Call(&info, "zbft_getStaker", nw.nodes[i].address))
+		require.Equal(t, want, info["jailedUntilTerm"], "node %d", i)
+	}
+	// both nodes agree on the chain
+	var a, b types.Header
+	for i, h := range []*types.Header{&a, &b} {
+		var raw json.RawMessage
+		require.NoError(t, last[i].client.Call(&raw, "eth_getBlockByNumber", hexutil.EncodeUint64(58), false))
+		require.NoError(t, json.Unmarshal(raw, h))
+	}
+	require.Equal(t, a.Hash(), b.Hash())
+
+	// a node which is new syncs the chain from the genesis through the fork: it verifies the headers of the epoch of the recovery in
+	// batches, against the committee of the fork
+	late := startRelay(t, nw, recovered, "late")
+	var added bool
+	require.NoError(t, late.client.Call(&added, "admin_addPeer", enodeOf(nw.nodes[0])))
+	waitForBlock(t, []*node{late}, 58)
+	var l types.Header
+	var rawLate json.RawMessage
+	require.NoError(t, late.client.Call(&rawLate, "eth_getBlockByNumber", hexutil.EncodeUint64(58), false))
+	require.NoError(t, json.Unmarshal(rawLate, &l))
+	require.Equal(t, a.Hash(), l.Hash(), "the node which synced has the chain of the recovery")
+}

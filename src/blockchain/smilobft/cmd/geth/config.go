@@ -36,8 +36,8 @@ import (
 
 	"github.com/ethereum/go-ethereum/metrics"
 	"go-smilo/src/blockchain/smilobft/cmd/utils"
-	"go-smilo/src/blockchain/smilobft/crypto/kzg4844"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
+	"go-smilo/src/blockchain/smilobft/crypto/kzg4844"
 	"go-smilo/src/blockchain/smilobft/eth/ethconfig"
 	"go-smilo/src/blockchain/smilobft/internal/ethapi"
 	"go-smilo/src/blockchain/smilobft/node"
@@ -345,7 +345,7 @@ func smiloValidateConsensus(backend ethapi.Backend) {
 		return
 	}
 	config := backend.ChainConfig()
-	if config.Sport == nil && config.Istanbul == nil && config.SportDAO == nil && config.Tendermint == nil && config.Clique == nil && config.QBFT == nil && config.HotStuff == nil && config.Raft == nil && config.Jolteon == nil && config.MonadBFT == nil && config.FastHotStuff == nil && config.PoW == nil {
+	if config.Sport == nil && config.Istanbul == nil && config.SportDAO == nil && config.Tendermint == nil && config.Clique == nil && config.QBFT == nil && config.HotStuff == nil && config.Raft == nil && config.Jolteon == nil && config.MonadBFT == nil && config.FastHotStuff == nil && config.ZBFT == nil && config.PoW == nil {
 		log.Warn("Consensus not specified")
 	}
 }

@@ -102,6 +102,15 @@ func ParseACNV4(rawurl string) (*Node, error) {
 	return parseV4Proto(rawurl, rs.resolveFunc, acnProtoParams)
 }
 
+// errNoHostNames is returned by ParseACNV4NoResolve for a host which is not an IP address.
+var errNoHostNames = errors.New("a host name is not accepted, use an IP address")
+
+// ParseACNV4NoResolve is ParseACNV4 for the consensus of a chain: the result must be the same on every node at every time, so
+// a host name (which needs the resolver) is refused: the host of the url and the one of the acn endpoint are IP addresses.
+func ParseACNV4NoResolve(rawurl string) (*Node, error) {
+	return parseV4Proto(rawurl, func(string) ([]net.IP, error) { return nil, errNoHostNames }, acnProtoParams)
+}
+
 // ParseV4NoResolve returns a node object without attempting to resolve a host name. Useful to read an enode string.
 func ParseV4NoResolve(rawurl string) (*Node, error) {
 	// resolveFunc is dummy as we are only looking to parse the enode via ParseV4CustomResolve.

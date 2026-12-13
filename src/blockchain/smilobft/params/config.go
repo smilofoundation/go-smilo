@@ -24,9 +24,11 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/log"
 	"golang.org/x/crypto/sha3"
 
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/params/forks"
 )
 
@@ -617,6 +619,7 @@ type ChainConfig struct {
 	Jolteon                *JolteonConfig           `json:"jolteon,omitempty"`
 	MonadBFT               *MonadBFTConfig          `json:"monadbft,omitempty"`
 	FastHotStuff           *FastHotStuffConfig      `json:"fasthotstuff,omitempty"`
+	ZBFT                   *ZBFTConfig              `json:"zbft,omitempty"`
 	PoW                    *PoWConfig               `json:"pow,omitempty"`
 	SportDAO               *SportDAOConfig          `json:"sportdao,omitempty"`
 
@@ -1043,6 +1046,332 @@ func (c *MonadBFTConfig) String() string {
 	return "monadbft"
 }
 
+// ZBFTConfig is the consensus engine config for ZBFT (consensus/zbft, issue 252): the Tendermint algorithm with native
+// staking in seats of the native coin (no Autonity contract, no operator key, no mint). The stakers of the genesis make the
+// first committee; later stakers bond with a transaction to the staking account (params.ZBFTStakingAddress).
+type ZBFTConfig struct {
+	BlockPeriod    uint64 `json:"block-period"`    // The least time between two blocks, in seconds (default 1)
+	RequestTimeout uint64 `json:"request-timeout"` // Not used by the core yet (the timeouts of the round are the ones of Tendermint)
+	EpochPeriod    uint64 `json:"epoch-period"`    // The number of blocks of an epoch (default 1800)
+	// Transport is how the consensus messages travel: "acn" (default: the consensus network between the members of the committee,
+	// from the enodes of the staking state) or "engine" (the engine channel of the eth protocol, `zbft/1`: to the committee peers
+	// found by address, with no consensus network).
+	Transport string `json:"transport,omitempty"`
+
+	SeatSize         *big.Int `json:"seat-size"`          // the coin of one seat, in wei
+	UnbondingPeriod  uint64   `json:"unbonding-period"`   // the blocks between an unbond and the release of its coin
+	MaxCommitteeSize uint64   `json:"max-committee-size"` // at most this many stakers are in the committee (default 100)
+	// TermLength is the blocks of a term, a multiple of the epoch period; 0: no terms (the committee is made of the stakers, with
+	// the keys they bonded with). With terms each seat has a key registered for the term (consensus/zbft/staking/termkeys.go) and the
+	// committee is made of these keys, one vote each. TermFreeze is how many blocks before a term the registration of its keys
+	// closes (default two epochs).
+	TermLength uint64 `json:"term-length,omitempty"`
+	TermFreeze uint64 `json:"term-freeze,omitempty"`
+	// Lottery turns on the lottery of the proposer (consensus/zbft/core/lottery.go): each member of the committee has a VRF ticket for
+	// each round, and the members whose ticket is below the threshold propose next to the proposer of the round (who is always
+	// allowed, so a round is never without a proposal); the members prevote the proposal with the smallest ticket. Nobody knows who
+	// can propose before the parent block exists, so the proposer cannot be attacked ahead. Needs terms (the seal key is the key of
+	// the VRF). LotteryWinners is the number of members who win in expectation (default 2), LotteryWindowMS how long a member waits
+	// for other proposals after the first one (default 200).
+	// The penalties, in basis points of the stake of the staker (seats and unbonding queue): SlashEquivocationBps for a proof of
+	// two signed statements of a key for the same height and round (default 1000), SlashRevealBps for each missed reveal of the
+	// beacon (default 10). ReporterShareBps is the share of an equivocation penalty which is the reward of the reporter (default
+	// 1000), paid from the penalty when it is burned. JailTerms is how many terms a guilty staker is out of the committee (default 2).
+	SlashEquivocationBps uint64 `json:"slash-equivocation-bps,omitempty"`
+	SlashRevealBps       uint64 `json:"slash-reveal-bps,omitempty"`
+	ReporterShareBps     uint64 `json:"reporter-share-bps,omitempty"`
+	JailTerms            uint64 `json:"jail-terms,omitempty"`
+
+	Lottery         bool   `json:"lottery,omitempty"`
+	LotteryWinners  uint64 `json:"lottery-winners,omitempty"`
+	LotteryWindowMS uint64 `json:"lottery-window-ms,omitempty"`
+
+	// RecoveryForks are the social recovery of a chain whose committee cannot make blocks (more than a third of it is gone for good):
+	// the operators agree on the block right after the highest head of the nodes which are alive and put a fork in the config of all the nodes, with the members
+	// which are alive. From that height to the end of its epoch the committee is the one of the fork, and the stakers it lists are
+	// jailed (they are out of the draw of the next epochs). Needs terms. A recovery changes what the chain replays to: it is a hard fork.
+	RecoveryForks []ZBFTRecoveryFork `json:"recovery-forks,omitempty"`
+
+	// Stakers are the stakers of the genesis block. Their coin is the balance of the staking account of the genesis (seats x
+	// seat size, taken from nothing: it is the initial stake), so the alloc of the genesis must not give coin to it.
+	Stakers []ZBFTStaker `json:"stakers"`
+}
+
+// ZBFTRecoveryFork replaces the committee from its Block to the end of the epoch which holds it, and jails the stakers it lists.
+type ZBFTRecoveryFork struct {
+	Block   uint64               `json:"block"`
+	Members []ZBFTRecoveryMember `json:"members"` // one, or at least four
+	Eject   []common.Address     `json:"eject,omitempty"`
+}
+
+// ZBFTRecoveryMember is a member of the committee of a recovery: the seal address of its term key and its BLS key (48 bytes).
+type ZBFTRecoveryMember struct {
+	Address      common.Address `json:"address"`
+	ConsensusKey hexutil.Bytes  `json:"consensusKey"`
+}
+
+// RecoveryAt is the recovery fork which holds the committee of a height: the last fork whose block is above the first block of the epoch
+// (epochBlock is the last block of the epoch before) and not above the height. nil if there is none.
+func (c *ZBFTConfig) RecoveryAt(height, epochBlock uint64) *ZBFTRecoveryFork {
+	if c == nil {
+		return nil
+	}
+	var found *ZBFTRecoveryFork
+	for i := range c.RecoveryForks {
+		f := &c.RecoveryForks[i]
+		if f.Block > epochBlock && f.Block <= height {
+			found = f
+		}
+	}
+	return found
+}
+
+// RecoveryAtBlock is the fork which starts at the block, if any.
+func (c *ZBFTConfig) RecoveryAtBlock(block uint64) *ZBFTRecoveryFork {
+	if c == nil {
+		return nil
+	}
+	for i := range c.RecoveryForks {
+		if c.RecoveryForks[i].Block == block {
+			return &c.RecoveryForks[i]
+		}
+	}
+	return nil
+}
+
+// ZBFTTermKey is a key of a term, with its proofs (consensus/zbft/staking.TermKeyMessage).
+type ZBFTTermKey struct {
+	Seal    common.Address `json:"seal"`
+	BLS     hexutil.Bytes  `json:"bls"`
+	POP     hexutil.Bytes  `json:"pop"`
+	SealSig hexutil.Bytes  `json:"sealSig"`
+}
+
+// ZBFTStaker is a staker of the genesis.
+type ZBFTStaker struct {
+	Address      common.Address `json:"address"`
+	Seats        uint64         `json:"seats"`
+	ConsensusKey hexutil.Bytes  `json:"consensusKey"` // the public key of the BLS consensus key, 48 bytes
+	POP          hexutil.Bytes  `json:"pop"`          // the proof of possession of the key, 96 bytes (consensus/zbft/staking.POPMessage)
+	// TermKeys are the keys of the term 0 of the staker when the chain has terms (at least one, at most its seats).
+	TermKeys []ZBFTTermKey `json:"termKeys,omitempty"`
+	Enode    string        `json:"enode"` // with the endpoint of the consensus network (the acn query)
+}
+
+// DefaultZBFTMaxCommitteeSize is the size of the committee when the config has none.
+const DefaultZBFTMaxCommitteeSize = 100
+
+// Check refuses a config which cannot tolerate a fault (two or three stakers), lists an address or a key twice, has no seat
+// size, or has a staker with a key or a proof of the wrong size. The proofs and the enodes are checked by the genesis builder.
+// Slashing are the penalties of the chain with the defaults: equivocation, missed reveal, reporter share (basis points) and jail terms.
+func (c *ZBFTConfig) Slashing() (equivocation, reveal, reporter, jailTerms uint64) {
+	equivocation, reveal, reporter, jailTerms = c.SlashEquivocationBps, c.SlashRevealBps, c.ReporterShareBps, c.JailTerms
+	if equivocation == 0 {
+		equivocation = 1000
+	}
+	if reveal == 0 {
+		reveal = 10
+	}
+	if reporter == 0 {
+		reporter = 1000
+	}
+	if jailTerms == 0 {
+		jailTerms = 2
+	}
+	return
+}
+
+// LotteryParams are the expected number of winners of the lottery of a round and the window of the collection, with the defaults.
+func (c *ZBFTConfig) LotteryParams() (winners uint64, windowMS uint64) {
+	winners, windowMS = c.LotteryWinners, c.LotteryWindowMS
+	if winners == 0 {
+		winners = 2
+	}
+	if windowMS == 0 {
+		windowMS = 200
+	}
+	return
+}
+
+// EngineTransport says whether the consensus messages go over the engine channel of the eth protocol.
+func (c *ZBFTConfig) EngineTransport() bool {
+	return c != nil && c.Transport == "engine"
+}
+
+func (c *ZBFTConfig) Check() error {
+	if c.SlashEquivocationBps > 10000 || c.SlashRevealBps > 10000 || c.ReporterShareBps > 10000 {
+		return fmt.Errorf("zbft: a penalty or a share is above 100%% (10000 basis points)")
+	}
+	if c.Lottery && c.TermLength == 0 {
+		return fmt.Errorf("zbft: the lottery needs terms (term-length): its key is the seal key of the term")
+	}
+	if c.TermLength > 0 {
+		period := c.EpochPeriod
+		if period == 0 {
+			period = 1800
+		}
+		if c.TermLength%period != 0 {
+			return fmt.Errorf("zbft: term-length %d is not a multiple of the epoch period %d", c.TermLength, period)
+		}
+		if !c.EngineTransport() {
+			return errors.New("zbft: terms need the engine transport (transport: engine): the reveals of the beacon travel on its channel")
+		}
+		// the seed of the first epoch of a term is known one epoch before it begins: the keys must be closed by then, or a registrant
+		// could grind its keys against the seed
+		if c.TermFreezeBlocks() < period {
+			return fmt.Errorf("zbft: term-freeze %d is shorter than the epoch period %d: the seed of the term would be known before the registration closes", c.TermFreezeBlocks(), period)
+		}
+		if c.TermFreezeBlocks() >= c.TermLength {
+			return fmt.Errorf("zbft: term-freeze %d is not shorter than the term %d", c.TermFreezeBlocks(), c.TermLength)
+		}
+	} else if c.TermFreeze != 0 {
+		return errors.New("zbft: term-freeze without term-length")
+	}
+	if len(c.RecoveryForks) > 0 {
+		if !c.Terms() {
+			return errors.New("zbft: recovery-forks need terms")
+		}
+		last := uint64(0)
+		for i, f := range c.RecoveryForks {
+			if f.Block == 0 || f.Block <= last {
+				return fmt.Errorf("zbft: recovery fork %d: the blocks must be above 0 and ascending", i)
+			}
+			last = f.Block
+			if n := len(f.Members); n != 1 && n < 4 {
+				return fmt.Errorf("zbft: recovery fork %d has %d members, a BFT network needs one or at least four", i, n)
+			}
+			seen := map[common.Address]bool{}
+			keys := map[string]bool{}
+			for _, m := range f.Members {
+				if m.Address == (common.Address{}) || seen[m.Address] {
+					return fmt.Errorf("zbft: recovery fork %d lists the address %s twice or the zero address", i, m.Address.Hex())
+				}
+				seen[m.Address] = true
+				if len(m.ConsensusKey) != 48 || keys[string(m.ConsensusKey)] {
+					return fmt.Errorf("zbft: recovery fork %d: the key of %s is not 48 bytes or is used twice", i, m.Address.Hex())
+				}
+				if _, err := blst.PublicKeyFromBytes(m.ConsensusKey); err != nil {
+					return fmt.Errorf("zbft: recovery fork %d: the key of %s is not a BLS public key: %w", i, m.Address.Hex(), err)
+				}
+				keys[string(m.ConsensusKey)] = true
+			}
+		}
+	}
+	if c.Transport != "" && c.Transport != "acn" && c.Transport != "engine" {
+		return fmt.Errorf("zbft: transport %q is not acn or engine", c.Transport)
+	}
+	if c.SeatSize == nil || c.SeatSize.Sign() <= 0 {
+		return errors.New("zbft: seat-size is needed (the coin of one seat, in wei)")
+	}
+	if n := len(c.Stakers); n != 1 && n < 4 {
+		return fmt.Errorf("zbft: the genesis needs one staker or at least four, it has %d", n)
+	}
+	addrs := map[common.Address]bool{}
+	keys := map[string]bool{}
+	sealKeys := map[common.Address]bool{}
+	for i, m := range c.Stakers {
+		if m.Address == (common.Address{}) {
+			return fmt.Errorf("zbft: the staker %d has the zero address", i)
+		}
+		if addrs[m.Address] {
+			return fmt.Errorf("zbft: the address %s is listed twice", m.Address.Hex())
+		}
+		addrs[m.Address] = true
+		if m.Seats == 0 {
+			return fmt.Errorf("zbft: the staker %s has no seats", m.Address.Hex())
+		}
+		if len(m.ConsensusKey) != 48 {
+			return fmt.Errorf("zbft: the consensus key of %s is %d bytes, a BLS public key has 48", m.Address.Hex(), len(m.ConsensusKey))
+		}
+		if len(m.POP) != 96 {
+			return fmt.Errorf("zbft: the proof of possession of %s is %d bytes, it has 96", m.Address.Hex(), len(m.POP))
+		}
+		if keys[string(m.ConsensusKey)] {
+			return fmt.Errorf("zbft: the consensus key of %s is used twice", m.Address.Hex())
+		}
+		keys[string(m.ConsensusKey)] = true
+		if c.Terms() {
+			if len(m.TermKeys) == 0 || uint64(len(m.TermKeys)) > m.Seats {
+				return fmt.Errorf("zbft: the staker %s has %d term keys for %d seats: at least one, at most its seats", m.Address.Hex(), len(m.TermKeys), m.Seats)
+			}
+			for _, k := range m.TermKeys {
+				if len(k.BLS) != 48 || len(k.POP) != 96 || len(k.SealSig) != 65 {
+					return fmt.Errorf("zbft: a term key of %s has a wrong size (bls 48, pop 96, sealSig 65)", m.Address.Hex())
+				}
+				if sealKeys[k.Seal] || keys[string(k.BLS)] {
+					return fmt.Errorf("zbft: a term key of %s is used twice", m.Address.Hex())
+				}
+				sealKeys[k.Seal] = true
+				keys[string(k.BLS)] = true
+			}
+		} else if len(m.TermKeys) != 0 {
+			return fmt.Errorf("zbft: the staker %s has term keys but the chain has no terms (term-length)", m.Address.Hex())
+		}
+		if c.EngineTransport() {
+			if m.Enode != "" {
+				return fmt.Errorf("zbft: the staker %s has an enode: with the engine transport the chain keeps none", m.Address.Hex())
+			}
+		} else if m.Enode == "" {
+			return fmt.Errorf("zbft: the staker %s has no enode", m.Address.Hex())
+		}
+	}
+	return nil
+}
+
+// Terms says whether the chain has terms with keys of their own.
+func (c *ZBFTConfig) Terms() bool { return c != nil && c.TermLength > 0 }
+
+// EpochPeriodBlocks is the blocks of an epoch, with the default.
+func (c *ZBFTConfig) EpochPeriodBlocks() uint64 {
+	if c.EpochPeriod == 0 {
+		return 1800
+	}
+	return c.EpochPeriod
+}
+
+// TermFreezeBlocks is how many blocks before a term the registration of its keys closes.
+func (c *ZBFTConfig) TermFreezeBlocks() uint64 {
+	if c.TermFreeze != 0 {
+		return c.TermFreeze
+	}
+	period := c.EpochPeriod
+	if period == 0 {
+		period = 1800
+	}
+	return 2 * period
+}
+
+// MaxCommittee is the size of the committee, with the default.
+func (c *ZBFTConfig) MaxCommittee() int {
+	if c.MaxCommitteeSize == 0 {
+		return DefaultZBFTMaxCommitteeSize
+	}
+	return int(c.MaxCommitteeSize)
+}
+
+// CheckZBFT refuses a chain which cannot pay the tip of a transaction to the miner (isGasRefunded) and a chain which has
+// the contracts of Tendermint next to the native staking.
+func (c *ChainConfig) CheckZBFT() error {
+	if c.ZBFT == nil {
+		return nil
+	}
+	if err := c.ZBFT.Check(); err != nil {
+		return err
+	}
+	if c.IsGasRefunded {
+		return errors.New("zbft: isGasRefunded must be false: with it the tip of a transaction goes back to its sender and nothing is left to pay (rewards are the fees)")
+	}
+	if c.Tendermint != nil || c.AutonityContractConfig != nil {
+		return errors.New("zbft: a ZBFT chain has no Autonity contract")
+	}
+	return nil
+}
+
+// String implements the stringer interface, returning the consensus engine details.
+func (c *ZBFTConfig) String() string {
+	return "zbft"
+}
+
 // TendermintConfig is the consensus engine configs for Tendermint based sealing.
 type TendermintConfig struct {
 	Epoch          uint64 `json:"epoch"`  // Epoch length to reset votes and checkpoint
@@ -1080,6 +1409,8 @@ func (c *ChainConfig) String() string {
 		engine = c.MonadBFT
 	case c.FastHotStuff != nil:
 		engine = c.FastHotStuff
+	case c.ZBFT != nil:
+		engine = c.ZBFT
 	case c.PoW != nil:
 		engine = c.PoW
 	case c.SportDAO != nil:
@@ -1973,4 +2304,10 @@ func (c *ChainConfig) Rules(num *big.Int, isMerge bool, timestamp uint64) Rules 
 		IsEIP3860:        c.IsEIP3860(num, timestamp),
 		IsClassic:        c.IsClassic(),
 	}
+}
+
+// IsEpochChain tells whether the chain has the engines which end an epoch with a committee in the header (the Tendermint
+// family): Tendermint, and ZBFT.
+func (c *ChainConfig) IsEpochChain() bool {
+	return c.Tendermint != nil || c.ZBFT != nil
 }

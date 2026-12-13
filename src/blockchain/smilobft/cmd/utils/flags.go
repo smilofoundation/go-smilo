@@ -24,6 +24,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"go-smilo/src/blockchain/smilobft/accounts/abi/bind/backends"
 	"go-smilo/src/blockchain/smilobft/consensus/acn"
+	zbftacn "go-smilo/src/blockchain/smilobft/consensus/zbft/acn"
 	"go-smilo/src/blockchain/smilobft/core/txpool/blobpool"
 	"go-smilo/src/blockchain/smilobft/crypto/autcrypto"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
@@ -857,6 +858,18 @@ var (
 		Name:  "nodekey",
 		Usage: "P2P node key file (the node key only: a Tendermint node takes both keys from --autonitykeys)",
 	}
+	ZBFTSealKeyFlag = &cli.StringFlag{
+		Name:  "zbft.sealkey",
+		Usage: "ZBFT: file of the seal key of the term key of this node (the member of the committee is this key; default: the node key)",
+	}
+	ZBFTKeysFlag = &cli.StringFlag{
+		Name:  "zbft.keys",
+		Usage: `ZBFT: file with the term keys of this node: a JSON list of {"term": n, "seal": "<hex of the seal key>", "bls": "<hex of the BLS key>"}`,
+	}
+	ZBFTPayoutFlag = &cli.StringFlag{
+		Name:  "zbft.payout",
+		Usage: "ZBFT: the staker which gets the fees of the blocks this node proposes (a chain with terms; default: the address of the seal key)",
+	}
 	NodeKeyHexFlag = &cli.StringFlag{
 		Name:  "nodekeyhex",
 		Usage: "P2P node key as hex (for testing)",
@@ -1177,6 +1190,48 @@ func setNodeKey(ctx *cli.Context, cfg *node.Config) {
 			Fatalf("Option %q: %v", NodeKeyHexFlag.Name, err)
 		}
 		cfg.P2P.PrivateKey = key
+	}
+}
+
+// setZBFTKeys loads the seal key and the payout of a ZBFT term key.
+func setZBFTKeys(ctx *cli.Context, cfg *node.Config) {
+	if file := ctx.String(ZBFTSealKeyFlag.Name); file != "" {
+		key, err := crypto.LoadECDSA(file)
+		if err != nil {
+			Fatalf("Option %q: %v", ZBFTSealKeyFlag.Name, err)
+		}
+		cfg.ZBFTSealKey = key
+	}
+	if file := ctx.String(ZBFTKeysFlag.Name); file != "" {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			Fatalf("Option %q: %v", ZBFTKeysFlag.Name, err)
+		}
+		var list []struct {
+			Term uint64 `json:"term"`
+			Seal string `json:"seal"`
+			BLS  string `json:"bls"`
+		}
+		if err := json.Unmarshal(raw, &list); err != nil {
+			Fatalf("Option %q: %v", ZBFTKeysFlag.Name, err)
+		}
+		for _, e := range list {
+			seal, err := crypto.HexToECDSA(strings.TrimPrefix(e.Seal, "0x"))
+			if err != nil {
+				Fatalf("Option %q: the seal key of the term %d: %v", ZBFTKeysFlag.Name, e.Term, err)
+			}
+			bls, err := blst.SecretKeyFromHex(strings.TrimPrefix(e.BLS, "0x"))
+			if err != nil {
+				Fatalf("Option %q: the BLS key of the term %d: %v", ZBFTKeysFlag.Name, e.Term, err)
+			}
+			cfg.ZBFTTermKeys = append(cfg.ZBFTTermKeys, node.ZBFTTermSecret{Term: e.Term, SealKey: seal, BLSKey: bls})
+		}
+	}
+	if payout := ctx.String(ZBFTPayoutFlag.Name); payout != "" {
+		if !common.IsHexAddress(payout) {
+			Fatalf("Option %q: %q is not an address", ZBFTPayoutFlag.Name, payout)
+		}
+		cfg.ZBFTPayout = common.HexToAddress(payout)
 	}
 }
 
@@ -1734,6 +1789,7 @@ func setConsensusP2PConfig(ctx *cli.Context, cfg *p2p.Config) {
 func SetNodeConfig(ctx *cli.Context, cfg *node.Config) {
 	setNodeKey(ctx, cfg)
 	setAutonityKeys(ctx, cfg)
+	setZBFTKeys(ctx, cfg)
 	setP2PConfig(ctx, &cfg.P2P)
 	setConsensusP2PConfig(ctx, &cfg.ConsensusP2P)
 	setIPC(ctx, cfg)
@@ -2516,7 +2572,16 @@ func setDNSDiscoveryDefaults(cfg *ethconfig.Config, url string) {
 // RegisterConsensusService starts the consensus network (ACN) of a Tendermint node. A light client
 // (no backend) and the other engines have none.
 func RegisterConsensusService(stack *node.Node, backend *eth.Smilo, netID uint64) {
-	if backend == nil || backend.BlockChain().Config().Tendermint == nil {
+	if backend == nil {
+		return
+	}
+	if backend.BlockChain().Config().ZBFT != nil {
+		if !backend.BlockChain().Config().ZBFT.EngineTransport() {
+			zbftacn.New(stack, backend, netID)
+		}
+		return
+	}
+	if backend.BlockChain().Config().Tendermint == nil {
 		return
 	}
 	acn.New(stack, backend, netID)

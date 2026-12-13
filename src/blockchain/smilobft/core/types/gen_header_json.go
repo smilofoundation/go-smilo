@@ -65,7 +65,7 @@ func (h Header) MarshalJSON() ([]byte, error) {
 	enc.ParentBeaconRoot = h.ParentBeaconRoot
 	enc.RequestsHash = h.RequestsHash
 	enc.Hash = h.Hash()
-	if h.MixDigest == TendermintDigest {
+	if IsTendermintHeaderDigest(h.MixDigest) {
 		return json.Marshal(&struct {
 			*Header
 			ProposerSeal       hexutil.Bytes       `json:"proposerSeal"`
@@ -74,7 +74,8 @@ func (h Header) MarshalJSON() ([]byte, error) {
 			QuorumCertificate  *AggregateSignature `json:"quorumCertificate"`
 			Epoch              *Epoch              `json:"epoch"`
 			ActivityProof      *AggregateSignature `json:"activityProof"`
-		}{&enc, h.ProposerSeal, hexutil.Uint64(h.Round), hexutil.Uint64(h.ActivityProofRound), h.QuorumCertificate, h.Epoch, h.ActivityProof})
+			Reveal             *Reveal             `json:"reveal,omitempty"`
+		}{&enc, h.ProposerSeal, hexutil.Uint64(h.Round), hexutil.Uint64(h.ActivityProofRound), h.QuorumCertificate, h.Epoch, h.ActivityProof, h.Reveal})
 	}
 	return json.Marshal(&enc)
 }
@@ -169,7 +170,7 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 	if dec.BaseFee != nil {
 		h.BaseFee = (*big.Int)(dec.BaseFee)
 	}
-	if h.MixDigest == TendermintDigest {
+	if IsTendermintHeaderDigest(h.MixDigest) {
 		// Only a Tendermint header has these fields. They are not read from the others: a node
 		// of an earlier release sends them for every header, with other types (round as a number).
 		var bft struct {
@@ -179,6 +180,7 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 			QuorumCertificate  *AggregateSignature `json:"quorumCertificate"`
 			Epoch              *Epoch              `json:"epoch"`
 			ActivityProof      *AggregateSignature `json:"activityProof"`
+			Reveal             *Reveal             `json:"reveal"`
 		}
 		if err := json.Unmarshal(input, &bft); err != nil {
 			return err
@@ -199,6 +201,7 @@ func (h *Header) UnmarshalJSON(input []byte) error {
 		h.QuorumCertificate = bft.QuorumCertificate
 		h.Epoch = bft.Epoch
 		h.ActivityProof = bft.ActivityProof
+		h.Reveal = bft.Reveal
 	} else if h.ProposerSeal == nil {
 		// as CopyHeader makes it: the header of a block read from the database and the one of the RPC are the same
 		h.ProposerSeal = []byte{}
