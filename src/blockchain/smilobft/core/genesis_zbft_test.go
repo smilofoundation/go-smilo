@@ -160,11 +160,27 @@ func TestZBFTGenesisRefusals(t *testing.T) {
 // other value is refused.
 func TestZBFTTransport(t *testing.T) {
 	cfg := zbftTestConfig(t, 4)
-	for transport, want := range map[string]bool{"": false, "acn": false, "engine": true} {
+	for transport, want := range map[string]bool{"": false, "acn": false} {
 		cfg.Transport = transport
 		require.NoError(t, cfg.Check(), transport)
 		require.Equal(t, want, cfg.EngineTransport(), transport)
 	}
+	// the engine transport keeps no enode: stakers with one are refused, without one are right
+	cfg.Transport = "engine"
+	require.Error(t, cfg.Check(), "an enode with the engine transport")
+	for i := range cfg.Stakers {
+		cfg.Stakers[i].Enode = ""
+	}
+	require.NoError(t, cfg.Check())
+	require.True(t, cfg.EngineTransport())
+	cfg.Stakers[0].Enode = "enode://x"
+	require.Error(t, cfg.Check())
+	cfg.Stakers[0].Enode = ""
+	// and the staking of such a genesis keeps none
+	g := &Genesis{Config: zbftTestChainConfig(cfg), GasLimit: 30_000_000}
+	require.NotPanics(t, func() { g.ToBlock(nil) })
+	cfg.Transport = ""
+	require.Error(t, cfg.Check(), "the consensus network needs the enodes")
 	cfg.Transport = "udp"
 	require.Error(t, cfg.Check())
 	var none *params.ZBFTConfig

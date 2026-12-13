@@ -45,6 +45,9 @@ type Params struct {
 	SeatSize         *big.Int // the coin of one seat
 	UnbondingPeriod  uint64   // blocks between an unbond and the release of its coin
 	MaxCommitteeSize int      // at most this many stakers are in the committee
+	// NoEnode is a chain whose consensus messages travel on the engine channel (transport "engine"): the chain does not know where a
+	// staker is, a bond must carry no enode and none is kept.
+	NoEnode bool
 }
 
 // Limits.
@@ -65,6 +68,7 @@ var (
 	ErrKeyGiven       = errors.New("staking: the staker has a key already: no key, proof or enode with a further bond")
 	ErrBadKey         = errors.New("staking: the consensus key is not a valid BLS public key")
 	ErrBadPOP         = errors.New("staking: the proof of possession does not hold")
+	ErrEnodeGiven     = errors.New("staking: this chain keeps no enode of a staker (the consensus messages travel on the engine channel): bond without one")
 	ErrBadEnode       = errors.New("staking: the enode is not valid (an IP address, and the acn endpoint, are needed)")
 	ErrCommitteeFloor = errors.New("staking: the committee would have two or three members, or none")
 	ErrQueueFull      = errors.New("staking: the unbonding queue is full, claim first")
@@ -246,7 +250,7 @@ func Bond(db StateDB, p *Params, staker common.Address, value *big.Int, key, pop
 	Init(db)
 	first := !registered(db, staker)
 	if first {
-		if len(key) != blst.BLSPubkeyLength || len(pop) != blst.BLSSignatureLength || enodeURL == "" {
+		if len(key) != blst.BLSPubkeyLength || len(pop) != blst.BLSSignatureLength || (enodeURL == "" && !p.NoEnode) {
 			return ErrKeyRequired
 		}
 		pub, err := blst.PublicKeyFromBytes(key)
@@ -260,7 +264,11 @@ func Bond(db StateDB, p *Params, staker common.Address, value *big.Int, key, pop
 		if !sig.POPVerify(pub, popMessage(p.ChainID, staker, key)) {
 			return ErrBadPOP
 		}
-		if err := CheckEnode(enodeURL); err != nil {
+		if p.NoEnode {
+			if enodeURL != "" {
+				return ErrEnodeGiven
+			}
+		} else if err := CheckEnode(enodeURL); err != nil {
 			return err
 		}
 		owner := slot(kKeyOwner, common.BytesToHash(crypto.Keccak256(key)), 0)

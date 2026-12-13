@@ -1063,7 +1063,11 @@ func (c *ZBFTConfig) Check() error {
 			return fmt.Errorf("zbft: the consensus key of %s is used twice", m.Address.Hex())
 		}
 		keys[string(m.ConsensusKey)] = true
-		if m.Enode == "" {
+		if c.EngineTransport() {
+			if m.Enode != "" {
+				return fmt.Errorf("zbft: the staker %s has an enode: with the engine transport the chain keeps none", m.Address.Hex())
+			}
+		} else if m.Enode == "" {
 			return fmt.Errorf("zbft: the staker %s has no enode", m.Address.Hex())
 		}
 	}

@@ -319,3 +319,20 @@ func TestEnodeWithoutTheAcnEndpoint(t *testing.T) {
 	require.Error(t, CheckEnode(url+"?acn=example.com:1"))
 	require.Error(t, CheckEnode(string(make([]byte, MaxEnodeSize+1))))
 }
+
+// On a chain whose consensus messages travel on the engine channel the chain keeps no enode of a staker: a bond with one is
+// refused, a bond without one works, the staker has no enode and counts as any other.
+func TestBondWithoutEnode(t *testing.T) {
+	p := *testParams
+	p.NoEnode = true
+	db := newMem()
+	a := newActor(t, 0)
+	requireIs(t, Bond(db, &p, a.addr, big.NewInt(1000), a.key, a.pop(&p), a.enode), ErrEnodeGiven)
+	require.Equal(t, uint64(0), Seats(db, a.addr), "a refused bond changes nothing")
+	require.NoError(t, Bond(db, &p, a.addr, big.NewInt(2000), a.key, a.pop(&p), ""))
+	require.Equal(t, uint64(2), Seats(db, a.addr))
+	require.Equal(t, "", EnodeOf(db, a.addr))
+	require.Equal(t, a.key, KeyOf(db, a.addr))
+	// a chain which has the enodes still needs one
+	requireIs(t, Bond(newMem(), testParams, a.addr, big.NewInt(1000), a.key, a.pop(testParams), ""), ErrKeyRequired)
+}

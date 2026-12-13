@@ -101,7 +101,7 @@ func (evm *EVM) runZBFTStaking(caller common.Address, input []byte, gas uint64, 
 			}
 			key, pop = rest[:48], rest[48:144]
 			n := int(rest[144])<<8 | int(rest[145])
-			if n == 0 || n > staking.MaxEnodeSize || len(rest) != 146+n {
+			if (n == 0 && !p.NoEnode) || n > staking.MaxEnodeSize || len(rest) != 146+n {
 				return revertWith(gas, errStakingInput)
 			}
 			enode = string(rest[146:])

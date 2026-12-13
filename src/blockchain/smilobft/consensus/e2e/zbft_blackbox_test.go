@@ -168,6 +168,9 @@ func writeZBFTGenesisWith(t *testing.T, dir string, nodes []*node, transport str
 		url := enode.AppendConsensusEndpoint("127.0.0.1", fmt.Sprint(n.acnPort),
 			enode.NewV4(&n.key.PublicKey, net.ParseIP("127.0.0.1"), n.p2pPort, n.p2pPort).URLv4())
 		key := n.blsKey.PublicKey().Marshal()
+		if transport == "engine" {
+			url = "" // the chain keeps no enode: the consensus messages travel on the engine channel
+		}
 		stakers = append(stakers, map[string]interface{}{
 			"address": n.address.Hex(), "seats": 1, "consensusKey": hexutil.Encode(key), "enode": url,
 			"pop": hexutil.Encode(n.blsKey.POPProof(staking.POPMessage(big.NewInt(chainID), n.address, key)).Marshal()),

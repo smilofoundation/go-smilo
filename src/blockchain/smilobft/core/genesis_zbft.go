@@ -23,7 +23,7 @@ func (g *Genesis) usesZBFT() bool {
 
 // ZBFTStakingParams are the parameters of the native staking of a chain.
 func ZBFTStakingParams(config *params.ChainConfig) *staking.Params {
-	return &staking.Params{ChainID: config.ChainID, SeatSize: config.ZBFT.SeatSize, UnbondingPeriod: config.ZBFT.UnbondingPeriod, MaxCommitteeSize: config.ZBFT.MaxCommittee()}
+	return &staking.Params{ChainID: config.ChainID, SeatSize: config.ZBFT.SeatSize, UnbondingPeriod: config.ZBFT.UnbondingPeriod, MaxCommitteeSize: config.ZBFT.MaxCommittee(), NoEnode: config.ZBFT.EngineTransport()}
 }
 
 // initZBFTStaking writes the stakers of the genesis into the state of the staking account and gives the account the coin of
