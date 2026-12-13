@@ -137,6 +137,12 @@ func handleConsensusMsg(sb *Backend, sender common.Address, p2pMsg p2p.Msg, errC
 	bReader.Seek(0, io.SeekStart)
 	p2pMsg.Payload = bReader
 	if !sb.coreRunning.Load() {
+		if sb.zbft.EngineTransport() {
+			// a node which does not run the core still spreads what it has checked
+			if err := sb.relayMsg(sender, p2pMsg, hash, msg); err != nil {
+				return true, err
+			}
+		}
 		sb.pendingMessages.Enqueue(UnhandledMsg{addr: sender, msg: p2pMsg})
 		return true, nil // return nil to avoid shutting down connection during block sync.
 	}

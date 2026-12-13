@@ -7,6 +7,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/router"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/state"
@@ -24,6 +25,14 @@ func (sb *Backend) SetConfig(cfg *params.ZBFTConfig) error {
 		return errors.New("zbft: no config")
 	}
 	sb.zbft = cfg
+	if f, ok := sb.router.(interface{ SetFanout(k int) }); ok {
+		if cfg.EngineTransport() {
+			f.SetFanout(router.DefaultFanout)
+			sb.relayOnce.Do(func() { go sb.offerLoop(sb.relayStop) })
+		} else {
+			f.SetFanout(0)
+		}
+	}
 	sb.enodesMu.Lock()
 	sb.enodes = map[common.Address]*enode.Node{}
 	sb.enodesMu.Unlock()

@@ -93,6 +93,10 @@ func New(
 		address:             crypto.PubkeyToAddress(nodeKey.PublicKey),
 		logger:              logger,
 		knownMessages:       knownMessages,
+		relayKnown:          fixsizecache.New(numBuckets, numEntries, fixsizecache.HashKey),
+		relayBudget:         newRelayBudget(),
+		relayStore:          newRelayStore(),
+		relayStop:           make(chan struct{}),
 		vmConfig:            vmConfig,
 		MsgStore:            ms, //TODO: we use this only in tests, to easily reach the msg store when having a reference to the backend. It would be better to just have the `accountability` module as a part of the backend object.
 		askSyncRateLimiter:  helpers.NewTimeWindowLimiter(constants.AskSyncInterval, 2),
@@ -180,8 +184,14 @@ type Backend struct {
 	// interface to gossip consensus messages
 	gossiper interfaces.Gossiper
 
-	knownMessages *fixsizecache.Cache // the cache of self messages
-	vmConfig      *vm.Config
+	knownMessages  *fixsizecache.Cache // the cache of self messages
+	relayKnown     *fixsizecache.Cache // the messages this node has relayed (engine transport), apart from the ones of its core
+	relayBudget    *relayBudget        // what each peer may send to be relayed
+	relayStore     *relayStore         // the messages offered again to the peers which lack them (engine transport)
+	relayStop      chan struct{}       // ends the offer loop
+	relayOnce      sync.Once
+	relayCloseOnce sync.Once
+	vmConfig       *vm.Config
 
 	// MsgStore contains recent consensus messages for accountability and peer state recovery.
 	MsgStore           *tendermintCore.MsgStore
@@ -245,6 +255,9 @@ func (sb *Backend) Address() common.Address {
 
 // Broadcast implements tendermint.Backend.Broadcast
 func (sb *Backend) Broadcast(committee *types.Committee, message message.Msg) {
+	if sb.zbft.EngineTransport() {
+		sb.relayStore.remember(message)
+	}
 	// send to self (directly to Core and FD, no need to verify local messages)
 	go sb.gossiper.Gossip(committee, message, sb.Address())
 	// a goroutine is required here to avoid creating a deadlock, broadcast can be called from the messageEventHandler itself
@@ -264,6 +277,9 @@ func (sb *Backend) AskSync(committee *types.Committee, syncMsg *message.AskSyncM
 
 // Gossip implements tendermint.Backend.Gossip
 func (sb *Backend) Gossip(committee *types.Committee, msg message.Msg, sender common.Address) {
+	if sb.zbft.EngineTransport() {
+		sb.relayStore.remember(msg)
+	}
 	sb.gossiper.Gossip(committee, msg, sender)
 }
 
@@ -273,6 +289,9 @@ func (sb *Backend) SlowGossip(committee *types.Committee, msg message.Msg, sende
 		clusteringThreshold = threshold.Int64()
 	} else {
 		sb.logger.Error("Failed to get clustering threshold, using default", "err", err, "height", msg.H())
+	}
+	if sb.zbft.EngineTransport() {
+		sb.relayStore.remember(msg)
 	}
 	sb.gossiper.SlowGossip(committee, msg, sender, clusteringThreshold)
 }

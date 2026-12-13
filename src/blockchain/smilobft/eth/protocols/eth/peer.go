@@ -123,7 +123,7 @@ func NewPeer(version uint, p *p2p.Peer, rw p2p.MsgReadWriter, txpool TxPool) *Pe
 		rw:              rw,
 		version:         version,
 		td:              new(big.Int),
-		consensusCache:  fixsizecache.New(0, 0, fixsizecache.HashKey),
+		consensusCache:  fixsizecache.New(997, 5, fixsizecache.HashKey), // about 5000 messages: a block of a committee of 200 has 400 votes
 		knownTxs:        newKnownCache(maxKnownTxs),
 		knownBlocks:     newKnownCache(maxKnownBlocks),
 		queuedBlocks:    make(chan *blockPropagation, maxQueuedBlocks),

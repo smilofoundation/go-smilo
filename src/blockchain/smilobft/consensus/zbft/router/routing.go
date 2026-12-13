@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"math/rand"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go-smilo/src/blockchain/smilobft/cmn/fixsizecache"
@@ -59,6 +60,7 @@ type Router struct {
 	epochEventSub       event.Subscription
 	chain               interfaces.BlockChainProvider
 	clusteringThreshold int64
+	fanout              int64 // 0: the committee recipients; k: k random peers (the engine transport), see fanout.go
 
 	committee   []common.Address
 	inCommittee bool
@@ -179,6 +181,10 @@ func (m *Router) recordDistinctHash(msg message.Msg) {
 func (m *Router) Forward(committee *types.Committee, msg message.Msg, sender common.Address, recipients []common.Address) {
 	if m.peerFinder == nil {
 		m.logger.Info("Router: peer finder not set")
+		return
+	}
+	if k := int(atomic.LoadInt64(&m.fanout)); k > 0 {
+		m.forwardFanout(msg, sender, k)
 		return
 	}
 	if len(recipients) == 0 {

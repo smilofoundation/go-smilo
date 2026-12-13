@@ -834,6 +834,18 @@ func (h *handler) FindPeers(targets []common.Address) map[common.Address]consens
 	return m
 }
 
+// AllPeers are the peers which run the capability of the engine: the ones a consensus message can be sent to (not part of
+// consensus.Broadcaster: the engines which spread their messages to a random set of peers ask for it).
+func (h *handler) AllPeers() []consensus.Peer {
+	var out []consensus.Peer
+	for _, p := range h.peers.allPeers() {
+		if p.Peer.HasEngineChannel() {
+			out = append(out, p.Peer)
+		}
+	}
+	return out
+}
+
 // FindPeer retrieves the peer by the address of its node (consensus.Broadcaster).
 func (h *handler) FindPeer(target common.Address) (consensus.Peer, bool) {
 	peers := h.FindPeers([]common.Address{target})

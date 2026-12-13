@@ -6,14 +6,17 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"io/ioutil"
 	"math/big"
 	"net"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
@@ -21,6 +24,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/ethclient"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
 	"go-smilo/src/blockchain/smilobft/params"
+	"go-smilo/src/blockchain/smilobft/rpc"
 )
 
 const (
@@ -262,4 +266,94 @@ func indexOf(nodes []*node, n *node) int {
 		}
 	}
 	return -1
+}
+
+// startRelay starts a full node which is not a validator (no stake, no key in the committee, no mining) with the genesis of the network.
+func startRelay(t *testing.T, nw *network, genesis string, name string) *node {
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	ports := freePorts(t, 2)
+	n := &node{dir: filepath.Join(nw.dir, name), key: key, address: crypto.PubkeyToAddress(key.PublicKey), p2pPort: ports[0], rpcPort: ports[1]}
+	require.NoError(t, os.MkdirAll(n.dir, 0700))
+	require.NoError(t, ioutil.WriteFile(filepath.Join(n.dir, "nodekey"), []byte(fmt.Sprintf("%x", crypto.FromECDSA(key))), 0600))
+	run(t, nw.root, nw.geth, "--datadir", n.dir, "init", genesis)
+	args := []string{"--datadir", n.dir, "--nodekey", filepath.Join(n.dir, "nodekey"), "--networkid", fmt.Sprint(chainID),
+		"--port", fmt.Sprint(n.p2pPort), "--nat", "none", "--nodiscover",
+		"--rpc", "--rpcaddr", "127.0.0.1", "--rpcport", fmt.Sprint(n.rpcPort), "--rpcapi", "eth,net,web3,admin",
+		"--ipcdisable", "--nousb", "--syncmode", "full"}
+	nw.stops = append(nw.stops, start(t, n.dir, "geth.log", nil, nw.geth, args...))
+	eventually(t, 60*time.Second, "rpc endpoint of the relay", func() error {
+		client, err := rpc.Dial(fmt.Sprintf("http://127.0.0.1:%d", n.rpcPort))
+		if err != nil {
+			return err
+		}
+		n.client = client
+		_, err = blockNumber(client)
+		return err
+	})
+	return n
+}
+
+func enodeOf(n *node) string {
+	return enode.NewV4(&n.key.PublicKey, []byte{127, 0, 0, 1}, n.p2pPort, n.p2pPort).URLv4()
+}
+
+// On the engine transport the validators need no connection to each other: here each is connected to the relays only (no validator is
+// a peer of another validator), and the chain goes on: the votes travel through nodes which are not in the committee, which check
+// and send them on. The relays have the same chain.
+func TestZBFTEngineTransportThroughRelays(t *testing.T) {
+	nw := newNetwork(t)
+	genesis := writeZBFTGenesisWith(t, nw.dir, nw.nodes, "engine")
+	nw.startValidators(genesis, "eth,net,web3,personal,zbft,admin")
+	relays := []*node{startRelay(t, nw, genesis, "r0"), startRelay(t, nw, genesis, "r1")}
+	for _, v := range nw.nodes {
+		for _, r := range relays {
+			var added bool
+			require.NoError(t, v.client.Call(&added, "admin_addPeer", enodeOf(r)))
+		}
+	}
+	var added bool
+	require.NoError(t, relays[0].client.Call(&added, "admin_addPeer", enodeOf(relays[1])))
+
+	time.Sleep(8 * time.Second)
+	for i, v := range append(append([]*node{}, nw.nodes...), relays...) {
+		var peers []struct {
+			ID   string   `json:"id"`
+			Caps []string `json:"caps"`
+		}
+		require.NoError(t, v.client.Call(&peers, "admin_peers"))
+		for _, p := range peers {
+			t.Logf("node %d peer %s caps %v", i, p.ID[:8], p.Caps)
+		}
+	}
+	waitForBlock(t, nw.nodes, 12)
+	waitForBlock(t, relays, 12)
+	all := append(append([]*node{}, nw.nodes...), relays...)
+	head, err := blockNumber(nw.nodes[0].client)
+	require.NoError(t, err)
+	var reference string
+	for i, n := range all {
+		var block struct {
+			Hash string `json:"hash"`
+		}
+		require.NoError(t, n.client.Call(&block, "eth_getBlockByNumber", hexutil.EncodeUint64(head-3), false))
+		if i == 0 {
+			reference = block.Hash
+		}
+		require.Equal(t, reference, block.Hash, "node %d", i)
+	}
+	// no validator is a peer of another validator
+	for _, v := range nw.nodes {
+		var peers []struct {
+			ID string `json:"id"`
+		}
+		require.NoError(t, v.client.Call(&peers, "admin_peers"))
+		for _, p := range peers {
+			for _, other := range nw.nodes {
+				if other != v {
+					require.NotEqual(t, enode.PubkeyToIDV4(&other.key.PublicKey).String(), p.ID, "a validator is a peer of a validator")
+				}
+			}
+		}
+	}
 }
