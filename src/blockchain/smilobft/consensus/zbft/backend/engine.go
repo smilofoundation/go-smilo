@@ -686,7 +686,11 @@ func (sb *Backend) Stop() error {
 
 // Close implements consensus.Engine.Close. It stops the engine if it is running.
 func (sb *Backend) Close() error {
-	sb.relayCloseOnce.Do(func() { close(sb.relayStop) })
+	sb.relayCloseOnce.Do(func() {
+		if sb.relayStop != nil {
+			close(sb.relayStop)
+		}
+	})
 	if err := sb.Stop(); err != nil && err != ErrStoppedEngine {
 		return err
 	}
