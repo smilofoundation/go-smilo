@@ -283,9 +283,12 @@ func (d *Downloader) concurrentFetch(queue typedQueue, beaconMode bool) error {
 			// overloading it further.
 			delete(pending, req.Peer)
 			stales[req.Peer] = req
-			delete(ordering, req)
 
+			// Popping an item sets its index to -1 through the callback of the queue, which writes `ordering`: delete AFTER the pop,
+			// or the request comes back with the index -1 and the late response to it removes the index -1 from the heap (panic:
+			// index out of range [-1], seen in a sync of 11 million blocks).
 			timeouts.Pop()
+			delete(ordering, req)
 			if timeouts.Size() > 0 {
 				_, exp := timeouts.Peek()
 				timeout.Reset(time.Until(time.Unix(0, -exp)))
