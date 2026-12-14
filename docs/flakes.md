@@ -73,6 +73,10 @@ Numbers are failures per runs under load, before and after the fix.
   - `defaultWriteTimeout` is a variable only for the tests, which set a minute. Production keeps 10 seconds (#199).
   - Open: the server still ignores a failed answer write, so a client can hang until the ping. Closing the connection there is a separate production change.
 
+- `consensus/e2e` `TestZBFTOracle` (CI of the pull request of `v1.17.11.18`, 2026-12-14: "timed out waiting for the settlement of the term 0 (block 140): at block 90"): the chain stopped at the first block of the term 1 (height 91) and every node refused every proposal as "unauthorized", for 40 rounds. The cause is in the engine, from the round of the term keys: the miner builds and signs the block of height 91 as soon as block 90 is imported (`Seal` calls `AddSeal` with the key the node has at that moment), and the core takes the keys of the new term only when it starts the height 91 (`RotateKeys`). When the signing came first, the block was signed with the key of the term 0, which is not in the committee of the term 1; the candidate block of a height is proposed again in every round, so no round could end. The logs kept by the test (`/tmp/tm*/n*/geth.log`) showed all four nodes on their term 1 keys and the same proposal hash in rounds 39 and 40.
+  - 1 failure in 3 completed runs of the test next to two busy loops per core (load average 36 to 41), after the one in CI. After the fix 0 in 10 runs under the same load (3 minutes each). The seal key is the key of the term of the block (`sealKeyOf`), a unit test covers each side of the term boundary, and three mutants of it are killed.
+  - It passed in a full local run of the 21 `TestZBFT*` tests and in the CI of the oracle pull request: the order of the two goroutines was decided by the machine.
+
 ### Not a hang
 
 - `eth` `TestGraphDiamter`: builds a 1000 node network. 200 seconds alone, 320 for the package, 980 under load. Give the sweep `-timeout 30m`.

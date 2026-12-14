@@ -29,7 +29,7 @@ Ordinary transactions sent to the reserved account `0x...5a42` (`params.ZBFTStak
 
 ## Node flags (chains with terms)
 
-- `--zbft.keys <file>`: the term keys of the node, a JSON list of `{"term", "seal", "bls"}` (hex). The node signs with the key of the term of the height and changes at the term boundary.
+- `--zbft.keys <file>`: the term keys of the node, a JSON list of `{"term", "seal", "bls"}` (hex). The node signs with the key of the term of the height and changes at the term boundary. The miner builds and signs the block of the first height of a term before the core starts that height, so the seal of a block is made with the key of the term of the block, whatever key the node is on at that moment (`sealKeyOf`; before `v1.17.11.18` the block could be signed with the key of the term before, which is not in the committee, and the chain stayed at that height: it was found by `TestZBFTOracle` under load).
 - `--zbft.sealkey <file>`: the seal key of the term 0 (default the node key). `--zbft.payout <address>`: the staker who gets the fees of the blocks this node proposes.
 - One node runs one key. A staker with k seats runs k nodes.
 
