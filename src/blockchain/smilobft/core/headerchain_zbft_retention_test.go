@@ -277,3 +277,83 @@ func BenchmarkEpochByHeightOfAnOldHeight(b *testing.B) {
 		})
 	}
 }
+
+// The helper alone, at the edges of an epoch: the heights 1 + k*period .. (k+1)*period are in the header of the block k*period, the head
+// epoch header holds the next epoch, a header above the head is not an epoch the chain has.
+func TestZBFTEpochHeaderOfAHeightAtTheEdges(t *testing.T) {
+	headers := retentionHeaders(5) // epoch headers at 0, 10 .. 50; the head epoch header is 50
+	hc, _ := retentionChain(t, headers)
+	head := headers[50]
+	for height, want := range map[uint64]uint64{
+		1: 0, 10: 0, // the last height of the first epoch is the next epoch block of its header
+		11: 10, 20: 10, 21: 20, 40: 30, 41: 40, 50: 40,
+		51: 50, 60: 50, // the head epoch header holds the heights up to the next epoch block
+	} {
+		got := hc.zbftEpochHeader(head, height)
+		require.NotNil(t, got, "height %d", height)
+		require.Equal(t, want, got.Number.Uint64(), "height %d", height)
+	}
+	require.Nil(t, hc.zbftEpochHeader(head, 0), "no height 0")
+	require.Nil(t, hc.zbftEpochHeader(head, 61), "an epoch above the head epoch header is not there")
+	require.Nil(t, hc.zbftEpochHeader(headers[30], 41), "an epoch above the head given")
+	require.NotNil(t, hc.zbftEpochHeader(headers[30], 31))
+
+	// not ZBFT: never
+	other := &HeaderChain{config: &params.ChainConfig{ChainID: big.NewInt(61)}}
+	require.Nil(t, other.zbftEpochHeader(head, 15))
+}
+
+// A config with no epoch period is the default period: the epoch headers are at the multiples of DefaultZBFTEpochPeriod.
+func TestZBFTDirectEpochLookupWithTheDefaultPeriod(t *testing.T) {
+	db := rawdb.NewMemoryDatabase()
+	var last *types.Header
+	for k := uint64(0); k <= 3; k++ {
+		n := k * DefaultZBFTEpochPeriod
+		prev := uint64(0)
+		if k > 0 {
+			prev = n - DefaultZBFTEpochPeriod
+		}
+		h := &types.Header{Number: new(big.Int).SetUint64(n), Difficulty: big.NewInt(1), Time: n, Extra: []byte{}, MixDigest: types.ZBFTDigest,
+			Epoch: &types.Epoch{PreviousEpochBlock: new(big.Int).SetUint64(prev), NextEpochBlock: new(big.Int).SetUint64(n + DefaultZBFTEpochPeriod),
+				Committee:     &types.Committee{Members: []types.CommitteeMember{retentionMember(k)}},
+				OmissionDelta: big.NewInt(5), Eip1559: zbftEip1559()}}
+		if n > 0 {
+			h.ProposerSeal = make([]byte, 65)
+		}
+		rawdb.WriteHeader(db, h)
+		rawdb.WriteCanonicalHash(db, h.Hash(), n)
+		last = h
+	}
+	cfg := retentionConfig()
+	cfg.ZBFT.EpochPeriod = 0
+	hc, err := NewHeaderChain(db, cfg, ethash.NewFaker(), func() bool { return false })
+	require.NoError(t, err)
+	hc.SetCurrentHeadEpochHeader(last)
+	for height, k := range map[uint64]uint64{1: 0, DefaultZBFTEpochPeriod: 0, DefaultZBFTEpochPeriod + 1: 1, 2 * DefaultZBFTEpochPeriod: 1, 2*DefaultZBFTEpochPeriod + 5: 2} {
+		info, err := hc.EpochByHeight(height)
+		require.NoError(t, err, "height %d", height)
+		require.Equal(t, k*DefaultZBFTEpochPeriod, info.EpochBlock.Uint64(), "height %d", height)
+		require.Equal(t, retentionMember(k).Address, info.Epoch.Committee.Members[0].Address)
+		direct := hc.zbftEpochHeader(last, height)
+		require.NotNil(t, direct, "height %d goes the direct way", height)
+		require.Equal(t, k*DefaultZBFTEpochPeriod, direct.Number.Uint64())
+	}
+}
+
+// A header at the number of an epoch which holds no epoch (the database was changed): the direct way does not use it, and the walk
+// decides.
+func TestZBFTEpochHeaderWithoutAnEpochIsNotUsed(t *testing.T) {
+	headers := retentionHeaders(5)
+	_, db := retentionChain(t, headers)
+	plain := &types.Header{ParentHash: headers[19].Hash(), Number: big.NewInt(20), Difficulty: big.NewInt(1), Time: 20, Extra: []byte{}, MixDigest: types.ZBFTDigest, ProposerSeal: make([]byte, 65)}
+	rawdb.WriteHeader(db, plain)
+	rawdb.WriteCanonicalHash(db, plain.Hash(), 20)
+	hc, err := NewHeaderChain(db, retentionConfig(), ethash.NewFaker(), func() bool { return false })
+	require.NoError(t, err)
+	hc.SetCurrentHeadEpochHeader(headers[50])
+	got := hc.GetHeaderByNumber(20)
+	require.NotNil(t, got, "the header is readable")
+	require.Nil(t, got.Epoch)
+	require.Nil(t, hc.zbftEpochHeader(headers[50], 25), "no epoch in it: not used")
+	require.NotNil(t, hc.zbftEpochHeader(headers[50], 15), "the others are")
+}

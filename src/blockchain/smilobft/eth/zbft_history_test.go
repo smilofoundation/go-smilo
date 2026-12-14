@@ -7,6 +7,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
+	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
@@ -30,6 +31,10 @@ func historyConfig() *params.ChainConfig {
 
 // historyChain writes the headers of a chain of `blocks` blocks (the epoch headers at the multiples of the period) into the database.
 func historyChain(t testing.TB, db ethdb.KeyValueWriter, blocks uint64) []*types.Header {
+	return historyChainPeriod(t, db, blocks, historyPeriod)
+}
+
+func historyChainPeriod(t testing.TB, db ethdb.KeyValueWriter, blocks, period uint64) []*types.Header {
 	var (
 		headers []*types.Header
 		parent  common.Hash
@@ -39,13 +44,13 @@ func historyChain(t testing.TB, db ethdb.KeyValueWriter, blocks uint64) []*types
 		if n > 0 {
 			h.ProposerSeal = make([]byte, 65)
 		}
-		if n%historyPeriod == 0 {
+		if n%period == 0 {
 			prev := uint64(0)
 			if n > 0 {
-				prev = n - historyPeriod
+				prev = n - period
 			}
 			h.Epoch = &types.Epoch{
-				PreviousEpochBlock: new(big.Int).SetUint64(prev), NextEpochBlock: new(big.Int).SetUint64(n + historyPeriod),
+				PreviousEpochBlock: new(big.Int).SetUint64(prev), NextEpochBlock: new(big.Int).SetUint64(n + period),
 				Committee:     &types.Committee{Members: []types.CommitteeMember{{Address: common.Address{1}, VotingPower: big.NewInt(1), ConsensusKeyBytes: historyKey}}},
 				OmissionDelta: big.NewInt(5),
 				Eip1559: &types.Eip1559Params{MinBaseFee: new(big.Int), BaseFeeChangeDenominator: new(big.Int).SetUint64(params.DefaultBaseFeeChangeDenominator),
@@ -134,6 +139,9 @@ func TestCheckZBFTHistoryFreezerTail(t *testing.T) {
 	err := checkZBFTHistory(withTail{db, 40}, historyConfig())
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "starts at block 40")
+	err = checkZBFTHistory(withTail{db, 1}, historyConfig())
+	require.Error(t, err, "a chain which lost only the genesis is not whole")
+	require.Contains(t, err.Error(), "starts at block 1")
 	require.NoError(t, checkZBFTHistory(withTail{db, 40}, &params.ChainConfig{ChainID: big.NewInt(61)}), "another engine: not our rule")
 }
 
@@ -182,4 +190,44 @@ func TestCheckZBFTHistoryOnAFreezerAfterARestart(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, tail)
 	require.NoError(t, checkZBFTHistory(db, historyConfig()))
+}
+
+// The head header which is not an epoch header and is in the recent window: the check of the newest headers must include the head itself.
+func TestCheckZBFTHistoryHeadHeaderIsRequired(t *testing.T) {
+	db := rawdb.NewMemoryDatabase()
+	headers := historyChain(t, db, 705)
+	require.NoError(t, checkZBFTHistory(db, historyConfig()))
+	rawdb.DeleteHeader(db, headers[705].Hash(), 705)
+	rawdb.WriteHeaderNumber(db, headers[705].Hash(), 705) // the number stays (it is a record of its own), the header is gone
+	err := checkZBFTHistory(db, historyConfig())
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "block 705 is missing")
+}
+
+// An epoch longer than the recent window: the last epoch header is older than the newest 256 headers, so only the epoch grid finds it.
+func TestCheckZBFTHistoryLastEpochHeaderOlderThanTheRecentWindow(t *testing.T) {
+	const period = 400
+	cfg := &params.ChainConfig{ChainID: big.NewInt(61), ZBFT: &params.ZBFTConfig{EpochPeriod: period}}
+	db := rawdb.NewMemoryDatabase()
+	headers := historyChainPeriod(t, db, 1199, period) // head 1199: the last epoch header is 800, 399 blocks back
+	require.NoError(t, checkZBFTHistory(db, cfg))
+	rawdb.DeleteHeader(db, headers[800].Hash(), 800)
+	err := checkZBFTHistory(db, cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "block 800 is missing")
+}
+
+// A config with no epoch period means the default one: the epoch headers are at the multiples of core.DefaultZBFTEpochPeriod, and the
+// other old headers are not looked for.
+func TestCheckZBFTHistoryDefaultEpochPeriod(t *testing.T) {
+	cfg := &params.ChainConfig{ChainID: big.NewInt(61), ZBFT: &params.ZBFTConfig{}}
+	db := rawdb.NewMemoryDatabase()
+	headers := historyChainPeriod(t, db, 2500, core.DefaultZBFTEpochPeriod)
+	require.NoError(t, checkZBFTHistory(db, cfg))
+	rawdb.DeleteHeader(db, headers[777].Hash(), 777) // an old header which is not an epoch header
+	require.NoError(t, checkZBFTHistory(db, cfg))
+	rawdb.DeleteHeader(db, headers[core.DefaultZBFTEpochPeriod].Hash(), core.DefaultZBFTEpochPeriod)
+	err := checkZBFTHistory(db, cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "block 1800 is missing")
 }

@@ -793,8 +793,8 @@ func (hc *HeaderChain) zbftEpochHeader(head *types.Header, height uint64) *types
 		return head
 	}
 	candidate := hc.GetHeaderByNumber(number)
-	if candidate == nil || candidate.Epoch == nil || candidate.Epoch.NextEpochBlock == nil || candidate.Number.Uint64() != number ||
-		height <= number || height > candidate.Epoch.NextEpochBlock.Uint64() {
+	// (number < height holds by the formula of number, and the canonical header at a number has that number)
+	if candidate == nil || candidate.Epoch == nil || candidate.Epoch.NextEpochBlock == nil || height > candidate.Epoch.NextEpochBlock.Uint64() {
 		return nil
 	}
 	return candidate
