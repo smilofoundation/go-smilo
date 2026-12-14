@@ -120,6 +120,9 @@ func (sb *Backend) finalizeNative(header *types.Header, db *state.StateDB) (*typ
 	}
 	// the accusations of the rules which were not answered in their window are settled (a chain which enforces the rules only)
 	staking.ProcessAccusations(db, sp, n)
+	// the round of the oracle which ends with this block is closed: its prices, the fines of the outliers, the scores (a chain with an
+	// oracle only; it can not fail)
+	staking.ProcessOracle(db, sp, n, header.Time)
 	if info.Epoch.NextEpochBlock.Uint64() != n {
 		return nil, cfg, nil
 	}
