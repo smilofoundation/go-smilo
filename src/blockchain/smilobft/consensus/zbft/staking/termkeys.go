@@ -341,6 +341,10 @@ func ParamsOf(chainID *big.Int, z *params.ZBFTConfig) *Params {
 		TermLength: z.TermLength, TermFreeze: z.TermFreezeBlocks(), EpochPeriod: z.EpochPeriodBlocks(),
 		SlashEquivocationBps: eq, SlashRevealBps: rv, ReporterShareBps: rep, JailTerms: jail, SlashCorrelationBps: z.CorrelationBps(),
 		RewardShareBps: z.RewardShareBps, SilentBps: z.SilentBps, MinSample: z.MinSample}
+	if z.RulesOn() {
+		p.SlashRuleBps = z.SlashRuleBps
+		p.InnocenceWindow, p.AccountabilityRange, p.AccountabilityDelta = z.Accountability()
+	}
 	for _, f := range z.RecoveryForks {
 		p.RecoveryBlocks = append(p.RecoveryBlocks, f.Block)
 	}

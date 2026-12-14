@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"go-smilo/src/blockchain/smilobft/cmn"
 	"math/big"
 	"sync"
@@ -115,8 +116,15 @@ func (hs *heightStore) getOrCreateRoundStore(round int64) *roundStore {
 	return rs
 }
 
+// ErrRoundFull is what Save says when a store with a limit has all the messages of a round it keeps.
+var ErrRoundFull = errors.New("msg store: the round is full")
+
 type MsgStore struct {
 	storeLock sync.RWMutex
+
+	// roundLimit bounds the messages kept for one round (0: no bound, as the store of a Tendermint chain), and makes Save skip a message
+	// it has seen: a member can make many aggregates of its one vote, and the store of a ZBFT node keeps them for the proofs of the rules.
+	roundLimit int
 
 	// the first height that msg are buffered from after node is start.
 	firstHeight uint64
@@ -219,6 +227,10 @@ func (ms *MsgStore) GetSignerPrecommitsByRound(height uint64, round int64, signe
 	return nil
 }
 
+// SetRoundLimit bounds the messages kept for a round, and turns on the skip of a message which was saved before (call it before the store
+// is used).
+func (ms *MsgStore) SetRoundLimit(n int) { ms.roundLimit = n }
+
 func (ms *MsgStore) SetCommitteeProvider(provider committeeProvider) {
 	if provider == nil {
 		panic("committee provider cannot be nil")
@@ -278,6 +290,14 @@ func (ms *MsgStore) Save(m message.Msg) error {
 
 	rs.Lock()
 	defer rs.Unlock()
+	if ms.roundLimit > 0 {
+		if _, seen := rs.seenHashes[m.Hash()]; seen {
+			return nil
+		}
+		if len(rs.proposals)+len(rs.prevotes)+len(rs.precommits) >= ms.roundLimit {
+			return ErrRoundFull
+		}
+	}
 	rs.seenHashes[m.Hash()] = struct{}{}
 
 	switch msg := m.(type) {

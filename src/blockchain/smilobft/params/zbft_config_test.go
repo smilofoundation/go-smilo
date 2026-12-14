@@ -186,3 +186,43 @@ func TestZBFTReporterShareBound(t *testing.T) {
 		}
 	}
 }
+
+// The rules of the paper (slash-rule-bps) need terms, keep their range within the hashes the chain has, and an innocence window which the
+// unbonding period holds.
+func TestZBFTAccountabilityBounds(t *testing.T) {
+	base := func() *ZBFTConfig {
+		return &ZBFTConfig{BlockPeriod: 1, EpochPeriod: 30, Transport: "engine", TermLength: 90, TermFreeze: 60, UnbondingPeriod: 1000, SlashRuleBps: 500}
+	}
+	reason := func(c *ZBFTConfig) string {
+		if err := c.Check(); err != nil {
+			return err.Error()
+		}
+		return ""
+	}
+	if r := reason(base()); strings.Contains(r, "accountab") || strings.Contains(r, "slash-rule") || strings.Contains(r, "innocence") {
+		t.Fatalf("the defaults are refused: %s", r)
+	}
+	for name, tc := range map[string]struct {
+		mod  func(c *ZBFTConfig)
+		want string
+	}{
+		"above 100%":              {func(c *ZBFTConfig) { c.SlashRuleBps = 10001 }, "slash-rule-bps"},
+		"no terms":                {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze = 0, 0 }, "needs terms"},
+		"range beyond the hashes": {func(c *ZBFTConfig) { c.AccountabilityRange = 257 }, "256"},
+		"delta fills the range":   {func(c *ZBFTConfig) { c.AccountabilityRange, c.AccountabilityDelta = 40, 30 }, "delta"},
+		"window as the unbonding": {func(c *ZBFTConfig) { c.InnocenceWindow = 1000 }, "unbonding"},
+		"committee too big":       {func(c *ZBFTConfig) { c.MaxCommitteeSize = 1025 }, "1024"},
+		"window without a rate":   {func(c *ZBFTConfig) { c.SlashRuleBps, c.InnocenceWindow = 0, 10 }, "slash-rule-bps"},
+	} {
+		c := base()
+		tc.mod(c)
+		if got := reason(c); !strings.Contains(got, tc.want) {
+			t.Errorf("%s: %q does not mention %q", name, got, tc.want)
+		}
+	}
+	ok := base()
+	ok.AccountabilityRange, ok.AccountabilityDelta, ok.InnocenceWindow = 256, 5, 999
+	if r := reason(ok); strings.Contains(r, "accountab") || strings.Contains(r, "innocence") || strings.Contains(r, "delta") {
+		t.Fatalf("the limits are refused: %s", r)
+	}
+}

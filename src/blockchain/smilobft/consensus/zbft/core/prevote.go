@@ -42,6 +42,7 @@ func (c *Prevoter) SendPrevote(ctx context.Context, isNil bool) {
 	if !c.walGuard(c.Round(), message.PrevoteCode, value) {
 		return
 	}
+	value = c.byzantineValue(value)
 	prevote := message.NewPrevote(c.Round(), c.Height().Uint64(), value, c.backend.Sign, self, c.CommitteeSet().Committee().Len())
 	c.LogPrevoteMessageEvent("MessageEvent(Prevote): Sent", prevote)
 	c.sentPrevote = true

@@ -442,3 +442,34 @@ func TestZBFTSetupGenesisOfAChainWithBlocks(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "can not change")
 }
+
+// A chain which enforces the rules (slash-rule-bps) keeps the hash of the committee of the first epoch in its state from the genesis; a chain
+// which does not has the state it always had.
+func TestZBFTGenesisRecordsTheCommitteeForTheRules(t *testing.T) {
+	root := func(rulesOn bool) (common.Hash, *state.StateDB, *types.Block) {
+		cfg, _, _ := zbftTermConfig(t, 4, 0)
+		if rulesOn {
+			cfg.SlashRuleBps, cfg.InnocenceWindow, cfg.AccountabilityRange, cfg.AccountabilityDelta = 2000, 10, 128, 5
+		}
+		db := rawdb.NewMemoryDatabase()
+		g := &Genesis{Config: zbftTestChainConfig(cfg), GasLimit: 30_000_000}
+		tdb := triedb.NewDatabase(db, triedb.HashDefaults)
+		block, err := g.Commit(db, tdb)
+		require.NoError(t, err)
+		st, err := state.New(block.Root(), state.NewDatabase(tdb, nil))
+		require.NoError(t, err)
+		return block.Root(), st, block
+	}
+	_, off, _ := root(false)
+	_, ok := staking.CommitteeHash(off, 0)
+	require.False(t, ok, "the rules are off: no record")
+
+	_, on, block := root(true)
+	h, ok := staking.CommitteeHash(on, 0)
+	require.True(t, ok)
+	var seals []byte
+	for _, m := range block.Header().Epoch.Committee.Members {
+		seals = append(seals, m.Address.Bytes()...)
+	}
+	require.Equal(t, crypto.Keccak256Hash(seals), h, "the hash of the ordered seals of the genesis committee")
+}

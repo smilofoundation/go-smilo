@@ -40,6 +40,7 @@ import (
 	fastHSBackend "go-smilo/src/blockchain/smilobft/consensus/fasthotstuff"
 	jolteonBackend "go-smilo/src/blockchain/smilobft/consensus/jolteon"
 	zbftBackend "go-smilo/src/blockchain/smilobft/consensus/zbft/backend"
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	zbftConfig "go-smilo/src/blockchain/smilobft/consensus/zbft/config"
 	zbftEvents "go-smilo/src/blockchain/smilobft/consensus/zbft/events"
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
@@ -793,7 +794,16 @@ func (s *Smilo) sendEvidence(data []byte) error {
 	if gwei := big.NewInt(params.GWei); err != nil || price == nil || price.Cmp(gwei) < 0 {
 		price = gwei
 	}
-	tx := types.NewTx(&types.LegacyTx{Nonce: s.txPool.Nonce(base), To: &params.ZBFTStakingAddress, Gas: 1_000_000, GasPrice: price, Data: data})
+	gas := uint64(1_000_000)
+	if len(data) > 1 && data[0] == 0x06 {
+		// a proof of the rules (operation 0x06): the gas of its size, the intrinsic gas of its bytes (each at the price of a non zero one) and a margin
+		rep, err := staking.DecodeFaultReport(data[1:])
+		if err != nil {
+			return err
+		}
+		gas = params.TxGas + params.TxDataNonZeroGasEIP2028*uint64(len(data)) + staking.FaultGas(rep) + 100_000
+	}
+	tx := types.NewTx(&types.LegacyTx{Nonce: s.txPool.Nonce(base), To: &params.ZBFTStakingAddress, Gas: gas, GasPrice: price, Data: data})
 	signed, err := wallet.SignTx(account, tx, s.chainConfig.ChainID)
 	if err != nil {
 		return err

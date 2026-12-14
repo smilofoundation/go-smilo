@@ -5,6 +5,7 @@ package core
 import (
 	"os"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
@@ -22,4 +23,13 @@ func (c *Prevoter) byzantinePrevote(first *message.Prevote, self *types.Committe
 	second := message.NewPrevote(c.Round(), c.Height().Uint64(), other, c.backend.Sign, self, c.CommitteeSet().Committee().Len())
 	c.logger.Warn("Byzantine: a second prevote for the same height and round", "height", c.Height().Uint64(), "round", c.Round(), "value", other)
 	c.Broadcaster().Broadcast(second)
+}
+
+// byzantineValue is the second fault of the test of the rules: with ZBFT_BYZANTINE=prevote-unknown the node prevotes a value no
+// proposal was made for (a prevote the rules of the paper forbid: PVN), which it can not justify when it is accused.
+func (c *Prevoter) byzantineValue(value common.Hash) common.Hash {
+	if os.Getenv("ZBFT_BYZANTINE") != "prevote-unknown" || value == (common.Hash{}) {
+		return value
+	}
+	return crypto.Keccak256Hash(value.Bytes(), []byte("byzantine-unknown"))
 }

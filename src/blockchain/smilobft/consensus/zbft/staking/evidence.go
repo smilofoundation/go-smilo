@@ -155,8 +155,16 @@ func ReportEquivocation(db StateDB, p *Params, reporter common.Address, e *Equiv
 	if Guilty(db, e.Seal) {
 		return nil, ErrAlreadyGuilty
 	}
+	return punish(db, p, reporter, e.Seal, key, height, p.SlashEquivocationBps), nil
+}
+
+// punish is the verdict on a key (the same for a proof of equivocation, of a fault against a rule and an accusation which was not
+// answered): the key is guilty, the staker has the debt of the penalty of `base` basis points of its stake plus the correlation, is out
+// of the committee for JailTerms terms, and the reporter earns its share. It returns the penalty (what the staker owes, with the extra
+// the staker of each earlier key of the term owes now). The caller has checked that the key is not guilty.
+func punish(db StateDB, p *Params, reporter, seal common.Address, key TermKey, height uint64, base uint64) *big.Int {
 	Init(db)
-	db.SetState(Address, slot(kGuilty, addrHash(e.Seal), 0), hashOfU64(1))
+	db.SetState(Address, slot(kGuilty, addrHash(seal), 0), hashOfU64(1))
 	// A key of a term pays for the other keys of the term which are guilty, whichever was reported first. The stake each owes a
 	// fraction of is the one it had when its own key was reported (kept with it), so that what the seats burned by the other reports
 	// leave is not what the later ones are charged on: for a staker with one guilty key, with N guilty keys in the term (N up to
@@ -170,7 +178,7 @@ func ReportEquivocation(db StateDB, p *Params, reporter common.Address, e *Equiv
 	if counted > maxCorrelated-1 {
 		counted = maxCorrelated - 1
 	}
-	rate := p.SlashEquivocationBps + counted*p.SlashCorrelationBps
+	rate := base + counted*p.SlashCorrelationBps
 	if rate > bps {
 		rate = bps
 	}
@@ -194,7 +202,7 @@ func ReportEquivocation(db StateDB, p *Params, reporter common.Address, e *Equiv
 	}
 	if p.RewardsOn() {
 		reportReward(db, p, reporter, key.Term, total)
-		return total, nil
+		return total
 	}
 	// the reward is credited, and paid from the pool when the penalty is burned (the claim of the reporter pays as much as the pool has)
 	reward := poolPart(p, debtEquivocation, total)
@@ -202,7 +210,7 @@ func ReportEquivocation(db StateDB, p *Params, reporter common.Address, e *Equiv
 		db.SetState(Address, slot(kCredit, addrHash(reporter), 0), hashOfBig(new(big.Int).Add(Credit(db, reporter), reward)))
 		addCounter(db, cCredit, reward)
 	}
-	return total, nil
+	return total
 }
 
 // GuiltyInTerm is the number of keys of the term which were proved guilty.

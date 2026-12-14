@@ -26,15 +26,24 @@ func (sb *Backend) SetConfig(cfg *params.ZBFTConfig) error {
 	sb.zbft = cfg
 	// the same condition as staking.Params.MeasureOn (the blockchain is not set yet when the config is given)
 	on := cfg.Terms() && (cfg.RewardShareBps > 0 || cfg.SilentBps > 0)
-	if on && sb.MsgStore != nil {
+	rules := cfg.RulesOn()
+	if (on || rules) && sb.MsgStore != nil {
 		sb.MsgStore.SetCommitteeProvider(sb) // the size of the committee of a height, for the store of its messages
 	}
+	if rules && sb.MsgStore != nil {
+		// a member can make many aggregates of its one vote: a round keeps a bounded number of messages
+		sb.MsgStore.SetRoundLimit(6*cfg.MaxCommittee() + 64)
+	}
 	sb.measure.Store(on)
+	sb.rules.Store(rules)
 	if f, ok := sb.router.(interface{ SetFanout(k int) }); ok {
 		f.SetFanout(router.DefaultFanout)
 		sb.relayOnce.Do(func() {
 			go sb.offerLoop(sb.relayStop)
 			go sb.evidenceLoop(sb.relayStop)
+			if rules {
+				go sb.rulesLoop(sb.relayStop)
+			}
 			if sb.zbft.Terms() {
 				go sb.beaconLoop(sb.relayStop)
 			}
@@ -109,6 +118,8 @@ func (sb *Backend) finalizeNative(header *types.Header, db *state.StateDB) (*typ
 			staking.Measure(db, sp, n, seals, ap.Signers.Bitmap.IsSet)
 		}
 	}
+	// the accusations of the rules which were not answered in their window are settled (a chain which enforces the rules only)
+	staking.ProcessAccusations(db, sp, n)
 	if info.Epoch.NextEpochBlock.Uint64() != n {
 		return nil, cfg, nil
 	}
@@ -125,6 +136,14 @@ func (sb *Backend) finalizeNative(header *types.Header, db *state.StateDB) (*typ
 		committee = next
 	} else {
 		sb.logger.Error("The staking gives no committee: the committee of the epoch before stays", "err", err)
+	}
+	if sp.FaultsOn() {
+		// the chain keeps the hash of the committee of the epoch it makes: a proof of the rules says which committee its messages are of
+		seals := make([]common.Address, len(committee.Members))
+		for i := range committee.Members {
+			seals[i] = committee.Members[i].Address
+		}
+		staking.RecordCommittee(db, sp, sp.EpochOf(n+1), seals)
 	}
 	return &types.Epoch{
 		Committee:          committee,

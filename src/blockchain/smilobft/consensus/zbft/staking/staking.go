@@ -59,6 +59,10 @@ type Params struct {
 	// the block, as before). SilentBps is the penalty of a staker for each of its keys which was silent in a term (basis points of the
 	// coin of a seat; 0: none). MinSample is how many blocks a key must have been measured in to be judged (silent or active).
 	RewardShareBps, SilentBps, MinSample uint64
+	// SlashRuleBps is the penalty of a key which broke a rule of the paper (0: the rules are not enforced), InnocenceWindow the blocks an
+	// accusation waits for the proof of innocence, AccountabilityRange and AccountabilityDelta the age of the messages which can be
+	// accused (faults.go).
+	SlashRuleBps, InnocenceWindow, AccountabilityRange, AccountabilityDelta uint64
 	// RecoveryBlocks are the blocks of the recovery forks of the chain: the messages signed at such a height by the old committee and by
 	// the committee of the fork are no evidence against each other (the same keys sign again at the same height and round).
 	RecoveryBlocks []uint64

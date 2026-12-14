@@ -84,6 +84,9 @@ func (c *ZBFTConfig) CheckChange(newcfg *ZBFTConfig) error {
 		cp.EpochPeriod = cp.EpochPeriodBlocks()
 		cp.TermFreeze = cp.TermFreezeBlocks()
 		cp.MaxCommitteeSize = uint64(cp.MaxCommittee())
+		if cp.SlashRuleBps > 0 {
+			cp.InnocenceWindow, cp.AccountabilityRange, cp.AccountabilityDelta = cp.Accountability()
+		}
 		if cp.MinSample == 1 {
 			cp.MinSample = 0 // the least sample of one block is the default
 		}

@@ -125,6 +125,43 @@ func (api *API) IsGuilty(seal common.Address) (bool, error) {
 	return staking.Guilty(db, seal), nil
 }
 
+// AccusationInfo is the accusation of the rules a term key has to answer.
+type AccusationInfo struct {
+	Rule      string         `json:"rule"`
+	Height    uint64         `json:"height"`    // the height of the accused message
+	Statement common.Hash    `json:"statement"` // what the accused key said (rules.Statement of the accused message)
+	Reported  uint64         `json:"reported"`  // the block which carried the accusation
+	Due       uint64         `json:"due"`       // the block at which it is punished if it is not answered
+	Reporter  common.Address `json:"reporter"`
+}
+
+// GetAccusation is the open accusation of the rules against a term key (seal address), or null.
+func (api *API) GetAccusation(seal common.Address) (*AccusationInfo, error) {
+	db, err := api.headState()
+	if err != nil {
+		return nil, err
+	}
+	a, ok := staking.OpenAccusation(db, api.tendermint.stakingParams(), seal)
+	if !ok {
+		return nil, nil
+	}
+	return &AccusationInfo{Rule: a.Rule.String(), Height: a.Height, Statement: a.Statement, Reported: a.Reported, Due: a.DueAtOrAfter, Reporter: a.Reporter}, nil
+}
+
+// GetCommitteeHash is the hash the chain kept of the ordered seal addresses of the committee of an epoch (the proofs of the rules say
+// which committee they are of, and the chain checks it against this hash); null for an epoch it has no record of.
+func (api *API) GetCommitteeHash(epoch uint64) (*common.Hash, error) {
+	db, err := api.headState()
+	if err != nil {
+		return nil, err
+	}
+	h, ok := staking.CommitteeHash(db, epoch)
+	if !ok {
+		return nil, nil
+	}
+	return &h, nil
+}
+
 // BeaconInfo is the state of the beacon of an epoch at the head.
 type BeaconInfo struct {
 	Seed    common.Hash `json:"seed"`
