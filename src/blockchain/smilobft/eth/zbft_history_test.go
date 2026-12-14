@@ -109,6 +109,10 @@ func TestCheckZBFTHistory(t *testing.T) {
 		"the head epoch pointer without its header": {func(db ethdb.Database, h []*types.Header) {
 			rawdb.WriteEpochHeaderHash(db, common.Hash{0xaa})
 		}, "head epoch header"},
+		"the head epoch pointer with a number and no header": {func(db ethdb.Database, h []*types.Header) {
+			rawdb.WriteHeaderNumber(db, common.Hash{0xaa}, 300)
+			rawdb.WriteEpochHeaderHash(db, common.Hash{0xaa})
+		}, "head epoch header"},
 		"the head header without a number": {func(db ethdb.Database, h []*types.Header) {
 			rawdb.WriteHeadHeaderHash(db, common.Hash{0xbb})
 		}, "has no block number"},
