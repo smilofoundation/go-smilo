@@ -15,7 +15,7 @@ import (
 //   - the rest, less than a seat, out of the coin it claims (a claim pays what is due minus the debt).
 //
 // There are two debts, each with its own weight: the one of the equivocations (a share of what is burned of it goes to the pool of the
-// reporters) and the one of the missed reveals of the beacon (all burned). Burned coin stays in the account: it is counted as burned
+// reporters; not on a chain which sets the fees aside, where the reporter is paid from them) and the one of the missed reveals of the beacon (all burned). Burned coin stays in the account: it is counted as burned
 // and nobody can claim it. The balance of the account is at least bonded + unbonding + burned + pool + rewards (the fees set aside) + key rewards (shared out, not claimed).
 
 const (
@@ -117,9 +117,10 @@ func AddDebt(db StateDB, p *Params, staker common.Address, class uint64, amount 
 	settle(db, p, staker)
 }
 
-// poolPart is the part of a burned amount of the equivocation debt which goes to the pool of the reporters.
+// poolPart is the part of a burned amount of the equivocation debt which goes to the pool of the reporters. On a chain which sets the
+// fees aside (reward-share-bps) the reporter is paid from the fees when it reports (reportReward), so the whole penalty is burned.
 func poolPart(p *Params, class uint64, amount *big.Int) *big.Int {
-	if class != debtEquivocation {
+	if class != debtEquivocation || p.RewardsOn() {
 		return new(big.Int)
 	}
 	part := new(big.Int).Mul(amount, new(big.Int).SetUint64(p.ReporterShareBps))

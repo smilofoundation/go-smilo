@@ -1081,7 +1081,7 @@ type ZBFTConfig struct {
 	// The penalties, in basis points of the stake of the staker (seats and unbonding queue): SlashEquivocationBps for a proof of
 	// two signed statements of a key for the same height and round (default 1000), SlashRevealBps for each missed reveal of the
 	// beacon (default 10). ReporterShareBps is the share of an equivocation penalty which is the reward of the reporter (default
-	// 1000), paid from the penalty when it is burned. JailTerms is how many terms a guilty staker is out of the committee (default 2).
+	// 1000), paid from the penalty when it is burned, or at once from the fees of the term of the guilty key on a chain which sets the fees aside (reward-share-bps). JailTerms is how many terms a guilty staker is out of the committee (default 2).
 	SlashEquivocationBps uint64 `json:"slash-equivocation-bps,omitempty"`
 	// SlashCorrelationBps is added to the penalty of an equivocation for each other key of the same term which is proved guilty (default
 	// 100), in whichever order they are reported: a cartel which signs two things with many keys pays more for each than one key which
@@ -1228,6 +1228,9 @@ func (c *ZBFTConfig) Check() error {
 	}
 	if (c.RewardShareBps > 0 || c.SilentBps > 0 || c.MinSample > 0) && c.TermLength == 0 {
 		return fmt.Errorf("zbft: the rewards and the penalty of silent keys need terms (term-length): they are for the keys of a term")
+	}
+	if c.RewardShareBps > 0 && c.ReporterShareBps >= 10000 {
+		return fmt.Errorf("zbft: with the fees set aside (reward-share-bps) the reporter of an equivocation is paid from them: reporter-share-bps must be below 100%% (10000 basis points), so that the share is always less than the penalty it is a share of")
 	}
 	if c.SilentBps > 0 && c.MinSample < MinSilentSample {
 		return fmt.Errorf("zbft: a penalty for silent keys (silent-bps) needs min-sample of at least %d blocks: the proofs are made by the proposers, and a verdict on a block or two would be theirs", MinSilentSample)

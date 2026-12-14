@@ -23,23 +23,24 @@ func TestZBFTConfigCheck(t *testing.T) {
 		change func(c *ZBFTConfig)
 		want   string
 	}{
-		"lottery without terms":             {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.Lottery = 0, 0, true }, "lottery needs terms"},
-		"the removed ACN":                   {func(c *ZBFTConfig) { c.Transport = "acn" }, "acn transport was removed"},
-		"term not a multiple":               {func(c *ZBFTConfig) { c.TermLength = 100 }, "multiple"},
-		"freeze shorter than two epochs":    {func(c *ZBFTConfig) { c.TermFreeze = 59 }, "shorter than two epochs"},
-		"freeze as long as a term":          {func(c *ZBFTConfig) { c.TermFreeze = 90 }, "term-freeze"},
-		"freeze without terms":              {func(c *ZBFTConfig) { c.TermLength, c.Transport = 0, "engine" }, "term-freeze"},
-		"penalty above 100%":                {func(c *ZBFTConfig) { c.SlashEquivocationBps = 10001 }, "basis points"},
-		"reveal penalty above 100%":         {func(c *ZBFTConfig) { c.SlashRevealBps = 10001 }, "basis points"},
-		"correlation above 100%":            {func(c *ZBFTConfig) { c.SlashCorrelationBps = 10001 }, "basis points"},
-		"share above 100%":                  {func(c *ZBFTConfig) { c.ReporterShareBps = 10001 }, "basis points"},
-		"unknown transport":                 {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.Transport = 0, 0, "udp" }, "is not engine"},
-		"reward share above 100%":           {func(c *ZBFTConfig) { c.RewardShareBps = 10001 }, "basis points"},
-		"silent penalty above 100%":         {func(c *ZBFTConfig) { c.SilentBps = 10001 }, "basis points"},
-		"rewards without terms":             {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.RewardShareBps = 0, 0, 100 }, "need terms"},
-		"silent penalty without terms":      {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.SilentBps = 0, 0, 100 }, "need terms"},
-		"silent penalty on a sample of one": {func(c *ZBFTConfig) { c.SilentBps, c.MinSample = 100, 7 }, "min-sample"},
-		"min sample without terms":          {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.MinSample = 0, 0, 5 }, "need terms"},
+		"lottery without terms":                          {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.Lottery = 0, 0, true }, "lottery needs terms"},
+		"the removed ACN":                                {func(c *ZBFTConfig) { c.Transport = "acn" }, "acn transport was removed"},
+		"term not a multiple":                            {func(c *ZBFTConfig) { c.TermLength = 100 }, "multiple"},
+		"freeze shorter than two epochs":                 {func(c *ZBFTConfig) { c.TermFreeze = 59 }, "shorter than two epochs"},
+		"freeze as long as a term":                       {func(c *ZBFTConfig) { c.TermFreeze = 90 }, "term-freeze"},
+		"freeze without terms":                           {func(c *ZBFTConfig) { c.TermLength, c.Transport = 0, "engine" }, "term-freeze"},
+		"penalty above 100%":                             {func(c *ZBFTConfig) { c.SlashEquivocationBps = 10001 }, "basis points"},
+		"reveal penalty above 100%":                      {func(c *ZBFTConfig) { c.SlashRevealBps = 10001 }, "basis points"},
+		"correlation above 100%":                         {func(c *ZBFTConfig) { c.SlashCorrelationBps = 10001 }, "basis points"},
+		"share above 100%":                               {func(c *ZBFTConfig) { c.ReporterShareBps = 10001 }, "basis points"},
+		"unknown transport":                              {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.Transport = 0, 0, "udp" }, "is not engine"},
+		"reward share above 100%":                        {func(c *ZBFTConfig) { c.RewardShareBps = 10001 }, "basis points"},
+		"silent penalty above 100%":                      {func(c *ZBFTConfig) { c.SilentBps = 10001 }, "basis points"},
+		"rewards without terms":                          {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.RewardShareBps = 0, 0, 100 }, "need terms"},
+		"silent penalty without terms":                   {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.SilentBps = 0, 0, 100 }, "need terms"},
+		"silent penalty on a sample of one":              {func(c *ZBFTConfig) { c.SilentBps, c.MinSample = 100, 7 }, "min-sample"},
+		"reporter paid all of the penalty from the fees": {func(c *ZBFTConfig) { c.RewardShareBps, c.ReporterShareBps = 100, 10000 }, "reporter-share-bps"},
+		"min sample without terms":                       {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.MinSample = 0, 0, 5 }, "need terms"},
 	} {
 		c := good()
 		tc.change(c)
@@ -167,5 +168,21 @@ func TestZBFTSilentPenaltyNeedsASample(t *testing.T) {
 	c.SilentBps = 0 // rewards alone do not judge anyone
 	if r := reason(); strings.Contains(r, "min-sample") {
 		t.Fatalf("no penalty, no floor: %s", r)
+	}
+}
+
+// With the fees set aside the share of the reporter is below 100%: 99.99% is accepted, 100% is not, and the default (0 means 10%) is.
+func TestZBFTReporterShareBound(t *testing.T) {
+	reason := func(share uint64) string {
+		c := &ZBFTConfig{BlockPeriod: 1, EpochPeriod: 30, Transport: "engine", TermLength: 90, TermFreeze: 60, RewardShareBps: 100, ReporterShareBps: share}
+		if err := c.Check(); err != nil {
+			return err.Error()
+		}
+		return ""
+	}
+	for share, refused := range map[uint64]bool{0: false, 9999: false, 10000: true} {
+		if got := strings.Contains(reason(share), "reporter-share-bps"); got != refused {
+			t.Errorf("share %d: refused=%v, want %v (%s)", share, got, refused, reason(share))
+		}
 	}
 }
