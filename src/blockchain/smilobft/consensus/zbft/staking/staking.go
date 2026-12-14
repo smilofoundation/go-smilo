@@ -112,7 +112,7 @@ const (
 	cStakers
 	cActive
 	cNextSeq
-	cPool       // coin set aside for the reporters of equivocations (a share of the burned penalties)
+	cPool       // coin set aside for the reporters of equivocations (a share of the burned penalties; on a chain which sets the fees aside, what the reporters were paid from the fees and have not claimed)
 	cCredit     // the rewards the reporters have earned and not claimed
 	cRewards    // the fees set aside for the keys of the terms and not shared out yet (the sum of the pools of the terms)
 	cKeyRewards // the rewards of active keys which were shared out and not claimed (the coin is in the account, backed when it was shared)

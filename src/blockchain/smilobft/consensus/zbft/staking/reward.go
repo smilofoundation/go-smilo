@@ -51,3 +51,28 @@ func AddToRewardPool(db StateDB, p *Params, height uint64, share *big.Int) {
 func setRewardPool(db StateDB, term uint64, v *big.Int) {
 	db.SetState(Address, slot(kRewardPool, hashOfU64(term), 0), common.BigToHash(v))
 }
+
+// reportReward pays the reporter of an equivocation from the fees set aside for the keys, not from the penalty: its share (`reporter-share-bps`)
+// of the penalty, as much as the pool of the term of the guilty key holds (the term whose keys have not been settled: a report is accepted
+// only until the end of the evidence window of the term, and the settlement of a term starts after it). The coin moves from the pool of
+// the term to the pool of the reporters and is credited to the reporter, so the credit is backed at once. What the pool does not hold is not
+// paid: a chain which sets the fees aside and has no fees (`isGasRefunded` true) pays no reporter.
+func reportReward(db StateDB, p *Params, reporter common.Address, term uint64, penalty *big.Int) {
+	want := new(big.Int).Mul(penalty, new(big.Int).SetUint64(p.ReporterShareBps))
+	want.Div(want, big.NewInt(bps))
+	paid := new(big.Int).Set(want)
+	if pool := RewardPool(db, term); pool.Cmp(paid) < 0 {
+		paid.Set(pool)
+	}
+	if rewards := counter(db, cRewards); rewards.Cmp(paid) < 0 {
+		paid.Set(rewards) // the counters never disagree; this is a guard, not a path
+	}
+	if paid.Sign() <= 0 {
+		return
+	}
+	setRewardPool(db, term, new(big.Int).Sub(RewardPool(db, term), paid))
+	_ = subCounter(db, cRewards, paid) // cannot fail: paid is at most the counter (above)
+	addCounter(db, cPool, paid)
+	db.SetState(Address, slot(kCredit, addrHash(reporter), 0), hashOfBig(new(big.Int).Add(Credit(db, reporter), paid)))
+	addCounter(db, cCredit, paid)
+}

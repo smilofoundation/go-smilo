@@ -117,9 +117,10 @@ func AddDebt(db StateDB, p *Params, staker common.Address, class uint64, amount 
 	settle(db, p, staker)
 }
 
-// poolPart is the part of a burned amount of the equivocation debt which goes to the pool of the reporters.
+// poolPart is the part of a burned amount of the equivocation debt which goes to the pool of the reporters. On a chain which sets the
+// fees aside (reward-share-bps) the reporter is paid from the fees when it reports (reportReward), so the whole penalty is burned.
 func poolPart(p *Params, class uint64, amount *big.Int) *big.Int {
-	if class != debtEquivocation {
+	if class != debtEquivocation || p.RewardsOn() {
 		return new(big.Int)
 	}
 	part := new(big.Int).Mul(amount, new(big.Int).SetUint64(p.ReporterShareBps))

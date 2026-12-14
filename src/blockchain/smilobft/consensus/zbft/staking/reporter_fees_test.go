@@ -1,0 +1,119 @@
+package staking
+
+import (
+	"math/big"
+	"testing"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/stretchr/testify/require"
+
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
+)
+
+// On a chain which sets the fees aside the reporter is paid from the fees of the term of the guilty key, not from the penalty.
+
+func feeParams() *Params {
+	p := *slashParams
+	p.RewardShareBps = 5000
+	return &p
+}
+
+// every counter of the coin in the account
+func coinInAccount(db StateDB) int64 {
+	return sumCounters(db) + counter(db, cRewards).Int64() + counter(db, cKeyRewards).Int64()
+}
+
+func feeReport(t *testing.T, f *evFixture, p *Params, reporter common.Address, height uint64) *big.Int {
+	at := uint64(5) // the height of the two votes: in the term 0 and not older than the unbonding period
+	if height > 100 {
+		at = 100
+	}
+	ev := &Equivocation{Seal: f.seal, A: vote(t, f.bk, message.PrevoteCode, at, 1, hashA), B: vote(t, f.bk, message.PrevoteCode, at, 1, hashB)}
+	penalty, err := ReportEquivocation(f.db, p, reporter, ev, height)
+	require.NoError(t, err)
+	return penalty
+}
+
+func TestTheReporterIsPaidFromTheFees(t *testing.T) {
+	p := feeParams()
+	f := newEvFixture(t)
+	reporter := common.Address{0xee}
+	AddToRewardPool(f.db, p, 5, big.NewInt(1000)) // the fees of term 0 (the coin is in the account: not modelled here)
+	before := coinInAccount(f.db)
+	require.Equal(t, int64(300), feeReport(t, f, p, reporter, 10).Int64())
+	require.Equal(t, int64(30), Credit(f.db, reporter).Int64(), "10% of the penalty")
+	require.Equal(t, int64(970), RewardPool(f.db, 0).Int64(), "taken from the fees of the term")
+	require.Equal(t, int64(970), counter(f.db, cRewards).Int64())
+	require.Equal(t, int64(30), Pool(f.db).Int64(), "backed at once")
+	require.Equal(t, before, coinInAccount(f.db), "the coin only moved")
+	// the reporter is paid in full at once, before any penalty is burned
+	paid, _, err := Claim(f.db, p, reporter, 20)
+	require.NoError(t, err)
+	require.Equal(t, int64(30), paid.Int64())
+	require.Zero(t, Pool(f.db).Sign())
+	require.Zero(t, Credit(f.db, reporter).Sign())
+}
+
+func TestTheReporterGetsWhatThePoolHolds(t *testing.T) {
+	p := feeParams()
+	f := newEvFixture(t)
+	reporter := common.Address{0xee}
+	AddToRewardPool(f.db, p, 5, big.NewInt(20))
+	feeReport(t, f, p, reporter, 10)
+	require.Equal(t, int64(20), Credit(f.db, reporter).Int64(), "the share is 30, the pool had 20")
+	require.Zero(t, RewardPool(f.db, 0).Sign())
+	require.Zero(t, counter(f.db, cRewards).Sign())
+	require.Equal(t, int64(20), Pool(f.db).Int64())
+}
+
+func TestNoFeesNoReward(t *testing.T) {
+	p := feeParams()
+	f := newEvFixture(t)
+	reporter := common.Address{0xee}
+	feeReport(t, f, p, reporter, 10)
+	require.Zero(t, Credit(f.db, reporter).Sign(), "a chain which sets the fees aside and has none pays no reporter")
+	require.Zero(t, Pool(f.db).Sign())
+	require.Zero(t, counter(f.db, cCredit).Sign())
+}
+
+// A report after the end of the term is paid from the fees of the term of the key: that pool has not been shared (the settlement of a term
+// starts after its evidence window), and the pool of the term of the block is not touched.
+func TestTheReporterIsPaidFromThePoolOfTheTermOfTheKey(t *testing.T) {
+	p := feeParams()
+	f := newEvFixture(t)
+	reporter := common.Address{0xee}
+	AddToRewardPool(f.db, p, 5, big.NewInt(1000))   // term 0
+	AddToRewardPool(f.db, p, 105, big.NewInt(1000)) // term 1
+	require.Less(t, uint64(150), p.EvidenceEnd(0))
+	feeReport(t, f, p, reporter, 150) // the block is in term 1, the key is of term 0
+	require.Equal(t, int64(970), RewardPool(f.db, 0).Int64())
+	require.Equal(t, int64(1000), RewardPool(f.db, 1).Int64())
+}
+
+// The penalty is all burned, nothing of it goes to the reporters when they are paid from the fees.
+func TestThePenaltyIsAllBurnedWhenTheFeesPayTheReporter(t *testing.T) {
+	p := feeParams()
+	f := newEvFixture(t)
+	reporter := common.Address{0xee}
+	AddToRewardPool(f.db, p, 5, big.NewInt(1000))
+	feeReport(t, f, p, reporter, 10)
+	require.NoError(t, Unbond(f.db, p, f.staker.addr, 3, 12))
+	f.db.SetState(Address, slot(kPrune, common.Hash{}, 0), hashOfU64(1)) // the keys of the term 0 are settled (a chain which sets the fees aside holds the claim until then)
+	_, _, err := Claim(f.db, p, f.staker.addr, p.EvidenceEnd(0)+1)
+	require.NoError(t, err)
+	require.Equal(t, int64(300), counter(f.db, cBurned).Int64(), "all of the debt")
+	require.Equal(t, int64(30), Pool(f.db).Int64(), "only what the reporter was paid and has not claimed")
+}
+
+// A reporter's claim does not take the reward of the keys.
+func TestTheReportersClaimLeavesTheKeyRewards(t *testing.T) {
+	p := feeParams()
+	f := newEvFixture(t)
+	reporter := common.Address{0xee}
+	AddToRewardPool(f.db, p, 5, big.NewInt(1000))
+	feeReport(t, f, p, reporter, 10)
+	addCounter(f.db, cKeyRewards, big.NewInt(500)) // earned by keys, not claimed
+	_, _, err := Claim(f.db, p, reporter, 20)
+	require.NoError(t, err)
+	require.Equal(t, int64(500), counter(f.db, cKeyRewards).Int64())
+}

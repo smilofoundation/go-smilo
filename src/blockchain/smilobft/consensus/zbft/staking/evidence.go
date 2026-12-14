@@ -146,7 +146,7 @@ func CheckEvidence(db StateDB, p *Params, e *Equivocation, height uint64) (TermK
 }
 
 // ReportEquivocation checks the evidence and punishes the key: the staker has the debt of the penalty (a part of its stake, see
-// SlashEquivocationBps), is out of the committee for JailTerms terms, and the reporter earns its share. It returns the penalty.
+// SlashEquivocationBps), is out of the committee for JailTerms terms, and the reporter earns its share (from the fees of the term of the key on a chain which sets the fees aside, see reportReward; else from the burned penalty). It returns the penalty.
 func ReportEquivocation(db StateDB, p *Params, reporter common.Address, e *Equivocation, height uint64) (*big.Int, error) {
 	key, err := CheckEvidence(db, p, e, height)
 	if err != nil {
@@ -191,6 +191,10 @@ func ReportEquivocation(db StateDB, p *Params, reporter common.Address, e *Equiv
 		}
 		db.SetState(Address, slot(kGuiltyList, hashOfU64(key.Term), before), common.BytesToHash(key.Staker.Bytes()))
 		db.SetState(Address, slot(kGuiltyList, hashOfU64(key.Term), maxCorrelated+before), hashOfBig(stake))
+	}
+	if p.RewardsOn() {
+		reportReward(db, p, reporter, key.Term, total)
+		return total, nil
 	}
 	// the reward is credited, and paid from the pool when the penalty is burned (the claim of the reporter pays as much as the pool has)
 	reward := poolPart(p, debtEquivocation, total)

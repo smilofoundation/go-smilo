@@ -1257,3 +1257,63 @@ func TestZBFTRewardsAndSilentKey(t *testing.T) {
 	require.Equal(t, "0x0", staker(0)["keyReward"], "paid")
 	t.Logf("reward of an active key: %s", reward)
 }
+
+// On a chain which sets the fees aside the reporter of an equivocation is paid from the fee pool of the term of the guilty key, at once and
+// as much as the pool holds (the pool here is far below the share of the penalty), and the whole penalty stays a debt to be burned.
+func TestZBFTReporterIsPaidFromTheFees(t *testing.T) {
+	nw, terms := startTermNetworkWith(t, 90, false, func(nw *network) {
+		nw.zbftExtra = map[string]interface{}{"reward-share-bps": 5000}
+	})
+	big0x := func(v interface{}) *big.Int {
+		x, ok := new(big.Int).SetString(v.(string)[2:], 16)
+		require.True(t, ok)
+		return x
+	}
+	waitForBlock(t, nw.nodes, 8)
+	for i := 0; i < 3; i++ {
+		sendAndWaitStatus(t, nw.nodes, 0, map[string]interface{}{
+			"from": nw.nodes[0].address, "to": nw.nodes[1].address, "value": "0x1", "gas": "0x5208", "gasPrice": "0x3b9aca00",
+		}, 1)
+	}
+	accused, reporter := 1, 0
+	seal := crypto.PubkeyToAddress(terms[accused].seal.PublicKey)
+	var head hexutil.Uint64
+	require.NoError(t, nw.nodes[0].client.Call(&head, "eth_blockNumber"))
+	height := uint64(head) - 1
+	statement := func(value common.Hash) staking.Statement {
+		in := message.VoteSignatureInput(height, 0, message.PrevoteCode, value)
+		return staking.Statement{Code: message.PrevoteCode, Height: height, Round: 0, Value: value, Sig: nw.nodes[accused].blsKey.Sign(in[:]).Marshal()}
+	}
+	raw, err := staking.EncodeEvidence(staking.EvidenceFor(seal, statement(common.Hash{1}), statement(common.Hash{2})))
+	require.NoError(t, err)
+
+	var pool map[string]interface{}
+	require.NoError(t, nw.nodes[0].client.Call(&pool, "zbft_getRewardPool", 0))
+	before := big0x(pool["pool"])
+	require.Equal(t, 1, before.Sign(), "fees are set aside")
+	sendAndWaitStatus(t, nw.nodes, reporter, map[string]interface{}{
+		"from": nw.nodes[reporter].address, "to": params.ZBFTStakingAddress, "data": hexutil.Encode(append([]byte{vm.StakingOpEvidence}, raw...)), "gas": "0x100000", "gasPrice": "0x3b9aca00",
+	}, 1)
+
+	penalty := new(big.Int).Div(big.NewInt(seatSize), big.NewInt(10))
+	share := new(big.Int).Div(penalty, big.NewInt(10))
+	require.Equal(t, -1, before.Cmp(share), "the pool is far below the share: the reward is the pool")
+	var info map[string]interface{}
+	require.NoError(t, nw.nodes[0].client.Call(&info, "zbft_getStaker", nw.nodes[accused].address))
+	require.Equal(t, hexutil.EncodeBig(penalty), info["debtEquivocation"])
+	require.NoError(t, nw.nodes[0].client.Call(&info, "zbft_getStaker", nw.nodes[reporter].address))
+	got := big0x(info["reward"])
+	// the report is in a block: the fees of the blocks since the read are in the pool as well, so the reward is at least what was there
+	require.NotEqual(t, -1, got.Cmp(before), "the reporter is paid what the pool held")
+	require.Equal(t, -1, got.Cmp(share), "less than the share: the pool was the limit")
+	require.NoError(t, nw.nodes[0].client.Call(&pool, "zbft_getRewardPool", 0))
+	// what is in the pool now is the fee share of the report itself (a fee is credited after its transaction ran)
+	require.Equal(t, -1, big0x(pool["pool"]).Cmp(new(big.Int).Div(share, big.NewInt(10))), "the pool of the term of the guilty key is taken")
+	// paid at once, in full, before any penalty is burned
+	sendAndWaitStatus(t, nw.nodes, reporter, map[string]interface{}{
+		"from": nw.nodes[reporter].address, "to": params.ZBFTStakingAddress, "data": hexutil.Encode([]byte{vm.StakingOpClaim}), "gas": "0x7a120", "gasPrice": "0x3b9aca00",
+	}, 1)
+	require.NoError(t, nw.nodes[0].client.Call(&info, "zbft_getStaker", nw.nodes[reporter].address))
+	require.Equal(t, "0x0", info["reward"])
+	t.Logf("the reporter was paid %s of a share of %s", got, share)
+}

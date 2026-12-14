@@ -113,7 +113,7 @@ func (api *API) GetStaker(staker common.Address) (*StakerInfo, error) {
 }
 
 // GetEvidence is the evidence of equivocations which this node saw at the current height: each is the data of a transaction to the staking
-// account (params.ZBFTStakingAddress), which anybody can send to punish the key and earn a share of the penalty.
+// account (params.ZBFTStakingAddress), which anybody can send to punish the key and earn a share of the penalty (paid from the fees of the term of the key on a chain which sets the fees aside).
 func (api *API) GetEvidence() []hexutil.Bytes { return api.tendermint.Evidence() }
 
 // IsGuilty says whether the term key (seal address) was proved guilty of an equivocation.

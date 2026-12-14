@@ -1229,6 +1229,9 @@ func (c *ZBFTConfig) Check() error {
 	if (c.RewardShareBps > 0 || c.SilentBps > 0 || c.MinSample > 0) && c.TermLength == 0 {
 		return fmt.Errorf("zbft: the rewards and the penalty of silent keys need terms (term-length): they are for the keys of a term")
 	}
+	if c.RewardShareBps > 0 && c.ReporterShareBps >= 10000 {
+		return fmt.Errorf("zbft: with the fees set aside (reward-share-bps) the reporter of an equivocation is paid from them: reporter-share-bps must be below 100%% (10000 basis points), or a staker could report itself and be paid for the penalty it owes")
+	}
 	if c.SilentBps > 0 && c.MinSample < MinSilentSample {
 		return fmt.Errorf("zbft: a penalty for silent keys (silent-bps) needs min-sample of at least %d blocks: the proofs are made by the proposers, and a verdict on a block or two would be theirs", MinSilentSample)
 	}

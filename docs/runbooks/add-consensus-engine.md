@@ -216,6 +216,12 @@ Each entry: what bit, how it was found, what to do. Add to this list in every ro
 - **A fault for an end to end test is a build tag and an environment variable, in a file of its own:** `byzantine_on.go` (`//go:build faulty`) and `byzantine_off.go`; a normal build cannot honour the variable. The network of the test must give the faulty binary to one node, also when the node restarts.
 - **Stopping a gate to fix a finding costs less than a gate on a head you will change:** the second review came while the gate ran; stop it by its task id, fix, amend, and run it again from the sweep.
 
+### The thirteenth round (ZBFT reporter from the fees, #252)
+
+- **Pick the pool by the thing the payment is for, not by the clock of the transaction:** the reporter is paid from the pool of the term of the guilty key (a pool which cannot be settled yet by construction: a report is accepted only inside the evidence window, and the settlement of a term starts after it), not the pool of the term of the block, which is empty in the first blocks of a term. The plan review proved the first with the order of `EvidenceEnd` and `PruneKeys`, with a throwaway test and the code, not by saying so.
+- **A payment which moves earlier than its trigger needs a bound written down:** the reporter is now paid when the evidence is proved, the penalty of a staker with less than a seat is burned only at a claim or an unbond. The gap is bounded (the share of one seat per staker, which also owes the whole debt and is netted from its rewards) and is in the docs, not hidden.
+- **Two equal caps hide a mutant:** the pool cap and the counter guard were both caps, and removing one changed nothing. Mutate both to see the test bites.
+
 ### The twelfth round (ZBFT rewards, #252)
 
 - **Review the plan against the code before the first line:** the first plan counted participation from the commit seals (not in the block hash: different on every node, a chain split), settled a term in chunks which a silent staker could outrun by claiming in the block after the window, and took the fee share in Finalize (a producer can spend its fee first). Three defects, each found by reading the code the plan touched, none by thinking about the plan.
