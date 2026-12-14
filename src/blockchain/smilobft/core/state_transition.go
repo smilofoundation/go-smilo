@@ -20,6 +20,7 @@ package core
 import (
 	"bytes"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	stdmath "math"
 	"math/big"
 
@@ -634,7 +635,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 				st.refundGasSmiloVersion()
 			} else {
 				st.refundGas(st.refundQuotient())
-				st.state.AddBalance(st.evm.Context.Coinbase, st.tipFee(), st.evm.Context.BlockNumber, tracing.BalanceIncreaseRewardTransactionFee)
+				st.payCoinbase()
 			}
 			return &ExecutionResult{}, nil
 		}
@@ -711,7 +712,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		} else {
 			log.Debug("############### state_transition, refund gas left if err on EVM after executing evm.Call, ", "contractCreation", contractCreation, "isPrivate", isPrivate, "leftoverGas", leftoverGas, "len(ret)", len(ret), "st.gasUsed()", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice)
 			gasRefund = st.refundGas(st.refundQuotient())
-			st.state.AddBalance(st.evm.Context.Coinbase, st.tipFee(), st.evm.Context.BlockNumber, tracing.BalanceIncreaseRewardTransactionFee)
+			st.payCoinbase()
 		}
 
 		if isPrivate {
@@ -735,6 +736,25 @@ func (st *StateTransition) refundQuotient() uint64 {
 func toU256(b *big.Int) *uint256.Int {
 	v, _ := uint256.FromBig(b)
 	return v
+}
+
+// payCoinbase credits the fee of the transaction to the block producer. On a ZBFT chain with rewards a part of it (reward-share-bps)
+// goes instead to the staking account and to the pool of the term of the block, to be shared between the keys which were active
+// (consensus/zbft/staking/reward.go). The split is here, where the fee is credited: a subtraction at the end of the block could be
+// outrun by a producer which spends its fee in the same block. Nothing is minted: the coin moves.
+func (st *StateTransition) payCoinbase() {
+	fee := st.tipFee()
+	if z := st.evm.ChainConfig().ZBFT; z != nil && z.RewardShareBps > 0 && z.Terms() {
+		p := ZBFTStakingParams(st.evm.ChainConfig())
+		height := st.evm.Context.BlockNumber.Uint64()
+		if share := p.FeeShare(fee.ToBig()); share.Sign() > 0 {
+			shareU := toU256(share)
+			st.state.AddBalance(staking.Address, shareU, st.evm.Context.BlockNumber, tracing.BalanceIncreaseRewardTransactionFee)
+			staking.AddToRewardPool(st.state, p, height, share)
+			fee = new(uint256.Int).Sub(fee, shareU)
+		}
+	}
+	st.state.AddBalance(st.evm.Context.Coinbase, fee, st.evm.Context.BlockNumber, tracing.BalanceIncreaseRewardTransactionFee)
 }
 
 // tipFee is the fee for the gas used, at the effective tip: what the block producer gets.

@@ -34,6 +34,11 @@ func TestZBFTConfigCheck(t *testing.T) {
 		"correlation above 100%":         {func(c *ZBFTConfig) { c.SlashCorrelationBps = 10001 }, "basis points"},
 		"share above 100%":               {func(c *ZBFTConfig) { c.ReporterShareBps = 10001 }, "basis points"},
 		"unknown transport":              {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.Transport = 0, 0, "udp" }, "is not engine"},
+		"reward share above 100%":        {func(c *ZBFTConfig) { c.RewardShareBps = 10001 }, "basis points"},
+		"silent penalty above 100%":      {func(c *ZBFTConfig) { c.SilentBps = 10001 }, "basis points"},
+		"rewards without terms":          {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.RewardShareBps = 0, 0, 100 }, "need terms"},
+		"silent penalty without terms":   {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.SilentBps = 0, 0, 100 }, "need terms"},
+		"min sample without terms":       {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze, c.MinSample = 0, 0, 5 }, "need terms"},
 	} {
 		c := good()
 		tc.change(c)

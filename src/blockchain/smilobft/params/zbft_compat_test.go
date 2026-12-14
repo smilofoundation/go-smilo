@@ -67,6 +67,10 @@ func TestZBFTParametersCanNotChange(t *testing.T) {
 		"seat size":    func(z *ZBFTConfig) { z.SeatSize = big.NewInt(5) },
 		"stakers":      func(z *ZBFTConfig) { z.Stakers = []ZBFTStaker{{Address: common.Address{1}, Seats: 1}} },
 		"lottery":      func(z *ZBFTConfig) { z.Lottery = true },
+		// the rewards change what a block does to the state: a chain with blocks can not take them up
+		"reward share": func(z *ZBFTConfig) { z.RewardShareBps = 100 },
+		"silent bps":   func(z *ZBFTConfig) { z.SilentBps = 100 },
+		"min sample":   func(z *ZBFTConfig) { z.MinSample = 3 },
 	} {
 		changed := chainWith().ZBFT
 		change(changed)

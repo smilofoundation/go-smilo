@@ -1087,6 +1087,15 @@ type ZBFTConfig struct {
 	ReporterShareBps    uint64 `json:"reporter-share-bps,omitempty"`
 	JailTerms           uint64 `json:"jail-terms,omitempty"`
 
+	// The rewards for the keys of a term (they need terms; all 0 means off, and then the chain is what it was without them).
+	// RewardShareBps is the part of the fees of each block which is set aside for the keys of the term and shared at its end between
+	// the keys which were active. SilentBps is the penalty, in basis points of the coin of one seat, which a staker owes for each of
+	// its keys which was silent. A key is judged only if it was measured in at least MinSample blocks: silent when it did not
+	// precommit in more than half of them, active otherwise.
+	RewardShareBps uint64 `json:"reward-share-bps,omitempty"`
+	SilentBps      uint64 `json:"silent-bps,omitempty"`
+	MinSample      uint64 `json:"min-sample,omitempty"`
+
 	Lottery         bool   `json:"lottery,omitempty"`
 	LotteryWinners  uint64 `json:"lottery-winners,omitempty"`
 	LotteryWindowMS uint64 `json:"lottery-window-ms,omitempty"`
@@ -1208,6 +1217,12 @@ func (c *ZBFTConfig) LotteryParams() (winners uint64, windowMS uint64) {
 func (c *ZBFTConfig) Check() error {
 	if c.SlashEquivocationBps > 10000 || c.SlashRevealBps > 10000 || c.ReporterShareBps > 10000 || c.SlashCorrelationBps > 10000 {
 		return fmt.Errorf("zbft: a penalty or a share is above 100%% (10000 basis points)")
+	}
+	if c.RewardShareBps > 10000 || c.SilentBps > 10000 {
+		return fmt.Errorf("zbft: the reward share or the penalty of a silent key is above 100%% (10000 basis points)")
+	}
+	if (c.RewardShareBps > 0 || c.SilentBps > 0 || c.MinSample > 0) && c.TermLength == 0 {
+		return fmt.Errorf("zbft: the rewards and the penalty of silent keys need terms (term-length): they are for the keys of a term")
 	}
 	if c.Lottery && c.TermLength == 0 {
 		return fmt.Errorf("zbft: the lottery needs terms (term-length): its key is the seal key of the term")

@@ -88,6 +88,7 @@ type StakerInfo struct {
 	JailedUntil    uint64       `json:"jailedUntilTerm"`
 	RewardUnpaid   *hexutil.Big `json:"reward"`
 	PoolOfReporter *hexutil.Big `json:"pool"`
+	DebtSilent     *hexutil.Big `json:"debtSilent"`
 }
 
 func (api *API) headState() (*state.StateDB, error) {
@@ -106,6 +107,7 @@ func (api *API) GetStaker(staker common.Address) (*StakerInfo, error) {
 		Seats: staking.Seats(db, staker), QueuedSeats: staking.QueuedSeats(db, staker),
 		DebtEvidence: (*hexutil.Big)(ev), DebtReveal: (*hexutil.Big)(rv),
 		JailedUntil: staking.JailedUntil(db, staker), RewardUnpaid: (*hexutil.Big)(staking.Credit(db, staker)), PoolOfReporter: (*hexutil.Big)(staking.Pool(db)),
+		DebtSilent: (*hexutil.Big)(staking.SilentDebt(db, staker)),
 	}, nil
 }
 
@@ -130,6 +132,39 @@ type BeaconInfo struct {
 	// Pruned says the epoch is over: its reveals were deleted from the state when the seed was made from them (they are in the headers of
 	// the epoch), so Reveals is empty and says nothing.
 	Pruned bool `json:"pruned"`
+}
+
+// ParticipationInfo is what the chain counted of a term key: the blocks in which it was absent and the blocks it was measured in (the
+// epochs which are over), the absences of the epoch in progress, and its verdict so far.
+type ParticipationInfo struct {
+	Missed  uint64 `json:"missed"`
+	Seated  uint64 `json:"seated"`
+	Pending uint64 `json:"pending"`
+	Judged  bool   `json:"judged"`
+	Silent  bool   `json:"silent"`
+}
+
+// GetParticipation is the participation of a term key (seal address), as counted from the activity proofs of the headers. The counts are
+// deleted when the term is settled.
+func (api *API) GetParticipation(seal common.Address) (*ParticipationInfo, error) {
+	db, err := api.headState()
+	if err != nil {
+		return nil, err
+	}
+	sp := api.tendermint.stakingParams()
+	m, s, p := staking.Participation(db, seal)
+	judged, silent := sp.Verdict(m, s)
+	return &ParticipationInfo{Missed: m, Seated: s, Pending: p, Judged: judged, Silent: silent}, nil
+}
+
+// GetRewardPool is the fees set aside for the keys of the term and not shared out yet, and the number of keys which were active at the end
+// of the last epoch of the term.
+func (api *API) GetRewardPool(term uint64) (map[string]interface{}, error) {
+	db, err := api.headState()
+	if err != nil {
+		return nil, err
+	}
+	return map[string]interface{}{"pool": (*hexutil.Big)(staking.RewardPool(db, term)), "active": staking.Eligible(db, term)}, nil
 }
 
 // GetPrunedTerms is how many terms have their key records deleted (the terms whose evidence window is closed).

@@ -55,6 +55,10 @@ type Params struct {
 	SlashEquivocationBps, SlashRevealBps, ReporterShareBps, JailTerms uint64
 	// SlashCorrelationBps is added to the penalty of an equivocation for each key of the term which was guilty before.
 	SlashCorrelationBps uint64
+	// RewardShareBps is the part of the fees of a block which is set aside for the keys of its term (0: all the fees go to the staker of
+	// the block, as before). SilentBps is the penalty of a staker for each of its keys which was silent in a term (basis points of the
+	// coin of a seat; 0: none). MinSample is how many blocks a key must have been measured in to be judged (silent or active).
+	RewardShareBps, SilentBps, MinSample uint64
 	// RecoveryBlocks are the blocks of the recovery forks of the chain: the messages signed at such a height by the old committee and by
 	// the committee of the fork are no evidence against each other (the same keys sign again at the same height and round).
 	RecoveryBlocks []uint64
@@ -110,6 +114,7 @@ const (
 	cNextSeq
 	cPool   // coin set aside for the reporters of equivocations (a share of the burned penalties)
 	cCredit // the rewards the reporters have earned and not claimed
+	cRewards // the fees set aside for the keys of the terms and not shared out yet (the sum of the pools of the terms)
 )
 
 func slot(kind byte, a common.Hash, i uint64) common.Hash {
@@ -160,11 +165,13 @@ func subCounter(db StateDB, c uint64, d *big.Int) error {
 }
 
 // Totals are the counters of the coin: bonded, in the unbonding queues, burned.
-type Totals struct{ Bonded, Unbonding, Burned *big.Int }
+type Totals struct{ Bonded, Unbonding, Burned, Pool, Credit, Rewards *big.Int }
 
-// ReadTotals gives the counters. The balance of the account is at least Bonded + Unbonding.
+// ReadTotals gives the counters. The balance of the account is at least Bonded + Unbonding + Burned + Pool + Rewards (the coin which
+// is set aside for the reporters and for the keys is in the account until it is claimed, and the burned coin stays in it).
 func ReadTotals(db StateDB) Totals {
-	return Totals{Bonded: counter(db, cBonded), Unbonding: counter(db, cUnbonding), Burned: counter(db, cBurned)}
+	return Totals{Bonded: counter(db, cBonded), Unbonding: counter(db, cUnbonding), Burned: counter(db, cBurned),
+		Pool: counter(db, cPool), Credit: counter(db, cCredit), Rewards: counter(db, cRewards)}
 }
 
 // Seats of a staker.
@@ -309,8 +316,13 @@ func Unbond(db StateDB, p *Params, staker common.Address, seats uint64, height u
 	if release < height { // a period which wraps is a release which never comes
 		release = math.MaxUint64
 	}
+	var gate uint64 // the keys of terms before this one must be settled (PruneKeys) before the entry is paid: a claim in the block which
+	// closes the window would otherwise outrun the chunk which holds the key, and the penalty would find no stake (only chains with rewards)
 	if p.TermLength > 0 {
 		if last, ok := LastKeyTerm(db, staker); ok {
+			if p.MeasureOn() {
+				gate = last + 1
+			}
 			// the first block at which the evidence is closed (a window with no end stays no end)
 			if end := p.EvidenceEnd(last); end == math.MaxUint64 {
 				release = math.MaxUint64
@@ -320,6 +332,7 @@ func Unbond(db StateDB, p *Params, staker common.Address, seats uint64, height u
 		}
 	}
 	var w common.Hash
+	binary.BigEndian.PutUint64(w[0:8], gate)
 	binary.BigEndian.PutUint64(w[8:16], seats)
 	binary.BigEndian.PutUint64(w[24:], release)
 	db.SetState(Address, slot(kQueue, addrHash(staker), tail), w)
@@ -338,6 +351,9 @@ func Claim(db StateDB, p *Params, staker common.Address, height uint64) (*big.In
 		release := binary.BigEndian.Uint64(w[24:])
 		if release > height {
 			break
+		}
+		if gate := binary.BigEndian.Uint64(w[0:8]); gate > 0 && KeysPruned(db) < gate {
+			break // the keys of the staker are not settled yet
 		}
 		seats := binary.BigEndian.Uint64(w[8:16])
 		total.Add(total, new(big.Int).Mul(new(big.Int).SetUint64(seats), p.SeatSize))

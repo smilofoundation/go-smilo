@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math/big"
 
+	"github.com/ethereum/go-ethereum/common"
+
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/router"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core"
@@ -22,6 +24,12 @@ func (sb *Backend) SetConfig(cfg *params.ZBFTConfig) error {
 		return errors.New("zbft: no config")
 	}
 	sb.zbft = cfg
+	// the same condition as staking.Params.MeasureOn (the blockchain is not set yet when the config is given)
+	on := cfg.Terms() && (cfg.RewardShareBps > 0 || cfg.SilentBps > 0)
+	if on && sb.MsgStore != nil {
+		sb.MsgStore.SetCommitteeProvider(sb) // the size of the committee of a height, for the store of its messages
+	}
+	sb.measure.Store(on)
 	if f, ok := sb.router.(interface{ SetFanout(k int) }); ok {
 		f.SetFanout(router.DefaultFanout)
 		sb.relayOnce.Do(func() {
@@ -87,8 +95,25 @@ func (sb *Backend) finalizeNative(header *types.Header, db *state.StateDB) (*typ
 			staking.RecordReveal(db, epoch, header.Reveal.Index, header.Reveal.Sig)
 		}
 	}
+	// the participation of the keys: the proof of the block says which members of the committee precommitted for the block delta back.
+	// An epoch with a recovery fork is not measured (its committee is not one for the whole epoch).
+	measure := sp.MeasureOn() && sb.zbft.RecoveryAt(info.Epoch.NextEpochBlock.Uint64(), info.EpochBlock.Uint64()) == nil
+	var seals []common.Address
+	if measure {
+		seals = make([]common.Address, len(info.Epoch.Committee.Members))
+		for i := range info.Epoch.Committee.Members {
+			seals[i] = info.Epoch.Committee.Members[i].Address
+		}
+		if ap := header.ActivityProof; ap != nil && ap.Signers != nil && ap.Signers.Bitmap != nil {
+			// IsSet, not Contains: the signers of a header from the network are not validated by this call path
+			staking.Measure(db, sp, n, seals, ap.Signers.Bitmap.IsSet)
+		}
+	}
 	if info.Epoch.NextEpochBlock.Uint64() != n {
 		return nil, cfg, nil
+	}
+	if measure {
+		staking.FoldEpoch(db, sp, n, seals)
 	}
 	committee := info.Epoch.Committee.Copy()
 	if sb.zbft.Terms() {

@@ -28,6 +28,7 @@ const (
 
 	debtEquivocation = 0
 	debtReveal       = 1
+	debtSilent       = 2 // a key which was silent in a term (participation.go), burned
 
 	bps = 10000
 
@@ -50,7 +51,10 @@ func Debts(db StateDB, staker common.Address) (equivocation, reveal *big.Int) {
 	return debtOf(db, staker, debtEquivocation), debtOf(db, staker, debtReveal)
 }
 
-// Credit is the reward of a reporter which is not claimed yet.
+// SilentDebt is what the staker owes for its keys which were silent.
+func SilentDebt(db StateDB, staker common.Address) *big.Int { return debtOf(db, staker, debtSilent) }
+
+// Credit is the reward of a reporter or of a key which is not claimed yet.
 func Credit(db StateDB, reporter common.Address) *big.Int {
 	return db.GetState(Address, slot(kCredit, addrHash(reporter), 0)).Big()
 }
@@ -163,7 +167,7 @@ func burnSeat(db StateDB, p *Params, staker common.Address, class uint64) bool {
 
 // settle pays the debts of the staker as far as whole seats go.
 func settle(db StateDB, p *Params, staker common.Address) {
-	for _, class := range []uint64{debtEquivocation, debtReveal} {
+	for _, class := range []uint64{debtEquivocation, debtReveal, debtSilent} {
 		debt := debtOf(db, staker, class)
 		for debt.Cmp(p.SeatSize) >= 0 && burnSeat(db, p, staker, class) {
 			debt.Sub(debt, p.SeatSize)
@@ -176,7 +180,7 @@ func settle(db StateDB, p *Params, staker common.Address) {
 // What is taken is burned (the unbonding counter was reduced by the whole amount by the caller).
 func deductDebt(db StateDB, p *Params, staker common.Address, amount *big.Int) *big.Int {
 	left := new(big.Int).Set(amount)
-	for _, class := range []uint64{debtEquivocation, debtReveal} {
+	for _, class := range []uint64{debtEquivocation, debtReveal, debtSilent} {
 		debt := debtOf(db, staker, class)
 		if debt.Sign() == 0 || left.Sign() == 0 {
 			continue
