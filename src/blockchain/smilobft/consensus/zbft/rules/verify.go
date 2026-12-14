@@ -1,134 +1,53 @@
-package accountability
+package rules
 
 import (
 	"errors"
+
 	"go-smilo/src/blockchain/smilobft/cmn"
-	"math"
-	"math/big"
-	"strconv"
-
-	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130/bindings"
-
-	"go-smilo/src/blockchain/smilobft/accounts/abi"
-	"go-smilo/src/blockchain/smilobft/params/generated"
-
-	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
-	"go-smilo/src/blockchain/smilobft/core/types"
-
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/bft"
+	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
-	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
-	"go-smilo/src/blockchain/smilobft/core/vm"
-	"go-smilo/src/blockchain/smilobft/params"
+	"go-smilo/src/blockchain/smilobft/core/types"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/rlp"
-	"github.com/holiman/uint256"
 )
 
-// precompiled contracts to be call by autonity contract to verify on-chain proofs of accountability events, they are
-// a part of consensus.
+// The verifiers of the rules of the accountability (Misbehaviour, Accusation, Innocence) of the paper "The latest gossip on BFT consensus",
+// as pure functions of a Proof and the committee of the height of the message. They come from consensus/tendermint/accountability
+// (contracts.go): there they run as precompiled contracts which read the committee from the Autonity contract; here nothing depends on the
+// EVM or on a contract, so that the staking of ZBFT (which is imported by the EVM) can call them without an import cycle.
 
 var (
-	checkAccusationAddress   = common.BytesToAddress([]byte{0xfc})
-	checkInnocenceAddress    = common.BytesToAddress([]byte{0xfd})
-	checkMisbehaviourAddress = common.BytesToAddress([]byte{0xfe})
-	// error codes of the execution of precompiled contract to verify the input Proof.
-	successResult          = common.LeftPadBytes([]byte{1}, 32)
-	failureReturn          = make([]byte, 128)
 	errBadHeight           = errors.New("height invalid")
 	errTooRecentAccusation = errors.New("accusation is too recent")
 	errTooOldAccusation    = errors.New("accusation is too old")
 	errProofOffender       = errors.New("accountability proof contains invalid offender")
 	errProofMsgCode        = errors.New("accountability proof contains invalid msg code")
 	errMaxEvidences        = errors.New("above max evidence threshold")
+	errInvalidOffenderIdx  = errors.New("invalid offender index")
+	errNotCommitteeMsg     = errors.New("msg from none committee member")
 )
-
-const KB = 1024
-
-// LoadPrecompiles init the instances of Fault Detector contracts, and register them into the EVM's context of the
-// Tendermint chains (go-smilo registers them for these chains only: upstream put them in the sets of every chain, by
-// writing to the global maps of the precompiled contracts while EVMs read them).
-func LoadPrecompiles() {
-	pv := InnocenceVerifier{checkInnocenceAddress}
-	cv := MisbehaviourVerifier{checkMisbehaviourAddress}
-	av := AccusationVerifier{checkAccusationAddress}
-	vm.RegisterTendermintPrecompiles(map[common.Address]vm.PrecompiledContract{
-		checkInnocenceAddress:    &pv,
-		checkMisbehaviourAddress: &cv,
-		checkAccusationAddress:   &av,
-	})
-}
-
-// AccusationVerifier implemented as a native contract to validate if an accusation is valid
-type AccusationVerifier struct {
-	address common.Address
-}
-
-// RequiredGas the gas cost to execute AccusationVerifier contract, weighted by input data size.
-func (a *AccusationVerifier) RequiredGas(input []byte) uint64 {
-	times := uint64(len(input)/KB + 1)
-	return params.AutonityAFDContractGasPerKB * times
-}
 
 // executes checks that can be done before even verifying signatures
 func preVerifyAccusation(m message.Msg, currentHeight uint64, heightRange uint64, delta uint64, gracePeriod uint64) error {
-	accusationHeight := m.H()
+	return preVerifyHeights(m.H(), currentHeight, heightRange, delta, gracePeriod)
+}
 
+func preVerifyHeights(accusationHeight, currentHeight, heightRange, delta, gracePeriod uint64) error {
 	// has to be at least DeltaBlocks old
-	if currentHeight <= (delta+1) || accusationHeight >= currentHeight-delta {
+	if currentHeight <= delta || currentHeight-delta <= 1 || accusationHeight >= currentHeight-delta {
 		return errTooRecentAccusation
 	}
 	// cannot be too old. Otherwise this could be exploited by a malicious peer to raise an undefendable accusation.
 	// additionally we allocate accountabilityHeightRange/4 more blocks as buffer time to avoid race conditions
 	// between msgStore garbage collection and innocence proof generation
-	if (currentHeight - accusationHeight) > (heightRange - (heightRange / 4) - gracePeriod) {
+	// (written so that it does not underflow: the range must be larger than its quarter and the grace period)
+	room := heightRange - heightRange/4
+	if gracePeriod >= room || (currentHeight-accusationHeight) > room-gracePeriod {
 		return errTooOldAccusation
 	}
-
 	return nil
-}
-
-// Run take the rlp encoded Proof of accusation in byte array, decode it and validate it, if the Proof is valid, then
-// the rlp hash of the msg payload and the msg signer is returned.
-func (a *AccusationVerifier) Run(input []byte, blockNumber uint64, e *vm.EVM, _ common.Address) ([]byte, error) {
-	// there should be at least 3 uint256 + some proof bytes
-	if len(input) <= 32+32+32 {
-		return failureReturn, nil
-	}
-	heightRange := new(big.Int).SetBytes(input[0:32])
-	delta := new(big.Int).SetBytes(input[32:64])
-	gracePeriod := new(big.Int).SetBytes(input[64:96])
-
-	p, err := decodeRawProof(input[96:])
-	if err != nil {
-		return failureReturn, nil
-	}
-
-	// Do preliminary checks that do not rely on signature correctness
-	if err = preVerifyAccusation(p.Message, blockNumber, heightRange.Uint64(), delta.Uint64(), gracePeriod.Uint64()); err != nil {
-		return failureReturn, nil
-	}
-
-	// if the suspicious message is for a value that got committed in the same height --> reject accusation
-	hash := e.Context.GetHash(p.Message.H())
-	if hash == p.Message.Value() {
-		return failureReturn, nil
-	}
-
-	committee, err := committeeByHeight(p.Message.H(), e, a.address)
-	if err != nil {
-		return failureReturn, err
-	}
-
-	if err = verifyProofSignatures(committee, p); err != nil {
-		return failureReturn, nil
-	}
-	if verifyAccusation(p, committee) {
-		// the proof carry valid info.
-		return validReturn(p.Message, committee.Members[p.OffenderIndex].Address, p.Rule), nil
-	}
-	return failureReturn, nil
 }
 
 // validate the submitted accusation by the contract call.
@@ -136,7 +55,7 @@ func verifyAccusation(p *Proof, committee *types.Committee) bool {
 	// we have only 4 types of rule on accusation.
 	// an improvement of this function would be to return an error instead of a bool
 	switch p.Rule {
-	case autonity.PO:
+	case PO:
 		if p.Message.Code() != message.LightProposalCode {
 			return false
 		}
@@ -148,7 +67,7 @@ func verifyAccusation(p *Proof, committee *types.Committee) bool {
 			return false
 		}
 
-	case autonity.PVN:
+	case PVN:
 		if p.Message.Code() != message.PrevoteCode || p.Message.Value() == cmn.NilValue {
 			return false
 		}
@@ -160,7 +79,7 @@ func verifyAccusation(p *Proof, committee *types.Committee) bool {
 			return false
 		}
 
-	case autonity.PVO:
+	case PVO:
 		// theoretically we do not need the non-nil check, since we will check later that prevote.value == proposal.value
 		// however added for simplicity of understanding
 		if p.Message.Code() != message.PrevoteCode || p.Message.Value() == cmn.NilValue {
@@ -174,7 +93,7 @@ func verifyAccusation(p *Proof, committee *types.Committee) bool {
 			return false
 		}
 
-	case autonity.C1:
+	case C1:
 		if p.Message.Code() != message.PrecommitCode || p.Message.Value() == cmn.NilValue {
 			return false
 		}
@@ -192,7 +111,7 @@ func verifyAccusation(p *Proof, committee *types.Committee) bool {
 	}
 
 	// in case of PVO accusation, we need to check corresponding old proposal of this preVote.
-	if p.Rule == autonity.PVO {
+	if p.Rule == PVO {
 		if len(p.Evidences) != 1 {
 			return false
 		}
@@ -216,77 +135,33 @@ func verifyAccusation(p *Proof, committee *types.Committee) bool {
 	return true
 }
 
-// MisbehaviourVerifier implemented as a native contract to validate if misbehaviour is valid
-type MisbehaviourVerifier struct {
-	address common.Address
-}
+type misbehaviourVerifier struct{}
 
-// RequiredGas the gas cost to execute MisbehaviourVerifier contract, weighted by input data size.
-func (c *MisbehaviourVerifier) RequiredGas(input []byte) uint64 {
-	times := uint64(len(input)/KB + 1)
-	return params.AutonityAFDContractGasPerKB * times
-}
-
-// Run take the rlp encoded Proof of challenge in byte array, decode it and validate it, if the Proof is valid, then
-// the rlp hash of the msg payload and the msg signer is returned as the valid identity for Proof management.
-func (c *MisbehaviourVerifier) Run(input []byte, _ uint64, e *vm.EVM, _ common.Address) ([]byte, error) {
-	if len(input) == 0 {
-		return failureReturn, nil
-	}
-
-	p, err := decodeRawProof(input)
-	if err != nil {
-		return failureReturn, nil
-	}
-
-	committee, err := committeeByHeight(p.Message.H(), e, c.address)
-	if err != nil {
-		return failureReturn, err
-	}
-
-	if err = verifyProofSignatures(committee, p); err != nil {
-		return failureReturn, nil
-	}
-	return c.validateFault(p, committee), nil
-}
-
-// validate a misbehavior proof, doesn't check the proof signatures.
-func (c *MisbehaviourVerifier) validateFault(p *Proof, committee *types.Committee) []byte {
-	valid := false
+// validateFault validates a misbehaviour proof, it does not check the signatures (VerifyProofSignatures does). Only the rules of the paper
+// are accepted: InvalidProposer (it uses the proposer of the Autonity committee, a lottery chain lets any winner propose), InvalidProposal
+// and Equivocation (operation 0x05 has it, with its own verdict) are refused.
+func (c misbehaviourVerifier) validateFault(p *Proof, committee *types.Committee) bool {
 	switch p.Rule {
-	case autonity.PN:
-		valid = c.validMisbehaviourOfPN(p, committee)
-	case autonity.PO:
-		valid = c.validMisbehaviourOfPO(p, committee)
-	case autonity.PVN:
-		valid = c.validMisbehaviourOfPVN(p)
-	case autonity.PVO:
-		valid = c.validMisbehaviourOfPVO(p, committee)
-	case autonity.PVO12:
-		valid = c.validMisbehaviourOfPVO12(p)
-	case autonity.C:
-		valid = c.validMisbehaviourOfC(p, committee)
-	case autonity.InvalidProposer:
-		if lightProposal, ok := p.Message.(*message.LightProposal); ok {
-			proposer := committee.Proposer(lightProposal.H()-1, lightProposal.R())
-			valid = (proposer != lightProposal.Signer()) && (committee.Members[p.OffenderIndex].Address == lightProposal.Signer())
-
-		}
-	case autonity.Equivocation:
-		valid = validMisbehaviourOfEquivocation(p, committee)
+	case PN:
+		return c.validMisbehaviourOfPN(p, committee)
+	case PO:
+		return c.validMisbehaviourOfPO(p, committee)
+	case PVN:
+		return c.validMisbehaviourOfPVN(p)
+	case PVO:
+		return c.validMisbehaviourOfPVO(p, committee)
+	case PVO12:
+		return c.validMisbehaviourOfPVO12(p)
+	case C:
+		return c.validMisbehaviourOfC(p, committee)
 	default:
-		valid = false
+		return false
 	}
-
-	if valid {
-		return validReturn(p.Message, committee.Members[p.OffenderIndex].Address, p.Rule)
-	}
-	return failureReturn
 }
 
 // check if the Proof of challenge of PN is valid,
 // node propose a new value when there is a Proof that it precommit at a different value at previous round.
-func (c *MisbehaviourVerifier) validMisbehaviourOfPN(p *Proof, committee *types.Committee) bool {
+func (c misbehaviourVerifier) validMisbehaviourOfPN(p *Proof, committee *types.Committee) bool {
 	if len(p.Evidences) != 1 {
 		return false
 	}
@@ -315,7 +190,7 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfPN(p *Proof, committee *types.
 }
 
 // check if the Proof of challenge of PO is valid
-func (c *MisbehaviourVerifier) validMisbehaviourOfPO(p *Proof, committee *types.Committee) bool {
+func (c misbehaviourVerifier) validMisbehaviourOfPO(p *Proof, committee *types.Committee) bool {
 	// should be an old proposal
 	proposal, ok := p.Message.(*message.LightProposal)
 	if !ok {
@@ -367,7 +242,7 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfPO(p *Proof, committee *types.
 }
 
 // check if the Proof of challenge of PVN is valid.
-func (c *MisbehaviourVerifier) validMisbehaviourOfPVN(p *Proof) bool {
+func (c misbehaviourVerifier) validMisbehaviourOfPVN(p *Proof) bool {
 	// if there is no evidence or there is expected number of msg evidence field, return false to prevent DoS attack.
 	if len(p.Evidences) == 0 || len(p.Evidences) > 2 {
 		return false
@@ -452,7 +327,7 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfPVN(p *Proof) bool {
 }
 
 // check if the proof of challenge of PVO is valid.
-func (c *MisbehaviourVerifier) validMisbehaviourOfPVO(p *Proof, committee *types.Committee) bool {
+func (c misbehaviourVerifier) validMisbehaviourOfPVO(p *Proof, committee *types.Committee) bool {
 	if len(p.Evidences) < 2 {
 		return false
 	}
@@ -504,7 +379,7 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfPVO(p *Proof, committee *types
 }
 
 // check if the Proof of challenge of PVO12 is valid.
-func (c *MisbehaviourVerifier) validMisbehaviourOfPVO12(p *Proof) bool {
+func (c misbehaviourVerifier) validMisbehaviourOfPVO12(p *Proof) bool {
 	// if there is no evidence or there is unexpected number of msg evidence field, return false to prevent DoS attack.
 	if len(p.Evidences) == 0 || len(p.Evidences) > 2 {
 		return false
@@ -593,7 +468,7 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfPVO12(p *Proof) bool {
 }
 
 // check if the Proof of challenge of C is valid.
-func (c *MisbehaviourVerifier) validMisbehaviourOfC(p *Proof, committee *types.Committee) bool {
+func (c misbehaviourVerifier) validMisbehaviourOfC(p *Proof, committee *types.Committee) bool {
 	if len(p.Evidences) == 0 {
 		return false
 	}
@@ -626,55 +501,20 @@ func (c *MisbehaviourVerifier) validMisbehaviourOfC(p *Proof, committee *types.C
 	return message.OverQuorumVotes(p.Evidences, quorum) != nil
 }
 
-// InnocenceVerifier implemented as a native contract to validate an innocence Proof.
-type InnocenceVerifier struct {
-	address common.Address
-}
-
-// RequiredGas the gas cost to execute this Proof validator contract, weighted by input data size.
-func (c *InnocenceVerifier) RequiredGas(input []byte) uint64 {
-	times := uint64(len(input)/KB + 1)
-	return params.AutonityAFDContractGasPerKB * times
-}
-
-// Run InnocenceVerifier, take the rlp encoded Proof of innocence, decode it and validate it, if the Proof is valid, then
-// return the rlp hash of msg and the rlp hash of msg signer as the valid identity for on-chain management of proofs,
-// AC need the check the value returned to match the ID which is on challenge, to remove the challenge from chain.
-func (c *InnocenceVerifier) Run(input []byte, blockNumber uint64, e *vm.EVM, _ common.Address) ([]byte, error) {
-	if len(input) == 0 || blockNumber == 0 {
-		return failureReturn, nil
-	}
-
-	p, err := decodeRawProof(input)
-	if err != nil {
-		return failureReturn, nil
-	}
-
-	committee, err := committeeByHeight(p.Message.H(), e, c.address)
-	if err != nil {
-		return failureReturn, err
-	}
-
-	if err = verifyProofSignatures(committee, p); err != nil {
-		return failureReturn, nil
-	}
-
-	if !verifyInnocenceProof(p, committee) {
-		return failureReturn, nil
-	}
-	return validReturn(p.Message, committee.Members[p.OffenderIndex].Address, p.Rule), nil
-}
-
 func verifyInnocenceProof(p *Proof, committee *types.Committee) bool {
 	// rule engine only have 4 kind of provable accusation for the time being.
 	switch p.Rule {
-	case autonity.PO:
+	case PO:
 		return validInnocenceProofOfPO(p, committee)
-	case autonity.PVN:
-		return validInnocenceProofOfPVN(p)
-	case autonity.PVO:
-		return validInnocenceProofOfPVO(p, committee)
-	case autonity.C1:
+	case PVN:
+		// a prevote is justified by a new proposal of its value, or by an old one with a quorum of prevotes at its valid round: the
+		// accuser may have lacked the proposal which the voter saw, whichever kind it was (Autonity's contract accepts the first only)
+		return validInnocenceProofOfPVN(p) || validInnocenceProofOfPVO(p, committee)
+	case PVO:
+		// the same two answers as for a PVN: the accuser's proposal is signed by any member (the chain does not know the proposer of a
+		// round: the lottery lets several propose), so the voter may have voted on a new proposal of the round, which is then its answer
+		return validInnocenceProofOfPVO(p, committee) || validInnocenceProofOfPVN(p)
+	case C1:
 		return validInnocenceProofOfC1(p, committee)
 	default:
 		return false
@@ -918,115 +758,9 @@ func verifyProofSignatures(committee *types.Committee, p *Proof) error {
 	return nil
 }
 
-func validMisbehaviourOfEquivocation(proof *Proof, committee *types.Committee) bool {
-	if len(proof.Evidences) != 1 {
-		return false
-	}
-
-	// as the presents of proof.Message was checked, we can check if the equivocated message have the same msg code.
-	if proof.Message.Code() != proof.Evidences[0].Code() {
-		return false
-	}
-
-	switch msg1 := proof.Message.(type) {
-	case *message.LightProposal:
-		// check for equivocated proposal with light proposals
-		msg2, ok := proof.Evidences[0].(*message.LightProposal)
-		if !ok {
-			return false
-		}
-
-		if msg1.H() == msg2.H() && msg1.R() == msg2.R() && msg1.Signer() == msg2.Signer() &&
-			msg1.Signer() == committee.Members[proof.OffenderIndex].Address &&
-			(msg1.Value() != msg2.Value() || msg1.ValidRound() != msg2.ValidRound()) {
-			return true
-		}
-
-	case *message.Prevote, *message.Precommit:
-		// check for equivocated proposal with votes
-		vote1 := proof.Message.(message.Vote)
-		if !vote1.Signers().Contains(proof.OffenderIndex) {
-			return false
-		}
-
-		vote2, ok := proof.Evidences[0].(message.Vote)
-		if !ok {
-			return false
-		}
-		if !vote2.Signers().Contains(proof.OffenderIndex) {
-			return false
-		}
-
-		if vote1.H() == vote2.H() && vote1.R() == vote2.R() && msg1.Value() != vote2.Value() {
-			return true
-		}
-
-	default:
-		return false
-	}
-
-	return false
-}
-
-func validReturn(m message.Msg, signer common.Address, rule autonity.Rule) []byte {
-	offender := common.LeftPadBytes(signer.Bytes(), 32)
-	ruleID := common.LeftPadBytes([]byte{byte(rule)}, 32)
-	block := make([]byte, 32)
-	block = common.LeftPadBytes(new(big.Int).SetUint64(m.H()).Bytes(), 32)
-	result := make([]byte, 160)
-	copy(result[0:32], successResult)
-	copy(result[32:64], offender)
-	copy(result[64:96], ruleID)
-	copy(result[96:128], block)
-	copy(result[128:160], m.Hash().Bytes())
-	return result
-}
-
 func maxEvidenceMessages(committeeSize int) int {
 	if committeeSize > constants.MaxRound {
 		return committeeSize + 1
 	}
 	return constants.MaxRound + 1
-}
-
-func committeeByHeight(height uint64, evm *vm.EVM, caller common.Address) (*types.Committee, error) {
-	// as the gas of the precompile functions are resolved by its corresponding RequiredGas() interface, thus this gas
-	// consumption of reading committee is not counted into the original TXN, thus it does not make sense to resolve
-	// the gas cap for this call.
-	gas := uint64(math.MaxUint64)
-	packedArgs, err := generated.AutonityAbi.Pack("getEpochByHeight", new(big.Int).SetUint64(height))
-	if err != nil {
-		return nil, err
-	}
-	// Todo(scott): consider using the existing call on the for callEpochByHeight from the autonity package
-	ret, _, err := evm.Call(caller, params.AutonityContractAddress, packedArgs, gas, new(uint256.Int), false)
-	if err != nil {
-		return nil, err
-	}
-
-	data, err := generated.AutonityAbi.Methods["getEpochByHeight"].Outputs.UnpackValues(ret)
-	if err != nil {
-		return nil, err
-	}
-
-	info := *abi.ConvertType(data[0], new(bindings.IAutonityEpochInfo)).(*bindings.IAutonityEpochInfo)
-
-	if len(info.Committee) == 0 {
-		panic("get empty committee set for height: " + strconv.FormatUint(height, 10))
-	}
-
-	committee := &types.Committee{}
-	for _, member := range info.Committee {
-		committee.Members = append(committee.Members, types.CommitteeMember{
-			Address:           member.Addr,
-			VotingPower:       member.VotingPower,
-			ConsensusKeyBytes: member.ConsensusKey,
-		})
-	}
-	// As the committee is already sorted by the contract, thus we don't need sort again.
-	if err := committee.Enrich(); err != nil {
-		return nil, err
-	}
-
-	return committee, nil
 }

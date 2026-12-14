@@ -205,6 +205,14 @@ type Backend struct {
 	// measure is true on a chain which measures the participation of its keys (rewards or a penalty for silent keys): the precommits are
 	// kept in MsgStore so that a proposer can put the activity proof in its header (see precommit_store.go)
 	measure atomic.Bool
+	// rules is true on a chain which enforces the rules of the paper (slash-rule-bps): the messages of the heights of the range are kept in
+	// MsgStore, a rule engine looks for the faults and the node answers the accusations of its keys (rules.go)
+	rules       atomic.Bool
+	ruleMu      sync.Mutex
+	ruleSent    map[[32]byte]struct{} // the proofs which were sent (by what they accuse)
+	answerSent  map[[32]byte]uint64   // the proofs of innocence which were sent, and the block (by accusation)
+	ruleScanned uint64                // the last height the rule engine looked at
+	sentInPass  int                   // the proofs sent in the pass of the rules loop (only that goroutine uses it)
 	// MsgStore contains recent consensus messages for accountability and peer state recovery.
 	MsgStore           *tendermintCore.MsgStore
 	askSyncRateLimiter *helpers.TimeWindowLimiter
@@ -385,6 +393,7 @@ func (sb *Backend) DispatchToCore(ev interface{}) {
 func (sb *Backend) DispatchToFD(ev interface{}) {
 	switch ev := ev.(type) {
 	case events.MessageEventer:
+		sb.recordForRules(ev.Message())
 		sb.afdDispatchCh <- ev
 	}
 	return

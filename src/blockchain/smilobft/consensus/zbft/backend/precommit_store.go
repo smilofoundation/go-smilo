@@ -1,7 +1,10 @@
 package backend
 
 import (
+	"errors"
+
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
+	engineCore "go-smilo/src/blockchain/smilobft/consensus/zbft/core"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
 )
 
@@ -36,9 +39,24 @@ func (sb *Backend) recordPrecommit(m message.Msg) {
 	}
 	if err := sb.MsgStore.Save(m); err != nil {
 		sb.logger.Debug("Could not keep a precommit for the activity proof", "height", h, "err", err)
-		return
+		if !errors.Is(err, engineCore.ErrRoundFull) {
+			return
+		}
 	}
-	if h > proofKeepHeights && h%proofGCInterval == 0 {
-		sb.MsgStore.DeleteOlds(h - proofKeepHeights)
+	if keep := sb.keepHeights(); h > keep && h%proofGCInterval == 0 {
+		sb.MsgStore.DeleteOlds(h - keep)
 	}
+}
+
+// keepHeights is how many heights the store keeps: those of the activity proof, and on a chain with the rules those which can still be
+// accused (the range) and answered (the innocence window after an accusation of the oldest of them).
+func (sb *Backend) keepHeights() uint64 {
+	keep := uint64(proofKeepHeights)
+	if sb.rules.Load() && sb.zbft != nil {
+		window, rng, _ := sb.zbft.Accountability()
+		if k := rng + window; k > keep {
+			keep = k
+		}
+	}
+	return keep
 }

@@ -1150,6 +1150,96 @@ func TestZBFTByzantineValidator(t *testing.T) {
 	checkZBFTChain(t, nw.nodes, 10)
 }
 
+// The rules of the paper, on real processes (slash-rule-bps): a node which prevotes a value that no proposal was made for breaks a rule
+// (PVN) it can not justify. The others find it with their rule engine and put an accusation on the chain; the key has the window to prove its
+// innocence, and does not; the chain punishes it when the window ends. No honest key is accused for good.
+func TestZBFTRulesPunishAnUnjustifiedPrevote(t *testing.T) {
+	const byzantine = 3
+	nw, terms := startTermNetworkWith(t, 3000, false, func(nw *network) {
+		faulty := filepath.Join(nw.dir, "geth-faulty")
+		cmd := exec.Command("go", "build", "-tags", "faulty", "-o", faulty, "./src/blockchain/smilobft/cmd/geth")
+		cmd.Dir = nw.root
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+		nw.nodeGeth = func(i int) string {
+			if i == byzantine {
+				return faulty
+			}
+			return ""
+		}
+		nw.nodeEnv = func(i int) []string {
+			if i == byzantine {
+				return []string{"ZBFT_BYZANTINE=prevote-unknown"}
+			}
+			return nil
+		}
+		nw.zbftExtra = map[string]interface{}{
+			"unbonding-period": 300, "slash-rule-bps": 2000, "innocence-window": 30, "accountability-range": 128, "accountability-delta": 5,
+		}
+	})
+	seal := crypto.PubkeyToAddress(terms[byzantine].seal.PublicKey)
+	sawAccusation := false
+	eventually(t, 4*time.Minute, "the byzantine key proved guilty on the chain", func() error {
+		var acc map[string]interface{}
+		if err := nw.nodes[0].client.Call(&acc, "zbft_getAccusation", seal); err == nil && acc != nil {
+			sawAccusation = true
+			require.Equal(t, "PVN", acc["rule"])
+		}
+		var guilty bool
+		if err := nw.nodes[0].client.Call(&guilty, "zbft_isGuilty", seal); err != nil {
+			return err
+		}
+		if !guilty {
+			return fmt.Errorf("not guilty yet")
+		}
+		return nil
+	})
+	require.True(t, sawAccusation, "the key was accused before it was punished")
+	var info map[string]interface{}
+	require.NoError(t, nw.nodes[0].client.Call(&info, "zbft_getStaker", nw.nodes[byzantine].address))
+	require.NotEqual(t, "0x0", info["debtEquivocation"], "the staker owes the penalty")
+	for i := range nw.nodes {
+		if i == byzantine {
+			continue
+		}
+		var guilty bool
+		require.NoError(t, nw.nodes[0].client.Call(&guilty, "zbft_isGuilty", crypto.PubkeyToAddress(terms[i].seal.PublicKey)))
+		require.False(t, guilty, "node %d is honest", i)
+	}
+	head, err := blockNumber(nw.nodes[0].client)
+	require.NoError(t, err)
+	waitForBlock(t, nw.nodes, head+15)
+	checkZBFTChain(t, nw.nodes, 10)
+}
+
+// The rules of the paper with only honest nodes: the rule engines run over a hundred blocks (the rounds of a network that is not perfect
+// included) and no key is punished or owes anything. A key may have been accused and have answered: that is not a fault.
+func TestZBFTRulesDoNotPunishHonestKeys(t *testing.T) {
+	nw, terms := startTermNetworkWith(t, 3000, false, func(nw *network) {
+		nw.zbftExtra = map[string]interface{}{
+			"unbonding-period": 300, "slash-rule-bps": 2000, "innocence-window": 20, "accountability-range": 128, "accountability-delta": 5,
+		}
+	})
+	// a hundred blocks take more than the 90 seconds of waitForBlock at one block a second
+	eventually(t, 4*time.Minute, "block 100", func() error {
+		number, err := blockNumber(nw.nodes[0].client)
+		if err == nil && number < 100 {
+			err = fmt.Errorf("at block %d", number)
+		}
+		return err
+	})
+	waitForBlock(t, nw.nodes, 100)
+	for i, n := range nw.nodes {
+		var guilty bool
+		require.NoError(t, nw.nodes[0].client.Call(&guilty, "zbft_isGuilty", crypto.PubkeyToAddress(terms[i].seal.PublicKey)))
+		require.False(t, guilty, "node %d is honest", i)
+		var info map[string]interface{}
+		require.NoError(t, nw.nodes[0].client.Call(&info, "zbft_getStaker", n.address))
+		require.Equal(t, "0x0", info["debtEquivocation"], "node %d owes nothing", i)
+	}
+	checkZBFTChain(t, nw.nodes, 50)
+}
+
 // The rewards of a term, on real processes: half of the fees of the blocks of the term go to the pool of the term, a validator which is
 // stopped is absent from the activity proofs of the headers and is judged silent, and when the evidence window of the term closes the
 // chain shares the pool equally between the active keys and the staker of the silent one owes the penalty. The coin only moves: the

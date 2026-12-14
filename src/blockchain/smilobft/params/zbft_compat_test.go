@@ -71,6 +71,11 @@ func TestZBFTParametersCanNotChange(t *testing.T) {
 		"reward share": func(z *ZBFTConfig) { z.RewardShareBps = 100 },
 		"silent bps":   func(z *ZBFTConfig) { z.SilentBps = 100 },
 		"min sample":   func(z *ZBFTConfig) { z.MinSample = 3 },
+		// the rules of the paper punish keys: the same
+		"slash rule": func(z *ZBFTConfig) { z.SlashRuleBps = 100 },
+		"innocence":  func(z *ZBFTConfig) { z.InnocenceWindow = 10 },
+		"acc range":  func(z *ZBFTConfig) { z.AccountabilityRange = 10 },
+		"acc delta":  func(z *ZBFTConfig) { z.AccountabilityDelta = 10 },
 	} {
 		changed := chainWith().ZBFT
 		change(changed)
@@ -144,5 +149,24 @@ func TestZBFTMinSampleDefaultIsNotAChange(t *testing.T) {
 	}
 	if err := explicit.CheckChange(stored); err != nil {
 		t.Fatalf("min-sample left out is the default: %v", err)
+	}
+}
+
+// The defaults of the accountability of the rules are not a change: written out or left out, the same chain.
+func TestZBFTAccountabilityDefaultsAreNotAChange(t *testing.T) {
+	stored := chainWith().ZBFT
+	stored.SlashRuleBps = 500
+	explicit := chainWith().ZBFT
+	explicit.SlashRuleBps = 500
+	explicit.InnocenceWindow, explicit.AccountabilityRange, explicit.AccountabilityDelta = DefaultInnocenceWindow, DefaultAccountabilityRange, DefaultAccountabilityDelta
+	if err := stored.CheckChange(explicit); err != nil {
+		t.Fatalf("the defaults written out: %v", err)
+	}
+	if err := explicit.CheckChange(stored); err != nil {
+		t.Fatalf("the defaults left out: %v", err)
+	}
+	explicit.InnocenceWindow = 7
+	if err := stored.CheckChange(explicit); err == nil {
+		t.Fatalf("another window is a change")
 	}
 }

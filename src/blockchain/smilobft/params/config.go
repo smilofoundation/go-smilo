@@ -1100,6 +1100,15 @@ type ZBFTConfig struct {
 	RewardShareBps uint64 `json:"reward-share-bps,omitempty"`
 	SilentBps      uint64 `json:"silent-bps,omitempty"`
 	MinSample      uint64 `json:"min-sample,omitempty"`
+	// SlashRuleBps is the penalty, in basis points of the stake of the staker, of a key which broke one of the rules of the paper
+	// "The latest gossip on BFT consensus" (PN, PO, PVN, PVO, PVO12, C, C1): by a proof of the fault, or by an accusation which was not
+	// answered within InnocenceWindow blocks by a proof of innocence (0: the rules are not enforced, operation 0x06 is refused).
+	// AccountabilityRange is how many blocks back a message can be accused (default 128, at most 256: the chain keeps the hashes of 256
+	// blocks), AccountabilityDelta how many blocks old it has to be (default 10). They need terms.
+	SlashRuleBps        uint64 `json:"slash-rule-bps,omitempty"`
+	InnocenceWindow     uint64 `json:"innocence-window,omitempty"`
+	AccountabilityRange uint64 `json:"accountability-range,omitempty"`
+	AccountabilityDelta uint64 `json:"accountability-delta,omitempty"`
 
 	Lottery         bool   `json:"lottery,omitempty"`
 	LotteryWinners  uint64 `json:"lottery-winners,omitempty"`
@@ -1199,6 +1208,32 @@ func (c *ZBFTConfig) Slashing() (equivocation, reveal, reporter, jailTerms uint6
 	return
 }
 
+// The defaults of the accountability of the rules, and the limits.
+const (
+	DefaultInnocenceWindow     = 120
+	DefaultAccountabilityRange = 128
+	DefaultAccountabilityDelta = 10
+	MaxAccountabilityRange     = 256
+)
+
+// Accountability is the innocence window, the range and the delta of the accountability of the rules, with their defaults.
+func (c *ZBFTConfig) Accountability() (window, rng, delta uint64) {
+	window, rng, delta = c.InnocenceWindow, c.AccountabilityRange, c.AccountabilityDelta
+	if window == 0 {
+		window = DefaultInnocenceWindow
+	}
+	if rng == 0 {
+		rng = DefaultAccountabilityRange
+	}
+	if delta == 0 {
+		delta = DefaultAccountabilityDelta
+	}
+	return
+}
+
+// RulesOn says whether the rules of the paper are enforced (slash-rule-bps).
+func (c *ZBFTConfig) RulesOn() bool { return c.SlashRuleBps > 0 && c.TermLength > 0 }
+
 // CorrelationBps is SlashCorrelationBps with its default (100).
 func (c *ZBFTConfig) CorrelationBps() uint64 {
 	if c.SlashCorrelationBps == 0 {
@@ -1231,6 +1266,31 @@ func (c *ZBFTConfig) Check() error {
 	}
 	if c.RewardShareBps > 0 && c.ReporterShareBps >= 10000 {
 		return fmt.Errorf("zbft: with the fees set aside (reward-share-bps) the reporter of an equivocation is paid from them: reporter-share-bps must be below 100%% (10000 basis points), so that the share is always less than the penalty it is a share of")
+	}
+	if c.SlashRuleBps > 10000 {
+		return fmt.Errorf("zbft: slash-rule-bps is above 100%% (10000 basis points)")
+	}
+	if (c.SlashRuleBps > 0 || c.InnocenceWindow > 0 || c.AccountabilityRange > 0 || c.AccountabilityDelta > 0) && c.TermLength == 0 {
+		return fmt.Errorf("zbft: the accountability of the rules needs terms (term-length): its proofs are against the keys of a term")
+	}
+	if (c.InnocenceWindow > 0 || c.AccountabilityRange > 0 || c.AccountabilityDelta > 0) && c.SlashRuleBps == 0 {
+		return fmt.Errorf("zbft: innocence-window, accountability-range and accountability-delta are for slash-rule-bps: it is 0")
+	}
+	if c.SlashRuleBps > 0 {
+		window, rng, delta := c.Accountability()
+		if rng > MaxAccountabilityRange {
+			return fmt.Errorf("zbft: accountability-range %d is above %d: the chain keeps the hashes of the last 256 blocks", rng, MaxAccountabilityRange)
+		}
+		// a message is accused when it is at least delta old and not older than three quarters of the range
+		if delta+2 >= rng-rng/4 {
+			return fmt.Errorf("zbft: accountability-delta %d leaves no room in accountability-range %d", delta, rng)
+		}
+		if c.MaxCommittee() > 1024 {
+			return fmt.Errorf("zbft: max-committee-size %d is above 1024: a proof of the rules names the committee, 1024 seats at most", c.MaxCommittee())
+		}
+		if window >= c.UnbondingPeriod {
+			return fmt.Errorf("zbft: innocence-window %d is not shorter than the unbonding period %d: the stake of the accused must be held until the window ends", window, c.UnbondingPeriod)
+		}
 	}
 	if c.SilentBps > 0 && c.MinSample < MinSilentSample {
 		return fmt.Errorf("zbft: a penalty for silent keys (silent-bps) needs min-sample of at least %d blocks: the proofs are made by the proposers, and a verdict on a block or two would be theirs", MinSilentSample)

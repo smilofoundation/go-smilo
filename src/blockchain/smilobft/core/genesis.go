@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"sort"
@@ -556,6 +557,14 @@ func (g *Genesis) toBlock(db ethdb.Database, tdb *triedb.Database) (*types.Block
 			return nil, err
 		}
 		epoch = ZBFTEpoch(g.Config.ZBFT, committee)
+		if sp := ZBFTStakingParams(g.Config); sp.FaultsOn() {
+			// the chain keeps the hash of the committee of each epoch for the proofs of the rules (staking/faults.go): the first epoch too
+			seals := make([]common.Address, len(committee.Members))
+			for i := range committee.Members {
+				seals[i] = committee.Members[i].Address
+			}
+			staking.RecordCommittee(statedb, sp, 0, seals)
+		}
 	}
 
 	root := statedb.IntermediateRoot(false)

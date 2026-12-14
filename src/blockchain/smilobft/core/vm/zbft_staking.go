@@ -28,12 +28,17 @@ import (
 //	             possession (96), signature of the seal key (65); no value
 //	0x05 evidence of an equivocation: the RLP of staking.Equivocation (the seal address and two signed statements); no value. The
 //	             staker of the key is punished, the sender earns a share (staking/evidence.go)
+//	0x06 a proof of the rules of the paper (staking/faults.go): the RLP of staking.FaultReport (the ordered seal addresses of the
+//	             committee of the epoch of the message and the RLP of the proof); no value. A staker only. Only on a chain with
+//	             slash-rule-bps: a fault is punished like an equivocation, an accusation is punished unless the accused answers
+//	             with an innocence proof in the window
 const (
 	StakingOpBond     = 0x01
 	StakingOpUnbond   = 0x02
 	StakingOpClaim    = 0x03
 	StakingOpTermKeys = 0x04
 	StakingOpEvidence = 0x05
+	StakingOpFault    = 0x06
 
 	stakingGasBond     = 250_000 // two pairings for the proof, the writes of the record
 	stakingGasUnbond   = 80_000
@@ -177,6 +182,35 @@ func (evm *EVM) runZBFTStaking(caller common.Address, input []byte, gas uint64, 
 			return revertWith(gas, err)
 		}
 		evm.stakingLog(stakingSlashTopic, ev.Seal, penalty)
+		return nil, gas, nil
+	case StakingOpFault:
+		if !p.FaultsOn() {
+			// the operation does not exist on a chain which does not enforce the rules
+			return revertWith(gas, errStakingInput)
+		}
+		if !value.IsZero() {
+			return revertWith(gas, errStakingNoValue)
+		}
+		rep, err := staking.DecodeFaultReport(input[1:])
+		if err != nil {
+			return revertWith(gas, err)
+		}
+		cost := staking.FaultGas(rep)
+		if gas < cost {
+			return nil, 0, ErrOutOfGas
+		}
+		gas -= cost
+		var getHash func(uint64) common.Hash
+		if evm.Context.GetHash != nil {
+			getHash = evm.Context.GetHash
+		}
+		penalty, staker, err := staking.ReportFault(db, p, caller, rep, height, getHash)
+		if err != nil {
+			return revertWith(gas, err)
+		}
+		if penalty.Sign() > 0 {
+			evm.stakingLog(stakingSlashTopic, staker, penalty)
+		}
 		return nil, gas, nil
 	case StakingOpClaim:
 		cost := stakingGasClaim + stakingGasPerEntry*staking.QueueLen(db, caller)

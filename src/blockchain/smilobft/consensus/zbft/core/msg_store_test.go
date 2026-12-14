@@ -207,3 +207,32 @@ func TestMsgStore(t *testing.T) {
 		require.Equal(t, 0, len(ms.SearchQuorum(height, round, notNilValue, common.Big2)))
 	})
 }
+
+func TestMsgStoreRoundLimitAndSkip(t *testing.T) {
+	ms := NewMsgStore()
+	ms.SetRoundLimit(3)
+	committee, keys := GenerateCommittee(4)
+	member := &committee.Members[0]
+	key := keys[member.Address].consensus
+	var saved []message.Msg
+	for i := 0; i < 4; i++ {
+		saved = append(saved, message.NewPrevote(0, 7, common.Hash{byte(i + 1)}, makeSigner(key), member, committee.Len()))
+	}
+	all := func(*message.Prevote) bool { return true }
+	require.NoError(t, ms.Save(saved[0]))
+	require.NoError(t, ms.Save(saved[0]), "a message seen before is skipped")
+	require.Len(t, ms.GetPrevotes(7, all), 1)
+	require.NoError(t, ms.Save(saved[1]))
+	require.NoError(t, ms.Save(saved[2]))
+	require.Equal(t, ErrRoundFull, ms.Save(saved[3]), "the round has the messages it keeps")
+	require.Len(t, ms.GetPrevotes(7, all), 3)
+	// another round has its own room; a store without a limit keeps all, as before
+	other := message.NewPrevote(1, 7, common.Hash{9}, makeSigner(key), member, committee.Len())
+	require.NoError(t, ms.Save(other))
+	plain := NewMsgStore()
+	for _, m := range saved {
+		require.NoError(t, plain.Save(m))
+	}
+	require.NoError(t, plain.Save(saved[0]))
+	require.Len(t, plain.GetPrevotes(7, all), 5, "no limit: nothing is skipped")
+}

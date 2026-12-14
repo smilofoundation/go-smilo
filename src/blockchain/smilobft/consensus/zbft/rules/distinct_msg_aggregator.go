@@ -1,4 +1,4 @@
-package accountability
+package rules
 
 import (
 	"errors"

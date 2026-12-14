@@ -272,7 +272,11 @@ func (p *Propose) DecodeRLP(s *rlp.Stream) error {
 	if ext.ProposalBlock.HasCommitInformation() {
 		return constants.ErrInvalidMessage
 	}
-	// the proof of the lottery: both or none, of the right size
+	// the proof of the lottery: both or none, of the right size; and not present and empty (the same signed proposal with another hash,
+	// and a light proposal of it which a node refuses)
+	if (ext.VRFKey != nil && len(ext.VRFKey) == 0) || (ext.VRFProof != nil && len(ext.VRFProof) == 0) {
+		return constants.ErrInvalidMessage
+	}
 	if (len(ext.VRFKey) != 0 || len(ext.VRFProof) != 0) && (len(ext.VRFKey) != VRFKeySize || len(ext.VRFProof) != VRFProofSize) {
 		return constants.ErrInvalidMessage
 	}
@@ -352,6 +356,11 @@ type extLightProposal struct {
 	ProposalBlock   common.Hash
 	Signer          common.Address
 	Signature       *blst.BlsSignature
+	// the proof of the lottery, when the proposal has one: the proposer signed it with the rest, so a light proposal which lost it can not
+	// be verified (a proof of the accountability carries light proposals). Optional: the proposals of a chain without a lottery keep their
+	// bytes and their hash.
+	VRFKey   []byte `rlp:"optional"`
+	VRFProof []byte `rlp:"optional"`
 }
 
 func (p *LightProposal) Code() uint8 {
@@ -395,6 +404,8 @@ func NewLightProposal(proposal *Propose) *LightProposal {
 		ProposalBlock:   proposal.block.Hash(),
 		Signer:          proposal.signer,
 		Signature:       proposal.signature.(*blst.BlsSignature),
+		VRFKey:          nilIfEmpty(proposal.vrfKey),
+		VRFProof:        nilIfEmpty(proposal.vrfProof),
 	})
 	return &LightProposal{
 		blockHash:   proposal.Block().Hash(),
@@ -444,6 +455,15 @@ func (p *LightProposal) DecodeRLP(s *rlp.Stream) error {
 	if ext.Height == 0 {
 		return constants.ErrInvalidMessage
 	}
+	// one encoding for one proposal: the optional fields are left out when empty, so a copy with empty ones at its end (the same signed
+	// proposal with another hash) is refused: an accusation is matched by hashes
+	if (ext.VRFKey != nil && len(ext.VRFKey) == 0) || (ext.VRFProof != nil && len(ext.VRFProof) == 0) {
+		return constants.ErrInvalidMessage
+	}
+	// the proof of the lottery: both or none, of the right size
+	if (len(ext.VRFKey) != 0 || len(ext.VRFProof) != 0) && (len(ext.VRFKey) != VRFKeySize || len(ext.VRFProof) != VRFProofSize) {
+		return constants.ErrInvalidMessage
+	}
 	if ext.IsValidRoundNil {
 		if ext.ValidRound != 0 {
 			return constants.ErrInvalidMessage
@@ -462,8 +482,7 @@ func (p *LightProposal) DecodeRLP(s *rlp.Stream) error {
 	p.signature = ext.Signature
 	p.payload = payload
 	// precompute hash and signature hash
-	signaturePayload, _ := rlp.EncodeToBytes([]interface{}{ProposalCode, ext.Round, ext.Height, ext.ValidRound, ext.IsValidRoundNil, p.blockHash})
-	p.signatureInput = autcrypto.Hash(signaturePayload)
+	p.signatureInput = autcrypto.Hash(proposalSignaturePayload(ext.Round, ext.Height, ext.ValidRound, ext.IsValidRoundNil, p.blockHash, ext.VRFKey, ext.VRFProof))
 	p.hash = autcrypto.Hash(payload)
 	p.verified = false
 	p.preverified = false
@@ -1046,3 +1065,11 @@ type bufferedGauge struct{}
 
 // Add records a value (nothing here).
 func (bufferedGauge) Add(int64) {}
+
+// nilIfEmpty is a nil slice for an empty one: an optional field which is empty is left out of the encoding.
+func nilIfEmpty(b []byte) []byte {
+	if len(b) == 0 {
+		return nil
+	}
+	return b
+}
