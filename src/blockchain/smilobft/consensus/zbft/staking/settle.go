@@ -22,16 +22,25 @@ const SettleChunk = 64
 const (
 	slotUnit        = 3 // kPrune slot: the reward of each active key of the term being settled
 	slotDistributed = 4 // kPrune slot: what was paid of the pool of the term being settled
+	slotOracleCut   = 5 // kPrune slot: the part of the pool of the term being settled which pays the voters of the oracle
 )
 
-func startSettlement(db StateDB, term uint64) {
+func startSettlement(db StateDB, p *Params, term uint64) {
 	pool, eligible := RewardPool(db, term), Eligible(db, term)
+	// the voters of the oracle are paid first: a part of the pool, by their scores (oracle.go); the pool itself is not touched, so the rest
+	// (what is not paid, the dust) goes on to the next term as always
+	cut := new(big.Int)
+	if p.oracleScoring() && scoreTotal(db, term).Sign() > 0 {
+		cut.Mul(pool, new(big.Int).SetUint64(p.Oracle.ShareBps))
+		cut.Quo(cut, big.NewInt(bps))
+	}
 	unit := new(big.Int)
 	if eligible > 0 {
-		unit.Div(pool, new(big.Int).SetUint64(eligible))
+		unit.Div(new(big.Int).Sub(pool, cut), new(big.Int).SetUint64(eligible))
 	}
 	db.SetState(Address, slot(kPrune, common.Hash{}, slotUnit), hashOfBig(unit))
 	db.SetState(Address, slot(kPrune, common.Hash{}, slotDistributed), common.Hash{})
+	db.SetState(Address, slot(kPrune, common.Hash{}, slotOracleCut), hashOfBig(cut))
 }
 
 // settleKey judges one key of the term and pays or fines its staker. The seal is the address of the key and staker its staker.
@@ -44,6 +53,7 @@ func settleKey(db StateDB, p *Params, seal, staker common.Address) {
 			amount := penaltyOf(p.SeatSize, p.SilentBps)
 			owed := new(big.Int).Add(debtOf(db, staker, debtEquivocation), debtOf(db, staker, debtReveal))
 			owed.Add(owed, debtOf(db, staker, debtSilent))
+			owed.Add(owed, debtOf(db, staker, debtOracle))
 			AddDebt(db, p, staker, debtSilent, capToRoom(amount, Stake(db, p, staker), owed))
 		case judged && !silent:
 			unit := db.GetState(Address, slot(kPrune, common.Hash{}, slotUnit)).Big()
@@ -77,4 +87,6 @@ func endSettlement(db StateDB, term uint64) {
 	db.SetState(Address, slot(kEligible, hashOfU64(term), 0), common.Hash{})
 	db.SetState(Address, slot(kPrune, common.Hash{}, slotUnit), common.Hash{})
 	db.SetState(Address, slot(kPrune, common.Hash{}, slotDistributed), common.Hash{})
+	db.SetState(Address, slot(kPrune, common.Hash{}, slotOracleCut), common.Hash{})
+	clearScores(db, term)
 }

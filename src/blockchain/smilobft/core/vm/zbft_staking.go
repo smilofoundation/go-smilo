@@ -32,6 +32,11 @@ import (
 //	             committee of the epoch of the message and the RLP of the proof); no value. A staker only. Only on a chain with
 //	             slash-rule-bps: a fault is punished like an equivocation, an accusation is punished unless the accused answers
 //	             with an innocence proof in the window
+//	0x07 an oracle vote (staking/oracle.go): commit (32), salt (32), n (1, 0 or the number of symbols), n x price (15) and confidence (1);
+//	             no value. A staker with the seats the oracle asks of a voter. Only on a chain with an oracle in its config
+//	0x08 an oracle read: the length of the symbol (1) and the symbol; the answer is four words: the round of the price, the price, the time
+//	             of the close of the round, 1 if the round had a quorum (0: the price is the one of an earlier round). Allowed in a static
+//	             call (STATICCALL reaches it: see StaticCall). Only on a chain with an oracle
 const (
 	StakingOpBond     = 0x01
 	StakingOpUnbond   = 0x02
@@ -39,6 +44,12 @@ const (
 	StakingOpTermKeys = 0x04
 	StakingOpEvidence = 0x05
 	StakingOpFault    = 0x06
+
+	StakingOpOracleVote = 0x07
+	StakingOpOracleRead = 0x08
+
+	stakingGasOracleVote = 150_000 // about ten slot writes (the commit, the record, the list, the reports)
+	stakingGasOracleRead = 10_000
 
 	stakingGasBond     = 250_000 // two pairings for the proof, the writes of the record
 	stakingGasUnbond   = 80_000
@@ -80,12 +91,17 @@ func revertWith(gas uint64, reason error) ([]byte, uint64, error) {
 func (evm *EVM) runZBFTStaking(caller common.Address, input []byte, gas uint64, value *uint256.Int) ([]byte, uint64, error) {
 	// public only: the state which the call runs on must be the public state (the flag isPrivate of Call says that the account
 	// exists in the private state, which for a chain with no private state is the public one)
-	if any(evm.StateDB) != any(evm.publicState) || evm.smiloReadOnly || evm.readOnly {
-		return revertWith(gas, errStakingPrivate)
-	}
 	p, err := evm.stakingParams()
 	if err != nil {
+		if any(evm.StateDB) != any(evm.publicState) || evm.smiloReadOnly || evm.readOnly {
+			return revertWith(gas, errStakingPrivate)
+		}
 		return revertWith(gas, err)
+	}
+	// the read of a price is allowed in a read only frame of the public state; every other operation is not
+	read := len(input) > 0 && input[0] == StakingOpOracleRead && p.OracleOn()
+	if any(evm.StateDB) != any(evm.publicState) || (!read && (evm.smiloReadOnly || evm.readOnly)) {
+		return revertWith(gas, errStakingPrivate)
 	}
 	if len(input) == 0 {
 		return revertWith(gas, errStakingInput)
@@ -212,6 +228,33 @@ func (evm *EVM) runZBFTStaking(caller common.Address, input []byte, gas uint64, 
 			evm.stakingLog(stakingSlashTopic, staker, penalty)
 		}
 		return nil, gas, nil
+	case StakingOpOracleVote:
+		if !p.OracleOn() {
+			return revertWith(gas, errStakingInput) // the operation does not exist on a chain with no oracle
+		}
+		if gas < stakingGasOracleVote {
+			return nil, 0, ErrOutOfGas
+		}
+		gas -= stakingGasOracleVote
+		if !value.IsZero() {
+			return revertWith(gas, errStakingNoValue)
+		}
+		commit, salt, reports, err := staking.DecodeOracleVote(input[1:], len(p.Oracle.Symbols))
+		if err != nil {
+			return revertWith(gas, err)
+		}
+		if err := staking.Vote(db, p, caller, height, commit, salt, reports); err != nil {
+			return revertWith(gas, err)
+		}
+		return nil, gas, nil
+	case StakingOpOracleRead:
+		if !p.OracleOn() {
+			return revertWith(gas, errStakingInput)
+		}
+		if !value.IsZero() {
+			return revertWith(gas, errStakingNoValue) // the coin of a read would stay in the account: nobody can claim it
+		}
+		return oracleRead(db, p, input, gas)
 	case StakingOpClaim:
 		cost := stakingGasClaim + stakingGasPerEntry*staking.QueueLen(db, caller)
 		if gas < cost {
@@ -247,4 +290,43 @@ func (evm *EVM) stakingLog(topic common.Hash, staker common.Address, n *big.Int)
 		Data:        common.BigToHash(n).Bytes(),
 		BlockNumber: evm.Context.BlockNumber.Uint64(),
 	})
+}
+
+// oracleRead answers the operation 0x08: the price of the symbol in the last closed round, four words (round, price, time, success).
+// It writes nothing, so it runs in a read only frame.
+func oracleRead(db staking.StateDB, p *staking.Params, input []byte, gas uint64) ([]byte, uint64, error) {
+	if gas < stakingGasOracleRead {
+		return nil, 0, ErrOutOfGas
+	}
+	gas -= stakingGasOracleRead
+	if len(input) < 2 || int(input[1]) != len(input)-2 {
+		return revertWith(gas, errStakingInput)
+	}
+	info, err := staking.Price(db, p, string(input[2:]))
+	if err != nil {
+		return revertWith(gas, err)
+	}
+	out := make([]byte, 0, 128)
+	out = append(out, common.BigToHash(new(big.Int).SetUint64(info.Round)).Bytes()...)
+	out = append(out, common.BigToHash(info.Price).Bytes()...)
+	out = append(out, common.BigToHash(new(big.Int).SetUint64(info.Time)).Bytes()...)
+	success := new(big.Int)
+	if info.Success {
+		success.SetInt64(1)
+	}
+	return append(out, common.BigToHash(success).Bytes()...), gas, nil
+}
+
+// zbftOracleReadable says whether a STATICCALL is the read of a price (the staking account has no code, so the call would return nothing): only
+// the operation 0x08, only on a chain with an oracle (the caller also checks that the state is the public one: the flag IsPrivate is
+// true whenever the private state is the public one). Any other input keeps the answer it had.
+func (evm *EVM) zbftOracleReadable(addr common.Address, input []byte) (*staking.Params, bool) {
+	if evm.chainConfig.ZBFT == nil || addr != params.ZBFTStakingAddress || len(input) == 0 || input[0] != StakingOpOracleRead {
+		return nil, false
+	}
+	p, err := evm.stakingParams()
+	if err != nil || !p.OracleOn() {
+		return nil, false
+	}
+	return p, true
 }

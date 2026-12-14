@@ -206,13 +206,25 @@ func PruneKeys(db StateDB, p *Params, height uint64) {
 	list := hashOfU64(term)
 	// the term is settled as its keys are deleted (settle.go): the reward of the active keys and the penalty of the silent ones
 	settling, chunk := p.MeasureOn(), PruneChunk
+	// the scorers of the oracle are paid after the keys: the cursor goes on past the keys (the term ends when both are done)
+	var scorers uint64
 	if settling {
 		chunk = SettleChunk
 		if idx == 0 {
-			startSettlement(db, term)
+			startSettlement(db, p, term)
+		}
+		if p.oracleScoring() {
+			scorers = scorerCount(db, term)
 		}
 	}
-	for i := 0; i < chunk && idx < n; i, idx = i+1, idx+1 {
+	for i := 0; i < chunk && idx < n+scorers; i, idx = i+1, idx+1 {
+		if idx >= n {
+			cut, total := db.GetState(Address, slot(kPrune, common.Hash{}, slotOracleCut)).Big(), scoreTotal(db, term)
+			paid := payScorer(db, term, idx-n, cut, total)
+			done := db.GetState(Address, slot(kPrune, common.Hash{}, slotDistributed)).Big()
+			db.SetState(Address, slot(kPrune, common.Hash{}, slotDistributed), hashOfBig(done.Add(done, paid)))
+			continue
+		}
 		seal := db.GetState(Address, slot(kTermList, list, idx))
 		s := common.BytesToHash(seal.Bytes())
 		if settling {
@@ -224,7 +236,7 @@ func PruneKeys(db StateDB, p *Params, height uint64) {
 		db.SetState(Address, slot(kSealUsed, s, 0), hashOfU64(2))
 		db.SetState(Address, slot(kTermList, list, idx), common.Hash{})
 	}
-	if idx >= n {
+	if idx >= n+scorers {
 		if settling {
 			endSettlement(db, term)
 		}
@@ -344,6 +356,10 @@ func ParamsOf(chainID *big.Int, z *params.ZBFTConfig) *Params {
 	if z.RulesOn() {
 		p.SlashRuleBps = z.SlashRuleBps
 		p.InnocenceWindow, p.AccountabilityRange, p.AccountabilityDelta = z.Accountability()
+	}
+	if z.OracleOn() {
+		o := z.Oracle.Resolved()
+		p.Oracle = &o
 	}
 	for _, f := range z.RecoveryForks {
 		p.RecoveryBlocks = append(p.RecoveryBlocks, f.Block)

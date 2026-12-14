@@ -3,6 +3,7 @@ package staking
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -29,12 +30,16 @@ const (
 	debtEquivocation = 0
 	debtReveal       = 1
 	debtSilent       = 2 // a key which was silent in a term (participation.go), burned
+	// debtOracle (3) is the fines of the oracle (oracle.go), burned
 
 	bps = 10000
 
 	// maxCorrelated is how many guilty keys of a term raise the penalty of the others (the work of a report is bounded by it).
 	maxCorrelated = 64
 )
+
+// debtClasses are the classes of debt, in the order in which a claim pays them.
+var debtClasses = []uint64{debtEquivocation, debtReveal, debtSilent, debtOracle}
 
 var ErrNoSuchDebt = errors.New("staking: no such debt")
 
@@ -53,6 +58,9 @@ func Debts(db StateDB, staker common.Address) (equivocation, reveal *big.Int) {
 
 // SilentDebt is what the staker owes for its keys which were silent.
 func SilentDebt(db StateDB, staker common.Address) *big.Int { return debtOf(db, staker, debtSilent) }
+
+// OracleDebt is what the staker owes for the fines of the oracle (less than a seat: the seats are burned at once).
+func OracleDebt(db StateDB, staker common.Address) *big.Int { return debtOf(db, staker, debtOracle) }
 
 // Credit is the reward of a reporter or of a key which is not claimed yet.
 func Credit(db StateDB, reporter common.Address) *big.Int {
@@ -166,12 +174,69 @@ func burnSeat(db StateDB, p *Params, staker common.Address, class uint64) bool {
 	return false
 }
 
+// burnSeats burns up to n seats of the staker, the bonded ones first and then the newest of its queue (what n turns of burnSeat do, in
+// one step), and returns how many it burned. The class must be one whose burned coin has no share for the reporters (not the
+// equivocation): the burn of the whole amount is then exactly the sum of the burns of the seats.
+func burnSeats(db StateDB, p *Params, staker common.Address, class uint64, n uint64) uint64 {
+	var done uint64
+	if have := Seats(db, staker); have > 0 && n > 0 {
+		k := have
+		if n < k {
+			k = n
+		}
+		amount := new(big.Int).Mul(p.SeatSize, new(big.Int).SetUint64(k))
+		if err := subCounter(db, cBonded, amount); err != nil {
+			return 0
+		}
+		setSeats(db, staker, have-k)
+		if have == k {
+			_ = subCounter(db, cActive, big.NewInt(1))
+		}
+		burn(db, p, class, amount)
+		done = k
+	}
+	if done == n {
+		return done
+	}
+	head, tail := u64(db.GetState(Address, slot(kQueueHead, addrHash(staker), 0))), u64(db.GetState(Address, slot(kQueueTail, addrHash(staker), 0)))
+	for i := tail; i > head && done < n; i-- {
+		w := db.GetState(Address, slot(kQueue, addrHash(staker), i-1))
+		seats := binary.BigEndian.Uint64(w[8:16])
+		if seats == 0 {
+			continue
+		}
+		k := seats
+		if left := n - done; left < k {
+			k = left
+		}
+		amount := new(big.Int).Mul(p.SeatSize, new(big.Int).SetUint64(k))
+		if err := subCounter(db, cUnbonding, amount); err != nil {
+			return done
+		}
+		binary.BigEndian.PutUint64(w[8:16], seats-k)
+		db.SetState(Address, slot(kQueue, addrHash(staker), i-1), w)
+		burn(db, p, class, amount)
+		done += k
+	}
+	return done
+}
+
 // settle pays the debts of the staker as far as whole seats go.
 func settle(db StateDB, p *Params, staker common.Address) {
-	for _, class := range []uint64{debtEquivocation, debtReveal, debtSilent} {
+	for _, class := range debtClasses {
 		debt := debtOf(db, staker, class)
-		for debt.Cmp(p.SeatSize) >= 0 && burnSeat(db, p, staker, class) {
-			debt.Sub(debt, p.SeatSize)
+		if class == debtEquivocation {
+			for debt.Cmp(p.SeatSize) >= 0 && burnSeat(db, p, staker, class) {
+				debt.Sub(debt, p.SeatSize)
+			}
+		} else if debt.Cmp(p.SeatSize) >= 0 {
+			// the other classes burn their whole amount (no share goes to the reporters), so all the seats at once: a fine of
+			// a staker with a million seats is not a million turns of the loop
+			n := new(big.Int).Div(debt, p.SeatSize)
+			if !n.IsUint64() {
+				n.SetUint64(math.MaxUint64)
+			}
+			debt.Sub(debt, new(big.Int).Mul(new(big.Int).SetUint64(burnSeats(db, p, staker, class, n.Uint64())), p.SeatSize))
 		}
 		setDebt(db, staker, class, debt)
 	}
@@ -181,7 +246,7 @@ func settle(db StateDB, p *Params, staker common.Address) {
 // What is taken is burned (the unbonding counter was reduced by the whole amount by the caller).
 func deductDebt(db StateDB, p *Params, staker common.Address, amount *big.Int) *big.Int {
 	left := new(big.Int).Set(amount)
-	for _, class := range []uint64{debtEquivocation, debtReveal, debtSilent} {
+	for _, class := range debtClasses {
 		debt := debtOf(db, staker, class)
 		if debt.Sign() == 0 || left.Sign() == 0 {
 			continue

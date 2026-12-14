@@ -504,7 +504,10 @@ func (evm *EVM) StaticCall(caller common.Address, addr common.Address, input []b
 	// future scenarios
 	stateDB.AddBalance(addr, new(uint256.Int), evm.Context.BlockNumber, tracing.BalanceChangeTouchAccount)
 
-	if p, isPrecompile := evm.precompile(addr); isPrecompile {
+	if sp, ok := evm.zbftOracleReadable(addr, input); ok && any(stateDB) == any(evm.publicState) {
+		// the oracle of a ZBFT chain: a contract reads a price with a static call (the account has no code)
+		ret, gas, err = oracleRead(stateDB, sp, input, gas)
+	} else if p, isPrecompile := evm.precompile(addr); isPrecompile {
 		ret, gas, err = RunPrecompiledContract(p, input, gas, evm.Context.BlockNumber.Uint64(), evm, caller)
 	} else {
 		// Initialise a new contract and set the code that is to be used by the EVM.

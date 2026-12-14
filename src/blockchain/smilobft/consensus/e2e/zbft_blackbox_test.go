@@ -1407,3 +1407,152 @@ func TestZBFTReporterIsPaidFromTheFees(t *testing.T) {
 	require.Equal(t, "0x0", info["reward"])
 	t.Logf("the reporter was paid %s of a share of %s", got, share)
 }
+
+// The oracle: four stakers vote prices with commit and reveal through the staking account, the block makes the prices at the end of each
+// round (a median by seats, outliers out and fined), a contract call reads the price, and the voters are paid from the pool of the term
+// by their scores at its settlement.
+func TestZBFTOracle(t *testing.T) {
+	const period = 10
+	nw, terms := startTermNetworkWith(t, 90, false, func(nw *network) {
+		nw.zbftExtra = map[string]interface{}{
+			"reward-share-bps": 5000, "unbonding-period": 40,
+			"oracle": map[string]interface{}{"symbols": []string{"AAA-USD", "BBB-USD"}, "vote-period": period, "share-bps": 2000},
+		}
+	})
+	nodes := nw.nodes
+	big0x := func(v interface{}) *big.Int {
+		x, ok := new(big.Int).SetString(v.(string)[2:], 16)
+		require.True(t, ok)
+		return x
+	}
+	head := func() uint64 {
+		var h hexutil.Uint64
+		require.NoError(t, nodes[0].client.Call(&h, "eth_blockNumber"))
+		return uint64(h)
+	}
+	waitForBlock(t, nodes, 3)
+	// every staker registers its key for the term 1 (the freeze closes the registration 60 blocks before it): the chain goes on after block 90
+	for i := range nodes {
+		registerKeys(t, nw, i, 1, terms[i].next, 1)
+	}
+
+	// the voters 0 to 2 say 100 and 50; the voter 3 says 300 and 50: an outlier for the first symbol, and so out of the second
+	price := func(i int) []staking.Report {
+		a := int64(100)
+		if i == 3 {
+			a = 300
+		}
+		return []staking.Report{{Price: big.NewInt(a), Confidence: 100}, {Price: big.NewInt(50), Confidence: 100}}
+	}
+	type voter struct {
+		pending []staking.Report
+		salt    common.Hash
+	}
+	voters := make([]voter, len(nodes))
+	vote := func(round uint64) {
+		t.Helper()
+		// the four votes are sent at once, then the receipts are read: sent one by one they could cross the end of the round
+		hashes := make([]common.Hash, len(nodes))
+		for i, n := range nodes {
+			salt := common.BigToHash(big.NewInt(int64(1000*round) + int64(i)))
+			next := price(i)
+			commit := staking.OracleCommit(big.NewInt(chainID), n.address, salt, next)
+			args := map[string]interface{}{
+				"from": n.address, "to": params.ZBFTStakingAddress, "data": hexutil.Encode(staking.EncodeOracleVote(vm.StakingOpOracleVote, commit, voters[i].salt, voters[i].pending)),
+				"gas": "0x30d40", "gasPrice": "0x3b9aca00",
+			}
+			eventually(t, 60*time.Second, "vote submission", func() error { return n.client.Call(&hashes[i], "eth_sendTransaction", args) })
+			voters[i] = voter{pending: next, salt: salt}
+		}
+		for i := range nodes {
+			var rec *txReceipt
+			eventually(t, 60*time.Second, fmt.Sprintf("receipt of the vote of %d", i), func() error {
+				if err := nodes[0].client.Call(&rec, "eth_getTransactionReceipt", hashes[i]); err != nil {
+					return err
+				}
+				if rec == nil || rec.BlockNumber == nil {
+					return fmt.Errorf("not mined yet")
+				}
+				return nil
+			})
+			require.Equal(t, hexutil.Uint64(1), rec.Status, "the vote of the voter %d", i)
+			require.Equal(t, round, (rec.BlockNumber.ToInt().Uint64()-1)/period+1, "the vote of the voter %d is in the round %d", i, round)
+		}
+	}
+	// three rounds, each voted at the start of the round
+	var first uint64
+	for r := 0; r < 3; r++ {
+		eventually(t, 90*time.Second, "the start of a round", func() error {
+			if m := head() % period; m != 1 && m != 2 {
+				return fmt.Errorf("head %d", head())
+			}
+			return nil
+		})
+		round := head()/period + 1
+		if r == 0 {
+			first = round
+		}
+		vote(round)
+	}
+	last := first + 2
+	waitForBlock(t, nodes, last*period+1)
+
+	var info map[string]interface{}
+	require.NoError(t, nodes[0].client.Call(&info, "zbft_getOracle"))
+	require.Equal(t, float64(last), info["closedRound"], "the last round is closed")
+	for symbol, want := range map[string]int64{"AAA-USD": 100, "BBB-USD": 50} {
+		var pi map[string]interface{}
+		require.NoError(t, nodes[1].client.Call(&pi, "zbft_getPrice", symbol))
+		require.Equal(t, true, pi["success"], symbol)
+		require.Equal(t, want, big0x(pi["price"]).Int64(), symbol)
+		require.Equal(t, float64(last), pi["round"], symbol)
+	}
+	// a contract call reads it (eth_call is a call to the staking account with the operation 0x08)
+	var out hexutil.Bytes
+	require.NoError(t, nodes[2].client.Call(&out, "eth_call", map[string]interface{}{
+		"to": params.ZBFTStakingAddress, "data": hexutil.Encode(append([]byte{vm.StakingOpOracleRead, 7}, "AAA-USD"...)),
+	}, "latest"))
+	require.Equal(t, 128, len(out))
+	require.Equal(t, int64(100), new(big.Int).SetBytes(out[32:64]).Int64())
+	require.Equal(t, int64(1), new(big.Int).SetBytes(out[96:128]).Int64(), "success")
+
+	// the outlier is fined (10% of a seat each time it was heard), the others are not
+	seat := big.NewInt(seatSize)
+	var st map[string]interface{}
+	require.NoError(t, nodes[0].client.Call(&st, "zbft_getStaker", nodes[3].address))
+	fined := big0x(st["debtOracle"])
+	tenth := new(big.Int).Div(seat, big.NewInt(10))
+	// the reveals of the rounds 2 and 3 were aggregated, and the outlier was fined for each: 10% of its seat (the cap) twice
+	require.Equal(t, new(big.Int).Mul(tenth, big.NewInt(2)), fined, "the outlier owes two fines of 10%% of its seat")
+	for i := 0; i < 3; i++ {
+		require.NoError(t, nodes[0].client.Call(&st, "zbft_getStaker", nodes[i].address))
+		require.Equal(t, "0x0", st["debtOracle"], "the honest voter %d", i)
+	}
+	// the scores: the honest voters have one, the outlier none (they are of the term 0: the term ends with the block 90)
+	require.Less(t, head(), uint64(90), "the scores are read before the end of the term")
+	var v map[string]interface{}
+	require.NoError(t, nodes[0].client.Call(&v, "zbft_getOracleVoter", nodes[3].address))
+	require.Equal(t, "0x0", v["score"])
+	require.NoError(t, nodes[0].client.Call(&v, "zbft_getOracleVoter", nodes[0].address))
+	require.Equal(t, 1, big0x(v["score"]).Sign())
+
+	// the term 0 is settled when its evidence window is closed (90 + 40): the voters are paid from the pool
+	eventually(t, 4*time.Minute, "the settlement of the term 0 (block 140)", func() error {
+		if h := head(); h < 140 {
+			return fmt.Errorf("at block %d", h)
+		}
+		return nil
+	})
+	reward := func(i int) *big.Int {
+		require.NoError(t, nodes[0].client.Call(&st, "zbft_getStaker", nodes[i].address))
+		return big0x(st["keyReward"])
+	}
+	for i := 1; i < 3; i++ {
+		require.Equal(t, reward(0), reward(i), "the same pay for the same score")
+	}
+	require.Equal(t, 1, reward(0).Cmp(reward(3)), "the honest voters earned more than the outlier: %s against %s", reward(0), reward(3))
+	require.Equal(t, 1, reward(3).Sign(), "the keys of the outlier were active")
+	require.NoError(t, nodes[0].client.Call(&v, "zbft_getOracleVoter", nodes[0].address))
+	t.Logf("closed round %d, voter 0 earned %s, the outlier %s and owes %s", last, reward(0), reward(3), fined)
+	checkZBFTChain(t, nodes, 100)
+}

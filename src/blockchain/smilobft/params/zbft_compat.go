@@ -87,6 +87,10 @@ func (c *ZBFTConfig) CheckChange(newcfg *ZBFTConfig) error {
 		if cp.SlashRuleBps > 0 {
 			cp.InnocenceWindow, cp.AccountabilityRange, cp.AccountabilityDelta = cp.Accountability()
 		}
+		if cp.Oracle != nil {
+			o := cp.Oracle.Resolved()
+			cp.Oracle = &o
+		}
 		if cp.MinSample == 1 {
 			cp.MinSample = 0 // the least sample of one block is the default
 		}

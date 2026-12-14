@@ -89,6 +89,7 @@ type StakerInfo struct {
 	RewardUnpaid   *hexutil.Big `json:"reward"`
 	PoolOfReporter *hexutil.Big `json:"pool"`
 	DebtSilent     *hexutil.Big `json:"debtSilent"`
+	DebtOracle     *hexutil.Big `json:"debtOracle"` // the fines of the oracle which are less than a seat
 	KeyReward      *hexutil.Big `json:"keyReward"` // what the active keys of the staker have earned and it has not claimed
 }
 
@@ -108,7 +109,7 @@ func (api *API) GetStaker(staker common.Address) (*StakerInfo, error) {
 		Seats: staking.Seats(db, staker), QueuedSeats: staking.QueuedSeats(db, staker),
 		DebtEvidence: (*hexutil.Big)(ev), DebtReveal: (*hexutil.Big)(rv),
 		JailedUntil: staking.JailedUntil(db, staker), RewardUnpaid: (*hexutil.Big)(staking.Credit(db, staker)), PoolOfReporter: (*hexutil.Big)(staking.Pool(db)),
-		DebtSilent: (*hexutil.Big)(staking.SilentDebt(db, staker)), KeyReward: (*hexutil.Big)(staking.KeyReward(db, staker)),
+		DebtSilent: (*hexutil.Big)(staking.SilentDebt(db, staker)), DebtOracle: (*hexutil.Big)(staking.OracleDebt(db, staker)), KeyReward: (*hexutil.Big)(staking.KeyReward(db, staker)),
 	}, nil
 }
 

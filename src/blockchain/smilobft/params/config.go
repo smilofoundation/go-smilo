@@ -1110,6 +1110,9 @@ type ZBFTConfig struct {
 	AccountabilityRange uint64 `json:"accountability-range,omitempty"`
 	AccountabilityDelta uint64 `json:"accountability-delta,omitempty"`
 
+	// Oracle is the price oracle of the chain (zbft_oracle.go); nil: none.
+	Oracle *ZBFTOracleConfig `json:"oracle,omitempty"`
+
 	Lottery         bool   `json:"lottery,omitempty"`
 	LotteryWinners  uint64 `json:"lottery-winners,omitempty"`
 	LotteryWindowMS uint64 `json:"lottery-window-ms,omitempty"`
@@ -1290,6 +1293,11 @@ func (c *ZBFTConfig) Check() error {
 		}
 		if window >= c.UnbondingPeriod {
 			return fmt.Errorf("zbft: innocence-window %d is not shorter than the unbonding period %d: the stake of the accused must be held until the window ends", window, c.UnbondingPeriod)
+		}
+	}
+	if c.Oracle != nil {
+		if err := c.Oracle.Check(c); err != nil {
+			return err
 		}
 	}
 	if c.SilentBps > 0 && c.MinSample < MinSilentSample {
