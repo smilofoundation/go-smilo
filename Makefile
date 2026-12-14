@@ -41,7 +41,7 @@ test-blackbox: clean ## Run tests
 	TEST_MODE=blackbox  go test -v -race ./src/blockchain/smilobft/core -test.run TestPrivateTransactionBlackbox
 
 test-e2e: ## Run a tendermint network with blackbox, using real processes
-	TEST_MODE=blackbox go test -v -count=1 -timeout 30m ./src/blockchain/smilobft/consensus/e2e/
+	TEST_MODE=blackbox go test -v -count=1 -timeout 90m ./src/blockchain/smilobft/consensus/e2e/
 
 test-all: clean
 	$(foreach pkg,$(PACKAGES),\

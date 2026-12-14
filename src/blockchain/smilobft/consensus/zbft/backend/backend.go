@@ -202,6 +202,9 @@ type Backend struct {
 	relayCloseOnce sync.Once
 	vmConfig       *vm.Config
 
+	// measure is true on a chain which measures the participation of its keys (rewards or a penalty for silent keys): the precommits are
+	// kept in MsgStore so that a proposer can put the activity proof in its header (see precommit_store.go)
+	measure atomic.Bool
 	// MsgStore contains recent consensus messages for accountability and peer state recovery.
 	MsgStore           *tendermintCore.MsgStore
 	askSyncRateLimiter *helpers.TimeWindowLimiter
@@ -267,6 +270,7 @@ func (sb *Backend) Address() common.Address {
 // Broadcast implements tendermint.Backend.Broadcast
 func (sb *Backend) Broadcast(committee *types.Committee, message message.Msg) {
 	sb.relayStore.remember(message)
+	sb.recordPrecommit(message)
 	// send to self (directly to Core and FD, no need to verify local messages)
 	go sb.gossiper.Gossip(committee, message, sb.Address())
 	// a goroutine is required here to avoid creating a deadlock, broadcast can be called from the messageEventHandler itself

@@ -430,16 +430,20 @@ func startTermNetworkWith(t *testing.T, termLength uint64, lottery bool, setup f
 		alloc[n.address.Hex()] = map[string]string{"balance": "0x100000000000000000000000000000000"}
 	}
 	genesis := filepath.Join(nw.dir, "genesis.json")
+	zbftConfig := map[string]interface{}{
+		"block-period": 1, "epoch-period": zbftEpochPeriod, "seat-size": seatSize, "unbonding-period": zbftUnbondingPeriod,
+		"transport": "engine", "term-length": termLength, "term-freeze": 60, "stakers": stakers,
+		"lottery": lottery, "lottery-winners": 2, "lottery-window-ms": 150,
+	}
+	for k, v := range nw.zbftExtra {
+		zbftConfig[k] = v
+	}
 	writeJSON(t, genesis, map[string]interface{}{
 		"config": map[string]interface{}{
 			"chainId": chainID, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
 			"byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
 			"isSmilo": true, "isGas": true, "isGasRefunded": false,
-			"zbft": map[string]interface{}{
-				"block-period": 1, "epoch-period": zbftEpochPeriod, "seat-size": seatSize, "unbonding-period": zbftUnbondingPeriod,
-				"transport": "engine", "term-length": termLength, "term-freeze": 60, "stakers": stakers,
-				"lottery": lottery, "lottery-winners": 2, "lottery-window-ms": 150,
-			},
+			"zbft": zbftConfig,
 		},
 		"difficulty": "0x1", "gasLimit": "0x20000000", "alloc": alloc,
 	})
@@ -1144,4 +1148,112 @@ func TestZBFTByzantineValidator(t *testing.T) {
 	require.NoError(t, err)
 	waitForBlock(t, nw.nodes, head+15)
 	checkZBFTChain(t, nw.nodes, 10)
+}
+
+// The rewards of a term, on real processes: half of the fees of the blocks of the term go to the pool of the term, a validator which is
+// stopped is absent from the activity proofs of the headers and is judged silent, and when the evidence window of the term closes the
+// chain shares the pool equally between the active keys and the staker of the silent one owes the penalty. The coin only moves: the
+// staking account holds the seats, the pool, the credits and nothing else.
+func TestZBFTRewardsAndSilentKey(t *testing.T) {
+	const silent = 3
+	nw, terms := startTermNetworkWith(t, 90, false, func(nw *network) {
+		nw.zbftExtra = map[string]interface{}{"reward-share-bps": 5000, "silent-bps": 500, "min-sample": 10}
+	})
+	balance := func() *big.Int {
+		var b hexutil.Big
+		require.NoError(t, nw.nodes[0].client.Call(&b, "eth_getBalance", params.ZBFTStakingAddress, "latest"))
+		return b.ToInt()
+	}
+	staker := func(i int) map[string]interface{} {
+		var info map[string]interface{}
+		require.NoError(t, nw.nodes[0].client.Call(&info, "zbft_getStaker", nw.nodes[i].address))
+		return info
+	}
+	big0x := func(v interface{}) *big.Int {
+		x, ok := new(big.Int).SetString(v.(string)[2:], 16)
+		require.True(t, ok)
+		return x
+	}
+	waitForBlock(t, nw.nodes, 8)
+	// fees in the first term: plain transfers at a gas price of 1 gwei (isGasRefunded is false, so the producer is paid)
+	for i := 0; i < 3; i++ {
+		sendAndWaitStatus(t, nw.nodes, 0, map[string]interface{}{
+			"from": nw.nodes[0].address, "to": nw.nodes[1].address, "value": "0x1", "gas": "0x5208", "gasPrice": "0x3b9aca00",
+		}, 1)
+	}
+	var pool map[string]interface{}
+	require.NoError(t, nw.nodes[0].client.Call(&pool, "zbft_getRewardPool", 0))
+	require.Equal(t, 1, big0x(pool["pool"]).Sign(), "half of the fees are in the pool of the term 0")
+	// the pool is in the account, on top of the four seats
+	want := new(big.Int).Add(new(big.Int).Mul(big.NewInt(4), big.NewInt(seatSize)), big0x(pool["pool"]))
+	require.Equal(t, want, balance(), "the staking account holds the seats and the pool and nothing else")
+
+	// every staker registers its key for the term 1 (the freeze closes the registration 60 blocks before it): the chain goes on after block 90
+	for i := range nw.nodes {
+		registerKeys(t, nw, i, 1, terms[i].next, 1)
+	}
+	// a validator stops for the rest of the term: it is absent from the proofs
+	nw.nodes[silent].stopGeth()
+	honest := nw.nodes[:silent]
+	// the three others make the blocks (one proposer in four is the stopped one: its rounds time out, so this takes minutes)
+	eventually(t, 8*time.Minute, "block 60", func() error {
+		n, err := blockNumber(nw.nodes[0].client)
+		if err == nil && n < 60 {
+			err = fmt.Errorf("at block %d", n)
+		}
+		return err
+	})
+	// the headers carry the activity proofs and the chain counts: the stopped key is absent from most of the blocks measured, the others from none
+	var part map[string]interface{}
+	require.NoError(t, nw.nodes[0].client.Call(&part, "zbft_getParticipation", crypto.PubkeyToAddress(terms[silent].seal.PublicKey)))
+	t.Logf("participation of the stopped key at block 60: %v", part)
+	var okPart map[string]interface{}
+	require.NoError(t, nw.nodes[0].client.Call(&okPart, "zbft_getParticipation", crypto.PubkeyToAddress(terms[0].seal.PublicKey)))
+	t.Logf("participation of an honest key at block 60: %v", okPart)
+	require.Equal(t, float64(0), okPart["missed"], "an honest key is not absent from a proof")
+	require.Greater(t, part["missed"], float64(10), "the stopped key is absent")
+	eventually(t, 8*time.Minute, "block 105", func() error {
+		n, err := blockNumber(nw.nodes[0].client)
+		if err == nil && n < 105 {
+			err = fmt.Errorf("at block %d", n)
+		}
+		return err
+	})
+	eventually(t, 5*time.Minute, "the term 0 settled", func() error {
+		var pruned uint64
+		if err := nw.nodes[0].client.Call(&pruned, "zbft_getPrunedTerms"); err != nil {
+			return err
+		}
+		if pruned < 1 {
+			return fmt.Errorf("not settled yet")
+		}
+		return nil
+	})
+	// the silent staker owes 5% of a seat; the honest ones have the same reward and no debt
+	require.Equal(t, hexutil.EncodeBig(big.NewInt(seatSize/20)), staker(silent)["debtSilent"], "the penalty of the silent key")
+	require.Equal(t, "0x0", staker(silent)["keyReward"])
+	reward := big0x(staker(0)["keyReward"])
+	require.Equal(t, 1, reward.Sign(), "an active key is paid")
+	for i := 1; i < silent; i++ {
+		require.Equal(t, reward, big0x(staker(i)["keyReward"]), "the same reward for each active key")
+		require.Equal(t, "0x0", staker(i)["debtSilent"])
+	}
+	// the pool of the term is shared: 3 rewards and the dust (less than 3 wei) go to the pool of the next term
+	require.NoError(t, nw.nodes[0].client.Call(&pool, "zbft_getRewardPool", 0))
+	require.Equal(t, "0x0", pool["pool"])
+	// the coin is where the counters say: the account holds the seats, the pool of the reporters, the rewards of the three active keys and
+	// the pool of the next term (the dust); nothing else
+	var pool1 map[string]interface{}
+	require.NoError(t, nw.nodes[0].client.Call(&pool1, "zbft_getRewardPool", 1))
+	require.Less(t, big0x(pool1["pool"]).Int64(), int64(3), "the dust of a division by three active keys")
+	total := new(big.Int).Add(new(big.Int).Mul(big.NewInt(4), big.NewInt(seatSize)), big0x(staker(0)["pool"]))
+	total.Add(total, big0x(pool1["pool"]))
+	total.Add(total, new(big.Int).Mul(big.NewInt(3), reward))
+	require.Equal(t, total, balance(), "the coin only moved")
+	// an active staker claims its reward
+	sendAndWaitStatus(t, honest, 0, map[string]interface{}{
+		"from": nw.nodes[0].address, "to": params.ZBFTStakingAddress, "data": hexutil.Encode([]byte{vm.StakingOpClaim}), "gas": "0x7a120", "gasPrice": "0x3b9aca00",
+	}, 1)
+	require.Equal(t, "0x0", staker(0)["keyReward"], "paid")
+	t.Logf("reward of an active key: %s", reward)
 }

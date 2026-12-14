@@ -289,7 +289,7 @@ func TestGenesisInit(t *testing.T) {
 // The slots do not collide: records of different stakers and kinds have their own.
 func TestSlotsAreSeparate(t *testing.T) {
 	seen := map[common.Hash]string{}
-	for kind := byte(1); kind <= 28; kind++ { // every kind in use (the highest is kPrune)
+	for kind := byte(1); kind <= 32; kind++ { // every kind in use (the highest is kEligible)
 		for i := uint64(0); i < 4; i++ {
 			for _, a := range []common.Hash{{}, addrHash(common.Address{1}), addrHash(common.Address{2})} {
 				s := slot(kind, a, i)

@@ -1046,6 +1046,11 @@ func (c *MonadBFTConfig) String() string {
 	return "monadbft"
 }
 
+// MinSilentSample is the least min-sample of a chain which fines silent keys: a key is silent if it is absent from more than half of the
+// proofs of the blocks it was seated for, and the proposer of a block chooses the precommits of its proof, so a verdict on a sample of a few
+// blocks would be the verdict of a few proposers.
+const MinSilentSample = 8
+
 // ZBFTConfig is the consensus engine config for ZBFT (consensus/zbft, issue 252): the Tendermint algorithm with native
 // staking in seats of the native coin (no Autonity contract, no operator key, no mint). The stakers of the genesis make the
 // first committee; later stakers bond with a transaction to the staking account (params.ZBFTStakingAddress).
@@ -1086,6 +1091,15 @@ type ZBFTConfig struct {
 	SlashRevealBps      uint64 `json:"slash-reveal-bps,omitempty"`
 	ReporterShareBps    uint64 `json:"reporter-share-bps,omitempty"`
 	JailTerms           uint64 `json:"jail-terms,omitempty"`
+
+	// The rewards for the keys of a term (they need terms; all 0 means off, and then the chain is what it was without them).
+	// RewardShareBps is the part of the fees of each block which is set aside for the keys of the term and shared at its end between
+	// the keys which were active. SilentBps is the penalty, in basis points of the coin of one seat, which a staker owes for each of
+	// its keys which was silent. A key is judged only if it was measured in at least MinSample blocks: silent when it did not
+	// precommit in more than half of them, active otherwise.
+	RewardShareBps uint64 `json:"reward-share-bps,omitempty"`
+	SilentBps      uint64 `json:"silent-bps,omitempty"`
+	MinSample      uint64 `json:"min-sample,omitempty"`
 
 	Lottery         bool   `json:"lottery,omitempty"`
 	LotteryWinners  uint64 `json:"lottery-winners,omitempty"`
@@ -1208,6 +1222,15 @@ func (c *ZBFTConfig) LotteryParams() (winners uint64, windowMS uint64) {
 func (c *ZBFTConfig) Check() error {
 	if c.SlashEquivocationBps > 10000 || c.SlashRevealBps > 10000 || c.ReporterShareBps > 10000 || c.SlashCorrelationBps > 10000 {
 		return fmt.Errorf("zbft: a penalty or a share is above 100%% (10000 basis points)")
+	}
+	if c.RewardShareBps > 10000 || c.SilentBps > 10000 {
+		return fmt.Errorf("zbft: the reward share or the penalty of a silent key is above 100%% (10000 basis points)")
+	}
+	if (c.RewardShareBps > 0 || c.SilentBps > 0 || c.MinSample > 0) && c.TermLength == 0 {
+		return fmt.Errorf("zbft: the rewards and the penalty of silent keys need terms (term-length): they are for the keys of a term")
+	}
+	if c.SilentBps > 0 && c.MinSample < MinSilentSample {
+		return fmt.Errorf("zbft: a penalty for silent keys (silent-bps) needs min-sample of at least %d blocks: the proofs are made by the proposers, and a verdict on a block or two would be theirs", MinSilentSample)
 	}
 	if c.Lottery && c.TermLength == 0 {
 		return fmt.Errorf("zbft: the lottery needs terms (term-length): its key is the seal key of the term")

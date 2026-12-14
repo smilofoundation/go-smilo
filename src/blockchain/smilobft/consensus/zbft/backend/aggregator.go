@@ -500,6 +500,9 @@ func (a *aggregator) processBatches(batches [][]events.UnverifiedMessageEvent, e
 				aggregateVotes := message.AggregatePrecommits(validVotes)
 				for _, aggregateVote := range aggregateVotes {
 					a.signerSetCache.addVote(aggregateVote, stepDispatched)
+					if rec, ok := a.backend.(interface{ recordPrecommit(message.Msg) }); ok {
+						rec.recordPrecommit(aggregateVote)
+					}
 					a.internalCoreCh <- eventer(aggregateVote, events.UnverifiedMessageEvent{Sender: a.backend.Address()}, false).(events.MessageEventer)
 					a.internalFdCh <- eventer(aggregateVote, events.UnverifiedMessageEvent{Sender: a.backend.Address()}, false).(events.MessageEventer)
 				}

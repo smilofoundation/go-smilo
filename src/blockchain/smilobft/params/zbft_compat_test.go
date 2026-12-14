@@ -67,6 +67,10 @@ func TestZBFTParametersCanNotChange(t *testing.T) {
 		"seat size":    func(z *ZBFTConfig) { z.SeatSize = big.NewInt(5) },
 		"stakers":      func(z *ZBFTConfig) { z.Stakers = []ZBFTStaker{{Address: common.Address{1}, Seats: 1}} },
 		"lottery":      func(z *ZBFTConfig) { z.Lottery = true },
+		// the rewards change what a block does to the state: a chain with blocks can not take them up
+		"reward share": func(z *ZBFTConfig) { z.RewardShareBps = 100 },
+		"silent bps":   func(z *ZBFTConfig) { z.SilentBps = 100 },
+		"min sample":   func(z *ZBFTConfig) { z.MinSample = 3 },
 	} {
 		changed := chainWith().ZBFT
 		change(changed)
@@ -127,5 +131,18 @@ func TestZBFTCheckChangeTreatsDefaultsAsTheSame(t *testing.T) {
 	changed.SlashCorrelationBps = 200
 	if err := left.CheckChange(&changed); err == nil {
 		t.Fatalf("a real change is accepted")
+	}
+}
+
+// A min-sample which is left out and the default of one block are the same parameter: a chain which writes it is not refused.
+func TestZBFTMinSampleDefaultIsNotAChange(t *testing.T) {
+	stored := chainWith().ZBFT
+	explicit := chainWith().ZBFT
+	explicit.MinSample = 1
+	if err := stored.CheckChange(explicit); err != nil {
+		t.Fatalf("min-sample 1 is the default: %v", err)
+	}
+	if err := explicit.CheckChange(stored); err != nil {
+		t.Fatalf("min-sample left out is the default: %v", err)
 	}
 }

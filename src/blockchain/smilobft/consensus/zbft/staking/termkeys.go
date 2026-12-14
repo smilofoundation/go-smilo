@@ -204,9 +204,20 @@ func PruneKeys(db StateDB, p *Params, height uint64) {
 	db.SetState(Address, slot(kPrune, common.Hash{}, 2), hashOfU64(height))
 	n := termCount(db, term)
 	list := hashOfU64(term)
-	for i := 0; i < PruneChunk && idx < n; i, idx = i+1, idx+1 {
+	// the term is settled as its keys are deleted (settle.go): the reward of the active keys and the penalty of the silent ones
+	settling, chunk := p.MeasureOn(), PruneChunk
+	if settling {
+		chunk = SettleChunk
+		if idx == 0 {
+			startSettlement(db, term)
+		}
+	}
+	for i := 0; i < chunk && idx < n; i, idx = i+1, idx+1 {
 		seal := db.GetState(Address, slot(kTermList, list, idx))
 		s := common.BytesToHash(seal.Bytes())
+		if settling {
+			settleKey(db, p, common.BytesToAddress(s.Bytes()), common.BytesToAddress(db.GetState(Address, slot(kSealInfo, s, 0)).Bytes()))
+		}
 		for j := uint64(0); j < 4; j++ {
 			db.SetState(Address, slot(kSealInfo, s, j), common.Hash{})
 		}
@@ -214,6 +225,9 @@ func PruneKeys(db StateDB, p *Params, height uint64) {
 		db.SetState(Address, slot(kTermList, list, idx), common.Hash{})
 	}
 	if idx >= n {
+		if settling {
+			endSettlement(db, term)
+		}
 		term, idx = term+1, 0
 	}
 	db.SetState(Address, slot(kPrune, common.Hash{}, 0), hashOfU64(term))
@@ -325,7 +339,8 @@ func ParamsOf(chainID *big.Int, z *params.ZBFTConfig) *Params {
 	eq, rv, rep, jail := z.Slashing()
 	p := &Params{ChainID: chainID, SeatSize: z.SeatSize, UnbondingPeriod: z.UnbondingPeriod, MaxCommitteeSize: z.MaxCommittee(),
 		TermLength: z.TermLength, TermFreeze: z.TermFreezeBlocks(), EpochPeriod: z.EpochPeriodBlocks(),
-		SlashEquivocationBps: eq, SlashRevealBps: rv, ReporterShareBps: rep, JailTerms: jail, SlashCorrelationBps: z.CorrelationBps()}
+		SlashEquivocationBps: eq, SlashRevealBps: rv, ReporterShareBps: rep, JailTerms: jail, SlashCorrelationBps: z.CorrelationBps(),
+		RewardShareBps: z.RewardShareBps, SilentBps: z.SilentBps, MinSample: z.MinSample}
 	for _, f := range z.RecoveryForks {
 		p.RecoveryBlocks = append(p.RecoveryBlocks, f.Block)
 	}
