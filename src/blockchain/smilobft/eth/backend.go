@@ -244,6 +244,12 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	}
 	log.Info("Initialised chain configuration", "chainConfig", chainConfig, "config", config)
 
+	// a ZBFT chain needs the headers of its history (the committee of an old epoch is in its epoch header): a database which lost
+	// some does not start
+	if err := checkZBFTHistory(chainDb, chainConfig); err != nil {
+		return nil, err
+	}
+
 	// changes to manipulate the chain id for migration from 2.0.2 and below version to 2.0.3
 	// version of Quorum  - this is applicable for v2.0.3 onwards
 	if chainConfig.IsSmilo {
