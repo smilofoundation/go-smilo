@@ -640,10 +640,7 @@ func (sb *Backend) ProposedBlockHash() common.Hash {
 func (sb *Backend) AddSeal(block *types.Block) (*types.Block, error) {
 	header := block.Header()
 	hashData := types.SigHash(header)
-	sb.keyMu.RLock()
-	key := sb.nodeKey
-	sb.keyMu.RUnlock()
-	signature, err := crypto.Sign(hashData[:], key)
+	signature, err := crypto.Sign(hashData[:], sb.sealKeyOf(header.Number.Uint64()))
 	if err != nil {
 		return nil, err
 	}
@@ -834,6 +831,22 @@ func (sb *Backend) SetTermKey(term uint64, seal *ecdsa.PrivateKey, bls blst.Secr
 		sb.termKeys = make(map[uint64]termSecret)
 	}
 	sb.termKeys[term] = termSecret{seal: seal, bls: bls}
+}
+
+// sealKeyOf is the seal key which signs the block of a height: the key of the term of the block, and not the key the node is on at the
+// moment. The miner starts the block of the first height of a term right after the block before it is imported, and signs it at once,
+// while the core takes the keys of the new term (RotateKeys) only when it starts that height: if the signing came first, the block was
+// signed with the key of the term before, which is not in the committee, and since the candidate block of a height is proposed again in
+// every round, the chain stayed at that height (seen in `TestZBFTOracle` under load).
+func (sb *Backend) sealKeyOf(height uint64) *ecdsa.PrivateKey {
+	sb.keyMu.RLock()
+	defer sb.keyMu.RUnlock()
+	if sb.zbft.Terms() && sb.blockchain != nil {
+		if k, ok := sb.termKeys[sb.stakingParams().TermOf(height)]; ok {
+			return k.seal
+		}
+	}
+	return sb.nodeKey
 }
 
 // RotateKeys switches the node to the keys of the term of the height, if it has some for it and it is not on them already. The core

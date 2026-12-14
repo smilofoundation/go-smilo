@@ -757,6 +757,52 @@ func (hc *HeaderChain) EpochByHeight(height uint64) (*types.EpochInfo, error) {
 	if height > epochHead.Epoch.NextEpochBlock.Uint64() {
 		return nil, consensus.ErrOutOfEpochRange
 	}
+	if direct := hc.zbftEpochHeader(epochHead, height); direct != nil {
+		epochHead = direct
+	} else {
+		var err error
+		if epochHead, err = hc.walkEpochHeaders(epochHead, height); err != nil {
+			return nil, err
+		}
+	}
+	info := &types.EpochInfo{
+		EpochBlock: new(big.Int).Set(epochHead.Number),
+		Epoch:      *epochHead.Epoch.Copy(),
+	}
+	// the social recovery: from the fork block to the end of its epoch the committee is the one of the fork
+	return ZBFTRecoveryEpoch(hc.config, info, height)
+}
+
+// zbftEpochHeader is the epoch header of a height on a ZBFT chain, read at its number: the epoch period is fixed, so the header which
+// holds the committee of the height 1 + k*period .. (k+1)*period is the one of the block k*period. It returns nil (and the caller walks
+// the epoch headers) when the chain is not ZBFT, when the header is missing, or when it does not hold the height: the answer is the one of
+// the walk or none, never another. head is the head epoch header: a header above it is not an epoch the chain has.
+func (hc *HeaderChain) zbftEpochHeader(head *types.Header, height uint64) *types.Header {
+	if hc.config == nil || hc.config.ZBFT == nil || height == 0 {
+		return nil
+	}
+	period := hc.config.ZBFT.EpochPeriod
+	if period == 0 {
+		period = DefaultZBFTEpochPeriod
+	}
+	number := (height - 1) / period * period
+	if number > head.Number.Uint64() {
+		return nil
+	}
+	if number == head.Number.Uint64() {
+		return head
+	}
+	candidate := hc.GetHeaderByNumber(number)
+	// (number < height holds by the formula of number, and the canonical header at a number has that number)
+	if candidate == nil || candidate.Epoch == nil || candidate.Epoch.NextEpochBlock == nil || height > candidate.Epoch.NextEpochBlock.Uint64() {
+		return nil
+	}
+	return candidate
+}
+
+// walkEpochHeaders finds the epoch header which holds a height by following the previous epoch blocks from the head epoch header: the
+// cost grows with the number of epochs between the head and the height.
+func (hc *HeaderChain) walkEpochHeaders(epochHead *types.Header, height uint64) (*types.Header, error) {
 	for {
 		if epochHead.Number.Uint64() == 0 {
 			break
@@ -771,12 +817,7 @@ func (hc *HeaderChain) EpochByHeight(height uint64) (*types.EpochInfo, error) {
 			return nil, consensus.ErrOutOfEpochRange
 		}
 	}
-	info := &types.EpochInfo{
-		EpochBlock: new(big.Int).Set(epochHead.Number),
-		Epoch:      *epochHead.Epoch.Copy(),
-	}
-	// the social recovery: from the fork block to the end of its epoch the committee is the one of the fork
-	return ZBFTRecoveryEpoch(hc.config, info, height)
+	return epochHead, nil
 }
 
 // Eip1559ParamsByHeight returns the eip1559 parameters of the epoch of a block height.
