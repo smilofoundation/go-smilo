@@ -112,9 +112,10 @@ const (
 	cStakers
 	cActive
 	cNextSeq
-	cPool   // coin set aside for the reporters of equivocations (a share of the burned penalties)
-	cCredit // the rewards the reporters have earned and not claimed
-	cRewards // the fees set aside for the keys of the terms and not shared out yet (the sum of the pools of the terms)
+	cPool       // coin set aside for the reporters of equivocations (a share of the burned penalties)
+	cCredit     // the rewards the reporters have earned and not claimed
+	cRewards    // the fees set aside for the keys of the terms and not shared out yet (the sum of the pools of the terms)
+	cKeyRewards // the rewards of active keys which were shared out and not claimed (the coin is in the account, backed when it was shared)
 )
 
 func slot(kind byte, a common.Hash, i uint64) common.Hash {
@@ -165,13 +166,13 @@ func subCounter(db StateDB, c uint64, d *big.Int) error {
 }
 
 // Totals are the counters of the coin: bonded, in the unbonding queues, burned.
-type Totals struct{ Bonded, Unbonding, Burned, Pool, Credit, Rewards *big.Int }
+type Totals struct{ Bonded, Unbonding, Burned, Pool, Credit, Rewards, KeyRewards *big.Int }
 
-// ReadTotals gives the counters. The balance of the account is at least Bonded + Unbonding + Burned + Pool + Rewards (the coin which
-// is set aside for the reporters and for the keys is in the account until it is claimed, and the burned coin stays in it).
+// ReadTotals gives the counters. The balance of the account is at least Bonded + Unbonding + Burned + Pool + Rewards + KeyRewards (the
+// coin which is set aside for the reporters and for the keys is in the account until it is claimed, and the burned coin stays in it).
 func ReadTotals(db StateDB) Totals {
 	return Totals{Bonded: counter(db, cBonded), Unbonding: counter(db, cUnbonding), Burned: counter(db, cBurned),
-		Pool: counter(db, cPool), Credit: counter(db, cCredit), Rewards: counter(db, cRewards)}
+		Pool: counter(db, cPool), Credit: counter(db, cCredit), Rewards: counter(db, cRewards), KeyRewards: counter(db, cKeyRewards)}
 }
 
 // Seats of a staker.
@@ -362,7 +363,15 @@ func Claim(db StateDB, p *Params, staker common.Address, height uint64) (*big.In
 		taken++
 	}
 	reward := payReward(db, staker)
-	if taken == 0 && reward.Sign() == 0 {
+	// the reward of its active keys: backed when it was shared out (it does not draw on the pool of the reporters), and netted against what
+	// the staker owes, which is burned: a staker which stays bonded can not collect rewards and keep a debt of less than a seat
+	keyReward := KeyReward(db, staker)
+	if keyReward.Sign() > 0 {
+		db.SetState(Address, slot(kKeyReward, addrHash(staker), 0), common.Hash{})
+		_ = subCounter(db, cKeyRewards, keyReward)
+		reward.Add(reward, deductDebt(db, p, staker, keyReward))
+	}
+	if taken == 0 && reward.Sign() == 0 && keyReward.Sign() == 0 {
 		return nil, 0, ErrNothingToClaim
 	}
 	if taken > 0 {

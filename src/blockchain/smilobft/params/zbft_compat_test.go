@@ -133,3 +133,16 @@ func TestZBFTCheckChangeTreatsDefaultsAsTheSame(t *testing.T) {
 		t.Fatalf("a real change is accepted")
 	}
 }
+
+// A min-sample which is left out and the default of one block are the same parameter: a chain which writes it is not refused.
+func TestZBFTMinSampleDefaultIsNotAChange(t *testing.T) {
+	stored := chainWith().ZBFT
+	explicit := chainWith().ZBFT
+	explicit.MinSample = 1
+	if err := stored.CheckChange(explicit); err != nil {
+		t.Fatalf("min-sample 1 is the default: %v", err)
+	}
+	if err := explicit.CheckChange(stored); err != nil {
+		t.Fatalf("min-sample left out is the default: %v", err)
+	}
+}

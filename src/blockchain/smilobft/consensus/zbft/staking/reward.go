@@ -13,7 +13,13 @@ import (
 
 const (
 	kRewardPool = 29 // term -> the coin of the fees set aside for the keys of the term, not shared out yet
+	kKeyReward  = 33 // staker -> the reward of its active keys which it has not claimed
 )
+
+// KeyReward is what the staker has earned with its active keys and has not claimed.
+func KeyReward(db StateDB, staker common.Address) *big.Int {
+	return db.GetState(Address, slot(kKeyReward, addrHash(staker), 0)).Big()
+}
 
 // RewardsOn reports whether a share of the fees is set aside for the keys: it needs terms (the keys of a term are who gets it).
 func (p *Params) RewardsOn() bool { return p.TermLength > 0 && p.RewardShareBps > 0 }

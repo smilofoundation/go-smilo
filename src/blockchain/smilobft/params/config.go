@@ -1046,6 +1046,11 @@ func (c *MonadBFTConfig) String() string {
 	return "monadbft"
 }
 
+// MinSilentSample is the least min-sample of a chain which fines silent keys: a key is silent if it is absent from more than half of the
+// proofs of the blocks it was seated for, and the proposer of a block chooses the precommits of its proof, so a verdict on a sample of a few
+// blocks would be the verdict of a few proposers.
+const MinSilentSample = 8
+
 // ZBFTConfig is the consensus engine config for ZBFT (consensus/zbft, issue 252): the Tendermint algorithm with native
 // staking in seats of the native coin (no Autonity contract, no operator key, no mint). The stakers of the genesis make the
 // first committee; later stakers bond with a transaction to the staking account (params.ZBFTStakingAddress).
@@ -1223,6 +1228,9 @@ func (c *ZBFTConfig) Check() error {
 	}
 	if (c.RewardShareBps > 0 || c.SilentBps > 0 || c.MinSample > 0) && c.TermLength == 0 {
 		return fmt.Errorf("zbft: the rewards and the penalty of silent keys need terms (term-length): they are for the keys of a term")
+	}
+	if c.SilentBps > 0 && c.MinSample < MinSilentSample {
+		return fmt.Errorf("zbft: a penalty for silent keys (silent-bps) needs min-sample of at least %d blocks: the proofs are made by the proposers, and a verdict on a block or two would be theirs", MinSilentSample)
 	}
 	if c.Lottery && c.TermLength == 0 {
 		return fmt.Errorf("zbft: the lottery needs terms (term-length): its key is the seal key of the term")

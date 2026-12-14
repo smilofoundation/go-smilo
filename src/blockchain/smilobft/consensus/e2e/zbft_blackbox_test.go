@@ -1231,28 +1231,29 @@ func TestZBFTRewardsAndSilentKey(t *testing.T) {
 	})
 	// the silent staker owes 5% of a seat; the honest ones have the same reward and no debt
 	require.Equal(t, hexutil.EncodeBig(big.NewInt(seatSize/20)), staker(silent)["debtSilent"], "the penalty of the silent key")
-	require.Equal(t, "0x0", staker(silent)["reward"])
-	reward := big0x(staker(0)["reward"])
+	require.Equal(t, "0x0", staker(silent)["keyReward"])
+	reward := big0x(staker(0)["keyReward"])
 	require.Equal(t, 1, reward.Sign(), "an active key is paid")
 	for i := 1; i < silent; i++ {
-		require.Equal(t, reward, big0x(staker(i)["reward"]), "the same reward for each active key")
+		require.Equal(t, reward, big0x(staker(i)["keyReward"]), "the same reward for each active key")
 		require.Equal(t, "0x0", staker(i)["debtSilent"])
 	}
 	// the pool of the term is shared: 3 rewards and the dust (less than 3 wei) go to the pool of the next term
 	require.NoError(t, nw.nodes[0].client.Call(&pool, "zbft_getRewardPool", 0))
 	require.Equal(t, "0x0", pool["pool"])
-	// the coin is where the counters say: the account holds the seats, the pool of the reporters and the keys (the credits of the active
-	// keys are in it) and the pool of the next term (the dust); nothing else
+	// the coin is where the counters say: the account holds the seats, the pool of the reporters, the rewards of the three active keys and
+	// the pool of the next term (the dust); nothing else
 	var pool1 map[string]interface{}
 	require.NoError(t, nw.nodes[0].client.Call(&pool1, "zbft_getRewardPool", 1))
 	require.Less(t, big0x(pool1["pool"]).Int64(), int64(3), "the dust of a division by three active keys")
 	total := new(big.Int).Add(new(big.Int).Mul(big.NewInt(4), big.NewInt(seatSize)), big0x(staker(0)["pool"]))
 	total.Add(total, big0x(pool1["pool"]))
+	total.Add(total, new(big.Int).Mul(big.NewInt(3), reward))
 	require.Equal(t, total, balance(), "the coin only moved")
-	// an active staker claims its reward: its credit is paid out of the pool
+	// an active staker claims its reward
 	sendAndWaitStatus(t, honest, 0, map[string]interface{}{
 		"from": nw.nodes[0].address, "to": params.ZBFTStakingAddress, "data": hexutil.Encode([]byte{vm.StakingOpClaim}), "gas": "0x7a120", "gasPrice": "0x3b9aca00",
 	}, 1)
-	require.Equal(t, "0x0", staker(0)["reward"], "paid")
+	require.Equal(t, "0x0", staker(0)["keyReward"], "paid")
 	t.Logf("reward of an active key: %s", reward)
 }

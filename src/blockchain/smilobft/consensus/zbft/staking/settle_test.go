@@ -57,9 +57,9 @@ func TestSettlementPaysTheActiveKeysAndFinesTheSilentOne(t *testing.T) {
 
 	f.settle(201)
 	for i := 0; i < 3; i++ {
-		require.Equal(t, int64(333), Credit(f.db, f.stakers[i].addr).Int64(), "staker %d", i)
+		require.Equal(t, int64(333), KeyReward(f.db, f.stakers[i].addr).Int64(), "staker %d", i)
 	}
-	require.Equal(t, int64(0), Credit(f.db, f.stakers[3].addr).Int64(), "the silent key gets no reward")
+	require.Equal(t, int64(0), KeyReward(f.db, f.stakers[3].addr).Int64(), "the silent key gets no reward")
 	// the penalty is 5% of the coin of a seat: 50 of 1000, less than a seat, so it stays a debt
 	require.Equal(t, int64(50), SilentDebt(f.db, f.stakers[3].addr).Int64())
 	require.Equal(t, int64(0), SilentDebt(f.db, f.stakers[0].addr).Int64())
@@ -67,19 +67,20 @@ func TestSettlementPaysTheActiveKeysAndFinesTheSilentOne(t *testing.T) {
 	require.Equal(t, int64(0), RewardPool(f.db, 0).Int64())
 	require.Equal(t, int64(1), RewardPool(f.db, 1).Int64())
 	require.Equal(t, int64(1), counter(f.db, cRewards).Int64())
-	require.Equal(t, int64(999), counter(f.db, cPool).Int64())
-	require.Equal(t, int64(999), counter(f.db, cCredit).Int64())
+	require.Equal(t, int64(999), counter(f.db, cKeyRewards).Int64())
+	require.Equal(t, int64(0), counter(f.db, cPool).Int64(), "the reporters' pool is not touched")
+	require.Equal(t, int64(0), counter(f.db, cCredit).Int64())
 	require.Equal(t, uint64(1), KeysPruned(f.db))
 	// the participation words are deleted with the keys
 	m, s, p := Participation(f.db, f.seals[3])
 	require.Equal(t, [3]uint64{0, 0, 0}, [3]uint64{m, s, p})
 	require.Equal(t, uint64(0), Eligible(f.db, 0))
 
-	// a claim pays the reward out of the pool
+	// a claim pays the reward of the key
 	paid, _, err := Claim(f.db, f.p, f.stakers[0].addr, 202)
 	require.NoError(t, err)
 	require.Equal(t, int64(333), paid.Int64())
-	require.Equal(t, int64(666), counter(f.db, cPool).Int64())
+	require.Equal(t, int64(666), counter(f.db, cKeyRewards).Int64())
 }
 
 // A key which is guilty gets nothing and no silent penalty: its share goes to the next term.
@@ -89,9 +90,9 @@ func TestSettlementSkipsAGuiltyKey(t *testing.T) {
 		f.db.SetState(Address, slot(kGuilty, addrHash(f.seals[i]), 0), hashOfU64(1))
 	}
 	f.settle(201)
-	require.Equal(t, int64(333), Credit(f.db, f.stakers[0].addr).Int64())
-	require.Equal(t, int64(0), Credit(f.db, f.stakers[1].addr).Int64(), "guilty")
-	require.Equal(t, int64(333), Credit(f.db, f.stakers[2].addr).Int64())
+	require.Equal(t, int64(333), KeyReward(f.db, f.stakers[0].addr).Int64())
+	require.Equal(t, int64(0), KeyReward(f.db, f.stakers[1].addr).Int64(), "guilty")
+	require.Equal(t, int64(333), KeyReward(f.db, f.stakers[2].addr).Int64())
 	require.Equal(t, int64(0), SilentDebt(f.db, f.stakers[3].addr).Int64(), "guilty: no silent penalty")
 	require.Equal(t, int64(334), RewardPool(f.db, 1).Int64(), "the share of the guilty key and the dust")
 }
@@ -122,7 +123,7 @@ func TestSettlementNeedsAMinimumSample(t *testing.T) {
 	require.Equal(t, uint64(0), Eligible(db, 0))
 	g.settle(201)
 	for i := 0; i < 4; i++ {
-		require.Equal(t, int64(0), Credit(db, g.stakers[i].addr).Int64())
+		require.Equal(t, int64(0), KeyReward(db, g.stakers[i].addr).Int64())
 		require.Equal(t, int64(0), SilentDebt(db, g.stakers[i].addr).Int64())
 	}
 	require.Equal(t, int64(1000), RewardPool(db, 1).Int64(), "nobody was judged: the pool goes on")
@@ -135,13 +136,13 @@ func TestSettlementInChunks(t *testing.T) {
 	require.Equal(t, uint64(n), Eligible(f.db, 0))
 	f.settle(201)
 	require.Equal(t, uint64(0), KeysPruned(f.db), "one chunk of three")
-	require.Equal(t, int64(10), Credit(f.db, f.stakers[0].addr).Int64())
-	require.Equal(t, int64(0), Credit(f.db, f.stakers[n-1].addr).Int64(), "not reached yet")
+	require.Equal(t, int64(10), KeyReward(f.db, f.stakers[0].addr).Int64())
+	require.Equal(t, int64(0), KeyReward(f.db, f.stakers[n-1].addr).Int64(), "not reached yet")
 	// more fees arrive in the next term while the first is being settled: they are not in the unit of the first
 	f.settle(203)
 	require.Equal(t, uint64(1), KeysPruned(f.db))
 	for _, i := range []int{0, SettleChunk, n - 1} {
-		require.Equal(t, int64(10), Credit(f.db, f.stakers[i].addr).Int64(), "staker %d", i)
+		require.Equal(t, int64(10), KeyReward(f.db, f.stakers[i].addr).Int64(), "staker %d", i)
 	}
 	require.Equal(t, int64(7), RewardPool(f.db, 1).Int64(), "the dust")
 	require.Equal(t, int64(7), counter(f.db, cRewards).Int64())
@@ -191,7 +192,58 @@ func TestSilentKeyIsNotPaidWithoutAPenalty(t *testing.T) {
 	f := newRewardFixture(t, 4, 900, []int{3}, 8)
 	f.p.SilentBps = 0
 	f.settle(201)
-	require.Equal(t, int64(0), Credit(f.db, f.stakers[3].addr).Int64())
+	require.Equal(t, int64(0), KeyReward(f.db, f.stakers[3].addr).Int64())
 	require.Equal(t, int64(0), SilentDebt(f.db, f.stakers[3].addr).Int64())
-	require.Equal(t, int64(300), Credit(f.db, f.stakers[0].addr).Int64())
+	require.Equal(t, int64(300), KeyReward(f.db, f.stakers[0].addr).Int64())
+}
+
+// A reporter's claim draws on the pool of the burned penalties, never on the rewards of the keys: the reporter has a credit of 900 which
+// nothing backs yet, and the three active keys are paid all the same.
+func TestAReportersClaimDoesNotTakeTheRewardsOfTheKeys(t *testing.T) {
+	f := newRewardFixture(t, 4, 1000, []int{3}, 8)
+	f.settle(201)
+	reporter := f.stakers[3].addr
+	f.db.SetState(Address, slot(kCredit, addrHash(reporter), 0), hashOfBig(big.NewInt(900)))
+	addCounter(f.db, cCredit, big.NewInt(900))
+	_, _, err := Claim(f.db, f.p, reporter, 202)
+	require.True(t, err == ErrNothingToClaim, "the pool of the penalties is empty: nothing is paid, the keys' coin is not touched")
+	require.Equal(t, int64(999), counter(f.db, cKeyRewards).Int64())
+	for i := 0; i < 3; i++ {
+		paid, _, err := Claim(f.db, f.p, f.stakers[i].addr, 203)
+		require.NoError(t, err)
+		require.Equal(t, int64(333), paid.Int64(), "staker %d", i)
+	}
+	require.Equal(t, int64(0), counter(f.db, cKeyRewards).Int64())
+}
+
+// A staker which stays bonded can not collect rewards and keep a debt of less than a seat: the claim of its reward pays the debt first,
+// and what is taken is burned.
+func TestTheRewardOfAKeyIsNettedAgainstTheDebts(t *testing.T) {
+	f := newRewardFixture(t, 4, 1000, []int{3}, 8)
+	f.settle(201)
+	s := f.stakers[0].addr
+	AddDebt(f.db, f.p, s, debtEquivocation, big.NewInt(100))
+	burnedBefore := counter(f.db, cBurned).Int64() + counter(f.db, cPool).Int64()
+	paid, _, err := Claim(f.db, f.p, s, 202)
+	require.NoError(t, err)
+	require.Equal(t, int64(233), paid.Int64(), "333 less the debt of 100")
+	require.Equal(t, int64(0), SilentDebt(f.db, s).Int64())
+	require.Equal(t, int64(0), debtOf(f.db, s, debtEquivocation).Int64())
+	// a part of a burned equivocation penalty is set aside for the reporters (the pool), the rest is burned
+	require.Equal(t, int64(100), counter(f.db, cBurned).Int64()+counter(f.db, cPool).Int64()-burnedBefore, "the debt leaves the staker")
+	require.Equal(t, int64(666), counter(f.db, cKeyRewards).Int64())
+}
+
+// A reward is paid once: the second claim finds nothing, and the counter of the rewards of the keys is the sum of what is not claimed.
+func TestARewardIsClaimedOnce(t *testing.T) {
+	f := newRewardFixture(t, 4, 1000, []int{3}, 8)
+	f.settle(201)
+	s := f.stakers[0].addr
+	paid, _, err := Claim(f.db, f.p, s, 202)
+	require.NoError(t, err)
+	require.Equal(t, int64(333), paid.Int64())
+	require.Equal(t, int64(0), KeyReward(f.db, s).Int64())
+	_, _, err = Claim(f.db, f.p, s, 203)
+	require.True(t, err == ErrNothingToClaim, "the second claim finds nothing: %v", err)
+	require.Equal(t, int64(666), counter(f.db, cKeyRewards).Int64())
 }

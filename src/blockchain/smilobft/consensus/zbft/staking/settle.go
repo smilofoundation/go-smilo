@@ -48,10 +48,10 @@ func settleKey(db StateDB, p *Params, seal, staker common.Address) {
 		case judged && !silent:
 			unit := db.GetState(Address, slot(kPrune, common.Hash{}, slotUnit)).Big()
 			if unit.Sign() > 0 {
-				credit := Credit(db, staker)
-				db.SetState(Address, slot(kCredit, addrHash(staker), 0), hashOfBig(credit.Add(credit, unit)))
-				addCounter(db, cCredit, unit)
-				addCounter(db, cPool, unit) // the coin is set aside in the account: a claim pays the credit out of the pool
+				// the reward has its own counter, backed now: a reporter's claim (which draws on the pool of the burned penalties) can not use it
+				reward := KeyReward(db, staker)
+				db.SetState(Address, slot(kKeyReward, addrHash(staker), 0), hashOfBig(reward.Add(reward, unit)))
+				addCounter(db, cKeyRewards, unit)
 				_ = subCounter(db, cRewards, unit)
 				done := db.GetState(Address, slot(kPrune, common.Hash{}, slotDistributed)).Big()
 				db.SetState(Address, slot(kPrune, common.Hash{}, slotDistributed), hashOfBig(done.Add(done, unit)))
