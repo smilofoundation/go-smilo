@@ -15,7 +15,7 @@ import (
 //   - the rest, less than a seat, out of the coin it claims (a claim pays what is due minus the debt).
 //
 // There are two debts, each with its own weight: the one of the equivocations (a share of what is burned of it goes to the pool of the
-// reporters) and the one of the missed reveals of the beacon (all burned). Burned coin stays in the account: it is counted as burned
+// reporters; not on a chain which sets the fees aside, where the reporter is paid from them) and the one of the missed reveals of the beacon (all burned). Burned coin stays in the account: it is counted as burned
 // and nobody can claim it. The balance of the account is at least bonded + unbonding + burned + pool + rewards (the fees set aside) + key rewards (shared out, not claimed).
 
 const (

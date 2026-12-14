@@ -170,3 +170,19 @@ func TestZBFTSilentPenaltyNeedsASample(t *testing.T) {
 		t.Fatalf("no penalty, no floor: %s", r)
 	}
 }
+
+// With the fees set aside the share of the reporter is below 100%: 99.99% is accepted, 100% is not, and the default (0 means 10%) is.
+func TestZBFTReporterShareBound(t *testing.T) {
+	reason := func(share uint64) string {
+		c := &ZBFTConfig{BlockPeriod: 1, EpochPeriod: 30, Transport: "engine", TermLength: 90, TermFreeze: 60, RewardShareBps: 100, ReporterShareBps: share}
+		if err := c.Check(); err != nil {
+			return err.Error()
+		}
+		return ""
+	}
+	for share, refused := range map[uint64]bool{0: false, 9999: false, 10000: true} {
+		if got := strings.Contains(reason(share), "reporter-share-bps"); got != refused {
+			t.Errorf("share %d: refused=%v, want %v (%s)", share, got, refused, reason(share))
+		}
+	}
+}

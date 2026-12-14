@@ -363,6 +363,12 @@ func Claim(db StateDB, p *Params, staker common.Address, height uint64) (*big.In
 		taken++
 	}
 	reward := payReward(db, staker)
+	reported := reward.Sign() > 0
+	if reported && p.RewardsOn() {
+		// on a chain which pays the reporter from the fees a staker which reports itself can not keep the reward and the debt: the reward pays
+		// the debts of the claimer first (what is taken is burned), as the reward of its keys does
+		reward = deductDebt(db, p, staker, reward)
+	}
 	// the reward of its active keys: backed when it was shared out (it does not draw on the pool of the reporters), and netted against what
 	// the staker owes, which is burned: a staker which stays bonded can not collect rewards and keep a debt of less than a seat
 	keyReward := KeyReward(db, staker)
@@ -371,7 +377,7 @@ func Claim(db StateDB, p *Params, staker common.Address, height uint64) (*big.In
 		_ = subCounter(db, cKeyRewards, keyReward)
 		reward.Add(reward, deductDebt(db, p, staker, keyReward))
 	}
-	if taken == 0 && reward.Sign() == 0 && keyReward.Sign() == 0 {
+	if taken == 0 && reward.Sign() == 0 && keyReward.Sign() == 0 && !reported {
 		return nil, 0, ErrNothingToClaim
 	}
 	if taken > 0 {

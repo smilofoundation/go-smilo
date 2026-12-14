@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 )
 
 // On a chain which sets the fees aside the reporter is paid from the fees of the term of the guilty key, not from the penalty.
@@ -116,4 +117,52 @@ func TestTheReportersClaimLeavesTheKeyRewards(t *testing.T) {
 	_, _, err := Claim(f.db, p, reporter, 20)
 	require.NoError(t, err)
 	require.Equal(t, int64(500), counter(f.db, cKeyRewards).Int64())
+}
+
+// The credit is backed and counted: on a chain which pays from the fees the pool of the reporters and the credits are the same sum.
+func TestTheCreditsAreTheReportersPool(t *testing.T) {
+	p := feeParams()
+	f := newEvFixture(t)
+	AddToRewardPool(f.db, p, 5, big.NewInt(1000))
+	feeReport(t, f, p, common.Address{0xee}, 10)
+	require.Equal(t, int64(30), counter(f.db, cCredit).Int64())
+	require.Equal(t, counter(f.db, cCredit).Int64(), counter(f.db, cPool).Int64())
+}
+
+// A staker which reports itself can not keep both the reward and the debt: the claim pays the debt first and burns what it takes.
+func TestAStakerWhichReportsItselfPaysItsDebtOutOfTheReward(t *testing.T) {
+	p := feeParams()
+	f := newEvFixture(t)
+	AddToRewardPool(f.db, p, 5, big.NewInt(1000))
+	feeReport(t, f, p, f.staker.addr, 10) // penalty 300, a debt under a seat; the reward is 30
+	paid, taken, err := Claim(f.db, p, f.staker.addr, 20)
+	require.NoError(t, err, "the claim consumed the credit: it is not 'nothing to claim'")
+	require.Zero(t, paid.Sign(), "all of the reward went to the debt")
+	require.Zero(t, taken)
+	e, _ := Debts(f.db, f.staker.addr)
+	require.Equal(t, int64(270), e.Int64())
+	require.Equal(t, int64(30), counter(f.db, cBurned).Int64())
+	require.Zero(t, Credit(f.db, f.staker.addr).Sign())
+	require.Zero(t, Pool(f.db).Sign())
+	_, _, err = Claim(f.db, p, f.staker.addr, 21)
+	require.True(t, err == ErrNothingToClaim)
+}
+
+// A key of a term after the first is paid from the pool of its own term, and a report in the last block of its window is accepted.
+func TestTheReportOfAKeyOfALaterTermAtTheEdgeOfTheWindow(t *testing.T) {
+	p := feeParams()
+	f := newEvFixture(t)
+	bk, err := blst.RandKey()
+	require.NoError(t, err)
+	seal := common.Address{0x77}
+	addTermKey(f.db, f.staker.addr, 1, seal, bk.PublicKey().Marshal())
+	AddToRewardPool(f.db, p, 5, big.NewInt(1000))   // term 0
+	AddToRewardPool(f.db, p, 105, big.NewInt(1000)) // term 1
+	AddToRewardPool(f.db, p, 205, big.NewInt(1000)) // term 2
+	ev := &Equivocation{Seal: seal, A: vote(t, bk, message.PrevoteCode, 200, 0, hashA), B: vote(t, bk, message.PrevoteCode, 200, 0, hashB)}
+	_, err = ReportEquivocation(f.db, p, common.Address{0xee}, ev, p.EvidenceEnd(1)) // the last block in which it is accepted: in the term 3
+	require.NoError(t, err)
+	require.Equal(t, int64(1000), RewardPool(f.db, 0).Int64())
+	require.Equal(t, int64(970), RewardPool(f.db, 1).Int64(), "the pool of the term of the key")
+	require.Equal(t, int64(1000), RewardPool(f.db, 2).Int64())
 }
