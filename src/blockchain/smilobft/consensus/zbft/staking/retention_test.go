@@ -43,7 +43,7 @@ func TestAccusationAsksForNoHashOlderThanThreeQuartersOfTheRange(t *testing.T) {
 	_, _, err := ReportFault(f.db, f.p, f.reporter.addr, f.report(acc), 5+edge, getHash)
 	require.NoError(t, err, "an accusation at the edge of the window")
 	require.Equal(t, []uint64{5}, asked, "one hash, of the accused height")
-	require.Equal(t, edge, uint64(5+edge)-asked[0], "the distance is the edge of the window")
+	require.Equal(t, uint64(96), edge, "96 for a range of 128: the largest distance the chain asks for")
 
 	// one block further is refused before any hash is asked for
 	f2 := newFaultFixture(t, faultParams())

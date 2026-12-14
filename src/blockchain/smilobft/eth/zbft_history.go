@@ -34,7 +34,7 @@ func checkZBFTHistory(db ethdb.Database, config *params.ChainConfig) error {
 		return nil
 	}
 	if tail, err := db.Tail(); err == nil && tail > 0 {
-		return fmt.Errorf("the chain freezer of a ZBFT chain starts at block %d: the headers below it were removed, and the chain needs them (the committee of every epoch is in the header of its epoch): restore the database or sync it again from the genesis", tail)
+		return fmt.Errorf("the chain freezer of a ZBFT chain starts at block %d: the headers below it were removed, and the chain needs them (the committee of every epoch is in the header of its epoch): restore the database or sync it again from the genesis (a node does not repair a hole in the headers of such a chain)", tail)
 	}
 	head := rawdb.ReadHeadHeaderHash(db)
 	if head == (common.Hash{}) {

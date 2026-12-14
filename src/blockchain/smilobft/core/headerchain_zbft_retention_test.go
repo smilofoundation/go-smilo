@@ -263,11 +263,14 @@ func TestZBFTRecoveryForkOfAnOldEpochNeedsTheHeadersOnly(t *testing.T) {
 	requireEpoch(t, hc, 1)
 }
 
-// The cost of the lookup of an old height: a walk of the epoch headers back from the head (a miss of the cache of the heights).
+// The cost of the lookup of the committee of an old height (height 1, with no header in the cache): "direct" is EpochByHeight, which reads
+// the epoch header at its number; "walk" is the way before this release (the epoch headers followed back from the head), still the fallback.
 func BenchmarkEpochByHeightOfAnOldHeight(b *testing.B) {
 	for _, epochs := range []uint64{10, 1000, 10000} {
-		hc, _ := retentionChain(b, retentionHeaders(epochs))
-		b.Run(big.NewInt(int64(epochs)).String()+"epochs", func(b *testing.B) {
+		headers := retentionHeaders(epochs)
+		hc, _ := retentionChain(b, headers)
+		head := headers[len(headers)-1]
+		b.Run(big.NewInt(int64(epochs)).String()+"epochs/direct", func(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				hc.headerCache.Purge() // no header in the cache: what a lookup of an height long ago costs
 				if _, err := hc.EpochByHeight(1); err != nil {
@@ -275,7 +278,20 @@ func BenchmarkEpochByHeightOfAnOldHeight(b *testing.B) {
 				}
 			}
 		})
+		b.Run(big.NewInt(int64(epochs)).String()+"epochs/walk", func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				hc.headerCache.Purge()
+				if _, err := hc.walkEpochHeaders(head, 1); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
+}
+
+// The default period of the helper is the one of the config's own method (the genesis and the checks of the config use that one).
+func TestZBFTDefaultEpochPeriodIsOne(t *testing.T) {
+	require.Equal(t, uint64(DefaultZBFTEpochPeriod), (&params.ZBFTConfig{}).EpochPeriodBlocks())
 }
 
 // The helper alone, at the edges of an epoch: the heights 1 + k*period .. (k+1)*period are in the header of the block k*period, the head

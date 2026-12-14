@@ -113,6 +113,10 @@ func TestCheckZBFTHistory(t *testing.T) {
 			rawdb.WriteHeaderNumber(db, common.Hash{0xaa}, 300)
 			rawdb.WriteEpochHeaderHash(db, common.Hash{0xaa})
 		}, "head epoch header"},
+		"a hole just below the recent window (not looked for)": {func(db ethdb.Database, h []*types.Header) {
+			rawdb.DeleteHeader(db, h[blocks-257].Hash(), blocks-257)
+			rawdb.DeleteCanonicalHash(db, blocks-257)
+		}, ""},
 		"the head header without a number": {func(db ethdb.Database, h []*types.Header) {
 			rawdb.WriteHeadHeaderHash(db, common.Hash{0xbb})
 		}, "has no block number"},
@@ -234,4 +238,40 @@ func TestCheckZBFTHistoryDefaultEpochPeriod(t *testing.T) {
 	err := checkZBFTHistory(db, cfg)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "block 1800 is missing")
+}
+
+// A real freezer whose tail was cut: what a database pruned by another program looks like.
+func TestCheckZBFTHistoryRealFreezerAfterTruncateTail(t *testing.T) {
+	dir := t.TempDir()
+	db, err := rawdb.NewLevelDBDatabaseWithFreezer(dir+"/chaindata", 16, 16, dir+"/ancient", "", false)
+	require.NoError(t, err)
+	headers := historyChain(t, rawdb.NewMemoryDatabase(), 300)
+	blocks := make([]*types.Block, len(headers))
+	for i, h := range headers {
+		blocks[i] = types.NewBlockWithHeader(h)
+	}
+	_, err = rawdb.WriteAncientBlocks(db, blocks[:200], make([]types.Receipts, 200), big.NewInt(1))
+	require.NoError(t, err)
+	for _, h := range headers {
+		rawdb.WriteHeaderNumber(db, h.Hash(), h.Number.Uint64())
+	}
+	for _, h := range headers[200:] {
+		rawdb.WriteHeader(db, h)
+		rawdb.WriteCanonicalHash(db, h.Hash(), h.Number.Uint64())
+	}
+	rawdb.WriteCanonicalHash(db, headers[0].Hash(), 0)
+	rawdb.WriteHeadHeaderHash(db, headers[300].Hash())
+	rawdb.WriteHeadBlockHash(db, headers[300].Hash())
+	rawdb.WriteEpochHeaderHash(db, headers[300].Hash())
+	require.NoError(t, checkZBFTHistory(db, historyConfig()))
+	if _, err := db.TruncateTail(50); err != nil {
+		t.Skipf("this freezer does not truncate its tail: %v", err)
+	}
+	tail, err := db.Tail()
+	require.NoError(t, err)
+	require.EqualValues(t, 50, tail)
+	err = checkZBFTHistory(db, historyConfig())
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "starts at block 50")
+	require.NoError(t, db.Close())
 }
