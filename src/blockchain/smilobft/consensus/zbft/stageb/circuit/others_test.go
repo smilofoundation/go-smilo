@@ -84,6 +84,8 @@ func TestExitCases(t *testing.T) {
 		{"a fee of 2^64 on a big balance", exitW(exitOpts{note: opts{bigBal: pow2(90), feeBig: pow2(64)}}), false},
 		{"the hint answers a huge quotient and a remainder one above", exitW(exitOpts{note: opts{rate: [2]uint64{500}, evilBigQ: true}}), false},
 		{"the remainder of the division is 10000", exitW(exitOpts{note: opts{rate: [2]uint64{500}, evilQ: [2]int64{-1}}}), false},
+		{"two rewards in the leaves which sum to a small number modulo p (p-1,000,001 and 5,000,000,001) on a balance of 1,000,000: a coin minted by a wrap", exitW(exitOpts{note: opts{judgedCount: 8, rewardBig: [2]*big.Int{new(big.Int).Sub(fr.Modulus(), big.NewInt(1_000_001)), big.NewInt(5_000_000_001)}}}), false},
+		{"a reward of 2^96 in a leaf", exitW(exitOpts{note: opts{rewardBig: [2]*big.Int{pow2(96)}}}), false},
 		{"a rate above 100% in the leaf", exitW(exitOpts{note: opts{rate: [2]uint64{10001}, reward: [2]uint64{2_000_000}}}), false},
 		{"the division does not hold as an equation", exitW(exitOpts{note: opts{rate: [2]uint64{500}, evilEq: 1}}), false},
 		{"the remainder is p-1 (the penalty one unit over)", exitW(exitOpts{note: opts{bal: 3333, rate: [2]uint64{3}, evilQ: [2]int64{1}}}), false},
@@ -267,10 +269,10 @@ func TestBindsEveryPublicInput(t *testing.T) {
 	}
 }
 
-// The register circuit keeps its size when the verdict code is shared with exit (the refactor of round 19 changed no constraint).
+// The size of the register circuit is pinned (docs/zbft-stage-b.md and the README quote it): a change of core.go moves it, and the text moves with it.
 func TestRegisterConstraintCount(t *testing.T) {
-	if n := systemOf(t, "register").GetNbConstraints(); n != 25534 {
-		t.Fatalf("the register circuit has %d constraints, 25534 before the shared core", n)
+	if n := systemOf(t, "register").GetNbConstraints(); n != 25532 {
+		t.Fatalf("the register circuit has %d constraints, 25532 in the docs", n)
 	}
 	for _, s := range Specs {
 		t.Logf("%s: %d constraints", s.Name, systemOf(t, s.Name).GetNbConstraints())

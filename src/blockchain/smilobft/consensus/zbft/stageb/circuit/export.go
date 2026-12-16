@@ -30,7 +30,7 @@ type fixture struct {
 	Public []string `json:"public"` // 32 bytes big endian each, without the constant one
 	// Named is the same public inputs by name, from the struct of the circuit: the node checks its order against Public.
 	Named map[string]string `json:"named"`
-	// CircuitSHA256 is the hash of circuit.go the key was made for: the node tests refuse a fixture of another circuit.
+	// CircuitSHA256 is the hash of the files of the circuit (Files, in this order) the key was made for: the node tests refuse a fixture of another circuit.
 	CircuitSHA256 string `json:"circuit_sha256"`
 	// Circuit is the name of the circuit and Files the sources the hash covers (see Pin); Order is the names of the public inputs in
 	// the order of the circuit.

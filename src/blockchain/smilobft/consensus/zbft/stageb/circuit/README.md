@@ -3,14 +3,14 @@
 **TLDR:** the five gnark circuits of stage B ([docs/zbft-stage-b.md](../../../../../../../docs/zbft-stage-b.md)): register, deposit, exit,
 bond and unshield, with their tests, the mutation tool and the generator of the test fixtures of the node. It is its own Go module
 (`go-smilo-stageb-circuit`, Go 1.26.8, gnark 0.16.5) because gnark needs a newer Go than the node; the node does not import it, it only
-reads `../testdata/*.json`.
+reads `../testdata/*.json` (and, in a test, the source files of the circuits, to check the pin).
 
 - `core.go`: what register and exit share: the hash helpers, the comparison, the Merkle path, the domain tags and the judging of the two key slots of a note (the accumulator and the verdict leaf, the rate, the penalty by a division hint, the slot order). A change here changes both circuits, so both are tested and pinned.
-- `register.go` (25,534 constraints), `exit.go` (24,197), `bond.go` (10,890), `unshield.go` (9,173), `deposit.go` (1,789): one circuit each, measured by `TestRegisterConstraintCount`.
+- `register.go` (25,532 constraints), `exit.go` (24,195), `bond.go` (10,890), `unshield.go` (9,173), `deposit.go` (1,789): one circuit each, measured by `TestRegisterConstraintCount`.
 - `witness.go`, `witness_more.go`: honest and cheating witnesses. A cheater builds the new notes and the hashes to match his lie, so the rule under test is what refuses it, not a mismatch of a hash.
-- `circuit_test.go`, `others_test.go`: 134 cases (register 47, deposit 12, exit 36, bond 22, unshield 17), and a test that each public input of each circuit is bound by its proof.
+- `circuit_test.go`, `others_test.go`: 138 cases (register 49, deposit 12, exit 38, bond 22, unshield 17), and a test that each public input of each circuit is bound by its proof.
 - `spec.go`: the five circuits as data (`Specs`): the default witness, the files of each; `Pin` is the SHA-256 of those files, which the fixture carries.
-- `mutants.py` (run by `mutants.sh`, in CI): takes out one constraint at a time (every `AssertIsEqual` and every `ToBinary` which is a check) and a list of hand-written mutants, each on a copy of the module, and runs the cases of the circuit it belongs to (register and exit for `core.go`). A mutant which does not build is an error, not a kill. 89 mutants: 78 killed, 11 kept; each kept mutant is in `KEPT` with the reason (a range check which another check already implies). A kept mutant which a case starts to kill is an error too, so the list cannot go stale.
+- `mutants.py` (run by `mutants.sh`, in CI): takes out one constraint at a time (every `AssertIsEqual` and every `ToBinary` which is a check) and a list of hand-written mutants, each on a copy of the module, and runs the cases of the circuit it belongs to (register and exit for `core.go`). A mutant which does not build is an error, not a kill. 89 mutants: 81 killed, 8 kept; seven are in `KEPT` and one is hand-written (`exit: the judged flag ignores the judged count`), each with its reason in the script (a check which another check already implies). The booleanity of a path index is enforced by gnark's `Select` and has no mutant. A kept mutant which a case starts to kill is an error too, so the list cannot go stale.
 - `cmd/gen`: `go run ./cmd/gen ../testdata` writes `register.json`, `deposit.json`, `exit.json`, `bond.json`, `unshield.json` (a proof, its key from a single-party test setup, the public inputs with names and order, the pin) and `poseidon2_vectors.json`. The key is a test key and must never be used on a chain: the ceremony is another tool.
 
 ```

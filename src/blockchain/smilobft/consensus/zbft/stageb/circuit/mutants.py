@@ -35,14 +35,11 @@ FILES = {
 # (file, line text, set) -> why the tests do not need it. Each is argued, and the argument is re-checked by the mutant being killed
 # as soon as it stops holding (a mutant in this list which is killed is an error).
 KEPT = {
-    ("core.go", "c.api.ToBinary(a, n)", "exit"): "the left side of a comparison in exit is a term plus one (born, below 2^16 by its own check, or a key term, below 2^16 by its bits)",
+    ("core.go", "c.api.ToBinary(a, n)", "exit"): "the left side of a comparison in exit is a term plus one (born, below 2^16 by its own check, or a key term, below 2^16 by its bits) or the rate of a leaf: a rate which is not a number is refused by the division (q below 2^96 and r below 2^14 cannot satisfy the equation modulo p; argued, no case builds a rate of p-1)",
     ("core.go", "c.api.ToBinary(b, n)", "exit"): "the right side is the judged count, a public input of the node (at most 65,536); the comparison is right for every b below 2^33 and fails above",
-    ("core.go", "c.api.ToBinary(a, n)", "register"): "the same: a term plus one, below 2^16 by its own bits (the new term, the key terms) or the rate (a leaf of the chain)",
     ("core.go", "c.api.ToBinary(b, n)", "register"): "the same: the judged count of the node, or a value below 2^16 by its own check; a count of 2^32 or p-1 is refused by the comparison itself (tested)",
     ("register.go", "api.AssertIsEqual(api.IsZero(bind), 0)", "register"): "the hash of the relayer binds the public input by itself (the mutant which drops the relayer from it is killed)",
     ("core.go", "api.ToBinary(q, 96)", "exit"): "exit has no floor but its last range check, 96 bits of the balance after the fee, bounds q and the balance (the same as register)",
-    ("core.go", "api.ToBinary(bal, 97) // no wrap, the balance stays below 2^96 (the caller's final range check)", "exit"): "the same: the final 96 bit check of exit",
-    ("core.go", "api.ToBinary(bal, 97) // no wrap, the balance stays below 2^96 (the caller's final range check)", "register"): "the final floor check of register (96 bits) bounds the balance",
     ("core.go", "api.ToBinary(q, 96)", "register"): "the final floor check of register",
     ("register.go", "api.ToBinary(bal, 96)", "register"): "the final floor check of register",
 }
@@ -56,6 +53,8 @@ SUBS = [
     ("exit: the relayer hash does not use the relayer", "exit.go", "c.h(DomBind, cir.Relayer, cir.Nullifier)", "c.h(DomBind, cir.Nullifier, cir.Nullifier)", "exit"),
     ("exit: the value note has the tag of a seat note", "exit.go", "c.h(DomValue, owner, rhoOut, bal)", "c.h(DomNote, owner, rhoOut, bal, 0, 0, 0, 0, 0)", "exit"),
     ("exit: the output rho has index 1", "exit.go", "c.h(DomRho, cir.Nullifier, 0)", "c.h(DomRho, cir.Nullifier, 1)", "exit"),
+    # survives (expected): a key whose term is not below the judged count has no leaf in the accumulator (the slot of that term is empty, 0),
+    # so the verdict-leaf check refuses the witness anyway: the judged flag is redundant with it for the accumulator test only
     ("exit: the judged flag ignores the judged count", "core.go", "c.leq(api.Add(s.T[i], 1), jc)", "1", "exit", "survived"),
     ("register: the judged flag ignores the judged count", "core.go", "c.leq(api.Add(s.T[i], 1), jc)", "1", "register"),
     ("exit: slot 0 may be unjudged", "exit.go", "api.AssertIsEqual(un[0], 0)", "api.AssertIsEqual(api.Mul(un[0], un[1]), 0)", "exit"),

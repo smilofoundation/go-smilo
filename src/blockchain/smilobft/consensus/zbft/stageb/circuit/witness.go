@@ -110,16 +110,17 @@ type opts struct {
 
 	// cheats
 	wrongNf     bool
-	forgeReward bool       // the circuit is given a reward which the verdict tree does not hold
-	claimDelta  int64      // the new note claims this much more balance than the rules give
-	carry       *[2]uint64 // the new note carries this key and term instead of the one the rules give
-	evilQ       [2]int64   // the hint of slot i answers q+evilQ[i], r-evilQ[i]*10000 (a wrong division which still holds as an equation)
-	evilEq      int64      // the hint of slot 0 answers q+evilEq and the true remainder (the equation of the division does not hold)
-	zeroKey     bool       // the new key hash is zero (an empty slot)
-	evilBigQ    bool       // the hint of slot 0 answers a huge quotient and a wrong remainder with the equation holding modulo p
-	born        uint64     // the birth term of the note, 0 = 3
-	bornBig     *big.Int   // a birth term which is not a term (a field element), for the cases of the range of born
-	feeBig      *big.Int   // a fee above 64 bits (taken from the balance, the new note consistent)
+	forgeReward bool        // the circuit is given a reward which the verdict tree does not hold
+	claimDelta  int64       // the new note claims this much more balance than the rules give
+	carry       *[2]uint64  // the new note carries this key and term instead of the one the rules give
+	evilQ       [2]int64    // the hint of slot i answers q+evilQ[i], r-evilQ[i]*10000 (a wrong division which still holds as an equation)
+	evilEq      int64       // the hint of slot 0 answers q+evilEq and the true remainder (the equation of the division does not hold)
+	zeroKey     bool        // the new key hash is zero (an empty slot)
+	evilBigQ    bool        // the hint of slot 0 answers a huge quotient and a wrong remainder with the equation holding modulo p
+	born        uint64      // the birth term of the note, 0 = 3
+	bornBig     *big.Int    // a birth term which is not a term (a field element), for the cases of the range of born
+	feeBig      *big.Int    // a fee above 64 bits (taken from the balance, the new note consistent)
+	rewardBig   [2]*big.Int // a reward of the verdict leaf above 96 bits (the leaf, the tree and the new note consistent)
 
 	// tweak changes the witness after it is built. A cheater who changes a public input builds the new note to match, so the cases
 	// which use it call commitFor for the note they want.
@@ -177,6 +178,12 @@ func buildFacts(o opts) (RegCircuit, facts) {
 		judged[i] = !empty[i] && t[i] < jc
 	}
 	reward, rate := o.reward, o.rate
+	rewardOf := func(i int) *big.Int {
+		if o.rewardBig[i] != nil {
+			return o.rewardBig[i]
+		}
+		return new(big.Int).SetUint64(reward[i])
+	}
 	if reward[0] == 0 && rate[0] == 0 && reward[1] == 0 && rate[1] == 0 {
 		reward[0] = 10
 	}
@@ -193,7 +200,7 @@ func buildFacts(o opts) (RegCircuit, facts) {
 		leaves := map[uint64]fr.Element{}
 		for j := 0; j < 2; j++ {
 			if judged[j] && t[j] == t[i] {
-				leaves[uint64(77+j)] = hf(u(DomVerdict), kh[j], u(reward[j]), u(rate[j]))
+				leaves[uint64(77+j)] = hf(u(DomVerdict), kh[j], frFromBig(rewardOf(j)), u(rate[j]))
 			}
 		}
 		vt[i] = newSparse(DepthVerdict, leaves)
@@ -240,7 +247,7 @@ func buildFacts(o opts) (RegCircuit, facts) {
 			used = new(big.Int).Add(qs[0], big.NewInt(o.evilEq))
 			hintAnswers[hintKey(cur, new(big.Int).SetUint64(rate[0]))] = [2]*big.Int{used, rs[0]}
 		}
-		cur = new(big.Int).Sub(new(big.Int).Add(cur, new(big.Int).SetUint64(reward[i])), used)
+		cur = new(big.Int).Sub(new(big.Int).Add(cur, rewardOf(i)), used)
 	}
 	cur.Mod(cur, fr.Modulus())
 	afterVerdicts := new(big.Int).Set(cur)
@@ -326,7 +333,7 @@ func buildFacts(o opts) (RegCircuit, facts) {
 		if !judged[s] {
 			continue
 		}
-		a.Reward[s], a.Rate[s] = reward[s], rate[s]
+		a.Reward[s], a.Rate[s] = rewardOf(s), rate[s]
 		if o.forgeReward && s == 0 {
 			a.Reward[s] = reward[s] + 999999
 		}

@@ -1,9 +1,9 @@
-// gen makes the test fixtures of the node from the register circuit: a proof with its verifying key and public inputs (a single party
+// gen makes the test fixtures of the node from the five circuits (register, deposit, exit, bond, unshield): a proof with its verifying key and public inputs (a single party
 // setup: a test key, never to be used on a chain) and the test vectors of the Poseidon2 compression.
 //
 //	cd src/blockchain/smilobft/consensus/zbft/stageb/circuit && go run ./cmd/gen ../testdata
 //
-// It runs in the directory of circuit.go: the fixture carries the hash of that file.
+// It runs in the directory of the circuits: each fixture carries the hash of the files of its circuit.
 package main
 
 import (

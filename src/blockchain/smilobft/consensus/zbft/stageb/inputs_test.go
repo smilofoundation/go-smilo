@@ -62,7 +62,7 @@ func TestTagsAreTheSameInTheCircuitsAndTheNode(t *testing.T) {
 	for name, v := range map[string]int{"DomNote": DomNote, "DomNullif": DomNullif, "DomOwner": DomOwner, "DomVerdict": DomVerdict,
 		"DomValue": DomValue, "DomRho": DomRho, "DomBind": DomBind} {
 		require.Contains(t, string(src), "\t"+name+" ", name)
-		require.Regexp(t, name+`\s*=\s*`+big.NewInt(int64(v)).String()+`\b`, string(src), name)
+		require.Regexp(t, `(?m)^\s*`+name+`\s*=\s*`+big.NewInt(int64(v)).String()+`\b`, string(src), name)
 	}
 }
 
@@ -225,4 +225,18 @@ func TestInputRangesAtTheirEdges(t *testing.T) {
 	}
 	_, err := NewKeys(k[0], k[1], k[2], k[3], k[2])
 	require.Error(t, err, "the exit key twice, as the unshield key (the same count)")
+}
+
+// A nil key set, a nil inputs pointer or a nil proof is an error, not a panic (the node validates blocks).
+func TestVerifyRefusesNils(t *testing.T) {
+	keys := loadKeys(t)
+	_, proof, _ := loadNamed(t, "register")
+	require.Error(t, (*Keys)(nil).VerifyRegister(proof, &RegisterInputs{}))
+	require.Error(t, keys.VerifyRegister(proof, nil))
+	require.Error(t, keys.VerifyDeposit(proof, nil))
+	require.Error(t, keys.VerifyExit(proof, nil))
+	require.Error(t, keys.VerifyBond(proof, nil))
+	require.Error(t, keys.VerifyUnshield(proof, nil))
+	require.Error(t, keys.VerifyRegister(nil, &RegisterInputs{SeatFloor: big.NewInt(0), Fee: big.NewInt(0)}))
+	require.Error(t, (&Keys{}).VerifyExit(proof, &ExitInputs{Fee: big.NewInt(0)}))
 }

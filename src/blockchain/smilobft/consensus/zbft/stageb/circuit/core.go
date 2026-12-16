@@ -106,6 +106,7 @@ func (c *ctx) judgeSlots(s *slotsIn, jc, acc, bal0 frontend.Variable) (bal front
 		vr := c.merkle(leaf, s.VrPath[i][:], s.VrIdx[i][:])
 		api.AssertIsEqual(api.Mul(judged[i], api.Sub(vr, s.VerdictRoot[i])), 0)
 
+		api.ToBinary(s.Reward[i], 96) // a reward is a number of coins: without this the node alone keeps a leaf of the tree below 2^96
 		// apply: penalty = floor(bal * rate / 10000), rate <= 10000
 		api.AssertIsEqual(c.leq(s.Rate[i], 10000), 1)
 		qr, herr := api.Compiler().NewHint(divHint, 2, bal, s.Rate[i])
@@ -118,7 +119,9 @@ func (c *ctx) judgeSlots(s *slotsIn, jc, acc, bal0 frontend.Variable) (bal front
 		api.AssertIsEqual(c.leq(api.Add(r, 1), 10000), 1)
 		api.ToBinary(q, 96)
 		bal = api.Select(judged[i], api.Sub(api.Add(bal, s.Reward[i]), q), bal)
-		api.ToBinary(bal, 97) // no wrap, the balance stays below 2^96 (the caller's final range check)
+		// no range check of bal here: it is below 2^96 (checked at the start), the reward below 2^96 and q <= bal (rate <= 10000, the equation
+		// of the division holds as integers: q < 2^96, r < 2^14), so bal + reward - q is in [0, 2^97) and the next division stays below p;
+		// the caller's final range check bounds the end
 	}
 	un[0] = api.Mul(active[0], api.Sub(1, judged[0]))
 	un[1] = api.Mul(active[1], api.Sub(1, judged[1]))

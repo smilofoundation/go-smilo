@@ -127,6 +127,8 @@ func cases() []struct {
 		{"both slots judged, the terms in the wrong order", opts{t0: 6, t1: 5, judgedCount: 8, reward: [2]uint64{10, 7}, newTerm: 9}, false},
 		{"both slots judged, the same term twice (both leaves are in the one list of the term)", opts{t0: 5, t1: 5, judgedCount: 8, reward: [2]uint64{10, 7}, newTerm: 9}, false},
 		{"both slots judged, in order (control of the two above)", opts{t0: 5, t1: 6, judgedCount: 8, reward: [2]uint64{10, 7}, newTerm: 9}, true},
+		{"a seat floor of p-1 (a public input which is a field element, not a number: only the node's range keeps it out)", opts{tweak: func(w *RegCircuit) { w.SeatFloor = new(big.Int).Sub(fr.Modulus(), big.NewInt(1)) }}, false},
+		{"two rewards in the leaves which sum to a small number modulo p (p-1,000,001 and 5,000,000,001) on a balance of 1,000,000", opts{judgedCount: 8, floor: 1, rewardBig: [2]*big.Int{new(big.Int).Sub(fr.Modulus(), big.NewInt(1_000_001)), big.NewInt(5_000_000_001)}}, false},
 		{"judged count 2^32", opts{tweak: func(w *RegCircuit) { w.JudgedCount = new(big.Int).Lsh(big.NewInt(1), 32) }}, false},
 		{"judged count p-1", opts{tweak: func(w *RegCircuit) { w.JudgedCount = new(big.Int).Sub(fr.Modulus(), big.NewInt(1)) }}, false},
 		{"a key term of p-1", opts{tweak: func(w *RegCircuit) { w.T[1] = new(big.Int).Sub(fr.Modulus(), big.NewInt(1)) }}, false},

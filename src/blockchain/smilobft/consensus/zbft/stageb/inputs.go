@@ -171,7 +171,13 @@ func NewKeys(register, deposit, exit, bond, unshield *VerifyingKey) (*Keys, erro
 	return &Keys{register, deposit, exit, bond, unshield}, nil
 }
 
+// ErrNilArgument is returned for a nil key set, proof or inputs: a node which validates a block must not panic.
+var ErrNilArgument = errors.New("stageb: a nil key set, proof or inputs")
+
 func (k *Keys) verify(v *VerifyingKey, p *Proof, in interface{ Vector() ([]*big.Int, error) }) error {
+	if k == nil || v == nil {
+		return ErrNilArgument
+	}
 	vec, err := in.Vector()
 	if err != nil {
 		return err
@@ -179,8 +185,33 @@ func (k *Keys) verify(v *VerifyingKey, p *Proof, in interface{ Vector() ([]*big.
 	return v.Verify(p, vec)
 }
 
-func (k *Keys) VerifyRegister(p *Proof, in *RegisterInputs) error { return k.verify(k.register, p, in) }
-func (k *Keys) VerifyDeposit(p *Proof, in *DepositInputs) error   { return k.verify(k.deposit, p, in) }
-func (k *Keys) VerifyExit(p *Proof, in *ExitInputs) error         { return k.verify(k.exit, p, in) }
-func (k *Keys) VerifyBond(p *Proof, in *BondInputs) error         { return k.verify(k.bond, p, in) }
-func (k *Keys) VerifyUnshield(p *Proof, in *UnshieldInputs) error { return k.verify(k.unshield, p, in) }
+func (k *Keys) VerifyRegister(p *Proof, in *RegisterInputs) error {
+	if k == nil || in == nil {
+		return ErrNilArgument
+	}
+	return k.verify(k.register, p, in)
+}
+func (k *Keys) VerifyDeposit(p *Proof, in *DepositInputs) error {
+	if k == nil || in == nil {
+		return ErrNilArgument
+	}
+	return k.verify(k.deposit, p, in)
+}
+func (k *Keys) VerifyExit(p *Proof, in *ExitInputs) error {
+	if k == nil || in == nil {
+		return ErrNilArgument
+	}
+	return k.verify(k.exit, p, in)
+}
+func (k *Keys) VerifyBond(p *Proof, in *BondInputs) error {
+	if k == nil || in == nil {
+		return ErrNilArgument
+	}
+	return k.verify(k.bond, p, in)
+}
+func (k *Keys) VerifyUnshield(p *Proof, in *UnshieldInputs) error {
+	if k == nil || in == nil {
+		return ErrNilArgument
+	}
+	return k.verify(k.unshield, p, in)
+}
