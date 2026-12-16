@@ -1,7 +1,11 @@
 package stageb
 
 import (
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"math/big"
+	"os"
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
@@ -194,3 +198,117 @@ func TestVerdictTermBoundAndAtomicComplete(t *testing.T) {
 }
 
 func ptrEl(e fr.Element) *fr.Element { return &e }
+
+func TestAddRecordKeepsWhatTheWalletNeeds(t *testing.T) {
+	s := memStorage{}
+	v := NewVerdicts(s)
+	var khs []fr.Element
+	var leaves []fr.Element
+	for i := 0; i < 5; i++ {
+		kh := fromSmall(uint64(100 + i))
+		reward := big.NewInt(int64(i) * 12345)
+		rate := uint64(i * 1000)
+		idx, err := v.AddRecord(0, kh, reward, rate)
+		require.NoError(t, err)
+		require.Equal(t, uint64(i), idx)
+		khs = append(khs, kh)
+		leaf, _ := VerdictLeaf(kh, reward, rate)
+		leaves = append(leaves, leaf)
+	}
+	root, _ := naiveDepth(leaves, -1, VerdictDepth)
+	got := v.Root(0)
+	require.True(t, root.Equal(&got), "the records build the tree a naive builder builds from their leaves")
+	for i := uint64(0); i < 5; i++ {
+		r, ok := v.Record(0, i)
+		require.True(t, ok)
+		require.True(t, r.KeyHash.Equal(&khs[i]))
+		require.Equal(t, int64(i)*12345, r.Reward.Int64())
+		require.Equal(t, i*1000, r.Rate)
+		// the record hashes to the leaf of the tree: the wallet can check it against the root it proves against
+		l, err := VerdictLeaf(r.KeyHash, r.Reward, r.Rate)
+		require.NoError(t, err)
+		require.True(t, l.Equal(&leaves[i]))
+	}
+	_, ok := v.Record(0, 5)
+	require.False(t, ok, "no record past the count")
+	_, ok = v.Record(1, 0)
+	require.False(t, ok, "no record in a term with no list")
+}
+
+func TestAddRecordLimits(t *testing.T) {
+	s := memStorage{}
+	v := NewVerdicts(s)
+	big96 := new(big.Int).Lsh(big.NewInt(1), 96)
+	_, err := v.AddRecord(0, fromSmall(1), big96, 0)
+	require.True(t, errors.Is(err, ErrBadVerdict), "a reward of 97 bits is refused")
+	_, err = v.AddRecord(0, fromSmall(1), big.NewInt(1), MaxRate+1)
+	require.True(t, errors.Is(err, ErrBadVerdict))
+	_, err = v.AddRecord(0, fromSmall(1), nil, 0)
+	require.True(t, errors.Is(err, ErrBadVerdict))
+	require.Equal(t, uint64(0), v.Count(0), "a refused record leaves no leaf")
+	_, err = v.AddRecord(1, fromSmall(1), big.NewInt(1), 1)
+	require.True(t, errors.Is(err, ErrOutOfOrder), "the lists are settled in the order of the terms")
+	max := new(big.Int).Sub(big96, big.NewInt(1))
+	_, err = v.AddRecord(0, fromSmall(2), max, MaxRate)
+	require.NoError(t, err)
+	r, _ := v.Record(0, 0)
+	require.Zero(t, r.Reward.Cmp(max))
+	require.Equal(t, uint64(MaxRate), r.Rate)
+}
+
+// The lists the chain writes are the lists the circuits read: a golden made by the circuit module (its own tree builder and leaf hash,
+// `make zbft-stageb-fixtures` or circuit/lists.go) is built here with the verdict lists of the settlement, record by record, and the
+// roots of the three lists and of the accumulator are the same.
+func TestVerdictListsAreTheOnesTheCircuitsRead(t *testing.T) {
+	raw, err := os.ReadFile("testdata/verdict_lists.json")
+	require.NoError(t, err)
+	var g struct {
+		Terms []struct {
+			Records []struct {
+				KeyHash string
+				Reward  string
+				Rate    uint64
+			}
+			Root string
+		}
+		Acc string
+	}
+	require.NoError(t, json.Unmarshal(raw, &g))
+	require.Len(t, g.Terms, 3)
+	v := NewVerdicts(memStorage{})
+	for term, l := range g.Terms {
+		for _, r := range l.Records {
+			b, err := hex.DecodeString(r.KeyHash)
+			require.NoError(t, err)
+			kh, err := ElementFromBytes(b)
+			require.NoError(t, err)
+			reward, ok := new(big.Int).SetString(r.Reward, 10)
+			require.True(t, ok)
+			_, err = v.AddRecord(uint64(term), kh, reward, r.Rate)
+			require.NoError(t, err)
+		}
+		want, _ := hex.DecodeString(l.Root)
+		got := v.Root(uint64(term))
+		require.Equal(t, want, got.Marshal(), "the root of the list of the term %d", term)
+		_, err := v.Complete(uint64(term))
+		require.NoError(t, err)
+	}
+	want, _ := hex.DecodeString(g.Acc)
+	acc := v.Acc()
+	require.Equal(t, want, acc.Marshal(), "the accumulator")
+	require.Equal(t, uint64(3), v.JudgedCount())
+}
+
+// The slots of the kinds of the library never meet: a kind is one byte of the preimage of every slot, so two kinds with one number would
+// write one word twice.
+func TestSlotKindsAreDistinct(t *testing.T) {
+	kinds := map[string]int{"count": kCount, "frontier": kFrontier, "ring": kRing, "rootidx": kRootIdx, "meta": kMeta, "null": kNull,
+		"root": kRoot, "judged": kJudged, "live": kLive, "shielded": kShielded, "verdict": kVerdict}
+	seen := map[int]string{}
+	for name, k := range kinds {
+		if other, dup := seen[k]; dup {
+			t.Fatalf("the kinds %s and %s are both %d", name, other, k)
+		}
+		seen[k] = name
+	}
+}

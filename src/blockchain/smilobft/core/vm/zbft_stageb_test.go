@@ -179,7 +179,7 @@ func TestStageBRefusals(t *testing.T) {
 		tries = append(tries, try{name: "stage A op", input: []byte{op, 1, 2, 3}, gas: 1_000_000, want: errStakingInput.Error()})
 		tries = append(tries, try{name: "stage A op with value", input: []byte{op}, value: 1000, gas: 1_000_000, want: errStakingInput.Error()})
 	}
-	for _, op := range []byte{0, 9, 0x0f, 0x15, 0xff} {
+	for _, op := range []byte{0, 9, 0x0f, 0x16, 0xff} {
 		tries = append(tries, try{name: "unknown op", input: []byte{op}, gas: 1_000_000, want: errStakingInput.Error()})
 	}
 	tries = append(tries, try{name: "empty input", input: nil, gas: 1_000_000, want: errStakingInput.Error()})
@@ -298,7 +298,7 @@ func TestStageBUnshieldPays(t *testing.T) {
 func TestStageBOpsDoNotExistOnStageA(t *testing.T) {
 	z := &params.ZBFTConfig{SeatSize: big.NewInt(1000), TermLength: 100, UnbondingPeriod: 300, EpochPeriod: 20}
 	db, cfg := oracleChain(t, z)
-	for _, op := range []byte{StageBOpDeposit, StageBOpRegister, StageBOpExit, StageBOpBond, StageBOpUnshield} {
+	for _, op := range []byte{StageBOpDeposit, StageBOpRegister, StageBOpExit, StageBOpBond, StageBOpUnshield, StageBOpReport} {
 		out, _, err := oracleEVM(db, cfg, 5).runZBFTStaking(common.Address{9}, []byte{op}, 5_000_000, new(uint256.Int))
 		require.Equal(t, ErrExecutionReverted, err)
 		require.Equal(t, errStakingInput.Error(), string(out))

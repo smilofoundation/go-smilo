@@ -480,9 +480,9 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 		log.Info("Unprotected transactions allowed")
 	}
 	eth.APIBackend.gpo = gasprice.NewOracle(eth.APIBackend, config.GPO, config.Miner.GasPrice)
-	// a ZBFT node sends the evidence of an equivocation it sees to the staking account, from its own account
-	// (a stage B chain has no evidence operation yet: a transaction of the sender would revert and burn its gas)
-	if sender, ok := eth.engine.(interface{ SetEvidenceSender(func(data []byte) error) }); ok && chainConfig.ZBFT != nil && !chainConfig.ZBFT.StageBOn() {
+	// a ZBFT node sends the evidence of an equivocation it sees to the staking account, from its own account (on a stage B chain as the
+	// operation 0x15, see sendEvidence)
+	if sender, ok := eth.engine.(interface{ SetEvidenceSender(func(data []byte) error) }); ok && chainConfig.ZBFT != nil {
 		sender.SetEvidenceSender(eth.sendEvidence)
 	}
 
@@ -785,9 +785,19 @@ func (s *Smilo) ResetWithGenesisBlock(gb *types.Block) {
 	s.blockchain.ResetWithGenesisBlock(gb)
 }
 
+// evidenceData is the data of the transaction which carries the evidence the engine found (operation 0x05 and the RLP): on a stage B chain
+// the evidence is the operation 0x15 with the same RLP (the operations of stage A do not exist there).
+func evidenceData(z *params.ZBFTConfig, data []byte) []byte {
+	if z != nil && z.StageBOn() && len(data) > 1 && data[0] == vm.StakingOpEvidence {
+		return append([]byte{vm.StageBOpReport}, data[1:]...)
+	}
+	return data
+}
+
 // sendEvidence sends the data of a transaction to the staking account (the evidence of an equivocation, which the engine found) from the
 // account of the node: the etherbase, which has to be unlocked. The reward of the reporter goes to it.
 func (s *Smilo) sendEvidence(data []byte) error {
+	data = evidenceData(s.chainConfig.ZBFT, data)
 	base, err := s.Etherbase()
 	if err != nil {
 		return err

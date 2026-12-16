@@ -328,3 +328,22 @@ func (l *Ledger) Unshield(a *UnshieldArgs, relayer common.Address) (*Result, err
 	}
 	return &res, nil
 }
+
+// Report is the evidence of an equivocation of a term key (the RLP of staking.Equivocation, the same as stage A): the key is marked
+// guilty with its rate, which the settlement of its term writes into the verdict list, and the reporter is paid the fixed
+// `report-reward` from the pool of the term of the key. The sender is the reporter. A refused report changes nothing.
+func (l *Ledger) Report(reporter common.Address, evidence []byte, height uint64) (*Result, error) {
+	e, err := staking.DecodeEvidence(evidence)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInput, err)
+	}
+	rate, paid, err := staking.ReportEquivocationB(l.db, l.p, reporter, e, height)
+	if err != nil {
+		return nil, err
+	}
+	res := &Result{Guilty: []Guilt{{Seal: e.Seal, Rate: rate}}}
+	if paid.Sign() > 0 {
+		res.Payouts = append(res.Payouts, Payout{To: reporter, Amount: paid})
+	}
+	return res, nil
+}

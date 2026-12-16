@@ -23,6 +23,8 @@ import (
 //	0x12 exit:     spend a seat note into a value note
 //	0x13 bond:     spend a value note into a seat note and a change note
 //	0x14 unshield: spend a value note, pay a public amount to a public address
+//	0x15 report:   the evidence of an equivocation of a term key (the RLP of staking.Equivocation, as 0x05 of stage A): the key is
+//	               guilty with its rate, the sender is paid the fixed report-reward from the pool of the term of the key
 //
 // Every one but the deposit takes no coin. The coin that an operation pays (the fee of the relayer, the amount of an unshield) is moved
 // after the ledger accepted it, from the reserved account, and only if the account holds it.
@@ -35,6 +37,7 @@ const (
 	StageBOpExit     = 0x12
 	StageBOpBond     = 0x13
 	StageBOpUnshield = 0x14
+	StageBOpReport   = 0x15 // evidence of an equivocation of a term key (the RLP of staking.Equivocation); no coin
 
 	// The gas of the operations is set from the cost of a Groth16 check (about four pairings, 3 ms on the vendored bn256 with 11 inputs:
 	// BenchmarkVerifyRegister), plus the writes of the tree (32 compressions and about eight slots) and, for a registration, the proof of
@@ -45,6 +48,7 @@ const (
 	stageBGasExit     = 1_300_000
 	stageBGasBond     = 1_300_000
 	stageBGasUnshield = 1_300_000
+	stageBGasReport   = 450_000 // two BLS signatures to verify, a handful of slots (the same as the evidence of stage A)
 )
 
 // stageBVerifier gives the verifier of the proofs of a config: its five keys, parsed once. A test of this package replaces it.
@@ -59,6 +63,7 @@ var stageBVerifier = func(c *params.ZBFTStageB) (ledger.Verifier, error) {
 var (
 	stageBLeafTopic      = crypto.Keccak256Hash([]byte("StageBLeaf(uint64,bytes32)"))
 	stageBNullifierTopic = crypto.Keccak256Hash([]byte("StageBNullifier(bytes32)"))
+	stageBGuiltyTopic    = crypto.Keccak256Hash([]byte("StageBGuilty(address,uint256)"))
 	errStageBBalance     = errors.New("staking: the reserved account holds less coin than the operation pays")
 )
 
@@ -85,6 +90,8 @@ func (evm *EVM) runZBFTStageB(caller common.Address, input []byte, gas uint64, v
 		cost = stageBGasBond
 	case StageBOpUnshield:
 		cost = stageBGasUnshield
+	case StageBOpReport:
+		cost = stageBGasReport
 	default:
 		return revertWith(gas, errStakingInput)
 	}
@@ -149,6 +156,10 @@ func (evm *EVM) runZBFTStageB(caller common.Address, input []byte, gas uint64, v
 		if res, err = l.Unshield(a, caller); err != nil {
 			return revertWith(gas, err)
 		}
+	case StageBOpReport:
+		if res, err = l.Report(caller, body, height); err != nil {
+			return revertWith(gas, err)
+		}
 	}
 	// the coin which the operation pays: the account holds at least the sum (the surplus is a donation nobody can claim)
 	total := new(big.Int)
@@ -170,6 +181,10 @@ func (evm *EVM) runZBFTStageB(caller common.Address, input []byte, gas uint64, v
 	for _, nf := range res.Nullifiers {
 		db.AddLog(&types.Log{Address: params.ZBFTStakingAddress, Topics: []common.Hash{stageBNullifierTopic}, Data: nf.Bytes(),
 			BlockNumber: evm.Context.BlockNumber.Uint64()})
+	}
+	for _, g := range res.Guilty {
+		db.AddLog(&types.Log{Address: params.ZBFTStakingAddress, Topics: []common.Hash{stageBGuiltyTopic, common.BytesToHash(g.Seal.Bytes())},
+			Data: common.BigToHash(new(big.Int).SetUint64(g.Rate)).Bytes(), BlockNumber: evm.Context.BlockNumber.Uint64()})
 	}
 	return nil, gas, nil
 }

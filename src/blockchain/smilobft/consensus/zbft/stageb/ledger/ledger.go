@@ -65,6 +65,13 @@ type Result struct {
 	Payouts    []Payout
 	Leaves     []Leaf
 	Nullifiers []common.Hash
+	Guilty     []Guilt // the keys a report marked guilty
+}
+
+// Guilt is a key which a report proved guilty, with the rate its seat will pay when it next moves.
+type Guilt struct {
+	Seal common.Address
+	Rate uint64
 }
 
 // Ledger is the state of stage B over a state database.

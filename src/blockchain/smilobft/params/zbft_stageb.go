@@ -30,6 +30,9 @@ type ZBFTStageB struct {
 	RegMargin uint64 `json:"reg-margin"`
 	// MinSeats is the least number of live seat notes an exit leaves (default 7: the committee of a BFT chain must be possible).
 	MinSeats uint64 `json:"min-seats,omitempty"`
+	// ReportReward is what the reporter of an equivocation is paid, in wei (below 2^96), from the pool of the term of the guilty key; 0
+	// (the default): nothing. It must stay below the least penalty of a guilty key (see checkStageB).
+	ReportReward *big.Int `json:"report-reward,omitempty"`
 	// Notes are the seat notes of the genesis, in the order of the tree. Their coin is the balance of the reserved account at the
 	// genesis (seat-size each, taken from nothing), so the alloc of the genesis must not give coin to the account.
 	Notes []ZBFTStageBNote `json:"notes"`
@@ -116,6 +119,16 @@ func (b *ZBFTStageB) VerifyingKeys() (*stageb.Keys, error) {
 	return k, nil
 }
 
+// LeastPenalty is the least that a guilty key costs its seat: seat-floor-bps of a seat (the least a registered note holds) at the base
+// rate of an equivocation (slash-equivocation-bps, its default 1000 when unset).
+func (b *ZBFTStageB) LeastPenalty(c *ZBFTConfig) *big.Int {
+	eq, _, _, _ := c.Slashing()
+	floor := new(big.Int).Mul(c.SeatSize, new(big.Int).SetUint64(b.SeatFloorBps))
+	floor.Quo(floor, big.NewInt(10000))
+	floor.Mul(floor, new(big.Int).SetUint64(eq))
+	return floor.Quo(floor, big.NewInt(10000))
+}
+
 // checkStageB is the rule of the stage B config against the config of the chain it is in.
 func (c *ZBFTConfig) checkStageB() error {
 	b := c.StageB
@@ -130,8 +143,12 @@ func (c *ZBFTConfig) checkStageB() error {
 		return errors.New("zbft: stage B has no oracle (the votes are by staker address)")
 	case c.SlashRuleBps > 0 || c.InnocenceWindow > 0 || c.AccountabilityRange > 0 || c.AccountabilityDelta > 0:
 		return errors.New("zbft: stage B does not enforce the rules of the paper yet (slash-rule-bps)")
-	case c.ReporterShareBps > 0 || c.SilentBps > 0 || c.MinSample > 0:
-		return errors.New("zbft: reporter-share-bps, silent-bps and min-sample are stage A: the verdicts of stage B are made by its settlement")
+	case c.JailTerms > 0 || c.SlashRevealBps > 0:
+		return errors.New("zbft: jail-terms and slash-reveal-bps do not apply to stage B (no jail, and the beacon is not built for it yet)")
+	case c.MinSample < MinSilentSample:
+		return fmt.Errorf("zbft: stage B sets all the fees aside, so a reward is paid for the keys judged active: min-sample must be at least %d blocks (the proofs are made by the proposers, and a verdict on a block or two would be theirs)", MinSilentSample)
+	case c.ReporterShareBps > 0:
+		return errors.New("zbft: reporter-share-bps is stage A: the reporter of stage B is paid stage-b.report-reward, a fixed amount")
 	case len(c.RecoveryForks) > 0:
 		return errors.New("zbft: recovery forks are not aware of the notes yet (stage B)")
 	case c.RewardShareBps != 10000:
@@ -148,6 +165,18 @@ func (c *ZBFTConfig) checkStageB() error {
 	}
 	if b.SeatFloorBps == 0 || b.SeatFloorBps > 10000 {
 		return errors.New("zbft: stage-b.seat-floor-bps is 1 to 10000")
+	}
+	if r := b.ReportReward; r != nil {
+		if r.Sign() < 0 || r.BitLen() > stageb.MaxBalanceBits {
+			return errors.New("zbft: stage-b.report-reward is 0 to below 2^96")
+		}
+		// a holder which reports its own guilty key collects the reward from a pool its own seats share: the reward must be below what the
+		// key loses. A note holds two keys, and both may be reported (each pays its reward, and the penalties of the two together are
+		// at least 1.9 times the least one at the default rates, and at least the least one whatever the rates): so twice the reward must
+		// stay below the least penalty (the least balance of a note which registers, at the least rate of a guilty key)
+		if least := b.LeastPenalty(c); r.Sign() > 0 && new(big.Int).Lsh(r, 1).Cmp(least) >= 0 {
+			return fmt.Errorf("zbft: twice stage-b.report-reward %s is not below the least penalty of a guilty key (%s)", r, least)
+		}
 	}
 	minSeats := b.MinSeatsOrDefault()
 	if minSeats < StageBMinSeats {
