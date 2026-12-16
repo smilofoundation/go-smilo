@@ -66,6 +66,12 @@ func ValidateTransaction(tx *types.Transaction, head *types.Header, signer types
 	if uint64(tx.Size()) > opts.MaxSize {
 		return fmt.Errorf("%w: transaction size %v, limit %v", ErrOversizedData, tx.Size(), opts.MaxSize)
 	}
+	// A blob transaction to the reserved account of a stage B chain: its calldata is an anonymous operation or an ordinary call of the account, and
+	// the blob pool does not run the rule of the operations (legacypool/anon.go). A blob is of no use there: refuse it, so no operation reaches a
+	// block through a pool which does not check it.
+	if tx.Type() == types.BlobTxType && tx.To() != nil && *tx.To() == params.ZBFTStakingAddress && opts.Config.ZBFT != nil && opts.Config.ZBFT.StageB != nil {
+		return ErrBlobToStaking
+	}
 	// Ensure only transactions that have been enabled are accepted
 	if !opts.Config.IsBerlin(head.Number) && tx.Type() != types.LegacyTxType {
 		return fmt.Errorf("%w: type %d rejected, pool not yet in Berlin", core.ErrTxTypeNotSupported, tx.Type())

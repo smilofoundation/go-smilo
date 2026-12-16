@@ -118,6 +118,9 @@ type TxContext struct {
 	// deposit). Both are part of the TxContext, so Reset clears the counter with the transaction.
 	Nonce    uint64
 	Deposits uint64
+	// Simulated is set for a call which is not a transaction of a block (eth_call, estimateGas, a trace of a call: the message skips the nonce
+	// checks). The lane of a block is not checked for it: at the height of the head the lane of that block is the one it would see.
+	Simulated bool
 }
 
 // EVM is the Ethereum Virtual Machine base object and provides

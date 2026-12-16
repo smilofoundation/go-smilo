@@ -82,16 +82,22 @@ func TestRegisterAnonKeyRefusals(t *testing.T) {
 			sk, _ := crypto.GenerateKey()
 			k.SealSig, _ = crypto.Sign(crypto.Keccak256(AnonKeyMessage(stageBParams.ChainID, 1, k.Seal, k.BLS, nf, commit, relayer)), sk)
 		}, want: ErrBadSealSig},
-		"another term": {args: func() (uint64, common.Hash, common.Hash, common.Address) { return 2, nf, commit, relayer }, want: ErrBadPOP},
+		"another term": {args: func() (uint64, common.Hash, common.Hash, common.Address) { return 2, nf, commit, relayer }, want: ErrBadSealSig},
 		"another nullifier (a copy of a pending registration with a note of its own)": {
 			args: func() (uint64, common.Hash, common.Hash, common.Address) {
 				return 1, common.BigToHash(big.NewInt(9)), commit, relayer
-			}, want: ErrBadPOP},
+			}, want: ErrBadSealSig},
 		"another commitment": {args: func() (uint64, common.Hash, common.Hash, common.Address) {
 			return 1, nf, common.BigToHash(big.NewInt(9)), relayer
-		}, want: ErrBadPOP},
+		}, want: ErrBadSealSig},
 		"another relayer": {args: func() (uint64, common.Hash, common.Hash, common.Address) {
 			return 1, nf, commit, common.HexToAddress("0xbb")
+		}, want: ErrBadSealSig},
+		// the signature of the seal key is checked first (it is cheaper than the pairing): a message which changed fails there; the proof of
+		// possession is refused when the signature holds
+		"a proof of possession of another key": {change: func(k *AnonKey) {
+			other, _ := blst.RandKey()
+			k.POP = other.POPProof(AnonKeyMessage(stageBParams.ChainID, 1, k.Seal, k.BLS, nf, commit, relayer)).Marshal()
 		}, want: ErrBadPOP},
 	} {
 		db := newMem()
@@ -155,4 +161,51 @@ func TestStageBKeysAreKeptAndNotJailed(t *testing.T) {
 	require.False(t, stageBParams.MeasureOn())
 	Eject(db, common.Address{}, 100)
 	require.False(t, Jailed(db, common.Address{}, 1), "the zero staker is not jailed")
+}
+
+// The proofs of possession which verified are kept, by (key, proof, message) and nothing else: a failure is not kept, a proof of the
+// same key for another message is a miss, and the cache is bounded.
+func TestPOPCache(t *testing.T) {
+	bk, err := blst.RandKey()
+	require.NoError(t, err)
+	bls := bk.PublicKey().Marshal()
+	msg := []byte("a message of a registration")
+	pop := bk.POPProof(msg).Marshal()
+	require.False(t, popVerified(bls, pop, msg))
+	popRemember(bls, pop, msg)
+	require.True(t, popVerified(bls, pop, msg))
+	require.False(t, popVerified(bls, pop, []byte("another message")), "the message is part of the key")
+	require.False(t, popVerified(bls, append([]byte{1}, pop[1:]...), msg), "so is the proof")
+	other, err := blst.RandKey()
+	require.NoError(t, err)
+	require.False(t, popVerified(other.PublicKey().Marshal(), pop, msg), "and the key")
+	// the lengths are in the hash: moving a byte between two fields is another key
+	require.NotEqual(t, popKey([]byte{1, 2}, []byte{3}, nil), popKey([]byte{1}, []byte{2, 3}, nil))
+
+	// a check which fails leaves nothing behind
+	db := newMem()
+	k := newAnonKey(t, stageBParams, 1, common.BigToHash(big.NewInt(51)), common.BigToHash(big.NewInt(52)), common.Address{1})
+	bad := k
+	bad.POP = append([]byte(nil), k.POP...)
+	bad.POP[5] ^= 0xff
+	msgOf := AnonKeyMessage(stageBParams.ChainID, 1, k.Seal, k.BLS, common.BigToHash(big.NewInt(51)), common.BigToHash(big.NewInt(52)), common.Address{1})
+	require.Error(t, checkAnonKey(db, stageBParams, 1, common.BigToHash(big.NewInt(51)), common.BigToHash(big.NewInt(52)), common.Address{1}, bad, true))
+	require.False(t, popVerified(bad.BLS, bad.POP, msgOf))
+	require.NoError(t, checkAnonKey(db, stageBParams, 1, common.BigToHash(big.NewInt(51)), common.BigToHash(big.NewInt(52)), common.Address{1}, k, true))
+	require.True(t, popVerified(k.BLS, k.POP, msgOf))
+
+	// bounded
+	popMu.Lock()
+	for i := range popCache {
+		delete(popCache, i)
+	}
+	popMu.Unlock()
+	for i := 0; i < popCacheSize+10; i++ {
+		popRemember(bls, pop, []byte{byte(i), byte(i >> 8), byte(i >> 16)})
+	}
+	popMu.Lock()
+	n := len(popCache)
+	popMu.Unlock()
+	require.LessOrEqual(t, n, popCacheSize)
+	require.Greater(t, n, popCacheSize/2)
 }

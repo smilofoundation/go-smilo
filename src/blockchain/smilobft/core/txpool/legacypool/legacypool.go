@@ -249,6 +249,8 @@ type LegacyPool struct {
 
 	currentHead atomic.Pointer[types.Header] // Current head of the blockchain
 
+	anonBad anonBadSet // junk anonymous operations of a stage B chain, by hash (anon.go)
+
 	istanbul atomic.Bool // Fork indicator whether we are in the istanbul stage.
 	shanghai atomic.Bool // Fork indicator whether we are in the Shanghai stage.
 	prague   atomic.Bool // Fork indicator whether we are in the Prague stage (set code transactions).
@@ -731,7 +733,8 @@ func (pool *LegacyPool) ValidateTxBasics(tx *types.Transaction) error {
 			return fmt.Errorf("%w: gas %v, minimum needed %v", core.ErrFloorDataGas, tx.Gas(), floorDataGas)
 		}
 	}
-	return nil
+	// An anonymous operation of a stage B chain: its shape, and its proof, before the lock (anon.go).
+	return pool.validateAnonBasics(tx, from, intrGas)
 }
 
 // checkDelegationLimit determines if the tx sender is delegated or has a pending delegation, and if so, ensures it
@@ -925,6 +928,10 @@ func (pool *LegacyPool) validateTx(tx *types.Transaction, local bool) error {
 		}
 		// END SMILO SPECIFICS
 	}
+	// An anonymous operation of a stage B chain must be valid now, on the state of the head (anon.go).
+	if err := pool.validateAnon(tx, from); err != nil {
+		return err
+	}
 	log.Debug("Transaction passed validateTx with no errors. ", "from", from.String(), "TX COST", tx.Cost(), "TX-Hash", tx.Hash().Hex(), "balance", pool.currentState.GetBalance(from), "value", tx.Value(), "GasPrice", gasPrice, "Gas", gas, "pool.gasTip.Load()", pool.gasTip.Load())
 	return nil
 }
@@ -977,6 +984,22 @@ func (pool *LegacyPool) add(tx *types.Transaction, local bool) (replaced bool, e
 
 	// already validated by this point
 	from, _ := types.Sender(pool.signer, tx)
+
+	// An anonymous operation which takes the place of pooled ones (the same nullifier, or the cheapest of a full lane) removes them, once it is
+	// in and not before: a refusal further down must not cost the old one its place.
+	if pool.isAnonymous(tx) {
+		superseded, perr := pool.anonPlan(tx, from)
+		if perr != nil {
+			return false, perr
+		}
+		if len(superseded) > 0 {
+			defer func() {
+				if err == nil {
+					pool.removeSupersededAnon(superseded)
+				}
+			}()
+		}
+	}
 
 	// If the address is not yet known, request exclusivity to track the account
 	// only by this subpool until all transactions are evicted
@@ -1640,6 +1663,7 @@ func (pool *LegacyPool) runReorg(done chan struct{}, reset *txpoolResetRequest, 
 	// because of another transaction (e.g. higher gas price).
 	if reset != nil {
 		pool.demoteUnexecutables()
+		pool.sweepAnon() // the anonymous operations which a block made invalid (anon.go)
 		if reset.newHead != nil {
 			if pool.chainconfig.IsLondon(new(big.Int).Add(reset.newHead.Number, big.NewInt(1))) {
 				pendingBaseFee := eip1559.CalcBaseFee(pool.chainconfig, reset.newHead)
@@ -2167,6 +2191,10 @@ func (as *accountSet) merge(other *accountSet) {
 // This lookup set combines the notion of "local transactions", which is useful
 // to build upper-level structure.
 type lookup struct {
+	// anon is the nullifier an anonymous operation of a stage B chain spends, by the hash of the pooled transaction which holds it: one
+	// transaction for each nullifier (a re-randomised proof of the same statement is another transaction, and the pool keeps the one which
+	// pays more). It is kept here, where every path which adds or removes a transaction goes through.
+	anon    map[common.Hash]common.Hash
 	slots   int
 	lock    sync.RWMutex
 	locals  map[common.Hash]*types.Transaction
@@ -2180,6 +2208,7 @@ func newLookup() *lookup {
 		locals:  make(map[common.Hash]*types.Transaction),
 		remotes: make(map[common.Hash]*types.Transaction),
 		auths:   make(map[common.Address][]common.Hash),
+		anon:    make(map[common.Hash]common.Hash),
 	}
 }
 
@@ -2279,6 +2308,41 @@ func (t *lookup) Add(tx *types.Transaction, local bool) {
 		t.remotes[tx.Hash()] = tx
 	}
 	t.addAuthorities(tx)
+	if nf, ok := anonNullifierOf(tx); ok {
+		t.anon[nf] = tx.Hash()
+	}
+}
+
+// anonHolder is the pooled transaction which spends the nullifier, if any.
+func (t *lookup) anonHolder(nf common.Hash) *types.Transaction {
+	t.lock.RLock()
+	defer t.lock.RUnlock()
+	h, ok := t.anon[nf]
+	if !ok {
+		return nil
+	}
+	if tx, ok := t.locals[h]; ok {
+		return tx
+	}
+	return t.remotes[h]
+}
+
+// anonHashes are the hashes of the pooled anonymous operations.
+func (t *lookup) anonHashes() []common.Hash {
+	t.lock.RLock()
+	defer t.lock.RUnlock()
+	out := make([]common.Hash, 0, len(t.anon))
+	for _, h := range t.anon {
+		out = append(out, h)
+	}
+	return out
+}
+
+// anonCount is how many anonymous operations are pooled.
+func (t *lookup) anonCount() int {
+	t.lock.RLock()
+	defer t.lock.RUnlock()
+	return len(t.anon)
 }
 
 // Remove removes a transaction from the lookup.
@@ -2297,6 +2361,9 @@ func (t *lookup) Remove(hash common.Hash) {
 	t.removeAuthorities(tx)
 	t.slots -= numSlots(tx)
 	slotsGauge.Update(int64(t.slots))
+	if nf, ok := anonNullifierOf(tx); ok && t.anon[nf] == hash {
+		delete(t.anon, nf) // (not when another transaction took the nullifier over)
+	}
 
 	delete(t.locals, hash)
 	delete(t.remotes, hash)

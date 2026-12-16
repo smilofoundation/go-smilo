@@ -370,6 +370,11 @@ func (f *TxFetcher) Enqueue(peer string, txs []*types.Transaction, direct bool) 
 				// defensive measure against potential DoS attacks.
 				violation = err
 
+			case errors.Is(err, txpool.ErrAnonMalformed):
+				// An anonymous operation of a stage B chain which is wrong whatever the state is (coin, too little gas, a calldata which
+				// does not decode): no honest node relays one, since its own pool refuses it. The peer is dropped.
+				violation = err
+
 			default:
 				otherreject++
 			}

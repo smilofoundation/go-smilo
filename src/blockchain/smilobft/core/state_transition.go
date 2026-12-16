@@ -19,6 +19,7 @@ package core
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	stdmath "math"
@@ -644,6 +645,16 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		ret, leftoverGas, vmerr = evm.Call(sender, to, data, st.gasRemaining, value, isPrivate)
 	}
 	if vmerr != nil {
+		// A stage B anonymous operation which fails is no valid transaction (docs/zbft-stage-b.md, the carrier): the error invalidates the
+		// block which holds it, the miner drops the transaction and the pool refuses it. What the transaction did before (the gas it bought) is
+		// discarded with the block, or reverted by the miner, as for any error of this function. With too little gas the error is an intrinsic
+		// gas error as well, so that eth_estimateGas raises the gas.
+		if errors.Is(vmerr, vm.ErrAnonInvalid) {
+			if errors.Is(vmerr, vm.ErrAnonGas) {
+				return nil, fmt.Errorf("%w: %w", ErrIntrinsicGas, vmerr)
+			}
+			return nil, vmerr
+		}
 		if st.evm.ChainConfig().PoW != nil {
 			log.Debug("VM returned with error", "err", vmerr) // a chain of proof of work has many: not a line of Info for each
 		} else {

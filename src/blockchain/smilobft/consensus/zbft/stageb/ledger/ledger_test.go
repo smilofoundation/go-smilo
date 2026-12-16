@@ -328,13 +328,13 @@ func TestRegisterRefusals(t *testing.T) {
 			a.Key = e.key(1, num(5), commit, relayer)
 			_, err := e.register(a, 50)
 			return err
-		}, staking.ErrBadPOP},
+		}, staking.ErrBadSealSig}, // the signature of the seal key is checked before the proof of possession (it is the cheaper)
 		"a key for another relayer": {func(e *env) error {
 			a := e.regArgs(1, nf, commit)
 			a.Key = e.key(1, nf, commit, common.HexToAddress("0xbbbb"))
 			_, err := e.register(a, 50)
 			return err
-		}, staking.ErrBadPOP},
+		}, staking.ErrBadSealSig},
 		"a seal key of the genesis": {func(e *env) error {
 			a := e.regArgs(1, nf, commit)
 			a.Key.Seal = staking.TermKeys(e.db, 0)[0].Seal

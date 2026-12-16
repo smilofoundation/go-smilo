@@ -15,6 +15,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
@@ -59,6 +60,15 @@ func (g *Genesis) initZBFTStaking(statedb *state.StateDB) error {
 		}
 	}
 	if cfg.StageBOn() {
+		// a block must be able to hold an anonymous operation: with a gas limit below the dearest one the chain could never include a
+		// registration (the lanes of the config are caps, the gas limit is what bounds a block: docs/zbft-stage-b.md, the carrier)
+		limit := g.GasLimit
+		if limit == 0 {
+			limit = params.GenesisGasLimit
+		}
+		if need := vm.StageBMinBlockGas(); limit < need {
+			return fmt.Errorf("zbft: the gas limit of the genesis (%d) cannot hold one anonymous operation of stage B (%d)", limit, need)
+		}
 		// stage B: the seats are notes (and the keys of the term 0 their keys): the ledger writes them and says how much coin they hold
 		notes, err := ledger.InitGenesis(statedb, p)
 		if err != nil {

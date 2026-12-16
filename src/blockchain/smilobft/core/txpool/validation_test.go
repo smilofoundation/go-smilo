@@ -92,3 +92,34 @@ func TestValidateTransactionEIP2681(t *testing.T) {
 		})
 	}
 }
+
+// A blob transaction to the reserved account of a stage B chain is refused (the blob pool does not run the rule of the anonymous operations);
+// the same transaction on another chain, or to another account, is not refused for that.
+func TestBlobToTheReservedAccountOfAStageBChain(t *testing.T) {
+	cfg := *params.TestChainConfig
+	head := &types.Header{Number: big.NewInt(1), GasLimit: 10_000_000, Time: 1}
+	opts := func(c *params.ChainConfig) *ValidationOptions {
+		return &ValidationOptions{Config: c, Accept: 1 << types.BlobTxType, MaxSize: 1024 * 1024, MaxBlobCount: 7, MinTip: big.NewInt(0)}
+	}
+	to := params.ZBFTStakingAddress
+	other := common.Address{9}
+	blobTx := func(to common.Address) *types.Transaction {
+		return types.NewTx(&types.BlobTx{ChainID: uint256.NewInt(1), Gas: 21000, To: to, GasTipCap: uint256.NewInt(1), GasFeeCap: uint256.NewInt(1),
+			BlobFeeCap: uint256.NewInt(1), BlobHashes: make([]common.Hash, 1), Data: []byte{0x11}})
+	}
+	signer := types.LatestSigner(params.TestChainConfig)
+	cfg.ZBFT = &params.ZBFTConfig{StageB: &params.ZBFTStageB{}}
+	if err := ValidateTransaction(blobTx(to), head, signer, opts(&cfg)); !errors.Is(err, ErrBlobToStaking) {
+		t.Fatalf("a blob to the reserved account of a stage B chain: have %v", err)
+	}
+	if err := ValidateTransaction(blobTx(other), head, signer, opts(&cfg)); errors.Is(err, ErrBlobToStaking) {
+		t.Fatalf("a blob to another account: %v", err)
+	}
+	if err := ValidateTransaction(blobTx(to), head, signer, opts(params.TestChainConfig)); errors.Is(err, ErrBlobToStaking) {
+		t.Fatalf("a blob on a chain which is not stage B: %v", err)
+	}
+	cfg.ZBFT = &params.ZBFTConfig{}
+	if err := ValidateTransaction(blobTx(to), head, signer, opts(&cfg)); errors.Is(err, ErrBlobToStaking) {
+		t.Fatalf("a blob on a stage A chain: %v", err)
+	}
+}

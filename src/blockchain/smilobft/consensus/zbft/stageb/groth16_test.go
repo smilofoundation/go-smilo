@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
@@ -203,6 +206,41 @@ func BenchmarkVerifyRegister(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+// BenchmarkVerifyRegisterBlock is a block of 32 anonymous operations verified by the pre-pass of the state processor (one goroutine for each
+// core) against the same 32 one after the other: what the parallel pass saves a node on every proposal it checks.
+func BenchmarkVerifyRegisterBlock(b *testing.B) {
+	vk, proof, in := loadFixture(b)
+	const ops = 32
+	b.Run("sequential", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			for j := 0; j < ops; j++ {
+				if err := vk.Verify(proof, in); err != nil {
+					b.Fatal(err)
+				}
+			}
+		}
+	})
+	b.Run("parallel", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			var wg sync.WaitGroup
+			var next atomic.Int64
+			for w := 0; w < runtime.GOMAXPROCS(0); w++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for next.Add(1) <= ops {
+						if err := vk.Verify(proof, in); err != nil {
+							b.Error(err)
+							return
+						}
+					}
+				}()
+			}
+			wg.Wait()
+		}
+	})
 }
 
 // A key or a proof which is not made by its constructor (a zero value, nil) is refused and does not panic the node.

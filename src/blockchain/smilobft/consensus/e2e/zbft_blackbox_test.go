@@ -914,7 +914,7 @@ func TestZBFTBeaconFinesTheMemberWhichDoesNotReveal(t *testing.T) {
 	waitForBlock(t, nodes, 3)
 	nodes[3].stopGeth()
 	alive := nodes[:3]
-	waitForBlock(t, alive, 70) // the epochs 0 and 1 (30 blocks each) are over at 60
+	waitForBlockWithin(t, alive, 70, 240*time.Second) // the epochs 0 and 1 (30 blocks each) are over at 60; a block of the stopped validator loses a round (about 88 s for 70 blocks)
 	absent := terms[3].seal.PublicKey
 	var missed uint64
 	require.NoError(t, alive[0].client.Call(&missed, "zbft_getMissed", crypto.PubkeyToAddress(absent)))

@@ -104,8 +104,7 @@ func (l *Ledger) Register(a *RegisterArgs, relayer common.Address, height uint64
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInput, err)
 	}
-	in := &stageb.RegisterInputs{Nullifier: nf, NewCommit: newCommit, NewKeyHash: kh, NewTerm: a.Term, NoteRoot: root, VerdictAcc: l.verd.Acc(),
-		JudgedCount: l.verd.JudgedCount(), Domain: l.domain, SeatFloor: l.SeatFloor(), Fee: new(big.Int).Set(l.cfg.RelayFee), Relayer: relayer}
+	in := l.registerInputs(nf, newCommit, kh, root, a.Term, relayer)
 	if err := v.VerifyRegister(a.Proof, in); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrProof, err)
 	}
@@ -167,8 +166,7 @@ func (l *Ledger) Exit(a *ExitArgs, relayer common.Address) (*Result, error) {
 	if l.cnt.Shielded().Cmp(l.cfg.RelayFee) < 0 {
 		return nil, fmt.Errorf("%w: the fee", ErrTurnstile)
 	}
-	in := &stageb.ExitInputs{Nullifier: nf, NewCommit: newCommit, NoteRoot: root, VerdictAcc: l.verd.Acc(), JudgedCount: l.verd.JudgedCount(),
-		Domain: l.domain, Fee: new(big.Int).Set(l.cfg.RelayFee), Relayer: relayer}
+	in := l.exitInputs(nf, newCommit, root, relayer)
 	if err := v.VerifyExit(a.Proof, in); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrProof, err)
 	}
@@ -235,8 +233,7 @@ func (l *Ledger) Bond(a *BondArgs, relayer common.Address, height uint64) (*Resu
 	if l.cnt.Shielded().Cmp(l.cfg.RelayFee) < 0 {
 		return nil, fmt.Errorf("%w: the fee", ErrTurnstile)
 	}
-	in := &stageb.BondInputs{Nullifier: nf, NewSeat: newSeat, NewChange: newChange, NoteRoot: root, Domain: l.domain, Fee: new(big.Int).Set(l.cfg.RelayFee),
-		Relayer: relayer, Term: l.p.TermOf(height), SeatSize: new(big.Int).Set(l.p.SeatSize)}
+	in := l.bondInputs(nf, newSeat, newChange, root, relayer, height)
 	if err := v.VerifyBond(a.Proof, in); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrProof, err)
 	}
@@ -305,8 +302,7 @@ func (l *Ledger) Unshield(a *UnshieldArgs, relayer common.Address) (*Result, err
 	if l.cnt.Shielded().Cmp(total) < 0 {
 		return nil, ErrTurnstile
 	}
-	in := &stageb.UnshieldInputs{Nullifier: nf, NewChange: newChange, NoteRoot: root, Domain: l.domain, Amount: new(big.Int).Set(a.Amount),
-		Address: a.Address, Fee: new(big.Int).Set(l.cfg.RelayFee), Relayer: relayer}
+	in := l.unshieldInputs(nf, newChange, root, a.Amount, a.Address, relayer)
 	if err := v.VerifyUnshield(a.Proof, in); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrProof, err)
 	}

@@ -48,6 +48,7 @@ Numbers are failures per runs under load, before and after the fix.
 
 ### Timers too short for a loaded machine
 
+- `consensus/e2e` `TestZBFTBeaconFinesTheMemberWhichDoesNotReveal`: 70 blocks of a chain with one of four validators stopped under the 90 seconds of `waitForBlock` (a block of the stopped validator loses a round, so the chain makes about 0.8 blocks a second). It reached block 69 at the deadline with a load average of 48 (other jobs on the machine), after 98 seconds in the run before. The test waits 240 seconds now (`waitForBlockWithin`). 1 in 2 under that load, then 0 in 3 (108 to 112 seconds each, load 25 to 40).
 - `eth` `TestTransactionPropagation68`: the sink got 1 second to receive its first transactions. 9 in 100, then 0. The wait is a minute (#193).
 - `consensus/tendermint/backend` `TestVerifyHeaders` and `TestVerifyErrorHeaders`: 100 headers verified under one timer of 2 seconds. 342 ms alone, over 2 s under load. 4 in 6, then 0 in 12. The timer is a minute in these two. `TestVerifyHeadersAbortValidation` keeps its short timer: there the timer expiring is the normal exit (#193).
 - `cmd/geth` `TestWSAttachWelcome` and the IPC and HTTP attach tests: 3 seconds for a new geth process to open its endpoint ("did not open within 3s"). 1 in 60, then 0 in 180 (#194).

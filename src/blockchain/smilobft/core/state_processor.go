@@ -122,6 +122,24 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 		vmenv := vm.NewEVM(context, vm.TxContext{}, statedb, statedb, p.config, cfg)
 		ProcessParentBlockHash(block.ParentHash(), vmenv, statedb)
 	}
+	// A stage B chain verifies the proofs of the anonymous operations of the block first, in parallel (the execution then finds them in the
+	// cache of the verifier): see vm.PreverifyStageB.
+	if p.config.ZBFT != nil && p.config.ZBFT.StageB != nil {
+		signer := types.MakeSigner(p.config, header.Number, header.Time)
+		var froms []common.Address
+		var datas [][]byte
+		for _, tx := range block.Transactions() {
+			var data []byte
+			from := common.Address{}
+			if to := tx.To(); to != nil && *to == params.ZBFTStakingAddress && !tx.IsPrivate() {
+				if f, err := types.Sender(signer, tx); err == nil {
+					data, from = tx.Data(), f
+				}
+			}
+			froms, datas = append(froms, from), append(datas, data)
+		}
+		vm.PreverifyStageB(statedb, p.config, header.Number.Uint64(), froms, datas)
+	}
 	// Iterate over and process the individual transactions
 	for i, tx := range block.Transactions() {
 		statedb.SetTxContext(tx.Hash(), i)

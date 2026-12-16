@@ -88,6 +88,8 @@ func TestStageBConfigCheck(t *testing.T) {
 		"rotation below half":              {func(c *ZBFTConfig) { c.StageB.RotationBps = 4999 }, "rotation-bps"},
 		"rotation above all":               {func(c *ZBFTConfig) { c.StageB.RotationBps = 10001 }, "rotation-bps"},
 		"settle blocks above the default":  {func(c *ZBFTConfig) { c.StageB.SettleBlocks = 1025 }, "settle-blocks"},
+		"register lane above 255":          {func(c *ZBFTConfig) { c.StageB.AnonRegisters = 256 }, "anon-registers-per-block"},
+		"other lane above 255":             {func(c *ZBFTConfig) { c.StageB.AnonOther = 256 }, "anon-other-per-block"},
 		"fork ejects": {func(c *ZBFTConfig) {
 			f := stageBFork(t, 100, 4, 0)
 			f.Eject = []common.Address{{1}}
@@ -319,4 +321,39 @@ func TestStageBReportRewardBoundHoldsForTwoKeys(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The lanes of a block: defaults, bounds, the JSON names, and a config which writes the default is the config which does not.
+func TestStageBLanes(t *testing.T) {
+	c := stageBGood(t)
+	require.Equal(t, uint64(24), c.StageB.AnonRegistersOrDefault())
+	require.Equal(t, uint64(8), c.StageB.AnonOtherOrDefault())
+	c.StageB.AnonRegisters, c.StageB.AnonOther = 255, 1
+	require.NoError(t, c.Check())
+	require.Equal(t, uint64(255), c.StageB.AnonRegistersOrDefault())
+	require.Equal(t, uint64(1), c.StageB.AnonOtherOrDefault())
+	raw, err := json.Marshal(c)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), `"anon-registers-per-block":255`)
+	require.Contains(t, string(raw), `"anon-other-per-block":1`)
+	var back ZBFTConfig
+	require.NoError(t, json.Unmarshal(raw, &back))
+	require.Equal(t, uint64(255), back.StageB.AnonRegisters)
+	require.Equal(t, uint64(1), back.StageB.AnonOther)
+	// the default is not written when it is not set
+	raw, err = json.Marshal(stageBGood(t))
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "anon-")
+
+	// the default written out is no change; another value is one (it decides which blocks are valid)
+	a := stageBGood(t)
+	raw, err = json.Marshal(a)
+	require.NoError(t, err)
+	b := new(ZBFTConfig)
+	require.NoError(t, json.Unmarshal(raw, b))
+	b.StageB.AnonRegisters, b.StageB.AnonOther = StageBAnonRegisters, StageBAnonOther
+	require.NoError(t, a.CheckChange(b))
+	require.Equal(t, uint64(0), a.StageB.AnonRegisters)
+	b.StageB.AnonOther = 9
+	require.Error(t, a.CheckChange(b))
 }

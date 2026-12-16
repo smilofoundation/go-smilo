@@ -170,7 +170,7 @@ func TestKeysAreChecked(t *testing.T) {
 	require.NoError(t, err)
 	_, exitProof, _ := loadNamed(t, "exit")
 	in, _ := inputsOf(t, "exit", readFixture(t, "exit"))
-	require.Error(t, swapped.verify(swapped.exit, exitProof, in), "the exit proof under the unshield key")
+	require.Error(t, swapped.verify(2, swapped.exit, exitProof, in), "the exit proof under the unshield key")
 }
 
 func TestInputRangesAtTheirEdges(t *testing.T) {
@@ -239,4 +239,61 @@ func TestVerifyRefusesNils(t *testing.T) {
 	require.Error(t, keys.VerifyUnshield(proof, nil))
 	require.Error(t, keys.VerifyRegister(nil, &RegisterInputs{SeatFloor: big.NewInt(0), Fee: big.NewInt(0)}))
 	require.Error(t, (&Keys{}).VerifyExit(proof, &ExitInputs{Fee: big.NewInt(0)}))
+}
+
+// A statement which verified is kept: the same proof under the same inputs is not checked again (a pool, a pre-pass and a block meet it
+// three times), another proof or another input is checked, and a failure is never kept.
+func TestVerifiedStatementsAreCached(t *testing.T) {
+	keys := loadKeys(t)
+	_, proof, _ := loadNamed(t, "register")
+	in, _ := inputsOf(t, "register", readFixture(t, "register"))
+	reg := in.(*RegisterInputs)
+	require.NoError(t, keys.VerifyRegister(proof, reg))
+	require.Equal(t, uint64(1), keys.Checks())
+	require.NoError(t, keys.VerifyRegister(proof, reg))
+	require.Equal(t, uint64(1), keys.Checks(), "the second check is a hit")
+
+	// another input: checked (and refused), and the refusal is not kept
+	bad := *reg
+	bad.Fee = new(big.Int).Add(reg.Fee, big.NewInt(1))
+	require.Error(t, keys.VerifyRegister(proof, &bad))
+	require.Equal(t, uint64(2), keys.Checks())
+	require.Error(t, keys.VerifyRegister(proof, &bad))
+	require.Equal(t, uint64(3), keys.Checks(), "a failure is checked again")
+
+	// another proof (the points of another circuit's proof) is checked
+	_, other, _ := loadNamed(t, "exit")
+	require.Error(t, keys.VerifyRegister(other, reg))
+	require.Equal(t, uint64(4), keys.Checks())
+
+	// the same statement under another circuit (the proof of the register under the exit key, same inputs shape) is another statement
+	require.Error(t, keys.VerifyExit(proof, &ExitInputs{}))
+
+	// a fresh key set has an empty cache
+	fresh := loadKeys(t)
+	require.NoError(t, fresh.VerifyRegister(proof, reg))
+	require.Equal(t, uint64(1), fresh.Checks())
+	// nil arguments never panic and never enter the cache
+	require.Error(t, keys.VerifyRegister(nil, reg))
+	require.Error(t, keys.VerifyRegister(proof, nil))
+}
+
+// The cache is bounded: when it is full an entry goes, and a statement which was dropped is verified again (the answer does not change).
+func TestVerifiedCacheIsBounded(t *testing.T) {
+	keys := loadKeys(t)
+	_, proof, _ := loadNamed(t, "register")
+	in, _ := inputsOf(t, "register", readFixture(t, "register"))
+	reg := in.(*RegisterInputs)
+	require.NoError(t, keys.VerifyRegister(proof, reg))
+	for i := 0; i < VerifiedCacheSize+10; i++ {
+		var id [32]byte
+		id[0], id[1], id[2] = byte(i), byte(i>>8), byte(i>>16)
+		id[31] = 1
+		keys.remember(id)
+	}
+	keys.mu.Lock()
+	n := len(keys.verified)
+	keys.mu.Unlock()
+	require.LessOrEqual(t, n, VerifiedCacheSize)
+	require.NoError(t, keys.VerifyRegister(proof, reg), "whether it was dropped or not, the answer is the same")
 }

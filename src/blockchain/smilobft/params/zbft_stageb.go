@@ -37,6 +37,10 @@ type ZBFTStageB struct {
 	// chunks of 64 keys of the largest list). A chain with fewer keys may say less; if it is too little for the keys of a term the
 	// registration for the term after waits for the verdicts, the rotation is refused and the chain stops: it fails stop, it is not captured.
 	SettleBlocks uint64 `json:"settle-blocks,omitempty"`
+	// AnonRegisters and AnonOther are the lanes of a block (docs/zbft-stage-b.md, the carrier): the most registrations, and the most exits,
+	// bonds and unshields together, a block holds (default 24 and 8, each 1 to 255). The count of a block is kept in the state.
+	AnonRegisters uint64 `json:"anon-registers-per-block,omitempty"`
+	AnonOther     uint64 `json:"anon-other-per-block,omitempty"`
 	// ReportReward is what the reporter of an equivocation is paid, in wei (below 2^96), from the pool of the term of the guilty key; 0
 	// (the default): nothing. It must stay below the least penalty of a guilty key (see checkStageB).
 	ReportReward *big.Int `json:"report-reward,omitempty"`
@@ -81,6 +85,10 @@ const (
 	StageBMinSeats = 7
 	// StageBSettle is S of the document: the blocks of the settlement of a verdict list (1,024 chunks of 64 keys).
 	StageBSettle = 1024
+	// The lanes of a block: registrations, and the other anonymous operations (the most a lane may be is 255: its count shares a word with the height).
+	StageBAnonRegisters = 24
+	StageBAnonOther     = 8
+	StageBAnonMaxLane   = 255
 )
 
 // TermOfBlock is the term of a block (the blocks 1 to term-length are the term 0), 0 with no terms.
@@ -108,6 +116,21 @@ func (b *ZBFTStageB) RotationBpsOrDefault() uint64 {
 		return StageBRotationBps
 	}
 	return b.RotationBps
+}
+
+// AnonRegistersOrDefault and AnonOtherOrDefault are the lanes of a block with their defaults.
+func (b *ZBFTStageB) AnonRegistersOrDefault() uint64 {
+	if b.AnonRegisters == 0 {
+		return StageBAnonRegisters
+	}
+	return b.AnonRegisters
+}
+
+func (b *ZBFTStageB) AnonOtherOrDefault() uint64 {
+	if b.AnonOther == 0 {
+		return StageBAnonOther
+	}
+	return b.AnonOther
 }
 
 // SettleBlocksOrDefault is settle-blocks with its default.
@@ -223,6 +246,9 @@ func (c *ZBFTConfig) checkStageB() error {
 	}
 	if b.RotationBps != 0 && (b.RotationBps < StageBMinRotationBps || b.RotationBps > 10000) {
 		return fmt.Errorf("zbft: stage-b.rotation-bps %d is %d to 10000 (the default is %d)", b.RotationBps, StageBMinRotationBps, StageBRotationBps)
+	}
+	if b.AnonRegisters > StageBAnonMaxLane || b.AnonOther > StageBAnonMaxLane {
+		return fmt.Errorf("zbft: stage-b.anon-registers-per-block (%d) and anon-other-per-block (%d) are 1 to %d", b.AnonRegisters, b.AnonOther, StageBAnonMaxLane)
 	}
 	if b.SettleBlocks > StageBSettle {
 		return fmt.Errorf("zbft: stage-b.settle-blocks %d is 1 to %d", b.SettleBlocks, StageBSettle)
