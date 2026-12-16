@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -84,24 +85,38 @@ func TestStageBConfigCheck(t *testing.T) {
 		"report reward at half the least":  {func(c *ZBFTConfig) { c.StageB.ReportReward = big.NewInt(40_000) }, "least penalty"},
 		"report reward above a lower base": {func(c *ZBFTConfig) { c.SlashEquivocationBps = 500; c.StageB.ReportReward = big.NewInt(20_000) }, "least penalty"},
 		"jail terms":                       {func(c *ZBFTConfig) { c.JailTerms = 2 }, "jail-terms"},
-		"slash reveal":                     {func(c *ZBFTConfig) { c.SlashRevealBps = 10 }, "slash-reveal-bps"},
-		"reporter share":                   {func(c *ZBFTConfig) { c.ReporterShareBps = 10 }, "stage A"},
-		"recovery fork":                    {func(c *ZBFTConfig) { c.RecoveryForks = []ZBFTRecoveryFork{{Block: 5}} }, "recovery"},
-		"reward share below all":           {func(c *ZBFTConfig) { c.RewardShareBps = 9999 }, "10000"},
-		"no reward share":                  {func(c *ZBFTConfig) { c.RewardShareBps = 0 }, "10000"},
-		"seat size 2^96":                   {func(c *ZBFTConfig) { c.SeatSize = new(big.Int).Lsh(big.NewInt(1), 96) }, "2^96"},
-		"no fee":                           {func(c *ZBFTConfig) { c.StageB.RelayFee = nil }, "relay-fee"},
-		"negative fee":                     {func(c *ZBFTConfig) { c.StageB.RelayFee = big.NewInt(-1) }, "relay-fee"},
-		"fee 2^64":                         {func(c *ZBFTConfig) { c.StageB.RelayFee = new(big.Int).Lsh(big.NewInt(1), 64) }, "relay-fee"},
-		"fee as the seat":                  {func(c *ZBFTConfig) { c.StageB.RelayFee = big.NewInt(1_000_000) }, "below seat-size"},
-		"floor 0":                          {func(c *ZBFTConfig) { c.StageB.SeatFloorBps = 0 }, "seat-floor-bps"},
-		"floor above 100%":                 {func(c *ZBFTConfig) { c.StageB.SeatFloorBps = 10001 }, "seat-floor-bps"},
-		"min seats 6":                      {func(c *ZBFTConfig) { c.StageB.MinSeats = 6 }, "min-seats"},
-		"min seats above notes":            {func(c *ZBFTConfig) { c.StageB.MinSeats = 8 }, "at least min-seats"},
-		"six notes":                        {func(c *ZBFTConfig) { c.StageB.Notes = c.StageB.Notes[:6] }, "at least min-seats"},
-		"windows do not fit":               {func(c *ZBFTConfig) { c.UnbondingPeriod = 3500 }, "do not fit"},
-		"margin 0":                         {func(c *ZBFTConfig) { c.StageB.RegMargin = 0 }, "reg-margin"},
-		"margin above a quarter":           {func(c *ZBFTConfig) { c.StageB.RegMargin = 1501 }, "reg-margin"},
+		"rotation below half":              {func(c *ZBFTConfig) { c.StageB.RotationBps = 4999 }, "rotation-bps"},
+		"rotation above all":               {func(c *ZBFTConfig) { c.StageB.RotationBps = 10001 }, "rotation-bps"},
+		"settle blocks above the default":  {func(c *ZBFTConfig) { c.StageB.SettleBlocks = 1025 }, "settle-blocks"},
+		"fork ejects": {func(c *ZBFTConfig) {
+			f := stageBFork(t, 100, 4, 0)
+			f.Eject = []common.Address{{1}}
+			c.RecoveryForks = []ZBFTRecoveryFork{f}
+		}, "ejects"},
+		"fork at the end of a term, no keys": {func(c *ZBFTConfig) { c.RecoveryForks = []ZBFTRecoveryFork{stageBFork(t, 6000, 4, 0)} }, "needs keys"},
+		"fork too many keys":                 {func(c *ZBFTConfig) { c.RecoveryForks = []ZBFTRecoveryFork{stageBFork(t, 6000, 4, StageBMaxForkKeys+1)} }, "more keys"},
+		"fork keys of two":                   {func(c *ZBFTConfig) { c.RecoveryForks = []ZBFTRecoveryFork{stageBFork(t, 6000, 4, 2)} }, "keys, a BFT network"},
+		"fork members above the committee": {func(c *ZBFTConfig) {
+			c.MaxCommitteeSize = 4
+			c.RecoveryForks = []ZBFTRecoveryFork{stageBFork(t, 100, 5, 0)}
+		}, "more members"},
+		"reporter share":              {func(c *ZBFTConfig) { c.ReporterShareBps = 10 }, "stage A"},
+		"recovery fork of no members": {func(c *ZBFTConfig) { c.RecoveryForks = []ZBFTRecoveryFork{{Block: 5}} }, "members"},
+		"reward share below all":      {func(c *ZBFTConfig) { c.RewardShareBps = 9999 }, "10000"},
+		"no reward share":             {func(c *ZBFTConfig) { c.RewardShareBps = 0 }, "10000"},
+		"seat size 2^96":              {func(c *ZBFTConfig) { c.SeatSize = new(big.Int).Lsh(big.NewInt(1), 96) }, "2^96"},
+		"no fee":                      {func(c *ZBFTConfig) { c.StageB.RelayFee = nil }, "relay-fee"},
+		"negative fee":                {func(c *ZBFTConfig) { c.StageB.RelayFee = big.NewInt(-1) }, "relay-fee"},
+		"fee 2^64":                    {func(c *ZBFTConfig) { c.StageB.RelayFee = new(big.Int).Lsh(big.NewInt(1), 64) }, "relay-fee"},
+		"fee as the seat":             {func(c *ZBFTConfig) { c.StageB.RelayFee = big.NewInt(1_000_000) }, "below seat-size"},
+		"floor 0":                     {func(c *ZBFTConfig) { c.StageB.SeatFloorBps = 0 }, "seat-floor-bps"},
+		"floor above 100%":            {func(c *ZBFTConfig) { c.StageB.SeatFloorBps = 10001 }, "seat-floor-bps"},
+		"min seats 6":                 {func(c *ZBFTConfig) { c.StageB.MinSeats = 6 }, "min-seats"},
+		"min seats above notes":       {func(c *ZBFTConfig) { c.StageB.MinSeats = 8 }, "at least min-seats"},
+		"six notes":                   {func(c *ZBFTConfig) { c.StageB.Notes = c.StageB.Notes[:6] }, "at least min-seats"},
+		"windows do not fit":          {func(c *ZBFTConfig) { c.UnbondingPeriod = 3500 }, "do not fit"},
+		"margin 0":                    {func(c *ZBFTConfig) { c.StageB.RegMargin = 0 }, "reg-margin"},
+		"margin above a quarter":      {func(c *ZBFTConfig) { c.StageB.RegMargin = 1501 }, "reg-margin"},
 		"a commit above the mod": {func(c *ZBFTConfig) {
 			c.StageB.Notes[5].Commit = common.HexToHash("0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff").Bytes()
 		}, "genesis note 5"},
@@ -147,6 +162,94 @@ func TestStageBConfigCheck(t *testing.T) {
 	require.NoError(t, c.Check())
 	c.StageB.MinSeats = 7
 	require.NoError(t, c.Check())
+}
+
+// stageBFork is a recovery fork of `members` members and `keys` keys (distinct keys, valid BLS keys).
+var stageBForkAddr atomic.Uint32
+
+func stageBFork(t testing.TB, block uint64, members, keys int) ZBFTRecoveryFork {
+	f := ZBFTRecoveryFork{Block: block}
+	add := func(n int) []ZBFTRecoveryMember {
+		var out []ZBFTRecoveryMember
+		for i := 0; i < n; i++ {
+			sk, err := blst.RandKey()
+			require.NoError(t, err)
+			out = append(out, ZBFTRecoveryMember{Address: common.BigToAddress(big.NewInt(int64(0x1000 + stageBForkAddr.Add(1)))), ConsensusKey: sk.PublicKey().Marshal()})
+		}
+		return out
+	}
+	f.Members = add(members)
+	f.Keys = add(keys)
+	return f
+}
+
+// The stage B settings of the rotation, the windows with a shorter settlement, and the forks of a stage B chain.
+func TestStageBRotationSettingsAndForks(t *testing.T) {
+	c := stageBGood(t)
+	require.Equal(t, uint64(6666), c.StageB.RotationBpsOrDefault())
+	require.Equal(t, uint64(1024), c.StageB.SettleBlocksOrDefault())
+	for _, bps := range []uint64{5000, 6666, 6667, 10000} {
+		c.StageB.RotationBps = bps
+		require.NoError(t, c.Check(), "%d", bps)
+	}
+	// the windows: U + S + F + T/4 <= T. With T 6000, F 60 and U 1000 the settlement may be 3440 at most, which is above the cap of 1024
+	c.StageB.RotationBps = 0
+	c.UnbondingPeriod = 3500
+	require.Error(t, c.Check(), "3500 + 1024 + 60 + 1500 does not fit")
+	c.StageB.SettleBlocks = 940
+	require.NoError(t, c.Check(), "3500 + 940 + 60 + 1500 = 6000 fits")
+	c.StageB.SettleBlocks = 941
+	require.Error(t, c.Check())
+
+	// a fork inside a term (the members are keys of that term), and one at the end of a term with its keys
+	c = stageBGood(t)
+	c.RecoveryForks = []ZBFTRecoveryFork{stageBFork(t, 100, 4, 0), stageBFork(t, 6000, 4, 4), stageBFork(t, 12000, 1, 1)}
+	require.NoError(t, c.Check())
+	c.RecoveryForks[0].Keys = stageBFork(t, 0, 0, 4).Keys // a fork inside a term may name keys too
+	require.NoError(t, c.Check())
+	// the same address or the same key in the members and the keys is refused (one key is not two)
+	f := stageBFork(t, 6000, 4, 4)
+	f.Keys[0] = f.Members[0]
+	c.RecoveryForks = []ZBFTRecoveryFork{f}
+	require.Error(t, c.Check())
+	// a stage A chain has no keys in a fork
+	a := &ZBFTConfig{BlockPeriod: 1, EpochPeriod: 30, Transport: "engine", TermLength: 6000, TermFreeze: 60, SeatSize: big.NewInt(1)}
+	a.StageB = nil
+	a.SeatSize = big.NewInt(1)
+	a.RecoveryForks = []ZBFTRecoveryFork{stageBFork(t, 100, 4, 4)}
+	a.Stakers = nil
+	err := a.Check()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "stage B", "a fork of a stage A chain has no keys")
+	require.Equal(t, uint64(0), a.TermOfBlock(0))
+	require.Equal(t, uint64(0), a.TermOfBlock(6000))
+	require.Equal(t, uint64(1), a.TermOfBlock(6001))
+	require.Equal(t, uint64(0), (&ZBFTConfig{}).TermOfBlock(5))
+}
+
+// A stage B config with the defaults written out is the same parameters as one which leaves them out (a chain with blocks must not
+// refuse the file because the operator wrote the default), and the forks are compared with their keys.
+func TestStageBChangeIgnoresDefaultsAndSeesForkKeys(t *testing.T) {
+	a := stageBGood(t)
+	raw, err := json.Marshal(a)
+	require.NoError(t, err)
+	b := new(ZBFTConfig)
+	require.NoError(t, json.Unmarshal(raw, b))
+	b.StageB.RotationBps, b.StageB.SettleBlocks, b.StageB.MinSeats = 6666, 1024, 7
+	require.NoError(t, a.CheckChange(b))
+	require.Equal(t, uint64(0), a.StageB.RotationBps, "the config of the caller is not changed")
+	b.StageB.RotationBps = 7000
+	require.Error(t, a.CheckChange(b)) // (the message holds the whole config: not printed)
+
+	fa := stageBFork(t, 6000, 4, 4)
+	fb := fa
+	fb.Keys = append([]ZBFTRecoveryMember(nil), fa.Keys...)
+	require.Equal(t, zbftForkKey(fa), zbftForkKey(fb))
+	fb.Keys[1].ConsensusKey = fa.Keys[2].ConsensusKey
+	require.NotEqual(t, zbftForkKey(fa), zbftForkKey(fb), "a fork with other keys is another fork")
+	fc := fa
+	fc.Keys = nil
+	require.NotEqual(t, zbftForkKey(fa), zbftForkKey(fc))
 }
 
 // A stage A config is not changed by stage B: no key in its JSON, and a stage B config round trips.

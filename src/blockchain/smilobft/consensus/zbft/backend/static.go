@@ -89,6 +89,25 @@ func (sb *Backend) finalizeNative(header *types.Header, db *state.StateDB) (*typ
 			// the reveals of the committee which is gone are cleared, and no member of the fork is fined for a window which closed before it
 			staking.StartRecovery(db, sp, sp.EpochOf(n))
 		}
+		if sp.MeasureOn() && n > 1 {
+			// what the blocks of the epoch before the fork measured is dropped (the committee which they measured is gone, and the
+			// epoch is not folded): the count of the epoch and the pending misses of the committee before the fork
+			if before, err := sb.blockchain.EpochByHeight(n - 1); err == nil {
+				seals := make([]common.Address, len(before.Epoch.Committee.Members))
+				for i := range before.Epoch.Committee.Members {
+					seals[i] = before.Epoch.Committee.Members[i].Address
+				}
+				staking.DiscardMeasurement(db, sp, seals)
+			} else {
+				return nil, nil, fmt.Errorf("the epoch of the block before the fork %d: %w", n, err)
+			}
+		}
+		if sp.StageB {
+			// a stage B fork names the keys of the term which holds the block after it; one which cannot name them makes the block invalid
+			if err := nameForkKeys(db, sp, f, n); err != nil {
+				return nil, nil, fmt.Errorf("the recovery fork at the block %d: %w", n, err)
+			}
+		}
 	}
 	var members []staking.BeaconMember
 	if sb.zbft.Terms() {
@@ -112,7 +131,11 @@ func (sb *Backend) finalizeNative(header *types.Header, db *state.StateDB) (*typ
 	}
 	// the participation of the keys: the proof of the block says which members of the committee precommitted for the block delta back.
 	// An epoch with a recovery fork is not measured (its committee is not one for the whole epoch).
-	measure := sp.MeasureOn() && sb.zbft.RecoveryAt(info.Epoch.NextEpochBlock.Uint64(), info.EpochBlock.Uint64()) == nil
+	// The blocks of the epoch before the fork are measured and the blocks from it on are not: the rule for a block looks at the forks up to that block,
+	// never at one which comes later in the epoch, or a node which syncs with a fork in its config would execute the blocks before the fork
+	// otherwise than the nodes which made them (the config of a fork above the head is free to change). The epoch of a fork is not folded
+	// (its committee is not one for the whole epoch).
+	measure := sp.MeasureOn() && sb.zbft.RecoveryAt(n, info.EpochBlock.Uint64()) == nil
 	var seals []common.Address
 	if measure {
 		seals = make([]common.Address, len(info.Epoch.Committee.Members))
@@ -137,6 +160,11 @@ func (sb *Backend) finalizeNative(header *types.Header, db *state.StateDB) (*typ
 			return nil, nil, fmt.Errorf("the notes of the block %d: %w", n, err)
 		}
 		l.SealRoots()
+		// the rotation to the next term is decided at the first block after which no registration for it is possible (once: the flag of
+		// the term is state, and every node decides it at the same block from the same state)
+		if term, decided, accepted := staking.DecideRotation(db, sp, n, l.Live()); decided {
+			sb.logger.Info("The rotation of the term is decided", "term", term, "accepted", accepted, "keys", staking.TermKeyCount(db, term), "live-seats", l.Live(), "block", n)
+		}
 	}
 	if info.Epoch.NextEpochBlock.Uint64() != n {
 		return nil, cfg, nil
@@ -150,10 +178,9 @@ func (sb *Backend) finalizeNative(header *types.Header, db *state.StateDB) (*typ
 		// not reveal are fined
 		staking.EndEpoch(db, sp, sp.EpochOf(n), n, members)
 	}
-	if next, err := core.ZBFTCommitteeOf(db, sb.blockchain.Config(), n+1); err == nil {
-		committee = next
-	} else {
-		sb.logger.Error("The staking gives no committee: the committee of the epoch before stays", "err", err)
+	committee, err = sb.nextCommittee(db, sb.blockchain.Config(), sp, n, committee)
+	if err != nil {
+		return nil, nil, err
 	}
 	if sp.FaultsOn() {
 		// the chain keeps the hash of the committee of the epoch it makes: a proof of the rules says which committee its messages are of
@@ -182,4 +209,39 @@ func (sb *Backend) epochAtBoundary(parent *types.Header, height *big.Int) (*type
 	}
 	info := &types.EpochInfo{EpochBlock: new(big.Int).Set(parent.Number), Epoch: *parent.Epoch.Copy()}
 	return core.ZBFTRecoveryEpoch(sb.blockchain.Config(), info, height.Uint64())
+}
+
+// nameForkKeys applies a recovery fork of a stage B chain: the keys it names (its members when it names none) are the keys of the term of the
+// first block after it.
+func nameForkKeys(db staking.StateDB, sp *staking.Params, f *params.ZBFTRecoveryFork, n uint64) error {
+	named := f.Keys
+	if len(named) == 0 {
+		named = f.Members
+	}
+	keys := make([]staking.NamedKey, len(named))
+	for i, m := range named {
+		keys[i] = staking.NamedKey{Seal: m.Address, BLS: m.ConsensusKey}
+	}
+	return staking.NameKeys(db, sp, sp.TermOf(n+1), keys)
+}
+
+// nextCommittee is the committee of the epoch which starts after the block n, the last of its epoch. On a chain with a staking which gives none
+// it is the committee of the epoch before (the error is logged), except on a stage B chain at the end of a term: there a term with no committee
+// (a refused rotation, or any other reason the keys of the next term cannot be the committee) stops the chain, because the keys of a term which is
+// over would go on sealing, and nobody can be slashed for what they sign. The error then is the error of the block.
+func (sb *Backend) nextCommittee(db staking.StateDB, config *params.ChainConfig, sp *staking.Params, n uint64, current *types.Committee) (*types.Committee, error) {
+	next, err := core.ZBFTCommitteeOf(db, config, n+1)
+	if err == nil {
+		return next, nil
+	}
+	if sp.StageB && (sp.TermOf(n+1) != sp.TermOf(n) || errors.Is(err, staking.ErrRotationRefused) || errors.Is(err, staking.ErrRotationUndecided)) {
+		// once for a height in the log of this line (the engine logs a failed block as well, at each try)
+		if sb.stopLogged.Swap(n) != n {
+			sb.logger.Error("The chain is stopped: the next term has no committee, a recovery fork must name its keys", "block", n, "term", sp.TermOf(n+1),
+				"keys", staking.TermKeyCount(db, sp.TermOf(n+1)), "err", err)
+		}
+		return nil, fmt.Errorf("the committee of the block %d: %w", n+1, err)
+	}
+	sb.logger.Error("The staking gives no committee: the committee of the epoch before stays", "err", err)
+	return current, nil
 }

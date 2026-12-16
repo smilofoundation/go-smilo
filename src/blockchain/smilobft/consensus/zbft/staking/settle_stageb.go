@@ -74,6 +74,7 @@ func SettleStageB(db StateDB, p *Params, height uint64) error {
 	done := db.GetState(Address, slot(kPrune, common.Hash{}, slotDistributed)).Big()
 	pool := RewardPool(db, term)
 	n := termCount(db, term)
+	named := NamedCount(db, term)
 	list := hashOfU64(term)
 	for i := 0; i < SettleChunk && idx < n; i, idx = i+1, idx+1 {
 		seal := common.BytesToAddress(db.GetState(Address, slot(kTermList, list, idx)).Bytes())
@@ -90,6 +91,9 @@ func SettleStageB(db StateDB, p *Params, height uint64) error {
 		v := readPart(db, seal)
 		if r, guilty := guiltyRate(db, seal); guilty {
 			rate = r
+		} else if named > 0 && !IsNamed(db, seal, term) {
+			// a recovery fork named the keys of the term and this one is not among them: neutral (no reward, no silent rate), whatever it
+			// was measured to be before the fork. A fact (guilt, a missed reveal) still counts, a judgement of liveness does not.
 		} else if judged, silent := p.Verdict(v.missed, v.seated); silent {
 			rate = p.SilentBps
 		} else if judged && unit.Sign() > 0 && new(big.Int).Add(done, unit).Cmp(reserve) <= 0 {
@@ -97,6 +101,12 @@ func SettleStageB(db StateDB, p *Params, height uint64) error {
 			// of the last fold)
 			reward.Set(unit)
 			done.Add(done, unit)
+		}
+		// the reveals the key missed in its term are added to its rate (stage A fines the staker for them: here nobody else can be fined, and
+		// the one bit of bias of the seed would be free)
+		if miss := MissedInTerm(db, seal); miss > 0 {
+			rate = addRate(rate, miss, p.SlashRevealBps)
+			db.SetState(Address, slot(kMissTotal, s, 0), common.Hash{})
 		}
 		if rate > bps {
 			rate = bps
@@ -151,7 +161,26 @@ func startSettlementB(db StateDB, p *Params, term uint64) error {
 	return nil
 }
 
+// addRate adds misses * each to a rate, at most the whole balance (10000 basis points; no overflow: each is below 2^14 in a valid config and
+// the product is checked against the cap first).
+func addRate(rate, misses, each uint64) uint64 {
+	if rate >= bps {
+		return bps
+	}
+	if each == 0 {
+		return rate
+	}
+	if misses > (bps-rate)/each+1 {
+		return bps
+	}
+	if r := rate + misses*each; r < bps {
+		return r
+	}
+	return bps
+}
+
 func endSettlementB(db StateDB, verd *stageb.Verdicts, st stageb.Storage, term uint64, pool, reserve, done *big.Int) error {
+	clearNames(db, term)
 	if _, err := verd.Complete(term); err != nil {
 		return fmt.Errorf("the verdict list of the term %d: %w", term, err)
 	}
