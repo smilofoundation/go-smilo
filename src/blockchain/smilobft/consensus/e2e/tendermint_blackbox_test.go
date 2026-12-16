@@ -441,9 +441,16 @@ func blockNumber(client *rpc.Client) (uint64, error) {
 
 func waitForBlock(t *testing.T, nodes []*node, height uint64) {
 	t.Helper()
+	waitForBlockWithin(t, nodes, height, 90*time.Second)
+}
+
+// waitForBlockWithin is waitForBlock with the time of the caller: a chain which runs with a validator down loses a round on every block of
+// that validator, so it needs more than the 90 seconds of the helper for 70 blocks.
+func waitForBlockWithin(t *testing.T, nodes []*node, height uint64, timeout time.Duration) {
+	t.Helper()
 	for i, n := range nodes {
 		n := n
-		eventually(t, 90*time.Second, fmt.Sprintf("block %d on node %d", height, i), func() error {
+		eventually(t, timeout, fmt.Sprintf("block %d on node %d", height, i), func() error {
 			number, err := blockNumber(n.client)
 			if err == nil && number < height {
 				err = fmt.Errorf("at block %d", number)
