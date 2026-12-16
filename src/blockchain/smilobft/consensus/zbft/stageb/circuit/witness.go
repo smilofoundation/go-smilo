@@ -163,14 +163,21 @@ func build(o opts) RegCircuit {
 	}
 
 	// the verdict trees (one leaf each, at an index of their own) and the accumulator (a leaf for each judged slot, at its term)
+	// (a list of a term holds the leaves of the judged keys of that term: two slots of the same term, which the circuit refuses by the
+	// order of the slots, are two leaves of one list, so that no other rule refuses them)
 	var vt [2]*sparse
 	accLeaves := map[uint64]fr.Element{}
 	for i := 0; i < 2; i++ {
 		if !judged[i] {
 			continue
 		}
-		leaf := hf(u(DomVerdict), kh[i], u(reward[i]), u(rate[i]))
-		vt[i] = newSparse(DepthVerdict, map[uint64]fr.Element{uint64(77 + i): leaf})
+		leaves := map[uint64]fr.Element{}
+		for j := 0; j < 2; j++ {
+			if judged[j] && t[j] == t[i] {
+				leaves[uint64(77+j)] = hf(u(DomVerdict), kh[j], u(reward[j]), u(rate[j]))
+			}
+		}
+		vt[i] = newSparse(DepthVerdict, leaves)
 		accLeaves[t[i]] = vt[i].root()
 	}
 	acc := newSparse(DepthAcc, accLeaves)

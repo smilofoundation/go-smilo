@@ -32,6 +32,8 @@ jobs:
         run: |
           GOFLAGS=-mod=mod go test -count=1 ./...
           GOFLAGS=-mod=mod sh mutants.sh
+      - name: Shared genesis config (the race of SetDefaults is seen by the race detector only)
+        run: go test -race -count=1 -run 'SharedConfigIsSafe|SharedAutonityGenesisIsSafe' ./src/blockchain/smilobft/params/
       - name: Byzantine validators (the faulty test build)
         run: go test -tags faulty -timeout 5m ./src/blockchain/smilobft/consensus/sport/smilobftcore/
       - name: Private transactions with blackbox

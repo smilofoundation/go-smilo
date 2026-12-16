@@ -104,7 +104,7 @@ func cases() []struct {
 		}}, false},
 		{"a note root which holds no such note", opts{tweak: func(w *RegCircuit) { w.NoteRoot = 5 }}, false},
 		{"both slots judged, the terms in the wrong order", opts{t0: 6, t1: 5, judgedCount: 8, reward: [2]uint64{10, 7}, newTerm: 9}, false},
-		{"both slots judged, the same term twice", opts{t0: 5, t1: 5, judgedCount: 8, reward: [2]uint64{10, 7}, newTerm: 9}, false},
+		{"both slots judged, the same term twice (both leaves are in the one list of the term)", opts{t0: 5, t1: 5, judgedCount: 8, reward: [2]uint64{10, 7}, newTerm: 9}, false},
 		{"both slots judged, in order (control of the two above)", opts{t0: 5, t1: 6, judgedCount: 8, reward: [2]uint64{10, 7}, newTerm: 9}, true},
 		{"judged count 2^32", opts{tweak: func(w *RegCircuit) { w.JudgedCount = new(big.Int).Lsh(big.NewInt(1), 32) }}, false},
 		{"judged count p-1", opts{tweak: func(w *RegCircuit) { w.JudgedCount = new(big.Int).Sub(fr.Modulus(), big.NewInt(1)) }}, false},
