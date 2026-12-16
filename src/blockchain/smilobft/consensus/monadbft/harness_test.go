@@ -200,6 +200,13 @@ type hub struct {
 	genesis  *types.Block
 	isolated map[int]bool
 	drop     func(from, to int, payload []byte) bool
+	// lagCap, when set, stops a host from making a block more than lagCap blocks above the slowest host. The test network has no
+	// block period (blocks come as fast as the CPU allows) and no downloader, and a quorum is enough: next to a loaded CPU one host
+	// fell tens of blocks behind and the core, which is made to close a gap of a few blocks (SyncSlack is 3: it walks the parents
+	// back, keeps nothing, asks them again forward, one block for each trigger, one request for a hash in 500 ms, at most 128
+	// hashes), did not close it in the 40 seconds of the test. A real node has a block period and the eth downloader. Used by the
+	// tests which wait for all hosts, with no isolated host.
+	lagCap uint64
 }
 
 func (h *hub) deliver(from int, to common.Address, payload []byte) error {
@@ -311,6 +318,10 @@ func (f *fakeHost) mine(quit chan struct{}) {
 		default:
 		}
 		parent := f.headBlock()
+		if c := f.h.lagCap; c > 0 && parent.NumberU64() > f.h.minHead()+c {
+			time.Sleep(2 * time.Millisecond)
+			continue
+		}
 		header := &types.Header{ParentHash: parent.Hash(), Number: new(big.Int).Add(parent.Number(), big.NewInt(1)), GasLimit: 1, Root: parent.Root()}
 		if err := f.b.Prepare(stubChain{h: f}, header); err != nil {
 			time.Sleep(5 * time.Millisecond)
