@@ -117,6 +117,8 @@ type opts struct {
 	evilEq      int64      // the hint of slot 0 answers q+evilEq and the true remainder (the equation of the division does not hold)
 	zeroKey     bool       // the new key hash is zero (an empty slot)
 	evilBigQ    bool       // the hint of slot 0 answers a huge quotient and a wrong remainder with the equation holding modulo p
+	born        uint64     // the birth term of the note, 0 = 3
+	bornBig     *big.Int   // a birth term which is not a term (a field element), for the cases of the range of born
 	feeBig      *big.Int   // a fee above 64 bits (taken from the balance, the new note consistent)
 
 	// tweak changes the witness after it is built. A cheater who changes a public input builds the new note to match, so the cases
@@ -127,8 +129,25 @@ type opts struct {
 }
 
 // build makes the witness of a registration.
-func build(o opts) RegCircuit {
+// facts are what the other circuits need from the note of a witness.
+type facts struct {
+	owner, nf, rho, nk fr.Element
+	afterVerdicts      *big.Int // the balance after the verdicts of the judged slots, before the fee
+	final              *big.Int // after the fee and the cheats of the case
+}
+
+func build(o opts) RegCircuit { a, _ := buildFacts(o); return a }
+
+func buildFacts(o opts) (RegCircuit, facts) {
 	var a RegCircuit
+	bornV := uint64(3)
+	if o.born != 0 {
+		bornV = o.born
+	}
+	bornE := u(bornV)
+	if o.bornBig != nil {
+		bornE = frFromBig(o.bornBig)
+	}
 	nk, rho := u(111), u(222)
 	owner := hf(u(DomOwner), nk)
 	bal := o.bal
@@ -182,7 +201,7 @@ func build(o opts) RegCircuit {
 	}
 	acc := newSparse(DepthAcc, accLeaves)
 
-	oldCommit := hf(u(DomNote), owner, rho, bigU(bal, o.bigBal), u(3), kh[0], u(t[0]), kh[1], u(t[1]))
+	oldCommit := hf(u(DomNote), owner, rho, bigU(bal, o.bigBal), bornE, kh[0], u(t[0]), kh[1], u(t[1]))
 	noteRoot, notePath, noteBits := path(oldCommit, 12345, DepthNote)
 	domain := u(1337)
 	nf := hf(u(DomNullif), nk, rho, domain)
@@ -224,6 +243,7 @@ func build(o opts) RegCircuit {
 		cur = new(big.Int).Sub(new(big.Int).Add(cur, new(big.Int).SetUint64(reward[i])), used)
 	}
 	cur.Mod(cur, fr.Modulus())
+	afterVerdicts := new(big.Int).Set(cur)
 	cur.Sub(cur, new(big.Int).SetUint64(o.fee))
 	if o.feeBig != nil {
 		cur.Sub(cur, o.feeBig)
@@ -256,7 +276,7 @@ func build(o opts) RegCircuit {
 		nkh = 0
 	}
 	rhoOut := hf(u(DomRho), nf, u(0))
-	newCommit := hf(u(DomNote), owner, rhoOut, fr.Element(frFromBig(cur)), u(3), carryKh, u(carryT), u(nkh), u(nt))
+	newCommit := hf(u(DomNote), owner, rhoOut, fr.Element(frFromBig(cur)), bornE, carryKh, u(carryT), u(nkh), u(nt))
 
 	a.Nullifier = bi(nf)
 	if o.wrongNf {
@@ -282,7 +302,7 @@ func build(o opts) RegCircuit {
 	a.NewKeyHash = nkh
 	a.NewTerm = nt
 	a.NewCommit = bi(newCommit)
-	a.Nk, a.Rho, a.Born = bi(nk), bi(rho), u(3)
+	a.Nk, a.Rho, a.Born = bi(nk), bi(rho), bornE
 	if o.bigBal != nil {
 		a.Bal = o.bigBal
 	} else {
@@ -327,7 +347,7 @@ func build(o opts) RegCircuit {
 	if o.tweak != nil {
 		o.tweak(&a)
 	}
-	return a
+	return a, facts{owner: owner, nf: nf, rho: rho, nk: nk, afterVerdicts: afterVerdicts, final: cur}
 }
 
 // commitFor is the new note of a registration of the default note (owner nk 111) with a nullifier nf, a balance and the carried and

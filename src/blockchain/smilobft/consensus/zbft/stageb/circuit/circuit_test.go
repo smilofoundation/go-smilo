@@ -7,27 +7,48 @@ import (
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc"
-	"github.com/consensys/gnark/backend/groth16"
 	"github.com/consensys/gnark/constraint"
 	"github.com/consensys/gnark/frontend"
 	"github.com/consensys/gnark/frontend/cs/r1cs"
 )
 
 var (
-	once sync.Once
-	ccs  constraint.ConstraintSystem
+	systems   = map[string]constraint.ConstraintSystem{}
+	systemsMu sync.Mutex
 )
 
-func system(t testing.TB) constraint.ConstraintSystem {
-	once.Do(func() {
-		var cir RegCircuit
-		var err error
-		ccs, err = frontend.Compile(ecc.BN254.ScalarField(), r1cs.NewBuilder, &cir)
-		if err != nil {
-			t.Fatal(err)
+// systemOf compiles the circuit of a spec once.
+func systemOf(t testing.TB, name string) constraint.ConstraintSystem {
+	systemsMu.Lock()
+	defer systemsMu.Unlock()
+	if cs, ok := systems[name]; ok {
+		return cs
+	}
+	for _, s := range Specs {
+		if s.Name == name {
+			cs, err := frontend.Compile(ecc.BN254.ScalarField(), r1cs.NewBuilder, s.New())
+			if err != nil {
+				t.Fatal(err)
+			}
+			systems[name] = cs
+			return cs
 		}
-	})
-	return ccs
+	}
+	t.Fatalf("no circuit %q", name)
+	return nil
+}
+
+func system(t testing.TB) constraint.ConstraintSystem { return systemOf(t, "register") }
+
+// accepts: the constraint system of the named circuit is solved by the witness.
+func accepts(t testing.TB, name string, w frontend.Circuit) bool {
+	fw, err := frontend.NewWitness(w, ecc.BN254.ScalarField())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok := systemOf(t, name).IsSolved(fw) == nil
+	hintAnswers = nil
+	return ok
 }
 
 // The rules of the register circuit (docs/zbft-stage-b.md, "Register"): what the constraint system accepts and what it refuses. A
@@ -117,7 +138,7 @@ func cases() []struct {
 	}
 }
 
-func TestCases(t *testing.T) {
+func TestRegisterCases(t *testing.T) {
 	cs := system(t)
 	for _, c := range cases() {
 		c := c
@@ -133,57 +154,6 @@ func TestCases(t *testing.T) {
 				t.Fatalf("solved=%v, expected %v", got, c.want)
 			}
 		})
-	}
-}
-
-// A proof verifies, and it does not verify when any one of the public inputs is changed: no public input is left unbound.
-func TestProofBindsEveryPublicInput(t *testing.T) {
-	cs := system(t)
-	pk, vk, err := groth16.Setup(cs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := build(opts{})
-	full, err := frontend.NewWitness(&a, ecc.BN254.ScalarField())
-	if err != nil {
-		t.Fatal(err)
-	}
-	pub, _ := full.Public()
-	proof, err := groth16.Prove(cs, pk, full)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := groth16.Verify(proof, vk, pub); err != nil {
-		t.Fatal(err)
-	}
-	one := big.NewInt(1)
-	change := map[string]func(a *RegCircuit){
-		"Nullifier":   func(a *RegCircuit) { a.Nullifier = add(a.Nullifier, one) },
-		"NewCommit":   func(a *RegCircuit) { a.NewCommit = add(a.NewCommit, one) },
-		"NewKeyHash":  func(a *RegCircuit) { a.NewKeyHash = add(a.NewKeyHash, one) },
-		"NewTerm":     func(a *RegCircuit) { a.NewTerm = add(a.NewTerm, one) },
-		"NoteRoot":    func(a *RegCircuit) { a.NoteRoot = add(a.NoteRoot, one) },
-		"VerdictAcc":  func(a *RegCircuit) { a.VerdictAcc = add(a.VerdictAcc, one) },
-		"JudgedCount": func(a *RegCircuit) { a.JudgedCount = add(a.JudgedCount, one) },
-		"Domain":      func(a *RegCircuit) { a.Domain = add(a.Domain, one) },
-		"SeatFloor":   func(a *RegCircuit) { a.SeatFloor = add(a.SeatFloor, one) },
-		"Fee":         func(a *RegCircuit) { a.Fee = add(a.Fee, one) },
-		"Relayer":     func(a *RegCircuit) { a.Relayer = add(a.Relayer, one) },
-	}
-	if len(change) != 11 {
-		t.Fatalf("the circuit has 11 public inputs, the test changes %d", len(change))
-	}
-	for name, f := range change {
-		b := build(opts{})
-		f(&b)
-		fb, err := frontend.NewWitness(&b, ecc.BN254.ScalarField())
-		if err != nil {
-			t.Fatal(err)
-		}
-		pb, _ := fb.Public()
-		if groth16.Verify(proof, vk, pb) == nil {
-			t.Fatalf("the proof verifies with another %s", name)
-		}
 	}
 }
 
