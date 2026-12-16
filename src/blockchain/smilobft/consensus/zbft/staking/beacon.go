@@ -210,7 +210,10 @@ func EndEpoch(db StateDB, p *Params, epoch, endHeight uint64, members []BeaconMe
 			continue
 		}
 		if p.StageB {
-			continue // no staker to fine or jail (the zero address would take every key of the stage out of the draw): the misses are counted for the settlement
+			// no staker to fine or jail (the zero address would take every key of the stage out of the draw): the misses of the key in its
+			// term are counted, and the settlement adds them to the rate of its verdict
+			db.SetState(Address, slot(kMissTotal, addrHash(members[i].Seal), 0), hashOfU64(MissedInTerm(db, members[i].Seal)+1))
+			continue
 		}
 		AddDebt(db, p, key.Staker, debtReveal, penaltyOf(Stake(db, p, key.Staker), p.SlashRevealBps))
 		if n >= MissLimit {

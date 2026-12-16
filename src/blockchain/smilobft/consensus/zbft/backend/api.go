@@ -17,11 +17,13 @@
 package backend
 
 import (
+	"errors"
 	"fmt"
 
 	"go-smilo/src/blockchain/smilobft/accounts/abi"
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/interfaces"
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/stageb"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -213,6 +215,45 @@ func (api *API) GetPrunedTerms() (uint64, error) {
 		return 0, err
 	}
 	return staking.KeysPruned(db), nil
+}
+
+// RotationInfo is the state of the rotation to a term of a stage B chain.
+type RotationInfo struct {
+	State string `json:"state"` // "accepted", "refused" or "undecided"
+	Keys  uint64 `json:"keys"`  // the keys registered for the term
+	Named uint64 `json:"named"` // the keys a recovery fork named for it (0: none)
+}
+
+// GetRotation is the decision of a stage B chain to rotate to the keys of a term (the term 0 is accepted by definition), the keys registered
+// for it and the keys a recovery fork named for it.
+func (api *API) GetRotation(term uint64) (*RotationInfo, error) {
+	db, err := api.headState()
+	if err != nil {
+		return nil, err
+	}
+	if !api.tendermint.stakingParams().StageB {
+		return nil, errors.New("zbft: the chain is not stage B")
+	}
+	state := "undecided"
+	switch staking.RotationOf(db, term) {
+	case staking.RotationAccepted:
+		state = "accepted"
+	case staking.RotationRefused:
+		state = "refused"
+	}
+	return &RotationInfo{State: state, Keys: staking.TermKeyCount(db, term), Named: staking.NamedCount(db, term)}, nil
+}
+
+// GetJudgedCount is the number of terms of a stage B chain whose verdict list is closed (a term is judged when it is below it).
+func (api *API) GetJudgedCount() (uint64, error) {
+	db, err := api.headState()
+	if err != nil {
+		return 0, err
+	}
+	if !api.tendermint.stakingParams().StageB {
+		return 0, errors.New("zbft: the chain is not stage B")
+	}
+	return stageb.NewVerdicts(stageb.NewStateStorage(db, staking.Address)).JudgedCount(), nil
 }
 
 // GetBeacon is the seed of an epoch and the members who revealed in it so far (the committee is the one of the head).

@@ -16,10 +16,15 @@ func zbftForkKey(f ZBFTRecoveryFork) string {
 	if len(eject) == 0 {
 		eject = nil // "eject": [] in a file and no field in the stored config are the same fork
 	}
+	keys := f.Keys
+	if len(keys) == 0 {
+		keys = nil
+	}
 	raw, _ := json.Marshal(struct {
 		Members []ZBFTRecoveryMember
 		Eject   []common.Address
-	}{f.Members, eject})
+		Keys    []ZBFTRecoveryMember
+	}{f.Members, eject, keys})
 	return string(raw)
 }
 
@@ -93,6 +98,19 @@ func (c *ZBFTConfig) CheckChange(newcfg *ZBFTConfig) error {
 		}
 		if cp.MinSample == 1 {
 			cp.MinSample = 0 // the least sample of one block is the default
+		}
+		if cp.StageB != nil {
+			sb := *cp.StageB // a copy: the config of the caller is not changed
+			if sb.RotationBps == StageBRotationBps {
+				sb.RotationBps = 0
+			}
+			if sb.SettleBlocks == StageBSettle {
+				sb.SettleBlocks = 0
+			}
+			if sb.MinSeats == StageBMinSeats {
+				sb.MinSeats = 0
+			}
+			cp.StageB = &sb
 		}
 		return json.Marshal(&cp)
 	}

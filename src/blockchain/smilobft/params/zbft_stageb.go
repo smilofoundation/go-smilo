@@ -30,6 +30,13 @@ type ZBFTStageB struct {
 	RegMargin uint64 `json:"reg-margin"`
 	// MinSeats is the least number of live seat notes an exit leaves (default 7: the committee of a BFT chain must be possible).
 	MinSeats uint64 `json:"min-seats,omitempty"`
+	// RotationBps is the part of the live seats (basis points) which must have registered a key for a term for the chain to rotate to the
+	// keys of that term, else the chain stops (docs/zbft-stage-b.md, Rotation). Default 6666 (two thirds), at least 5000, at most 10000.
+	RotationBps uint64 `json:"rotation-bps,omitempty"`
+	// SettleBlocks is S of the document: the blocks the settlement of a verdict list is given in the windows of a term (default 1024, the
+	// chunks of 64 keys of the largest list). A chain with fewer keys may say less; if it is too little for the keys of a term the
+	// registration for the term after waits for the verdicts, the rotation is refused and the chain stops: it fails stop, it is not captured.
+	SettleBlocks uint64 `json:"settle-blocks,omitempty"`
 	// ReportReward is what the reporter of an equivocation is paid, in wei (below 2^96), from the pool of the term of the guilty key; 0
 	// (the default): nothing. It must stay below the least penalty of a guilty key (see checkStageB).
 	ReportReward *big.Int `json:"report-reward,omitempty"`
@@ -63,11 +70,26 @@ type ZBFTStageBKey struct {
 }
 
 const (
+	// StageBRotationBps is the default of rotation-bps, StageBMinRotationBps its least value.
+	StageBRotationBps    = 6666
+	StageBMinRotationBps = 5000
+	// StageBMinCommittee is the least number of keys a term must have to be the committee: the least committee the engine runs with.
+	StageBMinCommittee = 4
+	// StageBMaxForkKeys is the most keys a recovery fork names (each is a BLS key checked by every node in the block of the fork).
+	StageBMaxForkKeys = 1024
 	// StageBMinSeats is the least number of live seats of a stage B chain (and the least number of genesis notes).
 	StageBMinSeats = 7
 	// StageBSettle is S of the document: the blocks of the settlement of a verdict list (1,024 chunks of 64 keys).
 	StageBSettle = 1024
 )
+
+// TermOfBlock is the term of a block (the blocks 1 to term-length are the term 0), 0 with no terms.
+func (c *ZBFTConfig) TermOfBlock(height uint64) uint64 {
+	if c.TermLength == 0 || height == 0 {
+		return 0
+	}
+	return (height - 1) / c.TermLength
+}
 
 // StageBOn says whether the chain is stage B.
 func (c *ZBFTConfig) StageBOn() bool { return c != nil && c.StageB != nil }
@@ -78,6 +100,22 @@ func (b *ZBFTStageB) MinSeatsOrDefault() uint64 {
 		return StageBMinSeats
 	}
 	return b.MinSeats
+}
+
+// RotationBpsOrDefault is rotation-bps with its default.
+func (b *ZBFTStageB) RotationBpsOrDefault() uint64 {
+	if b.RotationBps == 0 {
+		return StageBRotationBps
+	}
+	return b.RotationBps
+}
+
+// SettleBlocksOrDefault is settle-blocks with its default.
+func (b *ZBFTStageB) SettleBlocksOrDefault() uint64 {
+	if b.SettleBlocks == 0 {
+		return StageBSettle
+	}
+	return b.SettleBlocks
 }
 
 // the parsed keys of a config, by the hash of their bytes: a node parses the five keys (a subgroup check each) once, not for each call.
@@ -143,14 +181,12 @@ func (c *ZBFTConfig) checkStageB() error {
 		return errors.New("zbft: stage B has no oracle (the votes are by staker address)")
 	case c.SlashRuleBps > 0 || c.InnocenceWindow > 0 || c.AccountabilityRange > 0 || c.AccountabilityDelta > 0:
 		return errors.New("zbft: stage B does not enforce the rules of the paper yet (slash-rule-bps)")
-	case c.JailTerms > 0 || c.SlashRevealBps > 0:
-		return errors.New("zbft: jail-terms and slash-reveal-bps do not apply to stage B (no jail, and the beacon is not built for it yet)")
+	case c.JailTerms > 0:
+		return errors.New("zbft: jail-terms does not apply to stage B (no jail: a missed reveal adds to the rate of the verdict, slash-reveal-bps)")
 	case c.MinSample < MinSilentSample:
 		return fmt.Errorf("zbft: stage B sets all the fees aside, so a reward is paid for the keys judged active: min-sample must be at least %d blocks (the proofs are made by the proposers, and a verdict on a block or two would be theirs)", MinSilentSample)
 	case c.ReporterShareBps > 0:
 		return errors.New("zbft: reporter-share-bps is stage A: the reporter of stage B is paid stage-b.report-reward, a fixed amount")
-	case len(c.RecoveryForks) > 0:
-		return errors.New("zbft: recovery forks are not aware of the notes yet (stage B)")
 	case c.RewardShareBps != 10000:
 		return errors.New("zbft: stage B sets all the fees aside for the pool of the term: reward-share-bps must be 10000")
 	}
@@ -185,10 +221,29 @@ func (c *ZBFTConfig) checkStageB() error {
 	if uint64(len(b.Notes)) < minSeats || len(b.Notes) > stageb.MaxKeys {
 		return fmt.Errorf("zbft: the genesis has %d notes, it needs at least min-seats (%d) and at most %d", len(b.Notes), minSeats, stageb.MaxKeys)
 	}
+	if b.RotationBps != 0 && (b.RotationBps < StageBMinRotationBps || b.RotationBps > 10000) {
+		return fmt.Errorf("zbft: stage-b.rotation-bps %d is %d to 10000 (the default is %d)", b.RotationBps, StageBMinRotationBps, StageBRotationBps)
+	}
+	if b.SettleBlocks > StageBSettle {
+		return fmt.Errorf("zbft: stage-b.settle-blocks %d is 1 to %d", b.SettleBlocks, StageBSettle)
+	}
 	// the windows of a term (docs/zbft-stage-b.md): U + S + F + R_min <= T, with R_min a quarter of the term
-	t, u, f := c.TermLength, c.UnbondingPeriod, c.TermFreezeBlocks()
-	if u+StageBSettle+f+t/4 > t {
-		return fmt.Errorf("zbft: stage B: unbonding-period %d + settlement %d + term-freeze %d + a quarter of the term do not fit in term-length %d", u, StageBSettle, f, t)
+	t, u, f, sb := c.TermLength, c.UnbondingPeriod, c.TermFreezeBlocks(), b.SettleBlocksOrDefault()
+	if u+sb+f+t/4 > t {
+		return fmt.Errorf("zbft: stage B: unbonding-period %d + settlement %d + term-freeze %d + a quarter of the term do not fit in term-length %d", u, sb, f, t)
+	}
+	for i, fk := range c.RecoveryForks {
+		if len(fk.Eject) > 0 {
+			return fmt.Errorf("zbft: recovery fork %d ejects stakers: a stage B chain has none (the fork names keys)", i)
+		}
+		if len(fk.Members) > c.MaxCommittee() || len(fk.Keys) > StageBMaxForkKeys {
+			return fmt.Errorf("zbft: recovery fork %d has more members than the committee (%d) or more keys than a fork may name (%d)", i, c.MaxCommittee(), StageBMaxForkKeys)
+		}
+		// a fork at the end of a term is a fork of a stop: its members are keys of the term which ends (registered, a BLS key is used once)
+		// so the keys of the term which starts are given
+		if c.TermOfBlock(fk.Block+1) != c.TermOfBlock(fk.Block) && len(fk.Keys) == 0 {
+			return fmt.Errorf("zbft: recovery fork %d is at the end of a term: it needs keys (the keys of the next term)", i)
+		}
 	}
 	if b.RegMargin == 0 || b.RegMargin > t/4 {
 		return fmt.Errorf("zbft: stage-b.reg-margin %d is 1 to a quarter of the term (%d)", b.RegMargin, t/4)

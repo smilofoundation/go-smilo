@@ -90,7 +90,9 @@ func ZBFTCommitteeFromMembers(members []staking.Member) (*types.Committee, error
 
 // ZBFTCommitteeOf is the committee of the epoch which starts at `nextBlock`, from the staking state: the stakers (one vote for each
 // seat) on a chain without terms, the keys registered for the term of that block on a chain with terms (one vote each, in the order of
-// their registration, the first MaxCommitteeSize of them). nil if the staking has no committee which a BFT network can run.
+// their registration, the first MaxCommitteeSize of them). On a stage B chain a term after the first has a committee only if its rotation
+// was accepted (staking.ErrRotationRefused, staking.ErrRotationUndecided otherwise: the chain stops). nil if the staking has no
+// committee which a BFT network can run.
 func ZBFTCommitteeOf(db staking.StateDB, config *params.ChainConfig, nextBlock uint64) (*types.Committee, error) {
 	p := ZBFTStakingParams(config)
 	if !config.ZBFT.Terms() {
@@ -102,12 +104,21 @@ func ZBFTCommitteeOf(db staking.StateDB, config *params.ChainConfig, nextBlock u
 	}
 	term := p.TermOf(nextBlock)
 	if p.StageB && term > 0 {
-		// stage B: the keys of a later term are named by anonymous registrations, and the rule which says when a term may rotate to them
-		// (a quorum of the seats registered, else the chain stops: docs/zbft-stage-b.md, Rotation) is not built yet. Until it is, the
-		// committee does not follow them: a handful of keys, or one, would otherwise become the committee.
-		return nil, fmt.Errorf("zbft: stage B has no committee for the term %d yet", term)
+		// stage B: the keys of the term are registered by proofs about notes, and the chain rotates to them only if the rotation was
+		// accepted at the close of the registration (docs/zbft-stage-b.md, Rotation): a quorum of the live seats registered, or a recovery
+		// fork named the keys. Else the term has no committee and the chain stops (the caller returns this error as the error of the block).
+		switch staking.RotationOf(db, term) {
+		case staking.RotationAccepted:
+		case staking.RotationRefused:
+			return nil, fmt.Errorf("zbft: the term %d: %w", term, staking.ErrRotationRefused)
+		default:
+			return nil, fmt.Errorf("zbft: the term %d: %w", term, staking.ErrRotationUndecided)
+		}
 	}
 	keys := staking.TermKeys(db, term)
+	if p.StageB {
+		keys = staking.CommitteeKeys(db, term) // the keys a recovery fork named for the term, when it did
+	}
 	// a key proved guilty of an equivocation, and the keys of a jailed staker, are out of the committee from here on; if that would leave
 	// a committee which a BFT chain cannot have, the chain keeps going with all of them (a penalty is a debt anyway)
 	var clean []staking.TermKey

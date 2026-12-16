@@ -207,7 +207,9 @@ type Backend struct {
 	measure atomic.Bool
 	// rules is true on a chain which enforces the rules of the paper (slash-rule-bps): the messages of the heights of the range are kept in
 	// MsgStore, a rule engine looks for the faults and the node answers the accusations of its keys (rules.go)
-	rules       atomic.Bool
+	rules atomic.Bool
+	// stopLogged is the last height at which the stop of a refused rotation was logged (once for a height: the miner tries again at every head)
+	stopLogged  atomic.Uint64
 	ruleMu      sync.Mutex
 	ruleSent    map[[32]byte]struct{} // the proofs which were sent (by what they accuse)
 	answerSent  map[[32]byte]uint64   // the proofs of innocence which were sent, and the block (by accusation)

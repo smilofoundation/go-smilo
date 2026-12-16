@@ -131,6 +131,23 @@ func Measure(db StateDB, p *Params, height uint64, seals []common.Address, signe
 	}
 }
 
+// DiscardMeasurement drops what the epoch in progress measured: the count of its blocks and the pending misses of the keys (the
+// committee before a recovery fork, whose epoch is not folded). The block last measured stays, so a block is still measured once.
+func DiscardMeasurement(db StateDB, p *Params, seals []common.Address) {
+	if !p.MeasureOn() {
+		return
+	}
+	if last, count := readMeasure(db); count != 0 {
+		writeMeasure(db, last, 0)
+	}
+	for _, seal := range seals {
+		if v := readPart(db, seal); v.pending != 0 {
+			v.pending = 0
+			writePart(db, seal, v)
+		}
+	}
+}
+
 // FoldEpoch ends the epoch whose last block is height: for each seat of its committee the misses of the epoch and the blocks measured
 // are added to its counts, and the active keys of the term are counted again. An epoch in which nothing was measured changes nothing.
 func FoldEpoch(db StateDB, p *Params, height uint64, seals []common.Address) {

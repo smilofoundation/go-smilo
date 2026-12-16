@@ -1152,6 +1152,11 @@ type ZBFTRecoveryFork struct {
 	Block   uint64               `json:"block"`
 	Members []ZBFTRecoveryMember `json:"members"` // one, or at least four
 	Eject   []common.Address     `json:"eject,omitempty"`
+	// Keys (stage B only) are the keys the fork names for the term of the first block after it, and which are its keys for every later
+	// epoch of it (the committee is drawn from them): one, or at least four. Empty: the members (a fork inside a term, whose members are
+	// keys of that term). A fork at the end of a term (the stop of a refused rotation) needs them: its members are keys of the term which
+	// ends, and the committee of the term which starts is made of other keys.
+	Keys []ZBFTRecoveryMember `json:"keys,omitempty"`
 }
 
 // ZBFTRecoveryMember is a member of the committee of a recovery: the seal address of its term key and its BLS key (48 bytes).
@@ -1371,6 +1376,27 @@ func (c *ZBFTConfig) Check() error {
 					return fmt.Errorf("zbft: recovery fork %d: the key of %s is not a BLS public key: %w", i, m.Address.Hex(), err)
 				}
 				keys[string(m.ConsensusKey)] = true
+			}
+			if len(f.Keys) > 0 {
+				if c.StageB == nil {
+					return fmt.Errorf("zbft: recovery fork %d has keys: they are stage B (a stage A fork names members and ejects stakers)", i)
+				}
+				if n := len(f.Keys); n != 1 && n < 4 {
+					return fmt.Errorf("zbft: recovery fork %d has %d keys, a BFT network needs one or at least four", i, n)
+				}
+				for _, m := range f.Keys {
+					if m.Address == (common.Address{}) || seen[m.Address] {
+						return fmt.Errorf("zbft: recovery fork %d lists the address %s twice (members and keys are different keys) or the zero address", i, m.Address.Hex())
+					}
+					seen[m.Address] = true
+					if len(m.ConsensusKey) != 48 || keys[string(m.ConsensusKey)] {
+						return fmt.Errorf("zbft: recovery fork %d: the key of %s is not 48 bytes or is used twice", i, m.Address.Hex())
+					}
+					if _, err := blst.PublicKeyFromBytes(m.ConsensusKey); err != nil {
+						return fmt.Errorf("zbft: recovery fork %d: the key of %s is not a BLS public key: %w", i, m.Address.Hex(), err)
+					}
+					keys[string(m.ConsensusKey)] = true
+				}
 			}
 		}
 	}

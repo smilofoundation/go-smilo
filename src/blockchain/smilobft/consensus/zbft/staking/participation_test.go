@@ -127,3 +127,34 @@ func TestFoldTracksTheActiveKeysAcrossEpochs(t *testing.T) {
 	epoch(31, seals[1:], seals[2], 0) // epoch 4, all there: the key 1 has missed 20 of 40: back to half, active
 	require.Equal(t, uint64(5), Eligible(db, 0))
 }
+
+// A recovery fork drops what the epoch measured before it: the count and the pending misses of the committee which is gone. The block last
+// measured stays (a block is measured once), the folded counts of earlier epochs stay, and the next epoch counts its own blocks only.
+func TestDiscardMeasurementAtAFork(t *testing.T) {
+	db, p, seals := newMem(), partParams(), sealsOf(4)
+	absent3 := func(i int) bool { return i != 3 }
+	for h := uint64(1); h <= 10; h++ {
+		Measure(db, p, h, seals, absent3)
+	}
+	FoldEpoch(db, p, 10, seals) // the first epoch: key 3 missed 10 of 10
+	for h := uint64(11); h <= 14; h++ {
+		Measure(db, p, h, seals, absent3)
+	}
+	require.Equal(t, uint64(4), Measured(db))
+	_, _, pend := Participation(db, seals[3])
+	require.Equal(t, uint64(4), pend)
+
+	DiscardMeasurement(db, p, seals)
+	require.Equal(t, uint64(0), Measured(db))
+	m, s, pend := Participation(db, seals[3])
+	require.Equal(t, [3]uint64{10, 10, 0}, [3]uint64{m, s, pend}, "the folded counts stay, the pending misses go")
+	Measure(db, p, 14, seals, absent3) // the block last measured is not measured again
+	require.Equal(t, uint64(0), Measured(db))
+	// nothing measured: the fold of the epoch changes nothing, and a chain which does not measure writes nothing
+	FoldEpoch(db, p, 20, seals)
+	m, s, _ = Participation(db, seals[3])
+	require.Equal(t, [2]uint64{10, 10}, [2]uint64{m, s})
+	off := *p
+	off.RewardShareBps, off.SilentBps = 0, 0
+	DiscardMeasurement(db, &off, seals)
+}
