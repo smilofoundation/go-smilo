@@ -19,6 +19,7 @@ package fetcher
 import (
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"math/big"
 	"math/rand"
 	"slices"
@@ -29,6 +30,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/mclock"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/holiman/uint256"
+	"github.com/stretchr/testify/require"
 	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/crypto/kzg4844"
@@ -91,7 +93,7 @@ type txFetcherTest struct {
 // and deterministic randomness.
 func newTestTxFetcher() *TxFetcher {
 	return NewTxFetcher(
-	nil,
+		nil,
 		func(common.Hash, byte) error { return nil },
 		func(txs []*types.Transaction) []error {
 			return make([]error, len(txs))
@@ -2548,5 +2550,51 @@ func TestTransactionForgotten(t *testing.T) {
 	// Verify final cache state
 	if size := fetcher.underpriced.Len(); size != 1 {
 		t.Errorf("wrong final underpriced cache size: got %d, want 1", size)
+	}
+}
+
+// A peer which relays an anonymous operation of a stage B chain which is wrong whatever the state is (coin, too little gas, a calldata
+// which does not decode) is dropped: no honest node relays one, its own pool refuses it. A refusal which depends on the state (a spent
+// nullifier, a full pool, a nonce gap) is nobody's fault and the peer stays.
+func TestTransactionFetcherDropsRelayersOfMalformedAnonymousOperations(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		drop bool
+	}{
+		"malformed":         {fmt.Errorf("%w: %w", txpool.ErrAnonMalformed, errors.New("coin")), true},
+		"full pool":         {txpool.ErrAnonPoolFull, false},
+		"gapped":            {txpool.ErrAnonGapped, false},
+		"underpriced":       {txpool.ErrAnonUnderpriced, false},
+		"another rejection": {errors.New("nonce too low"), false},
+	} {
+		tc := tc
+		t.Run(name, func(t *testing.T) {
+			drop := make(chan string, 1)
+			f := NewTxFetcher(
+				nil,
+				func(common.Hash, byte) error { return nil },
+				func(txs []*types.Transaction) []error {
+					errs := make([]error, len(txs))
+					for i := range errs {
+						errs[i] = tc.err
+					}
+					return errs
+				},
+				func(string, []common.Hash) error { return nil },
+				func(peer string) { drop <- peer },
+				nil,
+			)
+			f.Start()
+			defer f.Stop()
+			// (a broadcast: a direct delivery nobody asked for is left before the check of the violation)
+			require.NoError(t, f.Enqueue("A", []*types.Transaction{testTxs[0]}, false))
+			select {
+			case peer := <-drop:
+				require.True(t, tc.drop, "the peer %s was dropped", peer)
+				require.Equal(t, "A", peer)
+			case <-time.After(300 * time.Millisecond):
+				require.False(t, tc.drop, "the peer was not dropped")
+			}
+		})
 	}
 }

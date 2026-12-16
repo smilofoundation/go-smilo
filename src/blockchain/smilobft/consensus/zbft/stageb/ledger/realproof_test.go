@@ -158,3 +158,42 @@ func TestRealProofsBondAndUnshield(t *testing.T) {
 		NoteRoot: fixtureInput(t, "unshield", "NoteRoot"), Amount: big.NewInt(400_000), Address: common.HexToAddress("0x1"), Proof: uf.proof(t)}, relayer)
 	requireIs(t, err, ErrProof)
 }
+
+// The pre-pass and the execution make the same statement: with the real keys, the proof which Prepare verified is found in the cache when
+// the operation runs (the number of pairing checks does not grow), and a proof for another relayer is not found there and fails.
+func TestPreparedProofsAreFoundByTheExecution(t *testing.T) {
+	_, l, _ := realEnv(t)
+	keys := l.v.(*stageb.Keys)
+	relayer := common.HexToAddress("0xabc")
+	uf := readFixture(t, "unshield")
+	to := common.BytesToAddress(unhex(t, "deadbeef0102030405060708090a0b0c0d0e0f10"))
+	amount := make([]byte, 32)
+	big.NewInt(400_000).FillBytes(amount)
+	body := append(append(append(append(fixtureInput(t, "unshield", "Nullifier").Bytes(), fixtureInput(t, "unshield", "NewChange").Bytes()...),
+		fixtureInput(t, "unshield", "NoteRoot").Bytes()...), amount...), to.Bytes()...)
+	pb := append(append(unhex(t, uf.A), unhex(t, uf.B)...), unhex(t, uf.C)...)
+	body = append(body, pb...)
+
+	before := keys.Checks()
+	check, err := l.Prepare(OpUnshield, body, relayer, 10)
+	require.NoError(t, err)
+	require.Equal(t, before, keys.Checks(), "Prepare reads the state and verifies nothing")
+	require.NoError(t, check())
+	require.Equal(t, before+1, keys.Checks())
+
+	args, err := DecodeUnshield(body)
+	require.NoError(t, err)
+	_, err = l.Unshield(args, relayer)
+	require.NoError(t, err)
+	require.Equal(t, before+1, keys.Checks(), "the execution found the statement in the cache")
+
+	// another relayer is another statement: not in the cache, and the proof does not verify
+	_, l2, _ := realEnv(t)
+	keys2 := l2.v.(*stageb.Keys)
+	check, err = l2.Prepare(OpUnshield, body, common.HexToAddress("0xabd"), 10)
+	require.NoError(t, err)
+	require.Error(t, check())
+	require.Equal(t, uint64(1), keys2.Checks())
+	require.Error(t, check())
+	require.Equal(t, uint64(2), keys2.Checks())
+}

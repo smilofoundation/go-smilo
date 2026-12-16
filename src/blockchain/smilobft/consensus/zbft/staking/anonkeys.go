@@ -1,9 +1,12 @@
 package staking
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math/big"
+	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -48,6 +51,50 @@ func AnonKeyMessage(chainID *big.Int, term uint64, seal common.Address, bls []by
 // stage A key is a non-zero address, a stage B key has none).
 var anonMarker = common.BigToHash(big.NewInt(1))
 
+// The proofs of possession which verified, by the hash of (key, proof, message): the check is a pairing (about a millisecond) and a node
+// meets the same proof in the pool, in the pre-pass of a block and in the block. Only successes are kept (a failure is checked again), and
+// the answer for a given (key, proof, message) never changes, so the cache only saves time.
+var (
+	popMu    sync.Mutex
+	popCache = map[[32]byte]struct{}{}
+)
+
+const popCacheSize = 16384
+
+func popKey(bls, pop, msg []byte) [32]byte {
+	h := sha256.New()
+	for _, b := range [][]byte{bls, pop, msg} {
+		var n [8]byte
+		binary.BigEndian.PutUint64(n[:], uint64(len(b)))
+		h.Write(n[:])
+		h.Write(b)
+	}
+	var k [32]byte
+	copy(k[:], h.Sum(nil))
+	return k
+}
+
+func popVerified(bls, pop, msg []byte) bool {
+	k := popKey(bls, pop, msg)
+	popMu.Lock()
+	defer popMu.Unlock()
+	_, ok := popCache[k]
+	return ok
+}
+
+func popRemember(bls, pop, msg []byte) {
+	k := popKey(bls, pop, msg)
+	popMu.Lock()
+	defer popMu.Unlock()
+	if len(popCache) >= popCacheSize {
+		for old := range popCache { // a cache: any entry may go
+			delete(popCache, old)
+			break
+		}
+	}
+	popCache[k] = struct{}{}
+}
+
 // checkAnonKey verifies the two proofs of a key and that neither of its keys was registered before. withSealSig is false for the genesis.
 func checkAnonKey(db StateDB, p *Params, term uint64, nullifier, newCommit common.Hash, relayer common.Address, in AnonKey, withSealSig bool) error {
 	if len(in.BLS) != blst.BLSPubkeyLength || len(in.POP) != blst.BLSSignatureLength || (withSealSig && len(in.SealSig) != 65) {
@@ -62,23 +109,27 @@ func checkAnonKey(db StateDB, p *Params, term uint64, nullifier, newCommit commo
 	if db.GetState(Address, slot(kKeyOwner, common.BytesToHash(crypto.Keccak256(in.BLS)), 0)) != (common.Hash{}) {
 		return ErrKeyUsed
 	}
-	pub, err := blst.PublicKeyFromBytes(in.BLS)
-	if err != nil {
-		return ErrBadKey
-	}
-	sig, err := blst.SignatureFromBytes(in.POP)
-	if err != nil || sig.IsZero() {
-		return ErrBadPOP
-	}
 	msg := AnonKeyMessage(p.ChainID, term, in.Seal, in.BLS, nullifier, newCommit, relayer)
-	if !sig.POPVerify(pub, msg) {
-		return ErrBadPOP
-	}
+	// the signature of the seal key goes first: a recovery of a secp256k1 key is cheaper than the pairing of the proof of possession
 	if withSealSig {
 		pk, err := crypto.SigToPub(crypto.Keccak256(msg), in.SealSig)
 		if err != nil || crypto.PubkeyToAddress(*pk) != in.Seal {
 			return ErrBadSealSig
 		}
+	}
+	if !popVerified(in.BLS, in.POP, msg) {
+		pub, err := blst.PublicKeyFromBytes(in.BLS)
+		if err != nil {
+			return ErrBadKey
+		}
+		sig, err := blst.SignatureFromBytes(in.POP)
+		if err != nil || sig.IsZero() {
+			return ErrBadPOP
+		}
+		if !sig.POPVerify(pub, msg) {
+			return ErrBadPOP
+		}
+		popRemember(in.BLS, in.POP, msg)
 	}
 	return nil
 }

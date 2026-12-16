@@ -3,6 +3,7 @@ package vm
 import (
 	"errors"
 	"math/big"
+	"sync"
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
@@ -23,6 +24,7 @@ import (
 type stageBFake struct {
 	fail  error
 	calls [][]*big.Int
+	mu    sync.Mutex // the pre-pass calls it from several goroutines
 }
 
 func (f *stageBFake) take(in interface{ Vector() ([]*big.Int, error) }) error {
@@ -30,7 +32,9 @@ func (f *stageBFake) take(in interface{ Vector() ([]*big.Int, error) }) error {
 	if err != nil {
 		return err
 	}
+	f.mu.Lock()
 	f.calls = append(f.calls, v)
+	f.mu.Unlock()
 	return f.fail
 }
 func (f *stageBFake) VerifyRegister(p *stageb.Proof, in *stageb.RegisterInputs) error {
@@ -197,10 +201,21 @@ func TestStageBRefusals(t *testing.T) {
 	for _, tc := range tries {
 		before, balance := c.root(), c.db.GetBalance(user).ToBig().Int64()
 		out, left, err := c.evm(10, user, 1).Call(user, staking.Address, tc.input, tc.gas, uint256.NewInt(tc.value), false)
-		if tc.oog {
+		anon := len(tc.input) > 0 && IsAnonymousOp(tc.input[0]) && tc.input[0] != 0
+		switch {
+		case tc.oog && anon:
+			// the gas below the cost of an anonymous operation makes the transaction invalid (and the gas error of the estimator)
+			requireIs(t, err, ErrAnonInvalid, tc.name)
+			requireIs(t, err, ErrAnonGas, tc.name)
+			requireIs(t, err, ErrAnonMalformed, tc.name)
+		case tc.oog:
 			require.Equal(t, ErrOutOfGas, err, tc.name)
 			require.Zero(t, left)
-		} else {
+		case anon:
+			// an anonymous operation which fails, called by a transaction, is an invalid transaction, not a reverted call
+			requireIs(t, err, ErrAnonInvalid, tc.name)
+			require.Contains(t, err.Error(), tc.want, tc.name)
+		default:
 			require.Equal(t, ErrExecutionReverted, err, tc.name)
 			require.Contains(t, string(out), tc.want, tc.name)
 			require.Greater(t, left, uint64(0), tc.name)
@@ -280,7 +295,7 @@ func TestStageBUnshieldPays(t *testing.T) {
 	require.Equal(t, stageBNullifierTopic, logs[1].Topics[0])
 	// the nullifier is spent: again, it is refused
 	_, _, err = c.evm(10, relayer, 2).Call(relayer, staking.Address, in, 3_000_000, uint256.NewInt(0), false)
-	require.Equal(t, ErrExecutionReverted, err)
+	requireIs(t, err, ErrAnonInvalid)
 	require.Equal(t, int64(300), c.db.GetBalance(to).ToBig().Int64())
 
 	// the account holds less than the notes say (it cannot, but the check is made): nothing is paid and nothing is kept
@@ -288,9 +303,9 @@ func TestStageBUnshieldPays(t *testing.T) {
 	before := c.root()
 	in2 := append([]byte(nil), in...)
 	copy(in2[1:33], el(902))
-	out, _, err = c.evm(10, relayer, 3).Call(relayer, staking.Address, in2, 3_000_000, uint256.NewInt(0), false)
-	require.Equal(t, ErrExecutionReverted, err)
-	require.Contains(t, string(out), "holds less coin")
+	_, _, err = c.evm(10, relayer, 3).Call(relayer, staking.Address, in2, 3_000_000, uint256.NewInt(0), false)
+	requireIs(t, err, ErrAnonInvalid)
+	require.Contains(t, err.Error(), "holds less coin")
 	require.Equal(t, before, c.root())
 }
 
@@ -306,3 +321,9 @@ func TestStageBOpsDoNotExistOnStageA(t *testing.T) {
 }
 
 func rhoOf(e fr.Element) *big.Int { return e.BigInt(new(big.Int)) }
+
+// requireIs is require.ErrorIs (the vendored testify is older and has none).
+func requireIs(t testing.TB, err, target error, msg ...interface{}) {
+	t.Helper()
+	require.True(t, errors.Is(err, target), "%v is not %v %v", err, target, msg)
+}

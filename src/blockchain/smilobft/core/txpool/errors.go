@@ -84,4 +84,13 @@ var (
 
 	// ErrKZGVerificationError is returned when a KZG proof was not verified correctly.
 	ErrKZGVerificationError = errors.New("KZG verification error")
+
+	// The errors of the anonymous operations of a stage B chain (docs/zbft-stage-b.md, the carrier). ErrAnonMalformed is a transaction which
+	// is wrong whatever the state is (coin, gas below the cost of the operation, a calldata which does not decode): a peer which relays one
+	// is dropped. The others depend on the state, so no peer is blamed for them.
+	ErrAnonMalformed   = errors.New("malformed anonymous operation")
+	ErrBlobToStaking   = errors.New("a blob transaction to the reserved account of a stage B chain")
+	ErrAnonGapped      = errors.New("an anonymous operation must be executable now (no nonce gap)")
+	ErrAnonPoolFull    = errors.New("the pool holds as many anonymous operations of this lane as it keeps, and this one pays no more than the cheapest")
+	ErrAnonUnderpriced = errors.New("an anonymous operation with this nullifier is pooled and this one does not pay the price bump")
 )

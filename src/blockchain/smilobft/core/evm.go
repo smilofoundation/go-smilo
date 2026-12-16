@@ -96,6 +96,7 @@ func NewEVMTxContext(msg *Message) vm.TxContext {
 		GasPrice:   new(big.Int).Set(msg.GasPrice),
 		BlobHashes: msg.BlobHashes,
 		Nonce:      msg.Nonce,
+		Simulated:  msg.SkipNonceChecks,
 	}
 	if msg.BlobGasFeeCap != nil {
 		ctx.BlobFeeCap = new(big.Int).Set(msg.BlobGasFeeCap)

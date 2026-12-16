@@ -1,9 +1,12 @@
 package stageb
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math/big"
+	"sync"
+	"sync/atomic"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
 	"github.com/ethereum/go-ethereum/common"
@@ -146,7 +149,20 @@ const (
 // proof is verified under the key of its operation only (tests refuse each proof under each other key).
 type Keys struct {
 	register, deposit, exit, bond, unshield *VerifyingKey
+
+	// The statements which verified, by the hash of (the key, the proof, the public inputs): a node meets the same proof in the pool, in the
+	// pre-pass of a block and in the block, and a check is a pairing product (3 ms). Only successes are kept (a failure is checked again), and
+	// the answer for a statement never changes, so the cache saves time and nothing else.
+	mu       sync.Mutex
+	verified map[[32]byte]struct{}
+	checks   atomic.Uint64 // the pairing checks done (for the tests)
 }
+
+// VerifiedCacheSize is how many verified statements a key set keeps (a block holds at most 32 operations; a pool a few blocks of them).
+const VerifiedCacheSize = 16384
+
+// Checks is the number of pairing checks the keys made (a cache hit makes none).
+func (k *Keys) Checks() uint64 { return k.checks.Load() }
 
 // NewKeys checks and holds the keys.
 func NewKeys(register, deposit, exit, bond, unshield *VerifyingKey) (*Keys, error) {
@@ -168,13 +184,13 @@ func NewKeys(register, deposit, exit, bond, unshield *VerifyingKey) (*Keys, erro
 			}
 		}
 	}
-	return &Keys{register, deposit, exit, bond, unshield}, nil
+	return &Keys{register: register, deposit: deposit, exit: exit, bond: bond, unshield: unshield, verified: map[[32]byte]struct{}{}}, nil
 }
 
 // ErrNilArgument is returned for a nil key set, proof or inputs: a node which validates a block must not panic.
 var ErrNilArgument = errors.New("stageb: a nil key set, proof or inputs")
 
-func (k *Keys) verify(v *VerifyingKey, p *Proof, in interface{ Vector() ([]*big.Int, error) }) error {
+func (k *Keys) verify(circuit byte, v *VerifyingKey, p *Proof, in interface{ Vector() ([]*big.Int, error) }) error {
 	if k == nil || v == nil {
 		return ErrNilArgument
 	}
@@ -182,36 +198,92 @@ func (k *Keys) verify(v *VerifyingKey, p *Proof, in interface{ Vector() ([]*big.
 	if err != nil {
 		return err
 	}
-	return v.Verify(p, vec)
+	id, ok := statementID(circuit, p, vec)
+	if ok {
+		k.mu.Lock()
+		_, hit := k.verified[id]
+		k.mu.Unlock()
+		if hit {
+			return nil
+		}
+	}
+	k.checks.Add(1)
+	if err := v.Verify(p, vec); err != nil {
+		return err
+	}
+	if ok {
+		k.remember(id)
+	}
+	return nil
+}
+
+// remember keeps a verified statement; when the cache is full an entry goes (a cache: any entry may).
+func (k *Keys) remember(id [32]byte) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.verified == nil {
+		k.verified = map[[32]byte]struct{}{}
+	}
+	if len(k.verified) >= VerifiedCacheSize {
+		for old := range k.verified {
+			delete(k.verified, old)
+			break
+		}
+	}
+	k.verified[id] = struct{}{}
+}
+
+// statementID is the identity of a statement for the cache: the circuit (the five keys of a set are distinct, checked by NewKeys, and a set
+// has its own cache), the three points of the proof in their canonical encoding and the inputs. ok is false for a proof or inputs which are not well formed (such a
+// statement is verified, and refused, without the cache).
+func statementID(circuit byte, p *Proof, vec []*big.Int) (id [32]byte, ok bool) {
+	if p == nil || p.A == nil || p.B == nil || p.C == nil {
+		return id, false
+	}
+	h := sha256.New()
+	h.Write([]byte{circuit})
+	h.Write(p.A.Marshal())
+	h.Write(p.B.Marshal())
+	h.Write(p.C.Marshal())
+	for _, x := range vec {
+		if x == nil || x.Sign() < 0 || x.BitLen() > 256 {
+			return id, false
+		}
+		var b [32]byte
+		x.FillBytes(b[:])
+		h.Write(b[:])
+	}
+	copy(id[:], h.Sum(nil))
+	return id, true
 }
 
 func (k *Keys) VerifyRegister(p *Proof, in *RegisterInputs) error {
 	if k == nil || in == nil {
 		return ErrNilArgument
 	}
-	return k.verify(k.register, p, in)
+	return k.verify(0, k.register, p, in)
 }
 func (k *Keys) VerifyDeposit(p *Proof, in *DepositInputs) error {
 	if k == nil || in == nil {
 		return ErrNilArgument
 	}
-	return k.verify(k.deposit, p, in)
+	return k.verify(1, k.deposit, p, in)
 }
 func (k *Keys) VerifyExit(p *Proof, in *ExitInputs) error {
 	if k == nil || in == nil {
 		return ErrNilArgument
 	}
-	return k.verify(k.exit, p, in)
+	return k.verify(2, k.exit, p, in)
 }
 func (k *Keys) VerifyBond(p *Proof, in *BondInputs) error {
 	if k == nil || in == nil {
 		return ErrNilArgument
 	}
-	return k.verify(k.bond, p, in)
+	return k.verify(3, k.bond, p, in)
 }
 func (k *Keys) VerifyUnshield(p *Proof, in *UnshieldInputs) error {
 	if k == nil || in == nil {
 		return ErrNilArgument
 	}
-	return k.verify(k.unshield, p, in)
+	return k.verify(4, k.unshield, p, in)
 }

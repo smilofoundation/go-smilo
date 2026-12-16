@@ -179,11 +179,42 @@ func sealersOf(t *testing.T, n *node, from, to uint64) map[common.Address]bool {
 // A stage B chain runs its term 0 (the committee is the four keys of the notes of the genesis, the beacon reveals, the rotation is
 // decided at the close of the registration) and when nobody registered a key for the term 1 the rotation is refused: the chain does not
 // go on with the keys of a term which is over, it stops at the last block of the term, on every node, and stays there.
+// A node of a stage B chain refuses a transaction which holds an anonymous operation that cannot be in a block (docs/zbft-stage-b.md, the
+// carrier), at the door: through the real pool of a real process, with the answer of the rule. Each call is sent once with its gas given, so no
+// estimation goes before it. The chain goes on (the caller waits for the next heights).
+func requireJunkAnonymousOperationsRefused(t *testing.T, n *node) {
+	t.Helper()
+	send := func(data []byte, value string) error {
+		var hash common.Hash
+		return n.client.Call(&hash, "eth_sendTransaction", map[string]interface{}{
+			"from": n.address.Hex(), "to": staking.Address.Hex(), "gas": hexutil.EncodeUint64(3_000_000), "gasPrice": "0x0", "value": value, "data": hexutil.Encode(data),
+		})
+	}
+	// an unshield: the nullifier, the change, a root, an amount, an address and a proof of zeros (no proof which verifies, and no state which holds)
+	body := append([]byte{0x14}, common.BigToHash(big.NewInt(1)).Bytes()...)
+	body = append(body, common.BigToHash(big.NewInt(2)).Bytes()...)
+	body = append(body, common.Hash{}.Bytes()...)
+	body = append(body, common.BigToHash(big.NewInt(1)).Bytes()...)
+	body = append(body, common.HexToAddress("0xcafe").Bytes()...)
+	body = append(body, make([]byte, 256)...)
+
+	err := send(body[:len(body)-1], "0x0")
+	require.Error(t, err, "a calldata which does not decode")
+	require.Contains(t, err.Error(), "malformed anonymous operation")
+	err = send(body, "0x1")
+	require.Error(t, err, "a coin with an anonymous operation")
+	require.Contains(t, err.Error(), "malformed anonymous operation")
+	err = send(body, "0x0")
+	require.Error(t, err, "a proof which does not verify")
+	require.Contains(t, err.Error(), "anonymous operation")
+}
+
 func TestZBFTStageBStopsWhenNobodyRegisters(t *testing.T) {
 	nw, nodes := startStageBNetwork(t)
 	require.Equal(t, "undecided", rotationOf(t, nw.nodes[0], 1).State)
 	require.Equal(t, "accepted", rotationOf(t, nw.nodes[0], 0).State)
 	waitFor(t, nw.nodes, 70)
+	requireJunkAnonymousOperationsRefused(t, nw.nodes[0])
 	// the registration closed at the block 61: the decision was taken at the block 60, from zero keys of seven live seats
 	for i, n := range nw.nodes {
 		info := rotationOf(t, n, 1)

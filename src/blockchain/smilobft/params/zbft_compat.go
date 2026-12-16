@@ -107,6 +107,12 @@ func (c *ZBFTConfig) CheckChange(newcfg *ZBFTConfig) error {
 			if sb.SettleBlocks == StageBSettle {
 				sb.SettleBlocks = 0
 			}
+			if sb.AnonRegisters == StageBAnonRegisters {
+				sb.AnonRegisters = 0
+			}
+			if sb.AnonOther == StageBAnonOther {
+				sb.AnonOther = 0
+			}
 			if sb.MinSeats == StageBMinSeats {
 				sb.MinSeats = 0
 			}
