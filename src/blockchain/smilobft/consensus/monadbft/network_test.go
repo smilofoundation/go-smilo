@@ -41,6 +41,7 @@ func TestHappyPath(t *testing.T) {
 		n := n
 		t.Run(string(rune('0'+n))+" validators", func(t *testing.T) {
 			h := newNetwork(t, n)
+			h.lagCap = 3
 			h.startAll(t)
 			waitFor(t, "20 blocks", 40*time.Second, func() bool { return h.minHead() >= 20 })
 			upto := h.sameChains(t, all(n), 3)
