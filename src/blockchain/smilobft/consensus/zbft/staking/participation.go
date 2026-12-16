@@ -31,7 +31,7 @@ const (
 
 // MeasureOn reports whether the chain measures the participation of the keys (it needs terms and a reward or a penalty to apply it to).
 func (p *Params) MeasureOn() bool {
-	return p.TermLength > 0 && (p.RewardShareBps > 0 || p.SilentBps > 0)
+	return p.TermLength > 0 && !p.StageB && (p.RewardShareBps > 0 || p.SilentBps > 0)
 }
 
 func (p *Params) minSample() uint64 {

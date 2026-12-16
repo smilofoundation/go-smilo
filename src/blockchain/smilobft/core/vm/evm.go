@@ -112,6 +112,12 @@ type TxContext struct {
 	GasPrice   *big.Int       // Provides information for GASPRICE (and is used to zero the basefee if NoBaseFee is set)
 	BlobHashes []common.Hash  // Provides information for BLOBHASH
 	BlobFeeCap *big.Int       // Is used to zero the blobbasefee if NoBaseFee is set
+
+	// go-smilo, ZBFT stage B: the nonce of the transaction (the nonce of the message, not the one of the state: an account with a
+	// delegation changes its state nonce before the call), and how many deposits the transaction made (the index in the rho of a
+	// deposit). Both are part of the TxContext, so Reset clears the counter with the transaction.
+	Nonce    uint64
+	Deposits uint64
 }
 
 // EVM is the Ethereum Virtual Machine base object and provides

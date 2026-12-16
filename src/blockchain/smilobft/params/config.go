@@ -1142,6 +1142,9 @@ type ZBFTConfig struct {
 	// Stakers are the stakers of the genesis block. Their coin is the balance of the staking account of the genesis (seats x
 	// seat size, taken from nothing: it is the initial stake), so the alloc of the genesis must not give coin to it.
 	Stakers []ZBFTStaker `json:"stakers"`
+
+	// StageB makes the chain stage B (zbft_stageb.go); nil: stage A.
+	StageB *ZBFTStageB `json:"stage-b,omitempty"`
 }
 
 // ZBFTRecoveryFork replaces the committee from its Block to the end of the epoch which holds it, and jails the stakers it lists.
@@ -1376,6 +1379,9 @@ func (c *ZBFTConfig) Check() error {
 	}
 	if c.SeatSize == nil || c.SeatSize.Sign() <= 0 {
 		return errors.New("zbft: seat-size is needed (the coin of one seat, in wei)")
+	}
+	if c.StageB != nil {
+		return c.checkStageB()
 	}
 	if n := len(c.Stakers); n != 1 && n < 4 {
 		return fmt.Errorf("zbft: the genesis needs one staker or at least four, it has %d", n)

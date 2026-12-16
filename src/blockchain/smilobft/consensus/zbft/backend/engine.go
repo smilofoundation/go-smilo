@@ -808,6 +808,11 @@ func (sb *Backend) checkPayout(header *types.Header, db *state.StateDB) error {
 	if !sb.zbft.Terms() || len(header.ProposerSeal) == 0 {
 		return nil
 	}
+	if sb.zbft.StageBOn() {
+		// the key of a stage B seat has no staker: the fees of a block go to the pool of the term (reward-share-bps 10000), whatever the
+		// coinbase says, so there is no payout to check
+		return nil
+	}
 	signer, err := types.ECRecover(header)
 	if err != nil {
 		return err

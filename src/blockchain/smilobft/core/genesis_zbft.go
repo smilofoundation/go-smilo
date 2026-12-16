@@ -10,6 +10,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/draw"
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/stageb/ledger"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/tracing"
@@ -57,6 +58,14 @@ func (g *Genesis) initZBFTStaking(statedb *state.StateDB) error {
 			}
 		}
 	}
+	if cfg.StageBOn() {
+		// stage B: the seats are notes (and the keys of the term 0 their keys): the ledger writes them and says how much coin they hold
+		notes, err := ledger.InitGenesis(statedb, p)
+		if err != nil {
+			return fmt.Errorf("zbft: the notes of the genesis: %w", err)
+		}
+		total.Add(total, notes)
+	}
 	coin, overflow := uint256.FromBig(total)
 	if overflow {
 		return errors.New("zbft: the stake of the genesis does not fit 256 bits")
@@ -92,6 +101,12 @@ func ZBFTCommitteeOf(db staking.StateDB, config *params.ChainConfig, nextBlock u
 		return ZBFTCommitteeFromMembers(members)
 	}
 	term := p.TermOf(nextBlock)
+	if p.StageB && term > 0 {
+		// stage B: the keys of a later term are named by anonymous registrations, and the rule which says when a term may rotate to them
+		// (a quorum of the seats registered, else the chain stops: docs/zbft-stage-b.md, Rotation) is not built yet. Until it is, the
+		// committee does not follow them: a handful of keys, or one, would otherwise become the committee.
+		return nil, fmt.Errorf("zbft: stage B has no committee for the term %d yet", term)
+	}
 	keys := staking.TermKeys(db, term)
 	// a key proved guilty of an equivocation, and the keys of a jailed staker, are out of the committee from here on; if that would leave
 	// a committee which a BFT chain cannot have, the chain keeps going with all of them (a penalty is a debt anyway)

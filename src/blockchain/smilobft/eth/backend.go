@@ -481,7 +481,8 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	}
 	eth.APIBackend.gpo = gasprice.NewOracle(eth.APIBackend, config.GPO, config.Miner.GasPrice)
 	// a ZBFT node sends the evidence of an equivocation it sees to the staking account, from its own account
-	if sender, ok := eth.engine.(interface{ SetEvidenceSender(func(data []byte) error) }); ok && chainConfig.ZBFT != nil {
+	// (a stage B chain has no evidence operation yet: a transaction of the sender would revert and burn its gas)
+	if sender, ok := eth.engine.(interface{ SetEvidenceSender(func(data []byte) error) }); ok && chainConfig.ZBFT != nil && !chainConfig.ZBFT.StageBOn() {
 		sender.SetEvidenceSender(eth.sendEvidence)
 	}
 
