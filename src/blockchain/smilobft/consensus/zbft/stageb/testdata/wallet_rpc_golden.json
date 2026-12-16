@@ -1,0 +1,92 @@
+{
+ "genesis": {
+  "blockNumber": "0x96",
+  "blockHash": "0x31a78cf251ffb0af81a6a0502ffec6ac7804ca0ed3934a1b7b5ff5923bf6d1b1",
+  "notes": [
+   "0x0000000000000000000000000000000000000000000000000000000000000064",
+   "0x0000000000000000000000000000000000000000000000000000000000000065",
+   "0x0000000000000000000000000000000000000000000000000000000000000066",
+   "0x0000000000000000000000000000000000000000000000000000000000000067",
+   "0x0000000000000000000000000000000000000000000000000000000000000068",
+   "0x0000000000000000000000000000000000000000000000000000000000000069",
+   "0x000000000000000000000000000000000000000000000000000000000000006a"
+  ]
+ },
+ "info": {
+  "blockNumber": "0x96",
+  "blockHash": "0x31a78cf251ffb0af81a6a0502ffec6ac7804ca0ed3934a1b7b5ff5923bf6d1b1",
+  "noteCount": "0x7",
+  "genesisNoteCount": "0x7",
+  "noteRoot": "0x2f2dc65130f2902db1f6e65427f5d72fa3660b974b546c5cceea0eb4b34c3a9e",
+  "judgedCount": "0x2",
+  "verdictAcc": "0x0b89df02a1b0bbc3423b0adcb14c47bac1a173ef97f45e721f143588ef634745",
+  "live": "0x7",
+  "shielded": "0x1b58",
+  "domain": "0x062d099fbf9aad4d5c9467bde1e8118dadefb9739bbad30c6aefad12edc4ae69",
+  "seatSize": "0x3e8",
+  "seatFloor": "0x320",
+  "relayFee": "0xa",
+  "term": "0x1",
+  "termEnd": "0xc8",
+  "regMargin": "0x5",
+  "newNotesOpen": true,
+  "registration": {
+   "term": "0x2",
+   "open": true,
+   "closeBlock": "0xb5"
+  },
+  "settling": {
+   "term": "0x2",
+   "written": "0x0",
+   "keys": "0x0"
+  },
+  "gas": {
+   "bond": "0x13d620",
+   "deposit": "0xf4240",
+   "exit": "0x13d620",
+   "register": "0x186a00",
+   "unshield": "0x13d620"
+  }
+ },
+ "records": {
+  "blockNumber": "0x96",
+  "blockHash": "0x31a78cf251ffb0af81a6a0502ffec6ac7804ca0ed3934a1b7b5ff5923bf6d1b1",
+  "judgedCount": "0x2",
+  "verdictAcc": "0x0b89df02a1b0bbc3423b0adcb14c47bac1a173ef97f45e721f143588ef634745",
+  "term": "0x0",
+  "count": "0x3",
+  "complete": true,
+  "root": "0x06e5a2f42424ef7571c467e99546d0c628eee72f0debb9d8a9c41b8edb8109d1",
+  "records": [
+   {
+    "index": "0x0",
+    "keyHash": "0x00000000000000000000000000000000000000000000000000000000000003e8",
+    "reward": "0x0",
+    "rate": "0x0"
+   },
+   {
+    "index": "0x1",
+    "keyHash": "0x00000000000000000000000000000000000000000000000000000000000003e9",
+    "reward": "0x7",
+    "rate": "0x1"
+   },
+   {
+    "index": "0x2",
+    "keyHash": "0x00000000000000000000000000000000000000000000000000000000000003ea",
+    "reward": "0xe",
+    "rate": "0x2"
+   }
+  ]
+ },
+ "roots": {
+  "blockNumber": "0x96",
+  "blockHash": "0x31a78cf251ffb0af81a6a0502ffec6ac7804ca0ed3934a1b7b5ff5923bf6d1b1",
+  "judgedCount": "0x2",
+  "verdictAcc": "0x0b89df02a1b0bbc3423b0adcb14c47bac1a173ef97f45e721f143588ef634745",
+  "from": "0x0",
+  "roots": [
+   "0x06e5a2f42424ef7571c467e99546d0c628eee72f0debb9d8a9c41b8edb8109d1",
+   "0x193f621bd2959c1c7665e919f848543acacddfba21e8eb740c751e016ce3cbd7"
+  ]
+ }
+}

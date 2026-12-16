@@ -1,6 +1,7 @@
 package stageb
 
 import (
+	"fmt"
 	"math/big"
 	"testing"
 
@@ -85,4 +86,22 @@ func TestCounters(t *testing.T) {
 	require.Equal(t, int64(0), c.Shielded().Int64())
 	c.SetLive(0)
 	require.Equal(t, uint64(0), c.Live())
+}
+
+// The wallet computes the rho of a deposit itself (it cannot import the node): these are the node's answers, which the wallet's test pins
+// too (circuit/wallet, TestDepositRhoIsTheNodes).
+func TestDepositRhoVectorsOfTheWallet(t *testing.T) {
+	for _, c := range []struct {
+		origin       string
+		nonce, index uint64
+		rho          string
+	}{
+		{"0x00000000000000000000000000000000000000de", 0, 0, "21e105adbc039796e25c6cd6347edfd5c54cc4a511603451bd63fd90a5dfc3bd"},
+		{"0x00de0000000000000000000000000000000000ad", 5, 0, "27c94dbf45ea0a459df483d1513bf69e1f3f9ede63839c6ae7cf399a038427f7"},
+		{"0xffffffffffffffffffffffffffffffffffffffff", 18446744073709551615, 3, "25d30b4b047f436d600b1093d9069f62c6fd4667f0382d852e8ed7fd44b954e4"},
+		{"0x0102030405060708090a0b0c0d0e0f1011121314", 7, 1, "1eceaa34cc20a804f49631ecfbd81923c1efab0a843df0feda321d5cddb6f8b2"},
+	} {
+		r := DepositRho(common.HexToAddress(c.origin), c.nonce, c.index)
+		require.Equal(t, c.rho, fmt.Sprintf("%x", r.Bytes()))
+	}
 }

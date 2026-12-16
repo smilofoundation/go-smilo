@@ -32,6 +32,13 @@ jobs:
         run: |
           GOFLAGS=-mod=mod go test -count=1 ./...
           GOFLAGS=-mod=mod sh mutants.sh
+      - name: ZBFT stage B wallet and ceremony (a new scenario and a new mini ceremony, with new random proofs, go through the node's ledger and verifier)
+        run: |
+          (cd src/blockchain/smilobft/consensus/zbft/stageb/circuit && GOFLAGS=-mod=mod go run ./cmd/walletvectors ../testdata/wallet_key.json "$RUNNER_TEMP/wallet_scenario.json")
+          ZBFT_WALLET_SCENARIO="$RUNNER_TEMP/wallet_scenario.json" go test -count=1 -run TestWalletScenarioIsAcceptedByTheLedger ./src/blockchain/smilobft/consensus/zbft/stageb/ledger/
+          mkdir -p "$RUNNER_TEMP/mini"
+          (cd src/blockchain/smilobft/consensus/zbft/stageb/circuit && ZBFT_CEREMONY_MINI_VECTOR="$RUNNER_TEMP/mini" GOFLAGS=-mod=mod go test -count=1 -run TestWriteMiniVector ./ceremony)
+          ZBFT_CEREMONY_MINI="$RUNNER_TEMP/mini/ceremony_mini_deposit.json" go test -count=1 -run TestCeremonySealedKeyVerifiesInTheNodeVerifier ./src/blockchain/smilobft/consensus/zbft/stageb/
       - name: Shared genesis config (the race of SetDefaults is seen by the race detector only)
         run: go test -race -count=1 -run 'SharedConfigIsSafe|SharedAutonityGenesisIsSafe' ./src/blockchain/smilobft/params/
       - name: Byzantine validators (the faulty test build)
