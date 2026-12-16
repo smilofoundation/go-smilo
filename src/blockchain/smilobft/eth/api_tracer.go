@@ -1013,7 +1013,7 @@ func (api *DebugAPI) traceTx(ctx context.Context, tx *types.Transaction, message
 	if message.BlobGasFeeCap != nil && message.BlobGasFeeCap.BitLen() == 0 {
 		vmctx.BlobBaseFee = new(big.Int)
 	}
-	vmenv := vm.NewEVM(vmctx, vm.TxContext{GasPrice: message.GasPrice, BlobFeeCap: message.BlobGasFeeCap}, statedb, privateStateDb, api.eth.blockchain.Config(), vm.Config{Tracer: tracer.Hooks, NoBaseFee: true})
+	vmenv := vm.NewEVM(vmctx, core.NewEVMTxContext(message), statedb, privateStateDb, api.eth.blockchain.Config(), vm.Config{Tracer: tracer.Hooks, NoBaseFee: true})
 	// The state changes of the public state go to the hooks. The private state only gives its logs to
 	// them (core.PrivateStateHooks), when it is a state of its own: a public message has the public state.
 	statedb.SetLogger(tracer.Hooks)

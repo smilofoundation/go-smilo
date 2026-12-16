@@ -68,6 +68,10 @@ type Params struct {
 	RecoveryBlocks []uint64
 	// Oracle is the price oracle of the chain with its defaults resolved (oracle.go); nil: none.
 	Oracle *params.ZBFTOracleConfig
+	// StageB is a stage B chain (the keys of a term have no staker, nothing is settled by address: params.ZBFTStageB).
+	StageB bool
+	// StageBConfig is the stage B config of the chain (nil on a stage A chain).
+	StageBConfig *params.ZBFTStageB
 }
 
 // Limits.

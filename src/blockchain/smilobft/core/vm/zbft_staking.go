@@ -106,6 +106,9 @@ func (evm *EVM) runZBFTStaking(caller common.Address, input []byte, gas uint64, 
 	if len(input) == 0 {
 		return revertWith(gas, errStakingInput)
 	}
+	if p.StageB {
+		return evm.runZBFTStageB(caller, input, gas, value, p)
+	}
 	height := evm.Context.BlockNumber.Uint64()
 	db := evm.StateDB
 	switch input[0] {

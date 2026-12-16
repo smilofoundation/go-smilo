@@ -93,6 +93,9 @@ func Eject(db StateDB, staker common.Address, untilTerm uint64) {
 }
 
 func jail(db StateDB, staker common.Address, until uint64) {
+	if staker == (common.Address{}) {
+		return // the staker word of a stage B key: jailing it would take every key of the stage out of the draw
+	}
 	if until > JailedUntil(db, staker) {
 		db.SetState(Address, slot(kJail, addrHash(staker), 0), hashOfU64(until))
 	}

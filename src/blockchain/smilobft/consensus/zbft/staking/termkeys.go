@@ -189,8 +189,8 @@ const PruneChunk = 256
 // the BLS key stays in the table of used keys, so neither is ever registered again. It is called for every block, from the end of the block
 // (the state it writes is part of the state root). Once for a block: the last block which pruned is in the slot 2 of kPrune, written only by a block which prunes.
 func PruneKeys(db StateDB, p *Params, height uint64) {
-	if p.TermLength == 0 {
-		return
+	if p.TermLength == 0 || p.StageB {
+		return // stage B: the lists of keys are the input of the settlement which builds the verdict lists (8b2), nothing deletes them before it
 	}
 	term, idx := u64(db.GetState(Address, slot(kPrune, common.Hash{}, 0))), u64(db.GetState(Address, slot(kPrune, common.Hash{}, 1)))
 	if height <= p.EvidenceEnd(term) {
@@ -292,17 +292,10 @@ func RegisterTermKeys(db StateDB, p *Params, staker common.Address, term, height
 	if len(keys) > MaxTermKeysPerCall {
 		return ErrTermCallLimit
 	}
-	if term != p.TermOf(height)+1 {
-		return ErrTermNotNext
-	}
-	start := p.TermStart(term)
-	if height+p.TermFreeze >= start {
-		return ErrTermClosed
-	}
 	// whatever the freeze is, a key is never registered once the seed of the first epoch of its term is made: the registrant would
 	// choose its key knowing the draw
-	if _, known := SeedOf(db, p.EpochOf(start)); known {
-		return ErrTermClosed
+	if err := RegistrationWindow(db, p, term, height); err != nil {
+		return err
 	}
 	seats := Seats(db, staker)
 	if seats == 0 {
@@ -352,7 +345,7 @@ func ParamsOf(chainID *big.Int, z *params.ZBFTConfig) *Params {
 	p := &Params{ChainID: chainID, SeatSize: z.SeatSize, UnbondingPeriod: z.UnbondingPeriod, MaxCommitteeSize: z.MaxCommittee(),
 		TermLength: z.TermLength, TermFreeze: z.TermFreezeBlocks(), EpochPeriod: z.EpochPeriodBlocks(),
 		SlashEquivocationBps: eq, SlashRevealBps: rv, ReporterShareBps: rep, JailTerms: jail, SlashCorrelationBps: z.CorrelationBps(),
-		RewardShareBps: z.RewardShareBps, SilentBps: z.SilentBps, MinSample: z.MinSample}
+		RewardShareBps: z.RewardShareBps, SilentBps: z.SilentBps, MinSample: z.MinSample, StageB: z.StageBOn(), StageBConfig: z.StageB}
 	if z.RulesOn() {
 		p.SlashRuleBps = z.SlashRuleBps
 		p.InnocenceWindow, p.AccountabilityRange, p.AccountabilityDelta = z.Accountability()

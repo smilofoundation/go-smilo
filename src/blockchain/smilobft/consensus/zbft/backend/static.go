@@ -8,6 +8,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/router"
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/stageb/ledger"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/state"
@@ -123,6 +124,15 @@ func (sb *Backend) finalizeNative(header *types.Header, db *state.StateDB) (*typ
 	// the round of the oracle which ends with this block is closed: its prices, the fines of the outliers, the scores (a chain with an
 	// oracle only; it can not fail)
 	staking.ProcessOracle(db, sp, n, header.Time)
+	if sp.StageB {
+		// the root of the note tree of the block goes into the ring a proof may name (when the tree changed in the block); before the
+		// return of the blocks which are not the last of an epoch
+		l, err := ledger.New(db, sp, nil)
+		if err != nil {
+			return nil, nil, fmt.Errorf("the notes of the block %d: %w", n, err)
+		}
+		l.SealRoots()
+	}
 	if info.Epoch.NextEpochBlock.Uint64() != n {
 		return nil, cfg, nil
 	}
