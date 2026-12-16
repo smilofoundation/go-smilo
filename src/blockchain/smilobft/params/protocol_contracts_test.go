@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math/big"
 	"net"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -258,4 +259,67 @@ func TestOracleVotePeriodFollowsAShortEpoch(t *testing.T) {
 	require.Equal(t, uint64(30), config.OracleContractConfig.VotePeriod)
 	// and the default is not changed by the others
 	require.Equal(t, OracleVotePeriod, DefaultGenesisOracleConfig.VotePeriod)
+}
+
+// Nodes of a test (and of a process which starts several) share the one genesis config and call SetDefaults at the same time. It
+// wrote the ABI of the oracle, and then the bytecode, with another call in between reading "only one of them is set" and
+// ending the process with log.Crit ("it is an error to set only of oracle contract abi or bytecode": TestBusTopology, one run of
+// the live consensus tests of the round 18).
+func TestSetDefaultsOfASharedConfigIsSafe(t *testing.T) {
+	for round := 0; round < 200; round++ {
+		config := &ChainConfig{AutonityContractConfig: &AutonityContractGenesis{EpochPeriod: DefaultEpochPeriod}}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		errs := make(chan error, 16)
+		for i := 0; i < 16; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				if err := config.setDefaults(); err != nil {
+					errs <- err
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		require.NotNil(t, config.OracleContractConfig.ABI)
+		require.NotNil(t, config.OracleContractConfig.Bytecode)
+	}
+}
+
+// The same for the genesis of the Autonity contract: Prepare wrote the ABI and then the bytecode, and a second call between the two
+// writes refused the genesis ("it is an error to set only of autonity contract abi or bytecode"). Without the lock this fails by
+// itself, without the race detector (41,441 refusals in 3,000 rounds of 16 goroutines in the review).
+func TestPrepareOfASharedAutonityGenesisIsSafe(t *testing.T) {
+	for round := 0; round < 100; round++ {
+		cfg := *TestAutonityContractConfig
+		cfg.ABI = ""
+		cfg.Bytecode = ""
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		errs := make(chan error, 16)
+		for i := 0; i < 16; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				if err := cfg.Prepare(AutonityVersionTendermint); err != nil {
+					errs <- err
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		require.NotEmpty(t, cfg.ABI)
+		require.NotEmpty(t, cfg.Bytecode)
+	}
 }

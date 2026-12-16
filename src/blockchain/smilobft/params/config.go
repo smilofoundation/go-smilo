@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -646,8 +647,22 @@ type ChainConfig struct {
 	OmissionAccountabilityConfig *OmissionAccountabilityGenesis `json:"omissionAccountability,omitempty"`
 }
 
-// SetDefaults fills the genesis parameters of the protocol contracts which are missing (Autonity 1.1.1).
+// setDefaultsMu serializes SetDefaults. The nodes of one process (a test network, a tool which starts several) share the one
+// genesis config, and SetDefaults writes its sections one field after the other: a second call between the write of the ABI of the
+// oracle and the write of its bytecode read "only one of them is set" and ended the process with log.Crit.
+var setDefaultsMu sync.Mutex
+
+// SetDefaults fills the genesis parameters of the protocol contracts which are missing (Autonity 1.1.1). It is safe to call from
+// several goroutines on the same config.
 func (c *ChainConfig) SetDefaults() {
+	if err := c.setDefaults(); err != nil {
+		log.Crit("Error with Oracle Contract configuration", "err", err)
+	}
+}
+
+func (c *ChainConfig) setDefaults() error {
+	setDefaultsMu.Lock()
+	defer setDefaultsMu.Unlock()
 	// accountability
 	if c.AccountabilityConfig == nil {
 		log.Info("Using default genesis parameters for the Accountability Contract")
@@ -669,7 +684,7 @@ func (c *ChainConfig) SetDefaults() {
 		c.OracleContractConfig = &oracle
 	}
 	if err := c.OracleContractConfig.SetDefaults(); err != nil {
-		log.Crit("Error with Oracle Contract configuration", "err", err)
+		return err
 	}
 	// ACU
 	if c.ASM.ACUContractConfig == nil {
@@ -722,6 +737,7 @@ func (c *ChainConfig) SetDefaults() {
 		}
 		c.OmissionAccountabilityConfig = &omission
 	}
+	return nil
 }
 
 // PrepareProtocolContracts checks the genesis parameters of the protocol contracts of a Tendermint chain which depend

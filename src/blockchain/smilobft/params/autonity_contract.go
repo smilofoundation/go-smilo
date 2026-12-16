@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net"
 	"reflect"
+	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -99,9 +100,15 @@ type AutonityContractGenesis struct {
 // AutonityVersionTendermint is the Autonity Contract version backing Tendermint.
 const AutonityVersionTendermint = "0.10.1"
 
+// prepareMu serializes Prepare, for the same reason as setDefaultsMu: the nodes of one process share the genesis and Prepare writes the
+// ABI and then the bytecode, so a second call in between read "only one of them is set" and refused the genesis.
+var prepareMu sync.Mutex
+
 // Prepare prepares the AutonityContractGenesis by filling in missing fields.
-// It returns an error if the configuration is invalid.
+// It returns an error if the configuration is invalid. It is safe to call from several goroutines on the same genesis.
 func (ac *AutonityContractGenesis) Prepare(autonityVersion string) error {
+	prepareMu.Lock()
+	defer prepareMu.Unlock()
 	if len(ac.Bytecode) == 0 && len(ac.ABI) > 0 ||
 		len(ac.Bytecode) > 0 && len(ac.ABI) == 0 {
 		return errors.New("it is an error to set only of autonity contract abi or bytecode")
