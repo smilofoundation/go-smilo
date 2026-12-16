@@ -7,27 +7,48 @@ import (
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc"
-	"github.com/consensys/gnark/backend/groth16"
 	"github.com/consensys/gnark/constraint"
 	"github.com/consensys/gnark/frontend"
 	"github.com/consensys/gnark/frontend/cs/r1cs"
 )
 
 var (
-	once sync.Once
-	ccs  constraint.ConstraintSystem
+	systems   = map[string]constraint.ConstraintSystem{}
+	systemsMu sync.Mutex
 )
 
-func system(t testing.TB) constraint.ConstraintSystem {
-	once.Do(func() {
-		var cir RegCircuit
-		var err error
-		ccs, err = frontend.Compile(ecc.BN254.ScalarField(), r1cs.NewBuilder, &cir)
-		if err != nil {
-			t.Fatal(err)
+// systemOf compiles the circuit of a spec once.
+func systemOf(t testing.TB, name string) constraint.ConstraintSystem {
+	systemsMu.Lock()
+	defer systemsMu.Unlock()
+	if cs, ok := systems[name]; ok {
+		return cs
+	}
+	for _, s := range Specs {
+		if s.Name == name {
+			cs, err := frontend.Compile(ecc.BN254.ScalarField(), r1cs.NewBuilder, s.New())
+			if err != nil {
+				t.Fatal(err)
+			}
+			systems[name] = cs
+			return cs
 		}
-	})
-	return ccs
+	}
+	t.Fatalf("no circuit %q", name)
+	return nil
+}
+
+func system(t testing.TB) constraint.ConstraintSystem { return systemOf(t, "register") }
+
+// accepts: the constraint system of the named circuit is solved by the witness.
+func accepts(t testing.TB, name string, w frontend.Circuit) bool {
+	fw, err := frontend.NewWitness(w, ecc.BN254.ScalarField())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok := systemOf(t, name).IsSolved(fw) == nil
+	hintAnswers = nil
+	return ok
 }
 
 // The rules of the register circuit (docs/zbft-stage-b.md, "Register"): what the constraint system accepts and what it refuses. A
@@ -106,6 +127,8 @@ func cases() []struct {
 		{"both slots judged, the terms in the wrong order", opts{t0: 6, t1: 5, judgedCount: 8, reward: [2]uint64{10, 7}, newTerm: 9}, false},
 		{"both slots judged, the same term twice (both leaves are in the one list of the term)", opts{t0: 5, t1: 5, judgedCount: 8, reward: [2]uint64{10, 7}, newTerm: 9}, false},
 		{"both slots judged, in order (control of the two above)", opts{t0: 5, t1: 6, judgedCount: 8, reward: [2]uint64{10, 7}, newTerm: 9}, true},
+		{"a seat floor of p-1 (a public input which is a field element, not a number: only the node's range keeps it out)", opts{tweak: func(w *RegCircuit) { w.SeatFloor = new(big.Int).Sub(fr.Modulus(), big.NewInt(1)) }}, false},
+		{"two rewards in the leaves which sum to a small number modulo p (p-1,000,001 and 5,000,000,001) on a balance of 1,000,000", opts{judgedCount: 8, floor: 1, rewardBig: [2]*big.Int{new(big.Int).Sub(fr.Modulus(), big.NewInt(1_000_001)), big.NewInt(5_000_000_001)}}, false},
 		{"judged count 2^32", opts{tweak: func(w *RegCircuit) { w.JudgedCount = new(big.Int).Lsh(big.NewInt(1), 32) }}, false},
 		{"judged count p-1", opts{tweak: func(w *RegCircuit) { w.JudgedCount = new(big.Int).Sub(fr.Modulus(), big.NewInt(1)) }}, false},
 		{"a key term of p-1", opts{tweak: func(w *RegCircuit) { w.T[1] = new(big.Int).Sub(fr.Modulus(), big.NewInt(1)) }}, false},
@@ -117,7 +140,7 @@ func cases() []struct {
 	}
 }
 
-func TestCases(t *testing.T) {
+func TestRegisterCases(t *testing.T) {
 	cs := system(t)
 	for _, c := range cases() {
 		c := c
@@ -133,57 +156,6 @@ func TestCases(t *testing.T) {
 				t.Fatalf("solved=%v, expected %v", got, c.want)
 			}
 		})
-	}
-}
-
-// A proof verifies, and it does not verify when any one of the public inputs is changed: no public input is left unbound.
-func TestProofBindsEveryPublicInput(t *testing.T) {
-	cs := system(t)
-	pk, vk, err := groth16.Setup(cs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := build(opts{})
-	full, err := frontend.NewWitness(&a, ecc.BN254.ScalarField())
-	if err != nil {
-		t.Fatal(err)
-	}
-	pub, _ := full.Public()
-	proof, err := groth16.Prove(cs, pk, full)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := groth16.Verify(proof, vk, pub); err != nil {
-		t.Fatal(err)
-	}
-	one := big.NewInt(1)
-	change := map[string]func(a *RegCircuit){
-		"Nullifier":   func(a *RegCircuit) { a.Nullifier = add(a.Nullifier, one) },
-		"NewCommit":   func(a *RegCircuit) { a.NewCommit = add(a.NewCommit, one) },
-		"NewKeyHash":  func(a *RegCircuit) { a.NewKeyHash = add(a.NewKeyHash, one) },
-		"NewTerm":     func(a *RegCircuit) { a.NewTerm = add(a.NewTerm, one) },
-		"NoteRoot":    func(a *RegCircuit) { a.NoteRoot = add(a.NoteRoot, one) },
-		"VerdictAcc":  func(a *RegCircuit) { a.VerdictAcc = add(a.VerdictAcc, one) },
-		"JudgedCount": func(a *RegCircuit) { a.JudgedCount = add(a.JudgedCount, one) },
-		"Domain":      func(a *RegCircuit) { a.Domain = add(a.Domain, one) },
-		"SeatFloor":   func(a *RegCircuit) { a.SeatFloor = add(a.SeatFloor, one) },
-		"Fee":         func(a *RegCircuit) { a.Fee = add(a.Fee, one) },
-		"Relayer":     func(a *RegCircuit) { a.Relayer = add(a.Relayer, one) },
-	}
-	if len(change) != 11 {
-		t.Fatalf("the circuit has 11 public inputs, the test changes %d", len(change))
-	}
-	for name, f := range change {
-		b := build(opts{})
-		f(&b)
-		fb, err := frontend.NewWitness(&b, ecc.BN254.ScalarField())
-		if err != nil {
-			t.Fatal(err)
-		}
-		pb, _ := fb.Public()
-		if groth16.Verify(proof, vk, pb) == nil {
-			t.Fatalf("the proof verifies with another %s", name)
-		}
 	}
 }
 

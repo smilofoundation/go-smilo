@@ -1,6 +1,7 @@
 package stageb
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math/big"
@@ -144,4 +145,18 @@ func (v *VerifyingKey) Verify(p *Proof, inputs []*big.Int) (err error) {
 		return errors.New("stageb: the proof does not verify")
 	}
 	return nil
+}
+
+// same reports whether two keys are the same key (the points of the key which no two circuits share).
+func (v *VerifyingKey) same(o *VerifyingKey) bool {
+	if v.nPublicInputs != o.nPublicInputs || len(v.k) != len(o.k) || !bytes.Equal(v.alpha.Marshal(), o.alpha.Marshal()) ||
+		!bytes.Equal(v.delta.Marshal(), o.delta.Marshal()) {
+		return false
+	}
+	for i := range v.k {
+		if !bytes.Equal(v.k[i].Marshal(), o.k[i].Marshal()) {
+			return false
+		}
+	}
+	return true
 }

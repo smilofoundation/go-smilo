@@ -1,7 +1,6 @@
 package stageb
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,6 +20,11 @@ type fixture struct {
 	K                         []string
 	A, B, C                   string
 	Public                    []string
+	Named                     map[string]string
+	Circuit                   string
+	Files                     []string
+	Order                     []string
+	CircuitSHA256             string `json:"circuit_sha256"`
 }
 
 func unhex(t testing.TB, s string) []byte {
@@ -29,11 +33,18 @@ func unhex(t testing.TB, s string) []byte {
 	return b
 }
 
-func loadFixture(t testing.TB) (*VerifyingKey, *Proof, []*big.Int) {
-	raw, err := os.ReadFile("testdata/register.json")
+func loadFixture(t testing.TB) (*VerifyingKey, *Proof, []*big.Int) { return loadNamed(t, "register") }
+
+func readFixture(t testing.TB, name string) fixture {
+	raw, err := os.ReadFile("testdata/" + name + ".json")
 	require.NoError(t, err)
 	var f fixture
 	require.NoError(t, json.Unmarshal(raw, &f))
+	return f
+}
+
+func loadNamed(t testing.TB, name string) (*VerifyingKey, *Proof, []*big.Int) {
+	f := readFixture(t, name)
 	var k [][]byte
 	for _, s := range f.K {
 		k = append(k, unhex(t, s))
@@ -144,7 +155,8 @@ func TestRegisterInputsOrder(t *testing.T) {
 	for i, s := range f.Public {
 		require.Equal(t, new(big.Int).SetBytes(unhex(t, s)).String(), vec[i].String(), "public input %d", i)
 	}
-	vk, proof, _ := loadFixture(t)
+	_, proof, _ := loadFixture(t)
+	vk := loadKeys(t)
 	require.NoError(t, vk.VerifyRegister(proof, in))
 
 	// each input changed: the proof is refused
@@ -203,19 +215,4 @@ func TestVerifyRefusesZeroValues(t *testing.T) {
 	require.Error(t, vk.Verify(&Proof{}, in))
 	require.Error(t, vk.Verify(&Proof{A: new(bn256.G1), B: new(bn256.G2), C: new(bn256.G1)}, in))
 	require.Error(t, vk.Verify(proof, nil))
-}
-
-// The fixture is made for the circuit in the tree: a change of circuit/circuit.go without `make zbft-stageb-fixtures` fails here, so
-// the key and the proof do not go stale against a green build.
-func TestFixtureIsOfTheCircuitInTheTree(t *testing.T) {
-	raw, err := os.ReadFile("testdata/register.json")
-	require.NoError(t, err)
-	var f struct {
-		CircuitSHA256 string `json:"circuit_sha256"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &f))
-	src, err := os.ReadFile("circuit/circuit.go")
-	require.NoError(t, err)
-	sum := sha256.Sum256(src)
-	require.Equal(t, hex.EncodeToString(sum[:]), f.CircuitSHA256, "circuit/circuit.go changed: run make zbft-stageb-fixtures")
 }
