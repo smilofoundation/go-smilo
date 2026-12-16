@@ -62,6 +62,7 @@ stagebwallet unshield -chain chain.json -keys PKDIR -note value1.json -amount N 
 
 ## Limits
 
+- The wallet reads `<circuit>.pk` with a check of its shape only (the number of wires and the domain: a key of another circuit is refused, because gnark would crash on it), not of its points. Take the proving keys from a directory on which `ceremony check` passed: it makes each proving key again from the transcript and compares it with the published `<circuit>.pk` and with the hash of the manifest.
 - The wallet trusts the node it reads from for the state of the chain: it checks the data against each other (the root of the tree, the accumulator, the sealed root), but does not check a header, a signature of the committee or the consensus. A node which lies in a way that agrees with itself makes the wallet prove for a chain which is not the real one: the real chain refuses such a transaction. Read from a node you run or trust, and keep the note files until the transaction has landed.
 - The wallet makes proofs; it does not sign or send a transaction, and does not watch for a transaction to land. Sending and the wait are the caller's.
 - The proving of the register circuit (25,532 constraints) takes about 0.16 s on the host of the tests, 16 threads, with the key in memory; the key of the largest circuit is on disk the size the ceremony wrote (see the ceremony run). Reading the key and compiling the circuit take longer than the proof; `NewProver` does both once per command.
