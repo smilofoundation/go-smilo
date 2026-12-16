@@ -169,7 +169,7 @@ func TestNullifiers(t *testing.T) {
 // The slots of the tree and of the stakers cannot meet: another tag, another kind.
 func TestSlotsAreSeparated(t *testing.T) {
 	seen := map[common.Hash]bool{}
-	for kind := byte(1); kind <= 6; kind++ {
+	for kind := byte(1); kind <= kJudged; kind++ {
 		for i := uint64(0); i < 40; i++ {
 			s := slot(kind, common.Hash{}, i)
 			require.False(t, seen[s])

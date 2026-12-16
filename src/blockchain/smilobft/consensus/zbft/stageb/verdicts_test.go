@@ -165,3 +165,32 @@ func TestVerdictOrderAndLimits(t *testing.T) {
 	require.NotEqual(t, verdictNS(0), common.Hash{}, "the list of term 0 is not in the namespace of the note tree")
 	require.NotEqual(t, accNS(), verdictNS(0))
 }
+
+// The last term is 65535: a list of a term above it is refused, and a refused Complete does not change the state.
+func TestVerdictTermBoundAndAtomicComplete(t *testing.T) {
+	st := memStore{}
+	v := NewVerdicts(st)
+	l := fromSmall(5)
+
+	// JudgedCount at the last allowed term and past it, set by hand
+	st.Set(slot(kJudged, common.Hash{}, 0), hashOfU64(MaxTerms))
+	_, err := v.Add(MaxTerms, l)
+	require.Equal(t, ErrTooManyTerm, err, "no list for a term above the last")
+	_, err = v.Complete(MaxTerms)
+	require.Equal(t, ErrTooManyTerm, err)
+
+	// the accumulator out of step with the term (an invariant which a caller broke): an error and no write
+	st = memStore{}
+	v = NewVerdicts(st)
+	_, _, err = v.acc.append(fromSmall(9)) // a leaf at index 0 which Complete(0) did not put
+	require.NoError(t, err)
+	before := len(st)
+	rootBefore := v.Acc()
+	_, err = v.Complete(0)
+	require.Error(t, err)
+	require.Equal(t, before, len(st), "a refused Complete writes nothing")
+	require.True(t, rootBefore.Equal(ptrEl(v.Acc())))
+	require.Equal(t, uint64(0), v.JudgedCount())
+}
+
+func ptrEl(e fr.Element) *fr.Element { return &e }

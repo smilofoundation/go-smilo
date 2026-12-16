@@ -116,10 +116,15 @@ func (v *Verdicts) tree(term uint64) *appendTree {
 }
 
 // Add appends the verdict leaf of the next key of the term under settlement (the term JudgedCount), and returns its index. The keys
-// go in the order of registration, in chunks over many blocks.
+// go in the order of registration, in chunks over many blocks. It does not refuse a key hash which is already in the list: the
+// settlement must give each key one leaf, because the circuit lets the holder name the leaf of its key hash (a second, lighter leaf
+// of the same key would be chosen).
 func (v *Verdicts) Add(term uint64, leaf fr.Element) (uint64, error) {
 	if term != v.JudgedCount() {
 		return 0, ErrOutOfOrder
+	}
+	if term >= MaxTerms {
+		return 0, ErrTooManyTerm
 	}
 	idx, _, err := v.tree(term).append(leaf)
 	if err == ErrTreeFull {
@@ -143,13 +148,13 @@ func (v *Verdicts) Complete(term uint64) (fr.Element, error) {
 	if term >= MaxTerms {
 		return fr.Element{}, ErrTooManyTerm
 	}
+	if n := v.acc.count(); n != term { // checked before the write: the state is not changed by an error
+		return fr.Element{}, fmt.Errorf("stageb: the accumulator has %d leaves for the term %d", n, term)
+	}
 	root := v.Root(term)
-	idx, acc, err := v.acc.append(root)
+	_, acc, err := v.acc.append(root)
 	if err != nil {
 		return fr.Element{}, err
-	}
-	if idx != term {
-		return fr.Element{}, fmt.Errorf("stageb: the accumulator has %d leaves for the term %d", idx, term)
 	}
 	v.s.Set(slot(kJudged, common.Hash{}, 0), hashOfU64(term+1))
 	return acc, nil

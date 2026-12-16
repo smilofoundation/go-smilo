@@ -92,7 +92,7 @@ func (v *VerifyingKey) NumPublicInputs() int { return v.nPublicInputs }
 // NewProof reads a proof from its raw bytes: A (64), B (128), C (64).
 func NewProof(raw []byte) (*Proof, error) {
 	if len(raw) != 2*g1Size+g2Size {
-		return nil, fmt.Errorf("stageb: a proof has %d bytes, not %d", 2*g1Size+g2Size, len(raw))
+		return nil, fmt.Errorf("stageb: a proof has %d bytes, not %d", len(raw), 2*g1Size+g2Size)
 	}
 	a, err := g1(raw[:g1Size])
 	if err != nil {
@@ -112,7 +112,17 @@ func NewProof(raw []byte) (*Proof, error) {
 // Verify checks a proof against the public inputs: e(A, B) = e(alpha, beta) * e(vk_x, gamma) * e(C, delta), with
 // vk_x = k[0] + sum(input[i] * k[i+1]). Every input must be below the order of the field (a larger one is an alias of a smaller one,
 // and would make two encodings of one statement). The check is a single pairing product.
-func (v *VerifyingKey) Verify(p *Proof, inputs []*big.Int) error {
+func (v *VerifyingKey) Verify(p *Proof, inputs []*big.Int) (err error) {
+	// A key or a proof which did not come from NewVerifyingKey and NewProof (a zero value) must not panic a node which validates a
+	// block: it is refused.
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("stageb: a key or a proof which was not made by its constructor: %v", r)
+		}
+	}()
+	if v == nil || v.alpha == nil || v.beta == nil || v.gamma == nil || v.delta == nil || len(v.k) != v.nPublicInputs+1 {
+		return errors.New("stageb: no verifying key")
+	}
 	if p == nil || p.A == nil || p.B == nil || p.C == nil {
 		return errors.New("stageb: no proof")
 	}

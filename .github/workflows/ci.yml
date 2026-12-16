@@ -27,6 +27,11 @@ jobs:
           cache: false # dependencies are vendored
       - name: Unit tests
         run: go test -timeout 20m $(go list ./src/blockchain/smilobft/... | grep -v '/consensus/test$')
+      - name: ZBFT stage B circuit (a module of its own, gnark needs Go 1.26.8; the dependencies come from the module cache)
+        working-directory: src/blockchain/smilobft/consensus/zbft/stageb/circuit
+        run: |
+          GOFLAGS=-mod=mod go test -count=1 ./...
+          GOFLAGS=-mod=mod sh mutants.sh
       - name: Byzantine validators (the faulty test build)
         run: go test -tags faulty -timeout 5m ./src/blockchain/smilobft/consensus/sport/smilobftcore/
       - name: Private transactions with blackbox

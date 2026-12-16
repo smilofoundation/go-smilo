@@ -85,8 +85,11 @@ func EmptyRoot() fr.Element {
 	return zeros[TreeDepth]
 }
 
-// EmptyRootOf is the root of an empty tree of a depth.
+// EmptyRootOf is the root of an empty tree of a depth (0 to TreeDepth).
 func EmptyRootOf(depth int) fr.Element {
+	if depth < 0 || depth > TreeDepth {
+		panic("stageb: depth out of range")
+	}
 	zerosOnce.Do(initZeros)
 	return zeros[depth]
 }

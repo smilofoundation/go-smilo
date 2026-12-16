@@ -37,6 +37,9 @@ test: clean ## Run tests
 test-c: clean ## Run tests with coverage
 	go test ./src/blockchain/smilobft/... -timeout=30m -cover
 
+zbft-stageb-fixtures: ## Regenerate the test fixtures of ZBFT stage B (proof, key, Poseidon2 vectors) from its circuit; needs Go 1.26.8
+	cd src/blockchain/smilobft/consensus/zbft/stageb/circuit && GOFLAGS=-mod=mod go run ./cmd/gen ../testdata
+
 test-blackbox: clean ## Run tests
 	TEST_MODE=blackbox  go test -v -race ./src/blockchain/smilobft/core -test.run TestPrivateTransactionBlackbox
 
