@@ -3,6 +3,7 @@ package vm
 import (
 	"errors"
 	"math/big"
+	"strings"
 	"sync"
 	"testing"
 
@@ -326,4 +327,11 @@ func rhoOf(e fr.Element) *big.Int { return e.BigInt(new(big.Int)) }
 func requireIs(t testing.TB, err, target error, msg ...interface{}) {
 	t.Helper()
 	require.True(t, errors.Is(err, target), "%v is not %v %v", err, target, msg)
+}
+
+// The wallet (consensus/zbft/stageb/circuit/wallet) is its own module and cannot import the node: it holds the topic of the leaf log and
+// the address which emits it as constants. They are the node's.
+func TestWalletConstantsAreTheNodes(t *testing.T) {
+	require.Equal(t, "0xe5da40c4b13b103f0d3b41656cc49c4c65437f8837275cb708f2946416290771", stageBLeafTopic.Hex())
+	require.Equal(t, "0x0000000000000000000000000000000000005a42", strings.ToLower(params.ZBFTStakingAddress.Hex()))
 }

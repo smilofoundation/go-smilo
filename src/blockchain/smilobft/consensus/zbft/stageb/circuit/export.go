@@ -14,6 +14,7 @@ import (
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
 	"github.com/consensys/gnark/backend/groth16"
 	groth16bn "github.com/consensys/gnark/backend/groth16/bn254"
+	"github.com/consensys/gnark/constraint"
 	"github.com/consensys/gnark/frontend"
 	"github.com/consensys/gnark/frontend/cs/r1cs"
 )
@@ -47,16 +48,22 @@ func ExportFixture(dir string, spec Spec) (constraints, public int, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
+	pk, vk, err := groth16.Setup(ccs)
+	if err != nil {
+		return 0, 0, err
+	}
+	return ExportFixtureWithKeys(dir, spec, ccs, pk, vk)
+}
+
+// ExportFixtureWithKeys is ExportFixture for keys which are given: the ones of a ceremony. It proves the honest witness of the spec under pk,
+// checks the proof under vk and writes <dir>/<name>.json with vk, the proof and the public inputs.
+func ExportFixtureWithKeys(dir string, spec Spec, ccs constraint.ConstraintSystem, pk groth16.ProvingKey, vk groth16.VerifyingKey) (constraints, public int, err error) {
 	asg := spec.Default()
 	full, err := frontend.NewWitness(asg, ecc.BN254.ScalarField())
 	if err != nil {
 		return 0, 0, err
 	}
 	pub, err := full.Public()
-	if err != nil {
-		return 0, 0, err
-	}
-	pk, vk, err := groth16.Setup(ccs)
 	if err != nil {
 		return 0, 0, err
 	}

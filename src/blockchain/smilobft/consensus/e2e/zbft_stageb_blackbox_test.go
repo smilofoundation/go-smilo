@@ -312,6 +312,7 @@ func TestZBFTStageBRecoveryAfterTheStop(t *testing.T) {
 		require.NoError(t, n.client.Call(&judged, "zbft_getJudgedCount"))
 		require.Equal(t, uint64(1), judged, "node %d: the verdict list of the term 0 is closed", i)
 	}
+	requireWalletReader(t, nw.nodes, 140)
 	ref := headerAt(t, nw.nodes[0], 140)
 	for i, n := range nw.nodes[1:] {
 		h := headerAt(t, n, 140)
@@ -333,4 +334,86 @@ func TestZBFTStageBRecoveryAfterTheStop(t *testing.T) {
 	want, got := headerAt(t, nw.nodes[0], end), headerAt(t, late, end)
 	require.Equal(t, want.Hash(), got.Hash(), "the node which synced has the chain")
 	require.Equal(t, want.Root, got.Root, "and the state")
+}
+
+// requireWalletReader: the reader of stage B for wallets, through the RPC of every node, at the block `height` (named by its number, so every
+// node answers from the same block): the same answers everywhere, the numbers agree with each other and with the other methods, the
+// records of the list which is closed are the keys of the term 0, and a page too large is refused.
+func requireWalletReader(t *testing.T, nodes []*node, height uint64) {
+	t.Helper()
+	at := hexutil.EncodeUint64(height)
+	type page struct {
+		BlockNumber hexutil.Uint64 `json:"blockNumber"`
+		BlockHash   common.Hash    `json:"blockHash"`
+		JudgedCount hexutil.Uint64 `json:"judgedCount"`
+		VerdictAcc  common.Hash    `json:"verdictAcc"`
+		Count       hexutil.Uint64 `json:"count"`
+		Complete    bool           `json:"complete"`
+		Root        *common.Hash   `json:"root"`
+		Records     []struct {
+			Index   hexutil.Uint64 `json:"index"`
+			KeyHash common.Hash    `json:"keyHash"`
+			Reward  *hexutil.Big   `json:"reward"`
+			Rate    hexutil.Uint64 `json:"rate"`
+		} `json:"records"`
+		Roots []common.Hash `json:"roots"`
+	}
+	var ref string
+	for i, n := range nodes {
+		var info map[string]interface{}
+		require.NoError(t, n.client.Call(&info, "zbft_getStageB", at))
+		require.Equal(t, at, info["blockNumber"], "node %d", i)
+		// the genesis block is a block which can be named (the number 0 is not "no block")
+		var genesisInfo map[string]interface{}
+		require.NoError(t, n.client.Call(&genesisInfo, "zbft_getStageB", "0x0"), "node %d", i)
+		require.Equal(t, "0x0", genesisInfo["blockNumber"], "node %d", i)
+		require.Equal(t, "0x0", genesisInfo["judgedCount"], "node %d", i)
+		require.Equal(t, info["noteCount"], info["genesisNoteCount"], "node %d: no deposit was made, every note is a genesis note", i)
+		require.Equal(t, "0x1", info["judgedCount"], "node %d", i)
+		require.Equal(t, "0x2", info["registration"].(map[string]interface{})["term"], "node %d: the block 141 is in the term 1, the registration is for the term 2", i)
+		// the same answer from every node, byte for byte
+		raw, err := json.Marshal(info)
+		require.NoError(t, err)
+		if i == 0 {
+			ref = string(raw)
+		}
+		require.JSONEq(t, ref, string(raw), "node %d answers as node 0", i)
+
+		var known bool
+		require.NoError(t, n.client.Call(&known, "zbft_isKnownNoteRoot", info["noteRoot"], at))
+		require.True(t, known, "node %d: the root of the genesis is sealed", i)
+		var other bool
+		require.NoError(t, n.client.Call(&other, "zbft_isKnownNoteRoot", common.HexToHash("0x1234"), at))
+		require.False(t, other)
+
+		var genesis struct {
+			Notes []common.Hash `json:"notes"`
+		}
+		require.NoError(t, n.client.Call(&genesis, "zbft_getGenesisNotes"))
+		require.Equal(t, info["genesisNoteCount"], hexutil.EncodeUint64(uint64(len(genesis.Notes))), "node %d", i)
+
+		var rec, roots page
+		require.NoError(t, n.client.Call(&rec, "zbft_getVerdictRecords", 0, 0, 256, at))
+		require.True(t, rec.Complete, "node %d: the list of the term 0 is closed", i)
+		require.NotNil(t, rec.Root)
+		require.Equal(t, uint64(len(rec.Records)), uint64(rec.Count), "node %d: the page holds every key", i)
+		require.NotZero(t, len(rec.Records))
+		for j, r := range rec.Records {
+			require.Equal(t, uint64(j), uint64(r.Index))
+			require.NotEqual(t, common.Hash{}, r.KeyHash)
+		}
+		require.Equal(t, uint64(height), uint64(rec.BlockNumber))
+		require.NoError(t, n.client.Call(&roots, "zbft_getVerdictRoots", 0, 10, at))
+		require.Equal(t, []common.Hash{*rec.Root}, roots.Roots, "node %d: the accumulator holds the root of the list", i)
+		require.Equal(t, rec.VerdictAcc, roots.VerdictAcc)
+		require.Equal(t, rec.BlockHash, roots.BlockHash)
+		var none page
+		require.NoError(t, n.client.Call(&none, "zbft_getVerdictRecords", 1, 0, 10, at))
+		require.Empty(t, none.Records, "the term 1 has no list yet")
+		require.False(t, none.Complete)
+		require.Nil(t, none.Root)
+		require.Error(t, n.client.Call(&none, "zbft_getVerdictRecords", 0, 0, 257, at), "a page of more than 256 is refused")
+		require.Error(t, n.client.Call(&roots, "zbft_getVerdictRoots", 0, 257, at))
+		require.Error(t, n.client.Call(&none, "zbft_getVerdictRecords", 70000, 0, 1, at), "a term past the accumulator")
+	}
 }
