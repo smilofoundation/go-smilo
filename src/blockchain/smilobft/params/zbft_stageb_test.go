@@ -36,7 +36,7 @@ func stageBKeyBlob(t testing.TB, name string) hexutil.Bytes {
 // StageBGoodConfig is a valid stage B config (a helper of the tests of this and other packages).
 func stageBGood(t testing.TB) *ZBFTConfig {
 	c := &ZBFTConfig{BlockPeriod: 1, EpochPeriod: 30, Transport: "engine", TermLength: 6000, TermFreeze: 60, UnbondingPeriod: 1000,
-		SeatSize: big.NewInt(1_000_000), RewardShareBps: 10000}
+		SeatSize: big.NewInt(1_000_000), RewardShareBps: 10000, MinSample: 8}
 	b := &ZBFTStageB{RelayFee: big.NewInt(1000), SeatFloorBps: 8000, RegMargin: 10}
 	b.Keys = ZBFTStageBKeys{Register: stageBKeyBlob(t, "register"), Deposit: stageBKeyBlob(t, "deposit"), Exit: stageBKeyBlob(t, "exit"),
 		Bond: stageBKeyBlob(t, "bond"), Unshield: stageBKeyBlob(t, "unshield")}
@@ -75,24 +75,33 @@ func TestStageBConfigCheck(t *testing.T) {
 		"stakers":                {func(c *ZBFTConfig) { c.Stakers = []ZBFTStaker{{}} }, "no stakers"},
 		"oracle":                 {func(c *ZBFTConfig) { c.Oracle = &ZBFTOracleConfig{Symbols: []string{"A"}} }, "no oracle"},
 		"rules":                  {func(c *ZBFTConfig) { c.SlashRuleBps = 100 }, "rules of the paper"},
-		"silent penalty":         {func(c *ZBFTConfig) { c.SilentBps, c.MinSample = 100, 8 }, "stage A"},
-		"reporter share":         {func(c *ZBFTConfig) { c.ReporterShareBps = 10 }, "stage A"},
-		"recovery fork":          {func(c *ZBFTConfig) { c.RecoveryForks = []ZBFTRecoveryFork{{Block: 5}} }, "recovery"},
-		"reward share below all": {func(c *ZBFTConfig) { c.RewardShareBps = 9999 }, "10000"},
-		"no reward share":        {func(c *ZBFTConfig) { c.RewardShareBps = 0 }, "10000"},
-		"seat size 2^96":         {func(c *ZBFTConfig) { c.SeatSize = new(big.Int).Lsh(big.NewInt(1), 96) }, "2^96"},
-		"no fee":                 {func(c *ZBFTConfig) { c.StageB.RelayFee = nil }, "relay-fee"},
-		"negative fee":           {func(c *ZBFTConfig) { c.StageB.RelayFee = big.NewInt(-1) }, "relay-fee"},
-		"fee 2^64":               {func(c *ZBFTConfig) { c.StageB.RelayFee = new(big.Int).Lsh(big.NewInt(1), 64) }, "relay-fee"},
-		"fee as the seat":        {func(c *ZBFTConfig) { c.StageB.RelayFee = big.NewInt(1_000_000) }, "below seat-size"},
-		"floor 0":                {func(c *ZBFTConfig) { c.StageB.SeatFloorBps = 0 }, "seat-floor-bps"},
-		"floor above 100%":       {func(c *ZBFTConfig) { c.StageB.SeatFloorBps = 10001 }, "seat-floor-bps"},
-		"min seats 6":            {func(c *ZBFTConfig) { c.StageB.MinSeats = 6 }, "min-seats"},
-		"min seats above notes":  {func(c *ZBFTConfig) { c.StageB.MinSeats = 8 }, "at least min-seats"},
-		"six notes":              {func(c *ZBFTConfig) { c.StageB.Notes = c.StageB.Notes[:6] }, "at least min-seats"},
-		"windows do not fit":     {func(c *ZBFTConfig) { c.UnbondingPeriod = 3500 }, "do not fit"},
-		"margin 0":               {func(c *ZBFTConfig) { c.StageB.RegMargin = 0 }, "reg-margin"},
-		"margin above a quarter": {func(c *ZBFTConfig) { c.StageB.RegMargin = 1501 }, "reg-margin"},
+		"no sample":              {func(c *ZBFTConfig) { c.MinSample = 0 }, "min-sample"},
+		"sample of 7":            {func(c *ZBFTConfig) { c.MinSample = 7 }, "min-sample"},
+		"silent without sample":  {func(c *ZBFTConfig) { c.SilentBps, c.MinSample = 100, 0 }, "min-sample"},
+		"report reward negative": {func(c *ZBFTConfig) { c.StageB.ReportReward = big.NewInt(-1) }, "report-reward"},
+		"report reward 2^96":     {func(c *ZBFTConfig) { c.StageB.ReportReward = new(big.Int).Lsh(big.NewInt(1), 96) }, "report-reward"},
+		// least penalty: 8000 bps of a seat of 1,000,000 at the default base rate of 1000 bps = 80,000
+		"report reward at half the least":  {func(c *ZBFTConfig) { c.StageB.ReportReward = big.NewInt(40_000) }, "least penalty"},
+		"report reward above a lower base": {func(c *ZBFTConfig) { c.SlashEquivocationBps = 500; c.StageB.ReportReward = big.NewInt(20_000) }, "least penalty"},
+		"jail terms":                       {func(c *ZBFTConfig) { c.JailTerms = 2 }, "jail-terms"},
+		"slash reveal":                     {func(c *ZBFTConfig) { c.SlashRevealBps = 10 }, "slash-reveal-bps"},
+		"reporter share":                   {func(c *ZBFTConfig) { c.ReporterShareBps = 10 }, "stage A"},
+		"recovery fork":                    {func(c *ZBFTConfig) { c.RecoveryForks = []ZBFTRecoveryFork{{Block: 5}} }, "recovery"},
+		"reward share below all":           {func(c *ZBFTConfig) { c.RewardShareBps = 9999 }, "10000"},
+		"no reward share":                  {func(c *ZBFTConfig) { c.RewardShareBps = 0 }, "10000"},
+		"seat size 2^96":                   {func(c *ZBFTConfig) { c.SeatSize = new(big.Int).Lsh(big.NewInt(1), 96) }, "2^96"},
+		"no fee":                           {func(c *ZBFTConfig) { c.StageB.RelayFee = nil }, "relay-fee"},
+		"negative fee":                     {func(c *ZBFTConfig) { c.StageB.RelayFee = big.NewInt(-1) }, "relay-fee"},
+		"fee 2^64":                         {func(c *ZBFTConfig) { c.StageB.RelayFee = new(big.Int).Lsh(big.NewInt(1), 64) }, "relay-fee"},
+		"fee as the seat":                  {func(c *ZBFTConfig) { c.StageB.RelayFee = big.NewInt(1_000_000) }, "below seat-size"},
+		"floor 0":                          {func(c *ZBFTConfig) { c.StageB.SeatFloorBps = 0 }, "seat-floor-bps"},
+		"floor above 100%":                 {func(c *ZBFTConfig) { c.StageB.SeatFloorBps = 10001 }, "seat-floor-bps"},
+		"min seats 6":                      {func(c *ZBFTConfig) { c.StageB.MinSeats = 6 }, "min-seats"},
+		"min seats above notes":            {func(c *ZBFTConfig) { c.StageB.MinSeats = 8 }, "at least min-seats"},
+		"six notes":                        {func(c *ZBFTConfig) { c.StageB.Notes = c.StageB.Notes[:6] }, "at least min-seats"},
+		"windows do not fit":               {func(c *ZBFTConfig) { c.UnbondingPeriod = 3500 }, "do not fit"},
+		"margin 0":                         {func(c *ZBFTConfig) { c.StageB.RegMargin = 0 }, "reg-margin"},
+		"margin above a quarter":           {func(c *ZBFTConfig) { c.StageB.RegMargin = 1501 }, "reg-margin"},
 		"a commit above the mod": {func(c *ZBFTConfig) {
 			c.StageB.Notes[5].Commit = common.HexToHash("0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff").Bytes()
 		}, "genesis note 5"},
@@ -117,8 +126,21 @@ func TestStageBConfigCheck(t *testing.T) {
 			t.Errorf("%s: refused for another reason: %v (want %q)", name, err, tc.want)
 		}
 	}
-	// one key of the term 0 is a network of one: allowed (as stage A allows one staker)
+	// the silent penalty and the report reward of stage B, just below their limits
 	c := stageBGood(t)
+	c.SilentBps = 100
+	c.StageB.ReportReward = big.NewInt(39_999)
+	require.NoError(t, c.Check())
+	require.Equal(t, int64(80_000), c.StageB.LeastPenalty(c).Int64())
+	c.SlashEquivocationBps = 500
+	require.Equal(t, int64(40_000), c.StageB.LeastPenalty(c).Int64())
+	c.StageB.ReportReward = big.NewInt(19_999)
+	require.NoError(t, c.Check())
+	rawc, err := json.Marshal(c)
+	require.NoError(t, err)
+	require.Contains(t, string(rawc), `"report-reward":19999`)
+	// one key of the term 0 is a network of one: allowed (as stage A allows one staker)
+	c = stageBGood(t)
 	for i := 1; i < 4; i++ {
 		c.StageB.Notes[i].Key = nil
 	}
@@ -154,4 +176,44 @@ func TestStageBDomain(t *testing.T) {
 	require.NotEqual(t, d, d2)
 	_, err = StageBDomain(new(big.Int).Lsh(big.NewInt(1), 255))
 	require.Error(t, err)
+}
+
+// The bound on the report reward holds against the worst holder: a note which has two keys, both reported, whatever the rates of the two
+// (each at least the base rate, the first and second slot of the circuit: the second penalty is taken on the balance after the first), at
+// the least balance of a note which registers. The reward is paid for each report; the penalties together must exceed both.
+func TestStageBReportRewardBoundHoldsForTwoKeys(t *testing.T) {
+	c := stageBGood(t)
+	least := c.StageB.LeastPenalty(c)
+	reward := new(big.Int).Rsh(least, 1)
+	reward.Sub(reward, big.NewInt(1)) // the largest reward the config accepts
+	c.StageB.ReportReward = reward
+	require.NoError(t, c.Check())
+	floor := new(big.Int).Mul(c.SeatSize, big.NewInt(int64(c.StageB.SeatFloorBps)))
+	floor.Quo(floor, big.NewInt(10000))
+	pay := func(bal *big.Int, rate int64) *big.Int {
+		p := new(big.Int).Mul(bal, big.NewInt(rate))
+		return p.Quo(p, big.NewInt(10000))
+	}
+	for _, bal := range []*big.Int{floor, new(big.Int).Add(floor, big.NewInt(1)), c.SeatSize, new(big.Int).Mul(c.SeatSize, big.NewInt(1000))} {
+		for r0 := int64(1000); r0 <= 10000; r0 += 700 {
+			for r1 := int64(1000); r1 <= 10000; r1 += 700 {
+				p0 := pay(bal, r0)
+				p1 := pay(new(big.Int).Sub(bal, p0), r1)
+				both := new(big.Int).Add(p0, p1)
+				twice := new(big.Int).Lsh(reward, 1)
+				if both.Cmp(twice) <= 0 {
+					t.Fatalf("balance %s, rates %d and %d: the penalties %s do not exceed two rewards %s", bal, r0, r1, both, twice)
+				}
+			}
+		}
+		// a note whose first key was silent (a rate of silent-bps, up to a hundred percent) and whose second is guilty: the guilty one
+		// is what is reported, and the penalties together are still above one reward
+		for s := int64(0); s <= 10000; s += 500 {
+			p0 := pay(bal, s)
+			p1 := pay(new(big.Int).Sub(bal, p0), 1000)
+			if both := new(big.Int).Add(p0, p1); both.Cmp(reward) <= 0 {
+				t.Fatalf("balance %s, silent rate %d then guilty at the base: %s does not exceed the reward %s", bal, s, both, reward)
+			}
+		}
+	}
 }

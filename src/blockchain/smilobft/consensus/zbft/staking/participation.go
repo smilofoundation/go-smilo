@@ -31,7 +31,7 @@ const (
 
 // MeasureOn reports whether the chain measures the participation of the keys (it needs terms and a reward or a penalty to apply it to).
 func (p *Params) MeasureOn() bool {
-	return p.TermLength > 0 && !p.StageB && (p.RewardShareBps > 0 || p.SilentBps > 0)
+	return p.TermLength > 0 && (p.RewardShareBps > 0 || p.SilentBps > 0)
 }
 
 func (p *Params) minSample() uint64 {
@@ -53,6 +53,19 @@ func (p *Params) Verdict(missed, seated uint64) (judged, silent bool) {
 func (p *Params) Active(missed, seated uint64) bool {
 	judged, silent := p.Verdict(missed, seated)
 	return judged && !silent
+}
+
+// measuredAt says whether a key of the committee is measured in the block at height. Stage A measures every member (a key is only in the
+// committee of its own term). A stage B chain has no committee drawn from the keys of a later term yet (docs/zbft-stage-b.md, part c): the
+// committee of the term 0 stays, so its keys are members long after their term. They are measured in their own term only: after it their
+// counts are what the settlement of the term reads, and they must not change while it runs (a key judged at the start of the list would
+// be judged on fewer blocks than one at the end), nor come back after the settlement deleted them.
+func (p *Params) measuredAt(db StateDB, seal common.Address, height uint64) bool {
+	if !p.StageB {
+		return true
+	}
+	k, ok := SealOwner(db, seal)
+	return ok && k.Term == p.TermOf(height)
 }
 
 type part struct{ missed, seated, pending uint64 }
@@ -109,7 +122,7 @@ func Measure(db StateDB, p *Params, height uint64, seals []common.Address, signe
 	}
 	writeMeasure(db, height, count+1)
 	for i, seal := range seals {
-		if signed(i) {
+		if signed(i) || !p.measuredAt(db, seal, height) {
 			continue
 		}
 		v := readPart(db, seal)
@@ -131,6 +144,9 @@ func FoldEpoch(db StateDB, p *Params, height uint64, seals []common.Address) {
 	term := p.TermOf(height)
 	eligible := Eligible(db, term)
 	for _, seal := range seals {
+		if !p.measuredAt(db, seal, height) {
+			continue
+		}
 		v := readPart(db, seal)
 		was := p.Active(v.missed, v.seated)
 		v.missed += v.pending

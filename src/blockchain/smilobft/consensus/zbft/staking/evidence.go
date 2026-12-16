@@ -164,6 +164,8 @@ func ReportEquivocation(db StateDB, p *Params, reporter common.Address, e *Equiv
 // the staker of each earlier key of the term owes now). The caller has checked that the key is not guilty.
 func punish(db StateDB, p *Params, reporter, seal common.Address, key TermKey, height uint64, base uint64) *big.Int {
 	Init(db)
+	// stage A writes 1; a stage B chain writes the rate plus one (report_stageb.go): the word is read as a flag by every reader but
+	// GuiltyRate, which a chain with the rules of the paper on stage B (part c) must not call for a key punished here
 	db.SetState(Address, slot(kGuilty, addrHash(seal), 0), hashOfU64(1))
 	// A key of a term pays for the other keys of the term which are guilty, whichever was reported first. The stake each owes a
 	// fraction of is the one it had when its own key was reported (kept with it), so that what the seats burned by the other reports

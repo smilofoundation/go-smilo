@@ -23,6 +23,7 @@ const (
 	slotUnit        = 3 // kPrune slot: the reward of each active key of the term being settled
 	slotDistributed = 4 // kPrune slot: what was paid of the pool of the term being settled
 	slotOracleCut   = 5 // kPrune slot: the part of the pool of the term being settled which pays the voters of the oracle
+	slotReserve     = 5 // kPrune slot, stage B (it has no oracle): the coin moved to Shielded at the start of the settlement of a term
 )
 
 func startSettlement(db StateDB, p *Params, term uint64) {

@@ -94,6 +94,11 @@ func (sb *Backend) finalizeNative(header *types.Header, db *state.StateDB) (*typ
 	if sb.zbft.Terms() {
 		// the keys of the terms whose evidence window is closed are deleted, a chunk in a block (nothing is read of them any more)
 		staking.PruneKeys(db, sp, n)
+		// a stage B chain settles the term whose evidence window closed into its verdict list, a chunk in a block (it can only fail on a
+		// state the rules forbid: the block is then not valid)
+		if err := staking.SettleStageB(db, sp, n); err != nil {
+			return nil, nil, fmt.Errorf("the settlement of the block %d: %w", n, err)
+		}
 		members = beaconMembers(info.Epoch.Committee)
 		// the reveal which the block carries is checked and kept: the block is invalid with a reveal out of its window, a second reveal
 		// of a member, or a signature which is not the member's

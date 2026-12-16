@@ -39,7 +39,8 @@ const (
 	MaxRate        = 10000
 	MaxBalanceBits = 96
 
-	kJudged = 8 // 0 -> JudgedCount
+	kJudged  = 8  // 0 -> JudgedCount
+	kVerdict = 12 // (term, 2i) -> the key hash of the i-th leaf; (term, 2i+1) -> reward (12 bytes) and rate (2 bytes)
 )
 
 var (
@@ -131,6 +132,53 @@ func (v *Verdicts) Add(term uint64, leaf fr.Element) (uint64, error) {
 		return 0, ErrTooManyKeys
 	}
 	return idx, err
+}
+
+// Record is what the settlement knew of a key when it made its leaf: the wallet which applies the verdict needs it (the leaf is a hash).
+type Record struct {
+	KeyHash fr.Element
+	Reward  *big.Int
+	Rate    uint64
+}
+
+func recordSlots(term, i uint64) (common.Hash, common.Hash) {
+	ns := verdictNS(term)
+	return slot(kVerdict, ns, 2*i), slot(kVerdict, ns, 2*i+1)
+}
+
+// AddRecord makes the leaf of a key, appends it like Add and keeps the record of the key at its index (64 bytes a key, for ever): the
+// tree keeps only its frontier, so without the record no wallet could build the path of its key. It returns the index.
+func (v *Verdicts) AddRecord(term uint64, kh fr.Element, reward *big.Int, rate uint64) (uint64, error) {
+	leaf, err := VerdictLeaf(kh, reward, rate)
+	if err != nil {
+		return 0, err
+	}
+	idx, err := v.Add(term, leaf)
+	if err != nil {
+		return 0, err
+	}
+	var w common.Hash
+	reward.FillBytes(w[:12])
+	for j := 0; j < 2; j++ {
+		w[12+j] = byte(rate >> (8 * (1 - j)))
+	}
+	a, b := recordSlots(term, idx)
+	v.s.Set(a, toHash(&kh))
+	v.s.Set(b, w)
+	return idx, nil
+}
+
+// Record is the record of the i-th key of the list of a term, false when the list has no such key (or the leaf was added without one).
+func (v *Verdicts) Record(term, i uint64) (Record, bool) {
+	if i >= v.Count(term) {
+		return Record{}, false
+	}
+	a, b := recordSlots(term, i)
+	kh, w := v.s.Get(a), v.s.Get(b)
+	if kh == (common.Hash{}) && w == (common.Hash{}) {
+		return Record{}, false
+	}
+	return Record{KeyHash: fromHash(kh), Reward: new(big.Int).SetBytes(w[:12]), Rate: uint64(w[12])<<8 | uint64(w[13])}, true
 }
 
 // Count is the number of keys in the list of a term.

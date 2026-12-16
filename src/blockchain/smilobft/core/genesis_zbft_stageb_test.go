@@ -42,7 +42,7 @@ func stageBKeyBlob(t testing.TB, name string) hexutil.Bytes {
 // stageBGenesisConfig is a valid stage B chain: seven notes, the first four with a key of the term 0.
 func stageBGenesisConfig(t testing.TB) *params.ChainConfig {
 	chainID := big.NewInt(61)
-	z := &params.ZBFTConfig{BlockPeriod: 1, EpochPeriod: 30, TermLength: 6000, TermFreeze: 60, UnbondingPeriod: 1000, SeatSize: big.NewInt(1000), RewardShareBps: 10000}
+	z := &params.ZBFTConfig{BlockPeriod: 1, EpochPeriod: 30, TermLength: 6000, TermFreeze: 60, UnbondingPeriod: 1000, SeatSize: big.NewInt(1000), RewardShareBps: 10000, MinSample: 8}
 	b := &params.ZBFTStageB{RelayFee: big.NewInt(10), SeatFloorBps: 8000, RegMargin: 10}
 	b.Keys = params.ZBFTStageBKeys{Register: stageBKeyBlob(t, "register"), Deposit: stageBKeyBlob(t, "deposit"), Exit: stageBKeyBlob(t, "exit"),
 		Bond: stageBKeyBlob(t, "bond"), Unshield: stageBKeyBlob(t, "unshield")}

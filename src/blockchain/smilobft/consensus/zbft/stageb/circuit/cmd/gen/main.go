@@ -26,6 +26,7 @@ func main() {
 		fmt.Printf("%-9s constraints %6d, public inputs %d\n", spec.Name, n, pub)
 	}
 	circuit.WriteVectors(filepath.Join(dir, "poseidon2_vectors.json"))
+	circuit.WriteVerdictLists(filepath.Join(dir, "verdict_lists.json"))
 }
 
 func check(err error) {
