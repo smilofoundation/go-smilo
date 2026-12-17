@@ -175,8 +175,10 @@ func TestPoolRefusesAnonymousOperations(t *testing.T) {
 	err = f.add(bad)
 	require.Error(t, err)
 	require.False(t, errors.Is(err, txpool.ErrAnonMalformed), "a proof the state refuses is nobody's fault: %v", err)
+	require.True(t, errors.Is(err, txpool.ErrAnonProof), "a proof which was checked and failed says so (the peer is scored): %v", err)
 	calls := f.fake.calls.Load()
-	require.Error(t, f.add(bad))
+	err = f.add(bad)
+	require.True(t, errors.Is(err, txpool.ErrAnonProof), "the answer kept for the hash says so too: %v", err)
 	require.Equal(t, calls, f.fake.calls.Load(), "a junk transaction which comes again is not verified again")
 	f.fake.fail.Store(nil)
 
@@ -195,6 +197,7 @@ func TestPoolKeepsOneAnonymousOperationForANullifier(t *testing.T) {
 	require.NoError(t, f.add(first))
 	err := f.add(f.tx(b, 0, f.unshield(7), 0, 3_000_000, 105))
 	require.True(t, errors.Is(err, txpool.ErrAnonUnderpriced), "%v", err)
+	require.False(t, errors.Is(err, txpool.ErrAnonProof), "a refusal of the state is no failed proof: %v", err)
 	require.NotNil(t, f.pool.Get(first.Hash()))
 	better := f.tx(b, 0, f.unshield(7), 0, 3_000_000, 110)
 	require.NoError(t, f.add(better))
@@ -397,4 +400,57 @@ func TestPoolDoesNotEvictTheSendersOwn(t *testing.T) {
 	require.True(t, errors.Is(err, txpool.ErrAnonPoolFull), "%v", err)
 	require.Equal(t, 8, f.pool.all.anonCount())
 	require.NoError(t, validateTxPoolInternals(f.pool))
+}
+
+// One funded sender, one junk proof under many nonces: each is a new hash, so each is checked (the cost the rate and the score of the peers
+// bound, eth/fetcher), and each says ErrAnonProof so that the peer which relays them is scored. A transaction with a bad shape says no such
+// thing.
+func TestPoolSaysErrAnonProofForEveryCheckedFailure(t *testing.T) {
+	f := anonSetup(t, nil)
+	key := f.funded()
+	f.fake.fail.Store(&anonFail{"no"})
+	calls := f.fake.calls.Load()
+	for n := uint64(0); n < 5; n++ {
+		err := f.add(f.tx(key, n, f.unshield(90), 0, 3_000_000, 10))
+		require.True(t, errors.Is(err, txpool.ErrAnonProof), "nonce %d: %v", n, err)
+	}
+	require.EqualValues(t, calls+5, f.fake.calls.Load(), "five hashes, five checks: the junk costs a check each")
+	f.fake.fail.Store(nil)
+	// a shape which is wrong is refused before any check, and is no failed proof
+	calls = f.fake.calls.Load()
+	err := f.add(f.tx(key, 0, f.unshield(91)[:20], 0, 3_000_000, 10))
+	require.True(t, errors.Is(err, txpool.ErrAnonMalformed), "%v", err)
+	require.False(t, errors.Is(err, txpool.ErrAnonProof), "%v", err)
+	require.Equal(t, calls, f.fake.calls.Load())
+}
+
+// What the pool can refuse before the proof it refuses before it: no pairing is paid for a root the tree does not know, a nullifier a pooled
+// transaction holds which this one does not outbid, or a lane which is full. What it can only refuse after (a nonce gap, here) is a strike,
+// ErrAnonWasted: the sender paid nothing and the node paid a proof.
+func TestPoolRefusesBeforeThePairingWhatItCan(t *testing.T) {
+	f := anonSetup(t, nil)
+	a, b := f.funded(), f.funded()
+
+	// an unknown root
+	data := f.unshield(120)
+	copy(data[1+32+32:1+32+32+32], common.Hash{7}.Bytes())
+	calls := f.fake.calls.Load()
+	err := f.add(f.tx(a, 0, data, 0, 3_000_000, 10))
+	require.True(t, errors.Is(err, ledger.ErrRoot), "%v", err)
+	require.False(t, errors.Is(err, txpool.ErrAnonProof) || errors.Is(err, txpool.ErrAnonWasted), "no proof was paid for: %v", err)
+	require.Equal(t, calls, f.fake.calls.Load(), "no pairing for an unknown root")
+
+	// a nullifier a pooled transaction holds, not outbid
+	require.NoError(t, f.add(f.tx(a, 0, f.unshield(121), 0, 3_000_000, 100)))
+	calls = f.fake.calls.Load()
+	err = f.add(f.tx(b, 0, f.unshield(121), 0, 3_000_000, 101))
+	require.True(t, errors.Is(err, txpool.ErrAnonUnderpriced), "%v", err)
+	require.False(t, errors.Is(err, txpool.ErrAnonWasted), "%v", err)
+	require.Equal(t, calls, f.fake.calls.Load(), "no pairing for a transaction which cannot take the place")
+
+	// a nonce gap is found under the lock, after the proof: the proof was paid for and the refusal is a strike
+	err = f.add(f.tx(b, 5, f.unshield(122), 0, 3_000_000, 10))
+	require.True(t, errors.Is(err, txpool.ErrAnonGapped), "%v", err)
+	require.True(t, errors.Is(err, txpool.ErrAnonWasted), "%v", err)
+	require.Equal(t, calls+1, f.fake.calls.Load(), "the proof was checked once")
 }

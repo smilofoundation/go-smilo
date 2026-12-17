@@ -17,12 +17,12 @@
 package les
 
 import (
-	"go-smilo/src/blockchain/smilobft/triedb"
-	"go-smilo/src/blockchain/smilobft/trie/trienode"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/trie/trienode"
+	"go-smilo/src/blockchain/smilobft/triedb"
 	"math/big"
 	"sync"
 	"sync/atomic"
@@ -38,12 +38,13 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 
 	"go-smilo/src/blockchain/smilobft/core"
-	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
+	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"go-smilo/src/blockchain/smilobft/core/types"
-	"go-smilo/src/blockchain/smilobft/les/downloader"
+	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/ethdb"
+	"go-smilo/src/blockchain/smilobft/les/downloader"
 	"go-smilo/src/blockchain/smilobft/light"
 	"go-smilo/src/blockchain/smilobft/p2p"
 	"go-smilo/src/blockchain/smilobft/p2p/discv5"
@@ -53,6 +54,12 @@ import (
 )
 
 var errTooManyInvalidRequest = errors.New("too many invalid requests made")
+
+// anonLimiterFor is txpool.AnonLimiterFor (the parameter txpool of NewProtocolManager hides the package there).
+func anonLimiterFor(cfg *params.ChainConfig) *txpool.AnonLimiter { return txpool.AnonLimiterFor(cfg) }
+
+// errAnonRate is the answer for an anonymous operation of a stage B chain which a light client sent faster than the rate allows.
+var errAnonRate = errors.New("too many anonymous operations from this peer")
 
 const (
 	softResponseLimit = 2 * 1024 * 1024 // Target maximum size of returned blocks, headers or node data.
@@ -108,6 +115,7 @@ type ProtocolManager struct {
 	networkId uint64 // The identity of network.
 
 	txpool       txPool
+	anonLimit    *txpool.AnonLimiter // the rate and score of a light client for anonymous operations (stage B chains only, else nil)
 	txrelay      *lesTxRelay
 	blockchain   BlockChain
 	chainDb      ethdb.Database
@@ -164,6 +172,7 @@ func NewProtocolManager(chainConfig *params.ChainConfig, checkpoint *params.Trus
 		checkpoint:  checkpoint,
 		synced:      synced,
 	}
+	manager.anonLimit = anonLimiterFor(chainConfig)
 	if odr != nil {
 		manager.retriever = odr.retriever
 		manager.reqDist = odr.retriever.dist
@@ -1074,9 +1083,21 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 					hash := tx.Hash()
 					stats[i] = pm.txStatus(hash)
 					if stats[i].Status == txpool.TxStatusUnknown {
+						// a stage B chain: the rate and the score of the peer for anonymous operations, as for a peer of the eth protocol
+						anon := pm.anonLimit != nil && vm.IsAnonymousTx(pm.chainConfig, tx)
+						if anon && !pm.anonLimit.Take(p.id) {
+							stats[i].Error = errAnonRate.Error()
+							continue
+						}
 						// Add txs synchronously for testing purpose
 						if errs := pm.txpool.Add([]*types.Transaction{tx}, false, pm.addTxsSync); errs[0] != nil {
 							stats[i].Error = errs[0].Error()
+							if anon && errors.Is(errs[0], txpool.ErrAnonProof) && pm.anonLimit.Strike(p.id, 1) {
+								log.Warn("Disconnect light client for anonymous operations whose proof does not verify", "peer", p.id)
+								pm.removePeer(p.id)
+								sendResponse(req.ReqID, 0, nil, task.servingTime)
+								return
+							}
 							continue
 						}
 						stats[i] = pm.txStatus(hash)

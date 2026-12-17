@@ -17,6 +17,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/tracing"
+	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
@@ -334,4 +335,29 @@ func requireIs(t testing.TB, err, target error, msg ...interface{}) {
 func TestWalletConstantsAreTheNodes(t *testing.T) {
 	require.Equal(t, "0xe5da40c4b13b103f0d3b41656cc49c4c65437f8837275cb708f2946416290771", stageBLeafTopic.Hex())
 	require.Equal(t, "0x0000000000000000000000000000000000005a42", strings.ToLower(params.ZBFTStakingAddress.Hex()))
+}
+
+// What the pool and the rate limit of the peers call an anonymous operation: a public call of the reserved account of a stage B chain whose
+// first byte is register, exit, bond or unshield. Not a deposit or a report (ordinary calls), not another account, not a private transaction.
+func TestIsAnonymousTx(t *testing.T) {
+	stageB := &params.ChainConfig{ChainID: big.NewInt(1), ZBFT: &params.ZBFTConfig{StageB: &params.ZBFTStageB{}}}
+	stageA := &params.ChainConfig{ChainID: big.NewInt(1), ZBFT: &params.ZBFTConfig{}}
+	mk := func(to *common.Address, data []byte) *types.Transaction {
+		return types.NewTx(&types.LegacyTx{Gas: 1, GasPrice: big.NewInt(1), To: to, Data: data})
+	}
+	acct := params.ZBFTStakingAddress
+	other := common.Address{9}
+	for _, op := range []byte{StageBOpRegister, StageBOpExit, StageBOpBond, StageBOpUnshield} {
+		require.True(t, IsAnonymousTx(stageB, mk(&acct, []byte{op, 1, 2})), "op %d", op)
+		require.False(t, IsAnonymousTx(stageA, mk(&acct, []byte{op})), "a chain without stage B has none")
+		require.False(t, IsAnonymousTx(nil, mk(&acct, []byte{op})))
+		require.False(t, IsAnonymousTx(stageB, mk(&other, []byte{op})), "another account")
+	}
+	require.False(t, IsAnonymousTx(stageB, mk(&acct, []byte{StageBOpDeposit, 1})), "a deposit is an ordinary call")
+	require.False(t, IsAnonymousTx(stageB, mk(&acct, []byte{StageBOpReport, 1})), "a report is an ordinary call")
+	private := types.NewTx(&types.LegacyTx{Gas: 1, GasPrice: big.NewInt(1), To: &acct, Data: []byte{StageBOpRegister, 1}, V: big.NewInt(37), R: big.NewInt(1), S: big.NewInt(1)})
+	require.True(t, private.IsPrivate())
+	require.False(t, IsAnonymousTx(stageB, private), "a private transaction carries a vault hash, not an operation")
+	require.False(t, IsAnonymousTx(stageB, mk(&acct, nil)), "no data")
+	require.False(t, IsAnonymousTx(stageB, mk(nil, []byte{StageBOpRegister})), "a creation")
 }

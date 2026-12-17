@@ -184,6 +184,12 @@ type TxFetcher struct {
 	dropPeer     func(string)                            // Drops a peer in case of announcement violation
 	onAccepted   func(peer string, hashes []common.Hash) // Optional: notified with accepted tx hashes per peer
 
+	// The rate and the score of the peers for the anonymous operations of a stage B chain (core/txpool/anonlimit.go). Both nil for any other
+	// chain. Set before Start (SetAnonLimit); read only afterwards.
+	isAnon     func(*types.Transaction) bool
+	anon       *txpool.AnonLimiter
+	anonExempt func(peer string) bool // peers which are never dropped for their score (static and trusted ones); may be nil
+
 	step     chan struct{}    // Notification channel when the fetcher loop iterates
 	clock    mclock.Clock     // Monotonic clock or simulated clock for tests
 	realTime func() time.Time // Real system time or simulated time for tests
@@ -228,6 +234,105 @@ func NewTxFetcherForTests(
 		realTime:       realTime,
 		rand:           rand,
 	}
+}
+
+// errAnonFlood is the violation of a peer whose score for the anonymous operations is over the limit (many proofs which the pool checked
+// and refused); errAnonExcess is the answer for a transaction which was not given to the pool because the bucket of its peer was empty.
+var (
+	errAnonFlood  = errors.New("too many anonymous operations whose proof does not verify")
+	errAnonExcess = errors.New("the peer sends more anonymous operations than the rate allows")
+)
+
+// SetAnonLimit sets the rate and the score of the peers for the anonymous operations of a stage B chain: isAnon says which transactions
+// they are (the same test as the pool's, a byte test with no state), limiter has the bucket and the strikes of each peer, and exempt (may be
+// nil) says which peers are never dropped for their score (static and trusted ones: validators peer over the same server; they still have
+// the rate). It must be called before Start; a nil limiter leaves the fetcher as it is for every other chain.
+func (f *TxFetcher) SetAnonLimit(isAnon func(*types.Transaction) bool, limiter *txpool.AnonLimiter, exempt func(string) bool) {
+	if isAnon == nil || limiter == nil {
+		f.isAnon, f.anon, f.anonExempt = nil, nil, nil
+		return
+	}
+	f.isAnon, f.anon, f.anonExempt = isAnon, limiter, exempt
+}
+
+// anonChunk is how many transactions go to the pool at once on a chain with the rate and the score: the strikes of a chunk are counted
+// before the next one, so a peer which sends a batch of junk is dropped after a chunk of pairings and not after the whole batch.
+const anonChunk = 16
+
+// errAnonSkipped is the answer for a transaction which was not given to the pool because its peer went over the score in the batch.
+var errAnonSkipped = errors.New("the peer was dropped before this anonymous operation")
+
+// addLimited gives the batch to the pool, except the anonymous operations the peer has no token for, or any if the peer is over the score:
+// they are not given to the pool (no state is read and no proof is checked) and their answer is errAnonExcess or errAnonSkipped, so that the
+// answers keep the place of their transactions. A batch with anonymous operations goes to the pool in chunks of anonChunk; each proof the
+// pool refused (ErrAnonProof) or refused after it paid for it (ErrAnonWasted) is a strike, and when the peer goes over the limit the rest
+// is skipped and flood is true.
+func (f *TxFetcher) addLimited(peer string, batch []*types.Transaction) (errs []error, flood bool) {
+	if f.anon == nil {
+		return f.addTxs(batch), false
+	}
+	var (
+		pass   = make([]*types.Transaction, 0, len(batch))
+		at     = make([]int, 0, len(batch))
+		anons  = 0
+		exempt = f.anonExempt != nil && f.anonExempt(peer)
+	)
+	errs = make([]error, len(batch))
+	for j, tx := range batch {
+		if f.isAnon(tx) {
+			if !exempt && f.anon.Over(peer) {
+				errs[j], flood = errAnonSkipped, true
+				continue
+			}
+			if !f.anon.Take(peer) {
+				errs[j] = errAnonExcess
+				continue
+			}
+			anons++
+		}
+		pass = append(pass, tx)
+		at = append(at, j)
+	}
+	if anons == 0 {
+		// nothing anonymous (or nothing left of it): the batch goes as it is
+		if len(pass) > 0 {
+			for k, err := range f.addTxs(pass) {
+				errs[at[k]] = err
+			}
+		}
+		return errs, flood
+	}
+	for from := 0; from < len(pass); from += anonChunk {
+		to := from + anonChunk
+		if to > len(pass) {
+			to = len(pass)
+		}
+		bad := 0
+		for k, err := range f.addTxs(pass[from:to]) {
+			errs[at[from+k]] = err
+			if errors.Is(err, txpool.ErrAnonProof) || errors.Is(err, txpool.ErrAnonWasted) {
+				bad++
+			}
+		}
+		if bad > 0 {
+			txAnonBadProofMeter.Mark(int64(bad))
+			if !exempt && f.anon.Strike(peer, bad) {
+				txAnonDroppedPeers.Mark(1)
+				for k := to; k < len(pass); k++ {
+					if f.isAnon(pass[k]) {
+						errs[at[k]] = errAnonSkipped
+					} else {
+						// an ordinary transaction is not held back for the fault of another
+						for kk, err := range f.addTxs(pass[k : k+1]) {
+							errs[at[k+kk]] = err
+						}
+					}
+				}
+				return errs, true
+			}
+		}
+	}
+	return errs, flood
 }
 
 // Notify announces the fetcher of the potential availability of a new batch of
@@ -346,7 +451,8 @@ func (f *TxFetcher) Enqueue(peer string, txs []*types.Transaction, direct bool) 
 
 		var accepted []common.Hash
 
-		for j, err := range f.addTxs(batch) {
+		errs, flood := f.addLimited(peer, batch)
+		for j, err := range errs {
 			// Track the transaction hash if the price is too low for us.
 			// Avoid re-request this transaction when we receive another
 			// announcement.
@@ -375,6 +481,17 @@ func (f *TxFetcher) Enqueue(peer string, txs []*types.Transaction, direct bool) 
 				// does not decode): no honest node relays one, since its own pool refuses it. The peer is dropped.
 				violation = err
 
+			case errors.Is(err, errAnonExcess), errors.Is(err, errAnonSkipped):
+				// not given to the pool: the hash is not in the answers, so it is not taken for delivered (a direct reply is rescheduled
+				// to the other peers which announced it, as for any transaction the peer did not send). An excess is no fault of the peer:
+				// relays of a pool, fee bumps and duplicates come in bursts.
+				txAnonExcessMeter.Mark(1)
+				continue
+
+			case errors.Is(err, txpool.ErrAnonProof), errors.Is(err, txpool.ErrAnonWasted):
+				// a proof the pool checked (a pairing) and refused: a strike, counted in addLimited
+				otherreject++
+
 			default:
 				otherreject++
 			}
@@ -388,6 +505,9 @@ func (f *TxFetcher) Enqueue(peer string, txs []*types.Transaction, direct bool) 
 			if violation != nil {
 				break
 			}
+		}
+		if flood && violation == nil {
+			violation = errAnonFlood
 		}
 		knownMeter.Mark(duplicate)
 		underpricedMeter.Mark(underpriced)
