@@ -6,6 +6,7 @@ package e2e
 import (
 	"context"
 	"crypto/ecdsa"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io/ioutil"
@@ -375,6 +376,15 @@ type termNode struct {
 	next     staking.TermKeyInput
 	nextSeal *ecdsa.PrivateKey
 	nextBLS  blst.SecretKey
+	later    []laterKey // the keys of the terms 2, 3... (network.termsAhead of them), in the order of the terms
+}
+
+// laterKey is a key of a term after the term 1: its proofs for the registration, and the keys which the node loads.
+type laterKey struct {
+	term uint64
+	in   staking.TermKeyInput
+	seal *ecdsa.PrivateKey
+	bls  blst.SecretKey
 }
 
 func termProofs(t *testing.T, term uint64, staker common.Address, seal *ecdsa.PrivateKey, bls blst.SecretKey) staking.TermKeyInput {
@@ -417,10 +427,20 @@ func startTermNetworkWith(t *testing.T, termLength uint64, lottery bool, setup f
 		nextBLS, err := blst.RandKey()
 		require.NoError(t, err)
 		keysFile := filepath.Join(nw.dir, fmt.Sprintf("keys%d.json", i))
-		writeJSON(t, keysFile, []map[string]interface{}{{
+		fileKeys := []map[string]interface{}{{
 			"term": 1, "seal": hexutil.Encode(crypto.FromECDSA(nextSeal)), "bls": hexutil.Encode(nextBLS.Marshal()),
-		}})
-		terms[i] = termNode{seal: seal, keyFile: keyFile, keysFile: keysFile, next: termProofs(t, 1, n.address, nextSeal, nextBLS), nextSeal: nextSeal, nextBLS: nextBLS}
+		}}
+		var later []laterKey
+		for term := uint64(2); term < 2+nw.termsAhead; term++ {
+			ls, err := crypto.GenerateKey()
+			require.NoError(t, err)
+			lb, err := blst.RandKey()
+			require.NoError(t, err)
+			later = append(later, laterKey{term: term, in: termProofs(t, term, n.address, ls, lb), seal: ls, bls: lb})
+			fileKeys = append(fileKeys, map[string]interface{}{"term": term, "seal": hexutil.Encode(crypto.FromECDSA(ls)), "bls": hexutil.Encode(lb.Marshal())})
+		}
+		writeJSON(t, keysFile, fileKeys)
+		terms[i] = termNode{seal: seal, keyFile: keyFile, keysFile: keysFile, next: termProofs(t, 1, n.address, nextSeal, nextBLS), nextSeal: nextSeal, nextBLS: nextBLS, later: later}
 		first := termProofs(t, 0, n.address, seal, n.blsKey) // the BLS key of the node is the BLS key of its term key 0
 		// the key which the staker bonded with is another one: a BLS key is used once
 		stakerKey, err := blst.RandKey()
@@ -434,6 +454,9 @@ func startTermNetworkWith(t *testing.T, termLength uint64, lottery bool, setup f
 			}},
 		})
 		alloc[n.address.Hex()] = map[string]string{"balance": "0x100000000000000000000000000000000"}
+	}
+	for a, balance := range nw.extraAlloc {
+		alloc[a.Hex()] = map[string]string{"balance": balance}
 	}
 	genesis := filepath.Join(nw.dir, "genesis.json")
 	zbftConfig := map[string]interface{}{
@@ -468,6 +491,11 @@ func startTermNetworkWith(t *testing.T, termLength uint64, lottery bool, setup f
 
 // registerKeys is the transaction of a staker which registers a key for the next term (staking operation 0x04).
 func registerKeys(t *testing.T, nw *network, i int, term uint64, k staking.TermKeyInput, status uint64) txReceipt {
+	return registerKeysFrom(t, nw, i, nw.nodes[i].address, term, k, status)
+}
+
+// registerKeysFrom sends the registration of a key of a term from an account of the node i (the account of the staker, which may not be a node's).
+func registerKeysFrom(t *testing.T, nw *network, i int, from common.Address, term uint64, k staking.TermKeyInput, status uint64) txReceipt {
 	data := make([]byte, 0, 10+20+48+96+65)
 	data = append(data, vm.StakingOpTermKeys)
 	data = append(data, hexutil.MustDecode(fmt.Sprintf("0x%016x", term))...)
@@ -477,7 +505,7 @@ func registerKeys(t *testing.T, nw *network, i int, term uint64, k staking.TermK
 	data = append(data, k.POP...)
 	data = append(data, k.SealSig...)
 	return sendAndWaitStatus(t, nw.nodes, i, map[string]interface{}{
-		"from": nw.nodes[i].address, "to": params.ZBFTStakingAddress, "data": hexutil.Encode(data), "gas": "0x7a120", "gasPrice": "0x3b9aca00",
+		"from": from, "to": params.ZBFTStakingAddress, "data": hexutil.Encode(data), "gas": "0x7a120", "gasPrice": "0x3b9aca00",
 	}, status)
 }
 
@@ -567,6 +595,144 @@ func TestZBFTTermRotation(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &got))
 	require.Equal(t, want.Hash(), got.Hash(), "the node which synced from the genesis has the same chain")
 	require.Equal(t, want.Root, got.Root, "and the same state, with the keys deleted")
+}
+
+// A staker which is no node's joins and leaves a chain with terms, on real processes: it bonds a seat with a BLS key, registers a term key
+// for the term 1 and is in the committee of the term 1 (a fifth key which no node runs: silent, and the four others are a quorum of five);
+// it unbonds, and its claim is refused after the unbonding period (10 blocks) for as long as the evidence against its key can come (until the
+// block 191) and until the keys of its last term are settled: only then the seat is paid back. The chain goes through the terms 1 and 2
+// meanwhile. The two parts of the lock (the release after the window, and the wait for the settlement of the keys, which is a rule of a chain
+// which measures its keys: the reward share is on for it) each hold the claim alone in this run, and the settlement is done in the block after
+// the window closes, so this test shows the two together and not each alone: removing both makes it fail, removing one does not. Each alone is
+// shown by the unit tests (`TestUnbondIsLockedUntilTheEvidenceWindowOfTheKeysCloses`, `TestAClaimCannotOutrunTheSettlement`).
+func TestZBFTStakerJoinsAndLeavesAcrossTerms(t *testing.T) {
+	const termLength = 90 // the term 1 is the blocks 91 to 180, its evidence window ends at 190 (the unbonding period is 10)
+	// the staker's account is in the genesis: SmiloPay grows with the coin of an account over blocks, and a transaction needs it for its whole gas
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	addr := crypto.PubkeyToAddress(key.PublicKey)
+	nw, terms := startTermNetworkWith(t, termLength, false, func(nw *network) {
+		nw.termsAhead = 1 // the keys of the term 2 of the four nodes
+		nw.zbftExtra = map[string]interface{}{"reward-share-bps": 5000}
+		nw.extraAlloc = map[common.Address]string{addr: "0x100000000000000000000000000000000"}
+	})
+	waitForBlock(t, nw.nodes, 3)
+	via := nw.nodes[0]
+	account := func(a common.Address) *big.Int {
+		var b hexutil.Big
+		require.NoError(t, via.client.Call(&b, "eth_getBalance", a, "latest"))
+		return b.ToInt()
+	}
+	seat := big.NewInt(seatSize)
+	// the staking account holds the seats and, on a chain which sets fees aside, a share of the fees: the seats are what it holds, up to that
+	requireSeats := func(n int64, msg string) {
+		held := account(params.ZBFTStakingAddress)
+		low := new(big.Int).Mul(big.NewInt(n), seat)
+		require.True(t, held.Cmp(low) >= 0 && held.Cmp(new(big.Int).Add(low, new(big.Int).Div(seat, big.NewInt(100)))) < 0, "%s: the account holds %s, %d seats are %s", msg, held, n, low)
+	}
+	requireSeats(4, "the stake of the genesis")
+
+	// the staker: an account which is no node's, imported and unlocked on node 0
+	var imported common.Address
+	require.NoError(t, via.client.Call(&imported, "personal_importRawKey", hex.EncodeToString(crypto.FromECDSA(key)), keyPassword))
+	require.Equal(t, addr, imported)
+	var unlocked bool
+	require.NoError(t, via.client.Call(&unlocked, "personal_unlockAccount", addr, keyPassword, 0))
+	require.True(t, unlocked)
+	send := func(data string, value *big.Int, status uint64) txReceipt {
+		return sendAndWaitStatus(t, nw.nodes, 0, map[string]interface{}{
+			"from": addr, "to": params.ZBFTStakingAddress, "value": hexutil.EncodeBig(value), "data": data, "gas": "0x7a120", "gasPrice": "0x3b9aca00",
+		}, status)
+	}
+
+	// it bonds a seat with a BLS key of its own (a proof of possession for the chain, the staker and the key)
+	consensusKey, err := blst.RandKey()
+	require.NoError(t, err)
+	pub := consensusKey.PublicKey().Marshal()
+	pop := consensusKey.POPProof(staking.POPMessage(big.NewInt(chainID), addr, pub)).Marshal()
+	send(hexutil.Encode(append(append([]byte{vm.StakingOpBond, 1}, pub...), pop...)), seat, 1)
+	requireSeats(5, "five seats")
+
+	// it registers a key of its own for the term 1, as the four nodes do (the registration of the term 1 closes at the block 30)
+	sealKey, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	blsKey, err := blst.RandKey()
+	require.NoError(t, err)
+	mine := termProofs(t, 1, addr, sealKey, blsKey)
+	head, err := blockNumber(via.client)
+	require.NoError(t, err)
+	require.Less(t, head, uint64(25), "the registrations of the term 1 are in time")
+	registerKeysFrom(t, nw, 0, addr, 1, mine, 1)
+	for i := range nw.nodes {
+		registerKeys(t, nw, i, 1, terms[i].next, 1)
+	}
+
+	// the committee of the term 1 (its first epoch is chosen by the block 90) has five keys: the four of the nodes and the staker's
+	waitForBlock(t, nw.nodes, 60)
+	waitForBlock(t, nw.nodes, 95)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	header, err := ethclient.NewClient(via.client).HeaderByNumber(ctx, big.NewInt(90))
+	cancel()
+	require.NoError(t, err)
+	require.NotNil(t, header.Epoch, "block 90 ends an epoch")
+	members := map[common.Address]bool{}
+	for _, m := range header.Epoch.Committee.Members {
+		members[m.Address] = true
+	}
+	require.Len(t, members, 5, "four nodes and the staker")
+	require.True(t, members[crypto.PubkeyToAddress(sealKey.PublicKey)], "the key of the staker is in the committee of the term 1")
+	for i := range nw.nodes {
+		require.True(t, members[terms[i].next.Seal], "node %d", i)
+	}
+
+	// the four nodes register their keys of the term 2 (the staker does not; the registration closes at the block 120), and the staker unbonds
+	// its seat
+	for i := range nw.nodes {
+		registerKeys(t, nw, i, 2, terms[i].later[0].in, 1)
+	}
+	unbonded := send("0x020000000000000001", big.NewInt(0), 1)
+	requireSeats(5, "the seat waits in the queue")
+
+	// past the unbonding period (10 blocks) and before the end of the evidence window of its key (190): the claim is refused and nothing moves
+	eventually(t, 6*time.Minute, "the block after the unbonding period", func() error {
+		number, err := blockNumber(via.client)
+		if err == nil && uint64(number) < unbonded.BlockNumber.ToInt().Uint64()+zbftUnbondingPeriod+5 {
+			err = fmt.Errorf("at block %d", number)
+		}
+		return err
+	})
+	send("0x03", big.NewInt(0), 0)
+	requireSeats(5, "the claim paid nothing: the keys of the term 1 are not settled")
+
+	// after the window of the term 1 and the settlement of its keys the seat is paid back
+	eventually(t, 8*time.Minute, "the keys of the terms 0 and 1 are deleted", func() error {
+		var pruned uint64
+		if err := via.client.Call(&pruned, "zbft_getPrunedTerms"); err != nil {
+			return err
+		}
+		if pruned < 2 {
+			return fmt.Errorf("%d terms deleted", pruned)
+		}
+		return nil
+	})
+	before := account(addr)
+	send("0x03", big.NewInt(0), 1)
+	requireSeats(4, "the seat left the account")
+	require.True(t, account(addr).Cmp(new(big.Int).Add(before, new(big.Int).Div(seat, big.NewInt(2)))) > 0, "the coin of the seat went back to the staker")
+
+	// the term 2 was run by the four nodes alone, with the keys they registered
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 30*time.Second)
+	header2, err := ethclient.NewClient(via.client).HeaderByNumber(ctx2, big.NewInt(185))
+	cancel2()
+	require.NoError(t, err)
+	signer, err := types.ECRecover(header2)
+	require.NoError(t, err)
+	later := map[common.Address]bool{}
+	for i := range nw.nodes {
+		later[terms[i].later[0].in.Seal] = true
+	}
+	require.True(t, later[signer], "the block 185 is signed by a key of the term 2, not by %s", signer.Hex())
+	checkZBFTChain(t, nw.nodes, 100)
 }
 
 // With the lottery of the proposer, the members which win the ticket of a round propose next to the proposer of the round and the
@@ -1235,6 +1401,45 @@ func TestZBFTRulesDoNotPunishHonestKeys(t *testing.T) {
 		return err
 	})
 	waitForBlock(t, nw.nodes, 100)
+	for i, n := range nw.nodes {
+		var guilty bool
+		require.NoError(t, nw.nodes[0].client.Call(&guilty, "zbft_isGuilty", crypto.PubkeyToAddress(terms[i].seal.PublicKey)))
+		require.False(t, guilty, "node %d is honest", i)
+		var info map[string]interface{}
+		require.NoError(t, nw.nodes[0].client.Call(&info, "zbft_getStaker", n.address))
+		require.Equal(t, "0x0", info["debtEquivocation"], "node %d owes nothing", i)
+	}
+	checkZBFTChain(t, nw.nodes, 50)
+}
+
+// The rules of the paper and the lottery together, with only honest nodes: several keys propose in a round (the winners next to the
+// proposer), the detector of equivocations and the rule engines see them all, and no key is punished: no node logs an equivocation, no
+// key is guilty and no staker owes anything after a hundred blocks. A key may have been accused and have answered: that is not a fault.
+func TestZBFTLotteryDoesNotPunishHonestKeys(t *testing.T) {
+	nw, terms := startTermNetworkWith(t, 3000, true, func(nw *network) {
+		nw.zbftExtra = map[string]interface{}{
+			"unbonding-period": 300, "slash-rule-bps": 2000, "innocence-window": 20, "accountability-range": 128, "accountability-delta": 5,
+		}
+	})
+	eventually(t, 5*time.Minute, "block 100", func() error {
+		number, err := blockNumber(nw.nodes[0].client)
+		if err == nil && number < 100 {
+			err = fmt.Errorf("at block %d", number)
+		}
+		return err
+	})
+	waitForBlock(t, nw.nodes, 100)
+	// the lottery engaged: more proposals were sent than blocks were made, so there were rounds with several proposers (without it the
+	// test would show nothing)
+	sent := 0
+	for _, n := range nw.nodes {
+		logs, err := os.ReadFile(filepath.Join(n.dir, "geth.log"))
+		require.NoError(t, err)
+		require.NotContains(t, string(logs), "Equivocation detected", "the detector of node %s took honest proposals of several keys for an equivocation", n.address.Hex())
+		sent += strings.Count(string(logs), "MessageEvent(Proposal): Sent")
+	}
+	require.Greater(t, sent, 100*3/2, "proposals sent by the %d nodes: the lottery did not add proposals", len(nw.nodes))
+	t.Logf("proposals sent: %d for 100 blocks", sent)
 	for i, n := range nw.nodes {
 		var guilty bool
 		require.NoError(t, nw.nodes[0].client.Call(&guilty, "zbft_isGuilty", crypto.PubkeyToAddress(terms[i].seal.PublicKey)))

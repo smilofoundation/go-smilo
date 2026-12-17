@@ -68,8 +68,10 @@ type network struct {
 	extraArgs []string
 	// nodeArgs are added to the command line of the geth of one node (its index and node)
 	nodeArgs    func(i int, n *node) []string
-	genesisFile string                 // the genesis file the validators were started with
-	zbftExtra   map[string]interface{} // more keys of the "zbft" config of the genesis of startTermNetwork (a test of the rewards)
+	genesisFile string                    // the genesis file the validators were started with
+	zbftExtra   map[string]interface{}    // more keys of the "zbft" config of the genesis of startTermNetwork (a test of the rewards)
+	termsAhead  uint64                    // startTermNetwork also gives every node the keys of this many terms after the term 1 (their registration is the test's)
+	extraAlloc  map[common.Address]string // accounts of the genesis of startTermNetwork which are no node's (a staker which has SmiloPay from the start): address -> balance
 	// nodeGeth and nodeEnv choose the binary and add environment variables for one node (the byzantine node of a test)
 	nodeGeth func(i int) string
 	nodeEnv  func(i int) []string
