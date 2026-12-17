@@ -58,8 +58,22 @@ jobs:
         with:
           go-version: "1.26.x"
           cache: false
-      - name: End to end tests
-        run: make test-e2e
+      - name: End to end tests (all but ZBFT stage B)
+        run: make test-e2e-main
+
+  # the live tests of ZBFT stage B (real Groth16 proofs through running nodes, three terms of a chain): a job of their own, so that the two run
+  # at the same time
+  e2e-stageb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - name: End to end tests of ZBFT stage B
+        run: make test-e2e-stageb
 
   consensus:
     name: consensus (${{ matrix.name }})
@@ -124,7 +138,7 @@ jobs:
 
   # one check to require in the branch protection of master
   ci:
-    needs: [unit, e2e, consensus, regression]
+    needs: [unit, e2e, e2e-stageb, consensus, regression]
     if: always()
     runs-on: ubuntu-24.04
     steps:
