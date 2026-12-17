@@ -102,6 +102,57 @@ func (l *Ledger) Prepare(op byte, body []byte, relayer common.Address, height ui
 	return nil, fmt.Errorf("%w: operation %#x has no proof to prepare", ErrInput, op)
 }
 
+// Screen is the part of the check of an anonymous operation which costs a state read and no pairing: the nullifier is not spent and the root
+// is one the tree knows. Each operation makes these two checks before its proof (ops.go), so Screen refuses nothing the operation would
+// accept; the pool runs it before it pays for the proof. The errors are ErrNullifier and ErrRoot; a calldata which does not decode is
+// left to the operation (nil here).
+func (l *Ledger) Screen(op byte, body []byte) error {
+	var nullifier, root common.Hash
+	switch op {
+	case OpRegister:
+		a, err := DecodeRegister(body)
+		if err != nil {
+			return nil
+		}
+		nullifier, root = a.Nullifier, a.NoteRoot
+	case OpExit:
+		a, err := DecodeExit(body)
+		if err != nil {
+			return nil
+		}
+		nullifier, root = a.Nullifier, a.NoteRoot
+	case OpBond:
+		a, err := DecodeBond(body)
+		if err != nil {
+			return nil
+		}
+		nullifier, root = a.Nullifier, a.NoteRoot
+	case OpUnshield:
+		a, err := DecodeUnshield(body)
+		if err != nil {
+			return nil
+		}
+		nullifier, root = a.Nullifier, a.NoteRoot
+	default:
+		return nil
+	}
+	nf, err := l.element(nullifier[:])
+	if err != nil {
+		return nil
+	}
+	rt, err := l.element(root[:])
+	if err != nil {
+		return nil
+	}
+	if l.tree.Spent(nf) {
+		return ErrNullifier
+	}
+	if !l.tree.IsKnownRoot(rt) {
+		return ErrRoot
+	}
+	return nil
+}
+
 // three reads three field elements.
 func (l *Ledger) three(a, b, c common.Hash) (x, y, z fr.Element, err error) {
 	if x, err = l.element(a[:]); err != nil {

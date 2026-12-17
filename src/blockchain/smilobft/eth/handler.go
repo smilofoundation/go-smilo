@@ -36,6 +36,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/eth/downloader"
 	"go-smilo/src/blockchain/smilobft/eth/fetcher"
 	"go-smilo/src/blockchain/smilobft/eth/protocols/eth"
@@ -143,6 +144,7 @@ type handler struct {
 	downloader     *downloader.Downloader
 	blockFetcher   *fetcher.BlockFetcher
 	txFetcher      *fetcher.TxFetcher
+	anonLimit      *txpool.AnonLimiter // the rate and score of the peers for anonymous operations (stage B chains only, else nil)
 	txTracker      *txtracker.Tracker
 	peers          *peerSet
 	txBroadcastKey [16]byte
@@ -387,6 +389,15 @@ func newHandler(config *handlerConfig) (*handler, error) {
 
 	h.txTracker = txtracker.New()
 	h.txFetcher = fetcher.NewTxFetcher(h.chain, validateMeta, addTxs, fetchTx, func(id string) { h.removePeer(id, p2p.DiscUselessPeer) }, h.txTracker.NotifyAccepted)
+	// On a stage B chain each peer has a rate and a score for the anonymous operations (core/txpool/anonlimit.go), so that junk with a good
+	// shape and a bad proof cannot make the node check proofs without end; any other chain has none.
+	if h.anonLimit = txpool.AnonLimiterFor(h.chain.Config()); h.anonLimit != nil {
+		h.txFetcher.SetAnonLimit(func(tx *types.Transaction) bool { return vm.IsAnonymousTx(h.chain.Config(), tx) }, h.anonLimit, func(id string) bool {
+			// validators peer over this server: a static or trusted peer is never dropped for its score
+			p := h.peers.peer(id)
+			return p != nil && p.Peer != nil && (p.Trusted() || p.StaticDialed())
+		})
+	}
 	if cfg := h.chain.Config(); cfg.Istanbul != nil || cfg.SportDAO != nil || cfg.Tendermint != nil {
 		h.enodesWhitelist = rawdb.ReadEnodeWhitelist(h.database, h.EnableNodePermissionFlag).List
 		log.Warn("eth/handler.go, rawdb.ReadEnodeWhitelist, enodesWhitelist, ", "enodesWhitelist", h.enodesWhitelist)

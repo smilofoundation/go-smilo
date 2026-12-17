@@ -94,6 +94,17 @@ var (
 // IsAnonymousOp says whether the operation byte is one of the four anonymous operations (register, exit, bond, unshield).
 func IsAnonymousOp(op byte) bool { return op >= StageBOpRegister && op <= StageBOpUnshield }
 
+// IsAnonymousTx says whether the transaction is an anonymous operation of a stage B chain: a public call of the reserved account whose first
+// byte is the operation of a register, exit, bond or unshield. A byte test, no state. The pool and the rate limit of the peers use it, so they
+// agree on what an anonymous operation is.
+func IsAnonymousTx(config *params.ChainConfig, tx *types.Transaction) bool {
+	if config == nil || config.ZBFT == nil || config.ZBFT.StageB == nil || tx.IsPrivate() {
+		return false
+	}
+	to := tx.To()
+	return to != nil && *to == params.ZBFTStakingAddress && len(tx.Data()) > 0 && IsAnonymousOp(tx.Data()[0])
+}
+
 // StageBGasOf is the gas an operation takes (the cost the transaction must be able to pay), 0 for an unknown operation.
 func StageBGasOf(op byte) uint64 {
 	switch op {
@@ -265,6 +276,11 @@ func VerifyStageBProof(db StateDB, config *params.ChainConfig, from common.Addre
 	}
 	l, err := ledger.New(db, p, keys)
 	if err != nil {
+		return fmt.Errorf("%w: %w", ErrAnonInvalid, err)
+	}
+	// what costs no pairing first: a spent nullifier or a root the tree does not know is refused by the operation before its proof, so the
+	// pool does not pay for a proof it will refuse
+	if err := l.Screen(data[0], data[1:]); err != nil {
 		return fmt.Errorf("%w: %w", ErrAnonInvalid, err)
 	}
 	check, err := l.Prepare(data[0], data[1:], from, height)

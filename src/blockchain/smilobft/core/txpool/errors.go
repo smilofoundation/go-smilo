@@ -88,7 +88,15 @@ var (
 	// The errors of the anonymous operations of a stage B chain (docs/zbft-stage-b.md, the carrier). ErrAnonMalformed is a transaction which
 	// is wrong whatever the state is (coin, gas below the cost of the operation, a calldata which does not decode): a peer which relays one
 	// is dropped. The others depend on the state, so no peer is blamed for them.
-	ErrAnonMalformed   = errors.New("malformed anonymous operation")
+	ErrAnonMalformed = errors.New("malformed anonymous operation")
+	// ErrAnonProof is an anonymous operation whose proof the pool checked against the head and which failed: the check cost a pairing and
+	// gave nothing. One such is no fault (the head can have moved under an honest peer); many from one peer are (the score of the peer,
+	// eth/fetcher). A refusal which comes from the state (a spent nullifier, a root out of the ring) is not one.
+	ErrAnonProof = errors.New("the proof of the anonymous operation does not verify")
+	// ErrAnonWasted is an anonymous operation which the pool refused after it had paid for its proof (a valid one, or one the cache knew): the
+	// pool refuses what it can before the proof, so what is left (a registration key seen before, a closed window, a lane the head cannot
+	// see) is a cost the sender could repeat for nothing with a new proof each time. It is a strike, like ErrAnonProof.
+	ErrAnonWasted      = errors.New("the anonymous operation was refused after its proof was checked")
 	ErrBlobToStaking   = errors.New("a blob transaction to the reserved account of a stage B chain")
 	ErrAnonGapped      = errors.New("an anonymous operation must be executable now (no nonce gap)")
 	ErrAnonPoolFull    = errors.New("the pool holds as many anonymous operations of this lane as it keeps, and this one pays no more than the cheapest")

@@ -930,6 +930,10 @@ func (pool *LegacyPool) validateTx(tx *types.Transaction, local bool) error {
 	}
 	// An anonymous operation of a stage B chain must be valid now, on the state of the head (anon.go).
 	if err := pool.validateAnon(tx, from); err != nil {
+		if pool.isAnonymous(tx) {
+			// the proof was paid for before the lock (anon.go): a refusal now is a cost the peer made for nothing
+			return fmt.Errorf("%w: %w", txpool.ErrAnonWasted, err)
+		}
 		return err
 	}
 	log.Debug("Transaction passed validateTx with no errors. ", "from", from.String(), "TX COST", tx.Cost(), "TX-Hash", tx.Hash().Hex(), "balance", pool.currentState.GetBalance(from), "value", tx.Value(), "GasPrice", gasPrice, "Gas", gas, "pool.gasTip.Load()", pool.gasTip.Load())
@@ -990,7 +994,7 @@ func (pool *LegacyPool) add(tx *types.Transaction, local bool) (replaced bool, e
 	if pool.isAnonymous(tx) {
 		superseded, perr := pool.anonPlan(tx, from)
 		if perr != nil {
-			return false, perr
+			return false, fmt.Errorf("%w: %w", txpool.ErrAnonWasted, perr)
 		}
 		if len(superseded) > 0 {
 			defer func() {

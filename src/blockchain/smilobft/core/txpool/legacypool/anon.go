@@ -74,12 +74,7 @@ func (s *anonBadSet) put(h, root common.Hash, byRoot bool, err error) {
 // isAnonymous says whether the transaction is a public call of the reserved account with the operation byte of an anonymous operation, on a
 // stage B chain.
 func (pool *LegacyPool) isAnonymous(tx *types.Transaction) bool {
-	z := pool.chainconfig.ZBFT
-	if z == nil || z.StageB == nil || tx.IsPrivate() {
-		return false
-	}
-	to := tx.To()
-	return to != nil && *to == params.ZBFTStakingAddress && len(tx.Data()) > 0 && vm.IsAnonymousOp(tx.Data()[0])
+	return vm.IsAnonymousTx(pool.chainconfig, tx)
 }
 
 // anonLaneCap is how many operations of a lane the pool keeps: four blocks of the lane (more could not be in a block soon, and the bound is
@@ -134,7 +129,18 @@ func (pool *LegacyPool) validateAnonBasics(tx *types.Transaction, from common.Ad
 	if db.GetBalance(from).ToBig().Cmp(tx.Cost()) < 0 {
 		return core.ErrInsufficientFunds
 	}
+	// what the pool will refuse without the proof is refused before it: the nullifier of a pooled one which this does not outbid, a lane which
+	// is full; the state checks of the nullifier and the root are in VerifyStageBProof, before the pairing. (A nonce gap is not looked at
+	// here: a wallet sends the transactions of a batch in order, and the batch is checked before any of it is pooled; the check under the
+	// lock refuses a gap, and the proof paid for then is a strike, ErrAnonWasted.)
+	if _, err := pool.anonPlan(tx, from); err != nil {
+		return err
+	}
 	if err := vm.VerifyStageBProof(db, pool.chainconfig, from, tx.Data(), head.Number.Uint64()+1); err != nil {
+		// a proof which was checked and failed says so (the peer which relays many is scored), and so does the answer kept for the hash
+		if errors.Is(err, ledger.ErrProof) {
+			err = fmt.Errorf("%w: %w", txpool.ErrAnonProof, err)
+		}
 		pool.anonBad.put(tx.Hash(), root, true, err)
 		return err
 	}

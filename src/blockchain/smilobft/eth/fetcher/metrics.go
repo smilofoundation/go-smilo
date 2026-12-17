@@ -42,6 +42,11 @@ var (
 	txReplyUnderpricedMeter = metrics.NewRegisteredMeter("eth/fetcher/transaction/replies/underpriced", nil)
 	txReplyOtherRejectMeter = metrics.NewRegisteredMeter("eth/fetcher/transaction/replies/otherreject", nil)
 
+	// The anonymous operations of a stage B chain: left out because the bucket of the peer was empty, and proofs the pool checked and refused.
+	txAnonExcessMeter   = metrics.NewRegisteredMeter("eth/fetcher/transaction/anon/excess", nil)
+	txAnonBadProofMeter = metrics.NewRegisteredMeter("eth/fetcher/transaction/anon/badproof", nil)
+	txAnonDroppedPeers  = metrics.NewRegisteredMeter("eth/fetcher/transaction/anon/dropped", nil)
+
 	txFetcherWaitingPeers   = metrics.NewRegisteredGauge("eth/fetcher/transaction/waiting/peers", nil)
 	txFetcherWaitingHashes  = metrics.NewRegisteredGauge("eth/fetcher/transaction/waiting/hashes", nil)
 	txFetcherQueueingPeers  = metrics.NewRegisteredGauge("eth/fetcher/transaction/queueing/peers", nil)

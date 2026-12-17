@@ -520,3 +520,27 @@ func TestFuzzDecodersNeverPanic(t *testing.T) {
 		}
 	}
 }
+
+// Screen is the state check which costs no pairing: a spent nullifier and a root the tree does not know, and nothing else. It refuses only what
+// the operation itself refuses before its proof, and lets a calldata which does not decode go to the operation.
+func TestScreen(t *testing.T) {
+	e := newEnv(t)
+	nf, commit := num(900), num(901)
+	_, err := e.register(e.regArgs(1, nf, commit), 50)
+	require.NoError(t, err)
+
+	unshield := func(nullifier, root common.Hash) []byte {
+		body := append(append([]byte{}, nullifier[:]...), num(5).Bytes()...)
+		body = append(body, root[:]...)
+		body = append(body, common.BigToHash(big.NewInt(1)).Bytes()...)
+		body = append(body, make([]byte, 20+256)...)
+		return body
+	}
+	root := e.sealed()
+	requireIs(t, e.l.Screen(OpUnshield, unshield(nf, root)), ErrNullifier)
+	requireIs(t, e.l.Screen(OpUnshield, unshield(num(902), num(12345))), ErrRoot)
+	require.NoError(t, e.l.Screen(OpUnshield, unshield(num(902), root)), "a fresh nullifier on a known root")
+	require.NoError(t, e.l.Screen(OpUnshield, []byte{1, 2, 3}), "a calldata which does not decode is the operation's to refuse")
+	require.NoError(t, e.l.Screen(OpDeposit, unshield(nf, root)), "a deposit has no proof to screen")
+	require.NoError(t, e.l.Screen(0x99, nil))
+}
