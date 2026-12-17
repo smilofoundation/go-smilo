@@ -379,3 +379,31 @@ func TestEdges(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "another circuit")
 }
+
+// A seat which holds no key at all (both slots empty: a genesis seat made with no key, and a seat which a deposit makes) registers a key
+// and, in another note, exits; the live test of stage B does the same through running nodes.
+func TestSeatWithNoKeyRegistersAndExits(t *testing.T) {
+	c, _ := testChain(t)
+	keyless := func(nk, rho uint64) *Seat {
+		return &Seat{Nk: Hex(fe(nk)), Rho: Hex(fe(rho)), Bal: "1000000", Born: 0}
+	}
+	g1, g2 := keyless(41, 51), keyless(42, 52)
+	c.Notes = append(c.Notes, mustCommit(t, g1), mustCommit(t, g2))
+
+	reg, prep, err := testProver.ProveRegister(c, g1, NewKey{KeyHash: fe(6001), Term: 3}, relayer, 0)
+	require.NoError(t, err)
+	require.Equal(t, "999000", reg.Seat.Bal, "the seat pays the fee and nothing else: no verdict is applied")
+	require.Equal(t, [2]string{Hex(fe(0)), Hex(fe(6001))}, reg.Seat.Kh)
+	require.Equal(t, [2]uint64{0, 3}, reg.Seat.T)
+	require.Equal(t, uint64(3), prep.Term)
+	require.Equal(t, uint64(0), reg.Seat.Born, "born is carried unchanged")
+
+	ex, err := testProver.ProveExit(c, g2, relayer, 0)
+	require.NoError(t, err)
+	require.Equal(t, "999000", ex.Value.Value, "the whole seat less the fee")
+
+	// the seat which registered carries the key of the term 3 which is not judged: it cannot exit before that verdict
+	c.Notes = append(c.Notes, mustCommit(t, reg.Seat))
+	_, err = testProver.ProveExit(c, reg.Seat, relayer, 0)
+	require.Error(t, err)
+}

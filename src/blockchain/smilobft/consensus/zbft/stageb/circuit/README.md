@@ -15,6 +15,7 @@ reads `../testdata/*.json` (and, in a test, the source files of the circuits, to
 
 - `ceremony/` and `cmd/ceremony`: the multi party setup of the keys (phase 1 once, phase 2 for each circuit, two beacons, a manifest and a check which runs the whole ceremony again, the keys in the blob of the genesis); the runbook is [the ceremony](../../../../../../../docs/runbooks/zbft-stageb-ceremony.md). `go test` runs a ceremony of three parties at 2^11; `ZBFT_CEREMONY_FULL=1 go test -run TestFullCeremony ./ceremony` runs the five circuits at 2^15 (about an hour on a loaded host).
 - `wallet/` and `cmd/stagebwallet`: the holder's side: notes, the note tree and the verdict lists rebuilt from the chain's public data, the five provers, the RPC client; the runbook is [the wallet](../../../../../../../docs/runbooks/zbft-stageb-wallet.md). `wallet/vectors` and `cmd/walletvectors` make the scenario which the node replays through its ledger (`../testdata/wallet_scenario.json`, with the test term key `../testdata/wallet_key.json`: its secrets are public, a test key).
+- `cmd/devkeys` (`ceremony.WriteDevKeys`): the keys of the five circuits from ONE party for a test chain (`<circuit>.pk`, `.vk`, `.nodevk`, `genesis-keys.json`); whoever runs it can forge a proof, `ceremony check` refuses its files. The live test of the node uses it.
 - `hashexport.go`: `Hash` and `Compress`, the hash of the circuits, for the wallet.
 
 ```

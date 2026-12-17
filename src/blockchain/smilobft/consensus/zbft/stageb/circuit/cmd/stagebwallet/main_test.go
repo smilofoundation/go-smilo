@@ -152,3 +152,24 @@ func TestCLIGenesisSeat(t *testing.T) {
 	require.Error(t, run([]string{"genesis-seat", "-seat-size", "1", "-key", p("nokey.json"), "-note-out", p("b.json"), "-out", p("b.txt")}, &out))
 	require.Error(t, run([]string{"genesis-seat", "-seat-size", "1000000", "-key", p("key.json"), "-note-out", p("seat.json"), "-out", p("c.txt")}, &out), "a note is never overwritten")
 }
+
+// A seat with no key: both slots empty, the commitment of the genesis entry; -key and -no-key are one or the other.
+func TestCLIGenesisSeatWithNoKey(t *testing.T) {
+	dir := t.TempDir()
+	p := func(n string) string { return filepath.Join(dir, n) }
+	require.NoError(t, os.WriteFile(p("key.json"), []byte(`{"keyHash":"`+fe(4)+`"}`), 0o600))
+	var out bytes.Buffer
+	require.NoError(t, run([]string{"genesis-seat", "-seat-size", "1000000", "-no-key", "-note-out", p("seat.json"), "-out", p("commit.txt")}, &out))
+	var n noteFile
+	require.NoError(t, readJSON(p("seat.json"), &n))
+	require.Equal(t, [2]string{"", ""}, n.Seat.Kh)
+	c, err := n.Seat.Commit()
+	require.NoError(t, err)
+	got, err := os.ReadFile(p("commit.txt"))
+	require.NoError(t, err)
+	require.Equal(t, wallet.Hex(c)+"\n", string(got))
+	// the same note with a key is another commitment
+	require.NoError(t, run([]string{"genesis-seat", "-seat-size", "1000000", "-key", p("key.json"), "-note-out", p("keyed.json"), "-out", p("commit2.txt")}, &out))
+	require.Error(t, run([]string{"genesis-seat", "-seat-size", "1000000", "-key", p("key.json"), "-no-key", "-note-out", p("x.json"), "-out", p("x.txt")}, &out), "both")
+	require.Error(t, run([]string{"genesis-seat", "-seat-size", "1000000", "-note-out", p("y.json"), "-out", p("y.txt")}, &out), "neither")
+}

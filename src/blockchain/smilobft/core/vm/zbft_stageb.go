@@ -113,12 +113,38 @@ func StageBGasOf(op byte) uint64 {
 	return 0
 }
 
-// StageBMinBlockGas is the least gas limit of a block which can hold any one anonymous operation: the dearest operation, its intrinsic gas
-// (21,000 and, with the floor of the calldata (EIP-7623), at most 40 a byte) and its own gas. A genesis below it could never include one.
+// StageBGasLimitOf is the gas LIMIT to give the transaction of an operation (the four of stage B and the deposit): the gas the operation takes
+// (StageBGasOf, what the transaction has left once its intrinsic gas is paid), the 21,000 and the data of the transaction at 68 gas a byte,
+// which is the most the data of a plain transaction can cost under any rules (68 a non zero byte before Istanbul, 16 after it, and the
+// floor of EIP-7623 at 40); an access list or an authorization list adds to the intrinsic gas of a transaction and is not counted (an
+// operation has none). The calldata of an operation has one length, so this is a bound which does not depend on the proof or on the fork
+// of the chain. What the transaction does not use comes back. 0 for an operation which is not one of them.
+func StageBGasLimitOf(op byte) uint64 {
+	var size int
+	switch op {
+	case StageBOpDeposit:
+		size = ledger.DepositSize
+	case StageBOpRegister:
+		size = ledger.RegisterSize
+	case StageBOpExit:
+		size = ledger.ExitSize
+	case StageBOpBond:
+		size = ledger.BondSize
+	case StageBOpUnshield:
+		size = ledger.UnshieldSize
+	default:
+		return 0
+	}
+	return params.TxGas + params.TxDataNonZeroGasFrontier*uint64(1+size) + StageBGasOf(op)
+}
+
+// StageBMinBlockGas is the least gas limit of a block which can hold any one anonymous operation: the dearest operation at the gas limit
+// which the node tells a wallet to give it (StageBGasLimitOf: its own gas and its intrinsic gas under the dearest rules). A genesis below
+// it could never include one, or a wallet which follows the node would build a transaction the block cannot hold.
 func StageBMinBlockGas() uint64 {
 	var most uint64
-	for op, size := range map[byte]int{StageBOpRegister: ledger.RegisterSize, StageBOpExit: ledger.ExitSize, StageBOpBond: ledger.BondSize, StageBOpUnshield: ledger.UnshieldSize} {
-		if g := 21000 + 40*uint64(1+size) + StageBGasOf(op); g > most {
+	for _, op := range []byte{StageBOpRegister, StageBOpExit, StageBOpBond, StageBOpUnshield} {
+		if g := StageBGasLimitOf(op); g > most {
 			most = g
 		}
 	}

@@ -41,11 +41,11 @@
    "keys": "0x0"
   },
   "gas": {
-   "bond": "0x13d620",
-   "deposit": "0xf4240",
-   "exit": "0x13d620",
-   "register": "0x186a00",
-   "unshield": "0x13d620"
+   "bond": "0x148e6c",
+   "deposit": "0xfe10c",
+   "exit": "0x1485ec",
+   "register": "0x1958c0",
+   "unshield": "0x1493bc"
   }
  },
  "records": {

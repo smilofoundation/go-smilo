@@ -2,7 +2,7 @@
 // proves with the proving keys of the ceremony and writes the data of the transaction. It never sends a transaction and never gives a
 // node a note, a nullifier or a seat (docs/runbooks/zbft-stageb-wallet.md).
 //
-//	stagebwallet genesis-seat -seat-size N -key key.json -note-out seat.json -out commit.txt
+//	stagebwallet genesis-seat -seat-size N (-key key.json | -no-key) -note-out seat.json -out commit.txt
 //	stagebwallet fetch       -rpc URL -out chain.json
 //	stagebwallet deposit     -chain chain.json -keys DIR -origin ADDR -nonce N [-index I] -note-out seat.json -out tx.hex
 //	stagebwallet register    -chain chain.json -keys DIR -note seat.json -key key.json -term T -relayer ADDR [-count N] -note-out new.json -out prepared.json
@@ -72,6 +72,7 @@ func run(argv []string, w io.Writer) error {
 		index    = fs.Uint64("index", 0, "the number of deposits before this one in the transaction")
 		term     = fs.Uint64("term", 0, "the term of the new key (register)")
 		count    = fs.Uint64("count", 0, "prove at the root of the first N leaves (0 = all)")
+		noKey    = fs.Bool("no-key", false, "genesis-seat: a seat which holds no key (it sits out the term 0 and registers later; the genesis entry is the commitment alone)")
 	)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -86,21 +87,27 @@ func run(argv []string, w io.Writer) error {
 	if cmd == "genesis-seat" {
 		// a seat of the genesis: a new secret, the key of the term 0, the seat size, born in the term 0. Its commitment goes to
 		// `smiloutils zbftstageb genesis-note`, which makes the proof of possession of the key over it.
-		if err := firstErr(need("seat-size", *seatSize), need("key", *keyF), need("note-out", *noteOut), need("out", *out)); err != nil {
+		if err := firstErr(need("seat-size", *seatSize), need("note-out", *noteOut), need("out", *out)); err != nil {
 			return err
+		}
+		if *noKey == (*keyF != "") {
+			return errors.New("genesis-seat: give -key (a seat with the key of the term 0) or -no-key (a seat with none), not both and not neither")
 		}
 		if _, ok := new(big.Int).SetString(*seatSize, 10); !ok {
 			return fmt.Errorf("-seat-size %q is not a decimal number", *seatSize)
 		}
-		var k struct {
-			KeyHash string `json:"keyHash"`
-		}
-		if err := readJSON(*keyF, &k); err != nil {
-			return err
-		}
-		kh, err := wallet.ParseElem(k.KeyHash)
-		if err != nil {
-			return fmt.Errorf("key hash: %w", err)
+		var kh fr.Element
+		if !*noKey {
+			var k struct {
+				KeyHash string `json:"keyHash"`
+			}
+			if err := readJSON(*keyF, &k); err != nil {
+				return err
+			}
+			var err error
+			if kh, err = wallet.ParseElem(k.KeyHash); err != nil {
+				return fmt.Errorf("key hash: %w", err)
+			}
 		}
 		nk, err := newSecret()
 		if err != nil {
@@ -111,6 +118,9 @@ func run(argv []string, w io.Writer) error {
 			return err
 		}
 		seat := &wallet.Seat{Nk: wallet.Hex(nk), Rho: wallet.Hex(rho), Bal: *seatSize, Kh: [2]string{wallet.Hex(kh), ""}}
+		if *noKey {
+			seat.Kh = [2]string{}
+		}
 		commit, err := seat.Commit()
 		if err != nil {
 			return err

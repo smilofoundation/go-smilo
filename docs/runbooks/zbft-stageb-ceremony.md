@@ -77,3 +77,7 @@ go build -o ceremony ./cmd/ceremony
 - Put the five blobs from `genesis-keys` under `config.zbft.stage-b.keys` of the genesis (names: register, deposit, exit, bond, unshield), and run `check -genesis` on the final file. The node refuses a genesis whose keys do not parse, are not distinct or do not have the number of public inputs of their circuit.
 - Publish the transcript (every file of every party), the manifest, the sources' commit, the two beacons with their sources and the hashes each party published. A key without its transcript is a single party key as far as anyone can tell.
 - The proving keys (`NAME.pk`) go to the wallets: the wallet runbook ([ZBFT stage B: the wallet](zbft-stageb-wallet.md)).
+
+## Not a ceremony: the test keys
+
+`go run ./cmd/devkeys DIR` (circuit module) makes the keys of the five circuits from ONE party for a test chain (the live tests of stage B, [the wallet](zbft-stageb-wallet.md)). The secret of its setup is drawn in the process, so it can forge a proof; its files have no transcript and `ceremony check` refuses them. A chain which holds value takes the keys of a real ceremony.
