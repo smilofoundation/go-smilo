@@ -75,8 +75,12 @@ func TestLightServerDropsAClientWithBadProofs(t *testing.T) {
 	server.pm.chainConfig = &cfg
 	server.pm.anonLimit = txpool.NewAnonLimiter(txpool.AnonPolicy{Burst: 100, PerSecond: 100, StrikeLimit: 2, StrikeLeak: 0.0001, Keep: time.Minute, MaxPeers: 8}, nil)
 	server.pm.txpool = &anonStubPool{answer: func() error { return txpool.ErrAnonProof }}
-	if server.pm.peers.Peer(server.tPeer.id) == nil {
-		t.Fatal("the test peer is not connected")
+	// the handshake registers the peer after newServerEnv returns: wait for it, or the drop below is not observable
+	for i := 0; server.pm.peers.Peer(server.tPeer.id) == nil; i++ {
+		if i == 250 {
+			t.Fatal("the test peer is not connected")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	txs := types.Transactions{}
 	for n := uint64(0); n < 4; n++ {
