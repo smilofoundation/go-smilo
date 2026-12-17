@@ -96,6 +96,7 @@ regression-geth:
 test-regression: docker-images regression-geth ## Run the docker based regression tests
 	$(REGRESSION_TEST) ./src/blockchain/regression/functional/
 	$(REGRESSION_TEST) ./src/blockchain/regression/smilo/functional/
+	$(REGRESSION_TEST) ./src/blockchain/regression/smilo/stageb/
 	$(REGRESSION_TEST) ./src/blockchain/regression/tendermint/functional/
 
 lint: lint-eth ## Run linters
