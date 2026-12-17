@@ -75,7 +75,7 @@ func TestStageBConfigCheck(t *testing.T) {
 		"no terms":               {func(c *ZBFTConfig) { c.TermLength, c.TermFreeze = 0, 0 }, "need terms"},
 		"stakers":                {func(c *ZBFTConfig) { c.Stakers = []ZBFTStaker{{}} }, "no stakers"},
 		"oracle":                 {func(c *ZBFTConfig) { c.Oracle = &ZBFTOracleConfig{Symbols: []string{"A"}} }, "no oracle"},
-		"rules":                  {func(c *ZBFTConfig) { c.SlashRuleBps = 100 }, "rules of the paper"},
+		"rules without a bond":   {func(c *ZBFTConfig) { c.SlashRuleBps = 100 }, "report-bond"},
 		"no sample":              {func(c *ZBFTConfig) { c.MinSample = 0 }, "min-sample"},
 		"sample of 7":            {func(c *ZBFTConfig) { c.MinSample = 7 }, "min-sample"},
 		"silent without sample":  {func(c *ZBFTConfig) { c.SilentBps, c.MinSample = 100, 0 }, "min-sample"},
@@ -356,4 +356,66 @@ func TestStageBLanes(t *testing.T) {
 	require.Equal(t, uint64(0), a.StageB.AnonRegisters)
 	b.StageB.AnonOther = 9
 	require.Error(t, a.CheckChange(b))
+}
+
+// The rules of the paper on stage B (operation 0x16): slash-rule-bps needs a bond, and the windows of an accusation fit the unbonding period.
+func TestStageBRulesConfig(t *testing.T) {
+	rules := func(c *ZBFTConfig) {
+		c.SlashRuleBps, c.InnocenceWindow, c.AccountabilityRange, c.AccountabilityDelta = 2000, 60, 128, 10
+		c.StageB.ReportBond = big.NewInt(1000)
+	}
+	good := stageBGood(t)
+	rules(good)
+	require.NoError(t, good.Check())
+
+	for name, tc := range map[string]struct {
+		change func(c *ZBFTConfig)
+		want   string
+	}{
+		"no bond":             {func(c *ZBFTConfig) { c.StageB.ReportBond = nil }, "report-bond"},
+		"a bond of 0":         {func(c *ZBFTConfig) { c.StageB.ReportBond = new(big.Int) }, "report-bond"},
+		"a negative bond":     {func(c *ZBFTConfig) { c.StageB.ReportBond = big.NewInt(-1) }, "report-bond"},
+		"a bond of 2^96":      {func(c *ZBFTConfig) { c.StageB.ReportBond = new(big.Int).Lsh(big.NewInt(1), 96) }, "report-bond"},
+		"a bond below reward": {func(c *ZBFTConfig) { c.StageB.ReportReward = big.NewInt(1001) }, "below stage-b.report-reward"},
+		"a bond without rules": {func(c *ZBFTConfig) {
+			c.SlashRuleBps, c.InnocenceWindow, c.AccountabilityRange, c.AccountabilityDelta = 0, 0, 0, 0
+		}, "slash-rule-bps"},
+		// 128 accusations a block, the window and the age of a message: 60 + 128 + 10 = 198 must be below the unbonding period
+		"a window which leaves no accusable tail": {func(c *ZBFTConfig) { c.UnbondingPeriod = 198 }, "last blocks of a term"},
+		"a window as long as the unbonding":       {func(c *ZBFTConfig) { c.InnocenceWindow = 1000 }, "innocence-window"},
+		"a window which wraps the sum":            {func(c *ZBFTConfig) { c.InnocenceWindow = ^uint64(0) - 100 }, "innocence-window"},
+		"a range above the hashes":                {func(c *ZBFTConfig) { c.AccountabilityRange = 257 }, "accountability-range"},
+		"rules above a hundred percent":           {func(c *ZBFTConfig) { c.SlashRuleBps = 10001 }, "slash-rule-bps"},
+		// the least penalty is at the least rate of the two bases: 8000 bps of a seat of 1,000,000 at 500 bps is 40,000, twice the reward must be below it
+		"a reward above half the rule penalty": {func(c *ZBFTConfig) { c.SlashRuleBps = 500; c.StageB.ReportReward = big.NewInt(20_000) }, "least penalty"},
+	} {
+		c := stageBGood(t)
+		rules(c)
+		tc.change(c)
+		err := c.Check()
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: refused for another reason: %v (want %q)", name, err, tc.want)
+		}
+	}
+	// just inside the limits
+	c := stageBGood(t)
+	rules(c)
+	c.UnbondingPeriod = 199
+	c.StageB.ReportReward = big.NewInt(1000) // the bond is the reward
+	require.NoError(t, c.Check())
+	c.SlashRuleBps = 500
+	c.StageB.ReportReward, c.StageB.ReportBond = big.NewInt(19_999), big.NewInt(30_000)
+	require.NoError(t, c.Check())
+	require.Equal(t, int64(40_000), c.StageB.LeastPenalty(c).Int64(), "the rule rate is the lower base")
+	c.SlashRuleBps = 5000
+	require.Equal(t, int64(80_000), c.StageB.LeastPenalty(c).Int64(), "the equivocation rate is the lower base")
+	raw, err := json.Marshal(c)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), `"report-bond":30000`)
+	// the bond is part of the config a node reads back
+	var back ZBFTConfig
+	require.NoError(t, json.Unmarshal(raw, &back))
+	require.Equal(t, int64(30000), back.StageB.ReportBond.Int64())
 }

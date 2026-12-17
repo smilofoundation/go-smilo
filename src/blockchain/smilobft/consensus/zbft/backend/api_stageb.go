@@ -117,7 +117,19 @@ type StageBInfo struct {
 	NewNotesOpen bool                      `json:"newNotesOpen"` // a deposit or a bond is accepted in the next block
 	Registration StageBRegistration        `json:"registration"`
 	Settling     StageBSettling            `json:"settling"`
-	Gas          map[string]hexutil.Uint64 `json:"gas"` // the gas LIMIT to give each operation: its cost with the most the intrinsic gas of its data can be under any rules (vm.StageBGasLimitOf); a transaction with no gas gets 90,000, which none of them fits, and one with the cost alone is short by the intrinsic gas
+	Rules        *StageBRules              `json:"rules,omitempty"` // the rules of the paper, when the chain enforces them (operation 0x16)
+	Gas          map[string]hexutil.Uint64 `json:"gas"`             // the gas LIMIT to give each operation: its cost with the most the intrinsic gas of its data can be under any rules (vm.StageBGasLimitOf); a transaction with no gas gets 90,000, which none of them fits, and one with the cost alone is short by the intrinsic gas
+}
+
+// StageBRules is the config of the rules of the paper (slash-rule-bps) of a stage B chain: what an accusation costs and how long it has.
+type StageBRules struct {
+	SlashRuleBps        hexutil.Uint64 `json:"slashRuleBps"`
+	InnocenceWindow     hexutil.Uint64 `json:"innocenceWindow"`
+	AccountabilityRange hexutil.Uint64 `json:"accountabilityRange"`
+	AccountabilityDelta hexutil.Uint64 `json:"accountabilityDelta"`
+	ReportBond          *hexutil.Big   `json:"reportBond"`   // the exact value of an accusation (operation 0x16)
+	ReportReward        *hexutil.Big   `json:"reportReward"` // what the reporter of a guilty key is paid from the pool of its term (0x15 and 0x16)
+	Bonds               *hexutil.Big   `json:"bonds"`        // the coin of the accusations which wait for their answer (the account holds it: it is not a seat or a pool)
 }
 
 // GetStageB is the state of stage B at a block (the head when none is named).
@@ -163,6 +175,12 @@ func (v *stageBView) info() *StageBInfo {
 			Keys:    hexutil.Uint64(staking.TermKeyCount(v.db, judged)),
 		},
 		Gas: map[string]hexutil.Uint64{},
+	}
+	if v.p.FaultsOn() {
+		info.Rules = &StageBRules{SlashRuleBps: hexutil.Uint64(v.p.SlashRuleBps), InnocenceWindow: hexutil.Uint64(v.p.InnocenceWindow),
+			AccountabilityRange: hexutil.Uint64(v.p.AccountabilityRange), AccountabilityDelta: hexutil.Uint64(v.p.AccountabilityDelta),
+			ReportBond: (*hexutil.Big)(new(big.Int).Set(v.p.ReportBond())), ReportReward: (*hexutil.Big)(new(big.Int).Set(zeroIfNil(v.p.StageBConfig.ReportReward))),
+			Bonds: (*hexutil.Big)(staking.ReadTotals(v.db).Bonds)}
 	}
 	for name, op := range map[string]byte{"deposit": 0x10, "register": 0x11, "exit": 0x12, "bond": 0x13, "unshield": 0x14} {
 		info.Gas[name] = hexutil.Uint64(vm.StageBGasLimitOf(op))
@@ -288,4 +306,11 @@ func (v *stageBView) roots(from, count uint64) *StageBRoots {
 		out.Roots = append(out.Roots, common.Hash(r.Bytes()))
 	}
 	return out
+}
+
+func zeroIfNil(v *big.Int) *big.Int {
+	if v == nil {
+		return new(big.Int)
+	}
+	return v
 }

@@ -128,6 +128,26 @@ func (api *API) IsGuilty(seal common.Address) (bool, error) {
 	return staking.Guilty(db, seal), nil
 }
 
+// VerdictInfo is what the chain has decided about a term key of a stage B chain (zbft_getVerdict): whether it is guilty and the rate it was
+// reported with, which the settlement of its term writes into the verdict list.
+type VerdictInfo struct {
+	Guilty bool           `json:"guilty"`
+	Rate   hexutil.Uint64 `json:"rate"`
+}
+
+// GetVerdict is the verdict of a term key (seal address) of a stage B chain; not guilty for a key with none.
+func (api *API) GetVerdict(seal common.Address) (*VerdictInfo, error) {
+	if p := api.tendermint.stakingParams(); !p.StageB || p.StageBConfig == nil {
+		return nil, errNotStageB // stage A keeps no rate: a punished staker would read as rate 0
+	}
+	db, err := api.headState()
+	if err != nil {
+		return nil, err
+	}
+	rate, guilty := staking.GuiltyRate(db, seal)
+	return &VerdictInfo{Guilty: guilty, Rate: hexutil.Uint64(rate)}, nil
+}
+
 // AccusationInfo is the accusation of the rules a term key has to answer.
 type AccusationInfo struct {
 	Rule      string         `json:"rule"`

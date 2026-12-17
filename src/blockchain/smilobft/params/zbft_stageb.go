@@ -44,6 +44,10 @@ type ZBFTStageB struct {
 	// ReportReward is what the reporter of an equivocation is paid, in wei (below 2^96), from the pool of the term of the guilty key; 0
 	// (the default): nothing. It must stay below the least penalty of a guilty key (see checkStageB).
 	ReportReward *big.Int `json:"report-reward,omitempty"`
+	// ReportBond is what an accusation of the rules of the paper (slash-rule-bps) costs its sender, in wei (below 2^96): the exact value of the
+	// call. It comes back with the reward of the reporter when the accused does not answer, and goes to the pool of the term of the accused
+	// when it answers. Needed when slash-rule-bps is set, refused otherwise, and at least report-reward.
+	ReportBond *big.Int `json:"report-bond,omitempty"`
 	// Notes are the seat notes of the genesis, in the order of the tree. Their coin is the balance of the reserved account at the
 	// genesis (seat-size each, taken from nothing), so the alloc of the genesis must not give coin to the account.
 	Notes []ZBFTStageBNote `json:"notes"`
@@ -180,10 +184,18 @@ func (b *ZBFTStageB) VerifyingKeys() (*stageb.Keys, error) {
 	return k, nil
 }
 
-// LeastPenalty is the least that a guilty key costs its seat: seat-floor-bps of a seat (the least a registered note holds) at the base
-// rate of an equivocation (slash-equivocation-bps, its default 1000 when unset).
+// ZBFTAccusationBatch is how many accusations a block settles at its end, and the margin an accusation keeps from the end of the evidence
+// window of its term (staking.maxPromote is this value).
+const ZBFTAccusationBatch = 128
+
+// LeastPenalty is the least that a guilty key costs its seat: seat-floor-bps of a seat (the least a registered note holds) at the least base
+// rate of a fault: an equivocation (slash-equivocation-bps, its default 1000 when unset) or, when the rules of the paper are enforced, a
+// breach of one of them (slash-rule-bps).
 func (b *ZBFTStageB) LeastPenalty(c *ZBFTConfig) *big.Int {
 	eq, _, _, _ := c.Slashing()
+	if c.SlashRuleBps > 0 && c.SlashRuleBps < eq {
+		eq = c.SlashRuleBps
+	}
 	floor := new(big.Int).Mul(c.SeatSize, new(big.Int).SetUint64(b.SeatFloorBps))
 	floor.Quo(floor, big.NewInt(10000))
 	floor.Mul(floor, new(big.Int).SetUint64(eq))
@@ -202,8 +214,6 @@ func (c *ZBFTConfig) checkStageB() error {
 	switch {
 	case c.Oracle != nil:
 		return errors.New("zbft: stage B has no oracle (the votes are by staker address)")
-	case c.SlashRuleBps > 0 || c.InnocenceWindow > 0 || c.AccountabilityRange > 0 || c.AccountabilityDelta > 0:
-		return errors.New("zbft: stage B does not enforce the rules of the paper yet (slash-rule-bps)")
 	case c.JailTerms > 0:
 		return errors.New("zbft: jail-terms does not apply to stage B (no jail: a missed reveal adds to the rate of the verdict, slash-reveal-bps)")
 	case c.MinSample < MinSilentSample:
@@ -237,6 +247,21 @@ func (c *ZBFTConfig) checkStageB() error {
 			return fmt.Errorf("zbft: twice stage-b.report-reward %s is not below the least penalty of a guilty key (%s)", r, least)
 		}
 	}
+	if c.SlashRuleBps == 0 {
+		if b.ReportBond != nil && b.ReportBond.Sign() != 0 {
+			return errors.New("zbft: stage-b.report-bond is for the rules of the paper (slash-rule-bps): it is 0")
+		}
+	} else {
+		bond := b.ReportBond
+		if bond == nil || bond.Sign() <= 0 || bond.BitLen() > stageb.MaxBalanceBits {
+			return errors.New("zbft: slash-rule-bps needs stage-b.report-bond: above 0 and below 2^96 (an accusation which can fail costs its sender a bond)")
+		}
+		// a holder which accuses an honest key of its own to collect the reward must lose by it when the key answers: the bond goes to the
+		// pool of the term, which the holder shares with the others
+		if r := b.ReportReward; r != nil && bond.Cmp(r) < 0 {
+			return fmt.Errorf("zbft: stage-b.report-bond %s is below stage-b.report-reward %s: an accusation which is answered must cost more than the reward it chases", bond, r)
+		}
+	}
 	minSeats := b.MinSeatsOrDefault()
 	if minSeats < StageBMinSeats {
 		return fmt.Errorf("zbft: stage-b.min-seats %d is below %d", minSeats, StageBMinSeats)
@@ -257,6 +282,15 @@ func (c *ZBFTConfig) checkStageB() error {
 	t, u, f, sb := c.TermLength, c.UnbondingPeriod, c.TermFreezeBlocks(), b.SettleBlocksOrDefault()
 	if u+sb+f+t/4 > t {
 		return fmt.Errorf("zbft: stage B: unbonding-period %d + settlement %d + term-freeze %d + a quarter of the term do not fit in term-length %d", u, sb, f, t)
+	}
+	// an accusation is taken until the end of the evidence window of its term less the window of the answer and the batch of a block (the
+	// record of the key is deleted by the settlement after it): the last blocks of a term are accusable if the window and the batch fit
+	// in the unbonding period with the age a message must have (accountability-delta)
+	if c.SlashRuleBps > 0 {
+		window, _, delta := c.Accountability()
+		if window >= u || ZBFTAccusationBatch+delta >= u-window { // written so that it does not wrap
+			return fmt.Errorf("zbft: stage B: innocence-window %d + %d (the accusations a block settles) + accountability-delta %d must be below unbonding-period %d, or the last blocks of a term cannot be accused", window, ZBFTAccusationBatch, delta, u)
+		}
 	}
 	for i, fk := range c.RecoveryForks {
 		if len(fk.Eject) > 0 {

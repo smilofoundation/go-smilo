@@ -215,7 +215,11 @@ func withReportReward(wei int64) liveOption {
 // withByzantineNode runs node i with a geth built with the tag faulty: from the block `from` it signs two prevotes of a round.
 // A test which uses it must not call restartAllGeth (it starts every node with the honest geth): stop and start the nodes with
 // network.stopNode and startNode.
-func withByzantineNode(i int, from uint64) liveOption {
+func withByzantineNode(i int, from uint64) liveOption { return withByzantineMode(i, "prevote", from) }
+
+// withByzantineMode is withByzantineNode with the fault named: "prevote" (two prevotes of a round: an equivocation) or "prevote-unknown"
+// (a prevote for a value no proposal was made for: the rule PVN of the paper, which the key can not justify when it is accused).
+func withByzantineMode(i int, mode string, from uint64) liveOption {
 	return func(nw *network, _ *params.ZBFTConfig, _ *params.ZBFTStageB) {
 		faulty := filepath.Join(nw.dir, "geth-faulty")
 		cmd := exec.Command("go", "build", "-tags", "faulty", "-o", faulty, "./src/blockchain/smilobft/cmd/geth")
@@ -230,7 +234,7 @@ func withByzantineNode(i int, from uint64) liveOption {
 		}
 		nw.nodeEnv = func(n int) []string {
 			if n == i {
-				return []string{"ZBFT_BYZANTINE=prevote", fmt.Sprintf("ZBFT_BYZANTINE_FROM=%d", from)}
+				return []string{"ZBFT_BYZANTINE=" + mode, fmt.Sprintf("ZBFT_BYZANTINE_FROM=%d", from)}
 			}
 			return nil
 		}
@@ -377,6 +381,10 @@ type stageBNow struct {
 		Open       bool           `json:"open"`
 		CloseBlock hexutil.Uint64 `json:"closeBlock"`
 	} `json:"registration"`
+	Rules *struct {
+		Bonds      *hexutil.Big `json:"bonds"`
+		ReportBond *hexutil.Big `json:"reportBond"`
+	} `json:"rules"` // only on a chain which enforces the rules of the paper
 }
 
 func stageBOf(t *testing.T, n *node, at interface{}) stageBNow {

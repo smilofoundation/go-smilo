@@ -211,7 +211,7 @@ func penaltyOf(bal *big.Int, rate uint64) *big.Int {
 	return p.Quo(p, big.NewInt(10000))
 }
 
-// requireReserve: the account of the stage holds the shielded coin and the pools, and nothing else (the penalised coin stays in the shielded
+// requireReserve: the account of the stage holds the shielded coin, the pools and the bonds of the open accusations, and nothing else (the penalised coin stays in the shielded
 // counter, locked for ever; the reward of a term moves from its pool to the counter when the settlement starts). Read at one head: the
 // balance and the counters are of the same block, the pools are read at the head, so the reading is repeated until the head did not move.
 func requireReserve(t *testing.T, n *node) {
@@ -222,8 +222,12 @@ func requireReserve(t *testing.T, n *node) {
 			return err
 		}
 		have := balanceAt(t, n, params.ZBFTStakingAddress, h1)
-		want := new(big.Int).Set(stageBOf(t, n, hexutil.EncodeUint64(h1)).Shielded.ToInt())
-		term := uint64(stageBOf(t, n, hexutil.EncodeUint64(h1)).Term)
+		at := stageBOf(t, n, hexutil.EncodeUint64(h1))
+		want := new(big.Int).Set(at.Shielded.ToInt())
+		if at.Rules != nil {
+			want.Add(want, at.Rules.Bonds.ToInt()) // the bonds of the accusations which wait for their answer
+		}
+		term := uint64(at.Term)
 		for k := uint64(0); k <= term+2; k++ {
 			var pool struct {
 				Pool *hexutil.Big `json:"pool"`
@@ -284,6 +288,7 @@ type liveBlock struct {
 		To       *common.Address `json:"to"`
 		Input    hexutil.Bytes   `json:"input"`
 		GasPrice *hexutil.Big    `json:"gasPrice"`
+		Value    *hexutil.Big    `json:"value"`
 	} `json:"transactions"`
 }
 
@@ -296,23 +301,29 @@ type liveReport struct {
 	price  *big.Int
 	status uint64
 	gas    uint64
+	value  *big.Int
 }
 
 // reportsIn finds the transactions with the operation 0x15 to the stage account in the blocks from..to, with their receipts.
 func reportsIn(t *testing.T, n *node, from, to uint64) []liveReport {
+	return opsIn(t, n, from, to, 0x15)
+}
+
+// opsIn finds the transactions with the operation `op` to the stage account in the blocks from..to, with their receipts.
+func opsIn(t *testing.T, n *node, from, to uint64, op byte) []liveReport {
 	t.Helper()
 	var out []liveReport
 	for b := from; b <= to; b++ {
 		var blk liveBlock
 		require.NoError(t, n.client.Call(&blk, "eth_getBlockByNumber", hexutil.EncodeUint64(b), true))
 		for _, tx := range blk.Transactions {
-			if tx.To == nil || *tx.To != params.ZBFTStakingAddress || len(tx.Input) == 0 || tx.Input[0] != 0x15 {
+			if tx.To == nil || *tx.To != params.ZBFTStakingAddress || len(tx.Input) == 0 || tx.Input[0] != op {
 				continue
 			}
 			var rec liveReceipt
 			require.NoError(t, n.client.Call(&rec, "eth_getTransactionReceipt", tx.Hash))
 			out = append(out, liveReport{block: b, hash: tx.Hash, from: tx.From, input: tx.Input, price: tx.GasPrice.ToInt(),
-				status: uint64(rec.Status), gas: uint64(rec.GasUsed)})
+				status: uint64(rec.Status), gas: uint64(rec.GasUsed), value: tx.Value.ToInt()})
 		}
 	}
 	return out

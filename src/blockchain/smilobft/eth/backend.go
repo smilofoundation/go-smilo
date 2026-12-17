@@ -40,6 +40,7 @@ import (
 	fastHSBackend "go-smilo/src/blockchain/smilobft/consensus/fasthotstuff"
 	jolteonBackend "go-smilo/src/blockchain/smilobft/consensus/jolteon"
 	zbftBackend "go-smilo/src/blockchain/smilobft/consensus/zbft/backend"
+	"go-smilo/src/blockchain/smilobft/consensus/zbft/rules"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/staking"
 	zbftConfig "go-smilo/src/blockchain/smilobft/consensus/zbft/config"
 	zbftEvents "go-smilo/src/blockchain/smilobft/consensus/zbft/events"
@@ -785,19 +786,50 @@ func (s *Smilo) ResetWithGenesisBlock(gb *types.Block) {
 	s.blockchain.ResetWithGenesisBlock(gb)
 }
 
-// evidenceData is the data of the transaction which carries the evidence the engine found (operation 0x05 and the RLP): on a stage B chain
-// the evidence is the operation 0x15 with the same RLP (the operations of stage A do not exist there).
-func evidenceData(z *params.ZBFTConfig, data []byte) []byte {
-	if z != nil && z.StageBOn() && len(data) > 1 && data[0] == vm.StakingOpEvidence {
-		return append([]byte{vm.StageBOpReport}, data[1:]...)
+// evidenceTx is the transaction which carries the data the engine found for the staking account: the data (operation 0x05, evidence of an
+// equivocation, or 0x06, a proof of the rules, and the RLP), the value and the gas. On a stage B chain the operations of stage A do not exist:
+// the evidence is the operation 0x15 with the same RLP, a proof of the rules is the operation 0x16 with the same RLP, and an accusation
+// carries the bond of the chain (report-bond: it comes back with the reward when the accused does not answer).
+func evidenceTx(z *params.ZBFTConfig, data []byte) (out []byte, value *big.Int, gas uint64, err error) {
+	out, value, gas = data, new(big.Int), 1_000_000
+	stageB := z != nil && z.StageBOn()
+	if len(data) <= 1 {
+		return out, value, gas, nil
 	}
-	return data
+	switch data[0] {
+	case vm.StakingOpEvidence:
+		if stageB {
+			out = append([]byte{vm.StageBOpReport}, data[1:]...)
+		}
+	case vm.StakingOpFault:
+		// a proof of the rules: the gas of its size, the intrinsic gas of its bytes (each at the price of a non zero one) and a margin
+		rep, err := staking.DecodeFaultReport(data[1:])
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		gas = params.TxGas + params.TxDataNonZeroGasEIP2028*uint64(len(data)) + staking.FaultGas(rep) + 100_000
+		if stageB {
+			out = append([]byte{vm.StageBOpFault}, data[1:]...)
+			proof, err := rules.DecodeProof(rep.Proof)
+			if err != nil {
+				return nil, nil, 0, err
+			}
+			if proof.Type == rules.Accusation && z.StageB.ReportBond != nil {
+				value = new(big.Int).Set(z.StageB.ReportBond)
+			}
+		}
+	}
+	return out, value, gas, nil
 }
 
-// sendEvidence sends the data of a transaction to the staking account (the evidence of an equivocation, which the engine found) from the
-// account of the node: the etherbase, which has to be unlocked. The reward of the reporter goes to it.
+// sendEvidence sends the data of a transaction to the staking account (the evidence of an equivocation or a proof of the rules, which the
+// engine found) from the account of the node: the etherbase, which has to be unlocked (and, for an accusation on a stage B chain, hold the
+// bond). The reward of the reporter goes to it.
 func (s *Smilo) sendEvidence(data []byte) error {
-	data = evidenceData(s.chainConfig.ZBFT, data)
+	data, value, gas, err := evidenceTx(s.chainConfig.ZBFT, data)
+	if err != nil {
+		return err
+	}
 	base, err := s.Etherbase()
 	if err != nil {
 		return err
@@ -811,16 +843,7 @@ func (s *Smilo) sendEvidence(data []byte) error {
 	if gwei := big.NewInt(params.GWei); err != nil || price == nil || price.Cmp(gwei) < 0 {
 		price = gwei
 	}
-	gas := uint64(1_000_000)
-	if len(data) > 1 && data[0] == 0x06 {
-		// a proof of the rules (operation 0x06): the gas of its size, the intrinsic gas of its bytes (each at the price of a non zero one) and a margin
-		rep, err := staking.DecodeFaultReport(data[1:])
-		if err != nil {
-			return err
-		}
-		gas = params.TxGas + params.TxDataNonZeroGasEIP2028*uint64(len(data)) + staking.FaultGas(rep) + 100_000
-	}
-	tx := types.NewTx(&types.LegacyTx{Nonce: s.txPool.Nonce(base), To: &params.ZBFTStakingAddress, Gas: gas, GasPrice: price, Data: data})
+	tx := types.NewTx(&types.LegacyTx{Nonce: s.txPool.Nonce(base), To: &params.ZBFTStakingAddress, Value: value, Gas: gas, GasPrice: price, Data: data})
 	signed, err := wallet.SignTx(account, tx, s.chainConfig.ChainID)
 	if err != nil {
 		return err

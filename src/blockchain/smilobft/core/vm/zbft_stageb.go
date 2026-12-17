@@ -30,7 +30,11 @@ import (
 //	0x15 report:   the evidence of an equivocation of a term key (the RLP of staking.Equivocation, as 0x05 of stage A): the key is
 //	               guilty with its rate, the sender is paid the fixed report-reward from the pool of the term of the key
 //
-// Every one but the deposit takes no coin. The coin that an operation pays (the fee of the relayer, the amount of an unshield) is moved
+//	0x16 fault:    a proof of misbehaviour, an accusation or an innocence proof of the rules of the paper (as 0x06 of stage A, without a stake
+//	               of the sender: an accusation carries report-bond, which comes back with the reward when the accused does not answer and
+//	               goes to the pool of the term when it does). Only on a chain which enforces the rules.
+//
+// Every one but the deposit and the accusation of a fault takes no coin. The coin that an operation pays (the fee of the relayer, the amount of an unshield) is moved
 // after the ledger accepted it, from the reserved account, and only if the account holds it.
 //
 // The validity rule (docs/zbft-stage-b.md, the carrier): a register, exit, bond or unshield is an anonymous operation, and whatever makes
@@ -45,6 +49,7 @@ const (
 	StageBOpBond     = 0x13
 	StageBOpUnshield = 0x14
 	StageBOpReport   = 0x15 // evidence of an equivocation of a term key (the RLP of staking.Equivocation); no coin
+	StageBOpFault    = 0x16 // the rules of the paper (slash-rule-bps): the RLP of staking.FaultReport; the value is report-bond for an accusation, else none
 
 	// The gas of the operations is set from the cost of a Groth16 check (about four pairings, 3 ms on the vendored bn256 with 11 inputs:
 	// BenchmarkVerifyRegister), plus the writes of the tree (32 compressions and about eight slots) and, for a registration, the proof of
@@ -342,6 +347,9 @@ func (evm *EVM) runZBFTStageB(caller common.Address, input []byte, gas uint64, v
 		return revertWith(gas, errAnonDepth)
 	}
 	top := anon // depth 0
+	if op == StageBOpFault {
+		return evm.runZBFTStageBFault(caller, body, gas, value, p)
+	}
 	fail := func(gas uint64, err error) ([]byte, uint64, error) {
 		if top {
 			return nil, 0, fmt.Errorf("%w: %w", ErrAnonInvalid, err)
@@ -505,4 +513,55 @@ func PreverifyStageB(db StateDB, config *params.ChainConfig, height uint64, from
 	}
 	wg.Wait()
 	return len(checks)
+}
+
+// runZBFTStageBFault is operation 0x16: an ordinary call (it can fail and has no lane), whose gas is the one of a proof of the rules by
+// its size and its committee (staking.FaultGas, as for 0x06 of stage A: StageBGasOf has none for it). The coin of the call, the bond of an
+// accusation, is in the account; an error reverts the call and the coin goes back with it. What the reporter of a proof is paid from the
+// pool is moved here, from the account, which holds the pools.
+func (evm *EVM) runZBFTStageBFault(caller common.Address, body []byte, gas uint64, value *uint256.Int, p *staking.Params) ([]byte, uint64, error) {
+	if !p.FaultsOn() {
+		return revertWith(gas, errStakingInput) // the operation does not exist on a chain which does not enforce the rules
+	}
+	rep, err := staking.DecodeFaultReport(body)
+	if err != nil {
+		return revertWith(gas, err)
+	}
+	// the decoding and the state checks are paid first; the rest of the gas of the proof is taken when they pass and the signatures are to be
+	// verified (a report which a state check refuses, as every node but one sends the same accusation, costs the checks and not the pairings)
+	if gas < staking.FaultGasChecks {
+		return nil, 0, ErrOutOfGas
+	}
+	gas -= staking.FaultGasChecks
+	spend := func(n uint64) bool {
+		if gas < n {
+			return false
+		}
+		gas -= n
+		return true
+	}
+	var getHash func(uint64) common.Hash
+	if evm.Context.GetHash != nil {
+		getHash = evm.Context.GetHash
+	}
+	db := evm.StateDB
+	res, err := staking.ReportFaultB(db, p, caller, value.ToBig(), rep, evm.Context.BlockNumber.Uint64(), getHash, spend)
+	if errors.Is(err, staking.ErrFaultGas) {
+		return nil, 0, ErrOutOfGas
+	}
+	if err != nil {
+		return revertWith(gas, err)
+	}
+	if res.Reward.Sign() > 0 {
+		amount, _ := uint256.FromBig(res.Reward)
+		if db.GetBalance(staking.Address).Lt(amount) {
+			return revertWith(gas, errStageBBalance)
+		}
+		evm.Context.Transfer(db, staking.Address, caller, amount, evm.Context.BlockNumber)
+	}
+	if res.Guilty {
+		db.AddLog(&types.Log{Address: params.ZBFTStakingAddress, Topics: []common.Hash{stageBGuiltyTopic, common.BytesToHash(res.Seal.Bytes())},
+			Data: common.BigToHash(new(big.Int).SetUint64(res.Rate)).Bytes(), BlockNumber: evm.Context.BlockNumber.Uint64()})
+	}
+	return nil, gas, nil
 }

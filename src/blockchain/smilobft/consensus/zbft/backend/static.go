@@ -6,6 +6,7 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/router"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/stageb/ledger"
@@ -63,6 +64,25 @@ func (sb *Backend) epochPeriod() uint64 {
 		return sb.zbft.EpochPeriod
 	}
 	return core.DefaultZBFTEpochPeriod
+}
+
+// applyPayouts moves the coin which the end of a block returns from the staking account (staking.Payout). The counters were settled when
+// the payout was decided and cover it: a payout is capped by the balance only so that a state which broke that cannot halt the chain (what
+// the account does not hold is not paid).
+func applyPayouts(db *state.StateDB, number *big.Int, payouts []staking.Payout) {
+	for _, py := range payouts {
+		amount, overflow := uint256.FromBig(py.Amount)
+		if overflow {
+			continue
+		}
+		if have := db.GetBalance(staking.Address); have.Lt(amount) {
+			amount = have
+		}
+		if amount.IsZero() {
+			continue
+		}
+		core.Transfer(db, staking.Address, py.To, amount, number)
+	}
 }
 
 // finalizeNative ends the block, on the state after its transactions: the epoch of the next blocks if this one is the last of
@@ -148,7 +168,8 @@ func (sb *Backend) finalizeNative(header *types.Header, db *state.StateDB) (*typ
 		}
 	}
 	// the accusations of the rules which were not answered in their window are settled (a chain which enforces the rules only)
-	staking.ProcessAccusations(db, sp, n)
+	// (a stage B chain returns the bond of the accuser with its reward: the coin leaves the staking account in this block, to the accuser)
+	applyPayouts(db, header.Number, staking.ProcessAccusations(db, sp, n))
 	// the round of the oracle which ends with this block is closed: its prices, the fines of the outliers, the scores (a chain with an
 	// oracle only; it can not fail)
 	staking.ProcessOracle(db, sp, n, header.Time)
