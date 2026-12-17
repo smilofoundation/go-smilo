@@ -165,19 +165,22 @@ type liveSeat struct {
 
 type liveNode struct {
 	termNode
-	next *smiloutils.StageBKeyFile // the key of the term 1
-	seat liveSeat
-	key0 *smiloutils.StageBKeyFile
+	later map[uint64]*smiloutils.StageBKeyFile // the keys of the terms 2 and 3 (they are in the keys file of the node too)
+	next  *smiloutils.StageBKeyFile            // the key of the term 1
+	seat  liveSeat
+	key0  *smiloutils.StageBKeyFile
 }
 
 type liveChain struct {
-	nw      *network
-	nodes   []liveNode
-	spares  []liveSeat // the seats with no key
-	fifth   *smiloutils.StageBKeyFile
-	extra   []*smiloutils.StageBKeyFile // two more keys of no node (the keys of the term 2 of a seat which registers again)
-	genesis string
-	senders []*ecdsa.PrivateKey // accounts of the genesis which are no node's: the transactions of a test which must not share a nonce with the reports
+	nw     *network
+	nodes  []liveNode
+	spares []liveSeat // the seats with no key
+	fifth  *smiloutils.StageBKeyFile
+	// fifthLater are the keys of the terms 2 and 3 of the key of no node which registers every term (the fifth)
+	fifthLater map[uint64]*smiloutils.StageBKeyFile
+	extra      []*smiloutils.StageBKeyFile // two more keys of no node (the keys of the term 2 of a seat which registers again, or of the term 4)
+	genesis    string
+	senders    []*ecdsa.PrivateKey // accounts of the genesis which are no node's: the transactions of a test which must not share a nonce with the reports
 }
 
 // sender returns the i-th account which is no node's, imported and unlocked on the node `via`; the account is a node value whose client is
@@ -269,10 +272,23 @@ func startLiveStageBNetwork(t *testing.T, tl *liveTools, opts ...liveOption) *li
 		nextBLS, err := blst.RandKey()
 		require.NoError(t, err)
 		keysFile := filepath.Join(nw.dir, fmt.Sprintf("keys%d.json", i))
-		writeJSON(t, keysFile, []map[string]interface{}{{
+		entries := []map[string]interface{}{{
 			"term": 1, "seal": hexutil.Encode(crypto.FromECDSA(nextSeal)), "bls": hexutil.Encode(nextBLS.Marshal()),
-		}})
+		}}
+		// the keys of the terms 2 and 3 are in the file too: a node takes the key of a term when the term starts (they are registered only
+		// by the tests which run that far)
+		later := map[uint64]*smiloutils.StageBKeyFile{}
+		for term := uint64(2); term <= 3; term++ {
+			lSeal, err := crypto.GenerateKey()
+			require.NoError(t, err)
+			lBLS, err := blst.RandKey()
+			require.NoError(t, err)
+			entries = append(entries, map[string]interface{}{"term": term, "seal": hexutil.Encode(crypto.FromECDSA(lSeal)), "bls": hexutil.Encode(lBLS.Marshal())})
+			later[term] = stageBKeyFileOf(t, lSeal, lBLS)
+		}
+		writeJSON(t, keysFile, entries)
 		ln := &lc.nodes[i]
+		ln.later = later
 		ln.termNode = termNode{seal: seal, keyFile: keyFile, keysFile: keysFile, nextSeal: nextSeal, nextBLS: nextBLS}
 		ln.key0 = stageBKeyFileOf(t, seal, n.blsKey)
 		ln.next = stageBKeyFileOf(t, nextSeal, nextBLS)
@@ -292,6 +308,14 @@ func startLiveStageBNetwork(t *testing.T, tl *liveTools, opts ...liveOption) *li
 	fifthBLS, err := blst.RandKey()
 	require.NoError(t, err)
 	lc.fifth = stageBKeyFileOf(t, fifthSeal, fifthBLS)
+	lc.fifthLater = map[uint64]*smiloutils.StageBKeyFile{}
+	for term := uint64(2); term <= 3; term++ {
+		seal, err := crypto.GenerateKey()
+		require.NoError(t, err)
+		bls, err := blst.RandKey()
+		require.NoError(t, err)
+		lc.fifthLater[term] = stageBKeyFileOf(t, seal, bls)
+	}
 	for i := 0; i < 2; i++ {
 		seal, err := crypto.GenerateKey()
 		require.NoError(t, err)
