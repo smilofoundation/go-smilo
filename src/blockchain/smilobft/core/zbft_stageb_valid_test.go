@@ -177,3 +177,35 @@ func TestEVMTxContextIsSimulated(t *testing.T) {
 	msg.SkipNonceChecks = true
 	require.True(t, NewEVMTxContext(msg).Simulated)
 }
+
+// The gas the API names for an operation is a limit the transaction can use: its intrinsic gas for the worst calldata of the operation (all bytes
+// not zero) before Istanbul and after it, and the floor of EIP-7623, are all inside it with the cost of the operation left over, and a limit of the cost alone is short.
+func TestZBFTStageBGasLimitCoversTheIntrinsicGas(t *testing.T) {
+	for _, tc := range []struct {
+		op   byte
+		size int
+	}{
+		{vm.StageBOpDeposit, ledger.DepositSize}, {vm.StageBOpRegister, ledger.RegisterSize}, {vm.StageBOpExit, ledger.ExitSize},
+		{vm.StageBOpBond, ledger.BondSize}, {vm.StageBOpUnshield, ledger.UnshieldSize},
+	} {
+		data := make([]byte, 1+tc.size)
+		for i := range data {
+			data[i] = 0xff
+		}
+		intrinsic, err := IntrinsicGas(data, nil, nil, false, true, true, true)
+		require.NoError(t, err)
+		old, err := IntrinsicGas(data, nil, nil, false, true, false, false) // before Istanbul: 68 gas for a non zero byte (the e2e genesis has no Istanbul block)
+		require.NoError(t, err)
+		require.Greater(t, old, intrinsic)
+		floor, err := FloorDataGas(data)
+		require.NoError(t, err)
+		limit := vm.StageBGasLimitOf(tc.op)
+		cost := vm.StageBGasOf(tc.op)
+		require.GreaterOrEqual(t, limit, old+cost, "op %#x: the intrinsic gas of the worst calldata before Istanbul", tc.op)
+		require.GreaterOrEqual(t, limit, intrinsic+cost, "op %#x: the intrinsic gas of the worst calldata", tc.op)
+		require.GreaterOrEqual(t, limit, floor+cost, "op %#x: the floor of the data", tc.op)
+	}
+	require.Zero(t, vm.StageBGasLimitOf(0x99))
+	// the least block gas limit of a genesis is the limit of the dearest operation: a wallet which gives the gas the node names can be included
+	require.Equal(t, vm.StageBGasLimitOf(vm.StageBOpRegister), vm.StageBMinBlockGas())
+}

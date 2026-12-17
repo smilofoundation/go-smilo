@@ -117,7 +117,7 @@ type StageBInfo struct {
 	NewNotesOpen bool                      `json:"newNotesOpen"` // a deposit or a bond is accepted in the next block
 	Registration StageBRegistration        `json:"registration"`
 	Settling     StageBSettling            `json:"settling"`
-	Gas          map[string]hexutil.Uint64 `json:"gas"` // the gas to give each operation: a transaction with no gas gets 90,000, which none of them fits
+	Gas          map[string]hexutil.Uint64 `json:"gas"` // the gas LIMIT to give each operation: its cost with the most the intrinsic gas of its data can be under any rules (vm.StageBGasLimitOf); a transaction with no gas gets 90,000, which none of them fits, and one with the cost alone is short by the intrinsic gas
 }
 
 // GetStageB is the state of stage B at a block (the head when none is named).
@@ -165,7 +165,7 @@ func (v *stageBView) info() *StageBInfo {
 		Gas: map[string]hexutil.Uint64{},
 	}
 	for name, op := range map[string]byte{"deposit": 0x10, "register": 0x11, "exit": 0x12, "bond": 0x13, "unshield": 0x14} {
-		info.Gas[name] = hexutil.Uint64(vm.StageBGasOf(op))
+		info.Gas[name] = hexutil.Uint64(vm.StageBGasLimitOf(op))
 	}
 	return info
 }

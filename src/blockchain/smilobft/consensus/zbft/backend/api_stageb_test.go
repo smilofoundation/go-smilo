@@ -104,7 +104,13 @@ func TestStageBInfo(t *testing.T) {
 	require.Equal(t, uint64(1), uint64(info.Registration.Term))
 	require.True(t, info.Registration.Open)
 	require.Equal(t, uint64(81), uint64(info.Registration.CloseBlock), "the term 1 starts at 101, the freeze is 20")
-	for name, op := range map[string]uint64{"deposit": 1_000_000, "register": 1_600_000, "exit": 1_300_000, "bond": 1_300_000, "unshield": 1_300_000} {
+	// the gas LIMIT: the cost of the operation, 21,000 and 68 gas for each byte of its calldata (the operation byte and the body)
+	for name, op := range map[string]uint64{
+		"deposit":  1_000_000 + 21_000 + 68*(1+ledger.DepositSize),
+		"register": 1_600_000 + 21_000 + 68*(1+ledger.RegisterSize),
+		"exit":     1_300_000 + 21_000 + 68*(1+ledger.ExitSize),
+		"bond":     1_300_000 + 21_000 + 68*(1+ledger.BondSize),
+		"unshield": 1_300_000 + 21_000 + 68*(1+ledger.UnshieldSize)} {
 		require.Equal(t, op, uint64(info.Gas[name]), name)
 	}
 	require.Len(t, info.Gas, 5)
