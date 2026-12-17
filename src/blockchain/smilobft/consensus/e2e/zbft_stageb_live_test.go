@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -54,34 +55,67 @@ type liveTools struct {
 	count  int
 }
 
+var (
+	sharedToolsOnce sync.Once
+	sharedTools     *liveTools // the programs and the test keys, made once for the test process
+	sharedToolsErr  error
+)
+
+// TestMain removes the shared tools (the proving keys are large) when the tests of the package are done.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if sharedTools != nil {
+		os.RemoveAll(sharedTools.dir)
+	}
+	os.Exit(code)
+}
+
+// makeSharedTools builds the programs of the circuit module and makes the test keys (one party: never for a chain with value).
+func makeSharedTools() (*liveTools, error) {
+	_, file, _, _ := runtime.Caller(0)
+	root, err := filepath.Abs(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", ".."))
+	if err != nil {
+		return nil, err
+	}
+	module := filepath.Join(root, "src", "blockchain", "smilobft", "consensus", "zbft", "stageb", "circuit")
+	dir, err := os.MkdirTemp("", "sbl")
+	if err != nil {
+		return nil, err
+	}
+	tl := &liveTools{dir: dir, wallet: filepath.Join(dir, "stagebwallet"), keys: filepath.Join(dir, "keys")}
+	if err := os.MkdirAll(tl.keys, 0o700); err != nil {
+		return tl, err
+	}
+	for name, bin := range map[string]string{"./cmd/stagebwallet": tl.wallet, "./cmd/devkeys": filepath.Join(dir, "devkeys")} {
+		cmd := exec.Command("go", "build", "-o", bin, name)
+		cmd.Dir = module
+		cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return tl, fmt.Errorf("go build %s in the circuit module (it needs its own dependencies): %v\n%s", name, err, out)
+		}
+	}
+	if out, err := exec.Command(filepath.Join(dir, "devkeys"), tl.keys).CombinedOutput(); err != nil {
+		return tl, fmt.Errorf("devkeys: %v\n%s", err, out)
+	}
+	return tl, nil
+}
+
+// buildLiveTools gives a test its own directory for its files and the programs and keys all the tests share.
 func buildLiveTools(t *testing.T) *liveTools {
 	t.Helper()
 	if os.Getenv("TEST_MODE") != "blackbox" {
 		t.Skip("set TEST_MODE=blackbox to run")
 	}
-	_, file, _, _ := runtime.Caller(0)
-	root, err := filepath.Abs(filepath.Join(filepath.Dir(file), "..", "..", "..", "..", ".."))
-	require.NoError(t, err)
-	module := filepath.Join(root, "src", "blockchain", "smilobft", "consensus", "zbft", "stageb", "circuit")
-	dir, err := os.MkdirTemp("", "sbl")
+	sharedToolsOnce.Do(func() { sharedTools, sharedToolsErr = makeSharedTools() })
+	require.NoError(t, sharedToolsErr)
+	dir, err := os.MkdirTemp("", "sbl-test")
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		if !t.Failed() {
 			os.RemoveAll(dir)
 		}
 	})
-	tl := &liveTools{dir: dir, wallet: filepath.Join(dir, "stagebwallet"), keys: filepath.Join(dir, "keys")}
-	require.NoError(t, os.MkdirAll(tl.keys, 0o700))
-	for name, bin := range map[string]string{"./cmd/stagebwallet": tl.wallet, "./cmd/devkeys": filepath.Join(dir, "devkeys")} {
-		cmd := exec.Command("go", "build", "-o", bin, name)
-		cmd.Dir = module
-		cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
-		out, err := cmd.CombinedOutput()
-		require.NoError(t, err, "go build %s in the circuit module (it needs its own dependencies):\n%s", name, out)
-	}
-	out, err := exec.Command(filepath.Join(dir, "devkeys"), tl.keys).CombinedOutput()
-	require.NoError(t, err, "%s", out)
-	return tl
+	return &liveTools{dir: dir, wallet: sharedTools.wallet, keys: sharedTools.keys}
 }
 
 // path is a new file name in the directory of the test (the tools never write over a file).
@@ -141,10 +175,66 @@ type liveChain struct {
 	nodes   []liveNode
 	spares  []liveSeat // the seats with no key
 	fifth   *smiloutils.StageBKeyFile
+	extra   []*smiloutils.StageBKeyFile // two more keys of no node (the keys of the term 2 of a seat which registers again)
 	genesis string
+	senders []*ecdsa.PrivateKey // accounts of the genesis which are no node's: the transactions of a test which must not share a nonce with the reports
 }
 
-func startLiveStageBNetwork(t *testing.T, tl *liveTools) *liveChain {
+// sender returns the i-th account which is no node's, imported and unlocked on the node `via`; the account is a node value whose client is
+// that of `via`, so the helpers of the tests (submit, nonceOf, balanceAt) take it as they take a node.
+func (lc *liveChain) sender(t *testing.T, i int, via *node) *node {
+	t.Helper()
+	key := lc.senders[i]
+	hexKey := hex.EncodeToString(crypto.FromECDSA(key))
+	var addr common.Address
+	require.NoError(t, via.client.Call(&addr, "personal_importRawKey", hexKey, keyPassword))
+	var ok bool
+	require.NoError(t, via.client.Call(&ok, "personal_unlockAccount", addr, keyPassword, 0))
+	require.True(t, ok)
+	return &node{client: via.client, address: addr, rpcPort: via.rpcPort}
+}
+
+// A liveOption changes the network before it starts (the config of the chain, or how a node runs).
+type liveOption func(nw *network, z *params.ZBFTConfig, b *params.ZBFTStageB)
+
+// withSilentBps sets the penalty of a silent key (basis points of a seat), with the least sample the config needs for it.
+func withSilentBps(bps uint64) liveOption {
+	return func(_ *network, z *params.ZBFTConfig, _ *params.ZBFTStageB) {
+		z.SilentBps = bps
+	}
+}
+
+// withReportReward sets what the reporter of an equivocation is paid from the pool of the term of the guilty key.
+func withReportReward(wei int64) liveOption {
+	return func(_ *network, _ *params.ZBFTConfig, b *params.ZBFTStageB) { b.ReportReward = big.NewInt(wei) }
+}
+
+// withByzantineNode runs node i with a geth built with the tag faulty: from the block `from` it signs two prevotes of a round.
+// A test which uses it must not call restartAllGeth (it starts every node with the honest geth): stop and start the nodes with
+// network.stopNode and startNode.
+func withByzantineNode(i int, from uint64) liveOption {
+	return func(nw *network, _ *params.ZBFTConfig, _ *params.ZBFTStageB) {
+		faulty := filepath.Join(nw.dir, "geth-faulty")
+		cmd := exec.Command("go", "build", "-tags", "faulty", "-o", faulty, "./src/blockchain/smilobft/cmd/geth")
+		cmd.Dir = nw.root
+		out, err := cmd.CombinedOutput()
+		require.NoError(nw.t, err, string(out))
+		nw.nodeGeth = func(n int) string {
+			if n == i {
+				return faulty
+			}
+			return ""
+		}
+		nw.nodeEnv = func(n int) []string {
+			if n == i {
+				return []string{"ZBFT_BYZANTINE=prevote", fmt.Sprintf("ZBFT_BYZANTINE_FROM=%d", from)}
+			}
+			return nil
+		}
+	}
+}
+
+func startLiveStageBNetwork(t *testing.T, tl *liveTools, opts ...liveOption) *liveChain {
 	nw := newNetwork(t)
 	// RewardShareBps 10000: the whole fee of a block goes to the pool of the term and none to the account of the node which proposes it, so the
 	// balance of a sender changes by what it pays and what an operation pays it, and nothing else (the assertions of the balances rely on it)
@@ -202,6 +292,22 @@ func startLiveStageBNetwork(t *testing.T, tl *liveTools) *liveChain {
 	fifthBLS, err := blst.RandKey()
 	require.NoError(t, err)
 	lc.fifth = stageBKeyFileOf(t, fifthSeal, fifthBLS)
+	for i := 0; i < 2; i++ {
+		seal, err := crypto.GenerateKey()
+		require.NoError(t, err)
+		bls, err := blst.RandKey()
+		require.NoError(t, err)
+		lc.extra = append(lc.extra, stageBKeyFileOf(t, seal, bls))
+	}
+	for i := 0; i < 2; i++ {
+		key, err := crypto.GenerateKey()
+		require.NoError(t, err)
+		lc.senders = append(lc.senders, key)
+		alloc[crypto.PubkeyToAddress(key.PublicKey).Hex()] = map[string]string{"balance": "0x100000000000000000000000000000000"}
+	}
+	for _, opt := range opts {
+		opt(nw, z, b)
+	}
 
 	z.StageB = b
 	require.NoError(t, z.Check())
@@ -243,6 +349,7 @@ type stageBNow struct {
 	NewNotesOpen bool                      `json:"newNotesOpen"`
 	Gas          map[string]hexutil.Uint64 `json:"gas"`
 	Registration struct {
+		Term       hexutil.Uint64 `json:"term"`
 		Open       bool           `json:"open"`
 		CloseBlock hexutil.Uint64 `json:"closeBlock"`
 	} `json:"registration"`
@@ -428,25 +535,54 @@ func TestZBFTStageBLiveProofs(t *testing.T) {
 	require.Contains(t, err.Error(), "malformed anonymous operation", "a point which is not on the curve does not decode: the peer which relays it is dropped")
 
 	before := balanceAt(t, nodes[0], relayer.address, mustBlock(t, nodes[0]))
-	startBlock := mustBlock(t, nodes[0])
-	nonce := nonceOf(relayer)
-	var hashes []common.Hash
-	for i, r := range regs {
-		h, err := submit(t, relayer, nonce+uint64(i), big.NewInt(0), gas["register"], r.data)
-		require.NoError(t, err, "registration %d", i)
-		hashes = append(hashes, h)
-	}
-	var last uint64
-	var gasUsed uint64
-	for i, h := range hashes {
-		rec := mined(t, nodes, h, 1)
-		require.Len(t, rec.leavesOf(t), 1, "registration %d appends one leaf", i)
-		require.Equal(t, common.BytesToHash(regs[i].data[33:65]), rec.leavesOf(t)[0], "the leaf of registration %d is the new commitment the wallet made", i)
-		gasUsed += uint64(rec.GasUsed)
-		if n := rec.BlockNumber.ToInt().Uint64(); n > last {
-			last = n
+	var last, gasUsed uint64
+	sendRegs := func(idx ...int) {
+		nonce := nonceOf(relayer)
+		var hashes []common.Hash
+		for k, i := range idx {
+			h, err := submit(t, relayer, nonce+uint64(k), big.NewInt(0), gas["register"], regs[i].data)
+			require.NoError(t, err, "registration %d", i)
+			hashes = append(hashes, h)
+		}
+		for k, h := range hashes {
+			i := idx[k]
+			rec := mined(t, nodes, h, 1)
+			require.Len(t, rec.leavesOf(t), 1, "registration %d appends one leaf", i)
+			require.Equal(t, common.BytesToHash(regs[i].data[33:65]), rec.leavesOf(t)[0], "the leaf of registration %d is the new commitment the wallet made", i)
+			gasUsed += uint64(rec.GasUsed)
+			if n := rec.BlockNumber.ToInt().Uint64(); n > last {
+				last = n
+			}
 		}
 	}
+	sendRegs(0, 1, 2)
+
+	// ---- no quorum, and back: with two of the four validators stopped there are two of the three the quorum needs, so no block is made;
+	// when they are back the chain goes on
+	lc.nw.stopNode(2)
+	lc.nw.stopNode(3)
+	stalled := mustBlock(t, nodes[0])
+	time.Sleep(15 * time.Second)
+	require.LessOrEqual(t, mustBlock(t, nodes[0]), stalled+1, "two of four validators are no quorum: the chain does not make blocks")
+	lc.nw.startNode(2, nodes[:2])
+	lc.nw.startNode(3, nodes[:3])
+	waitForBlockWithin(t, nodes, stalled+8, 5*time.Minute)
+
+	// ---- every validator restarted, with notes in the tree: the state, the nullifiers and the ring of roots are on disk
+	atRestart := mustBlock(t, nodes[0])
+	requireSameState(t, nodes, atRestart)
+	preRestart := stageBOf(t, nodes[0], hexutil.EncodeUint64(atRestart))
+	require.Equal(t, uint64(liveGenesisSeat+3), uint64(preRestart.NoteCount))
+	restartAllGeth(t, lc.nw, lc.genesis)
+	waitForBlockWithin(t, nodes, atRestart+5, 5*time.Minute)
+	requireSameState(t, nodes, atRestart)
+	postRestart := stageBOf(t, nodes[0], hexutil.EncodeUint64(atRestart))
+	require.Equal(t, preRestart, postRestart, "the stage B state of the block is the same after the restart")
+	_, err = submit(t, relayer, nonceOf(relayer), big.NewInt(0), gas["register"], regs[0].data)
+	require.Error(t, err, "a registration of before the restart")
+	require.Contains(t, err.Error(), "the nullifier is spent", "the set of nullifiers is on disk")
+	// the two proofs which were made before the restart still hold: their root is in the ring, which is on disk too
+	sendRegs(3, 4)
 	require.Less(t, last, closeBlock, "the registrations are in the window")
 	// the relayer paid the gas at 1 gwei and got the relay fee of each, out of the notes: the numbers of the node and of the wallet agree
 	// (the balance of the block of the last one, nothing else of the relayer is in these blocks)
@@ -454,7 +590,6 @@ func TestZBFTStageBLiveProofs(t *testing.T) {
 	want := new(big.Int).Sub(new(big.Int).Mul(big.NewInt(int64(len(regs))), fee), new(big.Int).Mul(new(big.Int).SetUint64(gasUsed), price))
 	require.Equal(t, want, new(big.Int).Sub(after, before), "the relayer: five relay fees less the gas")
 	require.Equal(t, uint64(noteCount)+uint64(len(regs)), uint64(stageBOf(t, nodes[0], hexutil.EncodeUint64(last)).NoteCount))
-	_ = startBlock
 
 	// refused after: the same registration again (its nullifier is spent), and a seal key which the chain has seen (a new seat, the key of
 	// the node 0 which the first registration made known)
@@ -594,6 +729,16 @@ func TestZBFTStageBLiveProofs(t *testing.T) {
 
 	// ---- every node ran every proof: the same chain, the same state, the same answers of the reader
 	requireSameState(t, nodes, ub+3)
+
+	// ---- a node which starts now and syncs the whole chain from the genesis runs every proof of it (registrations, a deposit, an exit, a
+	// bond, an unshield, a rotation, the settlement) and gets the same blocks and the same state
+	late := startRelayAPI(t, lc.nw, lc.genesis, "late", "eth,net,web3,admin,zbft")
+	for _, n := range nodes {
+		var added bool
+		require.NoError(t, late.client.Call(&added, "admin_addPeer", enodeOf(n)))
+	}
+	requireSameState(t, append(append([]*node{}, nodes...), late), ub+3)
+	require.Equal(t, amount, balanceAt(t, late, to, ub), "the node which synced has the unshield")
 	chainEnd := fetch(nodes[3]) // the wallet's tree and the node's agree on the root (fetch refuses a root the node does not know)
 	require.FileExists(t, chainEnd)
 }
