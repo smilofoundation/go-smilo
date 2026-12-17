@@ -584,3 +584,46 @@ func TestAccusationOfAHighRoundIsRefused(t *testing.T) {
 	_, _, err = ReportFault(f.db, f.p, f.reporter.addr, f.report(acc), 20, nil)
 	require.NoError(t, err)
 }
+
+// A proof of a misbehaviour is accepted up to the last block of the evidence window of the term of the key, and not one block later: the
+// window is the one of the term of the key, not of the term of the block. The range is not the limit here (125 and 126 blocks old, of 128).
+func TestMisbehaviourIsAcceptedUntilTheEndOfTheWindowOfTheKey(t *testing.T) {
+	p := faultParams()
+	p.UnbondingPeriod = 120
+	end := p.EvidenceEnd(0)
+	require.Equal(t, uint64(220), end)
+	require.Less(t, end+1-95, p.AccountabilityRange, "the range does not bind")
+	for _, c := range []struct {
+		height uint64
+		ok     bool
+	}{{end, true}, {end + 1, false}} {
+		f := newFaultFixture(t, p)
+		RecordCommittee(f.db, p, p.EpochOf(95), f.seals) // the message is of the epoch 4: the chain recorded its committee
+		_, _, err := ReportFault(f.db, p, f.reporter.addr, f.report(f.pn(95)), c.height, nil)
+		if c.ok {
+			require.NoError(t, err, "block %d", c.height)
+			require.True(t, Guilty(f.db, f.seals[0]))
+		} else {
+			requireIs(t, err, ErrFaultWindow)
+			require.False(t, Guilty(f.db, f.seals[0]), "block %d", c.height)
+		}
+	}
+}
+
+// The range of the accountability: a message 128 blocks old can be proved, one of 129 can not.
+func TestMisbehaviourIsAcceptedUntilTheEndOfTheRange(t *testing.T) {
+	p := faultParams() // the unbonding period (1000) is far: only the range decides
+	require.Equal(t, uint64(128), p.AccountabilityRange)
+	for _, c := range []struct {
+		height uint64
+		ok     bool
+	}{{5 + 128, true}, {5 + 129, false}} {
+		f := newFaultFixture(t, p)
+		_, _, err := ReportFault(f.db, p, f.reporter.addr, f.report(f.pn(5)), c.height, nil)
+		if c.ok {
+			require.NoError(t, err, "block %d", c.height)
+		} else {
+			requireIs(t, err, ErrFaultWindow)
+		}
+	}
+}

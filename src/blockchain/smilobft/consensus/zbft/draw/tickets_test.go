@@ -2,6 +2,7 @@ package draw
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
@@ -131,4 +132,35 @@ func TestSelectIsFair(t *testing.T) {
 	sort.Ints(counts)
 	require.Greater(t, counts[0], want*85/100, "the least chosen key: %v", counts)
 	require.Less(t, counts[len(counts)-1], want*115/100, "the most chosen key: %v", counts)
+}
+
+// The tickets and the order of Select are the output of an independent implementation (testdata/consensus_vectors.py), not of this code: a
+// platform which hashes or orders otherwise (an integer width, a byte order) fails here.
+func TestTicketVectors(t *testing.T) {
+	var seed Seed
+	copy(seed[:], mustHex(t, "c0ef9d947b94f48d5b0e47e1d6988c79f582c709a75365b5ae73cb0ba70fc994"))
+	keys := [][]byte{[]byte("key-0"), []byte("key-1"), []byte("key-2"), []byte("key-3"), []byte("key-4"), []byte("key-5")}
+	for i, want := range []string{
+		"6801a3bf9e09296ef0bc2e01c7e727431e9de3ecc07bdd3d35676f5ca83c5580",
+		"39967cd1a9b2e6d589502f026e4274cadc39319a4358f21889353be985690ab9",
+		"6e3613fd0f551b9451b1140b9e05c3ecd5534f6cb0424a1ca5304c74b5b75498",
+		"b508f160a1dd6d820c6938415460aec61814fc14a10e73826e19f6b779175bbd",
+		"20f82a783e622887c11b97dff9088d9371b2114ed1825eb878f3f886054ce9d0",
+		"4cad311e7533190e052462fab21ec9689a60e117a486159e824a38b72f3ce639",
+	} {
+		got := ticketOf(seed, keys[i])
+		require.Equal(t, want, hex.EncodeToString(got[:]), "ticket of key-%d", i)
+	}
+	for m, want := range map[int][]int{3: {4, 1, 5}, 9: {4, 1, 5, 0, 2, 3}} {
+		got, err := Select(seed, keys, m)
+		require.NoError(t, err)
+		require.Equal(t, want, got, "Select m=%d", m)
+	}
+}
+
+func mustHex(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := hex.DecodeString(s)
+	require.NoError(t, err)
+	return b
 }

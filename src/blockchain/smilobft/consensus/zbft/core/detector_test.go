@@ -171,3 +171,28 @@ func TestObserveVotesSeesEveryVoteOfABatch(t *testing.T) {
 	// no panic with an empty batch or a committee error
 	c.ObserveVotes(nil)
 }
+
+// With the lottery several keys may propose in one round, each its own block: that is not an equivocation of any of them, the evidence is
+// a second statement of the same key.
+func TestDetectorSeveralProposersInOneRoundAreNotAnEquivocation(t *testing.T) {
+	committeeSet, keys := NewTestCommitteeSetWithKeys(4)
+	c := &Core{committee: committeeSet, logger: log.Root(), height: big.NewInt(3), detector: newDetector()}
+	b := make([]*types.Block, 4)
+	for i := range b {
+		b[i] = types.NewBlockWithHeader(&types.Header{Number: big.NewInt(3), Nonce: types.EncodeNonce(uint64(i + 1))})
+	}
+	for i := 0; i < 4; i++ {
+		m := &committeeSet.Committee().Members[i]
+		sign := makeSigner(keys[m.Address].consensus)
+		c.detect(message.NewPropose(0, 3, -1, b[i], sign, m)) // four proposers, four blocks, one round
+		c.detect(message.NewPropose(0, 3, -1, b[i], sign, m)) // each repeats its own proposal (a relay): not evidence either
+	}
+	require.Empty(t, c.Evidence(), "four keys, each with one block in the round")
+	// the second block of one of them is the evidence, against that key only
+	m := &committeeSet.Committee().Members[2]
+	c.detect(message.NewPropose(0, 3, -1, b[0], makeSigner(keys[m.Address].consensus), m))
+	require.Len(t, c.Evidence(), 1)
+	ev, err := staking.DecodeEvidence(c.Evidence()[0][1:])
+	require.NoError(t, err)
+	require.Equal(t, m.Address, ev.Seal, "the key which signed two blocks")
+}
