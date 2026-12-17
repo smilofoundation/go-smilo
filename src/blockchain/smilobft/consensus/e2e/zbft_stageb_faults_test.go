@@ -426,36 +426,34 @@ func TestZBFTStageBByzantineKeyLive(t *testing.T) {
 			require.False(t, isGuilty(t, n, crypto.PubkeyToAddress(lc.nodes[i].seal.PublicKey)), "the key of node %d is honest (asked of node %d)", i, j)
 		}
 	}
-	// the key is guilty from the first report; the faulty node goes on to equivocate at each height, and every node reports each of them:
-	// the later reports are mined with status 0. Wait until one of them is in a block (the faulty node does not stop), then read them all.
+	// the key is guilty from the first report. Each node sends the evidence of a key once, and not at all when the key is guilty on the chain
+	// already (backend/evidence_send.go), so how many nodes sent one before the first was mined is a matter of timing (one on a fast runner,
+	// as the CI run of the pull request of round 31 shows): the test does not wait for a second one. The report which reverts is made here:
+	// the same report again, from an account of the test, is mined with status 0 and costs its sender gas only.
 	var reports []liveReport
-	eventually(t, 3*time.Minute, "a report which reverts is in a block", func() error {
-		head := mustBlock(t, nodes[0])
-		reports = reportsIn(t, nodes[0], 30, head)
-		reverted := 0
-		for _, rp := range reports {
-			if rp.status != 1 {
-				reverted++
-			}
-		}
-		if reverted == 0 {
-			return fmt.Errorf("%d reports until block %d, none reverted yet", len(reports), head)
+	eventually(t, 3*time.Minute, "a report is in a block", func() error {
+		reports = reportsIn(t, nodes[0], 30, mustBlock(t, nodes[0]))
+		if len(reports) == 0 {
+			return fmt.Errorf("no report yet")
 		}
 		return nil
 	})
-	require.NotEmpty(t, reports, "the reports of the evidence are transactions with the operation 0x15 in the blocks")
+	first := reports[0]
+	again := sendAndWaitStatus(t, nodes, 0, map[string]interface{}{
+		"from": acct.address, "to": params.ZBFTStakingAddress, "gas": "0xf4240", "data": hexutil.Encode(first.input),
+	}, 0)
+	require.NotZero(t, again.GasUsed, "the report which reverts costs gas")
+	reports = reportsIn(t, nodes[0], 30, mustBlock(t, nodes[0]))
 	var paid []liveReport
-	fromFaulty := false
 	for _, rp := range reports {
-		require.True(t, isAccountOf(nodes, rp.from), "the report comes from the account of a node: %s", rp.from.Hex())
-		fromFaulty = fromFaulty || rp.from == nodes[3].address
+		require.True(t, isAccountOf(nodes, rp.from) || rp.from == acct.address, "the report comes from the account of a node or of the test: %s", rp.from.Hex())
 		if rp.status == 1 {
 			paid = append(paid, rp)
 		}
 	}
-	require.True(t, fromFaulty, "the faulty node sees its own second prevote and reports it too")
 	require.Len(t, paid, 1, "the key is reported once: the other reports are mined with status 0 and cost gas only (%d reports)", len(reports))
-	require.Greater(t, len(reports), len(paid), "the nodes send one report for each height they see: the later ones revert")
+	require.Greater(t, len(reports), len(paid), "the report sent again reverts")
+	t.Logf("%d reports in the blocks 30 to the head (the evidence of the nodes and the one sent again)", len(reports))
 	// the reporter was paid the reward from the pool at the block of the report: its balance went up by the reward less the gas it paid
 	rp := paid[0]
 	delta := new(big.Int).Sub(balanceAt(t, nodes[0], rp.from, rp.block), balanceAt(t, nodes[0], rp.from, rp.block-1))
