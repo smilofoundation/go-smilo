@@ -215,6 +215,9 @@ type Backend struct {
 	answerSent  map[[32]byte]uint64   // the proofs of innocence which were sent, and the block (by accusation)
 	ruleScanned uint64                // the last height the rule engine looked at
 	sentInPass  int                   // the proofs sent in the pass of the rules loop (only that goroutine uses it)
+	sendFailed  bool                  // a proof of the height looked at could not be sent (the account of the node is locked or short of coin): the height is looked at again
+	failHeight  uint64                // the height whose proofs failed to be sent, and how many passes in a row
+	failCount   int
 	// MsgStore contains recent consensus messages for accountability and peer state recovery.
 	MsgStore           *tendermintCore.MsgStore
 	askSyncRateLimiter *helpers.TimeWindowLimiter

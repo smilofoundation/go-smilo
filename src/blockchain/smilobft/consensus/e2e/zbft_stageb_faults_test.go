@@ -211,7 +211,7 @@ func penaltyOf(bal *big.Int, rate uint64) *big.Int {
 	return p.Quo(p, big.NewInt(10000))
 }
 
-// requireReserve: the account of the stage holds the shielded coin and the pools, and nothing else (the penalised coin stays in the shielded
+// requireReserve: the account of the stage holds the shielded coin, the pools and the bonds of the open accusations, and nothing else (the penalised coin stays in the shielded
 // counter, locked for ever; the reward of a term moves from its pool to the counter when the settlement starts). Read at one head: the
 // balance and the counters are of the same block, the pools are read at the head, so the reading is repeated until the head did not move.
 func requireReserve(t *testing.T, n *node) {
@@ -222,8 +222,12 @@ func requireReserve(t *testing.T, n *node) {
 			return err
 		}
 		have := balanceAt(t, n, params.ZBFTStakingAddress, h1)
-		want := new(big.Int).Set(stageBOf(t, n, hexutil.EncodeUint64(h1)).Shielded.ToInt())
-		term := uint64(stageBOf(t, n, hexutil.EncodeUint64(h1)).Term)
+		at := stageBOf(t, n, hexutil.EncodeUint64(h1))
+		want := new(big.Int).Set(at.Shielded.ToInt())
+		if at.Rules != nil {
+			want.Add(want, at.Rules.Bonds.ToInt()) // the bonds of the accusations which wait for their answer
+		}
+		term := uint64(at.Term)
 		for k := uint64(0); k <= term+2; k++ {
 			var pool struct {
 				Pool *hexutil.Big `json:"pool"`
@@ -284,6 +288,7 @@ type liveBlock struct {
 		To       *common.Address `json:"to"`
 		Input    hexutil.Bytes   `json:"input"`
 		GasPrice *hexutil.Big    `json:"gasPrice"`
+		Value    *hexutil.Big    `json:"value"`
 	} `json:"transactions"`
 }
 
@@ -296,23 +301,29 @@ type liveReport struct {
 	price  *big.Int
 	status uint64
 	gas    uint64
+	value  *big.Int
 }
 
 // reportsIn finds the transactions with the operation 0x15 to the stage account in the blocks from..to, with their receipts.
 func reportsIn(t *testing.T, n *node, from, to uint64) []liveReport {
+	return opsIn(t, n, from, to, 0x15)
+}
+
+// opsIn finds the transactions with the operation `op` to the stage account in the blocks from..to, with their receipts.
+func opsIn(t *testing.T, n *node, from, to uint64, op byte) []liveReport {
 	t.Helper()
 	var out []liveReport
 	for b := from; b <= to; b++ {
 		var blk liveBlock
 		require.NoError(t, n.client.Call(&blk, "eth_getBlockByNumber", hexutil.EncodeUint64(b), true))
 		for _, tx := range blk.Transactions {
-			if tx.To == nil || *tx.To != params.ZBFTStakingAddress || len(tx.Input) == 0 || tx.Input[0] != 0x15 {
+			if tx.To == nil || *tx.To != params.ZBFTStakingAddress || len(tx.Input) == 0 || tx.Input[0] != op {
 				continue
 			}
 			var rec liveReceipt
 			require.NoError(t, n.client.Call(&rec, "eth_getTransactionReceipt", tx.Hash))
 			out = append(out, liveReport{block: b, hash: tx.Hash, from: tx.From, input: tx.Input, price: tx.GasPrice.ToInt(),
-				status: uint64(rec.Status), gas: uint64(rec.GasUsed)})
+				status: uint64(rec.Status), gas: uint64(rec.GasUsed), value: tx.Value.ToInt()})
 		}
 	}
 	return out
@@ -415,36 +426,34 @@ func TestZBFTStageBByzantineKeyLive(t *testing.T) {
 			require.False(t, isGuilty(t, n, crypto.PubkeyToAddress(lc.nodes[i].seal.PublicKey)), "the key of node %d is honest (asked of node %d)", i, j)
 		}
 	}
-	// the key is guilty from the first report; the faulty node goes on to equivocate at each height, and every node reports each of them:
-	// the later reports are mined with status 0. Wait until one of them is in a block (the faulty node does not stop), then read them all.
+	// the key is guilty from the first report. Each node sends the evidence of a key once, and not at all when the key is guilty on the chain
+	// already (backend/evidence_send.go), so how many nodes sent one before the first was mined is a matter of timing (one on a fast runner,
+	// as the CI run of the pull request of round 31 shows): the test does not wait for a second one. The report which reverts is made here:
+	// the same report again, from an account of the test, is mined with status 0 and costs its sender gas only.
 	var reports []liveReport
-	eventually(t, 3*time.Minute, "a report which reverts is in a block", func() error {
-		head := mustBlock(t, nodes[0])
-		reports = reportsIn(t, nodes[0], 30, head)
-		reverted := 0
-		for _, rp := range reports {
-			if rp.status != 1 {
-				reverted++
-			}
-		}
-		if reverted == 0 {
-			return fmt.Errorf("%d reports until block %d, none reverted yet", len(reports), head)
+	eventually(t, 3*time.Minute, "a report is in a block", func() error {
+		reports = reportsIn(t, nodes[0], 30, mustBlock(t, nodes[0]))
+		if len(reports) == 0 {
+			return fmt.Errorf("no report yet")
 		}
 		return nil
 	})
-	require.NotEmpty(t, reports, "the reports of the evidence are transactions with the operation 0x15 in the blocks")
+	first := reports[0]
+	again := sendAndWaitStatus(t, nodes, 0, map[string]interface{}{
+		"from": acct.address, "to": params.ZBFTStakingAddress, "gas": "0xf4240", "data": hexutil.Encode(first.input),
+	}, 0)
+	require.NotZero(t, again.GasUsed, "the report which reverts costs gas")
+	reports = reportsIn(t, nodes[0], 30, mustBlock(t, nodes[0]))
 	var paid []liveReport
-	fromFaulty := false
 	for _, rp := range reports {
-		require.True(t, isAccountOf(nodes, rp.from), "the report comes from the account of a node: %s", rp.from.Hex())
-		fromFaulty = fromFaulty || rp.from == nodes[3].address
+		require.True(t, isAccountOf(nodes, rp.from) || rp.from == acct.address, "the report comes from the account of a node or of the test: %s", rp.from.Hex())
 		if rp.status == 1 {
 			paid = append(paid, rp)
 		}
 	}
-	require.True(t, fromFaulty, "the faulty node sees its own second prevote and reports it too")
 	require.Len(t, paid, 1, "the key is reported once: the other reports are mined with status 0 and cost gas only (%d reports)", len(reports))
-	require.Greater(t, len(reports), len(paid), "the nodes send one report for each height they see: the later ones revert")
+	require.Greater(t, len(reports), len(paid), "the report sent again reverts")
+	t.Logf("%d reports in the blocks 30 to the head (the evidence of the nodes and the one sent again)", len(reports))
 	// the reporter was paid the reward from the pool at the block of the report: its balance went up by the reward less the gas it paid
 	rp := paid[0]
 	delta := new(big.Int).Sub(balanceAt(t, nodes[0], rp.from, rp.block), balanceAt(t, nodes[0], rp.from, rp.block-1))

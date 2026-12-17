@@ -11,6 +11,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/rules"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/params"
 )
 
 // The rules of the paper "The latest gossip on BFT consensus" (issue 252, the accountability of Autonity's Tendermint): a key which broke
@@ -70,7 +71,7 @@ const (
 	// MaxSeals bounds the committee of a proof.
 	MaxSeals = 1024
 	// maxPromote is how many due accusations a block settles: the work of a block is bounded.
-	maxPromote = 128
+	maxPromote = params.ZBFTAccusationBatch
 	// maxQueued bounds the accusations which wait for their window: a block settles maxPromote, so the queue is empty again in a few blocks.
 	maxQueued = 1024
 	// MaxAccusedRound is the highest round of a message which can be accused: a node keeps the messages of the rounds up to it, and an accusation
@@ -190,6 +191,52 @@ type faultTarget struct {
 	committee *types.Committee
 }
 
+// faultHead is what a report says before its committee is built: the proof decoded, the height and the epoch checked. The same for stage A
+// and stage B.
+func faultHead(p *Params, r *FaultReport, height uint64) (*rules.Proof, uint64, error) {
+	proof, err := rules.DecodeProof(r.Proof)
+	if err != nil {
+		return nil, 0, fmt.Errorf("%w: %v", ErrFaultInvalid, err)
+	}
+	if proof.Message == nil || proof.Message.H() == 0 || proof.Message.R() < 0 {
+		return nil, 0, ErrFaultInvalid
+	}
+	h := proof.Message.H()
+	// the rules judge a message of the past (and the height is kept in the record of an accusation with its rule)
+	if h >= height || h >= 1<<56 {
+		return nil, 0, ErrFaultWindow
+	}
+	epoch := p.EpochOf(h)
+	if p.RecoveryEpoch(epoch) {
+		return nil, 0, ErrFaultRecovery
+	}
+	return proof, epoch, nil
+}
+
+// faultOffender is the key a proof accuses, when the committee it names is the one of the chain (its hash is checked, the signatures are not):
+// cheap, so that the state checks of a report which anyone may send run before the pairings.
+func faultOffender(db StateDB, p *Params, r *FaultReport, proof *rules.Proof, epoch uint64) (common.Address, TermKey, error) {
+	want, ok := CommitteeHash(db, epoch)
+	if !ok {
+		return common.Address{}, TermKey{}, ErrFaultNoCommit
+	}
+	if sealsHash(r.Seals) != want {
+		return common.Address{}, TermKey{}, ErrFaultCommittee
+	}
+	if proof.OffenderIndex < 0 || proof.OffenderIndex >= len(r.Seals) {
+		return common.Address{}, TermKey{}, ErrFaultInvalid
+	}
+	seal := r.Seals[proof.OffenderIndex]
+	key, ok := SealOwner(db, seal)
+	if !ok {
+		return common.Address{}, TermKey{}, ErrUnknownSeal
+	}
+	if key.Term != p.TermOf(proof.Message.H()) {
+		return common.Address{}, TermKey{}, ErrFaultOffender
+	}
+	return seal, key, nil
+}
+
 func checkFault(db StateDB, p *Params, reporter common.Address, r *FaultReport, height uint64) (*faultTarget, error) {
 	if !p.FaultsOn() {
 		return nil, ErrRulesOff
@@ -197,21 +244,9 @@ func checkFault(db StateDB, p *Params, reporter common.Address, r *FaultReport, 
 	if Stake(db, p, reporter).Sign() <= 0 {
 		return nil, ErrFaultReporter
 	}
-	proof, err := rules.DecodeProof(r.Proof)
+	proof, epoch, err := faultHead(p, r, height)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrFaultInvalid, err)
-	}
-	if proof.Message == nil || proof.Message.H() == 0 || proof.Message.R() < 0 {
-		return nil, ErrFaultInvalid
-	}
-	h := proof.Message.H()
-	// the rules judge a message of the past (and the height is kept in the record of an accusation with its rule)
-	if h >= height || h >= 1<<56 {
-		return nil, ErrFaultWindow
-	}
-	epoch := p.EpochOf(h)
-	if p.RecoveryEpoch(epoch) {
-		return nil, ErrFaultRecovery
+		return nil, err
 	}
 	committee, err := committeeOf(db, p, r.Seals, epoch)
 	if err != nil {
@@ -225,7 +260,7 @@ func checkFault(db StateDB, p *Params, reporter common.Address, r *FaultReport, 
 	if !ok {
 		return nil, ErrUnknownSeal
 	}
-	if key.Term != p.TermOf(h) {
+	if key.Term != p.TermOf(proof.Message.H()) {
 		return nil, ErrFaultOffender
 	}
 	return &faultTarget{proof: proof, key: key, seal: seal, committee: committee}, nil
@@ -353,14 +388,15 @@ func OpenAccusation(db StateDB, p *Params, seal common.Address) (*Accusation, bo
 
 // ProcessAccusations settles the accusations whose window is over and which were not answered: the key is punished (once, as for any
 // proof), the reporter is paid as for a proof. Called by the block, only on a chain which enforces the rules; it does at most maxPromote.
-func ProcessAccusations(db StateDB, p *Params, height uint64) {
+func ProcessAccusations(db StateDB, p *Params, height uint64) []Payout {
 	if !p.FaultsOn() {
-		return
+		return nil
 	}
+	var payouts []Payout
 	head := u64(db.GetState(Address, slot(kAccMeta, common.Hash{}, 0)))
 	tail := u64(db.GetState(Address, slot(kAccMeta, common.Hash{}, 1)))
 	if head == tail {
-		return
+		return nil
 	}
 	done := 0
 	for head < tail && done < maxPromote {
@@ -383,6 +419,10 @@ func ProcessAccusations(db StateDB, p *Params, height uint64) {
 		for w := uint64(0); w < accWords; w++ {
 			db.SetState(Address, slot(kAccusation, a, w), common.Hash{})
 		}
+		if p.StageB {
+			payouts = append(payouts, settleAccusationB(db, p, reporter, seal))
+			continue
+		}
 		key, ok := SealOwner(db, seal)
 		if !ok || Guilty(db, seal) {
 			continue
@@ -390,4 +430,5 @@ func ProcessAccusations(db StateDB, p *Params, height uint64) {
 		punish(db, p, reporter, seal, key, height, p.SlashRuleBps)
 	}
 	db.SetState(Address, slot(kAccMeta, common.Hash{}, 0), hashOfU64(head))
+	return payouts
 }

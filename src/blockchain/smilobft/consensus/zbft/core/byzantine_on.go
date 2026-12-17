@@ -33,9 +33,10 @@ func (c *Prevoter) byzantinePrevote(first *message.Prevote, self *types.Committe
 }
 
 // byzantineValue is the second fault of the test of the rules: with ZBFT_BYZANTINE=prevote-unknown the node prevotes a value no
-// proposal was made for (a prevote the rules of the paper forbid: PVN), which it can not justify when it is accused.
+// proposal was made for (a prevote the rules of the paper forbid: PVN), which it can not justify when it is accused (ZBFT_BYZANTINE_FROM
+// applies to it too).
 func (c *Prevoter) byzantineValue(value common.Hash) common.Hash {
-	if os.Getenv("ZBFT_BYZANTINE") != "prevote-unknown" || value == (common.Hash{}) {
+	if os.Getenv("ZBFT_BYZANTINE") != "prevote-unknown" || value == (common.Hash{}) || !byzantineStarted(c.Height().Uint64()) {
 		return value
 	}
 	return crypto.Keccak256Hash(value.Bytes(), []byte("byzantine-unknown"))

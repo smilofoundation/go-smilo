@@ -25,7 +25,9 @@ import (
 // answers: each block the node looks at the accusations of its own term keys and sends the proof of innocence which its store holds. An
 // accusation which is not answered is punished by the chain when its window ends.
 //
-// Only a staker can report (the chain refuses the others): the account of the node has to be one.
+// On a stage A chain only a staker can report (the chain refuses the others): the account of the node has to be one. On a stage B chain
+// (operation 0x16) any account can: the account of the node pays the gas, and the bond of an accusation (report-bond), which comes back
+// with the reward when the accused does not answer.
 
 const (
 	rulesLoopInterval = 2 * time.Second
@@ -132,6 +134,9 @@ func (sb *Backend) scanHeights(db *state.StateDB, sp *staking.Params, head, rng,
 			return // the rest is for the next pass: what was found there is not lost, the heights are looked at again
 		}
 		sb.scanHeight(db, sp, height, send)
+		if sb.holdForRetry(height) {
+			return // a proof could not be sent: the height is looked at again in the next pass (a few times), not given up on
+		}
 		if sb.sentInPass >= maxSendsPerPass {
 			return // this height is looked at again (what was sent is claimed and not sent twice)
 		}
@@ -179,12 +184,36 @@ func (sb *Backend) scanHeight(db *state.StateDB, sp *staking.Params, height uint
 		}
 		sb.sentInPass++
 		if err := sb.sendProof(proof, committee, send); err != nil {
-			sb.logger.Debug("A proof of the rules could not be sent", "rule", proof.Rule, "offender", offender, "err", err)
+			if sp.StageB {
+				// the etherbase has to be unlocked and hold the gas and, for an accusation, the bond
+				sb.logger.Warn("A proof of the rules could not be sent", "rule", proof.Rule, "offender", offender, "err", err)
+			} else {
+				sb.logger.Debug("A proof of the rules could not be sent", "rule", proof.Rule, "offender", offender, "err", err)
+			}
 			sb.releaseRule(key)
+			sb.sendFailed = true
 			continue
 		}
 		sb.logger.Info("A proof of the rules was sent to the staking account", "type", proof.Type, "rule", proof.Rule, "offender", offender, "height", height)
 	}
+}
+
+// maxSendRetries is how many passes in a row a height is looked at again after a proof of it could not be sent: the account of the node
+// may be locked or short of coin for a while (a stage B accusation needs its bond); a proof which can never be sent must not stop the engine.
+const maxSendRetries = 5
+
+// holdForRetry says whether the height is to be looked at again: a proof of it failed to be sent, and not too many passes did already.
+func (sb *Backend) holdForRetry(height uint64) bool {
+	if !sb.sendFailed {
+		sb.failHeight, sb.failCount = 0, 0
+		return false
+	}
+	sb.sendFailed = false
+	if sb.failHeight != height {
+		sb.failHeight, sb.failCount = height, 0
+	}
+	sb.failCount++
+	return sb.failCount < maxSendRetries
 }
 
 // sendProof sends a proof as an operation 0x06: the committee of the height (its ordered seal addresses) and the proof.
@@ -270,7 +299,12 @@ func (sb *Backend) answerAccusations(db *state.StateDB, sp *staking.Params, head
 			continue
 		}
 		if err := sb.answer(acc, seal, send); err != nil {
-			sb.logger.Debug("The node can not answer an accusation of one of its keys", "seal", seal, "rule", acc.Rule, "height", acc.Height, "err", err)
+			if sp.StageB {
+				// an accusation which is not answered costs the seat slash-rule-bps of its balance: the etherbase has to be unlocked and hold the gas
+				sb.logger.Warn("The node can not answer an accusation of one of its keys", "seal", seal, "rule", acc.Rule, "height", acc.Height, "due", acc.DueAtOrAfter, "err", err)
+			} else {
+				sb.logger.Debug("The node can not answer an accusation of one of its keys", "seal", seal, "rule", acc.Rule, "height", acc.Height, "err", err)
+			}
 			sb.releaseAnswer(key)
 			continue
 		}
