@@ -31,6 +31,7 @@ import (
 
 	mapset "github.com/deckarep/golang-set"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/ethereum/go-ethereum/event"
 	"github.com/ethereum/go-ethereum/log"
 
@@ -77,6 +78,13 @@ type Agent interface {
 // margin for the header and the rest). It is a rule of building only: a larger block of another node is as valid as before.
 const maxBlockTxBytes = 8<<20 - 1_000_000
 
+// maxBlockReceiptBytes is the most the receipts of a block which the miner builds may take together. A node which syncs asks
+// for the receipts of a block in one answer, which may be 10 MiB as any message: a block with more can not be synced past.
+// With the gas limit of a Smilo chain the logs of one block could take over 20 MiB. A rule of building only.
+const maxBlockReceiptBytes = 8<<20 - 1_000_000
+
+var errReceiptsFull = errors.New("no room in the block for the receipt of the transaction")
+
 // Work is the workers current environment and holds
 // all of the current state information
 type Work struct {
@@ -102,7 +110,8 @@ type Work struct {
 	sidecars []*types.BlobTxSidecar // the blobs of the blob transactions of the block (EIP-4844)
 	blobs    int                    // the number of blobs of the block
 
-	txBytes common.StorageSize // the encoded size of the transactions of the block, without sidecars
+	txBytes      common.StorageSize // the encoded size of the transactions of the block, without sidecars
+	receiptBytes uint64             // the encoded size of the receipts of the block
 
 	createdAt time.Time
 
@@ -827,6 +836,10 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 			env.tcount++
 			txs.Shift()
 
+		case errors.Is(err, errReceiptsFull):
+			log.Debug("Not enough room in the block for the receipt", "hash", tx.Hash(), "have", env.receiptBytes)
+			txs.Pop()
+
 		default:
 			// Transaction is regarded as invalid, drop all consecutive transactions from
 			// the same sender because of the `nonce-too-high` clause (go-ethereum 1.11.6, #27038).
@@ -881,7 +894,16 @@ func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, c
 		snap      = env.state.Snapshot()
 		vaultSnap = env.privateState.Snapshot()
 		gasLeft   = gp.Gas()
+		gasUsed   = env.header.GasUsed
+		saved     *state.StateDB
+		savedPriv *state.StateDB
 	)
+	// The snapshots above are gone once a transaction is applied, and its receipt is only known then. A byte of a log costs
+	// params.LogDataGas gas: only a transaction with that much gas for the room which is left can go over it, and only for
+	// one of those the state is copied. The kilobyte is for what a receipt has besides its logs.
+	if tx.Gas()/params.LogDataGas+1024 > maxBlockReceiptBytes-env.receiptBytes {
+		saved, savedPriv = env.state.Copy(), env.privateState.Copy()
+	}
 
 	receipt, vaultReceipt, err := core.ApplyTransaction(env.chainConfig, bc, &coinbase, gp, env.state, env.privateState, env.header, tx, &env.header.GasUsed, vm.Config{})
 	if err != nil {
@@ -891,6 +913,16 @@ func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, c
 		gp.SetGas(gasLeft)
 		return err, nil
 	}
+	size, err := receiptSize(receipt, vaultReceipt)
+	if err != nil {
+		return err, nil
+	}
+	if saved != nil && env.receiptBytes+size > maxBlockReceiptBytes {
+		env.state, env.privateState, env.header.GasUsed = saved, savedPriv, gasUsed
+		gp.SetGas(gasLeft)
+		return errReceiptsFull, nil
+	}
+	env.receiptBytes += size
 	if sidecar != nil {
 		// the block has the blob transaction without its blobs
 		env.txs = append(env.txs, tx.WithoutBlobTxSidecar())
@@ -909,6 +941,23 @@ func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, c
 		env.vaultReceipts = append(env.vaultReceipts, vaultReceipt)
 	}
 	return nil, logs
+}
+
+// receiptSize is what the receipt of a transaction takes in the receipts of its block. A node which is a party to a private
+// transaction keeps the private receipt in place of the public one.
+func receiptSize(public, private *types.Receipt) (uint64, error) {
+	var largest uint64
+	for _, r := range []*types.Receipt{public, private} {
+		if r == nil {
+			continue
+		}
+		size, _, err := rlp.EncodeToReader(r)
+		if err != nil {
+			return 0, err
+		}
+		largest = max(largest, uint64(size))
+	}
+	return largest, nil
 }
 
 // postSideBlock fires a side chain event, only use it for testing.
