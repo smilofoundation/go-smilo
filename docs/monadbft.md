@@ -27,7 +27,7 @@
 - `validators`: the addresses of the node keys, at least four (two consecutive views have different leaders). The leader of view `v` is the validator `v mod N`. The quorum is `ceil(2N/3)`.
 - `block-period` (seconds, default 1) and `round-timeout` (milliseconds on top of the period, default 2000; each view in a row without a QC doubles the wait, up to 60 seconds). The paper gives no timer value: this one is ours.
 - Every validator starts with `--mine`, its key as the node key, and **`--gcmode archive`**. The validators are static or trusted peers of each other. The messages go over the capability `monadbft/1`. The safety data is the file `monadbft-safety` in the data directory.
-- A validator with blocks and no safety file does not start (create `monadbft-rejoin` next to it to accept the risk of voting twice: it works once, the node removes it when the safety data is written again). A data directory which was removed as a whole cannot be told from a new one.
+- A validator with blocks and no safety file does not start (create `monadbft-rejoin` next to it to accept the risk of voting twice: it works once, the node removes it when the safety data is written again). A data directory which was removed as a whole cannot be told from a new one. The file names its chain (genesis hash) and its key: the file of another chain or key counts as no file, so copy it along when a key moves to another node.
 
 ## How it works
 

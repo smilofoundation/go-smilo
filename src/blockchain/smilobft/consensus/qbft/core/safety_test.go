@@ -124,6 +124,7 @@ func TestSafetyRecordOfAHigherHeight(t *testing.T) {
 	n.c.startNewRound(common.Big0)
 	n.c.current.setProposal(makeBlock(1))
 	n.c.sendPrepare()
+	n.c.startNewRound(common.Big1)
 	n.c.broadcastRoundChange(common.Big1)
 	if got := n.messages(); len(got) != 0 || n.b.saves != 0 {
 		t.Fatalf("below the recorded height: %d messages, %d writes", len(got), n.b.saves)
@@ -180,5 +181,57 @@ func TestSafetyDataStartsAgainAtTheNextHeight(t *testing.T) {
 	var r safetyRecord
 	if err := rlp.DecodeBytes(n.b.state, &r); err != nil || r.Height != 2 || r.Signed != 1 || r.RoundChange != 0 {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+// A ROUND-CHANGE is for the round the validator is in: not one which it asked for when the chain went on meanwhile.
+func TestNoRoundChangeForARoundTheValidatorIsNotIn(t *testing.T) {
+	n := newSafetyNode(t, nil)
+	n.c.startNewRound(common.Big0)
+	n.messages()
+	n.c.broadcastRoundChange(common.Big3)
+	if got := n.messages(); len(got) != 0 || n.b.saves != 0 || n.c.sentRoundChange != nil {
+		t.Fatalf("%d messages, %d writes for another round", len(got), n.b.saves)
+	}
+}
+
+// A file which could not be read and is of a higher height when it can, is kept; one which still is no record is written
+// over at the next height.
+func TestAHigherRecordIsKeptAfterAReadFailure(t *testing.T) {
+	high, err := rlp.EncodeToBytes(&safetyRecord{Height: 9, Signed: 1, Prepared: []preparedRecord{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := newSafetyNode(t, []byte{1, 2, 3})
+	n.c.startNewRound(common.Big0)
+	if !n.c.silent(1) {
+		t.Fatal("not silent with a file which is not a record")
+	}
+	n.b.loadFrom = high
+	n.c.restore(2)
+	if !n.c.silent(2) || !n.c.silent(8) || n.c.silent(9) {
+		t.Fatalf("silent %v %v %v", n.c.silent(2), n.c.silent(8), n.c.silent(9))
+	}
+}
+
+// Stopping and starting the engine in one process (miner_stop, miner_start) brings the round back as a restart does.
+func TestStopAndStartKeepTheSafetyData(t *testing.T) {
+	n := newSafetyNode(t, nil)
+	n.c.startNewRound(common.Big0)
+	n.c.current.setProposal(makeBlock(1))
+	n.c.sendPrepare()
+	n.b.loadFrom = n.b.state
+	n.c.current = nil // what Stop leaves
+	n.c.signedRound = 0
+	for i := 0; i < 2; i++ {
+		if err := n.c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if got := n.c.current.Round().Uint64(); got != 1 {
+			t.Fatalf("round %d after a PREPARE in round 0", got)
+		}
+		if err := n.c.Stop(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

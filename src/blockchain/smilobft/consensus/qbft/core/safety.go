@@ -37,6 +37,15 @@ func EmptyRecord() []byte {
 	return data
 }
 
+// RecordHeight is the height of the safety data, and false when the data is not a record.
+func RecordHeight(data []byte) (uint64, bool) {
+	var r safetyRecord
+	if err := rlp.DecodeBytes(data, &r); err != nil {
+		return 0, false
+	}
+	return r.Height, true
+}
+
 // silent is true for a height at which this validator signs nothing: its safety data could not be read, or it is of a
 // higher height than this one (the head of the chain went back).
 func (c *core) silent(height uint64) bool {
@@ -75,11 +84,12 @@ func (c *core) persist() error {
 // read, the validator does not sign anything at this height. A record of a higher height stays as it is, and the validator
 // waits until the chain is at that height again.
 func (c *core) restore(height uint64) uint64 {
-	// a file which could not be read at an earlier height says nothing about this one, and is written over at the first
-	// message
-	if c.silentHeight != 0 && height > c.silentHeight {
+	// A validator which was silent at an earlier height reads the file again: what was unreadable there is of no use now
+	// and is written over at the first message. A file which still cannot be read at all is left alone, and a record of a
+	// higher height is kept.
+	wasSilent := c.silentHeight != 0 && height > c.silentHeight
+	if wasSilent {
 		c.silentHeight = 0
-		return 0
 	}
 	lost := func(why string, err error) uint64 {
 		c.logger.Error("QBFT: the safety data "+why+": this validator does not sign at this height", "height", height, "err", err)
@@ -95,6 +105,9 @@ func (c *core) restore(height uint64) uint64 {
 	}
 	var r safetyRecord
 	if err := rlp.DecodeBytes(data, &r); err != nil || len(r.Prepared) > 1 {
+		if wasSilent {
+			return 0
+		}
 		return lost("is not a record", err)
 	}
 	if r.Height > height {

@@ -49,6 +49,11 @@ func (c *core) sendNextRoundChange() {
 // broadcastRoundChange sends the ROUND-CHANGE for the round: what this validator prepared at this height, and the proof.
 func (c *core) broadcastRoundChange(round *big.Int) {
 	logger := c.logger.New("state", c.state)
+	// the chain may have gone on while the round was started: the validator is then in another round of another height,
+	// and what it saves must be what it sends
+	if c.current.Round().Cmp(round) != 0 {
+		return
+	}
 	if c.sentRoundChange != nil && c.sentRoundChange.Cmp(round) >= 0 {
 		return
 	}

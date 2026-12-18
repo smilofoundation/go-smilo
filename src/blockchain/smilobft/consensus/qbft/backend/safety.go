@@ -11,6 +11,7 @@ import (
 	qbftCore "go-smilo/src/blockchain/smilobft/consensus/qbft/core"
 	"go-smilo/src/blockchain/smilobft/consensus/safetyfile"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
+	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
 // rejoinFile, next to the safety file, lets a validator which lost that file (or whose chain went back below it) start
@@ -33,7 +34,7 @@ func (sb *Backend) SaveState(data []byte) error {
 	if sb.statePath == "" {
 		return nil
 	}
-	return safetyfile.Write(sb.statePath, data)
+	return safetyfile.Write(sb.statePath, safetyfile.Wrap(sb.owner(), data))
 }
 
 // LoadState implements qbftCore.Backend.LoadState: what was saved last, nil when nothing was.
@@ -46,36 +47,68 @@ func (sb *Backend) LoadState() ([]byte, error) {
 	if sb.statePath == "" {
 		return nil, nil
 	}
-	return safetyfile.Read(sb.statePath)
+	data, _, err := sb.readState()
+	return data, err
+}
+
+// owner is whose safety data the file of this node holds: the chain of the database and the key of the validator.
+func (sb *Backend) owner() safetyfile.Owner {
+	owner := safetyfile.Owner{Validator: sb.address}
+	if sb.db != nil {
+		owner.Genesis = rawdb.ReadCanonicalHash(sb.db, 0)
+	}
+	return owner
+}
+
+// readState is the data of the safety file, and false when there is none of this validator: no file, or the file of
+// another chain or another key (the data directory was used for them).
+func (sb *Backend) readState() ([]byte, bool, error) {
+	content, err := safetyfile.Read(sb.statePath)
+	if err != nil || content == nil {
+		return nil, false, err
+	}
+	data, ours := safetyfile.Unwrap(sb.owner(), content)
+	return data, ours, nil
 }
 
 // checkSafety runs before the engine starts. A validator whose database says that it had a safety file, and which has
-// none, has lost it. Any other node without the file gets an empty one now. A data directory which was removed as a whole
-// can not be told from a new one.
+// none of its own, has lost it. Any other node without one gets an empty one now. A data directory which was removed as a
+// whole can not be told from a new one.
 func (sb *Backend) checkSafety() error {
+	data, present, err := sb.readState()
+	if err != nil {
+		return err
+	}
+	head, validators, err := sb.head()
+	if err != nil {
+		return err
+	}
 	rejoin := filepath.Join(filepath.Dir(sb.statePath), rejoinFile)
 	if ok, err := safetyfile.Exists(rejoin); err != nil {
 		return err
 	} else if ok {
-		sb.logger.Warn("QBFT: the file qbft-rejoin is there: this validator starts with empty safety data, and can sign again what it signed before")
-		if err := sb.writeFirstState(); err != nil {
-			return err
+		// a file which is there and not ahead of the chain is what the validator needs: it is not thrown away
+		if height, good := qbftCore.RecordHeight(data); present && good && height <= head+1 {
+			sb.logger.Warn("QBFT: the file qbft-rejoin has no effect, the safety data is there")
+		} else {
+			sb.logger.Warn("QBFT: the file qbft-rejoin is there: this validator starts with empty safety data, and can sign again what it signed before")
+			if err := sb.writeFirstState(); err != nil {
+				return err
+			}
 		}
 		return safetyfile.Remove(rejoin)
 	}
-	ok, err := safetyfile.Exists(sb.statePath)
-	if err != nil {
-		return err
-	}
-	if ok {
+	if present {
 		return sb.mark() // what is in it is for the core to judge
 	}
-	lost, err := sb.lostSafety()
-	if err != nil {
-		return err
-	}
-	if lost {
-		return ErrLostSafety
+	if head > 0 && slices.Contains(validators, sb.address) {
+		marked, err := sb.marked()
+		if err != nil {
+			return err
+		}
+		if marked {
+			return ErrLostSafety
+		}
 	}
 	return sb.writeFirstState()
 }
@@ -95,32 +128,34 @@ func (sb *Backend) mark() error {
 	return sb.db.Put(safetyMarker, []byte{1})
 }
 
-// lostSafety is true when the database has the marker and a chain whose head names this node as a validator.
-func (sb *Backend) lostSafety() (bool, error) {
+// marked is true when this node has had a safety file.
+func (sb *Backend) marked() (bool, error) {
 	if sb.db == nil {
 		return false, nil
 	}
-	if marked, err := sb.db.Has(safetyMarker); err != nil || !marked {
-		return false, err
+	return sb.db.Has(safetyMarker)
+}
+
+// head is the number of the head of the database and the validators its header names: zero for a database without a chain.
+func (sb *Backend) head() (uint64, []common.Address, error) {
+	if sb.db == nil {
+		return 0, nil, nil
 	}
 	hash := rawdb.ReadHeadBlockHash(sb.db)
 	if hash == (common.Hash{}) {
-		return false, nil
+		return 0, nil, nil
 	}
 	number, ok := rawdb.ReadHeaderNumber(sb.db, hash)
 	if ok && number == 0 {
-		return false, nil
+		return 0, nil, nil
 	}
-	if !ok {
-		return false, errors.New("qbft: the header of the head of the chain can not be read")
+	var header *types.Header
+	if ok {
+		header = rawdb.ReadHeader(sb.db, hash, number)
 	}
-	header := rawdb.ReadHeader(sb.db, hash, number)
 	if header == nil {
-		return false, errors.New("qbft: the header of the head of the chain can not be read")
+		return 0, nil, errors.New("qbft: the header of the head of the chain can not be read")
 	}
 	validators, err := validatorsOf(header)
-	if err != nil {
-		return false, err
-	}
-	return slices.Contains(validators, sb.address), nil
+	return number, validators, err
 }

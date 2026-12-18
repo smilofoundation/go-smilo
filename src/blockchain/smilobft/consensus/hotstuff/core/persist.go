@@ -46,6 +46,15 @@ func EmptyRecord() []byte {
 	return data
 }
 
+// RecordHeight is the height of the safety data, and false when the data is not a record.
+func RecordHeight(data []byte) (uint64, bool) {
+	var r record
+	if err := rlp.DecodeBytes(data, &r); err != nil {
+		return 0, false
+	}
+	return r.Voted.Height, true
+}
+
 // silent is true for a height this validator neither votes nor proposes at: its safety data could not be read, or it is of
 // a higher height than this one (the head of the chain went back).
 func (c *core) silent(height uint64) bool {
@@ -88,16 +97,24 @@ func (c *core) persist() error {
 // validator has lost what it needs to vote safely, and it does not vote at this height. A record of a higher height stays as
 // it is, and the validator waits until the chain is at that height again.
 func (c *core) restore(height uint64) (uint64, bool) {
-	// A safety file which could not be read at an earlier height is of no use any more: the block of that height is
-	// decided, and what it said does not matter. It is written over, or this validator would stay silent for ever (it only
-	// writes the file when it votes).
-	if c.silentHeight != 0 && height > c.silentHeight {
+	// A validator which was silent at an earlier height reads the file again: what was unreadable there is of no use now
+	// (the block of that height is decided) and is written over, or the validator would stay silent for ever. A file
+	// which still cannot be read at all is left alone, and a record of a higher height is kept.
+	wasSilent := c.silentHeight != 0 && height > c.silentHeight
+	if wasSilent {
 		c.silentHeight = 0
-		c.voted = votedRecord{Height: height}
-		if err := c.persist(); err != nil {
-			c.logger.Error("The safety data cannot be written: this validator does not vote at this height", "height", height, "err", err)
-			c.silentHeight = height
+	}
+	unreadable := func(why string, err error) (uint64, bool) {
+		if wasSilent {
+			c.voted = votedRecord{Height: height}
+			if werr := c.persist(); werr == nil {
+				return 0, false
+			} else {
+				err = werr
+			}
 		}
+		c.logger.Error("The safety data "+why+": this validator does not vote at this height", "height", height, "err", err)
+		c.silentHeight = height
 		return 0, false
 	}
 	data, err := c.backend.LoadState()
@@ -111,15 +128,11 @@ func (c *core) restore(height uint64) (uint64, bool) {
 	}
 	if len(data) == 0 {
 		// a file of no bytes is not one which this node wrote (it writes a record whole or leaves the old one)
-		c.logger.Error("The safety data is empty: this validator does not vote at this height", "height", height)
-		c.silentHeight = height
-		return 0, false
+		return unreadable("is empty", nil)
 	}
 	var r record
 	if err := rlp.DecodeBytes(data, &r); err != nil || len(r.PrepareQC) > 1 || len(r.LockedQC) > 1 {
-		c.logger.Error("The safety data is not a record: this validator does not vote at this height", "height", height, "err", err)
-		c.silentHeight = height
-		return 0, false
+		return unreadable("is not a record", err)
 	}
 	if r.Voted.Height > height {
 		c.recordedHeight = r.Voted.Height

@@ -100,6 +100,26 @@ func New(chainConfig *params.HotStuffConfig, privateKey *ecdsa.PrivateKey, db et
 	return backend, nil
 }
 
+// owner is whose safety data the file of this node holds: the chain of the database and the key of the validator.
+func (sb *Backend) owner() safetyfile.Owner {
+	owner := safetyfile.Owner{Validator: sb.address}
+	if sb.db != nil {
+		owner.Genesis = rawdb.ReadCanonicalHash(sb.db, 0)
+	}
+	return owner
+}
+
+// readState is the data of the safety file, and false when there is none of this validator: no file, or the file of
+// another chain or another key (the data directory was used for them).
+func (sb *Backend) readState() ([]byte, bool, error) {
+	content, err := safetyfile.Read(sb.statePath)
+	if err != nil || content == nil {
+		return nil, false, err
+	}
+	data, ours := safetyfile.Unwrap(sb.owner(), content)
+	return data, ours, nil
+}
+
 // rejoinFile, next to the safety file, lets a validator which lost that file (or whose chain went back below it) start
 // with an empty one, at the risk of the operator. It works once: the engine removes it.
 const rejoinFile = "hotstuff-rejoin"
@@ -108,59 +128,65 @@ const rejoinFile = "hotstuff-rejoin"
 var ErrLostSafety = errors.New("hotstuff: the chain has blocks, but the safety data of this validator (what it voted, its lock) is missing. " +
 	"If the operator accepts the risk of voting twice (an old copy of \"hotstuff-safety\" has the same risk), create the empty file \"hotstuff-rejoin\" next to it and start again")
 
-// checkSafety runs before the engine starts. A validator which has blocks in its database and no safety file has lost it.
-// Any other node without the file gets an empty one now, so that a later loss shows: that is the validator which starts
-// for the first time and syncs before it votes, and the node which is not a validator. A data directory which was removed
-// as a whole can not be told from a new one.
+// checkSafety runs before the engine starts. A validator which has blocks in its database and no safety file of its own
+// has lost it. Any other node without one gets an empty one now, so that a later loss shows: that is the validator which
+// starts for the first time and syncs before it votes, and the node which is not a validator. A data directory which was
+// removed as a whole can not be told from a new one.
 func (sb *Backend) checkSafety() error {
+	data, present, err := sb.readState()
+	if err != nil {
+		return err
+	}
+	head, validators, err := sb.head()
+	if err != nil {
+		return err
+	}
 	rejoin := filepath.Join(filepath.Dir(sb.statePath), rejoinFile)
 	if ok, err := safetyfile.Exists(rejoin); err != nil {
 		return err
 	} else if ok {
-		sb.logger.Warn("HotStuff: the file hotstuff-rejoin is there: this validator starts with empty safety data, and can vote again for what it voted before")
-		if err := sb.SaveState(hsCore.EmptyRecord()); err != nil {
-			return err
+		// a file which is there and not ahead of the chain is what the validator needs: it is not thrown away
+		if height, good := hsCore.RecordHeight(data); present && good && height <= head+1 {
+			sb.logger.Warn("HotStuff: the file hotstuff-rejoin has no effect, the safety data is there")
+		} else {
+			sb.logger.Warn("HotStuff: the file hotstuff-rejoin is there: this validator starts with empty safety data, and can vote again for what it voted before")
+			if err := sb.SaveState(hsCore.EmptyRecord()); err != nil {
+				return err
+			}
 		}
 		return safetyfile.Remove(rejoin)
 	}
-	if ok, err := safetyfile.Exists(sb.statePath); err != nil || ok {
-		return err // what is in it is for the core to judge
+	if present {
+		return nil // what is in it is for the core to judge
 	}
-	lost, err := sb.validatorWithBlocks()
-	if err != nil {
-		return err
-	}
-	if lost {
+	if head > 0 && slices.Contains(validators, sb.address) {
 		return ErrLostSafety
 	}
 	return sb.SaveState(hsCore.EmptyRecord())
 }
 
-// validatorWithBlocks is true when the head of the database is above the genesis and names this node as a validator.
-func (sb *Backend) validatorWithBlocks() (bool, error) {
+// head is the number of the head of the database and the validators its header names: zero for a database without a chain.
+func (sb *Backend) head() (uint64, []common.Address, error) {
 	if sb.db == nil {
-		return false, nil
+		return 0, nil, nil
 	}
 	hash := rawdb.ReadHeadBlockHash(sb.db)
 	if hash == (common.Hash{}) {
-		return false, nil // a database without a chain
+		return 0, nil, nil
 	}
 	number, ok := rawdb.ReadHeaderNumber(sb.db, hash)
 	if ok && number == 0 {
-		return false, nil
+		return 0, nil, nil
 	}
 	var header *types.Header
 	if ok {
 		header = rawdb.ReadHeader(sb.db, hash, number)
 	}
 	if header == nil {
-		return false, errors.New("hotstuff: the header of the head of the chain can not be read")
+		return 0, nil, errors.New("hotstuff: the header of the head of the chain can not be read")
 	}
 	validators, err := validatorsOf(header)
-	if err != nil {
-		return false, err
-	}
-	return slices.Contains(validators, sb.address), nil
+	return number, validators, err
 }
 
 // ----------------------------------------------------------------------------
@@ -444,7 +470,7 @@ func (sb *Backend) SaveState(data []byte) error {
 	if sb.statePath == "" {
 		return nil
 	}
-	return safetyfile.Write(sb.statePath, data)
+	return safetyfile.Write(sb.statePath, safetyfile.Wrap(sb.owner(), data))
 }
 
 // LoadState implements hsCore.Backend.LoadState: what was saved last, nil when nothing was.
@@ -457,5 +483,6 @@ func (sb *Backend) LoadState() ([]byte, error) {
 	if sb.statePath == "" {
 		return nil, nil
 	}
-	return safetyfile.Read(sb.statePath)
+	data, _, err := sb.readState()
+	return data, err
 }

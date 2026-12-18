@@ -8,11 +8,14 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 )
 
-// leaderFixture is a fixture whose validator 0 leads the view it is in.
+// leaderFixture is a fixture whose validator 0 leads the view it is in. The keys are random, so the view is searched in one
+// network: round robin gives validator 0 one of the views 0 to 3.
 func leaderFixture(t *testing.T) (*fixture, int64, *atomic.Int32) {
+	f := newFixture(t, 4, 0)
+	f.c.address = f.sys.backends[0].address
 	for v := int64(0); v < 4; v++ {
-		f := newFixture(t, 4, v)
-		f.c.address = f.sys.backends[0].address
+		f.c.current = newViewState(view(1, v), nil)
+		f.c.valSet.CalcProposer(common.Address{}, uint64(v))
 		if !f.c.isLeader() {
 			continue
 		}
@@ -120,5 +123,53 @@ func TestEmptySafetyRecord(t *testing.T) {
 	f.sys.backends[0].loadFrom = EmptyRecord()
 	if floor, ok := f.c.restore(1); ok || floor != 0 || f.c.silent(1) {
 		t.Fatalf("view %d %v, silent %v", floor, ok, f.c.silent(1))
+	}
+}
+
+// A file which could not be read and is of a higher height when it can, is not written over.
+func TestAHigherRecordIsKeptAfterAReadFailure(t *testing.T) {
+	high := newFixture(t, 4, 2)
+	high.c.voted = votedRecord{Height: 9, View: 2, Phase: phasePrepare, Hash: common.Hash{1}}
+	if err := high.c.persist(); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, 4, 0)
+	b := f.sys.backends[0]
+	b.loadFrom = []byte{1, 2, 3}
+	f.c.restore(1)
+	if !f.c.silent(1) {
+		t.Fatal("not silent with a file which is not a record")
+	}
+	b.loadFrom = high.sys.backends[0].state
+	f.c.restore(2)
+	if b.saves != 0 || !f.c.silent(2) || !f.c.silent(8) || f.c.silent(9) {
+		t.Fatalf("%d writes, silent %v %v %v", b.saves, f.c.silent(2), f.c.silent(8), f.c.silent(9))
+	}
+}
+
+// Stopping and starting the engine in one process (miner_stop, miner_start) brings the votes back as a restart does.
+func TestStopAndStartKeepTheSafetyData(t *testing.T) {
+	sys := newTestSystem(4, 60000)
+	sys.setDrop(func(from, to int, msg *message) bool { return true })
+	b := sys.backends[0]
+	c := b.engine
+	c.startNewView(common.Big0)
+	c.voted = votedRecord{Height: 1, View: 4, Phase: phasePrepare, Hash: common.Hash{1}}
+	if err := c.persist(); err != nil {
+		t.Fatal(err)
+	}
+	b.loadFrom = b.state
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Stop() }()
+	if got := c.current.Round().Uint64(); got != 5 {
+		t.Fatalf("view %d after a vote in view 4", got)
 	}
 }
