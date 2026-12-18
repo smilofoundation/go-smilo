@@ -88,7 +88,7 @@ func lotteryProposal(t *testing.T, keys AddressKeyMap, member *types.CommitteeMe
 	key := keys[member.Address].node
 	_, proof, err := vrf.Prove(key, lotteryAlpha(parent.Hash(), h.Uint64(), r))
 	require.NoError(t, err)
-	header := &types.Header{Number: h, ParentHash: parent.Hash(), Nonce: types.EncodeNonce(nonce)}
+	header := &types.Header{Number: h, ParentHash: parent.Hash(), Nonce: types.EncodeNonce(nonce), TxHash: types.EmptyTxsHash}
 	block := types.NewBlockWithHeader(header)
 	return message.NewProposeVRF(r, h.Uint64(), vr, block, makeSigner(keys[member.Address].consensus), member, crypto.CompressPubkey(&key.PublicKey), proof)
 }

@@ -32,6 +32,7 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
 
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
@@ -106,6 +107,9 @@ type safety struct {
 	LastTimeout uint64
 	QCHigh      *types.FastHotStuffQC
 	Proposed    uint64
+	// TC is the certificate which the round was entered by: a validator which did not get it can only follow by it, so it
+	// has to be there after a restart
+	TC *types.FastHotStuffTC `rlp:"nil,optional"`
 }
 
 type timeoutMsg struct {
@@ -229,6 +233,7 @@ func (c *Core) Start(head *types.Block) error {
 		if s.QCHigh != nil {
 			c.qcHigh = s.QCHigh
 		}
+		c.tcLast = s.TC
 	}
 	if c.round <= c.qcHigh.Round {
 		c.round = c.qcHigh.Round + 1
@@ -289,7 +294,7 @@ func (c *Core) notifyLocked() {
 }
 
 func (c *Core) persistLocked() error {
-	data, err := rlp.EncodeToBytes(&safety{Round: c.round, LastVote: c.lastVote, LastTimeout: c.lastTimeout, QCHigh: c.qcHigh, Proposed: c.proposed})
+	data, err := rlp.EncodeToBytes(&safety{Round: c.round, LastVote: c.lastVote, LastTimeout: c.lastTimeout, QCHigh: c.qcHigh, Proposed: c.proposed, TC: c.tcLast})
 	if err != nil {
 		return err
 	}
@@ -417,7 +422,7 @@ func (c *Core) HandleMessage(from common.Address, payload []byte) error {
 	switch env.Code {
 	case msgProposal:
 		var b types.Block
-		if err := rlp.DecodeBytes(env.Data, &b); err != nil {
+		if err := rlp.DecodeBytes(env.Data, &b); err != nil || reproposal.CheckBody(&b) != nil {
 			return errBadMessage
 		}
 		c.onProposalLocked(from, &b)
@@ -454,7 +459,7 @@ func (c *Core) HandleMessage(from common.Address, payload []byte) error {
 		}
 	case msgBlock:
 		var b types.Block
-		if err := rlp.DecodeBytes(env.Data, &b); err != nil {
+		if err := rlp.DecodeBytes(env.Data, &b); err != nil || reproposal.CheckBody(&b) != nil {
 			return errBadMessage
 		}
 		c.onBlockLocked(from, &b)
@@ -912,13 +917,25 @@ func (c *Core) timeoutLocked(echo bool) {
 }
 
 func (c *Core) onTimeoutLocked(from common.Address, t *timeoutMsg) {
-	if t.Round < c.round || t.Round > c.round+maxAhead || t.HighQC == nil || t.HighQC.Round >= t.Round {
+	if t.Round < c.round || t.HighQC == nil || t.HighQC.Round >= t.Round {
 		return
 	}
 	if signer, err := types.FastHotStuffRecover(types.FastHotStuffTimeoutHash(c.genesis, t.Round, t.HighQC.Round), t.Sig); err != nil || signer != from {
 		return
 	}
 	if from != c.addr && c.verifyQC(t.HighQC) != nil {
+		return
+	}
+	// The certificates prove themselves, however far ahead they are: a validator which was away follows them. Only what is
+	// kept for a certificate of our own is bounded: else one which is more than maxAhead behind would drop the very messages
+	// which bring it forward, and the chain would stop when its vote is needed.
+	if t.TC != nil {
+		c.processTCLocked(t.TC, from)
+	}
+	if t.HighQC.Round > 0 {
+		c.processQCLocked(t.HighQC, from)
+	}
+	if t.Round < c.round || t.Round > c.round+maxAhead {
 		return
 	}
 	set := c.timeouts[t.Round]
@@ -930,12 +947,6 @@ func (c *Core) onTimeoutLocked(from common.Address, t *timeoutMsg) {
 		return
 	}
 	set[from] = t
-	if t.TC != nil {
-		c.processTCLocked(t.TC, from)
-	}
-	if t.HighQC.Round > 0 {
-		c.processQCLocked(t.HighQC, from)
-	}
 	// f+1 validators which timed out in a round of this one or above make this one time out
 	if c.lastTimeout < c.round {
 		count := 0

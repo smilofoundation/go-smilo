@@ -23,6 +23,7 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
@@ -75,6 +76,10 @@ func (c *core) handleNewView(msg *message, src istanbul.Validator) error {
 			return errInvalidNewView
 		}
 		if err := c.verifyQC(q, nil); err != nil {
+			return errInvalidNewView
+		}
+		// the hash says nothing about the seals, the round and the body: the block is taken as its proposer made it
+		if block, err = reproposal.Clean(block); err != nil {
 			return errInvalidNewView
 		}
 		entry.qc, entry.block = q, block

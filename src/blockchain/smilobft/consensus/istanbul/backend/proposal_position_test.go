@@ -36,3 +36,20 @@ func TestProposalMustExtendTheHead(t *testing.T) {
 		assert.Equal(t, errProposalNotOnHead, verify(), name)
 	}
 }
+
+// The hash of a block does not cover its body: a proposal with another body than the one of the header is refused.
+func TestProposalBodyMustMatchHeader(t *testing.T) {
+	chain, engine, err := newBlockChain(1)
+	require.NoError(t, err)
+	unsealed, err := makeBlockWithoutSeal(chain, engine, chain.Genesis())
+	require.NoError(t, err)
+	block, err := engine.updateBlock(unsealed)
+	require.NoError(t, err)
+	other := block.WithBody(types.Body{Withdrawals: []*types.Withdrawal{{Index: 1}}})
+	require.Equal(t, block.Hash(), other.Hash())
+	_, err = engine.Verify(other)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "body")
+	_, err = engine.Verify(block)
+	assert.NoError(t, err, "the block itself")
+}

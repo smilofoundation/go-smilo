@@ -133,7 +133,7 @@ func (s *scene) tc(round uint64, high *types.JolteonQC, entries map[int]uint64) 
 func (s *scene) block(parent *types.Block, round uint64, qc *types.JolteonQC, tc *types.JolteonTC) *types.Block {
 	leader := int(round % uint64(len(s.h.hosts)))
 	header := &types.Header{ParentHash: parent.Hash(), Number: new(big.Int).Add(parent.Number(), big.NewInt(1)), GasLimit: 1, Root: parent.Root(),
-		Coinbase: s.h.addrs[leader], MixDigest: types.JolteonDigest, Difficulty: big.NewInt(1), UncleHash: nilUncleHash,
+		Coinbase: s.h.addrs[leader], MixDigest: types.JolteonDigest, TxHash: types.EmptyTxsHash, Difficulty: big.NewInt(1), UncleHash: nilUncleHash,
 		Time: parent.Time(), Extra: make([]byte, types.BFTExtraVanity)}
 	extra := &types.JolteonExtra{Round: round, QC: qc, TC: tc}
 	require.NoError(s.t, types.SetJolteonExtra(header, extra))
@@ -406,4 +406,23 @@ func TestProposalWithAnotherSeal(t *testing.T) {
 	assert.Empty(t, s.votes())
 	s.propose(b1)
 	assert.Len(t, s.votes(), 1, "the same block with the seal of its leader")
+}
+
+// A block whose body is not the one of its header has the hash of the right one: it is dropped wherever it comes from,
+// and does not keep the right one out.
+func TestBlockWithAnotherBody(t *testing.T) {
+	s := newScene(t, 4)
+	b1 := s.block(s.h.genesis, 1, s.qc(s.h.genesis, 0), nil)
+	bad := b1.WithBody(types.Body{Transactions: []*types.Transaction{types.NewTransaction(0, common.Address{1}, big.NewInt(1), 21000, big.NewInt(1), nil)}})
+	require.Equal(t, b1.Hash(), bad.Hash())
+	data, err := rlp.EncodeToBytes(bad)
+	require.NoError(t, err)
+	for _, code := range []uint8{msgProposal, msgBlock} {
+		env, err := rlp.EncodeToBytes(&envelope{Code: code, Data: data})
+		require.NoError(t, err)
+		assert.Error(t, s.c.HandleMessage(s.h.addrs[1], env), "message %d", code)
+	}
+	assert.Empty(t, s.votes())
+	s.propose(b1)
+	assert.Len(t, s.votes(), 1)
 }

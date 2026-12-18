@@ -44,7 +44,7 @@ func makeSaltedBlock(number int64, salt uint64) *types.Block {
 
 // makeBlockBy is a block of the height made by the validator with the address: its coinbase.
 func makeBlockBy(number int64, salt uint64, coinbase common.Address) *types.Block {
-	h := &types.Header{Number: big.NewInt(number), Difficulty: big.NewInt(1), MixDigest: types.HotStuffDigest, Time: uint64(number), GasLimit: salt, Coinbase: coinbase}
+	h := &types.Header{TxHash: types.EmptyTxsHash, Number: big.NewInt(number), Difficulty: big.NewInt(1), MixDigest: types.HotStuffDigest, Time: uint64(number), GasLimit: salt, Coinbase: coinbase}
 	if err := types.SetQBFTExtra(h, &types.QBFTExtra{Validators: []common.Address{}}); err != nil {
 		panic(err)
 	}
