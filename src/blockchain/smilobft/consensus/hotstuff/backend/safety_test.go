@@ -2,6 +2,7 @@ package backend
 
 import (
 	"errors"
+	"math/big"
 	"os"
 	"path/filepath"
 	"testing"
@@ -61,20 +62,19 @@ func TestLostSafetyData(t *testing.T) {
 		t.Fatalf("a second loss: %v", err)
 	}
 
-	// a node which is not a validator of the head and had a safety file, which is gone: it may be one at the height it votes
-	// in next
+	// a node which is not a validator of the head, on a database which a validator had: nothing of its own is lost there
+	voting := &params.HotStuffConfig{BlockPeriod: 1, ValidatorVoteBlock: big.NewInt(1)}
 	other := filepath.Join(t.TempDir(), "hotstuff-safety")
-	if _, err := New(cfg, stranger, c.engine.db, &vm.Config{}, other); !errors.Is(err, ErrLostSafety) {
+	newAt(t, voting, stranger, c.engine.db, other)
+	// the same node had a safety file, which is gone. Where the validators vote it may be one at the height it votes in next;
+	// where they do not it starts, as it did before
+	if err := os.Remove(other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(voting, stranger, c.engine.db, &vm.Config{}, other); !errors.Is(err, ErrLostSafety) {
 		t.Fatalf("a node which lost its file: %v", err)
 	}
-	// a node which never had a file
-	if err := c.engine.db.Delete(safetyMarker); err != nil {
-		t.Fatal(err)
-	}
 	newAt(t, cfg, stranger, c.engine.db, other)
-	if _, err := os.Stat(other); err != nil {
-		t.Fatal(err)
-	}
 	// with the file of another key it is not lost: a node whose key changed, and which is not a validator, starts
 	changed, _ := crypto.GenerateKey()
 	newAt(t, cfg, changed, c.engine.db, other)

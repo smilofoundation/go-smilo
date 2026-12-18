@@ -124,6 +124,10 @@ func (f *ForkChoice) dropsSealedBlock(current, header *types.Header) bool {
 	if !ok || from == nil || current.Number.Cmp(from) < 0 {
 		return false
 	}
+	// below a required block the chain may still be the wrong one: it is not kept against a heavier one (sealed_chain.go)
+	if chain, ok := f.chain.(interface{ requiredHeight() uint64 }); ok && current.Number.Uint64() < chain.requiredHeight() {
+		return false
+	}
 	h := header
 	for h != nil && h.Number.Uint64() > current.Number.Uint64() {
 		h = f.chain.GetHeader(h.ParentHash, h.Number.Uint64()-1)

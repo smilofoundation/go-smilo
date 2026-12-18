@@ -18,9 +18,12 @@ import (
 // with an empty one, at the risk of the operator. It works once: the engine removes it.
 const rejoinFile = "qbft-rejoin"
 
-// safetyMarker is the key of the chain database which says that this node has had a safety file: a file which is missing
-// after that is lost. A database without it is a new one, or one of a release which did not write the file.
-var safetyMarker = []byte("qbft-safety-written")
+// safetyMarker is, with the address of the validator, the key of the chain database which says that this validator has had
+// a safety file: a file which is missing after that is lost. A database without it is a new one, one of a release which did
+// not write the file, or one which was copied from the node of another key.
+const safetyMarker = "qbft-safety-written-"
+
+func (sb *Backend) markerKey() []byte { return append([]byte(safetyMarker), sb.address.Bytes()...) }
 
 // ErrLostSafety is returned when the safety data of a validator is gone: it could sign two messages in one round.
 var ErrLostSafety = errors.New("qbft: the safety data of this validator (what it signed, the block it prepared) is missing. " +
@@ -107,13 +110,13 @@ func (sb *Backend) checkSafety() error {
 			return err
 		}
 		// a file of another key or chain is not a lost one: it refuses a validator of the head only. No file at all
-		// refuses also a node which is not one: a validator which a vote adds or has dropped can be a validator at the
-		// height it is going to sign in.
+		// refuses also a node which is not one, on a chain whose validators vote: a validator which a vote adds or has
+		// dropped can be a validator at the height it is going to sign in.
 		there, err := safetyfile.Exists(sb.statePath)
 		if err != nil {
 			return err
 		}
-		if marked && (!there || slices.Contains(validators, sb.address)) {
+		if marked && ((!there && sb.voting.Configured()) || slices.Contains(validators, sb.address)) {
 			return ErrLostSafety
 		}
 	}
@@ -132,7 +135,7 @@ func (sb *Backend) mark() error {
 	if sb.db == nil {
 		return nil
 	}
-	return sb.db.Put(safetyMarker, []byte{1})
+	return sb.db.Put(sb.markerKey(), []byte{1})
 }
 
 // marked is true when this node has had a safety file.
@@ -140,7 +143,7 @@ func (sb *Backend) marked() (bool, error) {
 	if sb.db == nil {
 		return false, nil
 	}
-	return sb.db.Has(safetyMarker)
+	return sb.db.Has(sb.markerKey())
 }
 
 // head is the number of the head of the database and the validators its header names: zero for a database without a chain.

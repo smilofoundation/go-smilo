@@ -34,12 +34,14 @@ import (
 	elog "github.com/ethereum/go-ethereum/log"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
 	hsCore "go-smilo/src/blockchain/smilobft/consensus/hotstuff/core"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/triedb"
@@ -52,6 +54,7 @@ type chain struct {
 	keys    []*ecdsa.PrivateKey
 	addrs   []common.Address
 	genesis *core.Genesis
+	secrets []blst.SecretKey // the BLS keys of keys
 }
 
 func newChain(t *testing.T, n int) *chain {
@@ -72,6 +75,17 @@ func newChainWith(t *testing.T, n int, setup func(*params.HotStuffConfig)) *chai
 	cfg.Ethash = nil
 	cfg.HotStuff = &params.HotStuffConfig{BlockPeriod: 1}
 	setup(cfg.HotStuff)
+	c.secrets = make([]blst.SecretKey, n)
+	for i := range c.secrets {
+		c.secrets[i], _ = blst.RandKey()
+	}
+	if cfg.HotStuff.BLSBlock != nil && cfg.HotStuff.BLSKeys == nil {
+		cfg.HotStuff.BLSKeys = map[common.Address]params.BLSKey{}
+		for i, a := range c.addrs {
+			key, proof := blscert.Prove(cfg.ChainID, a, c.secrets[i])
+			cfg.HotStuff.BLSKeys[a] = params.BLSKey{Key: key, Proof: proof}
+		}
+	}
 	genesis := &core.Genesis{
 		Config:     &cfg,
 		Difficulty: big.NewInt(1),
@@ -93,7 +107,7 @@ func newChainWith(t *testing.T, n int, setup func(*params.HotStuffConfig)) *chai
 // copy is another node of the chain, with nothing but the genesis.
 func (c *chain) copy(t *testing.T) *chain {
 	t.Helper()
-	other := &chain{keys: c.keys, addrs: c.addrs, genesis: c.genesis}
+	other := &chain{keys: c.keys, addrs: c.addrs, genesis: c.genesis, secrets: c.secrets}
 	other.start(t)
 	return other
 }
@@ -102,7 +116,7 @@ func (c *chain) start(t *testing.T) {
 	t.Helper()
 	genesis := c.genesis
 	db := rawdb.NewMemoryDatabase()
-	engine, err := New(genesis.Config.HotStuff, c.keys[0], db, &vm.Config{}, "")
+	engine, err := New(genesis.Config.HotStuff, c.keys[0], db, &vm.Config{}, "", WithBLS(genesis.Config.ChainID, c.secrets[0]))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,6 +161,9 @@ func (c *chain) next(t *testing.T, parent *types.Block) *types.Block {
 
 // seals are the committed seals of the validators ids for the block with the round, as the core makes them.
 func (c *chain) seals(block *types.Block, round uint32, ids ...int) [][]byte {
+	if block.Header().MixDigest == types.HotStuffBLSDigest {
+		return c.aggregate(block, round, ids...)
+	}
 	var out [][]byte
 	data := block.Header().QBFTHashWithRoundNumber(round).Bytes()
 	for _, i := range ids {
@@ -609,4 +626,23 @@ func newAt(t *testing.T, cfg *params.HotStuffConfig, key *ecdsa.PrivateKey, db e
 		t.Fatal(err)
 	}
 	return b
+}
+
+// aggregate is the BLS certificate of the validators ids for the block with the round, as the core makes it.
+func (c *chain) aggregate(block *types.Block, round uint32, ids ...int) [][]byte {
+	parent := c.chain.GetHeader(block.ParentHash(), block.NumberU64()-1)
+	committee, err := c.engine.committee(c.chain, parent, nil)
+	if err != nil {
+		panic(err)
+	}
+	message := committee.Message(block.Header().SealHashWithRound(round).Bytes())
+	signatures := map[common.Address][]byte{}
+	for _, i := range ids {
+		signatures[c.addrs[i]] = c.secrets[i].Sign(message).Marshal()
+	}
+	aggregate, bitmap, err := blscert.Aggregate(committee.Order, signatures)
+	if err != nil {
+		panic(err)
+	}
+	return [][]byte{aggregate, bitmap}
 }

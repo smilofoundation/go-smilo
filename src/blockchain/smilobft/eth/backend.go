@@ -396,6 +396,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	if err != nil {
 		return nil, err
 	}
+	eth.blockchain.SetRequiredBlocks(config.RequiredBlocks)
 	// Rewind the chain in case of an incompatible config upgrade.
 	if compat, ok := genesisErr.(*params.ConfigCompatError); ok {
 		eth.log.Warn("Rewinding chain to upgrade configuration", "err", compat)
@@ -627,7 +628,12 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 		if safety == "" {
 			log.Warn("HotStuff: the node has no data directory, so the safety data of the validator (what it voted, the lock) is kept in memory only: a restart in the middle of a height can make it vote twice")
 		}
-		return hotstuffBackend.New(chainConfig.HotStuff, stack.GetNodeKey(), db, vmConfig, safety)
+		var options []hotstuffBackend.Option
+		if chainConfig.HotStuff.BLSBlock != nil {
+			_, blsKey := stack.Config().AutonityKeys()
+			options = append(options, hotstuffBackend.WithBLS(chainConfig.ChainID, blsKey))
+		}
+		return hotstuffBackend.New(chainConfig.HotStuff, stack.GetNodeKey(), db, vmConfig, safety, options...)
 	}
 	if chainConfig.MonadBFT != nil {
 		log.Warn("MonadBFT Consensus activated, will set it up", "chainConfig.MonadBFT", chainConfig.MonadBFT)

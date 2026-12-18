@@ -52,14 +52,46 @@ TIMEOUT    (timeout) replica -> all: the view it entered
 - **Safety data.** Before a vote or a proposal leaves the process the validator writes it to a file: what it voted (height, view, phase, hash), its prepare QC with the block, its lock with the block, and what it proposed (view, hash). The file is written, flushed and renamed over the old one. If it cannot be written, nothing is sent. After a restart the validator takes it back and starts in a view above the last it voted or proposed in, so it never votes twice in a view and never leads a view with two blocks.
 - The views are bounded: a view above 2^32-1 is refused, a validator has at most eight NEW-VIEW and TIMEOUT messages of a height kept, a QC has at most one signature of each validator.
 
+## BLS certificates
+
+From the block `bls-block` on, the votes are BLS signatures and a certificate is **one signature of 96 bytes and a bitmap** of who signed, instead of a list of signatures of 65 bytes each. The committed seals of the header are the same pair. Without the key `bls-block` nothing changes.
+
+```
+"hotstuff": {
+  "epoch": 30000, "policy": 0, "block-period": 1, "request-timeout": 2000,
+  "bls-block": 1000000,
+  "bls-keys": {
+    "0x<validator>": { "key": "0x<48 bytes>", "proof": "0x<96 bytes>" }
+  }
+}
+```
+
+**Switching a running chain on:**
+
+1. On each validator: `geth hotstuffblskey --chainid <id> <datadir>/geth/autonitykeys` prints its entry (or `hotstuff.blsKey()` on the console of the running node).
+2. Put the entries of **all** validators into `bls-keys`. `bls-block` has to be above the head, and at least 1.
+3. Stop each node, run `geth init` with the changed genesis file, start it. Every node has to have it before the block.
+
+**Rules:**
+
+- **A validator of the set without a key stops the chain at `bls-block`:** the first block of the certificates cannot be made. The node logs `validators have no key in "bls-keys"` at its first height and every hundredth before. A validator which is added [by vote](validator-voting.md) before `bls-block` needs its entry too. While the head is below `bls-block` the entries can still be changed.
+- After `bls-block` the entries, `bls-block` and `epoch` cannot change. A new validator comes with its key in the vote: `hotstuff.proposeWithKey("0x<address>", true, key, proof)` with what `hotstuff.blsKey()` gives on the new node.
+- The key is the BLS key in `<datadir>/geth/autonitykeys`, which the node makes at its first start. With `--nodekey` it is that file's only while it was saved with the same node key. A node whose key is not the registered one signs nothing and logs `the BLS key of this node is not the one registered for its address`.
+- **To change the key of a validator** drop it by vote and add it again with the new one. There is no vote which changes a key.
+- Each key comes with a proof over the chain id and the address: a validator cannot register the key of another, or a key made from the keys of others.
+
+**What is in a header from `bls-block` on:** a digest of its own, the validators, the vote with key and proof, at an epoch block and at `bls-block` the keys of all validators, the round, the aggregate and the bitmap. Bit `i` is the validator number `i` of the list in the header of the parent. The hash of the block leaves the aggregate and the bitmap out. A node of an older release refuses the first such header.
+
+The messages between validators keep their ECDSA signature (it says who sent them); the vote inside is the BLS signature, and a leader signs its proposal with its BLS key too.
+
 ## A lost or stale safety file
 
 A validator which forgot what it voted can vote again, and with one faulty validator among four that is enough to commit two blocks of one height. The node does this about it:
 
 - **Run validators with `--gcmode archive`.** Without it a crash can put the head of the chain back, and a validator whose safety file is above its head waits (below).
 - **The file names its chain and its key** (the genesis hash and the address). The file of another chain or another key counts as no file.
-- **The file is gone and the chain has blocks:** a validator of the head, and a node which had a safety file before (validator or not, it may be one at the next height), does not start (`hotstuff: the chain has blocks, but the safety data of this validator ... is missing`). Restore the data directory. If there is nothing to restore, and the operator accepts the risk, create the empty file `hotstuff-rejoin` next to where `hotstuff-safety` belongs (`<datadir>/geth/`) and start again. It works once: the node removes it. It does nothing to a file which is there and not ahead of the chain.
-- **A node which starts without the file** otherwise (at the genesis, or a node which never had one and is not a validator) writes an empty one, so a later loss shows.
+- **The file is gone and the chain has blocks:** a validator of the head does not start, and on a chain whose validators vote (`validator-vote-block`) also a node which is not one and had a safety file for this key before (it may be one at the next height) (`hotstuff: the chain has blocks, but the safety data of this validator ... is missing`). Restore the data directory. If there is nothing to restore, and the operator accepts the risk, create the empty file `hotstuff-rejoin` next to where `hotstuff-safety` belongs (`<datadir>/geth/`) and start again. It works once: the node removes it. It does nothing to a file which is there and not ahead of the chain.
+- **A node which starts without the file** otherwise writes an empty one, and notes in its chain database that this key has one, so a later loss shows. The note names the key: a data directory copied to a node with another key is not taken for a lost file.
 - **Moving a validator key to another node:** copy `hotstuff-safety` with it, from the node which is stopped. Without it the new node refuses to start once it has blocks. Never run two nodes with one key.
 - **The file is of a higher height than the chain** (the head went back: a crash without archive mode, a copy of older chain data, `debug.setHead`): the validator neither votes nor proposes until the chain is at that height again, and leaves the file as it is. If more than a third of the validators are in this state at once the chain stops, because nobody else can decide the heights again. `hotstuff-rejoin` is the way out here too.
 - **The file exists and cannot be read:** the validator does not vote or propose at that height, and writes a new one at the next.
@@ -72,8 +104,8 @@ A validator which forgot what it voted can vote again, and with one faulty valid
 
 - **Not pipelined.** One block is decided before the next is proposed. The latency is seven message delays (QBFT: three). What it has is the linear count of messages in a view: `O(N)`, against `O(N^2)`. The chained form, the two-phase forms (HotStuff-2, Jolteon, Fast-HotStuff) and MonadBFT are for later: they need the node to build blocks on uncommitted ones.
 - The validators cannot come from a contract ([votes](validator-voting.md) can change them).
-- Votes do not name the chain id: a vote signs the phase, the height, the view and the hash of a block, and the hash covers the parent, so it is a vote of this chain only.
-- Votes are ECDSA signatures in a list, not a BLS aggregate: a QC is `Q` signatures of 65 bytes, as the seals of the header.
+- Votes do not name the chain id: a vote signs the phase, the height, the view and the hash of a block, and the hash covers the parent, so it is a vote of this chain only. BLS votes name the chain id and the genesis too.
+- Without `bls-block` votes are ECDSA signatures in a list, not a BLS aggregate: a QC is `Q` signatures of 65 bytes, as the seals of the header.
 - No accountability, no interoperability with other HotStuff software (the messages and the header are Smilo's own).
 - A partial mesh costs time and messages: each hop adds a delay, and what is passed on is sent once by each validator to its peers. A validator passes on one message of a sender for each kind, view and phase, for the height it is at and up to eight views ahead.
 - A block is executed once for the vote, once when it is inserted, and once more by the leader which built it.
@@ -83,4 +115,4 @@ A validator which forgot what it voted can vote again, and with one faulty valid
 
 - `consensus/hotstuff/core`: networks of 1, 4, 5 and 7 validators with real signatures: the happy path, a silent leader, a locked block which the next leader must propose again, a prepare QC with no lock, a proposal which does not verify, an equivocating leader, and one by one: the safeNode rule (including the justification for another block), the justification, the coinbase, the QC checks, the votes, the leader's NEW-VIEW handling, the safety data (a vote is not sent when it cannot be saved, a restart keeps the lock and the last vote), the timeouts and the bounds. Each rule was removed by hand to see that a test fails.
 - `consensus/hotstuff/backend`: the proposal is executed, the header rules on a real chain, the safety file, the refusal of a validator which lost it, the send to the leader.
-- `consensus/e2e`: four `geth` processes, also connected in a line (every height decided in view zero, whoever leads); a leader which is killed after it saved its proposal and before it sent it, and a validator which is killed after it saved its COMMIT vote with one other validator down (a `geth` built with the tag `faulty`, `HOTSTUFF_CRASH`). The first of the two fails when the saved proposal is ignored: the restarted leader then decides the height in view zero.
+- `consensus/e2e`: four `geth` processes, also connected in a line (every height decided in view zero, whoever leads); a leader which is killed after it saved its proposal and before it sent it, a validator which is killed after it saved its COMMIT vote with one other validator down (a `geth` built with the tag `faulty`, `HOTSTUFF_CRASH`), and a chain which switches to BLS certificates and votes a validator in with its key. The first of the two fails when the saved proposal is ignored: the restarted leader then decides the height in view zero.

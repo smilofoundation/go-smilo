@@ -20,6 +20,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
+	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 )
 
 // Start implements core.Engine.Start
@@ -219,13 +220,17 @@ func (c *core) relay(code uint64, payload []byte) {
 	}
 }
 
-// keepEarly keeps a refused message of the next height whose sender is not a validator of this one: it is looked at again,
-// signature and all, when the validators of that height are known (valvote.Early).
+// keepEarly keeps a refused message of the next height whose sender is not a validator of this one but has an open vote to
+// be added: it is looked at again, signature and all, when the validators of that height are known (valvote.Early).
 func (c *core) keepEarly(msg *message, payload []byte) {
 	if c.current == nil || c.valSet == nil {
 		return
 	}
-	if _, v := c.valSet.GetByAddress(msg.Address); v != nil {
+	if _, v := c.valSet.GetByAddress(msg.Address); v != nil || !c.backend.Joining(c.current.Sequence().Uint64(), msg.Address) {
+		return
+	}
+	data, err := msg.PayloadNoSig()
+	if err != nil || !valvote.Signed(data, msg.Signature, msg.Address) {
 		return
 	}
 	view, _ := sentView(msg)

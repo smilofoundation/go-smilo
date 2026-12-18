@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -43,6 +44,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/trie"
@@ -59,7 +61,7 @@ const DefaultMaxTimeout = 60
 // New creates the HotStuff engine: the Ethereum side of the core. The settings are the ones of the chain config, with the
 // defaults of the engine where the genesis has none. statePath is the file of the safety data of the validator ("" keeps it
 // in memory: tests). New refuses a validator which has blocks and lost that file (see checkSafety).
-func New(chainConfig *params.HotStuffConfig, privateKey *ecdsa.PrivateKey, db ethdb.Database, vmConfig *vm.Config, statePath string) (*Backend, error) {
+func New(chainConfig *params.HotStuffConfig, privateKey *ecdsa.PrivateKey, db ethdb.Database, vmConfig *vm.Config, statePath string, options ...Option) (*Backend, error) {
 	config := &istanbul.Config{
 		RequestTimeout:       istanbul.DefaultConfig.RequestTimeout,
 		MaxTimeout:           DefaultMaxTimeout,
@@ -92,7 +94,13 @@ func New(chainConfig *params.HotStuffConfig, privateKey *ecdsa.PrivateKey, db et
 		knownMessages:    knownMessages,
 		vmConfig:         vmConfig,
 		statePath:        statePath,
-		voting:           valvote.New(chainConfig.ValidatorVoteBlock, chainConfig.Epoch),
+	}
+	for _, option := range options {
+		option(backend)
+	}
+	var err error
+	if backend.voting, err = backend.newVoting(chainConfig); err != nil {
+		return nil, err
 	}
 	if statePath != "" {
 		if err := backend.checkSafety(); err != nil {
@@ -174,9 +182,12 @@ func (sb *Backend) checkSafety() error {
 }
 
 // lost is true when the node had a safety file and there is no file at all. It does not ask whether the node is a validator
-// of its head: one which a vote adds or has dropped can be a validator at the height it is going to vote in. A file of
-// another key or chain is not a lost one.
+// of its head: one which a vote adds or has dropped can be a validator at the height it is going to vote in. So it is only
+// asked on a chain whose validators vote. A file of another key or chain is not a lost one.
 func (sb *Backend) lost() (bool, error) {
+	if !sb.voting.Configured() {
+		return false, nil
+	}
 	there, err := safetyfile.Exists(sb.statePath)
 	if err != nil || there {
 		return false, err
@@ -184,8 +195,11 @@ func (sb *Backend) lost() (bool, error) {
 	return sb.marked()
 }
 
-// safetyMarker is the key of the database which says that this node has had a safety file.
-var safetyMarker = []byte("hotstuff-safety-written")
+// safetyMarker is, with the address of the validator, the key of the database which says that this validator has had a
+// safety file. A database which is copied to the node of another key says nothing about that one.
+const safetyMarker = "hotstuff-safety-written-"
+
+func (sb *Backend) markerKey() []byte { return append([]byte(safetyMarker), sb.address.Bytes()...) }
 
 // writeFirstState writes the empty record, and then the marker: a crash between the two leaves a file and no marker.
 func (sb *Backend) writeFirstState() error {
@@ -199,7 +213,7 @@ func (sb *Backend) mark() error {
 	if sb.db == nil {
 		return nil
 	}
-	return sb.db.Put(safetyMarker, []byte{1})
+	return sb.db.Put(sb.markerKey(), []byte{1})
 }
 
 // marked is true when this node has had a safety file.
@@ -207,7 +221,7 @@ func (sb *Backend) marked() (bool, error) {
 	if sb.db == nil {
 		return false, nil
 	}
-	return sb.db.Has(safetyMarker)
+	return sb.db.Has(sb.markerKey())
 }
 
 // head is the number of the head of the database and the validators its header names: zero for a database without a chain.
@@ -266,6 +280,11 @@ type Backend struct {
 	vmConfig *vm.Config // the configuration of the EVM which executes the proposals
 
 	voting *valvote.Voting // the changes of the validators by the votes in the headers
+
+	chainID *big.Int       // with BLS certificates: the chain
+	blsKey  blst.SecretKey // and the BLS key of the node
+
+	unkeyedChecked atomic.Bool // warnUnkeyed has run
 
 	statePath string // the file of the safety data of the core, "" keeps it in memory (tests)
 	stateMu   sync.Mutex
@@ -532,4 +551,13 @@ func (sb *Backend) LoadState() ([]byte, error) {
 	}
 	data, _, err := sb.readState()
 	return data, err
+}
+
+// Joining is true when the validator of the address can be one from the block after number on: there is an open vote to add
+// it at the head below number.
+func (sb *Backend) Joining(number uint64, address common.Address) bool {
+	if !sb.voting.Configured() || number == 0 || sb.blockchain == nil {
+		return false
+	}
+	return sb.voting.Joining(sb.blockchain, sb.blockchain.GetHeaderByNumber(number-1), address)
 }

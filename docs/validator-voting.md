@@ -26,9 +26,9 @@ hotstuff.getValidators("latest")
 ```
 
 - `propose` sets what this node votes for, in the blocks **it** proposes: one vote a block. It is kept in memory only; a restart forgets it.
-- A validator has one open vote about an address; a later one replaces it. A vote passes with **more than half** of the current validators (3 of 4, 3 of 5, 4 of 6). It takes effect from the next block.
+- A validator has one open vote about an address; a later one replaces it. It has at most 64 open votes; the oldest goes for a new one. A vote passes with **more than half** of the current validators (3 of 4, 3 of 5, 4 of 6). It takes effect from the next block.
 - A vote to add a validator or to drop a stranger counts for nothing. The last validator cannot be dropped.
-- A validator which is dropped takes its open votes with it. Only the address of the current vote is looked at: a vote which became a majority because the set shrank passes with the next vote about it.
+- A validator which is dropped takes its open votes with it. Only the address of the current vote is looked at: a vote which became a majority because the set shrank passes with the next vote about it, which a supporter casts in the next block it proposes.
 - The open votes are dropped at every block whose number divides by `epoch` (default 30000). That block carries no vote.
 - **Whoever reaches the `hotstuff` or `qbft` RPC namespace of a validator steers its vote.** Do not expose it.
 
@@ -47,11 +47,13 @@ hotstuff.getValidators("latest")
 
 From `validator-vote-block` on, a node never drops a block of its chain for a longer one (`Refused a chain which drops a sealed block` in the log). Without this, the keys of validators which were dropped could write another history from a block at which they were validators. Two consequences:
 
-- A **new node** has no chain to keep: give it a recent block, `--eth.requiredblocks <number>=<hash>`.
+- A **new node**, or one which was off since before a validator was dropped, has no chain which it can trust: give it a recent block, `--eth.requiredblocks <number>=<hash>`, from a source you trust. It refuses a block of another hash at that number, and it only holds on to sealed blocks once its chain has passed it. Without this a peer with removed keys can give it another history, and it stays on that one.
+- A longer chain which drops a sealed block is an import error (`the chain is longer and drops a sealed block of this node: not taken`), and the peer which gave it is disconnected.
 - If more than a third of the validators were faulty and two blocks of one height were sealed, the nodes stay on the one they saw first. The operators have to choose, with `debug.setHead`.
 
 ## What it does not do
 
+- A HotStuff chain with [BLS certificates](hotstuff.md#bls-certificates): a vote to add a validator carries its BLS key (`hotstuff.proposeWithKey`).
 - No vote from a contract, no weights: one validator, one vote.
 - No automatic removal of a validator which is down or misbehaves.
-- The new validator's messages of its first height are kept by nodes which are a block behind (at most 64 messages); if they are lost, the view changes once.
+- The new validator's messages of its first height can reach a node before the block which adds it. A node keeps them if there is an open vote to add that address and the message is signed by it (at most 64 messages, 16 MiB). If they are lost, the view changes once.

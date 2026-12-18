@@ -13,7 +13,7 @@ import (
 func TestAppHasTheCommandsOfGoSmilo(t *testing.T) {
 	want := []string{
 		"account", "attach", "console", "db", "dump", "dumpconfig", "dumpgenesis",
-		"export", "export-preimages", "genOwnershipProof", "genNodeKey", "genAutonityKeys", "import", "import-preimages", "init", "js", "license",
+		"export", "export-preimages", "genOwnershipProof", "genNodeKey", "genAutonityKeys", "hotstuffblskey", "import", "import-preimages", "init", "js", "license",
 		"removedb", "show-deprecated-flags", "snapshot", "version", "wallet",
 	}
 	have := map[string]bool{}

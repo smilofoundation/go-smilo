@@ -5,31 +5,54 @@ package e2e
 
 import (
 	"fmt"
+	"math/big"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
+	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/params"
 )
 
 func TestHotStuffValidatorVote(t *testing.T) {
-	testValidatorVote(t, "hotstuff", writeHotStuffGenesisWithTimeout)
+	testValidatorVote(t, "hotstuff", writeHotStuffGenesisWithTimeout, false)
 }
 
 func TestQBFTValidatorVote(t *testing.T) {
-	testValidatorVote(t, "qbft", writeQBFTGenesisWithTimeout)
+	testValidatorVote(t, "qbft", writeQBFTGenesisWithTimeout, false)
 }
+
+// The same on a HotStuff chain which switches to BLS certificates at block 5: the fifth validator comes with the BLS key
+// which its node reports.
+func TestHotStuffBLSValidatorVote(t *testing.T) {
+	testValidatorVote(t, "hotstuff", writeHotStuffGenesisWithTimeout, true)
+}
+
+// blsBlock is the first block with BLS certificates in the test with them.
+const blsBlock = 5
 
 // Five nodes of which four are validators. The validators vote the fifth in: it then makes blocks and the quorum is four
 // of five, so the chain goes on with one of the old validators stopped. They vote it out again, and it makes no more.
 func testValidatorVote(t *testing.T, engine string,
-	writeGenesis func(*testing.T, string, []*node, int, ...func(map[string]interface{})) string) {
+	writeGenesis func(*testing.T, string, []*node, int, ...func(map[string]interface{})) string, bls bool) {
 	nw := newNetworkOf(t, 5)
 	nodes := nw.nodes
 	first, fifth := nodes[:4], nodes[4]
-	genesis := writeGenesis(t, nw.dir, first, 2000, func(cfg map[string]interface{}) { cfg["validator-vote-block"] = 1 })
+	genesis := writeGenesis(t, nw.dir, first, 2000, func(cfg map[string]interface{}) {
+		cfg["validator-vote-block"] = 1
+		if !bls {
+			return
+		}
+		keys := map[string]params.BLSKey{}
+		for _, n := range first {
+			key, proof := blscert.Prove(big.NewInt(chainID), n.address, n.blsKey)
+			keys[n.address.Hex()] = params.BLSKey{Key: key, Proof: proof}
+		}
+		cfg["bls-block"], cfg["bls-keys"] = blsBlock, keys
+	})
 	nw.startValidators(genesis, "eth,net,web3,personal,admin,"+engine)
 	for i, n := range nodes {
 		for _, other := range nodes[i+1:] {
@@ -43,10 +66,21 @@ func testValidatorVote(t *testing.T, engine string,
 		require.NoError(t, n.client.Call(&out, engine+"_getValidators", "latest"))
 		return out
 	}
+	var key params.BLSKey
+	if bls {
+		waitForBlock(t, nodes, blsBlock+3)
+		require.NoError(t, fifth.client.Call(&key, "hotstuff_blsKey"))
+		require.Equal(t, types.HotStuffBLSDigest, headerOf(t, first[0], blsBlock).MixDigest)
+		require.Equal(t, types.HotStuffDigest, headerOf(t, first[0], blsBlock-1).MixDigest)
+	}
 	propose := func(voters []*node, add bool) {
 		for _, n := range voters {
 			require.NoError(t, n.client.Call(nil, engine+"_discard", fifth.address))
-			require.NoError(t, n.client.Call(nil, engine+"_propose", fifth.address, add))
+			args := []interface{}{fifth.address, add}
+			if bls && add {
+				args = append(args, key.Key, key.Proof)
+			}
+			require.NoError(t, n.client.Call(nil, engine+"_propose", args...))
 		}
 	}
 	setSize := func(size int) {
@@ -101,8 +135,22 @@ func testValidatorVote(t *testing.T, engine string,
 	for number := head + 2; number <= last; number++ {
 		header := headerOf(t, first[0], number)
 		require.NotEqual(t, fifth.address, header.Coinbase, "block %d of a validator which was voted out", number)
-		signers, err := types.QBFTAddressesOfSeals(header)
-		require.NoError(t, err)
+		var signers []common.Address
+		if bls {
+			extra, err := types.ExtractBLSExtra(header)
+			require.NoError(t, err)
+			before, err := types.ReadHeaderValidators(headerOf(t, first[0], number-1))
+			require.NoError(t, err)
+			set, err := blscert.Signers(len(before.Validators), extra.Signers)
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, len(set), 3, "block %d", number)
+			for _, i := range set {
+				signers = append(signers, before.Validators[i])
+			}
+		} else {
+			signers, err = types.QBFTAddressesOfSeals(header)
+			require.NoError(t, err)
+		}
 		require.NotContains(t, signers, fifth.address, "a seal of a validator which was voted out on block %d", number)
 		require.Equal(t, header.Hash(), headerOf(t, fifth, number).Hash(), "the node which was voted out follows the chain")
 	}

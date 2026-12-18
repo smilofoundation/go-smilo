@@ -101,6 +101,7 @@ func TestStrangers(t *testing.T) {
 	}
 
 	key, _ := crypto.GenerateKey()
+	signer := key // who signs what says it is from key
 	from := func(seq int64) []byte {
 		body, _ := Encode(&istanbul.Subject{View: view(seq, 0), Digest: f.a.Hash()})
 		msg := &message{Code: msgPrepare, Msg: body, Address: crypto.PubkeyToAddress(key.PublicKey), CommittedSeal: []byte{}}
@@ -108,7 +109,7 @@ func TestStrangers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msg.Signature, err = crypto.Sign(crypto.Keccak256(data), key)
+		msg.Signature, err = crypto.Sign(crypto.Keccak256(data), signer)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,6 +119,20 @@ func TestStrangers(t *testing.T) {
 		}
 		return out
 	}
+	expectKept := func(what string, payload []byte, want int) {
+		t.Helper()
+		if err := f.c.handleMsg(payload); err == nil {
+			t.Fatalf("%s: a message of a stranger was handled", what)
+		}
+		if got := len(f.c.early.Take()); got != want {
+			t.Fatalf("%s: %d messages kept, want %d", what, got, want)
+		}
+	}
+	expectKept("no open vote to add it", from(2), 0)
+	f.sys.backends[0].joining = map[common.Address]bool{crypto.PubkeyToAddress(key.PublicKey): true}
+	signer, _ = crypto.GenerateKey()
+	expectKept("signed by another key", from(2), 0)
+	signer = key
 	for seq, want := range map[int64]int{1: 0, 2: 1, 3: 0} {
 		if err := f.c.handleMsg(from(seq)); err == nil {
 			t.Fatalf("height %d: a message of a stranger was handled", seq)

@@ -347,3 +347,12 @@ func (sb *Backend) verifyState(block *types.Block) error {
 	}
 	return nil
 }
+
+// Joining is true when the validator of the address can be one from the block after number on: there is an open vote to add
+// it at the head below number.
+func (sb *Backend) Joining(number uint64, address common.Address) bool {
+	if !sb.voting.Configured() || number == 0 || sb.blockchain == nil {
+		return false
+	}
+	return sb.voting.Joining(sb.blockchain, sb.blockchain.GetHeaderByNumber(number-1), address)
+}

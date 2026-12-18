@@ -30,6 +30,7 @@ import (
 	elog "github.com/ethereum/go-ethereum/log"
 
 	"go-smilo/src/blockchain/smilobft/cmn"
+	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul/validator"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -54,6 +55,7 @@ func makeBlockBy(number int64, salt uint64, coinbase common.Address) *types.Bloc
 // A testBackend is one validator of the test network: it signs with a real key, sends to the others through the
 // network of the test, and keeps the chain of the blocks it committed.
 type testBackend struct {
+	joining map[common.Address]bool // who has an open vote to be added
 	id      int
 	sys     *testSystem
 	key     *ecdsa.PrivateKey
@@ -113,6 +115,15 @@ func (b *testBackend) see(p []byte) bool {
 }
 func (b *testBackend) HasBadProposal(common.Hash) bool { return false }
 func (b *testBackend) Close() error                    { return nil }
+
+// Certificates gives the BLS keys of the height in a system which has them (certificate_test.go).
+func (b *testBackend) Certificates(number uint64) (*blscert.Committee, error) {
+	if b.sys.certOf == nil {
+		return nil, nil
+	}
+	return b.sys.certOf(b.id, number)
+}
+
 func (b *testBackend) Sign(data []byte) ([]byte, error) {
 	return crypto.Sign(crypto.Keccak256(data), b.key)
 }
@@ -222,7 +233,9 @@ type testSystem struct {
 	links func(a, b int) bool
 	// setOf is nil when the validators never change; else the set of each height
 	setOf func(number uint64) istanbul.ValidatorSet
-	quit  chan struct{}
+	// certOf is nil when the certificates are lists of signatures; else the BLS keys for node id at the height
+	certOf func(id int, number uint64) (*blscert.Committee, error)
+	quit   chan struct{}
 }
 
 // newTestSystem makes n validators with the given timeout of a round.
@@ -408,3 +421,5 @@ func (s *testSystem) hand(from, to int, b *testBackend, payload []byte) {
 	}
 	go func() { _ = b.events.Post(istanbul.MessageEvent{Payload: payload}) }()
 }
+
+func (b *testBackend) Joining(number uint64, address common.Address) bool { return b.joining[address] }

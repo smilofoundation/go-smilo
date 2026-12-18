@@ -217,7 +217,9 @@ type qc struct {
 	Phase  uint64
 	View   *istanbul.View
 	Digest common.Hash
-	Sigs   [][]byte
+	// Sigs are the signatures of the validators; with BLS certificates one aggregate, and Signers says of whom
+	Sigs    [][]byte
+	Signers []byte `rlp:"optional"`
 }
 
 func (q *qc) valid() bool {

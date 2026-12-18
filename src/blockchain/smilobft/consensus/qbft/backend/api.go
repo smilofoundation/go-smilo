@@ -68,7 +68,7 @@ func addressesOf(set istanbul.ValidatorSet) []common.Address {
 // more than half of the validators to change them. Adding a validator which does not run can stop a small chain for good:
 // with four of five needed, two nodes which are down are too many.
 func (api *API) Propose(address common.Address, add bool) error {
-	return api.qbft.voting.Propose(address, add)
+	return api.qbft.voting.Propose(address, add, nil, nil)
 }
 
 // Discard stops the votes of this node about the address.

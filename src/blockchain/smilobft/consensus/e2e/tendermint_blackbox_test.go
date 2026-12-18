@@ -221,6 +221,11 @@ func (nw *network) startValidators(genesis, rpcAPI string) {
 		require.NoError(t, ioutil.WriteFile(filepath.Join(n.dir, "nodekey"), []byte(fmt.Sprintf("%x", crypto.FromECDSA(n.key))), 0600))
 		require.NoError(t, autcrypto.SaveAutonityKeys(filepath.Join(n.dir, "autonitykeys"), n.key, n.blsKey))
 		run(t, root, geth, "--datadir", n.dir, "init", genesis)
+		if !tendermint {
+			// where a node started with --nodekey looks for its BLS key (HotStuff with BLS certificates)
+			require.NoError(t, os.MkdirAll(filepath.Join(n.dir, "geth"), 0700))
+			require.NoError(t, autcrypto.SaveAutonityKeys(filepath.Join(n.dir, "geth", "autonitykeys"), n.key, n.blsKey))
+		}
 
 		// A Tendermint chain takes the node key and the consensus key from one file (Autonity 0.13.0).
 		// The other engines keep the node key file of the earlier releases, which the node still reads.

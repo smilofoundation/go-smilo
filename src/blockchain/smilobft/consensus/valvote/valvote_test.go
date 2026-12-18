@@ -57,7 +57,7 @@ func TestNext(t *testing.T) {
 	} {
 		s := start
 		for _, st := range c.steps {
-			s = s.Next(st.voter, st.vote)
+			s = s.Next(st.voter, st.vote, nil)
 		}
 		if !reflect.DeepEqual(s.Validators, c.want) || len(s.Votes) != c.open {
 			t.Errorf("%s: validators %x with %d open votes, want %x with %d", name, s.Validators, len(s.Votes), c.want, c.open)
@@ -67,7 +67,7 @@ func TestNext(t *testing.T) {
 		t.Fatalf("Next changed the state it was given: %x %v", start.Validators, start.Votes)
 	}
 	// the last validator stays
-	alone := State{Validators: set(v1)}.Next(v1, drop(v1))
+	alone := State{Validators: set(v1)}.Next(v1, drop(v1), nil)
 	if !reflect.DeepEqual(alone.Validators, set(v1)) {
 		t.Fatalf("the last validator was dropped: %x", alone.Validators)
 	}
@@ -109,12 +109,12 @@ func build(t *testing.T, v *Voting, votes ...*types.ValidatorVote) (*testChain, 
 		extra, _ := types.ExtractQBFTExtra(parent)
 		coinbase := extra.Validators[i%len(extra.Validators)]
 		validators := extra.Validators
-		if v.counts(number) {
+		if v.Active(number) && !v.Checkpoint(number) {
 			state, err := v.At(chain, parent, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			validators = state.Next(coinbase, vote).Validators
+			validators = state.Next(coinbase, vote, nil).Validators
 		}
 		h := header(t, number, parent, coinbase, vote, validators)
 		if err := v.Verify(chain, h, parent, nil); err != nil {
@@ -190,7 +190,7 @@ func TestEpoch(t *testing.T) {
 		t.Fatalf("the walk went past the epoch block: %v", err)
 	}
 	h := header(t, 8, headers[6], v1, add(new1), set(v1, v2, v3, v4))
-	if err := v.VerifyVote(h.Number.Uint64(), add(new1)); !errors.Is(err, ErrEpochVote) {
+	if err := v.VerifyVote(h.Number.Uint64(), v1, &types.HeaderValidators{Vote: add(new1)}); !errors.Is(err, ErrEpochVote) {
 		t.Fatalf("a vote in an epoch block: %v", err)
 	}
 }
@@ -210,7 +210,7 @@ func TestForkBlock(t *testing.T) {
 		t.Fatalf("the walk went past the fork: %v", err)
 	}
 	for _, v := range []*Voting{New(nil, 0), New(big.NewInt(3), 0), New(new(big.Int).Lsh(big.NewInt(1), 70), 0)} {
-		if err := v.VerifyVote(2, add(new1)); !errors.Is(err, ErrNotActive) {
+		if err := v.VerifyVote(2, v1, &types.HeaderValidators{Vote: add(new1)}); !errors.Is(err, ErrNotActive) {
 			t.Fatalf("before the fork: %v", err)
 		}
 	}
@@ -250,19 +250,19 @@ func TestPrepare(t *testing.T) {
 	head := headers[2]
 	check := func(what string, voter common.Address, want *types.ValidatorVote, n int) {
 		t.Helper()
-		vote, validators, err := v.Prepare(chain, head, voter)
-		if err != nil || !reflect.DeepEqual(vote, want) || len(validators) != n {
-			t.Fatalf("%s: vote %+v, %d validators, %v", what, vote, len(validators), err)
+		got, err := v.Prepare(chain, head, voter)
+		if err != nil || !reflect.DeepEqual(got.Vote, want) || len(got.Validators) != n {
+			t.Fatalf("%s: %+v, %v", what, got, err)
 		}
 	}
 	check("nothing proposed", v2, nil, 4)
-	if err := v.Propose(new2, true); err != nil {
+	if err := v.Propose(new2, true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := v.Propose(new1, true); err != nil {
+	if err := v.Propose(new1, true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := v.Propose(v4, false); err != nil {
+	if err := v.Propose(v4, false, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	check("the lowest address first", v1, drop(v4), 4) // v1 voted for new1 already, v4 comes before new2
@@ -274,17 +274,17 @@ func TestPrepare(t *testing.T) {
 	v.Discard(new2)
 	check("nothing left for this voter", v1, nil, 4)
 	v.Discard(new1)
-	if err := v.Propose(v1, true); err != nil {
+	if err := v.Propose(v1, true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	check("a member is not added", v2, nil, 4)
 	if got := v.Candidates(); !reflect.DeepEqual(got, map[common.Address]bool{v1: true}) {
 		t.Fatalf("candidates %v", got)
 	}
-	if err := v.Propose(common.Address{}, true); !errors.Is(err, ErrInvalidVote) {
+	if err := v.Propose(common.Address{}, true, nil, nil); !errors.Is(err, ErrInvalidVote) {
 		t.Fatalf("the zero address: %v", err)
 	}
-	if err := New(nil, 0).Propose(new1, true); err == nil {
+	if err := New(nil, 0).Propose(new1, true, nil, nil); err == nil {
 		t.Fatal("proposed on a chain without voting")
 	}
 }
@@ -305,5 +305,91 @@ func TestEarly(t *testing.T) {
 	}
 	if got := e.Take(); len(got) != 0 {
 		t.Fatalf("taken twice: %d", len(got))
+	}
+}
+
+// The kept messages are limited in bytes too, and one larger than the limit is not kept.
+func TestEarlyBytes(t *testing.T) {
+	var e Early
+	e.Keep(make([]byte, maxEarlyBytes+1))
+	if got := e.Take(); len(got) != 0 {
+		t.Fatalf("%d messages above the limit kept", len(got))
+	}
+	half := make([]byte, maxEarlyBytes/2)
+	for i := byte(1); i <= 3; i++ {
+		half[0] = i
+		e.Keep(half)
+	}
+	got := e.Take()
+	if len(got) != 2 || got[0][0] != 2 || got[1][0] != 3 {
+		t.Fatalf("%d messages kept of three halves", len(got))
+	}
+	e.Keep(half)
+	e.Keep(half)
+	if got := e.Take(); len(got) != 2 {
+		t.Fatalf("after Take the size starts again: %d", len(got))
+	}
+}
+
+// A vote which came to be a majority because the set shrank is cast again by a supporter, and passes then. A vote which
+// would still not pass is not cast twice.
+func TestRecastAfterTheSetShrank(t *testing.T) {
+	v := New(big.NewInt(0), 100)
+	if err := v.Propose(new1, true, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	s := State{Validators: set(v1, v2, v3, v4)}
+	s = s.Next(v1, add(new1), nil).Next(v2, add(new1), nil)
+	if vote, _, _ := v.choose(s, v1, false); vote != nil {
+		t.Fatalf("cast again while two of four is not enough: %+v", vote)
+	}
+	for _, voter := range []common.Address{v1, v2, v3} {
+		s = s.Next(voter, drop(v4), nil)
+	}
+	vote, _, _ := v.choose(s, v1, false)
+	if !reflect.DeepEqual(vote, add(new1)) {
+		t.Fatalf("two of three is a majority, the supporter does not cast again: %+v", vote)
+	}
+	if got := s.Next(v1, vote, nil).Validators; !reflect.DeepEqual(got, set(v1, v2, v3, new1)) {
+		t.Fatalf("validators %x", got)
+	}
+}
+
+// An open vote to drop an address does not say that it can join.
+func TestAdding(t *testing.T) {
+	s := State{Validators: set(v1, v2, v3, v4)}.Next(v1, drop(v2), nil).Next(v1, add(new1), nil)
+	if s.Adding(v2) || !s.Adding(new1) || s.Adding(new2) {
+		t.Fatalf("adding: %v", s.Votes)
+	}
+}
+
+func TestOpenVotesOfOneValidatorAreLimited(t *testing.T) {
+	s := State{Validators: set(v1, v2, v3, v4)}
+	s = s.Next(v2, add(new1), nil)
+	target := func(i int) common.Address { return common.Address{0xaa, byte(i >> 8), byte(i)} }
+	for i := 0; i < maxOpenPerVoter+5; i++ {
+		s = s.Next(v1, add(target(i)), nil)
+	}
+	if len(s.Votes) != maxOpenPerVoter+1 {
+		t.Fatalf("%d open votes, want %d of v1 and one of v2", len(s.Votes), maxOpenPerVoter)
+	}
+	if s.Votes[0].Voter != v2 || s.Adding(target(4)) || !s.Adding(target(5)) {
+		t.Fatal("not the oldest votes of that validator went")
+	}
+	// a vote about an address which has one already replaces it, and drops no other
+	s = s.Next(v1, add(target(5)), nil)
+	if !s.Adding(target(6)) || len(s.Votes) != maxOpenPerVoter+1 {
+		t.Fatalf("%d open votes after a repeat", len(s.Votes))
+	}
+}
+
+func TestUnkeyed(t *testing.T) {
+	v := New(big.NewInt(1), 100)
+	if got := v.Unkeyed(set(v1, v2)); got != nil {
+		t.Fatalf("a chain without keys: %x", got)
+	}
+	v.WithKeys(big.NewInt(5), map[common.Address][]byte{v1: {1}}, nil)
+	if got := v.Unkeyed(set(v1, v2, v3)); !reflect.DeepEqual(got, set(v2, v3)) {
+		t.Fatalf("without a key: %x", got)
 	}
 }

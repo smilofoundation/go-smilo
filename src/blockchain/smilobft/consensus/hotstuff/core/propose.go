@@ -96,6 +96,14 @@ func (c *core) sendPropose(proposal istanbul.Proposal, justify *qc) {
 		c.logger.Error("Failed to encode", "view", c.currentView())
 		return
 	}
+	// with BLS certificates the leader signs what it proposes: two of these of one view prove that it said two things
+	var signed []byte
+	if c.cert != nil {
+		if signed, err = c.sign(proposeData(c.currentView(), proposal.Hash())); err != nil {
+			c.logger.Error("Failed to sign the proposal", "err", err)
+			return
+		}
+	}
 	previous := c.proposed
 	c.proposed = proposedRecord{View: view, Hash: proposal.Hash()}
 	if err := c.persist(); err != nil {
@@ -105,7 +113,7 @@ func (c *core) sendPropose(proposal istanbul.Proposal, justify *qc) {
 	}
 	c.crashPoint("propose", seq, view)
 	c.sentPropose = true
-	c.toAll(&message{Code: msgPropose, Msg: payload}, nil)
+	c.toAll(&message{Code: msgPropose, Msg: payload}, signed)
 }
 
 func (c *core) handlePropose(msg *message, src istanbul.Validator) error {
@@ -129,6 +137,11 @@ func (c *core) handlePropose(msg *message, src istanbul.Validator) error {
 	proposal := p.Proposal
 	if proposal.Number().Cmp(c.current.Sequence()) != 0 {
 		return errInvalidMessage
+	}
+	if c.cert != nil {
+		if err := c.checkSignature(proposeData(p.View, proposal.Hash()), msg.Address, msg.CommittedSeal); err != nil {
+			return errInvalidVoteSignature
+		}
 	}
 
 	var justify *qc

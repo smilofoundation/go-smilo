@@ -301,6 +301,8 @@ type BlockChain struct {
 
 	forker *ForkChoice
 
+	required map[uint64]common.Hash // blocks the chain has to contain (sealed_chain.go)
+
 	privateStateCache state.Database // Private state database to reuse between imports (contains state cache)
 	autonityContract  *autonity.Contract
 	protocolContracts *autonity_tendermint_0130.ProtocolContracts
@@ -2258,6 +2260,11 @@ func (bc *BlockChain) InsertChain(chain types.Blocks) (int, error) {
 				prev.Hash().Bytes()[:4], i, block.NumberU64(), block.Hash().Bytes()[:4], block.ParentHash().Bytes()[:4])
 		}
 	}
+	for i, b := range chain {
+		if err := bc.checkRequired(b.Header()); err != nil {
+			return i, err
+		}
+	}
 	// Pre-checks passed, start the full block imports
 	bc.chainmu.Lock()
 	defer bc.chainmu.Unlock()
@@ -2267,7 +2274,11 @@ func (bc *BlockChain) InsertChain(chain types.Blocks) (int, error) {
 	}
 	defer bc.wg.Done()
 
-	return bc.insertChain(chain, true, true)
+	n, err := bc.insertChain(chain, true, true)
+	if err == nil && bc.refused(chain[len(chain)-1].Header()) {
+		return len(chain) - 1, ErrDropsSealedBlock
+	}
+	return n, err
 }
 
 // Given a slice of public receipts and an overlapping (smaller) slice of
@@ -3403,6 +3414,11 @@ Error: %v
 func (bc *BlockChain) InsertHeaderChain(chain []*types.Header, checkFreq int) (int, error) {
 	if len(chain) == 0 {
 		return 0, nil
+	}
+	for i, header := range chain {
+		if err := bc.checkRequired(header); err != nil {
+			return i, err
+		}
 	}
 	start := time.Now()
 	if i, err := bc.hc.ValidateHeaderChain(chain, checkFreq); err != nil {

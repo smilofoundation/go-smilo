@@ -878,6 +878,11 @@ type HotStuffConfig struct {
 
 	// ValidatorVoteBlock is the first block whose header may carry a validator vote (consensus/valvote), nil: never
 	ValidatorVoteBlock *big.Int `json:"validator-vote-block,omitempty"`
+
+	// BLSBlock is the first block whose certificates are BLS aggregates (consensus/hotstuff/blscert), nil: never. BLSKeys
+	// are the keys of the validators of that block.
+	BLSBlock *big.Int                  `json:"bls-block,omitempty"`
+	BLSKeys  map[common.Address]BLSKey `json:"bls-keys,omitempty"`
 }
 
 // String implements the stringer interface, returning the consensus engine details.
@@ -2008,6 +2013,9 @@ func (c *ChainConfig) checkCompatible(newcfg *ChainConfig, head *big.Int, headTi
 		return err
 	}
 	if err := c.checkValidatorVoteCompatible(newcfg, head); err != nil {
+		return err
+	}
+	if err := c.checkBLSCompatible(newcfg, head); err != nil {
 		return err
 	}
 	if isForkIncompatible(c.HomesteadBlock, newcfg.HomesteadBlock, head) {

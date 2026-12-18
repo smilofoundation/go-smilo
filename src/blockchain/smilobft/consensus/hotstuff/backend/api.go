@@ -17,11 +17,16 @@
 package backend
 
 import (
+	"errors"
+
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/consensus/valvote"
+	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/rpc"
 )
 
@@ -67,8 +72,31 @@ func addressesOf(set istanbul.ValidatorSet) []common.Address {
 // Propose makes this node vote, in the blocks it proposes, to add the address to the validators or to drop it. It takes
 // more than half of the validators to change them. Adding a validator which does not run can stop a small chain for good:
 // with four of five needed, two nodes which are down are too many.
-func (api *API) Propose(address common.Address, add bool) error {
-	return api.hotstuff.voting.Propose(address, add)
+//
+// With BLS certificates a validator to add comes with its BLS key and the proof of it, which the node of that validator
+// gives (BlsKey).
+func (api *API) Propose(address common.Address, add bool, key, proof *hexutil.Bytes) error {
+	var k, p []byte
+	if key != nil {
+		k = *key
+	}
+	if proof != nil {
+		p = *proof
+	}
+	if add && len(k) == 0 && api.hotstuff.voting.Keyed(api.chain.CurrentHeader().Number.Uint64()+1) {
+		return errors.New("this chain has BLS certificates: propose(address, true, key, proof), with what hotstuff.blsKey gives on the new validator")
+	}
+	return api.hotstuff.voting.Propose(address, add, k, p)
+}
+
+// BlsKey is the BLS key of this node and the proof that it holds it, for "bls-keys" of the genesis config and for Propose.
+func (api *API) BlsKey() (*params.BLSKey, error) {
+	sb := api.hotstuff
+	if sb.blsKey == nil || sb.chainID == nil {
+		return nil, errors.New("the node has no BLS key")
+	}
+	key, proof := blscert.Prove(sb.chainID, sb.address, sb.blsKey)
+	return &params.BLSKey{Key: key, Proof: proof}, nil
 }
 
 // Discard stops the votes of this node about the address.

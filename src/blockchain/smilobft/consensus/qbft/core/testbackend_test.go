@@ -54,6 +54,7 @@ func makeBlockBy(number int64, salt uint64, coinbase common.Address) *types.Bloc
 // A testBackend is one validator of the test network: it signs with a real key, sends to the others through the
 // network of the test, and keeps the chain of the blocks it committed.
 type testBackend struct {
+	joining map[common.Address]bool // who has an open vote to be added
 	id      int
 	sys     *testSystem
 	key     *ecdsa.PrivateKey
@@ -343,3 +344,5 @@ func newTestValidatorSet(n int) istanbul.ValidatorSet {
 	}
 	return validator.NewSet(addrs, istanbul.RoundRobin)
 }
+
+func (b *testBackend) Joining(number uint64, address common.Address) bool { return b.joining[address] }

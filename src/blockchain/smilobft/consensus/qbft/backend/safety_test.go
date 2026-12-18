@@ -3,6 +3,7 @@ package backend
 import (
 	"crypto/ecdsa"
 	"errors"
+	"math/big"
 	"os"
 	"path/filepath"
 	"testing"
@@ -72,16 +73,25 @@ func TestLostSafetyData(t *testing.T) {
 		t.Fatalf("a second loss: %v", err)
 	}
 
-	// a node which is not a validator of the head and had a safety file, which is gone: it may be one at the height it
-	// signs next
-	if _, err := New(cfg, stranger, db, &vm.Config{}, filepath.Join(t.TempDir(), "qbft-safety")); !errors.Is(err, ErrLostSafety) {
+	// a node which is not a validator of the head, on a database which a validator had: nothing of its own is lost there
+	voting := &params.QBFTConfig{BlockPeriod: 1, ValidatorVoteBlock: big.NewInt(1)}
+	gone := filepath.Join(t.TempDir(), "qbft-safety")
+	newAt(t, voting, stranger, db, gone)
+	// the same node had a safety file, which is gone. Where the validators vote it may be one at the height it signs next;
+	// where they do not it starts, as it did before
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(voting, stranger, db, &vm.Config{}, gone); !errors.Is(err, ErrLostSafety) {
 		t.Fatalf("a node which lost its file: %v", err)
 	}
+	newAt(t, cfg, stranger, db, gone)
 	// with the file of another key it is not lost: a node whose key changed, and which is not a validator, starts
 	other := filepath.Join(t.TempDir(), "qbft-safety")
 	newAt(t, cfg, stranger, rawdb.NewMemoryDatabase(), other)
 	changed, _ := crypto.GenerateKey()
-	if _, err := New(cfg, changed, db, &vm.Config{}, other); err != nil {
+	newAt(t, voting, changed, db, other)
+	if _, err := New(voting, changed, db, &vm.Config{}, other); err != nil {
 		t.Fatalf("a node with another key: %v", err)
 	}
 	// a new database

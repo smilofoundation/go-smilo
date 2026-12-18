@@ -2,6 +2,7 @@ package backend
 
 import (
 	"errors"
+	"go-smilo/src/blockchain/smilobft/core"
 	"math/big"
 	"slices"
 	"testing"
@@ -180,7 +181,12 @@ func TestSealedBlockIsNotReorged(t *testing.T) {
 			block := c.by(t, parent, 3)
 			blk := sealed(t, block, c.seals(block, 0, 1, 2, 3), 0)
 			side = append(side, blk)
-			if _, err := c.chain.InsertChain(types.Blocks{blk}); err != nil {
+			// the block which makes the other chain the longer one is refused with an error where the sealed block stays
+			var want error
+			if keeps && i == 1 {
+				want = core.ErrDropsSealedBlock
+			}
+			if _, err := c.chain.InsertChain(types.Blocks{blk}); !errors.Is(err, want) {
 				t.Fatalf("%s: side block %d: %v", name, i, err)
 			}
 			parent = blk

@@ -24,6 +24,8 @@ func (c *tdChain) GetTd(hash common.Hash, _ uint64) *big.Int {
 	return c.tds[hash]
 }
 
+func (c *tdChain) GetHeader(common.Hash, uint64) *types.Header { return nil }
+
 func headerWithTd(chain *tdChain, number int64, extra byte, td int64) *types.Header {
 	h := &types.Header{Number: big.NewInt(number), Extra: []byte{extra}, Difficulty: big.NewInt(1)}
 	chain.tds[h.Hash()] = big.NewInt(td)

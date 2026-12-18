@@ -70,6 +70,8 @@ type Backend interface {
 	SaveState(data []byte) error
 	// LoadState is what was saved last, nil when nothing was
 	LoadState() ([]byte, error)
+	// Joining is true when the address is not a validator of the height but has an open vote to be added
+	Joining(number uint64, address common.Address) bool
 }
 
 // New creates a QBFT consensus core

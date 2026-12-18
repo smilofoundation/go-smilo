@@ -116,7 +116,7 @@ func (sb *Backend) verifyHeader(chain consensus.ChainReader, header *types.Heade
 	if err != nil {
 		return errInvalidExtraDataFormat
 	}
-	if err := sb.voting.VerifyVote(header.Number.Uint64(), extra.Vote); errors.Is(err, valvote.ErrNotActive) {
+	if err := sb.voting.VerifyVote(header.Number.Uint64(), header.Coinbase, &types.HeaderValidators{Vote: extra.Vote}); errors.Is(err, valvote.ErrNotActive) {
 		return errVoteNotSupported
 	} else if err != nil {
 		return err
@@ -297,12 +297,12 @@ func (sb *Backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 	if parent == nil {
 		return consensus.ErrUnknownAncestor
 	}
-	vote, validators, err := sb.voting.Prepare(chain, parent, sb.address)
+	said, err := sb.voting.Prepare(chain, parent, sb.address)
 	if err != nil {
 		log.Error("QBFT: no validators for the block after the parent", "err", err)
 		return err
 	}
-	if err := types.SetQBFTExtra(header, &types.QBFTExtra{Validators: validators, Vote: vote, CommittedSeal: [][]byte{}}); err != nil {
+	if err := types.SetQBFTExtra(header, &types.QBFTExtra{Validators: said.Validators, Vote: said.Vote, CommittedSeal: [][]byte{}}); err != nil {
 		return err
 	}
 
@@ -330,7 +330,12 @@ func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 	number := header.Number.Uint64()
 
 	if _, v := sb.Validators(number).GetByAddress(sb.address); v == nil {
-		sb.logger.Error("Seal, bail out: not a validator", "addr", sb.address.String())
+		// on a chain whose validators vote a node can mine before it is added
+		log := sb.logger.Error
+		if sb.voting.Configured() {
+			log = sb.logger.Debug
+		}
+		log("Seal, bail out: not a validator", "addr", sb.address.String())
 		return nil, errUnauthorized
 	}
 	if parent := chain.GetHeader(header.ParentHash, number-1); parent == nil {

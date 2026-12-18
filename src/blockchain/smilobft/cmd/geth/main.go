@@ -324,6 +324,7 @@ func init() {
 		genAutonityKeysCommand,
 		// See qbftcmd.go
 		qbftExtraDataCommand,
+		hotstuffBLSKeyCommand,
 		// See config.go
 		dumpConfigCommand,
 		// See cmd/utils/flags_legacy.go

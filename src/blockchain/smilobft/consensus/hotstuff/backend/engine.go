@@ -35,6 +35,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/rpc"
 	"go-smilo/src/blockchain/smilobft/trie"
 )
@@ -112,20 +113,21 @@ func (sb *Backend) verifyHeader(chain consensus.ChainReader, header *types.Heade
 		return consensus.ErrFutureBlock
 	}
 
-	extra, err := types.ExtractQBFTExtra(header)
+	// the block number says which form the header has
+	if header.MixDigest != sb.digest(header.Number.Uint64()) {
+		return errInvalidMixDigest
+	}
+	said, err := types.ReadHeaderValidators(header)
 	if err != nil {
 		return errInvalidExtraDataFormat
 	}
-	if err := sb.voting.VerifyVote(header.Number.Uint64(), extra.Vote); errors.Is(err, valvote.ErrNotActive) {
+	if err := sb.voting.VerifyVote(header.Number.Uint64(), header.Coinbase, said); errors.Is(err, valvote.ErrNotActive) {
 		return errVoteNotSupported
 	} else if err != nil {
 		return err
 	}
 	if header.Nonce != emptyNonce {
 		return errInvalidNonce
-	}
-	if header.MixDigest != types.HotStuffDigest {
-		return errInvalidMixDigest
 	}
 	if header.UncleHash != nilUncleHash {
 		return errInvalidUncleHash
@@ -165,10 +167,6 @@ func (sb *Backend) verifyCascadingFields(chain consensus.ChainReader, header *ty
 	if err != nil {
 		return err
 	}
-	extra, err := types.ExtractQBFTExtra(header)
-	if err != nil {
-		return err
-	}
 	// The validators of the header validate the next block: the ones of the parent, changed by the vote of this header
 	if err := sb.voting.Verify(chain, header, parent, parents); errors.Is(err, valvote.ErrValidators) {
 		return errInconsistentValidatorSet
@@ -178,16 +176,31 @@ func (sb *Backend) verifyCascadingFields(chain consensus.ChainReader, header *ty
 	if err := verifySigner(header, validators); err != nil {
 		return err
 	}
+	if sb.voting.Keyed(number) {
+		return sb.verifyAggregate(chain, header, parent, parents)
+	}
+	extra, err := types.ExtractQBFTExtra(header)
+	if err != nil {
+		return err
+	}
 	return verifyCommittedSeals(header, extra, validators)
 }
 
 // validatorsOf is the validator set which the header names: the one which validates the block after it.
 func validatorsOf(header *types.Header) ([]common.Address, error) {
-	extra, err := types.ExtractQBFTExtra(header)
+	said, err := types.ReadHeaderValidators(header)
 	if err != nil {
 		return nil, err
 	}
-	return extra.Validators, nil
+	return said.Validators, nil
+}
+
+// digest is the mix digest of the header of the block with this number.
+func (sb *Backend) digest(number uint64) common.Hash {
+	if sb.voting.Keyed(number) {
+		return types.HotStuffBLSDigest
+	}
+	return types.HotStuffDigest
 }
 
 // verifySigner checks that the proposer of the block is a validator.
@@ -289,7 +302,7 @@ func (sb *Backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 	chain := consensus.ToChainReader(headerChain)
 	header.Coinbase = sb.address
 	header.Nonce = emptyNonce
-	header.MixDigest = types.HotStuffDigest
+	header.MixDigest = sb.digest(header.Number.Uint64())
 	header.Difficulty = defaultDifficulty
 
 	number := header.Number.Uint64()
@@ -297,12 +310,12 @@ func (sb *Backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 	if parent == nil {
 		return consensus.ErrUnknownAncestor
 	}
-	vote, validators, err := sb.voting.Prepare(chain, parent, sb.address)
+	said, err := sb.voting.Prepare(chain, parent, sb.address)
 	if err != nil {
 		log.Error("HotStuff: no validators for the block after the parent", "err", err)
 		return err
 	}
-	if err := types.SetQBFTExtra(header, &types.QBFTExtra{Validators: validators, Vote: vote, CommittedSeal: [][]byte{}}); err != nil {
+	if err := sb.setExtra(header, said); err != nil {
 		return err
 	}
 
@@ -330,7 +343,12 @@ func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 	number := header.Number.Uint64()
 
 	if _, v := sb.Validators(number).GetByAddress(sb.address); v == nil {
-		sb.logger.Error("Seal, bail out: not a validator", "addr", sb.address.String())
+		// on a chain whose validators vote a node can mine before it is added
+		log := sb.logger.Error
+		if sb.voting.Configured() {
+			log = sb.logger.Debug
+		}
+		log("Seal, bail out: not a validator", "addr", sb.address.String())
 		return nil, errUnauthorized
 	}
 	if parent := chain.GetHeader(header.ParentHash, number-1); parent == nil {
@@ -440,21 +458,45 @@ func (sb *Backend) retrieveSavedValidators(number uint64, chain consensus.ChainR
 }
 
 func (sb *Backend) SealHash(header *types.Header) common.Hash {
-	return header.QBFTHashWithRoundNumber(0)
+	return header.SealHashWithRound(0)
+}
+
+// setExtra writes what the header says into its extra data, without seals, in the form of its digest.
+func (sb *Backend) setExtra(header *types.Header, said *types.HeaderValidators) error {
+	if header.MixDigest != types.HotStuffBLSDigest {
+		return types.SetQBFTExtra(header, &types.QBFTExtra{Validators: said.Validators, Vote: said.Vote, CommittedSeal: [][]byte{}})
+	}
+	extra := &types.BLSExtra{Validators: said.Validators, Keys: said.Keys, Signature: []byte{}, Signers: []byte{}}
+	if v := said.Vote; v != nil {
+		extra.Vote = &types.BLSVote{RecipientAddress: v.RecipientAddress, VoteType: v.VoteType, Key: said.Key, Proof: said.Proof}
+	}
+	return types.SetBLSExtra(header, extra)
 }
 
 // writeCommittedSeals puts the seals and the round into the header of the block.
+// With BLS certificates the seals are two: the aggregate and the bitmap of the signers.
 func writeCommittedSeals(header *types.Header, seals [][]byte, round *big.Int) error {
 	if len(seals) == 0 {
 		return types.ErrEmptyCommittedSeals
+	}
+	if round == nil || !round.IsUint64() || round.Uint64() > math.MaxUint32 {
+		return errInvalidRound
+	}
+	if header.MixDigest == types.HotStuffBLSDigest {
+		if len(seals) != 2 || len(seals[0]) != blst.BLSSignatureLength || len(seals[1]) == 0 {
+			return types.ErrInvalidCommittedSeals
+		}
+		extra, err := types.ExtractBLSExtra(header)
+		if err != nil {
+			return err
+		}
+		extra.Signature, extra.Signers, extra.Round = bytes.Clone(seals[0]), bytes.Clone(seals[1]), uint32(round.Uint64())
+		return types.SetBLSExtra(header, extra)
 	}
 	for _, seal := range seals {
 		if len(seal) != types.BFTExtraSeal {
 			return types.ErrInvalidCommittedSeals
 		}
-	}
-	if round == nil || !round.IsUint64() || round.Uint64() > math.MaxUint32 {
-		return errInvalidRound
 	}
 	extra, err := types.ExtractQBFTExtra(header)
 	if err != nil {

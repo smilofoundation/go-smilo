@@ -35,6 +35,7 @@ import (
 	"github.com/ethereum/go-ethereum/metrics"
 	"gopkg.in/karalabe/cookiejar.v2/collections/prque"
 
+	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -60,6 +61,8 @@ type Backend interface {
 	Verify(istanbul.Proposal) (time.Duration, error)
 	// Sign signs input data with the backend's private key
 	Sign([]byte) ([]byte, error)
+	// Certificates are the BLS keys of the validators of the height, nil before the block of the BLS certificates
+	Certificates(number uint64) (*blscert.Committee, error)
 	// CheckSignature verifies the signature by checking if it's signed by the given validator
 	CheckSignature(data []byte, addr common.Address, sig []byte) error
 	// LastProposal retrieves latest committed proposal and the address of proposer
@@ -71,6 +74,8 @@ type Backend interface {
 	SaveState(data []byte) error
 	LoadState() ([]byte, error)
 	Close() error
+	// Joining is true when the address is not a validator of the height but has an open vote to be added
+	Joining(number uint64, address common.Address) bool
 }
 
 // New creates a HotStuff consensus core
@@ -143,6 +148,9 @@ type core struct {
 
 	roundChangeTimer *time.Timer
 	timerMu          sync.RWMutex
+
+	// cert are the BLS keys of the height, nil while its certificates are lists of signatures (certificate.go)
+	cert *blscert.Committee
 
 	// early are messages of the next height from senders who are not validators yet
 	early valvote.Early
@@ -217,7 +225,7 @@ func sealData(proposal istanbul.Proposal, round *big.Int) ([]byte, error) {
 	if round == nil || !round.IsUint64() || round.Uint64() > math.MaxUint32 {
 		return nil, fmt.Errorf("view %v does not fit the header", round)
 	}
-	h := b.Header().QBFTHashWithRoundNumber(uint32(round.Uint64()))
+	h := b.Header().SealHashWithRound(uint32(round.Uint64()))
 	if h == (common.Hash{}) {
 		// the extra data of the header cannot be read: there is nothing to seal, and a constant would be a seal for all
 		return nil, errors.New("the header of the proposal has no extra data")
@@ -332,11 +340,7 @@ func (c *core) setPending(r *istanbul.Request) {
 func (c *core) decide(block istanbul.Proposal, q *qc) {
 	c.setState(StateDecided)
 	view := c.current.Round()
-	seals := make([][]byte, len(q.Sigs))
-	for i, s := range q.Sigs {
-		seals[i] = bytes.Clone(s)
-	}
-	if err := c.backend.Commit(block, seals, view); err != nil {
+	if err := c.backend.Commit(block, c.sealsOf(q), view); err != nil {
 		c.logger.Warn("Failed to commit the proposal, change view", "err", err)
 		c.nextView()
 	}
@@ -388,6 +392,7 @@ func (c *core) startNewView(view *big.Int) {
 	if newHeight {
 		newView = &istanbul.View{Sequence: new(big.Int).Add(lastProposal.Number(), common.Big1), Round: new(big.Int)}
 		c.valSet = c.backend.Validators(newView.Sequence.Uint64())
+		c.cert = c.certificates(newView.Sequence.Uint64())
 		c.newViews = newSenderViews()
 		c.timeouts = newSenderViews()
 		c.sentNew = nil
@@ -514,7 +519,11 @@ func (c *core) verifyQC(q *qc, block istanbul.Proposal) error {
 	if !q.valid() {
 		return errInvalidQC
 	}
-	if len(q.Sigs) > c.valSet.Size() || len(q.Sigs) < c.quorum() {
+	if c.cert == nil {
+		if len(q.Sigs) > c.valSet.Size() || len(q.Sigs) < c.quorum() || len(q.Signers) != 0 {
+			return errInvalidQC
+		}
+	} else if len(q.Sigs) != 1 || len(q.Signers) != (c.valSet.Size()+7)/8 {
 		return errInvalidQC
 	}
 	// The QC of the COMMIT phase is of this block: checked before the cache, which knows the QC and not the block it is
@@ -523,7 +532,7 @@ func (c *core) verifyQC(q *qc, block istanbul.Proposal) error {
 		return errInvalidQC
 	}
 	for _, sig := range q.Sigs {
-		if len(sig) != types.BFTExtraSeal {
+		if len(sig) != types.BFTExtraSeal && c.cert == nil {
 			return errInvalidQC
 		}
 	}
@@ -539,6 +548,13 @@ func (c *core) verifyQC(q *qc, block istanbul.Proposal) error {
 		}
 	} else {
 		data = voteData(q.Phase, q.View, q.Digest)
+	}
+	if c.cert != nil {
+		if _, err := blscert.VerifyAggregate(c.cert.Keys, c.cert.Message(data), q.Sigs[0], q.Signers, c.quorum()); err != nil {
+			return errInvalidQC
+		}
+		c.remember(cacheKey)
+		return nil
 	}
 	seen := make(map[common.Address]struct{}, len(q.Sigs))
 	for _, sig := range q.Sigs {
@@ -557,11 +573,16 @@ func (c *core) verifyQC(q *qc, block istanbul.Proposal) error {
 		}
 		seen[signer] = struct{}{}
 	}
+	c.remember(cacheKey)
+	return nil
+}
+
+// remember keeps that the QC of the key was checked.
+func (c *core) remember(cacheKey common.Hash) {
 	if len(c.verified) >= maxVerifiedQCs {
 		c.verified = make(map[common.Hash]struct{})
 	}
 	c.verified[cacheKey] = struct{}{}
-	return nil
 }
 
 var errInvalidQC = errors.New("invalid quorum certificate")
@@ -592,6 +613,8 @@ func qcKey(q *qc) common.Hash {
 	buf = append(buf, q.View.Round.Bytes()...)
 	buf = append(buf, 0xff)
 	buf = append(buf, q.Digest[:]...)
+	buf = append(buf, byte(len(q.Signers)>>8), byte(len(q.Signers)))
+	buf = append(buf, q.Signers...)
 	for _, s := range sigs {
 		// each signature with its length: the same bytes cut in other places are another QC
 		buf = append(buf, byte(len(s)>>8), byte(len(s)))

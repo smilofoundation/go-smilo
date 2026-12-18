@@ -2,6 +2,7 @@ package backend
 
 import (
 	"errors"
+	"go-smilo/src/blockchain/smilobft/core"
 	"math/big"
 	"slices"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/rpc"
 )
@@ -20,6 +22,8 @@ func (c *chain) joiner() int {
 	key, _ := crypto.GenerateKey()
 	c.keys = append(c.keys, key)
 	c.addrs = append(c.addrs, crypto.PubkeyToAddress(key.PublicKey))
+	secret, _ := blst.RandKey()
+	c.secrets = append(c.secrets, secret)
 	return len(c.keys) - 1
 }
 
@@ -66,7 +70,7 @@ func TestValidatorsChangeByVote(t *testing.T) {
 	c := newChainWith(t, 4, voting(2))
 	fifth := c.joiner()
 	api := &API{chain: consensus.ToChainReader(c.chain), hotstuff: c.engine}
-	if err := api.Propose(c.addrs[fifth], true); err != nil {
+	if err := api.Propose(c.addrs[fifth], true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	all := []int{0, 1, 2}
@@ -109,7 +113,7 @@ func TestValidatorsChangeByVote(t *testing.T) {
 
 	// and out again: three of five
 	api.Discard(c.addrs[fifth])
-	if err := api.Propose(c.addrs[fifth], false); err != nil {
+	if err := api.Propose(c.addrs[fifth], false, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, proposer := range []int{0, 1, 2} {
@@ -180,7 +184,12 @@ func TestSealedBlockIsNotReorged(t *testing.T) {
 			block := c.by(t, parent, 3)
 			blk := sealed(t, block, c.seals(block, 0, 1, 2, 3), 0)
 			side = append(side, blk)
-			if _, err := c.chain.InsertChain(types.Blocks{blk}); err != nil {
+			// the block which makes the other chain the longer one is refused with an error where the sealed block stays
+			var want error
+			if keeps && i == 1 {
+				want = core.ErrDropsSealedBlock
+			}
+			if _, err := c.chain.InsertChain(types.Blocks{blk}); !errors.Is(err, want) {
 				t.Fatalf("%s: side block %d: %v", name, i, err)
 			}
 			parent = blk
