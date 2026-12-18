@@ -83,9 +83,24 @@ func (c *core) sendPropose(proposal istanbul.Proposal, justify *qc) {
 	if justify != nil {
 		j = []*qc{justify}
 	}
+	seq, view := c.current.Sequence().Uint64(), c.current.Round().Uint64()
+	if c.silent(seq) {
+		return
+	}
+	// one block per view: the proposal is on disk before it leaves, and a restart does not lead the view with another one
+	if c.proposed.Hash != (common.Hash{}) && c.proposed.View >= view {
+		return
+	}
 	payload, err := Encode(&proposeMsg{View: c.currentView(), Proposal: proposal, Justify: j})
 	if err != nil {
 		c.logger.Error("Failed to encode", "view", c.currentView())
+		return
+	}
+	previous := c.proposed
+	c.proposed = proposedRecord{View: view, Hash: proposal.Hash()}
+	if err := c.persist(); err != nil {
+		c.logger.Error("Failed to save the safety data: no proposal", "err", err)
+		c.proposed = previous
 		return
 	}
 	c.sentPropose = true

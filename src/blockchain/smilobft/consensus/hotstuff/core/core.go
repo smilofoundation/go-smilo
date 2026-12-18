@@ -129,8 +129,12 @@ type core struct {
 	lockedQC     *qc
 	lockedBlock  istanbul.Proposal
 	voted        votedRecord
+	// proposed is the last proposal of this validator at the height: it is on disk before the PROPOSE leaves
+	proposed proposedRecord
 	// silentHeight is the height this validator does not vote at: its safety data could not be read after a restart
 	silentHeight uint64
+	// recordedHeight is the height of a safety record which is above the chain: below it this validator is silent
+	recordedHeight uint64
 
 	newViews *senderViews // the NEW-VIEW messages of this height by view and sender (for the leader)
 	timeouts *senderViews // the TIMEOUT messages, by view and sender (view synchronisation)
@@ -166,6 +170,12 @@ type votedRecord struct {
 	View   uint64
 	Phase  uint64
 	Hash   common.Hash
+}
+
+// proposedRecord is the last proposal of this validator at the height: it never leads a view with a second block.
+type proposedRecord struct {
+	View uint64
+	Hash common.Hash
 }
 
 // maxVerifiedQCs bounds the cache of the QCs which were checked (a height has a few hundred).
@@ -363,6 +373,7 @@ func (c *core) startNewView(view *big.Int) {
 		c.sentNew = nil
 		c.prepareQC, c.prepareBlock, c.lockedQC, c.lockedBlock = nil, nil, nil, nil
 		c.voted = votedRecord{Height: newView.Sequence.Uint64()}
+		c.proposed = proposedRecord{}
 		c.verified = make(map[common.Hash]struct{})
 		// a restart in the middle of the height: what was voted, the QC and the lock come back, and the validator
 		// starts in a view above the last one it voted in

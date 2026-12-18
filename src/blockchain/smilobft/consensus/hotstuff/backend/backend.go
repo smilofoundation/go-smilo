@@ -23,6 +23,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -37,6 +38,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul/validator"
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/ethdb"
@@ -53,8 +55,9 @@ const (
 const DefaultMaxTimeout = 60
 
 // New creates the HotStuff engine: the Ethereum side of the core. The settings are the ones of the chain config, with the
-// defaults of the engine where the genesis has none.
-func New(chainConfig *params.HotStuffConfig, privateKey *ecdsa.PrivateKey, db ethdb.Database, vmConfig *vm.Config, statePath string) *Backend {
+// defaults of the engine where the genesis has none. statePath is the file of the safety data of the validator ("" keeps it
+// in memory: tests). New refuses a validator which has blocks and lost that file (see checkSafety).
+func New(chainConfig *params.HotStuffConfig, privateKey *ecdsa.PrivateKey, db ethdb.Database, vmConfig *vm.Config, statePath string) (*Backend, error) {
 	config := &istanbul.Config{
 		RequestTimeout:       istanbul.DefaultConfig.RequestTimeout,
 		MaxTimeout:           DefaultMaxTimeout,
@@ -88,8 +91,81 @@ func New(chainConfig *params.HotStuffConfig, privateKey *ecdsa.PrivateKey, db et
 		vmConfig:         vmConfig,
 		statePath:        statePath,
 	}
+	if statePath != "" {
+		if err := backend.checkSafety(); err != nil {
+			return nil, err
+		}
+	}
 	backend.core = hsCore.New(backend, backend.config)
-	return backend
+	return backend, nil
+}
+
+// rejoinFile, next to the safety file, lets a validator which lost that file (or whose chain went back below it) start
+// with an empty one, at the risk of the operator. It works once: the engine removes it.
+const rejoinFile = "hotstuff-rejoin"
+
+// ErrLostSafety is returned when the chain has blocks and the safety data of a validator is gone: it could vote twice.
+var ErrLostSafety = errors.New("hotstuff: the chain has blocks, but the safety data of this validator (what it voted, its lock) is missing. " +
+	"Restore the file \"hotstuff-safety\" of the data directory; if the operator accepts the risk, create the empty file \"hotstuff-rejoin\" next to it and start again")
+
+// checkSafety runs before the engine starts. A validator which has blocks in its database and no safety file has lost it.
+// Any other node without the file gets an empty one now, so that a later loss shows: that is the validator which starts
+// for the first time and syncs before it votes, and the node which is not a validator. A data directory which was removed
+// as a whole can not be told from a new one.
+func (sb *Backend) checkSafety() error {
+	rejoin := filepath.Join(filepath.Dir(sb.statePath), rejoinFile)
+	if _, err := os.Stat(rejoin); err == nil {
+		sb.logger.Warn("HotStuff: the file hotstuff-rejoin is there: this validator starts with empty safety data, and can vote again for what it voted before")
+		if err := sb.SaveState(hsCore.EmptyRecord()); err != nil {
+			return err
+		}
+		if err := os.Remove(rejoin); err != nil {
+			return err
+		}
+		return syncDir(filepath.Dir(rejoin))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if _, err := os.Stat(sb.statePath); err == nil {
+		return nil // what is in it is for the core to judge
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	lost, err := sb.validatorWithBlocks()
+	if err != nil {
+		return err
+	}
+	if lost {
+		return ErrLostSafety
+	}
+	return sb.SaveState(hsCore.EmptyRecord())
+}
+
+// validatorWithBlocks is true when the head of the database is above the genesis and names this node as a validator.
+func (sb *Backend) validatorWithBlocks() (bool, error) {
+	if sb.db == nil {
+		return false, nil
+	}
+	hash := rawdb.ReadHeadBlockHash(sb.db)
+	if hash == (common.Hash{}) {
+		return false, nil // a database without a chain
+	}
+	number, ok := rawdb.ReadHeaderNumber(sb.db, hash)
+	if ok && number == 0 {
+		return false, nil
+	}
+	var header *types.Header
+	if ok {
+		header = rawdb.ReadHeader(sb.db, hash, number)
+	}
+	if header == nil {
+		return false, errors.New("hotstuff: the header of the head of the chain can not be read")
+	}
+	validators, err := validatorsOf(header)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(validators, sb.address), nil
 }
 
 // ----------------------------------------------------------------------------
@@ -415,7 +491,11 @@ func writeFileSynced(path string, data []byte) error {
 		return err
 	}
 	// the rename itself is on disk too
-	dir, err := os.Open(filepath.Dir(path))
+	return syncDir(filepath.Dir(path))
+}
+
+func syncDir(path string) error {
+	dir, err := os.Open(path)
 	if err != nil {
 		return err
 	}

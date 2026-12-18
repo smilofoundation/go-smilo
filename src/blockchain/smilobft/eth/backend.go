@@ -623,7 +623,7 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 		if safety == "" {
 			log.Warn("HotStuff: the node has no data directory, so the safety data of the validator (what it voted, the lock) is kept in memory only: a restart in the middle of a height can make it vote twice")
 		}
-		return hotstuffBackend.New(chainConfig.HotStuff, stack.GetNodeKey(), db, vmConfig, safety), nil
+		return hotstuffBackend.New(chainConfig.HotStuff, stack.GetNodeKey(), db, vmConfig, safety)
 	}
 	if chainConfig.MonadBFT != nil {
 		log.Warn("MonadBFT Consensus activated, will set it up", "chainConfig.MonadBFT", chainConfig.MonadBFT)

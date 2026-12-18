@@ -30,8 +30,8 @@ import (
 func (c *core) vote(phase uint64) bool {
 	view := c.current.Round().Uint64()
 	seq := c.current.Sequence().Uint64()
-	if c.silentHeight == seq {
-		return false // the safety data of this height was lost: this validator waits the height out
+	if c.silent(seq) {
+		return false // the safety data of this height was lost, or is of a higher one: this validator waits
 	}
 	if c.voted.Height == seq && (c.voted.View > view || (c.voted.View == view && c.voted.Phase >= phase)) {
 		return false

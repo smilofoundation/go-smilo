@@ -17,24 +17,43 @@
 package core
 
 import (
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/rlp"
 
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
-// The safety data of the height is written before a vote leaves the process: the last vote (height, view, phase, hash), the
-// prepare QC with its block and the lock with its block. A validator which forgot them could vote twice in a view (which
-// breaks the argument that two quorums share an honest validator) or vote against its lock.
+// The safety data of the height is written before a vote or a proposal leaves the process: the last vote (height, view,
+// phase, hash), the prepare QC with its block, the lock with its block and the last proposal. A validator which forgot them
+// could vote twice in a view (which breaks the argument that two quorums share an honest validator), vote against its lock,
+// or lead a view with a second block.
 type record struct {
 	Voted        votedRecord
 	PrepareQC    []*qc
 	PrepareBlock []byte
 	LockedQC     []*qc
 	LockedBlock  []byte
+	Proposed     proposedRecord `rlp:"optional"` // a record of a release before it has none
+}
+
+// EmptyRecord is the safety data of a validator which has voted for nothing. The engine writes it when a validator starts
+// for the first time, so that a file which is missing later is known to be lost.
+func EmptyRecord() []byte {
+	data, err := rlp.EncodeToBytes(&record{PrepareQC: []*qc{}, LockedQC: []*qc{}})
+	if err != nil {
+		panic(err) // plain values
+	}
+	return data
+}
+
+// silent is true for a height this validator neither votes nor proposes at: its safety data could not be read, or it is of
+// a higher height than this one (the head of the chain went back).
+func (c *core) silent(height uint64) bool {
+	return c.silentHeight == height || height < c.recordedHeight
 }
 
 func (c *core) persist() error {
-	r := record{Voted: c.voted, PrepareQC: []*qc{}, LockedQC: []*qc{}}
+	r := record{Voted: c.voted, PrepareQC: []*qc{}, LockedQC: []*qc{}, Proposed: c.proposed}
 	// the QCs are kept with their blocks when there are blocks; a QC alone is kept too: the lock is the QC, the block is
 	// what the next leader needs
 	if c.prepareQC != nil {
@@ -65,8 +84,9 @@ func (c *core) persist() error {
 }
 
 // restore brings back what was saved for the height after a restart, and says in which view to start: above the last view
-// this validator voted in. When there is a file and it cannot be read, or it holds a QC which is not one, the validator
-// has lost what it needs to vote safely, and it does not vote at this height.
+// this validator voted or proposed in. When there is a file and it cannot be read, or it holds a QC which is not one, the
+// validator has lost what it needs to vote safely, and it does not vote at this height. A record of a higher height stays as
+// it is, and the validator waits until the chain is at that height again.
 func (c *core) restore(height uint64) (uint64, bool) {
 	// A safety file which could not be read at an earlier height is of no use any more: the block of that height is
 	// decided, and what it said does not matter. It is written over, or this validator would stay silent for ever (it only
@@ -87,7 +107,7 @@ func (c *core) restore(height uint64) (uint64, bool) {
 		return 0, false
 	}
 	if data == nil {
-		return 0, false // no file: a validator which starts for the first time
+		return 0, false // no file: a chain without a data directory (tests): the engine writes one at the first start
 	}
 	if len(data) == 0 {
 		// a file of no bytes is not one which this node wrote (it writes a record whole or leaves the old one)
@@ -101,6 +121,11 @@ func (c *core) restore(height uint64) (uint64, bool) {
 		c.silentHeight = height
 		return 0, false
 	}
+	if r.Voted.Height > height {
+		c.recordedHeight = r.Voted.Height
+		c.logger.Error("The safety data is of a higher height than the chain (the head went back): this validator neither votes nor proposes until the chain is at that height again", "height", height, "recorded", r.Voted.Height)
+		return 0, false
+	}
 	if r.Voted.Height != height {
 		return 0, false
 	}
@@ -111,7 +136,7 @@ func (c *core) restore(height uint64) (uint64, bool) {
 			return 0, false
 		}
 	}
-	c.voted = r.Voted
+	c.voted, c.proposed = r.Voted, r.Proposed
 	decode := func(raw []byte, q *qc) *types.Block {
 		var b types.Block
 		if len(raw) == 0 || rlp.DecodeBytes(raw, &b) != nil || b.Hash() != q.Digest {
@@ -132,5 +157,12 @@ func (c *core) restore(height uint64) (uint64, bool) {
 			c.lockedBlock = b
 		}
 	}
-	return r.Voted.View + 1, true
+	floor := uint64(0)
+	if r.Voted.Phase != 0 {
+		floor = r.Voted.View + 1
+	}
+	if r.Proposed.Hash != (common.Hash{}) && r.Proposed.View >= floor {
+		floor = r.Proposed.View + 1
+	}
+	return floor, true
 }

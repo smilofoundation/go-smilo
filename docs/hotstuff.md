@@ -27,7 +27,7 @@ The genesis is the one of QBFT, with the key `hotstuff` and the digest of HotStu
 - Every validator starts with `--mine` and its key as the node key.
 - **The validators have to be peers of each other** (static or trusted peers, a full mesh): the votes go to the leader only, and are not passed on. A vote to a validator which is not a peer is lost, and the view changes.
 - The messages go over the capability `hotstuff/1`.
-- The safety data (below) is the file `hotstuff-safety` in the data directory of the node. Do not delete it while the node is a validator. If the file exists and cannot be read, the validator does not vote at that height (it votes again at the next one). A node without a data directory keeps it in memory only, and says so in its log.
+- The safety data (below) is the file `hotstuff-safety` in the data directory of the node. Do not delete it while the node is a validator, see "A lost or stale safety file".
 
 ## How it works
 
@@ -48,8 +48,21 @@ TIMEOUT    (timeout) replica -> all: the view it entered
 - After a view change the leader waits for a quorum of NEW-VIEW messages and proposes the block of the highest prepare QC among them (with the QC), or its own block if there is none. A QC has a hash only, so the NEW-VIEW has the block with it.
 - A validator which sees `F+1` TIMEOUT messages for views above its own goes to the smallest of them: at least one honest validator timed out there.
 - A proposal is executed before a validator votes for it. A block which is proposed for the first time names its leader as the coinbase; one which is proposed again keeps the coinbase of its first leader.
-- **Safety data.** Before a vote leaves the process the validator writes what it voted (height, view, phase, hash), its prepare QC with the block and its lock with the block, to a file (written, flushed, renamed over the old one). If it cannot, it does not vote. After a restart it takes them back and starts in a view above the last it voted in, so it never votes twice in a view.
+- **Safety data.** Before a vote or a proposal leaves the process the validator writes it to a file: what it voted (height, view, phase, hash), its prepare QC with the block, its lock with the block, and what it proposed (view, hash). The file is written, flushed and renamed over the old one. If it cannot be written, nothing is sent. After a restart the validator takes it back and starts in a view above the last it voted or proposed in, so it never votes twice in a view and never leads a view with two blocks.
 - The views are bounded: a view above 2^32-1 is refused, a validator has at most eight NEW-VIEW and TIMEOUT messages of a height kept, a QC has at most one signature of each validator.
+
+## A lost or stale safety file
+
+A validator which forgot what it voted can vote again, and with one faulty validator among four that is enough to commit two blocks of one height. The node does this about it:
+
+- **The file is gone, the chain has blocks, and the node is a validator of the head:** the node does not start (`hotstuff: the chain has blocks, but the safety data of this validator ... is missing`). Restore the data directory. If there is nothing to restore, and the operator accepts the risk, create the empty file `hotstuff-rejoin` next to where `hotstuff-safety` belongs (`<datadir>/geth/`) and start again. It works once: the node removes it.
+- **A node which starts without the file** otherwise (a new validator at the genesis, a node which is not a validator) writes an empty one, so a later loss shows.
+- **The file is of a higher height than the chain** (the head went back: a crash without archive mode, a copy of older chain data, `debug.setHead`): the validator neither votes nor proposes until the chain is at that height again, and leaves the file as it is. If more than a third of the validators are in this state at once the chain stops, because nobody else can decide the heights again. `hotstuff-rejoin` is the way out here too.
+- **The file exists and cannot be read:** the validator does not vote or propose at that height, and writes a new one at the next.
+- **The whole data directory is removed or restored from an old copy:** this can not be seen by the node, when the chain data went back with the file. Do not start a validator from an old copy of its data directory.
+- A node without a data directory keeps the safety data in memory only, and says so in its log.
+
+**Upgrading a running chain:** a validator which has not voted since the chain started (it has no file) does not start with this release, once. Create `hotstuff-rejoin` for it.
 
 ## What it is not
 
@@ -65,5 +78,5 @@ TIMEOUT    (timeout) replica -> all: the view it entered
 ## Tests
 
 - `consensus/hotstuff/core`: networks of 1, 4, 5 and 7 validators with real signatures: the happy path, a silent leader, a locked block which the next leader must propose again, a prepare QC with no lock, a proposal which does not verify, an equivocating leader, and one by one: the safeNode rule (including the justification for another block), the justification, the coinbase, the QC checks, the votes, the leader's NEW-VIEW handling, the safety data (a vote is not sent when it cannot be saved, a restart keeps the lock and the last vote), the timeouts and the bounds. Each rule was removed by hand to see that a test fails.
-- `consensus/hotstuff/backend`: the proposal is executed, the header rules on a real chain, the safety file, the send to the leader.
+- `consensus/hotstuff/backend`: the proposal is executed, the header rules on a real chain, the safety file, the refusal of a validator which lost it, the send to the leader.
 - `consensus/e2e`: four `geth` processes.

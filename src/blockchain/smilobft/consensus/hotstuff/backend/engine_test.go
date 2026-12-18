@@ -17,6 +17,7 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"errors"
@@ -32,11 +33,13 @@ import (
 	elog "github.com/ethereum/go-ethereum/log"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	hsCore "go-smilo/src/blockchain/smilobft/consensus/hotstuff/core"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
+	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/triedb"
 )
@@ -75,7 +78,11 @@ func newChain(t *testing.T, n int) *chain {
 	genesis.ExtraData = header.Extra
 
 	db := rawdb.NewMemoryDatabase()
-	c.engine = New(cfg.HotStuff, c.keys[0], db, &vm.Config{}, "")
+	engine, err := New(cfg.HotStuff, c.keys[0], db, &vm.Config{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.engine = engine
 	genesis.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	bc, err := core.NewBlockChain(db, nil, genesis.Config, c.engine, vm.Config{}, nil, nil, nil, nil)
 	if err != nil {
@@ -525,9 +532,9 @@ func TestSafetyDataFile(t *testing.T) {
 	c := newChain(t, 4)
 	path := filepath.Join(t.TempDir(), "hotstuff-safety")
 	cfg := &params.HotStuffConfig{BlockPeriod: 1}
-	first := New(cfg, c.keys[0], rawdb.NewMemoryDatabase(), &vm.Config{}, path)
-	if data, err := first.LoadState(); data != nil || err != nil {
-		t.Fatalf("nothing saved yet: %v %v", data, err)
+	first := newAt(t, cfg, c.keys[0], rawdb.NewMemoryDatabase(), path)
+	if data, err := first.LoadState(); err != nil || !bytes.Equal(data, hsCore.EmptyRecord()) {
+		t.Fatalf("the first start writes an empty record: %x %v", data, err)
 	}
 	if err := first.SaveState([]byte("one")); err != nil {
 		t.Fatal(err)
@@ -536,7 +543,7 @@ func TestSafetyDataFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	// another run of the node
-	second := New(cfg, c.keys[0], rawdb.NewMemoryDatabase(), &vm.Config{}, path)
+	second := newAt(t, cfg, c.keys[0], rawdb.NewMemoryDatabase(), path)
 	if data, err := second.LoadState(); err != nil || string(data) != "two" {
 		t.Fatalf("read back %q %v, want the last one", data, err)
 	}
@@ -544,12 +551,17 @@ func TestSafetyDataFile(t *testing.T) {
 	if err := os.WriteFile(path+".tmp", []byte("half"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	third := New(cfg, c.keys[0], rawdb.NewMemoryDatabase(), &vm.Config{}, path)
+	third := newAt(t, cfg, c.keys[0], rawdb.NewMemoryDatabase(), path)
 	if data, _ := third.LoadState(); string(data) != "two" {
 		t.Fatalf("the temporary file was taken for the data: %q", data)
 	}
 	// an unwritable place is an error: no vote is sent after it
-	bad := New(cfg, c.keys[0], rawdb.NewMemoryDatabase(), &vm.Config{}, filepath.Join(t.TempDir(), "no", "such", "dir", "file"))
+	missing := filepath.Join(t.TempDir(), "no", "such", "dir", "file")
+	if _, err := New(cfg, c.keys[0], rawdb.NewMemoryDatabase(), &vm.Config{}, missing); err == nil {
+		t.Fatal("a node started with a safety file which can not be written")
+	}
+	bad := newAt(t, cfg, c.keys[0], rawdb.NewMemoryDatabase(), filepath.Join(t.TempDir(), "hotstuff-safety"))
+	bad.statePath = missing
 	if err := bad.SaveState([]byte("x")); err == nil {
 		t.Fatal("a save into a directory which does not exist went well")
 	}
@@ -565,4 +577,13 @@ func TestOtherEnginesDigestIsRefused(t *testing.T) {
 	if err := c.verify(sealed(t, b, c.seals(b, 0, 0, 1, 2), 0)); !errors.Is(err, errInvalidMixDigest) {
 		t.Fatalf("a QBFT header: %v", err)
 	}
+}
+
+func newAt(t *testing.T, cfg *params.HotStuffConfig, key *ecdsa.PrivateKey, db ethdb.Database, path string) *Backend {
+	t.Helper()
+	b, err := New(cfg, key, db, &vm.Config{}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
