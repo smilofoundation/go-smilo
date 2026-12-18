@@ -1,6 +1,6 @@
 # Chained HotStuff consensus
 
-**TLDR:** `chainedhotstuff` is a proof of authority engine with a fixed set of validators and deterministic finality: a block is proposed in every round by the leader of the round, certified by the votes of a quorum (a quorum certificate, QC) which go to the leader of the next round, and committed when the two blocks after it, of the two next rounds, are certified too (the 3-chain rule). It is the chained form of HotStuff (Yin, Malkhi, Reiter, Gueta, Abraham, PODC 2019, [arXiv 1803.05069](https://arxiv.org/abs/1803.05069)). It is chosen by the `chainedhotstuff` key of the genesis config. **For a new chain [Jolteon](jolteon.md) commits one block sooner with the same messages:** use this engine when the rules of the HotStuff paper are what you need. Not built: BLS aggregation, validator votes, accountability (see "What is not done").
+**TLDR:** `chainedhotstuff` is a proof of authority engine with a fixed set of validators and deterministic finality: a block is proposed in every round by the leader of the round, certified by the votes of a quorum (a quorum certificate, QC) which go to the leader of the next round, and committed when the two blocks after it, of the two next rounds, are certified too (the 3-chain rule). It is the chained form of HotStuff (Yin, Malkhi, Reiter, Gueta, Abraham, PODC 2019, [arXiv 1803.05069](https://arxiv.org/abs/1803.05069)). It is chosen by the `chainedhotstuff` key of the genesis config. **For a new chain [Jolteon](jolteon.md) commits one block sooner with the same messages:** use this engine when the rules of the HotStuff paper are what you need. It has fixed validators, certificates which are lists of signatures and no evidence of faults, as the other chained engines do (see "What is not done").
 
 ## Switch it on
 
@@ -59,6 +59,8 @@ The safety data has the round, what was voted and timed out, the lock, the QC th
 The node writes the state of its chain to disk now and then: **use `--gcmode archive`**, else a crash can bring the head back (see [Jolteon](jolteon.md), "Crash and restart").
 
 ## What is not done
+
+The first three are open for the whole chained family, with [Jolteon](jolteon.md) (issue #218).
 
 - **BLS aggregate QCs.** A QC is the list of the signatures, as large as the quorum. The basic [HotStuff](hotstuff.md) engine has BLS certificates, this one does not.
 - **No change of the validators.** The validators of the genesis are the network for good.
