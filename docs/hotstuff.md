@@ -84,6 +84,28 @@ From the block `bls-block` on, the votes are BLS signatures and a certificate is
 
 The messages between validators keep their ECDSA signature (it says who sent them); the vote inside is the BLS signature, and a leader signs its proposal with its BLS key too.
 
+## Evidence against faulty validators
+
+On a chain with BLS certificates, from `bls-block` on, a node keeps the proof when it sees a validator sign two things where an honest one signs one:
+
+```
+hotstuff.getEvidence()     // on the console or over RPC, newest last
+```
+
+- `proposal`: a leader proposed two blocks in one view.
+- `vote`: a validator voted for two blocks in one phase of a view.
+- `certificate`: two certificates of one phase of a view; who signed both is named.
+
+Each entry has the two signatures and what is needed to check them against the validators' keys of that height (`Evidence.Check` in `consensus/hotstuff/core`), so it proves the fault to someone who did not see it. **Nothing is done to the validator:** no penalty, no automatic removal. The others can [vote it out](validator-voting.md).
+
+What it does not catch:
+
+- Only what reaches this node. Proposals are passed on, so most validators see both; votes go to the leader, so a double vote is seen only by the leader, and only if both reach it in the view.
+- A double COMMIT vote is checked only when the node has the other block.
+- Signatures of different views are not compared: voting for two blocks in two views is allowed (the lock decides).
+- A validator which ran two nodes with one key, or started again with `hotstuff-rejoin`, can produce true evidence against itself. It did sign both.
+- The node keeps at most 256 entries, 16 naming the same validators.
+
 ## A lost or stale safety file
 
 A validator which forgot what it voted can vote again, and with one faulty validator among four that is enough to commit two blocks of one height. The node does this about it:
@@ -106,7 +128,7 @@ A validator which forgot what it voted can vote again, and with one faulty valid
 - The validators cannot come from a contract ([votes](validator-voting.md) can change them).
 - Votes do not name the chain id: a vote signs the phase, the height, the view and the hash of a block, and the hash covers the parent, so it is a vote of this chain only. BLS votes name the chain id and the genesis too.
 - Without `bls-block` votes are ECDSA signatures in a list, not a BLS aggregate: a QC is `Q` signatures of 65 bytes, as the seals of the header.
-- No accountability, no interoperability with other HotStuff software (the messages and the header are Smilo's own).
+- No penalty for a faulty validator: with BLS certificates there is [evidence](#evidence-against-faulty-validators), without them there is none. No interoperability with other HotStuff software (the messages and the header are Smilo's own).
 - A partial mesh costs time and messages: each hop adds a delay, and what is passed on is sent once by each validator to its peers. A validator passes on one message of a sender for each kind, view and phase, for the height it is at and up to eight views ahead.
 - A block is executed once for the vote, once when it is inserted, and once more by the leader which built it.
 - A large block is sent in every NEW-VIEW which has its QC: the leader receives `Q` of them.
@@ -115,4 +137,4 @@ A validator which forgot what it voted can vote again, and with one faulty valid
 
 - `consensus/hotstuff/core`: networks of 1, 4, 5 and 7 validators with real signatures: the happy path, a silent leader, a locked block which the next leader must propose again, a prepare QC with no lock, a proposal which does not verify, an equivocating leader, and one by one: the safeNode rule (including the justification for another block), the justification, the coinbase, the QC checks, the votes, the leader's NEW-VIEW handling, the safety data (a vote is not sent when it cannot be saved, a restart keeps the lock and the last vote), the timeouts and the bounds. Each rule was removed by hand to see that a test fails.
 - `consensus/hotstuff/backend`: the proposal is executed, the header rules on a real chain, the safety file, the refusal of a validator which lost it, the send to the leader.
-- `consensus/e2e`: four `geth` processes, also connected in a line (every height decided in view zero, whoever leads); a leader which is killed after it saved its proposal and before it sent it, a validator which is killed after it saved its COMMIT vote with one other validator down (a `geth` built with the tag `faulty`, `HOTSTUFF_CRASH`), and a chain which switches to BLS certificates and votes a validator in with its key. The first of the two fails when the saved proposal is ignored: the restarted leader then decides the height in view zero.
+- `consensus/e2e`: four `geth` processes, also connected in a line (every height decided in view zero, whoever leads); a leader which is killed after it saved its proposal and before it sent it, a validator which is killed after it saved its COMMIT vote with one other validator down (a `geth` built with the tag `faulty`, `HOTSTUFF_CRASH`), a chain which switches to BLS certificates and votes a validator in with its key, and a leader which proposes two blocks in one view, whose proof the others show over RPC. The first of the two fails when the saved proposal is ignored: the restarted leader then decides the height in view zero.

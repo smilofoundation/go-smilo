@@ -74,6 +74,8 @@ type Backend interface {
 	SaveState(data []byte) error
 	LoadState() ([]byte, error)
 	Close() error
+	// Evidence takes the proof that a validator signed two things where one is allowed
+	Evidence(e *Evidence)
 	// Joining is true when the address is not a validator of the height but has an open vote to be added
 	Joining(number uint64, address common.Address) bool
 }
@@ -81,6 +83,7 @@ type Backend interface {
 // New creates a HotStuff consensus core
 func New(backend Backend, config *istanbul.Config) Engine {
 	c := &core{
+		seen:               newSeen(),
 		config:             config,
 		address:            backend.Address(),
 		state:              StateAcceptRequest,
@@ -148,6 +151,8 @@ type core struct {
 
 	roundChangeTimer *time.Timer
 	timerMu          sync.RWMutex
+
+	seen seen // what was signed at this height, to find two signatures where one is allowed (evidence.go)
 
 	// cert are the BLS keys of the height, nil while its certificates are lists of signatures (certificate.go)
 	cert *blscert.Committee
@@ -393,6 +398,7 @@ func (c *core) startNewView(view *big.Int) {
 		newView = &istanbul.View{Sequence: new(big.Int).Add(lastProposal.Number(), common.Big1), Round: new(big.Int)}
 		c.valSet = c.backend.Validators(newView.Sequence.Uint64())
 		c.cert = c.certificates(newView.Sequence.Uint64())
+		c.seen = newSeen()
 		c.newViews = newSenderViews()
 		c.timeouts = newSenderViews()
 		c.sentNew = nil
@@ -554,6 +560,7 @@ func (c *core) verifyQC(q *qc, block istanbul.Proposal) error {
 			return errInvalidQC
 		}
 		c.remember(cacheKey)
+		c.sawCertificate(q)
 		return nil
 	}
 	seen := make(map[common.Address]struct{}, len(q.Sigs))

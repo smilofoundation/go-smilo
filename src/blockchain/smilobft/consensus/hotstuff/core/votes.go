@@ -78,7 +78,13 @@ func (c *core) handleVote(msg *message, src istanbul.Validator) error {
 		return errIgnored
 	}
 	proposal := c.current.Proposal()
-	if v.Phase < phasePrepare || v.Phase > phaseCommit || v.Digest != proposal.Hash() {
+	if v.Phase < phasePrepare || v.Phase > phaseCommit {
+		return errInconsistentSubject
+	}
+	if v.Digest != proposal.Hash() {
+		if c.cert != nil {
+			c.sawStray(v.Phase, v.Digest, msg.Address, msg.CommittedSeal)
+		}
 		return errInconsistentSubject
 	}
 	data, err := signData(v.Phase, v.View, proposal)
@@ -95,6 +101,9 @@ func (c *core) handleVote(msg *message, src istanbul.Validator) error {
 		c.votes[v.Phase] = make(map[common.Address][]byte)
 	}
 	c.votes[v.Phase][msg.Address] = common.CopyBytes(msg.CommittedSeal)
+	if c.cert != nil {
+		c.compareVotes(v.Phase, msg.Address)
+	}
 
 	if len(c.votes[v.Phase]) >= c.quorum() && !c.qcSent[v.Phase] {
 		c.qcSent[v.Phase] = true
@@ -126,6 +135,10 @@ func (c *core) handleQC(msg *message, src istanbul.Validator) error {
 	}
 	proposal := c.current.Proposal()
 	if q.Digest != proposal.Hash() {
+		// a certificate for another block: when it verifies it may prove with the one before that validators voted twice
+		if c.cert != nil {
+			_ = c.verifyQC(q, c.blockOf(q.Digest))
+		}
 		return errInconsistentSubject
 	}
 	// a QC of a phase which this validator went through already is not verified again (only the leader makes them,

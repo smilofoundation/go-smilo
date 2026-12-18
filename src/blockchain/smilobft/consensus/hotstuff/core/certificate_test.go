@@ -64,6 +64,9 @@ func TestCertificates(t *testing.T) {
 				if len(c.seals) != 2 || len(c.seals[0]) != 96 || len(c.seals[1]) != (n+7)/8 {
 					t.Fatalf("%d validators, node %d, block %d: seals %d", n, i, number, len(c.seals))
 				}
+				if len(b.evidence) != 0 {
+					t.Fatalf("evidence against honest validators: %+v", b.evidence[0])
+				}
 				cert, _ := sys.certOf(i, number)
 				data, err := sealData(c.proposal, new(big.Int).SetUint64(c.round))
 				if err != nil {

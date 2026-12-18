@@ -33,3 +33,9 @@ func TestVotingModules(t *testing.T) {
 		}
 	}
 }
+
+func TestEvidenceInTheConsole(t *testing.T) {
+	if !strings.Contains(Modules["hotstuff"], "call: 'hotstuff_getEvidence'") || strings.Contains(Modules["qbft"], "getEvidence") {
+		t.Fatal("getEvidence is a method of the hotstuff module")
+	}
+}

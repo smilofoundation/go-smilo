@@ -24,6 +24,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
+	hsCore "go-smilo/src/blockchain/smilobft/consensus/hotstuff/core"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 	"go-smilo/src/blockchain/smilobft/params"
@@ -87,6 +88,18 @@ func (api *API) Propose(address common.Address, add bool, key, proof *hexutil.By
 		return errors.New("this chain has BLS certificates: propose(address, true, key, proof), with what hotstuff.blsKey gives on the new validator")
 	}
 	return api.hotstuff.voting.Propose(address, add, k, p)
+}
+
+// GetEvidence is what this node saw of validators which signed two things where one is allowed, newest last
+// (chains with BLS certificates).
+func (api *API) GetEvidence() ([]*hsCore.Evidence, error) {
+	api.hotstuff.evidenceMu.Lock()
+	defer api.hotstuff.evidenceMu.Unlock()
+	all, err := api.hotstuff.readEvidence()
+	if all == nil {
+		all = []*hsCore.Evidence{}
+	}
+	return all, err
 }
 
 // BlsKey is the BLS key of this node and the proof that it holds it, for "bls-keys" of the genesis config and for Propose.

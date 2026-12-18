@@ -1263,7 +1263,8 @@ func votingJs(engine string) string {
 	if engine == "hotstuff" {
 		more = `
 		new web3._extend.Method({name: 'proposeWithKey', call: 'hotstuff_propose', params: 4}),
-		new web3._extend.Method({name: 'blsKey', call: 'hotstuff_blsKey', params: 0}),`
+		new web3._extend.Method({name: 'blsKey', call: 'hotstuff_blsKey', params: 0}),
+		new web3._extend.Method({name: 'getEvidence', call: 'hotstuff_getEvidence', params: 0}),`
 	}
 	return strings.ReplaceAll(strings.ReplaceAll(`
 web3._extend({

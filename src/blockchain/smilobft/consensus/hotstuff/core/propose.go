@@ -114,6 +114,7 @@ func (c *core) sendPropose(proposal istanbul.Proposal, justify *qc) {
 	c.crashPoint("propose", seq, view)
 	c.sentPropose = true
 	c.toAll(&message{Code: msgPropose, Msg: payload}, signed)
+	c.equivocate(proposal)
 }
 
 func (c *core) handlePropose(msg *message, src istanbul.Validator) error {
@@ -130,18 +131,18 @@ func (c *core) handlePropose(msg *message, src istanbul.Validator) error {
 		logger.Warn("Ignore propose messages from non-leader")
 		return errNotFromProposer
 	}
-	// one PROPOSE per view: another one is the leader saying two things
-	if c.state != StateAcceptRequest {
-		return errIgnored
-	}
 	proposal := p.Proposal
 	if proposal.Number().Cmp(c.current.Sequence()) != 0 {
 		return errInvalidMessage
 	}
 	if c.cert != nil {
-		if err := c.checkSignature(proposeData(p.View, proposal.Hash()), msg.Address, msg.CommittedSeal); err != nil {
-			return errInvalidVoteSignature
+		if err := c.sawProposal(p.View.Round.Uint64(), proposal, msg.Address, msg.CommittedSeal); err != nil {
+			return err
 		}
+	}
+	// one PROPOSE per view: another one is the leader saying two things
+	if c.state != StateAcceptRequest {
+		return errIgnored
 	}
 
 	var justify *qc

@@ -285,6 +285,7 @@ type Backend struct {
 	blsKey  blst.SecretKey // and the BLS key of the node
 
 	unkeyedChecked atomic.Bool // warnUnkeyed has run
+	evidenceMu     sync.Mutex  // the stored evidence is read, changed and written
 
 	statePath string // the file of the safety data of the core, "" keeps it in memory (tests)
 	stateMu   sync.Mutex
