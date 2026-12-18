@@ -61,13 +61,14 @@ The node writes the state of its chain to disk now and then: **use `--gcmode arc
 
 ## What is not done
 
-The first three are open for the whole chained family, with [Jolteon](jolteon.md) (issue #218).
+The first four are open for the whole chained family, with [Jolteon](jolteon.md) (issue #218).
 
 - **BLS aggregate QCs.** A QC is the list of the signatures, as large as the quorum. The basic [HotStuff](hotstuff.md) engine has BLS certificates, this one does not.
 - **No change of the validators.** The validators of the genesis are the network for good.
 - **Accountability.** Nothing checks for a validator which signed two blocks in a round.
+- **A partial mesh of validators.** The engine passes no message on (the basic [HotStuff](hotstuff.md) engine does): every validator has to be a peer of every other one.
 - A block holds at most 7 MiB of transactions (the miner's rule, as in go-ethereum; a proposal is one message of at most 10 MiB). A validator does not vote for a block whose time is more than ten rounds ahead of its clock.
-- Not tested with a power loss during a write of the safety file, or with validators behind a partial mesh. No external review.
+- Not tested with a power loss during a write of the safety file. No external review.
 
 ## Tests
 

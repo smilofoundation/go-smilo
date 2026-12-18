@@ -57,7 +57,8 @@ TC        2f+1 timeouts: the highest tip, or the highest QC, of them; it takes e
 - **Not built: backup QCs** (leader fault isolation: the old leader makes a QC from the votes sent to it and broadcasts it) and **the QC made of the tip votes** which timeouts carry. They are for latency: without them a view with a slow leader costs a timeout (this is the paper's own description of the happy path without them), and a Byzantine leader costs one view. A validator still accepts such a QC, in a header or a proposal. Do not claim fault isolation.
 - Not built, as in Jolteon: BLS aggregate certificates (a QC is the list of the signatures), changing the validators, accountability. Tips are not nested (a tip with an NEC has no TC, a tip with a TC has a TC with a high QC), as the paper allows.
 - A block holds at most 7 MiB of transactions (the miner's rule, as in go-ethereum; a proposal is one message of at most 10 MiB).
-- Not tested: a power loss during a write of the safety file, a partial mesh of validators, clocks which differ by more than the drift check, a wide area network.
+- A partial mesh of validators is not supported: the engine passes no message on.
+- Not tested: a power loss during a write of the safety file, clocks which differ by more than the drift check, a wide area network.
 
 ## Tests
 

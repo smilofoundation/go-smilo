@@ -71,7 +71,7 @@ A validator which has blocks and no safety file does not start: it could vote ag
 - **A node which is not a validator** follows the chain by the normal sync, and has no `finalized` from the engine. It takes a block when the validators have certified it, not before.
 - **Accountability.** The votes are signed and can be kept, nothing checks for a validator which signed two blocks in a round.
 - A block holds at most 7 MiB of transactions (the miner's rule, as in go-ethereum; a proposal is one message of at most 10 MiB). A validator does not vote for a block whose time is more than ten rounds ahead of its clock.
-- Not tested with a power loss during a write of the safety file, or with validators behind a partial mesh.
+- A partial mesh of validators is not supported: the engine passes no message on. Not tested with a power loss during a write of the safety file.
 - The timer is ours (the paper does not give one) and was chosen for a local network: a wide area network needs a longer `round-timeout`.
 
 ## Tests
