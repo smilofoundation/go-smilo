@@ -218,7 +218,7 @@ func (c *core) handleTimeoutMsg() {
 // keepEarly keeps a refused message of the next height whose sender is not a validator of this one but has an open vote to
 // be added: it is looked at again, signature and all, when the validators of that height are known (valvote.Early).
 func (c *core) keepEarly(msg *message, payload []byte) {
-	if c.current == nil || c.valSet == nil {
+	if c.current == nil || c.valSet == nil || msg.shape() != nil {
 		return
 	}
 	if _, v := c.valSet.GetByAddress(msg.Address); v != nil || !c.backend.Joining(c.current.Sequence().Uint64(), msg.Address) {

@@ -25,8 +25,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
-	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
-	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
 var errInvalidJustification = errors.New("invalid justification")
@@ -118,30 +116,22 @@ func (c *core) handleRoundChange(msg *message, src istanbul.Validator) error {
 		logger.Error("Failed to decode ROUND CHANGE", "err", err)
 		return errInvalidMessage
 	}
-	if err := c.checkMessage(msgRoundChange, rc.View); err != nil {
-		return err
-	}
+	// before the message can be queued for later: a block which is not the one of the message is not kept
 	if err := rc.attach(msg); err != nil {
 		logger.Warn("Invalid block or proof with ROUND CHANGE", "err", err)
 		return err
 	}
+	if err := c.checkMessage(msgRoundChange, rc.View); err != nil {
+		return err
+	}
+	// The first message of a sender for a round counts. Another one is not passed on either: the proof is not signed, so
+	// one message can be made into many.
+	if c.roundChanges.has(rc.View.Round.Uint64(), msg.Address) {
+		return errIgnored
+	}
 	if err := c.checkPreparedProof(rc); err != nil {
 		logger.Warn("Invalid proof in ROUND CHANGE", "err", err)
 		return err
-	}
-	// The proof is of the hash, which says nothing about the seals, the round and the body of the block: it is proposed
-	// again as its proposer made it.
-	if rc.Prepared {
-		block, ok := rc.Proposal.(*types.Block)
-		if !ok {
-			return errInvalidJustification
-		}
-		clean, err := reproposal.Clean(block)
-		if err != nil {
-			logger.Warn("Invalid block in ROUND CHANGE", "err", err)
-			return errInvalidJustification
-		}
-		rc.Proposal = clean
 	}
 	entry, err := newRCEntry(msg, rc)
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -121,4 +122,18 @@ func TestUnreadableHeaderIsRefused(t *testing.T) {
 	block := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(1), MixDigest: types.QBFTDigest, Extra: []byte("junk")})
 	_, err := Clean(block)
 	require.Equal(t, errHeader, err)
+}
+
+// A block which only just fits a message could not be sent again with certificates: none above MaxProposalSize is taken.
+func TestCheckSize(t *testing.T) {
+	for _, c := range []struct {
+		data int
+		ok   bool
+	}{{MaxProposalSize - 4096, true}, {MaxProposalSize, false}} {
+		tx := types.NewTransaction(0, common.Address{1}, common.Big1, 21000, common.Big1, make([]byte, c.data))
+		header := &types.Header{Number: common.Big1, Difficulty: common.Big1}
+		block := types.NewBlock(header, &types.Body{Transactions: types.Transactions{tx}}, nil, trie.NewStackTrie(nil))
+		assert.Equal(t, c.ok, CheckSize(block) == nil, "size %v", block.Size())
+		assert.Equal(t, c.ok, CheckBody(block) == nil, "body, size %v", block.Size())
+	}
 }

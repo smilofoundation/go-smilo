@@ -132,6 +132,7 @@ A validator which forgot what it voted can vote again, and with one faulty valid
 - No penalty for a faulty validator: with BLS certificates there is [evidence](#evidence-against-faulty-validators), without them there is none. No interoperability with other HotStuff software (the messages and the header are Smilo's own).
 - A partial mesh costs time and messages: each hop adds a delay, and what is passed on is sent once by each validator to its peers. A validator passes on one message of a sender for each kind, view and phase, for the height it is at and up to eight views ahead.
 - A block is executed once for the vote, once when it is inserted, and once more by the leader which built it.
+- A proposal block above 9 MiB is refused, and the miner builds none above 8 MiB: a message is 10 MiB at most, and a block which was voted for is sent again with certificates.
 - A large block is sent in every NEW-VIEW which has its QC: the leader receives `Q` of them.
 
 ## Tests

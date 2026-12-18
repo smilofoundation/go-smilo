@@ -38,6 +38,7 @@ import (
 	hsCore "go-smilo/src/blockchain/smilobft/consensus/hotstuff/core"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul/validator"
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/consensus/safetyfile"
 	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 	"go-smilo/src/blockchain/smilobft/core"
@@ -402,6 +403,10 @@ func (sb *Backend) Verify(proposal istanbul.Proposal) (time.Duration, error) {
 	}
 	if sb.HasBadProposal(block.Hash()) {
 		return 0, core.ErrBannedHash
+	}
+
+	if err := reproposal.CheckSize(block); err != nil {
+		return 0, err
 	}
 
 	// check block body

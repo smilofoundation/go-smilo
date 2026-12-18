@@ -30,11 +30,13 @@ import (
 	elog "github.com/ethereum/go-ethereum/log"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/params"
+	"go-smilo/src/blockchain/smilobft/trie"
 	"go-smilo/src/blockchain/smilobft/triedb"
 )
 
@@ -416,6 +418,12 @@ func TestVerifyProposal(t *testing.T) {
 	h.TxHash = common.Hash{1}
 	if _, err := c.engine.Verify(types.NewBlockWithHeader(h)); !errors.Is(err, errMismatchTxhashes) {
 		t.Fatalf("transactions hash: %v", err)
+	}
+	// a block which is too large to be sent again is refused, whatever else it is
+	tx := types.NewTransaction(0, common.Address{1}, common.Big1, 21000, common.Big1, make([]byte, reproposal.MaxProposalSize))
+	large := types.NewBlock(block.Header(), &types.Body{Transactions: types.Transactions{tx}}, nil, trie.NewStackTrie(nil))
+	if _, err := c.engine.Verify(large); !errors.Is(err, reproposal.ErrTooLarge) {
+		t.Fatalf("a block of %v: %v", large.Size(), err)
 	}
 	// a block which is in the future waits
 	h = block.Header()

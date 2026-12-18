@@ -9,6 +9,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/rlp"
 
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul/validator"
@@ -133,6 +134,17 @@ func TestStrangers(t *testing.T) {
 	signer, _ = crypto.GenerateKey()
 	expectKept("signed by another key", from(2), 0)
 	signer = key
+	// nor one with a part which nobody signs: it would fill the room of the messages which are kept
+	padded := new(message)
+	if err := rlp.DecodeBytes(from(2), padded); err != nil {
+		t.Fatal(err)
+	}
+	padded.Block = make([]byte, 1024)
+	raw, err := padded.Payload()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectKept("a part which nobody signs", raw, 0)
 	for seq, want := range map[int64]int{1: 0, 2: 1, 3: 0} {
 		if err := f.c.handleMsg(from(seq)); err == nil {
 			t.Fatalf("height %d: a message of a stranger was handled", seq)

@@ -76,6 +76,12 @@ func (s *roundChangeSet) add(round uint64, e *rcEntry) {
 	}
 }
 
+// has tells whether the sender has a message for the round.
+func (s *roundChangeSet) has(round uint64, sender common.Address) bool {
+	_, ok := s.byRound[round][sender]
+	return ok
+}
+
 // count is the number of validators with a message for the round.
 func (s *roundChangeSet) count(round uint64) int { return len(s.byRound[round]) }
 

@@ -17,17 +17,20 @@
 package core
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"math"
 	"math/big"
 
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/rlp"
 
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
@@ -152,6 +155,9 @@ func (m *message) FromPayload(b []byte, validateFn func([]byte, []byte) (common.
 		log.Error("Istanbul, core/types.go, FromPayload, DecodeBytes, ", "err", err, "message", m)
 		return err
 	}
+	if err := m.shape(); err != nil {
+		return err
+	}
 
 	// Validate message (on a message without Signature)
 	if validateFn != nil {
@@ -175,6 +181,32 @@ func (m *message) FromPayload(b []byte, validateFn func([]byte, []byte) (common.
 	}
 	// Still return the message even the err is not nil
 	return err
+}
+
+// shape refuses a message with a part which its code has no use for. Nobody signs Block and Proof, and nobody reads the
+// committed seal of a message which is no COMMIT: padded, they would travel on in proofs, queues and gossip, and a
+// message which carries a padded PREPARE in its proof would pass the 10 MiB of a message.
+func (m *message) shape() error {
+	if m.Code != msgRoundChange && (len(m.Block) != 0 || len(m.Proof) != 0) {
+		return errInvalidMessage
+	}
+	want := 0
+	if m.Code == msgCommit {
+		want = crypto.SignatureLength
+	}
+	if len(m.CommittedSeal) != want {
+		return errInvalidMessage
+	}
+	return nil
+}
+
+// size is the number of bytes of the parts of the message which have no fixed size.
+func (m *message) size() int {
+	size := len(m.Msg) + len(m.Signature) + len(m.CommittedSeal) + len(m.Block)
+	for _, p := range m.Proof {
+		size += len(p)
+	}
+	return size
 }
 
 func (m *message) Payload() ([]byte, error) {
@@ -264,8 +296,8 @@ func (r *roundChangeMsg) digest() common.Hash {
 	return r.Digest
 }
 
-// message is the ROUND-CHANGE message of the payload, before the address and the signature: the signed part, and the
-// block and the proof next to it.
+// message is the ROUND-CHANGE message of the payload, before the address and the signature: the signed part, and next to
+// it the proof and the block, as its proposer made it (the seals and the round of its header emptied).
 func (r *roundChangeMsg) message() (*message, error) {
 	payload, err := Encode(r)
 	if err != nil {
@@ -273,7 +305,15 @@ func (r *roundChangeMsg) message() (*message, error) {
 	}
 	m := &message{Code: msgRoundChange, Msg: payload}
 	if r.Prepared {
-		if m.Block, err = rlp.EncodeToBytes(r.Proposal); err != nil {
+		block, ok := r.Proposal.(*types.Block)
+		if !ok {
+			return nil, errInvalidMessage
+		}
+		clean, err := reproposal.Clean(block)
+		if err != nil {
+			return nil, err
+		}
+		if m.Block, err = rlp.EncodeToBytes(clean); err != nil {
 			return nil, err
 		}
 		m.Proof = r.Prepares
@@ -281,7 +321,9 @@ func (r *roundChangeMsg) message() (*message, error) {
 	return m, nil
 }
 
-// attach takes the block and the proof which came with the message: the block has to be the one which was signed.
+// attach takes the block and the proof which came with the message. The block has to be the one which was signed, and as
+// its proposer made it: the hash says nothing about the seals, the round and the body, so whoever sends the message along
+// could otherwise change them, and the message would travel on in as many forms as anyone cared to make.
 func (r *roundChangeMsg) attach(m *message) error {
 	if !r.Prepared {
 		if len(m.Block) != 0 || len(m.Proof) != 0 {
@@ -296,7 +338,14 @@ func (r *roundChangeMsg) attach(m *message) error {
 	if block.Hash() != r.Digest {
 		return errInvalidJustification
 	}
-	r.Proposal, r.Prepares = &block, m.Proof
+	clean, err := reproposal.Clean(&block)
+	if err != nil {
+		return errInvalidJustification
+	}
+	if data, err := rlp.EncodeToBytes(clean); err != nil || !bytes.Equal(data, m.Block) {
+		return errInvalidJustification
+	}
+	r.Proposal, r.Prepares = clean, m.Proof
 	return nil
 }
 
