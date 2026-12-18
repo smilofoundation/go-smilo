@@ -128,6 +128,11 @@ func checkHotStuffChain(t *testing.T, nodes []*node, blocks int64) {
 }
 
 func writeHotStuffGenesis(t *testing.T, dir string, nodes []*node) string {
+	return writeHotStuffGenesisWithTimeout(t, dir, nodes, 2000)
+}
+
+// writeHotStuffGenesisWithTimeout is the genesis with the timeout of the first view in milliseconds.
+func writeHotStuffGenesisWithTimeout(t *testing.T, dir string, nodes []*node, timeout int) string {
 	alloc := map[string]interface{}{}
 	var validators []common.Address
 	for _, n := range nodes {
@@ -143,7 +148,7 @@ func writeHotStuffGenesis(t *testing.T, dir string, nodes []*node) string {
 			"chainId": chainID, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
 			"byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
 			"isSmilo": true, "isGas": true, "isGasRefunded": true,
-			"hotstuff": map[string]interface{}{"epoch": 30000, "policy": 0, "block-period": 1, "request-timeout": 2000},
+			"hotstuff": map[string]interface{}{"epoch": 30000, "policy": 0, "block-period": 1, "request-timeout": timeout},
 		},
 		"extraData":  fmt.Sprintf("0x%x", header.Extra),
 		"mixHash":    types.HotStuffDigest.Hex(),

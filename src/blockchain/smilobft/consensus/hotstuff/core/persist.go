@@ -164,5 +164,8 @@ func (c *core) restore(height uint64) (uint64, bool) {
 	if r.Proposed.Hash != (common.Hash{}) && r.Proposed.View >= floor {
 		floor = r.Proposed.View + 1
 	}
+	if floor > 0 {
+		c.logger.Info("HotStuff: safety data restored", "height", height, "view", floor, "locked", c.lockedQC != nil)
+	}
 	return floor, true
 }

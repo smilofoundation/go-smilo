@@ -59,6 +59,9 @@ func (c *core) vote(phase uint64) bool {
 	if err != nil {
 		return false
 	}
+	if phase == phaseCommit {
+		c.crashPoint("commit-vote", seq, view)
+	}
 	c.toLeader(c.valSet.GetProposer().Address(), &message{Code: msgVote, Msg: payload}, sig)
 	return true
 }

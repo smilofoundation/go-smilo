@@ -103,6 +103,7 @@ func (c *core) sendPropose(proposal istanbul.Proposal, justify *qc) {
 		c.proposed = previous
 		return
 	}
+	c.crashPoint("propose", seq, view)
 	c.sentPropose = true
 	c.toAll(&message{Code: msgPropose, Msg: payload}, nil)
 }
