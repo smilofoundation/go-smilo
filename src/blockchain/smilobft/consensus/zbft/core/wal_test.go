@@ -104,6 +104,28 @@ func TestWALRestartKeepsTheSignedAndTheLock(t *testing.T) {
 	require.True(t, c3.walGuard(0, message.PrevoteCode, common.HexToHash("0xcc")), "a new height signs freely")
 }
 
+// A locked block which cannot be read back leaves no hash to hold the lock against: nothing is signed at the height,
+// also after another restart, and the core does not look for the block.
+func TestWALLockedBlockWhichDoesNotDecodeSignsNothing(t *testing.T) {
+	w := &memWAL{}
+	e, c := walCore(t, w)
+	c.walNewHeight()
+	state := *w.state
+	state.LockedRound, state.LockedBlock = 3, []byte("junk")
+
+	log := &memWAL{state: &state}
+	for restart := 0; restart < 2; restart++ {
+		_, again := walCore(t, log)
+		again.setHeight(e.curHeight)
+		again.walNewHeight()
+		require.Equal(t, int64(-1), again.lockedRound, "restart %d", restart)
+		require.False(t, again.walGuard(3, message.PrevoteCode, common.HexToHash("0x01")), "restart %d", restart)
+		again.walSaveLocks()
+		again.walNewHeight()
+		require.False(t, again.walGuard(3, message.PrevoteCode, common.HexToHash("0x01")), "restart %d", restart)
+	}
+}
+
 // A block in the log with another body than the one of its header (a release before v1.17.11.23 could write one) is not
 // proposed again; the lock, which is about the hash, holds.
 func TestWALValidBlockWithAnotherBodyIsDropped(t *testing.T) {

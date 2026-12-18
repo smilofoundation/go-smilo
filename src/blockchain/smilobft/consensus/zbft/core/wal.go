@@ -103,7 +103,9 @@ func (c *Core) walRestoreLocks(st *WALState) {
 	if len(st.LockedBlock) > 0 {
 		var b types.Block
 		if err := rlp.DecodeBytes(st.LockedBlock, &b); err != nil {
-			c.logger.Error("WAL: the locked block does not decode, the lock is kept by its round only", "err", err)
+			// without the block there is no hash to hold the lock against, and a node which forgot a lock must not sign
+			c.logger.Error("WAL: the locked block does not decode, the node signs nothing at this height", "height", st.Height, "err", err)
+			c.lockedRound, c.walLockLost = -1, st.Height
 		} else {
 			c.lockedValue = &b
 		}
@@ -130,7 +132,7 @@ func (c *Core) walGuard(round int64, code uint8, value common.Hash) bool {
 	if c.wal == nil {
 		return true
 	}
-	if c.walBroken || c.walState == nil || c.walState.Height != c.Height().Uint64() {
+	if c.walBroken || c.walState == nil || c.walState.Height != c.Height().Uint64() || c.walLockLost == c.Height().Uint64() {
 		c.logger.Error("WAL: no state for this height, nothing is signed", "height", c.Height().Uint64())
 		return false
 	}
@@ -154,7 +156,8 @@ func (c *Core) walGuard(round int64, code uint8, value common.Hash) bool {
 
 // walSaveLocks writes the lock and the valid value of the height.
 func (c *Core) walSaveLocks() {
-	if c.wal == nil || c.walBroken || c.walState == nil || c.walState.Height != c.Height().Uint64() {
+	// the log of a height whose lock is lost stays as it is: after a restart nothing is signed at it either
+	if c.wal == nil || c.walBroken || c.walState == nil || c.walState.Height != c.Height().Uint64() || c.walLockLost == c.Height().Uint64() {
 		return
 	}
 	enc := func(b *types.Block) []byte {
