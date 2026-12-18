@@ -970,6 +970,27 @@ func TestLockSurvivesALostBlock(t *testing.T) {
 	_ = other
 }
 
+// A locked block in the safety data with another body than its header names is not taken back: it would be sent on as
+// it is. The lock holds.
+func TestBlockWithAnotherBodyIsNotRestored(t *testing.T) {
+	f := newFixture(t, 4, 3)
+	b := f.block(1, 1)
+	f.c.current.setProposal(b)
+	f.c.lockedQC = f.qc(phasePreCommit, 3, b, 0, 1, 2)
+	f.c.lockedBlock = b.WithBody(types.Body{Transactions: []*types.Transaction{types.NewTransaction(0, common.Address{1}, big.NewInt(1), 21000, big.NewInt(1), nil)}})
+	if !f.c.vote(phaseCommit) {
+		t.Fatal("no vote")
+	}
+	g := newFixture(t, 4, 0)
+	g.sys.backends[0].loadFrom = f.sys.backends[0].state
+	if _, ok := g.c.restore(1); !ok {
+		t.Fatal("not restored")
+	}
+	if g.c.lockedQC == nil || g.c.lockedQC.Digest != b.Hash() || g.c.lockedBlock != nil {
+		t.Fatalf("the lock: %v %v", g.c.lockedQC, g.c.lockedBlock)
+	}
+}
+
 // The replicas: what a QC of the leader does, and from whom.
 func TestQCHandling(t *testing.T) {
 	f := newFixture(t, 4, 0)

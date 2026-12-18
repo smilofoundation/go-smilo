@@ -87,6 +87,22 @@ func TestAnotherBodyIsRefused(t *testing.T) {
 	}
 }
 
+// A block holds its blob transactions without their sidecars, and no node imports one which has them. The root of the
+// transactions is over what is in the block, so a proposer could name a root which includes one.
+func TestBlobSidecarIsRefused(t *testing.T) {
+	for what, sidecar := range map[string]*types.BlobTxSidecar{"without": nil, "with": {}} {
+		tx := types.NewTx(&types.BlobTx{Gas: 21000, To: common.Address{2}, Sidecar: sidecar})
+		header := &types.Header{Number: big.NewInt(7), UncleHash: types.EmptyUncleHash,
+			TxHash: types.DeriveSha(types.Transactions{tx}, trie.NewStackTrie(nil))}
+		err := CheckBody(types.NewBlockWithHeader(header).WithBody(types.Body{Transactions: types.Transactions{tx}}))
+		if sidecar == nil {
+			require.NoError(t, err, what)
+		} else {
+			require.Equal(t, errBody, err, what)
+		}
+	}
+}
+
 func TestUnreadableHeaderIsRefused(t *testing.T) {
 	block := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(1), MixDigest: types.QBFTDigest, Extra: []byte("junk")})
 	_, err := Clean(block)

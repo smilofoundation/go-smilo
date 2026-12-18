@@ -4,6 +4,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/rlp"
 
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
@@ -111,6 +112,11 @@ func (c *Core) walRestoreLocks(st *WALState) {
 		var b types.Block
 		if err := rlp.DecodeBytes(st.ValidBlock, &b); err != nil {
 			c.logger.Error("WAL: the valid block does not decode", "err", err)
+		} else if reproposal.CheckBody(&b) != nil {
+			// a release before v1.17.11.23 could keep a proposal with another body than its header names: it is not proposed
+			// again. The locked block is kept as it is, only its hash is used.
+			c.logger.Warn("WAL: the valid block has another body than its header names, it is dropped", "hash", b.Hash())
+			c.validRound, c.validValue = -1, nil
 		} else {
 			c.validValue = &b
 		}
