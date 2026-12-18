@@ -25,7 +25,7 @@ The genesis is the one of QBFT, with the key `hotstuff` and the digest of HotStu
 
 - `block-period`, `request-timeout`, `policy`: as in QBFT. The first view waits `request-timeout`, each next one `2^view` seconds more, up to 60 seconds.
 - Every validator starts with `--mine` and its key as the node key.
-- **The validators have to be peers of each other** (static or trusted peers, a full mesh): the votes go to the leader only, and are not passed on. A vote to a validator which is not a peer is lost, and the view changes.
+- The validators have to be **connected** through each other (static or trusted peers); they need not all be peers of each other. In a full mesh a vote goes to the leader only, so a view costs `O(N)` messages. A validator which is not a peer of the leader sends to its peers, and they pass it on; then a view costs more. A node which is not a validator passes nothing on.
 - The messages go over the capability `hotstuff/1`.
 - The safety data (below) is the file `hotstuff-safety` in the data directory of the node. Do not delete it while the node is a validator, see "A lost or stale safety file".
 
@@ -44,6 +44,7 @@ TIMEOUT    (timeout) replica -> all: the view it entered
 ```
 
 - A vote signs the phase, the height, the view and the hash of the block. The COMMIT vote is the committed seal of the header (the signature of the hash of the header with the view as the round): the seals of the COMMIT QC are the seals of the block.
+- **Passing on.** A validator which handles a PROPOSE, a QC or a TIMEOUT gossips it. A VOTE and a NEW-VIEW for another leader are sent on to the leader, or to the peers when the leader is not one; so is a message the validator could not handle itself. The signature of the sender is in the message, so passing on cannot forge it.
 - **safeNode:** a replica votes for a proposal if it is not locked, or the block is the one of its lock, or the proposal has the prepare QC **of this block** of a view above the lock. The QC has to be for the proposed block: a justification for another block would let a leader replace a block which was decided.
 - After a view change the leader waits for a quorum of NEW-VIEW messages and proposes the block of the highest prepare QC among them (with the QC), or its own block if there is none. A QC has a hash only, so the NEW-VIEW has the block with it.
 - A validator which sees `F+1` TIMEOUT messages for views above its own goes to the smallest of them: at least one honest validator timed out there.
@@ -74,7 +75,7 @@ A validator which forgot what it voted can vote again, and with one faulty valid
 - Votes do not name the chain id: a vote signs the phase, the height, the view and the hash of a block, and the hash covers the parent, so it is a vote of this chain only.
 - Votes are ECDSA signatures in a list, not a BLS aggregate: a QC is `Q` signatures of 65 bytes, as the seals of the header.
 - No accountability, no interoperability with other HotStuff software (the messages and the header are Smilo's own).
-- A validator which is not a peer of the leader is not heard. Not tested with a partial mesh.
+- A partial mesh costs time and messages: each hop adds a delay, and what is passed on is sent once by each validator to its peers. A validator passes on one message of a sender for each kind, view and phase, for the height it is at and up to eight views ahead.
 - A block is executed once for the vote, once when it is inserted, and once more by the leader which built it.
 - A large block is sent in every NEW-VIEW which has its QC: the leader receives `Q` of them.
 
@@ -82,4 +83,4 @@ A validator which forgot what it voted can vote again, and with one faulty valid
 
 - `consensus/hotstuff/core`: networks of 1, 4, 5 and 7 validators with real signatures: the happy path, a silent leader, a locked block which the next leader must propose again, a prepare QC with no lock, a proposal which does not verify, an equivocating leader, and one by one: the safeNode rule (including the justification for another block), the justification, the coinbase, the QC checks, the votes, the leader's NEW-VIEW handling, the safety data (a vote is not sent when it cannot be saved, a restart keeps the lock and the last vote), the timeouts and the bounds. Each rule was removed by hand to see that a test fails.
 - `consensus/hotstuff/backend`: the proposal is executed, the header rules on a real chain, the safety file, the refusal of a validator which lost it, the send to the leader.
-- `consensus/e2e`: four `geth` processes; a leader which is killed after it saved its proposal and before it sent it, and a validator which is killed after it saved its COMMIT vote with one other validator down (a `geth` built with the tag `faulty`, `HOTSTUFF_CRASH`). The first of the two fails when the saved proposal is ignored: the restarted leader then decides the height in view zero.
+- `consensus/e2e`: four `geth` processes, also connected in a line (every height decided in view zero, whoever leads); a leader which is killed after it saved its proposal and before it sent it, and a validator which is killed after it saved its COMMIT vote with one other validator down (a `geth` built with the tag `faulty`, `HOTSTUFF_CRASH`). The first of the two fails when the saved proposal is ignored: the restarted leader then decides the height in view zero.

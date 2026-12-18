@@ -97,11 +97,14 @@ func (c *core) handleEvents() {
 					c.storeRequestMsg(r)
 				}
 			case istanbul.MessageEvent:
-				if msg, err := c.handleMsg(ev.Payload); err == nil {
+				msg, err := c.handleMsg(ev.Payload)
+				if err == nil {
 					c.relay(msg.Code, ev.Payload)
 				} else {
 					c.logger.Debug("Message refused", "err", err)
 				}
+				// for a network which is not a full mesh (msg is nil when it is not signed by a validator)
+				c.forward(msg, ev.Payload, err == nil)
 			case backlogEvent:
 				// No need to check signature for internal messages
 				if err := c.handleCheckedMsg(ev.msg, ev.src); err == nil {

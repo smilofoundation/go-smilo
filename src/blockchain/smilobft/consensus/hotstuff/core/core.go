@@ -143,6 +143,9 @@ type core struct {
 	roundChangeTimer *time.Timer
 	timerMu          sync.RWMutex
 
+	// forwarded are the messages of this height which were passed on (forward.go)
+	forwarded map[forwardKey]struct{}
+
 	// verified are the QCs of this height which were checked (by the hash of the QC and what it was checked against)
 	verified map[common.Hash]struct{}
 
@@ -263,9 +266,7 @@ func (c *core) toLeader(leader common.Address, msg *message, voteSig []byte) {
 		c.logger.Error("Failed to finalize message", "msg", msg, "err", err)
 		return
 	}
-	if err = c.backend.Send(leader, payload); err != nil {
-		c.logger.Warn("Failed to send message to the leader", "leader", leader, "err", err)
-	}
+	c.sendTowards(leader, payload)
 }
 
 func (c *core) currentView() *istanbul.View {
@@ -374,6 +375,7 @@ func (c *core) startNewView(view *big.Int) {
 		c.prepareQC, c.prepareBlock, c.lockedQC, c.lockedBlock = nil, nil, nil, nil
 		c.voted = votedRecord{Height: newView.Sequence.Uint64()}
 		c.proposed = proposedRecord{}
+		c.forwarded = make(map[forwardKey]struct{})
 		c.verified = make(map[common.Hash]struct{})
 		// a restart in the middle of the height: what was voted, the QC and the lock come back, and the validator
 		// starts in a view above the last one it voted in
