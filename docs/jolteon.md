@@ -57,7 +57,7 @@ TIMEOUT   a replica whose round took too long stops voting in it, and tells all:
 
 The node writes the state of its chain to disk now and then, and the engine keeps the blocks which are not certified as side blocks. This is the one rule which was changed in the chain (`InsertBlockWithoutSetHead` adds to the time which makes the trie flush: without it the state of the side blocks was written only when the memory was full, and a crash brought the chain back to the genesis). With the defaults a crash can still bring the head back by up to 128 blocks, and the snapshot of the node can bring it further back. **Use `--gcmode archive`**: the state of every block is on disk and the head is where it was (tested on a real blockchain). A validator whose head is behind its safety data asks for the block of its highest QC and takes it when it comes.
 
-A validator which has blocks and no safety file does not start: it could vote again in a round it voted in (the Raft engine has the same rule). Restore the file from a backup; if you accept the risk, create the empty file `jolteon-rejoin` next to it.
+A validator which has blocks and no safety file does not start: it could vote again in a round it voted in (the Raft engine has the same rule). If you accept the risk of voting twice (an old copy of the file has the same risk), create the empty file `jolteon-rejoin` next to it: it works once, the node removes it when the safety data is written again. A data directory which was removed as a whole cannot be told from a new one.
 
 ## What is not done
 

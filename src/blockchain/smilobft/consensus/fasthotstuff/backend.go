@@ -74,7 +74,7 @@ var (
 	// ErrLostSafety is returned when the chain has blocks and the safety data of the validator is gone: it could vote
 	// twice in a round it already voted in.
 	ErrLostSafety = errors.New("fasthotstuff: the chain has blocks, but the safety data of the validator (what it voted) is missing. " +
-		"Restore the file \"fasthotstuff-safety\" of the data directory from a backup; if the operator accepts the risk, create the empty file \"fasthotstuff-rejoin\" next to it and start again")
+		"If the operator accepts the risk of voting twice (an old copy of \"fasthotstuff-safety\" has the same risk), create the empty file \"fasthotstuff-rejoin\" next to it and start again")
 
 	defaultDifficulty = big.NewInt(1)
 	nilUncleHash      = types.CalcUncleHash(nil)
@@ -545,7 +545,14 @@ func (c *chainBackend) Save(data []byte) error {
 		c.b.stateMu.Unlock()
 		return nil
 	}
-	return writeFileSynced(filepath.Join(c.b.dir, safetyFile), data)
+	if err := writeFileSynced(filepath.Join(c.b.dir, safetyFile), data); err != nil {
+		return err
+	}
+	// the file which let this validator start without safety data works once: the data is there again
+	if err := os.Remove(filepath.Join(c.b.dir, rejoinFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func (c *chainBackend) Load() ([]byte, error) {
