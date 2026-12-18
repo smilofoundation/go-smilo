@@ -106,7 +106,7 @@ const rejoinFile = "hotstuff-rejoin"
 
 // ErrLostSafety is returned when the chain has blocks and the safety data of a validator is gone: it could vote twice.
 var ErrLostSafety = errors.New("hotstuff: the chain has blocks, but the safety data of this validator (what it voted, its lock) is missing. " +
-	"Restore the file \"hotstuff-safety\" of the data directory; if the operator accepts the risk, create the empty file \"hotstuff-rejoin\" next to it and start again")
+	"If the operator accepts the risk of voting twice (an old copy of \"hotstuff-safety\" has the same risk), create the empty file \"hotstuff-rejoin\" next to it and start again")
 
 // checkSafety runs before the engine starts. A validator which has blocks in its database and no safety file has lost it.
 // Any other node without the file gets an empty one now, so that a later loss shows: that is the validator which starts
