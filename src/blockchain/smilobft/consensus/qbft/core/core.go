@@ -245,6 +245,8 @@ func (c *core) broadcast(msg *message) {
 		return
 	}
 
+	c.crashPoint(msg.Code, c.current.Sequence().Uint64(), c.current.Round().Uint64())
+
 	if err = c.backend.Broadcast(c.valSet, payload); err != nil {
 		logger.Error("Failed to broadcast message", "msg", msg, "err", err)
 		return

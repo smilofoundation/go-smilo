@@ -60,11 +60,22 @@ ROUND-CHANGE  the round timed out: ask for round r+1, and say which block was pr
 - A header is valid with committed seals of at least a quorum of distinct validators of the parent. The validators of block `n` are the ones the header of block `n-1` names. The proposer of the block is the coinbase: it is a validator, and the quorum signed the header with it.
 - A signed message which comes inside another one (the proof of a prepared block, the justification of a round) is checked once per height.
 
+## Safety data: what a validator keeps on disk
+
+**TLDR:** a validator writes what it signs before it sends it, to the file `qbft-safety` in `<datadir>/geth/`. Do not delete the file, and do not start a validator from an old copy of it.
+
+- Written before every PRE-PREPARE, PREPARE, COMMIT and ROUND-CHANGE: the height, the highest round signed in, the highest round asked for, and the prepared block with its proof. The write is flushed and renamed over the old file. If it fails, the message is not sent.
+- After a restart in the middle of a height the validator starts above the last round it signed in, and asks for that round with the block it had prepared.
+- **The file is lost** (the node had one before, the chain has blocks, the node is a validator of the head): the node does not start. If the operator accepts the risk of signing twice, create the empty file `qbft-rejoin` next to it: it works once.
+- **The file is of a higher height than the chain** (the head went back: a crash without archive mode, a copy of older chain data, `debug.setHead`): the validator signs nothing until the chain is at that height again. If more than a third of the validators are in this state at once the chain stops, and `qbft-rejoin` is the way out.
+- **The file cannot be read:** the validator signs nothing at that height.
+- **The whole data directory is removed**, or restored from an old copy: the node cannot see that.
+- **Upgrade from a release without the file** (up to `v1.17.11.22`): nothing to do, the node writes it at the first start.
+
 ## What is not done
 
 - **Votes to add and remove validators.** The `vote` of the header is reserved and refused. The validator set is the one of the genesis. This is the "mode 1" of the issue #228 and stays open.
 - **Contract selection of the validators** (the second mode of QBFT in Besu and GoQuorum) and the **transitions** list of the genesis.
-- **The round state is in memory.** What a validator prepared at the height it works on (the block, the round and the proof) is not written to disk. A validator which restarts in the middle of a height has forgotten it, and counts among the faulty ones for that height: the chain keeps its safety as long as the validators which restart and the Byzantine ones are together fewer than `F` (`N=4`: one). A restart between two blocks costs nothing. Not tested with a restart in the middle of a round.
 - **Large blocks.** A ROUND-CHANGE carries the block which its sender prepared, and the PRE-PREPARE of a later round carries a quorum of those: its size is about the block times the quorum. The messages of the eth protocol are limited to 10 MiB, so a re-proposal of a block above 1 or 2 MB is dropped by the peers on a network of ten validators. Not measured.
 - **The order of the backlog loses precision above about 16 million blocks** (a `float32` priority, inherited from IBFT). Not seen to matter.
 - **The header does not check the gas limit or the base fee**, as `istanbul` does not.
@@ -75,6 +86,6 @@ ROUND-CHANGE  the round timed out: ask for round r+1, and say which block was pr
 ## Tests
 
 - `consensus/qbft/core`: the rules of the core on in process networks of 1, 4, 5 and 7 validators with real signatures: the happy path, a silent proposer, a proposal which does not verify, a prepared block which is proposed again in the next round (the block of the proposer of that round is another one), the F+1 rule, the stale timer, and the justification, the proof, the committed seal, the coinbase and the bounds one by one. Each rule was removed by hand to see that a test fails, and the package was run in twelve processes at once on a loaded machine.
-- `consensus/qbft/backend`: the proposal is executed, and the header rules on a real blockchain (the quorum for 1, 4, 5 and 7 validators, a seal of another round, a stranger, a validator twice, every field of the header) and a chain of blocks committed in different rounds.
+- `consensus/qbft/backend`: the refusal of a validator which lost its safety data, the proposal is executed, and the header rules on a real blockchain (the quorum for 1, 4, 5 and 7 validators, a seal of another round, a stranger, a validator twice, every field of the header) and a chain of blocks committed in different rounds.
 - `core/types`: the header type and the hash.
-- `consensus/e2e` (`make test-e2e`): four `geth` processes with a private transaction manager: blocks, public and private transactions, the same chain on all nodes, the seals of every block, one validator down (the chain goes on), two down (the chain stops).
+- `consensus/e2e` (`make test-e2e`): four `geth` processes with a private transaction manager: blocks, public and private transactions, the same chain on all nodes, the seals of every block, one validator down (the chain goes on), two down (the chain stops). A proposer which is killed after it saved its proposal and before it sent it, and a validator which is killed after it saved its COMMIT with one other validator down (a `geth` built with the tag `faulty`, `QBFT_CRASH`): the height is decided in a later round, in the second case with the prepared block.

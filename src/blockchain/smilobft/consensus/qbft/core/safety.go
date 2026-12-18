@@ -120,7 +120,7 @@ func (c *core) restore(height uint64) uint64 {
 		if c.preparedProposal != nil {
 			prepared = c.preparedProposal.Hash()
 		}
-		c.logger.Info("QBFT: safety data restored", "height", height, "round", round, "prepared", prepared)
+		c.logger.Info("QBFT: safety data restored", "height", height, "round", round, "prepared", prepared.Hex())
 	}
 	return round
 }
