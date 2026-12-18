@@ -77,6 +77,7 @@ func TestZBFTStageBRulesPunishAnUnjustifiedPrevoteLive(t *testing.T) {
 	tl := buildLiveTools(t)
 	lc := startLiveStageBNetwork(t, tl, withRules(), withByzantineMode(3, "prevote-unknown", 40), withReportReward(rulesReportAward))
 	nodes := lc.nw.nodes
+	watchReserve(t, nodes[0])
 	acct := lc.sender(t, 0, nodes[0])
 	byzantine := crypto.PubkeyToAddress(lc.nodes[3].seal.PublicKey)
 
@@ -206,6 +207,7 @@ func TestZBFTStageBRulesDoNotPunishHonestKeysLive(t *testing.T) {
 	tl := buildLiveTools(t)
 	lc := startLiveStageBNetwork(t, tl, withRules(), withReportReward(rulesReportAward))
 	nodes := lc.nw.nodes
+	watchReserve(t, nodes[0])
 	eventually(t, 5*time.Minute, "block 100", func() error {
 		n, err := blockNumber(nodes[0].client)
 		if err == nil && n < 100 {

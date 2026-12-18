@@ -230,6 +230,7 @@ func TestZBFTStageBTermsLive(t *testing.T) {
 	lc := startLiveStageBNetwork(t, tl, withByzantineNode(3, 30), withReportReward(reportReward))
 	run := newLiveRun(t, tl, lc)
 	nodes := lc.nw.nodes
+	watchReserve(t, nodes[0])
 	acct := lc.sender(t, 0, nodes[0])
 	fee, price := big.NewInt(liveRelayFee), big.NewInt(liveGasPrice)
 	seatBig := big.NewInt(seatSize)

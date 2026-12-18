@@ -131,6 +131,13 @@ func SettleStageB(db StateDB, p *Params, height uint64) error {
 	return endSettlementB(db, verd, st, term, pool, reserve, done)
 }
 
+// SettlementReserve is the coin which the open settlement of a term moved from the counter of the pools to Shielded in its first block (the
+// reward of the active keys): it is in Shielded and, until the settlement ends, still in the pool of the term, which is cleared by the block which
+// ends it. Zero when no settlement is open or the term pays no reward. A caller which adds the notes and the pools counts it once.
+func SettlementReserve(db StateDB) *big.Int {
+	return db.GetState(Address, slot(kPrune, common.Hash{}, slotReserve)).Big()
+}
+
 // startSettlementB fixes the reward of each active key of the term and moves the coin it may take to Shielded. The reward is given only
 // if Shielded can take the reserve (it fits 96 bits): a term which would not fit pays no reward and its pool goes on to the next term.
 func startSettlementB(db StateDB, p *Params, term uint64) error {

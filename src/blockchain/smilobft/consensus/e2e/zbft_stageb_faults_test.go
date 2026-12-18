@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -251,6 +252,96 @@ func requireReserve(t *testing.T, n *node) {
 	})
 }
 
+// reserveWatch reads the reserve of the staking account (`zbft_getStageBReserve`: the balance, the notes, the pools and the bonds of ONE block)
+// at every block of the run, from the one it starts at, and fails the test at the end if the account held less than it owes at any of them
+// (`whole`), or, in a run where nobody gives the account a coin by SELFDESTRUCT, if it held anything but what it owes (`exact`: the balance is
+// the notes, the pools and the bonds, and the counter of the pools is the sum of the pools). The check at the end of a test (requireReserve) sees
+// one block; this sees all of them, so a block in which a payout, a settlement or a bond is wrong and the next one hides it is found.
+type reserveWatch struct {
+	t       *testing.T
+	n       *node
+	stop    chan struct{}
+	done    chan struct{}
+	mu      sync.Mutex
+	checked uint64
+	bad     []string
+}
+
+type reserveRead struct {
+	Number   hexutil.Uint64 `json:"blockNumber"`
+	Held     *hexutil.Big   `json:"held"`
+	Shielded *hexutil.Big   `json:"shielded"`
+	Pools    *hexutil.Big   `json:"pools"`
+	Rewards  *hexutil.Big   `json:"rewards"`
+	Bonds    *hexutil.Big   `json:"bonds"`
+	Whole    bool           `json:"whole"`
+	Exact    bool           `json:"exact"`
+}
+
+func watchReserve(t *testing.T, n *node) *reserveWatch {
+	t.Helper()
+	w := &reserveWatch{t: t, n: n, stop: make(chan struct{}), done: make(chan struct{})}
+	var next uint64
+	eventually(t, 2*time.Minute, "the head of the node the reserve is read from", func() error {
+		h, err := blockNumber(n.client)
+		next = h
+		return err
+	})
+	go func() {
+		defer close(w.done)
+		for {
+			select {
+			case <-w.stop:
+				return
+			case <-time.After(300 * time.Millisecond):
+			}
+			head, err := blockNumber(n.client)
+			if err != nil {
+				continue
+			}
+			for ; next <= head; next++ {
+				var r reserveRead
+				if err := n.client.Call(&r, "zbft_getStageBReserve", hexutil.EncodeUint64(next)); err != nil {
+					break // the node is stopped or busy: the block is read again at the next tick
+				}
+				w.mu.Lock()
+				w.checked++
+				if !r.Whole || !r.Exact {
+					w.bad = append(w.bad, fmt.Sprintf("block %d: held %s, notes %s, pools %s (counter %s), bonds %s, whole %v, exact %v",
+						uint64(r.Number), r.Held.ToInt(), r.Shielded.ToInt(), r.Pools.ToInt(), r.Rewards.ToInt(), r.Bonds.ToInt(), r.Whole, r.Exact))
+				}
+				w.mu.Unlock()
+			}
+		}
+	}()
+	t.Cleanup(w.finish)
+	return w
+}
+
+// finish ends the watch and fails the test with the first blocks which were wrong.
+func (w *reserveWatch) finish() {
+	select {
+	case <-w.stop:
+		return
+	default:
+	}
+	close(w.stop)
+	<-w.done
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.bad) > 0 {
+		first := w.bad
+		if len(first) > 5 {
+			first = first[:5]
+		}
+		w.t.Errorf("the reserve was wrong at %d of %d blocks, the first: %v", len(w.bad), w.checked, first)
+	}
+	if w.checked < 30 {
+		w.t.Errorf("the reserve was read at %d blocks only", w.checked)
+	}
+	w.t.Logf("the reserve of the staking account held at all of %d blocks", w.checked)
+}
+
 // stopNode ends a validator for a while; startNode starts it again with its arguments and its data directory, and peers it with the others.
 func (nw *network) stopNode(i int) { nw.nodes[i].interruptGeth() }
 
@@ -388,6 +479,7 @@ func TestZBFTStageBByzantineKeyLive(t *testing.T) {
 	lc := startLiveStageBNetwork(t, tl, withByzantineNode(3, 30), withReportReward(reportReward))
 	run := newLiveRun(t, tl, lc)
 	nodes := lc.nw.nodes
+	watchReserve(t, nodes[0])
 	acct := lc.sender(t, 0, nodes[0]) // the account of the transactions of the test: a node account would share its nonce with the reports
 	fee, price := big.NewInt(liveRelayFee), big.NewInt(liveGasPrice)
 	seatBig := big.NewInt(seatSize)
@@ -595,6 +687,7 @@ func TestZBFTStageBSilentKeyLive(t *testing.T) {
 	lc := startLiveStageBNetwork(t, tl, withSilentBps(silentBps))
 	run := newLiveRun(t, tl, lc)
 	nodes := lc.nw.nodes
+	watchReserve(t, nodes[0])
 	up := nodes[:3]
 	fee, price := big.NewInt(liveRelayFee), big.NewInt(liveGasPrice)
 	seatBig := big.NewInt(seatSize)
