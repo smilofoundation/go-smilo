@@ -36,6 +36,7 @@ import (
 	"gopkg.in/karalabe/cookiejar.v2/collections/prque"
 
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
+	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
@@ -143,6 +144,9 @@ type core struct {
 	roundChangeTimer *time.Timer
 	timerMu          sync.RWMutex
 
+	// early are messages of the next height from senders who are not validators yet
+	early valvote.Early
+
 	// forwarded are the messages of this height which were passed on (forward.go)
 	forwarded map[forwardKey]struct{}
 
@@ -247,8 +251,20 @@ func (c *core) finalizeMessage(msg *message, voteSig []byte) ([]byte, error) {
 	return msg.Payload()
 }
 
+// isValidator tells whether this node is one of the validators of the height: only they sign and send messages.
+func (c *core) isValidator() bool {
+	if c.valSet == nil {
+		return false
+	}
+	_, v := c.valSet.GetByAddress(c.Address())
+	return v != nil
+}
+
 // toAll sends a message to all validators, this one included.
 func (c *core) toAll(msg *message, voteSig []byte) {
+	if !c.isValidator() {
+		return
+	}
 	payload, err := c.finalizeMessage(msg, voteSig)
 	if err != nil {
 		c.logger.Error("Failed to finalize message", "msg", msg, "err", err)
@@ -261,6 +277,9 @@ func (c *core) toAll(msg *message, voteSig []byte) {
 
 // toLeader sends a message to the leader of the view (this validator, when it is).
 func (c *core) toLeader(leader common.Address, msg *message, voteSig []byte) {
+	if !c.isValidator() {
+		return
+	}
 	payload, err := c.finalizeMessage(msg, voteSig)
 	if err != nil {
 		c.logger.Error("Failed to finalize message", "msg", msg, "err", err)
@@ -391,6 +410,12 @@ func (c *core) startNewView(view *big.Int) {
 	}
 
 	c.current = newViewState(newView, pending)
+	if newHeight {
+		// now that the validators of this height are known
+		for _, payload := range c.early.Take() {
+			go c.sendEvent(istanbul.MessageEvent{Payload: payload})
+		}
+	}
 	c.valSet.CalcProposer(lastProposer, newView.Round.Uint64())
 	c.proposer.Store(c.isLeader())
 	if newHeight {

@@ -34,6 +34,7 @@ import (
 	"gopkg.in/karalabe/cookiejar.v2/collections/prque"
 
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
+	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
@@ -98,6 +99,9 @@ func New(backend Backend, config *istanbul.Config) Engine {
 // ----------------------------------------------------------------------------
 
 type core struct {
+	// early are messages of the next height from senders who are not validators yet
+	early valvote.Early
+
 	config  *istanbul.Config
 	address common.Address
 	state   State
@@ -233,6 +237,10 @@ func (c *core) broadcast(msg *message) {
 	if c.silent(c.current.Sequence().Uint64()) {
 		return
 	}
+	// only the validators of the height sign and send messages
+	if _, v := c.valSet.GetByAddress(c.Address()); v == nil {
+		return
+	}
 	payload, err := c.finalizeMessage(msg)
 	if err != nil {
 		logger.Error("Failed to finalize message", "msg", msg, "err", err)
@@ -366,6 +374,10 @@ func (c *core) startNewRound(round *big.Int) {
 	c.proposer.Store(c.isProposer())
 	if newHeight {
 		c.pendingProposal.Store(common.Hash{})
+		// now that the validators of this height are known
+		for _, payload := range c.early.Take() {
+			go c.sendEvent(istanbul.MessageEvent{Payload: payload})
+		}
 	}
 	c.sentPreprepare = false
 	c.state = StateAcceptRequest

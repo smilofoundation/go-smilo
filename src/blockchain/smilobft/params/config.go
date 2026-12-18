@@ -859,6 +859,9 @@ type QBFTConfig struct {
 	ProposerPolicy uint64 `json:"policy"`          // The policy for proposer selection (0 round robin, 1 sticky)
 	BlockPeriod    uint64 `json:"block-period"`    // The minimum time between two blocks, in seconds
 	RequestTimeout uint64 `json:"request-timeout"` // The timeout of the first round, in milliseconds
+
+	// ValidatorVoteBlock is the first block whose header may carry a validator vote (consensus/valvote), nil: never
+	ValidatorVoteBlock *big.Int `json:"validator-vote-block,omitempty"`
 }
 
 // String implements the stringer interface, returning the consensus engine details.
@@ -868,10 +871,13 @@ func (c *QBFTConfig) String() string {
 
 // HotStuffConfig is the consensus engine config for HotStuff (consensus/hotstuff). The quorum is ceil(2N/3).
 type HotStuffConfig struct {
-	Epoch          uint64 `json:"epoch"`           // reserved: the validators are the ones of the genesis
+	Epoch          uint64 `json:"epoch"`           // Epoch length of the validator votes (0: 30000)
 	ProposerPolicy uint64 `json:"policy"`          // The policy for leader selection (0 round robin, 1 sticky)
 	BlockPeriod    uint64 `json:"block-period"`    // The minimum time between two blocks, in seconds
 	RequestTimeout uint64 `json:"request-timeout"` // The timeout of the first view, in milliseconds
+
+	// ValidatorVoteBlock is the first block whose header may carry a validator vote (consensus/valvote), nil: never
+	ValidatorVoteBlock *big.Int `json:"validator-vote-block,omitempty"`
 }
 
 // String implements the stringer interface, returning the consensus engine details.
@@ -1999,6 +2005,9 @@ func (c *ChainConfig) checkCompatible(newcfg *ChainConfig, head *big.Int, headTi
 		return newBlockCompatError("Etchash (ECIP-1099) fork block", c.PoW.ECIP1099Block, newcfg.PoW.ECIP1099Block)
 	}
 	if err := c.checkClassicCompatible(newcfg, head); err != nil {
+		return err
+	}
+	if err := c.checkValidatorVoteCompatible(newcfg, head); err != nil {
 		return err
 	}
 	if isForkIncompatible(c.HomesteadBlock, newcfg.HomesteadBlock, head) {

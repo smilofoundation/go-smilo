@@ -107,6 +107,11 @@ func lastLines(file string, n int) string {
 
 // newNetwork builds geth, makes the keys of the nodes and starts their vaults.
 func newNetwork(t *testing.T) *network {
+	return newNetworkOf(t, validators)
+}
+
+// newNetworkOf is newNetwork with another number of nodes.
+func newNetworkOf(t *testing.T, size int) *network {
 	if os.Getenv("TEST_MODE") != "blackbox" {
 		t.Skip("set TEST_MODE=blackbox to run")
 	}
@@ -125,8 +130,8 @@ func newNetwork(t *testing.T) *network {
 	run(t, root, "go", "build", "-o", nw.geth, "./src/blockchain/smilobft/cmd/geth")
 	blackbox := filepath.Join(root, "build", "third-party", "blackbox-v2-0")
 
-	nodes := make([]*node, validators)
-	ports := freePorts(t, 4*validators)
+	nodes := make([]*node, size)
+	ports := freePorts(t, 4*size)
 	for i := range nodes {
 		key, err := crypto.GenerateKey()
 		require.NoError(t, err)

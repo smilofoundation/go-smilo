@@ -97,8 +97,13 @@ type committedBlock struct {
 	round    uint64
 }
 
-func (b *testBackend) Address() common.Address                        { return b.address }
-func (b *testBackend) Validators(number uint64) istanbul.ValidatorSet { return b.vset }
+func (b *testBackend) Address() common.Address { return b.address }
+func (b *testBackend) Validators(number uint64) istanbul.ValidatorSet {
+	if b.sys.setOf != nil {
+		return b.sys.setOf(number)
+	}
+	return b.vset
+}
 func (b *testBackend) EventMux() *cmn.TypeMux                         { return b.events }
 func (b *testBackend) Gossip(_ istanbul.ValidatorSet, _ []byte) error { return nil }
 func (b *testBackend) HasBadProposal(common.Hash) bool                { return false }
@@ -179,7 +184,9 @@ type testSystem struct {
 	mu sync.Mutex
 	// drop decides which messages the network loses: from is the sender, to the receiver.
 	drop func(from, to int, msg *message) bool
-	quit chan struct{}
+	// setOf is nil when the validators never change; else the set of each height
+	setOf func(number uint64) istanbul.ValidatorSet
+	quit  chan struct{}
 }
 
 // newTestSystem makes n validators with the given timeout of a round.

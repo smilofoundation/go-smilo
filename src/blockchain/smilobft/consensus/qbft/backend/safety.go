@@ -101,12 +101,19 @@ func (sb *Backend) checkSafety() error {
 	if present {
 		return sb.mark() // what is in it is for the core to judge
 	}
-	if head > 0 && slices.Contains(validators, sb.address) {
+	if head > 0 {
 		marked, err := sb.marked()
 		if err != nil {
 			return err
 		}
-		if marked {
+		// a file of another key or chain is not a lost one: it refuses a validator of the head only. No file at all
+		// refuses also a node which is not one: a validator which a vote adds or has dropped can be a validator at the
+		// height it is going to sign in.
+		there, err := safetyfile.Exists(sb.statePath)
+		if err != nil {
+			return err
+		}
+		if marked && (!there || slices.Contains(validators, sb.address)) {
 			return ErrLostSafety
 		}
 	}

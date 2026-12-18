@@ -1,6 +1,6 @@
 # QBFT consensus
 
-**TLDR:** `qbft` is a proof of authority engine with a fixed set of validators and deterministic finality: a block is final when a quorum of validators committed it, there are no forks. It is the successor of the Istanbul BFT which the `istanbul` engine runs, and it fixes what IBFT lacks: a round change which proves what was prepared, and a quorum of `ceil(2N/3)`. It is chosen by the `qbft` key of the genesis config. Validators cannot be added or removed by vote yet (see "What is not done").
+**TLDR:** `qbft` is a proof of authority engine with deterministic finality: a block is final when a quorum of validators committed it, there are no forks. It is the successor of the Istanbul BFT which the `istanbul` engine runs, and it fixes what IBFT lacks: a round change which proves what was prepared, and a quorum of `ceil(2N/3)`. It is chosen by the `qbft` key of the genesis config. The validators are the ones of the genesis, and can be changed [by vote](validator-voting.md).
 
 ## Switch it on
 
@@ -30,7 +30,7 @@ geth qbftextradata 0x<validator 1> 0x<validator 2> 0x<validator 3> 0x<validator 
 - `block-period`: the least number of seconds between two blocks (default 1).
 - `request-timeout`: the time in milliseconds before the first round gives up (default 10000). A round above zero waits that and `2^round` seconds more, up to 60 seconds.
 - `policy`: who proposes: `0` round robin, `1` sticky.
-- `epoch`: kept for the votes of validators, which are not done yet.
+- `epoch`: the open [validator votes](validator-voting.md) are dropped every `epoch` blocks (default 30000).
 - `mixHash` must be the QBFT digest above: it is what tells the node the header is a QBFT header.
 - Every validator starts with `--mine` and its key as the node key. The validators find each other through static or trusted peers (`admin_addPeer`, `StaticNodes`): the peer dropper can drop a peer which is not static or trusted.
 - The messages of the engine go over the capability `qbft/1`, next to `eth`. A node which is not a validator does not need it.
@@ -68,7 +68,7 @@ ROUND-CHANGE  the round timed out: ask for round r+1, and say which block was pr
 - After a restart in the middle of a height the validator starts above the last round it signed in, and asks for that round with the block it had prepared.
 - **Run validators with `--gcmode archive`.** Without it a crash can put the head of the chain back, and a validator whose safety file is above its head waits (below).
 - **The file names its chain and its key** (the genesis hash and the address). The file of another chain or another key counts as no file.
-- **The file is lost** (the node had one before, the chain has blocks, the node is a validator of the head): the node does not start. If the operator accepts the risk of signing twice, create the empty file `qbft-rejoin` next to it: it works once, and does nothing to a file which is there and not ahead of the chain.
+- **The file is lost** (the node had one before and the chain has blocks, validator or not): the node does not start. If the operator accepts the risk of signing twice, create the empty file `qbft-rejoin` next to it: it works once, and does nothing to a file which is there and not ahead of the chain.
 - **Moving a validator key to another node:** copy `qbft-safety` with it, from the node which is stopped. A node which had a safety file of its own refuses to start with a key whose file it does not have; a node which never had one starts. Never run two nodes with one key.
 - **The file is of a higher height than the chain** (the head went back: a crash without archive mode, a copy of older chain data, `debug.setHead`): the validator signs nothing until the chain is at that height again. If more than a third of the validators are in this state at once the chain stops, and `qbft-rejoin` is the way out.
 - **The file cannot be read:** the validator signs nothing at that height.
@@ -77,7 +77,6 @@ ROUND-CHANGE  the round timed out: ask for round r+1, and say which block was pr
 
 ## What is not done
 
-- **Votes to add and remove validators.** The `vote` of the header is reserved and refused. The validator set is the one of the genesis. This is the "mode 1" of the issue #228 and stays open.
 - **Contract selection of the validators** (the second mode of QBFT in Besu and GoQuorum) and the **transitions** list of the genesis.
 - **Large blocks.** A ROUND-CHANGE carries the block which its sender prepared, and the PRE-PREPARE of a later round carries a quorum of those: its size is about the block times the quorum. The messages of the eth protocol are limited to 10 MiB, so a re-proposal of a block above 1 or 2 MB is dropped by the peers on a network of ten validators. Not measured.
 - **The order of the backlog loses precision above about 16 million blocks** (a `float32` priority, inherited from IBFT). Not seen to matter.

@@ -32,6 +32,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul/validator"
 	qbftCore "go-smilo/src/blockchain/smilobft/consensus/qbft/core"
+	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -84,6 +85,7 @@ func New(chainConfig *params.QBFTConfig, privateKey *ecdsa.PrivateKey, db ethdb.
 		knownMessages:  knownMessages,
 		vmConfig:       vmConfig,
 		statePath:      statePath,
+		voting:         valvote.New(chainConfig.ValidatorVoteBlock, chainConfig.Epoch),
 	}
 	if statePath != "" {
 		if err := backend.checkSafety(); err != nil {
@@ -124,6 +126,8 @@ type Backend struct {
 	knownMessages  *lru.ARCCache // the cache of self messages
 
 	vmConfig *vm.Config // the configuration of the EVM which executes the proposals
+
+	voting *valvote.Voting // the changes of the validators by the votes in the headers
 
 	statePath string // the file of the safety data of the core, "" keeps it in memory (tests)
 	stateMu   sync.Mutex

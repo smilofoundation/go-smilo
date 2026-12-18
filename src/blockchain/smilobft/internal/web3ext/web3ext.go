@@ -17,6 +17,8 @@
 // package web3ext contains geth specific web3.js extensions.
 package web3ext
 
+import "strings"
+
 var Modules = map[string]string{
 	"admin":            AdminJs,
 	"clique":           CliqueJs,
@@ -32,6 +34,8 @@ var Modules = map[string]string{
 	"les":              LESJs,
 	"smilobft":         SmiloBFTJS,
 	"istanbul":         Istanbul_JS,
+	"hotstuff":         votingJs("hotstuff"),
+	"qbft":             votingJs("qbft"),
 	"sportdao":         SportDAO_JS,
 	"tendermint":       TendermintJs,
 	"quorumPermission": QUORUM_NODE_JS,
@@ -1251,3 +1255,22 @@ web3._extend({
 	],
 });
 `
+
+// votingJs is the console module of an engine whose validators change by vote (consensus/qbft, consensus/hotstuff).
+func votingJs(engine string) string {
+	return strings.ReplaceAll(`
+web3._extend({
+	property: 'ENGINE',
+	methods: [
+		new web3._extend.Method({name: 'getValidators', call: 'ENGINE_getValidators', params: 1, inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]}),
+		new web3._extend.Method({name: 'getValidatorsAtHash', call: 'ENGINE_getValidatorsAtHash', params: 1}),
+		new web3._extend.Method({name: 'getVotes', call: 'ENGINE_getVotes', params: 1, inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]}),
+		new web3._extend.Method({name: 'propose', call: 'ENGINE_propose', params: 2}),
+		new web3._extend.Method({name: 'discard', call: 'ENGINE_discard', params: 1}),
+	],
+	properties: [
+		new web3._extend.Property({name: 'proposals', getter: 'ENGINE_proposals'}),
+	]
+});
+`, "ENGINE", engine)
+}

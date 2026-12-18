@@ -1,6 +1,6 @@
 # HotStuff consensus
 
-**TLDR:** `hotstuff` is a proof of authority engine with a fixed set of validators and deterministic finality, in the family of HotStuff (Yin, Malkhi, Reiter, Gueta, Abraham, PODC 2019): one leader per view, the validators vote to the leader (not to each other), the leader makes a quorum certificate (QC) of the votes and sends it, in three phases. It is the basic form, with one block per height: not the pipelined (chained) form. It is chosen by the `hotstuff` key of the genesis config. The header is the one of [QBFT](qbft.md) under a digest of its own. Validators cannot be added or removed by vote.
+**TLDR:** `hotstuff` is a proof of authority engine with deterministic finality, in the family of HotStuff (Yin, Malkhi, Reiter, Gueta, Abraham, PODC 2019): one leader per view, the validators vote to the leader (not to each other), the leader makes a quorum certificate (QC) of the votes and sends it, in three phases. It is the basic form, with one block per height: not the pipelined (chained) form. It is chosen by the `hotstuff` key of the genesis config. The header is the one of [QBFT](qbft.md) under a digest of its own. The validators are the ones of the genesis, and can be changed [by vote](validator-voting.md).
 
 ## Switch it on
 
@@ -58,8 +58,8 @@ A validator which forgot what it voted can vote again, and with one faulty valid
 
 - **Run validators with `--gcmode archive`.** Without it a crash can put the head of the chain back, and a validator whose safety file is above its head waits (below).
 - **The file names its chain and its key** (the genesis hash and the address). The file of another chain or another key counts as no file.
-- **The file is gone, the chain has blocks, and the node is a validator of the head:** the node does not start (`hotstuff: the chain has blocks, but the safety data of this validator ... is missing`). Restore the data directory. If there is nothing to restore, and the operator accepts the risk, create the empty file `hotstuff-rejoin` next to where `hotstuff-safety` belongs (`<datadir>/geth/`) and start again. It works once: the node removes it. It does nothing to a file which is there and not ahead of the chain.
-- **A node which starts without the file** otherwise (a new validator at the genesis, a node which is not a validator) writes an empty one, so a later loss shows.
+- **The file is gone and the chain has blocks:** a validator of the head, and a node which had a safety file before (validator or not, it may be one at the next height), does not start (`hotstuff: the chain has blocks, but the safety data of this validator ... is missing`). Restore the data directory. If there is nothing to restore, and the operator accepts the risk, create the empty file `hotstuff-rejoin` next to where `hotstuff-safety` belongs (`<datadir>/geth/`) and start again. It works once: the node removes it. It does nothing to a file which is there and not ahead of the chain.
+- **A node which starts without the file** otherwise (at the genesis, or a node which never had one and is not a validator) writes an empty one, so a later loss shows.
 - **Moving a validator key to another node:** copy `hotstuff-safety` with it, from the node which is stopped. Without it the new node refuses to start once it has blocks. Never run two nodes with one key.
 - **The file is of a higher height than the chain** (the head went back: a crash without archive mode, a copy of older chain data, `debug.setHead`): the validator neither votes nor proposes until the chain is at that height again, and leaves the file as it is. If more than a third of the validators are in this state at once the chain stops, because nobody else can decide the heights again. `hotstuff-rejoin` is the way out here too.
 - **The file exists and cannot be read:** the validator does not vote or propose at that height, and writes a new one at the next.
@@ -71,7 +71,7 @@ A validator which forgot what it voted can vote again, and with one faulty valid
 ## What it is not
 
 - **Not pipelined.** One block is decided before the next is proposed. The latency is seven message delays (QBFT: three). What it has is the linear count of messages in a view: `O(N)`, against `O(N^2)`. The chained form, the two-phase forms (HotStuff-2, Jolteon, Fast-HotStuff) and MonadBFT are for later: they need the node to build blocks on uncommitted ones.
-- **Validators cannot be added or removed by vote**, and cannot come from a contract.
+- The validators cannot come from a contract ([votes](validator-voting.md) can change them).
 - Votes do not name the chain id: a vote signs the phase, the height, the view and the hash of a block, and the hash covers the parent, so it is a vote of this chain only.
 - Votes are ECDSA signatures in a list, not a BLS aggregate: a QC is `Q` signatures of 65 bytes, as the seals of the header.
 - No accountability, no interoperability with other HotStuff software (the messages and the header are Smilo's own).

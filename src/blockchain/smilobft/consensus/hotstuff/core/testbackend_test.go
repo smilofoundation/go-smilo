@@ -82,9 +82,14 @@ type committedBlock struct {
 	round    uint64
 }
 
-func (b *testBackend) Address() common.Address                        { return b.address }
-func (b *testBackend) Validators(number uint64) istanbul.ValidatorSet { return b.vset }
-func (b *testBackend) EventMux() *cmn.TypeMux                         { return b.events }
+func (b *testBackend) Address() common.Address { return b.address }
+func (b *testBackend) Validators(number uint64) istanbul.ValidatorSet {
+	if b.sys.setOf != nil {
+		return b.sys.setOf(number)
+	}
+	return b.vset
+}
+func (b *testBackend) EventMux() *cmn.TypeMux { return b.events }
 func (b *testBackend) Gossip(_ istanbul.ValidatorSet, p []byte) error {
 	// in a full mesh every message reaches everybody at once: the gossip is left out
 	if b.sys.links != nil {
@@ -215,6 +220,8 @@ type testSystem struct {
 	drop func(from, to int, msg *message) bool
 	// links is nil in a full mesh; else the pairs of validators which are peers of each other
 	links func(a, b int) bool
+	// setOf is nil when the validators never change; else the set of each height
+	setOf func(number uint64) istanbul.ValidatorSet
 	quit  chan struct{}
 }
 

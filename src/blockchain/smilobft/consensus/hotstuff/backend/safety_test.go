@@ -61,12 +61,23 @@ func TestLostSafetyData(t *testing.T) {
 		t.Fatalf("a second loss: %v", err)
 	}
 
-	// a node which is not a validator of the head
+	// a node which is not a validator of the head and had a safety file, which is gone: it may be one at the height it votes
+	// in next
 	other := filepath.Join(t.TempDir(), "hotstuff-safety")
+	if _, err := New(cfg, stranger, c.engine.db, &vm.Config{}, other); !errors.Is(err, ErrLostSafety) {
+		t.Fatalf("a node which lost its file: %v", err)
+	}
+	// a node which never had a file
+	if err := c.engine.db.Delete(safetyMarker); err != nil {
+		t.Fatal(err)
+	}
 	newAt(t, cfg, stranger, c.engine.db, other)
 	if _, err := os.Stat(other); err != nil {
 		t.Fatal(err)
 	}
+	// with the file of another key it is not lost: a node whose key changed, and which is not a validator, starts
+	changed, _ := crypto.GenerateKey()
+	newAt(t, cfg, changed, c.engine.db, other)
 	// an empty database, a new node
 	newAt(t, cfg, c.keys[0], rawdb.NewMemoryDatabase(), filepath.Join(t.TempDir(), "hotstuff-safety"))
 }

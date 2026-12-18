@@ -159,6 +159,7 @@ func (c *core) handleMsg(payload []byte) error {
 	// Decode message and check its signature
 	msg := new(message)
 	if err := msg.FromPayload(payload, c.validateFn); err != nil {
+		c.keepEarly(msg, payload)
 		logger.Error("Failed to decode message from payload", "err", err)
 		return err
 	}
@@ -211,4 +212,19 @@ func (c *core) handleTimeoutMsg() {
 	// The round did not finish: ask for the next one. The messages of the validators which are past this round were
 	// handled when they came (handleRoundChange).
 	c.sendNextRoundChange()
+}
+
+// keepEarly keeps a refused message of the next height whose sender is not a validator of this one: it is looked at again,
+// signature and all, when the validators of that height are known (valvote.Early).
+func (c *core) keepEarly(msg *message, payload []byte) {
+	if c.current == nil || c.valSet == nil {
+		return
+	}
+	if _, v := c.valSet.GetByAddress(msg.Address); v != nil {
+		return
+	}
+	view := viewOf(msg)
+	if validView(view) && view.Sequence.Uint64() == c.current.Sequence().Uint64()+1 {
+		c.early.Keep(payload)
+	}
 }

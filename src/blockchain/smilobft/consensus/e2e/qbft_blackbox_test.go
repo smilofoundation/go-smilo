@@ -132,7 +132,7 @@ func writeQBFTGenesis(t *testing.T, dir string, nodes []*node) string {
 }
 
 // writeQBFTGenesisWithTimeout is the genesis with the timeout of the first round in milliseconds.
-func writeQBFTGenesisWithTimeout(t *testing.T, dir string, nodes []*node, timeout int) string {
+func writeQBFTGenesisWithTimeout(t *testing.T, dir string, nodes []*node, timeout int, set ...func(map[string]interface{})) string {
 	alloc := map[string]interface{}{}
 	var validators []common.Address
 	for _, n := range nodes {
@@ -142,13 +142,17 @@ func writeQBFTGenesisWithTimeout(t *testing.T, dir string, nodes []*node, timeou
 	header := &types.Header{}
 	require.NoError(t, types.SetQBFTExtra(header, &types.QBFTExtra{Validators: validators, CommittedSeal: [][]byte{}}))
 
+	engine := map[string]interface{}{"epoch": 30000, "policy": 0, "block-period": 1, "request-timeout": timeout}
+	for _, s := range set {
+		s(engine)
+	}
 	path := filepath.Join(dir, "genesis.json")
 	writeJSON(t, path, map[string]interface{}{
 		"config": map[string]interface{}{
 			"chainId": chainID, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
 			"byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
 			"isSmilo": true, "isGas": true, "isGasRefunded": true,
-			"qbft": map[string]interface{}{"epoch": 30000, "policy": 0, "block-period": 1, "request-timeout": timeout},
+			"qbft": engine,
 		},
 		"extraData":  fmt.Sprintf("0x%x", header.Extra),
 		"mixHash":    types.QBFTDigest.Hex(),

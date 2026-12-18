@@ -72,8 +72,18 @@ func TestLostSafetyData(t *testing.T) {
 		t.Fatalf("a second loss: %v", err)
 	}
 
-	// a node which is not a validator of the head
-	newAt(t, cfg, stranger, db, filepath.Join(t.TempDir(), "qbft-safety"))
+	// a node which is not a validator of the head and had a safety file, which is gone: it may be one at the height it
+	// signs next
+	if _, err := New(cfg, stranger, db, &vm.Config{}, filepath.Join(t.TempDir(), "qbft-safety")); !errors.Is(err, ErrLostSafety) {
+		t.Fatalf("a node which lost its file: %v", err)
+	}
+	// with the file of another key it is not lost: a node whose key changed, and which is not a validator, starts
+	other := filepath.Join(t.TempDir(), "qbft-safety")
+	newAt(t, cfg, stranger, rawdb.NewMemoryDatabase(), other)
+	changed, _ := crypto.GenerateKey()
+	if _, err := New(cfg, changed, db, &vm.Config{}, other); err != nil {
+		t.Fatalf("a node with another key: %v", err)
+	}
 	// a new database
 	newAt(t, cfg, c.keys[0], rawdb.NewMemoryDatabase(), filepath.Join(t.TempDir(), "qbft-safety"))
 	// a place which cannot be written

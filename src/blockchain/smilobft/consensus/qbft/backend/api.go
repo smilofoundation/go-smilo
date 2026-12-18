@@ -21,6 +21,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
+	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 	"go-smilo/src/blockchain/smilobft/rpc"
 )
 
@@ -61,4 +62,33 @@ func addressesOf(set istanbul.ValidatorSet) []common.Address {
 		addresses[i] = v.Address()
 	}
 	return addresses
+}
+
+// Propose makes this node vote, in the blocks it proposes, to add the address to the validators or to drop it. It takes
+// more than half of the validators to change them. Adding a validator which does not run can stop a small chain for good:
+// with four of five needed, two nodes which are down are too many.
+func (api *API) Propose(address common.Address, add bool) error {
+	return api.qbft.voting.Propose(address, add)
+}
+
+// Discard stops the votes of this node about the address.
+func (api *API) Discard(address common.Address) {
+	api.qbft.voting.Discard(address)
+}
+
+// Proposals is what this node votes for.
+func (api *API) Proposals() map[common.Address]bool {
+	return api.qbft.voting.Candidates()
+}
+
+// GetVotes is the validators and the open votes after the given block (none: the last one).
+func (api *API) GetVotes(number *rpc.BlockNumber) (valvote.State, error) {
+	header := api.chain.CurrentHeader()
+	if number != nil && *number >= 0 {
+		header = api.chain.GetHeaderByNumber(uint64(*number))
+	}
+	if header == nil {
+		return valvote.State{}, errUnknownBlock
+	}
+	return api.qbft.voting.At(api.chain, header, nil)
 }

@@ -18,6 +18,7 @@ package backend
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/ecdsa"
 	"errors"
 	"math/big"
@@ -37,6 +38,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul/validator"
 	"go-smilo/src/blockchain/smilobft/consensus/safetyfile"
+	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -90,6 +92,7 @@ func New(chainConfig *params.HotStuffConfig, privateKey *ecdsa.PrivateKey, db et
 		knownMessages:    knownMessages,
 		vmConfig:         vmConfig,
 		statePath:        statePath,
+		voting:           valvote.New(chainConfig.ValidatorVoteBlock, chainConfig.Epoch),
 	}
 	if statePath != "" {
 		if err := backend.checkSafety(); err != nil {
@@ -150,19 +153,61 @@ func (sb *Backend) checkSafety() error {
 			sb.logger.Warn("HotStuff: the file hotstuff-rejoin has no effect, the safety data is there")
 		} else {
 			sb.logger.Warn("HotStuff: the file hotstuff-rejoin is there: this validator starts with empty safety data, and can vote again for what it voted before")
-			if err := sb.SaveState(hsCore.EmptyRecord()); err != nil {
+			if err := sb.writeFirstState(); err != nil {
 				return err
 			}
 		}
 		return safetyfile.Remove(rejoin)
 	}
 	if present {
-		return nil // what is in it is for the core to judge
+		return sb.mark() // what is in it is for the core to judge
 	}
-	if head > 0 && slices.Contains(validators, sb.address) {
-		return ErrLostSafety
+	if head > 0 {
+		if slices.Contains(validators, sb.address) {
+			return ErrLostSafety
+		}
+		if lost, err := sb.lost(); err != nil || lost {
+			return cmp.Or(err, ErrLostSafety)
+		}
 	}
-	return sb.SaveState(hsCore.EmptyRecord())
+	return sb.writeFirstState()
+}
+
+// lost is true when the node had a safety file and there is no file at all. It does not ask whether the node is a validator
+// of its head: one which a vote adds or has dropped can be a validator at the height it is going to vote in. A file of
+// another key or chain is not a lost one.
+func (sb *Backend) lost() (bool, error) {
+	there, err := safetyfile.Exists(sb.statePath)
+	if err != nil || there {
+		return false, err
+	}
+	return sb.marked()
+}
+
+// safetyMarker is the key of the database which says that this node has had a safety file.
+var safetyMarker = []byte("hotstuff-safety-written")
+
+// writeFirstState writes the empty record, and then the marker: a crash between the two leaves a file and no marker.
+func (sb *Backend) writeFirstState() error {
+	if err := sb.SaveState(hsCore.EmptyRecord()); err != nil {
+		return err
+	}
+	return sb.mark()
+}
+
+func (sb *Backend) mark() error {
+	if sb.db == nil {
+		return nil
+	}
+	return sb.db.Put(safetyMarker, []byte{1})
+}
+
+// marked is true when this node has had a safety file.
+func (sb *Backend) marked() (bool, error) {
+	if sb.db == nil {
+		return false, nil
+	}
+	return sb.db.Has(safetyMarker)
 }
 
 // head is the number of the head of the database and the validators its header names: zero for a database without a chain.
@@ -219,6 +264,8 @@ type Backend struct {
 	knownMessages  *lru.ARCCache // the cache of self messages
 
 	vmConfig *vm.Config // the configuration of the EVM which executes the proposals
+
+	voting *valvote.Voting // the changes of the validators by the votes in the headers
 
 	statePath string // the file of the safety data of the core, "" keeps it in memory (tests)
 	stateMu   sync.Mutex

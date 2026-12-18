@@ -35,7 +35,7 @@ type crashEngine struct {
 	name    string // as the log lines of the engine say it
 	env     string // the variable which names the crash point
 	apis    string
-	genesis func(t *testing.T, dir string, nodes []*node, timeout int) string
+	genesis func(t *testing.T, dir string, nodes []*node, timeout int, set ...func(map[string]interface{})) string
 }
 
 var (
