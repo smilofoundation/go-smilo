@@ -70,7 +70,7 @@ type fakeHost struct {
 
 func newGenesis() *types.Block {
 	return types.NewBlockWithHeader(&types.Header{
-		Number: big.NewInt(0), Difficulty: big.NewInt(1), MixDigest: types.MonadDigest, UncleHash: nilUncleHash, Time: 1,
+		Number: big.NewInt(0), Difficulty: big.NewInt(1), MixDigest: types.MonadDigest, TxHash: types.EmptyTxsHash, UncleHash: nilUncleHash, Time: 1,
 		Extra: make([]byte, types.BFTExtraVanity),
 	})
 }
@@ -328,6 +328,7 @@ func (f *fakeHost) mine(quit chan struct{}) {
 			continue
 		}
 		header.UncleHash = nilUncleHash
+		header.TxHash = types.EmptyTxsHash
 		block := types.NewBlockWithHeader(header)
 		stop := make(chan struct{})
 		done := make(chan struct{})

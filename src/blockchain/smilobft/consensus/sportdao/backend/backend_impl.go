@@ -29,6 +29,7 @@ import (
 	lru "github.com/hashicorp/golang-lru"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/consensus/sportdao"
 	"go-smilo/src/blockchain/smilobft/consensus/sportdao/fullnode"
 	"go-smilo/src/blockchain/smilobft/core"
@@ -188,6 +189,10 @@ func (sb *Backend) Verify(proposal sportdao.BlockProposal) (time.Duration, error
 	if uncleHash != nilUncleHash {
 		sb.logger.Error("Invalid proposal, errInvalidUncleHash %v", proposal)
 		return 0, errInvalidUncleHash
+	}
+	// ... and the rest of the body: withdrawals and blob sidecars
+	if err := reproposal.CheckBody(block); err != nil {
+		return 0, err
 	}
 
 	// The proposal has to be the next block of the chain, otherwise a quorum could

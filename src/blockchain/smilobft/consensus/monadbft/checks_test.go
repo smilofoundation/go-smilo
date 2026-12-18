@@ -194,3 +194,18 @@ func TestProposalAgainChecks(t *testing.T) {
 	s.propose(s.proposal(hp.blocks[1], 2, tc, nil))
 	assert.NotEmpty(t, s.votes())
 }
+
+// A certificate proves itself however far ahead it is: a validator which was away goes to the view after it.
+func TestTimeoutCertificateFromFarAhead(t *testing.T) {
+	s := newScene(t, 4)
+	view := uint64(maxAhead + 50)
+	tc := &types.MonadTC{View: view, HighQC: s.genesisQC()}
+	for _, i := range []int{1, 2, 3} {
+		sig, err := crypto.Sign(types.MonadTimeoutHash(s.mc.Genesis, view, 0, 0).Bytes(), s.key(i))
+		require.NoError(t, err)
+		tc.Entries = append(tc.Entries, types.MonadTimeout{QCView: 0, Sig: sig})
+	}
+	require.NoError(t, tc.Verify(s.mc))
+	s.deliver(2, msgTC, tc)
+	assert.Equal(t, view+1, s.view())
+}

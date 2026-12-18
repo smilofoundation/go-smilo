@@ -165,8 +165,9 @@ type Core struct {
 
 	wal         WAL // the log of the height in progress (nil: none)
 	walState    *WALState
-	walLoaded   bool // the log was read since the process started
-	walBroken   bool // the log cannot be read or written: nothing is signed
+	walLoaded   bool   // the log was read since the process started
+	walBroken   bool   // the log cannot be read or written: nothing is signed
+	walLockLost uint64 // the height whose locked block cannot be read back: nothing is signed at it
 	lockedRound int64
 	validRound  int64
 	lockedValue *types.Block
