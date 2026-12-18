@@ -66,6 +66,29 @@ type testBackend struct {
 	committed []committedBlock
 	// a block which Verify refuses
 	badHash common.Hash
+
+	// the safety data the core saves, and a failure of the disk
+	state    []byte
+	saves    int
+	failSave bool
+	loadFrom []byte // what a restarted validator finds on disk
+}
+
+func (b *testBackend) SaveState(data []byte) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.failSave {
+		return errors.New("disk full")
+	}
+	b.state = append([]byte(nil), data...)
+	b.saves++
+	return nil
+}
+
+func (b *testBackend) LoadState() ([]byte, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.loadFrom, nil
 }
 
 type committedBlock struct {

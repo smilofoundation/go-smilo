@@ -30,6 +30,8 @@ func (c *core) Start() error {
 	// Tests will handle events itself, so we have to make subscribeEvents()
 	// be able to call in test.
 	c.subscribeEvents()
+	c.running = true
+	c.announceRestored()
 	go c.handleEvents()
 
 	return nil
@@ -43,6 +45,7 @@ func (c *core) Stop() error {
 	c.handlerStopCh <- struct{}{}
 	// only now: the handler starts timers while it runs
 	c.stopTimer()
+	c.running = false
 	return nil
 }
 

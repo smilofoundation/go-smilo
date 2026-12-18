@@ -21,7 +21,6 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"math/big"
-	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -37,6 +36,7 @@ import (
 	hsCore "go-smilo/src/blockchain/smilobft/consensus/hotstuff/core"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul/validator"
+	"go-smilo/src/blockchain/smilobft/consensus/safetyfile"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -114,22 +114,17 @@ var ErrLostSafety = errors.New("hotstuff: the chain has blocks, but the safety d
 // as a whole can not be told from a new one.
 func (sb *Backend) checkSafety() error {
 	rejoin := filepath.Join(filepath.Dir(sb.statePath), rejoinFile)
-	if _, err := os.Stat(rejoin); err == nil {
+	if ok, err := safetyfile.Exists(rejoin); err != nil {
+		return err
+	} else if ok {
 		sb.logger.Warn("HotStuff: the file hotstuff-rejoin is there: this validator starts with empty safety data, and can vote again for what it voted before")
 		if err := sb.SaveState(hsCore.EmptyRecord()); err != nil {
 			return err
 		}
-		if err := os.Remove(rejoin); err != nil {
-			return err
-		}
-		return syncDir(filepath.Dir(rejoin))
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+		return safetyfile.Remove(rejoin)
 	}
-	if _, err := os.Stat(sb.statePath); err == nil {
-		return nil // what is in it is for the core to judge
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+	if ok, err := safetyfile.Exists(sb.statePath); err != nil || ok {
+		return err // what is in it is for the core to judge
 	}
 	lost, err := sb.validatorWithBlocks()
 	if err != nil {
@@ -449,7 +444,7 @@ func (sb *Backend) SaveState(data []byte) error {
 	if sb.statePath == "" {
 		return nil
 	}
-	return writeFileSynced(sb.statePath, data)
+	return safetyfile.Write(sb.statePath, data)
 }
 
 // LoadState implements hsCore.Backend.LoadState: what was saved last, nil when nothing was.
@@ -462,43 +457,5 @@ func (sb *Backend) LoadState() ([]byte, error) {
 	if sb.statePath == "" {
 		return nil, nil
 	}
-	data, err := os.ReadFile(sb.statePath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	return data, err
-}
-
-// writeFileSynced writes the file so that it is complete on disk when it returns, or the old one is still there.
-func writeFileSynced(path string, data []byte) error {
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	// the rename itself is on disk too
-	return syncDir(filepath.Dir(path))
-}
-
-func syncDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return safetyfile.Read(sb.statePath)
 }

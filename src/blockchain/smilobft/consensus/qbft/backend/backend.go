@@ -49,8 +49,9 @@ const (
 const DefaultMaxTimeout = 60
 
 // New creates the QBFT engine: the Ethereum side of the core. The settings are the ones of the chain config, with the
-// defaults of the engine where the genesis has none.
-func New(chainConfig *params.QBFTConfig, privateKey *ecdsa.PrivateKey, db ethdb.Database, vmConfig *vm.Config) *Backend {
+// defaults of the engine where the genesis has none. statePath is the file of the safety data of the validator ("" keeps
+// it in memory: tests). New refuses a validator which lost that file (see checkSafety).
+func New(chainConfig *params.QBFTConfig, privateKey *ecdsa.PrivateKey, db ethdb.Database, vmConfig *vm.Config, statePath string) (*Backend, error) {
 	config := &istanbul.Config{
 		RequestTimeout:       istanbul.DefaultConfig.RequestTimeout,
 		MaxTimeout:           DefaultMaxTimeout,
@@ -82,9 +83,15 @@ func New(chainConfig *params.QBFTConfig, privateKey *ecdsa.PrivateKey, db ethdb.
 		recentMessages: recentMessages,
 		knownMessages:  knownMessages,
 		vmConfig:       vmConfig,
+		statePath:      statePath,
+	}
+	if statePath != "" {
+		if err := backend.checkSafety(); err != nil {
+			return nil, err
+		}
 	}
 	backend.core = qbftCore.New(backend, backend.config)
-	return backend
+	return backend, nil
 }
 
 // ----------------------------------------------------------------------------
@@ -117,6 +124,10 @@ type Backend struct {
 	knownMessages  *lru.ARCCache // the cache of self messages
 
 	vmConfig *vm.Config // the configuration of the EVM which executes the proposals
+
+	statePath string // the file of the safety data of the core, "" keeps it in memory (tests)
+	stateMu   sync.Mutex
+	state     []byte
 }
 
 // Address implements qbftCore.Backend.Address

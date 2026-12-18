@@ -615,7 +615,11 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 	}
 	if chainConfig.QBFT != nil {
 		log.Warn("QBFT Consensus activated, will set it up", "chainConfig.QBFT", chainConfig.QBFT)
-		return qbftBackend.New(chainConfig.QBFT, stack.GetNodeKey(), db, vmConfig), nil
+		safety := stack.ResolvePath("qbft-safety")
+		if safety == "" {
+			log.Warn("QBFT: the node has no data directory, so the safety data of the validator (what it signed) is kept in memory only: a restart in the middle of a height can make it sign twice")
+		}
+		return qbftBackend.New(chainConfig.QBFT, stack.GetNodeKey(), db, vmConfig, safety)
 	}
 	if chainConfig.HotStuff != nil {
 		log.Warn("HotStuff Consensus activated, will set it up", "chainConfig.HotStuff", chainConfig.HotStuff)

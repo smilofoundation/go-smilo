@@ -65,6 +65,10 @@ type Backend interface {
 	// HasBadProposal returns whether the block with the hash is a bad block
 	HasBadProposal(hash common.Hash) bool
 	Close() error
+	// SaveState puts the safety data on disk: a message which is sent after it returned is not forgotten
+	SaveState(data []byte) error
+	// LoadState is what was saved last, nil when nothing was
+	LoadState() ([]byte, error)
 }
 
 // New creates a QBFT consensus core
@@ -126,6 +130,16 @@ type core struct {
 	sentRoundChange  *big.Int // the highest round for which this validator sent a ROUND-CHANGE at this height
 	roundChangeTimer *time.Timer
 	timerMu          sync.RWMutex
+
+	// What is on disk of this height (safety.go): one more than the highest round in which a message of the round was
+	// signed, and the highest round asked for. silentHeight and recordedHeight are the heights at which nothing is signed.
+	signedRound    uint64
+	askedRound     uint64
+	silentHeight   uint64
+	recordedHeight uint64
+	// announce is set when a restart brought a round back, which the others are asked for when the core runs
+	announce bool
+	running  bool
 
 	// verified are the signed messages of this height which were checked already (by the hash of the message): a
 	// justification repeats messages which the validator received one by one.
@@ -216,9 +230,18 @@ func sealData(proposal istanbul.Proposal, round *big.Int) ([]byte, error) {
 func (c *core) broadcast(msg *message) {
 	logger := c.logger.New("state", c.state)
 
+	if c.silent(c.current.Sequence().Uint64()) {
+		return
+	}
 	payload, err := c.finalizeMessage(msg)
 	if err != nil {
 		logger.Error("Failed to finalize message", "msg", msg, "err", err)
+		return
+	}
+
+	// no message leaves the process before what it says is on disk
+	if err = c.record(msg.Code); err != nil {
+		logger.Error("Failed to save the safety data: the message is not sent", "msg", msg, "err", err)
 		return
 	}
 
@@ -321,6 +344,13 @@ func (c *core) startNewRound(round *big.Int) {
 		c.roundChanges = newRoundChangeSet()
 		c.sentRoundChange = nil
 		c.preparedRound, c.preparedProposal, c.preparedProof = nil, nil, nil
+		c.signedRound, c.askedRound = 0, 0
+		// a restart in the middle of the height: what was signed and the prepared block come back, and the validator
+		// starts in a round above the last one it signed in
+		if round := c.restore(newView.Sequence.Uint64()); round > 0 {
+			newView.Round = new(big.Int).SetUint64(round)
+			c.announce = true
+		}
 		c.verified = make(map[common.Hash]common.Address)
 	} else {
 		newView = &istanbul.View{Sequence: new(big.Int).Set(c.current.Sequence()), Round: new(big.Int).Set(round)}
@@ -339,6 +369,7 @@ func (c *core) startNewRound(round *big.Int) {
 	c.state = StateAcceptRequest
 	c.newRoundChangeTimer()
 	c.setState(StateAcceptRequest)
+	c.announceRestored()
 	c.proposeIfReady()
 
 	logger.Debug("New round", "new_round", newView.Round, "new_seq", newView.Sequence, "new_proposer", c.valSet.GetProposer(), "valSet", c.valSet.List(), "size", c.valSet.Size(), "isProposer", c.isProposer())

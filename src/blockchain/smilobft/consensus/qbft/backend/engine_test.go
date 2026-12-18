@@ -71,7 +71,11 @@ func newChain(t *testing.T, n int) *chain {
 	genesis.ExtraData = header.Extra
 
 	db := rawdb.NewMemoryDatabase()
-	c.engine = New(cfg.QBFT, c.keys[0], db, &vm.Config{})
+	engine, err := New(cfg.QBFT, c.keys[0], db, &vm.Config{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.engine = engine
 	genesis.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	bc, err := core.NewBlockChain(db, nil, genesis.Config, c.engine, vm.Config{}, nil, nil, nil, nil)
 	if err != nil {
