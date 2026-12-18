@@ -422,6 +422,15 @@ func setupBFTDefaults(genesis *core.Genesis) {
 		}
 	}
 
+	if genesis.Config.ChainedHotStuff != nil {
+		if err := genesis.Config.ChainedHotStuff.Check(); err != nil {
+			utils.Fatalf("%v", err)
+		}
+		if genesis.Config.ChainedHotStuff.BlockPeriod == 0 {
+			genesis.Config.ChainedHotStuff.BlockPeriod = 1
+		}
+	}
+
 	if genesis.Config.Raft != nil {
 		if err := genesis.Config.Raft.Check(); err != nil {
 			utils.Fatalf("%v", err)

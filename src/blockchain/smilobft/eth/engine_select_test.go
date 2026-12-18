@@ -150,6 +150,7 @@ func TestEngineSectionsNamesEveryEngine(t *testing.T) {
 		{HotStuff: &params.HotStuffConfig{}},
 		{Raft: &params.RaftConfig{}},
 		{Jolteon: &params.JolteonConfig{}},
+		{ChainedHotStuff: &params.ChainedHotStuffConfig{}},
 		{MonadBFT: &params.MonadBFTConfig{}},
 		{FastHotStuff: &params.FastHotStuffConfig{}},
 		{PoW: &params.PoWConfig{}},

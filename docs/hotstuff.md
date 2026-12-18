@@ -125,7 +125,7 @@ A validator which forgot what it voted can vote again, and with one faulty valid
 
 ## What it is not
 
-- **Not pipelined.** One block is decided before the next is proposed. The latency is seven message delays (QBFT: three). What it has is the linear count of messages in a view: `O(N)`, against `O(N^2)`. The chained form, the two-phase forms (HotStuff-2, Jolteon, Fast-HotStuff) and MonadBFT are for later: they need the node to build blocks on uncommitted ones.
+- **Not pipelined.** One block is decided before the next is proposed. The latency is seven message delays (QBFT: three). What it has is the linear count of messages in a view: `O(N)`, against `O(N^2)`. The chained form, the two-phase forms (HotStuff-2, Jolteon, Fast-HotStuff) and MonadBFT are for later: they need the node to build blocks on uncommitted ones. The chained form of the paper is an engine of its own: [Chained HotStuff](chainedhotstuff.md).
 - The validators cannot come from a contract ([votes](validator-voting.md) can change them).
 - Votes do not name the chain id: a vote signs the phase, the height, the view and the hash of a block, and the hash covers the parent, so it is a vote of this chain only. BLS votes name the chain id and the genesis too.
 - Without `bls-block` votes are ECDSA signatures in a list, not a BLS aggregate: a QC is `Q` signatures of 65 bytes, as the seals of the header.

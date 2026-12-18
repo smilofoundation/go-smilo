@@ -618,6 +618,7 @@ type ChainConfig struct {
 	HotStuff               *HotStuffConfig          `json:"hotstuff,omitempty"`
 	Raft                   *RaftConfig              `json:"raft,omitempty"`
 	Jolteon                *JolteonConfig           `json:"jolteon,omitempty"`
+	ChainedHotStuff        *ChainedHotStuffConfig   `json:"chainedhotstuff,omitempty"`
 	MonadBFT               *MonadBFTConfig          `json:"monadbft,omitempty"`
 	FastHotStuff           *FastHotStuffConfig      `json:"fasthotstuff,omitempty"`
 	ZBFT                   *ZBFTConfig              `json:"zbft,omitempty"`
@@ -955,6 +956,37 @@ func (c *JolteonConfig) Check() error {
 // String implements the stringer interface, returning the consensus engine details.
 func (c *JolteonConfig) String() string {
 	return "jolteon"
+}
+
+// ChainedHotStuffConfig is the consensus engine config for chained HotStuff (consensus/chainedhotstuff). The quorum is
+// ceil(2N/3). The validators are fixed by the genesis; the leader of the round r is the validator (r/2) mod N.
+type ChainedHotStuffConfig struct {
+	Validators   []common.Address `json:"validators"`    // the addresses of the node keys of the validators, at least 4 (or exactly 1)
+	BlockPeriod  uint64           `json:"block-period"`  // The minimum time between two blocks, in seconds
+	RoundTimeout uint64           `json:"round-timeout"` // The time a round may take on top of the block period, in milliseconds (default 2000)
+}
+
+// Check refuses a config which cannot tolerate a fault (two or three validators) or lists an address twice.
+func (c *ChainedHotStuffConfig) Check() error {
+	if n := len(c.Validators); n != 1 && n < 4 {
+		return fmt.Errorf("chained hotstuff: the network needs one validator or at least four, the genesis has %d", n)
+	}
+	seen := map[common.Address]bool{}
+	for _, v := range c.Validators {
+		if v == (common.Address{}) {
+			return errors.New("chained hotstuff: a validator has the zero address")
+		}
+		if seen[v] {
+			return fmt.Errorf("chained hotstuff: the validator %s is listed twice", v.Hex())
+		}
+		seen[v] = true
+	}
+	return nil
+}
+
+// String implements the stringer interface, returning the consensus engine details.
+func (c *ChainedHotStuffConfig) String() string {
+	return "chainedhotstuff"
 }
 
 // FastHotStuffConfig is the consensus engine config for FastHotStuff (consensus/fasthotstuff). The quorum is ceil(2N/3). The validators are
@@ -1555,6 +1587,8 @@ func (c *ChainConfig) String() string {
 		engine = c.Raft
 	case c.Jolteon != nil:
 		engine = c.Jolteon
+	case c.ChainedHotStuff != nil:
+		engine = c.ChainedHotStuff
 	case c.MonadBFT != nil:
 		engine = c.MonadBFT
 	case c.FastHotStuff != nil:
