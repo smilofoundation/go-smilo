@@ -74,7 +74,8 @@ A validator which has blocks and no safety file does not start: it could vote ag
 - **No change of the validators.** The validators of the genesis are the network for good. No validator votes, no contract selection.
 - **A node which is not a validator** follows the chain by the normal sync, and has no `finalized` from the engine.
 - **Accountability.** Nothing checks for a validator which signed two blocks in a round.
-- Not tested with a power loss during a write of the safety file, with large blocks, with validators behind a partial mesh, with clocks which differ by more than a round, or on a wide area network (the timer is ours and was chosen for a local network).
+- A block holds at most 7 MiB of transactions (the miner's rule, as in go-ethereum; a proposal is one message of at most 10 MiB). A validator does not vote for a block whose time is more than ten rounds ahead of its clock.
+- Not tested with a power loss during a write of the safety file, with validators behind a partial mesh, or on a wide area network (the timer is ours and was chosen for a local network).
 - The AggQC of the paper was never proved by its authors to be safe against every partition: the published version adds Lemma 6 and says it was checked with the Twins simulator; no independent review was found. The tests here are the ones of the engine itself, not a proof.
 
 ## Tests

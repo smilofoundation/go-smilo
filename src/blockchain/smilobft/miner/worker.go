@@ -71,6 +71,12 @@ type Agent interface {
 	GetHashRate() int64
 }
 
+// maxBlockTxBytes is the most the transactions of a block which the miner builds may take together. A BFT engine sends a
+// proposed block in one message, which may be 10 MiB (eth.MaxMessageSize): no validator takes a larger one, and every leader
+// after it would build the same from the same transactions. The value is go-ethereum's (MaxBlockSize of EIP-7934 less the
+// margin for the header and the rest). It is a rule of building only: a larger block of another node is as valid as before.
+const maxBlockTxBytes = 8<<20 - 1_000_000
+
 // Work is the workers current environment and holds
 // all of the current state information
 type Work struct {
@@ -95,6 +101,8 @@ type Work struct {
 
 	sidecars []*types.BlobTxSidecar // the blobs of the blob transactions of the block (EIP-4844)
 	blobs    int                    // the number of blobs of the block
+
+	txBytes common.StorageSize // the encoded size of the transactions of the block, without sidecars
 
 	createdAt time.Time
 
@@ -782,6 +790,11 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 		if tx == nil {
 			break
 		}
+		// the block is full by its size: what waits goes into the next one
+		if env.txBytes+tx.WithoutBlobTxSidecar().Size() > maxBlockTxBytes {
+			log.Trace("Not enough room in the block for further transactions", "have", env.txBytes)
+			break
+		}
 		// Error may be ignored here. The error has already been checked
 		// during transaction acceptance is the transaction pool.
 		//
@@ -888,6 +901,7 @@ func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, c
 		env.txs = append(env.txs, tx)
 	}
 	env.receipts = append(env.receipts, receipt)
+	env.txBytes += env.txs[len(env.txs)-1].Size()
 
 	logs := receipt.Logs
 	if vaultReceipt != nil {

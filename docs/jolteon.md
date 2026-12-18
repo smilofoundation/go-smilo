@@ -70,7 +70,8 @@ A validator which has blocks and no safety file does not start: it could vote ag
 - **BLS aggregate QCs.** A QC is the list of the signatures, as large as the quorum: the header of every block holds one, and a TC when it has one.
 - **A node which is not a validator** follows the chain by the normal sync, and has no `finalized` from the engine. It takes a block when the validators have certified it, not before.
 - **Accountability.** The votes are signed and can be kept, nothing checks for a validator which signed two blocks in a round.
-- Not tested with a power loss during a write of the safety file, with large blocks (a block is at most about 8 MiB, one message), with validators behind a partial mesh, or with clocks which differ by more than a round.
+- A block holds at most 7 MiB of transactions (the miner's rule, as in go-ethereum; a proposal is one message of at most 10 MiB). A validator does not vote for a block whose time is more than ten rounds ahead of its clock.
+- Not tested with a power loss during a write of the safety file, or with validators behind a partial mesh.
 - The timer is ours (the paper does not give one) and was chosen for a local network: a wide area network needs a longer `round-timeout`.
 
 ## Tests

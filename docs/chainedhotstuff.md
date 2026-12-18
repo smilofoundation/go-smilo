@@ -66,7 +66,8 @@ The first three are open for the whole chained family, with [Jolteon](jolteon.md
 - **BLS aggregate QCs.** A QC is the list of the signatures, as large as the quorum. The basic [HotStuff](hotstuff.md) engine has BLS certificates, this one does not.
 - **No change of the validators.** The validators of the genesis are the network for good.
 - **Accountability.** Nothing checks for a validator which signed two blocks in a round.
-- Not tested with a power loss during a write of the safety file, with large blocks, with validators behind a partial mesh, or with clocks which differ by more than a round. No external review.
+- A block holds at most 7 MiB of transactions (the miner's rule, as in go-ethereum; a proposal is one message of at most 10 MiB). A validator does not vote for a block whose time is more than ten rounds ahead of its clock.
+- Not tested with a power loss during a write of the safety file, or with validators behind a partial mesh. No external review.
 
 ## Tests
 
