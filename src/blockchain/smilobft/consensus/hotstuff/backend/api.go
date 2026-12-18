@@ -84,7 +84,9 @@ func (api *API) Propose(address common.Address, add bool, key, proof *hexutil.By
 	if proof != nil {
 		p = *proof
 	}
-	if add && len(k) == 0 && api.hotstuff.voting.Keyed(api.chain.CurrentHeader().Number.Uint64()+1) {
+	// also before bls-block: a vote which is still open there is cast again with the key, and without one it would be
+	// dropped in silence
+	if add && len(k) == 0 && api.hotstuff.voting.HasKeys() {
 		return errors.New("this chain has BLS certificates: propose(address, true, key, proof), with what hotstuff.blsKey gives on the new validator")
 	}
 	return api.hotstuff.voting.Propose(address, add, k, p)

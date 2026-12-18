@@ -396,7 +396,9 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	if err != nil {
 		return nil, err
 	}
-	eth.blockchain.SetRequiredBlocks(config.RequiredBlocks)
+	if err := eth.blockchain.SetRequiredBlocks(config.RequiredBlocks); err != nil {
+		return nil, err
+	}
 	// Rewind the chain in case of an incompatible config upgrade.
 	if compat, ok := genesisErr.(*params.ConfigCompatError); ok {
 		eth.log.Warn("Rewinding chain to upgrade configuration", "err", compat)

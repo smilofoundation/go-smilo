@@ -214,6 +214,9 @@ func (v *Voting) WithKeys(from *big.Int, keys map[common.Address][]byte, check f
 	return v
 }
 
+// HasKeys tells whether the chain has BLS keys from some block on.
+func (v *Voting) HasKeys() bool { return v.keysFrom != nil }
+
 // Active tells whether voting is on at the block with this number.
 func (v *Voting) Active(number uint64) bool {
 	return reached(v.block, number)

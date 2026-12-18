@@ -48,6 +48,7 @@ hotstuff.getValidators("latest")
 From `validator-vote-block` on, a node never drops a block of its chain for a longer one (`Refused a chain which drops a sealed block` in the log). Without this, the keys of validators which were dropped could write another history from a block at which they were validators. Two consequences:
 
 - A **new node**, or one which was off since before a validator was dropped, has no chain which it can trust: give it a recent block, `--eth.requiredblocks <number>=<hash>`, from a source you trust. It refuses a block of another hash at that number, and it only holds on to sealed blocks once its chain has passed it. Without this a peer with removed keys can give it another history, and it stays on that one.
+- A node which **already is on the wrong history** recovers the same way: restarted with the required block, it goes back to before the number where its chain has another block (`The chain has another block than the required one, rewinding`) and syncs from there. The blocks above are removed, so check the hash: with a wrong one the node goes back and then finds no peer with that block.
 - A longer chain which drops a sealed block is an import error (`the chain is longer and drops a sealed block of this node: not taken`), and the peer which gave it is disconnected.
 - If more than a third of the validators were faulty and two blocks of one height were sealed, the nodes stay on the one they saw first. The operators have to choose, with `debug.setHead`.
 

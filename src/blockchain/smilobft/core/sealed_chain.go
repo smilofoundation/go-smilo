@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/log"
 
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
@@ -12,15 +13,29 @@ import (
 // Where the validators can change by vote (params.ValidatorVoting), a node keeps the sealed blocks of its chain
 // (ForkChoice.dropsSealedBlock). A node which has no chain yet, or an old one, needs something else to tell it which
 // chain is the one: the blocks the operator gives as required ("--eth.requiredblocks"). A block which contradicts one of
-// them is refused, and the sealed blocks of the node are only kept for good once its chain has passed them.
+// them is refused, the sealed blocks of the node are only kept for good once its chain has passed them, and a node which
+// has another block at the number of a required one goes back to before it.
 
-// SetRequiredBlocks gives the blocks which the chain has to contain. It does nothing on a chain whose validators do not
-// vote. It is called before anything is imported.
-func (bc *BlockChain) SetRequiredBlocks(required map[uint64]common.Hash) {
-	if _, _, ok := bc.chainConfig.ValidatorVoting(); !ok || len(required) == 0 {
-		return
+// SetRequiredBlocks gives the blocks which the chain has to contain, and takes the chain of the node back to before the
+// first block which contradicts one of them. It does nothing on a chain whose validators do not vote. It is called
+// before anything is imported.
+func (bc *BlockChain) SetRequiredBlocks(required map[uint64]common.Hash) error {
+	if from, _, ok := bc.chainConfig.ValidatorVoting(); !ok || from == nil || len(required) == 0 {
+		return nil
 	}
 	bc.required = required
+
+	var wrong uint64
+	for number, hash := range required {
+		if have := bc.GetCanonicalHash(number); number > 0 && have != (common.Hash{}) && have != hash && (wrong == 0 || number < wrong) {
+			wrong = number
+		}
+	}
+	if wrong == 0 {
+		return nil
+	}
+	log.Error("The chain has another block than the required one, rewinding", "number", wrong, "have", bc.GetCanonicalHash(wrong), "required", required[wrong])
+	return bc.SetHead(wrong - 1)
 }
 
 // requiredHeight is the number of the highest required block, 0 without one.

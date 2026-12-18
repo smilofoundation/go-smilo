@@ -1,0 +1,46 @@
+// Package reproposal prepares a block which a validator got from another one, for a view or round change of QBFT and
+// HotStuff, to be proposed again.
+package reproposal
+
+import (
+	"errors"
+
+	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/trie"
+)
+
+var (
+	errHeader = errors.New("the header of the block has no readable consensus data")
+	errBody   = errors.New("the body of the block is not the one of its header")
+)
+
+// Clean gives the block as its proposer made it. The hash, which the certificates are of, says nothing about the
+// committed seals and the round in the header, and nothing about the body: whoever sends a block along could change them,
+// and a proposal of the changed block would be refused by every validator, view after view. So the seals and the round
+// are emptied, and a block whose body is not the one of its header is refused.
+func Clean(block *types.Block) (*types.Block, error) {
+	header := block.Header()
+	switch header.MixDigest {
+	case types.QBFTDigest, types.HotStuffDigest:
+		header = types.QBFTFilteredHeader(header)
+	case types.HotStuffBLSDigest:
+		header = types.BLSFilteredHeader(header, 0)
+	}
+	if header == nil {
+		return nil, errHeader
+	}
+	// these blocks have no uncles
+	if len(block.Uncles()) != 0 || types.DeriveSha(block.Transactions(), trie.NewStackTrie(nil)) != header.TxHash {
+		return nil, errBody
+	}
+	for _, tx := range block.Transactions() {
+		if tx.BlobTxSidecar() != nil {
+			return nil, errBody
+		}
+	}
+	if withdrawals := block.Withdrawals(); (header.WithdrawalsHash == nil) != (withdrawals == nil) ||
+		withdrawals != nil && types.DeriveSha(withdrawals, trie.NewStackTrie(nil)) != *header.WithdrawalsHash {
+		return nil, errBody
+	}
+	return block.WithSeal(header), nil
+}

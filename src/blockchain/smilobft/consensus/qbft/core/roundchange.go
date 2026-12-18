@@ -25,6 +25,8 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
+	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
 var errInvalidJustification = errors.New("invalid justification")
@@ -122,6 +124,20 @@ func (c *core) handleRoundChange(msg *message, src istanbul.Validator) error {
 	if err := c.checkPreparedProof(rc); err != nil {
 		logger.Warn("Invalid proof in ROUND CHANGE", "err", err)
 		return err
+	}
+	// The proof is of the hash, which says nothing about the seals, the round and the body of the block: it is proposed
+	// again as its proposer made it.
+	if rc.Prepared {
+		block, ok := rc.Proposal.(*types.Block)
+		if !ok {
+			return errInvalidJustification
+		}
+		clean, err := reproposal.Clean(block)
+		if err != nil {
+			logger.Warn("Invalid block in ROUND CHANGE", "err", err)
+			return errInvalidJustification
+		}
+		rc.Proposal = clean
 	}
 	payload, err := msg.Payload()
 	if err != nil {

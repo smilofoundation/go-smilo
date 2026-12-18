@@ -41,6 +41,13 @@ func insert(t *testing.T, chain *BlockChain, blocks types.Blocks) {
 	}
 }
 
+func setRequired(t *testing.T, chain *BlockChain, blocks map[uint64]common.Hash) {
+	t.Helper()
+	if err := chain.SetRequiredBlocks(blocks); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func headAt(t *testing.T, chain *BlockChain, want *types.Block, what string) {
 	t.Helper()
 	if got := chain.CurrentBlock(); got.Hash() != want.Hash() {
@@ -77,7 +84,7 @@ func TestSealedBlocksStay(t *testing.T) {
 // kept against a heavier chain.
 func TestRequiredBlocks(t *testing.T) {
 	chain, short, long := sealedForks(t, 1, 4, 8)
-	chain.SetRequiredBlocks(map[uint64]common.Hash{6: long[5].Hash(), 2: long[1].Hash()})
+	setRequired(t, chain, map[uint64]common.Hash{6: long[5].Hash(), 2: long[1].Hash()})
 	// a peer gave a fork which ends below the required blocks: it is taken, and left again for the chain which has them
 	_, err := chain.InsertChain(short)
 	if err == nil {
@@ -87,7 +94,7 @@ func TestRequiredBlocks(t *testing.T) {
 	headAt(t, chain, long[7], "the chain with the required blocks")
 
 	chain, short, long = sealedForks(t, 1, 4, 8)
-	chain.SetRequiredBlocks(map[uint64]common.Hash{6: long[5].Hash()})
+	setRequired(t, chain, map[uint64]common.Hash{6: long[5].Hash()})
 	insert(t, chain, short) // below the required block
 	headAt(t, chain, short[3], "a fork below the required block")
 	insert(t, chain, long)
@@ -95,7 +102,7 @@ func TestRequiredBlocks(t *testing.T) {
 
 	// past them the sealed blocks stay
 	chain, short, long = sealedForks(t, 1, 8, 12)
-	chain.SetRequiredBlocks(map[uint64]common.Hash{3: short[2].Hash()})
+	setRequired(t, chain, map[uint64]common.Hash{3: short[2].Hash()})
 	insert(t, chain, short)
 	if _, err := chain.InsertChain(long); err == nil {
 		t.Fatal("a chain without the required block was imported")
@@ -107,6 +114,25 @@ func TestRequiredBlocks(t *testing.T) {
 		t.Fatalf("headers which contradict: item %d, %v", i, err)
 	}
 
+	// a node which has another chain already goes back to before the first block which contradicts
+	chain, short, long = sealedForks(t, 1, 8, 12)
+	insert(t, chain, short)
+	setRequired(t, chain, map[uint64]common.Hash{6: long[5].Hash(), 3: long[2].Hash(), 20: {1}})
+	headAt(t, chain, short[1], "before the first contradicted block")
+	setRequired(t, chain, map[uint64]common.Hash{6: long[5].Hash(), 3: long[2].Hash()})
+	insert(t, chain, long)
+	headAt(t, chain, long[11], "the chain with the required blocks, after the rewind")
+	// with the required blocks in the chain a restart leaves it
+	setRequired(t, chain, map[uint64]common.Hash{3: long[2].Hash()})
+	headAt(t, chain, long[11], "nothing contradicts")
+
+	// the engines which can vote, on a chain which does not configure it, take no required blocks from here either
+	unvoted := *params.TestChainConfig
+	unvoted.QBFT = &params.QBFTConfig{}
+	if err := (&BlockChain{chainConfig: &unvoted}).SetRequiredBlocks(map[uint64]common.Hash{1: {1}}); err != nil {
+		t.Fatal(err)
+	}
+
 	// a chain whose validators do not vote takes no required blocks from here
 	config := *params.TestChainConfig
 	db := rawdb.NewMemoryDatabase()
@@ -116,7 +142,7 @@ func TestRequiredBlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer plain.Stop()
-	plain.SetRequiredBlocks(map[uint64]common.Hash{1: {1}})
+	setRequired(t, plain, map[uint64]common.Hash{1: {1}})
 	if plain.required != nil {
 		t.Fatal("required blocks on a chain without voting")
 	}

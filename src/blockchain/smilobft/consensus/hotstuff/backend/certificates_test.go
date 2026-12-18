@@ -45,6 +45,10 @@ func TestBLSChain(t *testing.T) {
 		return b
 	}
 
+	// also before bls-block: the vote would be dropped from that block on
+	if err := api.Propose(c.addrs[fifth], true, nil, nil); err == nil {
+		t.Fatal("a validator proposed without its key before bls-block")
+	}
 	first := add(0, all...)
 	if first.Header().MixDigest != types.HotStuffDigest || len(extraOf(t, first).CommittedSeal) != 3 {
 		t.Fatalf("block 1 has the form of before: %x", first.Header().MixDigest)
