@@ -88,7 +88,6 @@ func TestLockFromAnOlderCertificateAndOverARestart(t *testing.T) {
 	require.True(t, s.c.processQCLocked(s.qc(b[1], 2, s.quorum()...), s.h.addrs[1]))
 	assert.Equal(t, uint64(1), s.c.lockRound)
 	assert.Equal(t, b[0].Hash(), s.c.lockHash)
-	require.NoError(t, s.c.persistLocked())
 	s.c.mu.Unlock()
 	s.c.Stop()
 

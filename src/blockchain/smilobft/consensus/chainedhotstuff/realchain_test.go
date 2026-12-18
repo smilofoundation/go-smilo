@@ -110,7 +110,7 @@ func runWorker(t *testing.T, b *Backend, chain *core.BlockChain, build func(uint
 }
 
 // One validator on a real blockchain: the proposals are executed as side blocks, the head is the block of the QC (so each block
-// is the head a round later), SetFinalized follows the 2-chain rule, and the chain verifies every block with the rules of the engine.
+// is the head a round later), SetFinalized follows the 3-chain rule, and the chain verifies every block with the rules of the engine.
 func TestRealChainOneValidator(t *testing.T) {
 	b, chain, _, _, build, closeDB := newRealChain(t, nil)
 	defer closeDB()
@@ -123,7 +123,7 @@ func TestRealChainOneValidator(t *testing.T) {
 	head := chain.CurrentBlock().Number.Uint64()
 	assert.GreaterOrEqual(t, head, uint64(12))
 	fin := chain.CurrentFinalBlock()
-	require.NotNil(t, fin, "the 2-chain rule finalized blocks")
+	require.NotNil(t, fin, "the 3-chain rule finalized blocks")
 	assert.GreaterOrEqual(t, fin.Number.Uint64(), head-3)
 	assert.LessOrEqual(t, fin.Number.Uint64(), head, "the finalized block is an ancestor of the head")
 	// every block on the chain is a block of the rules: its QC holds, its leader is the validator

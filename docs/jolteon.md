@@ -27,6 +27,7 @@
 - `validators`: the addresses of the node keys. One validator, or at least four (two and three tolerate no fault). The leader of round `r` is the validator at the place `r mod N` of the list. The quorum is `ceil(2N/3)`.
 - `block-period`: the least number of seconds between two blocks (default 1).
 - `round-timeout`: how long a round may take on top of the block period, in milliseconds (default 2000). Each round in a row without a QC doubles the wait, up to 60 seconds. The paper gives no value for the timer: this one is ours.
+- The timer of a round also doubles for each time four rounds per validator pass without a commit (up to the same 60 seconds): a round which needs a little more than the timer would else time out every other time, and no rounds in a row would be certified. Before this change there was no such rule, and a node which restarted could put its `finalized` block back to an older one when a certificate of an old block reached it again.
 - `mixHash` must be the Jolteon digest above. `extraData` is 32 bytes of vanity.
 - Every validator starts with `--mine` and its key as the node key. **Run every validator with `--gcmode archive`** (see "Crash and restart"). The validators have to be peers of each other (static or trusted peers): the votes go to one validator, and the timeouts to all.
 - The messages go over the capability `jolteon/1`. The safety data is the file `jolteon-safety` in the data directory: do not delete it.

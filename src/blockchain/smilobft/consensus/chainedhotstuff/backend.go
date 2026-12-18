@@ -454,8 +454,8 @@ func (b *Backend) APIs(headerChain consensus.ChainHeaderReader) []rpc.API {
 func (b *Backend) ProtocolOld() consensus.Protocol { return consensus.ChainedHotStuffProtocol }
 
 // SyncSlack implements consensus.SyncSlack: a peer which is ahead by up to four blocks is in step (the head is the block of
-// the highest QC, which a validator learns of a little before or after another, and the 3-chain rule leaves three blocks
-// uncommitted).
+// the highest QC, which a validator learns of a little before or after another, and the 3-chain rule leaves the last two
+// blocks uncommitted).
 func (b *Backend) SyncSlack() uint64 { return 4 }
 
 // Close implements consensus.Engine.
@@ -548,6 +548,13 @@ func (c *chainBackend) SetHead(blk *types.Block) error {
 	}
 	_, err := c.b.chain.SetCanonical(blk)
 	return err
+}
+
+func (c *chainBackend) FinalizedNumber() uint64 {
+	if fin := c.b.chain.CurrentFinalBlock(); fin != nil {
+		return fin.Number.Uint64()
+	}
+	return 0
 }
 
 func (c *chainBackend) Finalize(blk *types.Block) { c.b.chain.SetFinalized(blk.Header()) }

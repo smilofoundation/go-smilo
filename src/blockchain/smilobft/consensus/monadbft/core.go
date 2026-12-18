@@ -52,8 +52,10 @@ const (
 )
 
 const (
-	maxAhead      = 32
-	maxPending    = 32
+	maxAhead   = 32
+	maxPending = 32
+	// commitStall times the number of validators views without a commit double the round timer once more.
+	commitStall   = 4
 	maxTimerShift = 5
 	maxTimer      = 60 * time.Second
 	getBlockEvery = 500 * time.Millisecond
@@ -200,6 +202,7 @@ type Core struct {
 	voted        []common.Hash
 	neSent       []uint64
 	committed    uint64
+	commitRound  uint64 // the view of the certificate of the last commit, or the one the node started in
 	safeNumber   uint64
 	resends      uint
 	timedOut     uint64 // the view this node broadcast a timeout in last
@@ -292,7 +295,7 @@ func (c *Core) Start(head *types.Block) error {
 		c.view = c.highQC.View + 1
 	}
 	c.committed = c.be.FinalizedNumber()
-	c.safeNumber = c.committed
+	c.safeNumber, c.commitRound = c.committed, c.view
 	c.started = true
 	if len(data) == 0 {
 		if err := c.persistLocked(); err != nil {
@@ -376,6 +379,11 @@ func (c *Core) timerLocked() time.Duration {
 		shift = uint(c.view - c.highQC.View - 1)
 	}
 	shift += c.resends
+	// A view which needs a little more than the timer would else time out every other time, while certificates are made and
+	// no views in a row are certified: so the timer also grows while nothing is committed.
+	if c.view > c.commitRound {
+		shift += uint((c.view - c.commitRound) / uint64(commitStall*c.n))
+	}
 	if shift > maxTimerShift {
 		shift = maxTimerShift
 	}
@@ -719,7 +727,7 @@ func (c *Core) commitLocked(qc *types.MonadQC, b *types.Block, bv uint64) {
 		return
 	}
 	if g := c.be.GetBlock(e.QC.BlockHash); g != nil && g.NumberU64() > c.committed {
-		c.committed = g.NumberU64()
+		c.committed, c.commitRound = g.NumberU64(), qc.View
 		c.be.Finalize(g)
 	}
 }

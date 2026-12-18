@@ -132,6 +132,11 @@ func (f *fakeHost) SetHead(b *types.Block) error {
 	f.mu.Unlock()
 	return nil
 }
+func (f *fakeHost) FinalizedNumber() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.finalized
+}
 func (f *fakeHost) Finalize(b *types.Block) {
 	f.mu.Lock()
 	if b.NumberU64() > f.finalized {
