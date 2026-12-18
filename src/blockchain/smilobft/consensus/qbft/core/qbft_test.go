@@ -74,20 +74,20 @@ func TestRoundChangeMsgCodec(t *testing.T) {
 			if err := rlp.DecodeBytes(b, &got); err != nil {
 				t.Fatal(err)
 			}
-			if got.Prepared != rc.Prepared || got.View.Cmp(rc.View) != 0 || len(got.Prepares) != len(rc.Prepares) {
+			if got.Prepared != rc.Prepared || got.View.Cmp(rc.View) != 0 || got.Proposal != nil || got.Prepares != nil {
 				t.Fatalf("got %+v", got)
 			}
-			if rc.Prepared && (got.PreparedRound.Cmp(rc.PreparedRound) != 0 || got.Proposal.Hash() != rc.Proposal.Hash()) {
+			if rc.Prepared && (got.PreparedRound.Cmp(rc.PreparedRound) != 0 || got.Digest != rc.Proposal.Hash()) {
 				t.Fatalf("prepared round or block lost: %+v", got)
 			}
 		})
 	}
-	// a message which says nothing was prepared and carries a block, a round or a proof is malformed
+	// a message which says nothing was prepared and names a block or a round is malformed
 	for name, raw := range map[string]interface{}{
-		"flag 2":                 []interface{}{view, uint64(2), big.NewInt(0), []byte{}, [][]byte{}},
-		"proof without prepared": []interface{}{view, uint64(0), big.NewInt(0), []byte{}, [][]byte{{1}}},
-		"round without prepared": []interface{}{view, uint64(0), big.NewInt(4), []byte{}, [][]byte{}},
-		"prepared without block": []interface{}{view, uint64(1), big.NewInt(0), []byte{}, [][]byte{}},
+		"flag 2":                  []interface{}{view, uint64(2), big.NewInt(0), common.Hash{}},
+		"block without prepared":  []interface{}{view, uint64(0), big.NewInt(0), common.Hash{1}},
+		"round without prepared":  []interface{}{view, uint64(0), big.NewInt(4), common.Hash{}},
+		"the block in the signed": []interface{}{view, uint64(1), big.NewInt(0), []byte{1}, [][]byte{}},
 	} {
 		t.Run("malformed "+name, func(t *testing.T) {
 			b, _ := rlp.EncodeToBytes(raw)
@@ -264,7 +264,7 @@ func TestJustificationOfPreprepare(t *testing.T) {
 	proposer := f.c.valSet.GetProposer().Address() // of round 1
 	check := func(p *preprepareMsg) error { return f.c.checkJustification(p, proposer) }
 	pp := func(block *types.Block, rcs ...[]byte) *preprepareMsg {
-		return &preprepareMsg{View: view(1, 1), Proposal: block, RoundChanges: rcs}
+		return &preprepareMsg{View: view(1, 1), Proposal: block, RoundChanges: f.asLeader(rcs)}
 	}
 	rcA := [][]byte{f.preparedRC(0, 1), f.preparedRC(1, 1), f.preparedRC(2, 1)}
 	nothing := func(id int) []byte { return f.roundChange(id, 1, &roundChangeMsg{}) }
@@ -529,7 +529,7 @@ func TestCoinbaseOfAProposal(t *testing.T) {
 		t.Fatal("round 0: a new block which names another validator as the coinbase")
 	}
 	// the block of a prepared round is proposed again by another validator: its coinbase is the first proposer's
-	if err := check(&preprepareMsg{View: view(1, 1), Proposal: f.a, RoundChanges: [][]byte{f.preparedRC(0, 1), f.preparedRC(1, 1), f.preparedRC(2, 1)}}); err != nil {
+	if err := check(&preprepareMsg{View: view(1, 1), Proposal: f.a, RoundChanges: f.asLeader([][]byte{f.preparedRC(0, 1), f.preparedRC(1, 1), f.preparedRC(2, 1)})}); err != nil {
 		t.Fatalf("a prepared block: %v", err)
 	}
 }
@@ -543,7 +543,7 @@ func TestHighestPreparedRoundDecides(t *testing.T) {
 		return f.roundChange(id, 3, &roundChangeMsg{Prepared: true, PreparedRound: big.NewInt(round), Proposal: block, Prepares: f.prepares([]int{0, 1, 2}, round, block)})
 	}
 	pp := func(b *types.Block, rcs ...[]byte) *preprepareMsg {
-		return &preprepareMsg{View: view(1, 3), Proposal: b, RoundChanges: rcs}
+		return &preprepareMsg{View: view(1, 3), Proposal: b, RoundChanges: f.asLeader(rcs)}
 	}
 	c := f.c
 	c.valSet.CalcProposer(common.Address{}, 3)

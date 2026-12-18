@@ -93,6 +93,9 @@ func TestRestartKeepsTheRoundAndThePreparedBlock(t *testing.T) {
 		if err := m.Decode(&rc); err != nil {
 			t.Fatal(err)
 		}
+		if err := rc.attach(m); err != nil {
+			t.Fatal(err)
+		}
 		asked = append(asked, rc)
 	}
 	if len(asked) != 1 || asked[0].View.Round.Uint64() != 1 || !asked[0].Prepared || asked[0].Proposal.Hash() != block.Hash() {

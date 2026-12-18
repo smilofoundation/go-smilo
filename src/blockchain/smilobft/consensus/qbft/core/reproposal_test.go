@@ -15,13 +15,17 @@ func TestPoisonedRoundChange(t *testing.T) {
 	f := newJustificationFixture(t, 4)
 	handle := func(sender int, block *types.Block) error {
 		rc := &roundChangeMsg{View: view(1, 1), Prepared: true, PreparedRound: big.NewInt(0), Proposal: block, Prepares: f.prepares([]int{0, 1, 2}, 0, f.a)}
-		enc, err := Encode(rc)
+		m, err := rc.message()
 		if err != nil {
 			t.Fatal(err)
 		}
-		address := f.sys.backends[sender].address
-		_, src := f.c.valSet.GetByAddress(address)
-		return f.c.handleRoundChange(&message{Code: msgRoundChange, Msg: enc, Address: address}, src)
+		// the hash which is signed is that of the block which was prepared, whatever comes with it
+		if rc.Proposal.Hash() != f.a.Hash() {
+			t.Fatal("not the prepared block")
+		}
+		m.Address = f.sys.backends[sender].address
+		_, src := f.c.valSet.GetByAddress(m.Address)
+		return f.c.handleRoundChange(m, src)
 	}
 
 	tx := types.NewTransaction(0, common.Address{2}, common.Big1, 21000, common.Big1, nil)

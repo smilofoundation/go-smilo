@@ -45,9 +45,15 @@ const (
 	recEntries   = 2 // the entries from the first index on: they replace the ones from that index
 	recSnapshot  = 3 // raftpb.Snapshot (no data)
 
-	recHeader     = 13
+	recHeader   = 13
+	walFileName = "raft.wal"
+)
+
+// A restart refuses a record above maxRecordSize, and the entries of a rewritten log are many blocks: they go into
+// records of about recordEntries bytes each. Variables for the tests.
+var (
 	maxRecordSize = 1 << 30
-	walFileName   = "raft.wal"
+	recordEntries = 64 << 20
 )
 
 var (
@@ -277,16 +283,33 @@ func record(kind byte, payload []byte) []byte {
 	return rec
 }
 
+// entryRecords writes the entries as records of about recordEntries bytes: each record replaces the log from its first
+// index on, so the records read as one.
+func entryRecords(ents []raftpb.Entry, write func([]byte) error) error {
+	for len(ents) > 0 {
+		n, size := 0, 0
+		for n < len(ents) && (n == 0 || size+ents[n].Size() <= recordEntries) {
+			size += ents[n].Size()
+			n++
+		}
+		p, err := encodeEntries(ents[:n])
+		if err != nil {
+			return err
+		}
+		if err := write(record(recEntries, p)); err != nil {
+			return err
+		}
+		ents = ents[n:]
+	}
+	return nil
+}
+
 // save appends what a Ready holds, in the order the library needs it on disk: the entries, then the hard state, then
 // the snapshot. With sync the data is on disk when it returns.
 func (w *wal) save(hs raftpb.HardState, ents []raftpb.Entry, snap raftpb.Snapshot, sync bool) error {
 	var buf []byte
-	if len(ents) > 0 {
-		p, err := encodeEntries(ents)
-		if err != nil {
-			return err
-		}
-		buf = append(buf, record(recEntries, p)...)
+	if err := entryRecords(ents, func(rec []byte) error { buf = append(buf, rec...); return nil }); err != nil {
+		return err
 	}
 	if !raft.IsEmptyHardState(hs) {
 		p, err := hs.Marshal()
@@ -338,27 +361,20 @@ func (w *wal) rewrite(hs raftpb.HardState, snap raftpb.Snapshot, ents []raftpb.E
 	if w.dir == "" {
 		return nil
 	}
-	var buf []byte
+	var head, tail []byte
 	if !raft.IsEmptySnap(snap) {
 		p, err := snap.Marshal()
 		if err != nil {
 			return err
 		}
-		buf = append(buf, record(recSnapshot, p)...)
-	}
-	if len(ents) > 0 {
-		p, err := encodeEntries(ents)
-		if err != nil {
-			return err
-		}
-		buf = append(buf, record(recEntries, p)...)
+		head = record(recSnapshot, p)
 	}
 	if !raft.IsEmptyHardState(hs) {
 		p, err := hs.Marshal()
 		if err != nil {
 			return err
 		}
-		buf = append(buf, record(recHardState, p)...)
+		tail = record(recHardState, p)
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -368,7 +384,17 @@ func (w *wal) rewrite(hs raftpb.HardState, snap raftpb.Snapshot, ents []raftpb.E
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(buf); err != nil {
+	// record by record: the log may be many blocks
+	write := func(rec []byte) error {
+		_, err := f.Write(rec)
+		return err
+	}
+	if err = write(head); err == nil {
+		if err = entryRecords(ents, write); err == nil {
+			err = write(tail)
+		}
+	}
+	if err != nil {
 		f.Close()
 		return err
 	}

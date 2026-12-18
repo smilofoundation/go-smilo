@@ -47,7 +47,8 @@ PREPARE       a validator which accepted it sends the hash
 COMMIT        a prepared validator sends the hash and its committed seal
               with a quorum of COMMITs the block is committed
 ROUND-CHANGE  the round timed out: ask for round r+1, and say which block was prepared
-              (round, block, and the signed PREPARE messages of a quorum)
+              (round and hash of the block, signed; the block and the signed
+              PREPARE messages of a quorum come with the message)
 ```
 
 - The quorum is `ceil(2N/3)` for every `N`. With `2F+1` and `N = 5` two quorums of 3 can share one validator, which can be the faulty one.
@@ -55,7 +56,7 @@ ROUND-CHANGE  the round timed out: ask for round r+1, and say which block was pr
 - A block which is proposed for the first time has its proposer as the coinbase (the coinbase decides who proposes next, and who gets the fees). A block which is proposed again keeps the coinbase of its first proposer.
 - A block which is proposed again is taken as its proposer made it: the hash says nothing about the seals, the round or the body, so the proposer empties the seals and the round, and refuses a ROUND-CHANGE whose body is not the one of the header. Releases before `v1.17.11.23` sent it on as it came, and one faulty validator could make every proposal of a height invalid.
 - Rounds are bounded: a round which does not fit the header (above 2^32-1) is refused, a ROUND-CHANGE or PRE-PREPARE more than 1000 rounds ahead is refused, the backlog of future messages is capped per validator, and a proof or justification has no more messages than there are validators.
-- The proposer of round `r+1` needs the signed ROUND-CHANGE messages of a quorum. If any of them says a block was prepared, it must propose the block of the highest prepared round among them. Its PRE-PREPARE carries those messages, so every validator can check the choice. There is no lock: this proof is what keeps a prepared block from being replaced.
+- The proposer of round `r+1` needs the signed ROUND-CHANGE messages of a quorum. If any of them says a block was prepared, it must propose the block of the highest prepared round among them. Its PRE-PREPARE carries the signed ROUND-CHANGE messages of a quorum, and the PREPARE messages of the highest prepared round: one block and one proof, so it stays under the 10 MiB of a message whatever the number of validators. Every validator can check the choice. There is no lock: this proof is what keeps a prepared block from being replaced.
 - A validator which receives a justified PRE-PREPARE of a round above its own goes to that round. A validator which sees `F+1` others past its round goes to the smallest of their rounds.
 - The hash of a block has neither the committed seals nor the round: a block is one hash in every round which tries it. The committed seal is the signature of the hash of the header with the round of the commit, so a seal of one round is no seal of another.
 - A header is valid with committed seals of at least a quorum of distinct validators of the parent. The validators of block `n` are the ones the header of block `n-1` names. The proposer of the block is the coinbase: it is a validator, and the quorum signed the header with it.
@@ -79,7 +80,6 @@ ROUND-CHANGE  the round timed out: ask for round r+1, and say which block was pr
 ## What is not done
 
 - **Contract selection of the validators** (the second mode of QBFT in Besu and GoQuorum) and the **transitions** list of the genesis.
-- **Large blocks.** A ROUND-CHANGE carries the block which its sender prepared, and the PRE-PREPARE of a later round carries a quorum of those: its size is about the block times the quorum. The messages of the eth protocol are limited to 10 MiB, so a re-proposal of a block above 1 or 2 MB is dropped by the peers on a network of ten validators. Not measured.
 - **The order of the backlog loses precision above about 16 million blocks** (a `float32` priority, inherited from IBFT). Not seen to matter.
 - **The header does not check the gas limit or the base fee**, as `istanbul` does not.
 - **No interoperability with Besu or GoQuorum.** The header and the messages are not theirs.

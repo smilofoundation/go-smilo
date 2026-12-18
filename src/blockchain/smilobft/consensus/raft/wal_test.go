@@ -17,6 +17,7 @@
 package raft
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -251,4 +252,37 @@ func TestWALSnapshotOrderAndHoles(t *testing.T) {
 	require.NoError(t, w.close())
 	_, _, err := openWAL(d)
 	assert.True(t, errors.Is(err, errCorruptWAL), "%v", err)
+}
+
+// A log which is larger than one record may be: its entries go into several records, and a restart reads them all. (One
+// record for the whole log was refused at the next start above maxRecordSize.)
+func TestWALLogLargerThanARecord(t *testing.T) {
+	defer func(limit, per int) { maxRecordSize, recordEntries = limit, per }(maxRecordSize, recordEntries)
+	maxRecordSize, recordEntries = 4096, 1024
+
+	var all []raftpb.Entry
+	for i := uint64(1); i <= 20; i++ {
+		// some are larger than a record of entries is meant to be, but not than a record may be
+		size := 500
+		if i%7 == 0 {
+			size = 2000
+		}
+		all = append(all, raftpb.Entry{Index: i, Term: 1, Data: bytes.Repeat([]byte{byte(i)}, size)})
+	}
+	hs := raftpb.HardState{Term: 1, Vote: 1, Commit: 20}
+
+	dir := t.TempDir()
+	w, _ := reopen(t, dir)
+	require.NoError(t, w.save(hs, all[:10], raftpb.Snapshot{}, true))
+	require.NoError(t, w.close())
+	w, st := reopen(t, dir)
+	assert.Equal(t, all[:10], st.entries, "appended")
+
+	require.NoError(t, w.rewrite(hs, snapAt(2, 1), all[2:]))
+	require.NoError(t, w.close())
+	w, st = reopen(t, dir)
+	defer w.close()
+	assert.Equal(t, all[2:], st.entries, "rewritten")
+	assert.Equal(t, hs, st.hard)
+	assert.Equal(t, uint64(2), st.snapshot.Metadata.Index)
 }

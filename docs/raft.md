@@ -71,7 +71,8 @@ apply       the block is inserted when it is on the head of the chain; a block a
 
 - **No change of the members.** The members of the genesis are the cluster for good. Adding, removing and replacing a member (with learners, promotion and the rule that ids are never reused), and a transfer of the leadership, are not built: this is why the issue #229 stays open.
 - **Sub-second blocks and the "no block without a transaction" mode.** Blocks are made every `block-period` seconds.
-- **Blocks above about 8 MiB.** A block travels in one message of the eth protocol (10 MiB at most): the leader refuses a bigger block.
+- **Blocks above about 8 MiB.** A block travels in one message of the eth protocol (10 MiB at most): the leader refuses a bigger block, and the miner builds none (7 MiB of transactions at most).
+- **The log is sized by the number of blocks, not by their bytes.** A node keeps up to about 3000 of the last blocks in memory and in `raft.wal`: with blocks of the largest size that is over 20 GB. Not measured.
 - **A node which is not a member** follows the chain through the normal sync, a few seconds after the members (the engine does not announce its blocks).
 - **A member which is behind by more than the window needs the sync of the node** to go on: this is by design, not tested with a real downloader (the tests do it by hand).
 - **Light clients** can check one signature of a member only.

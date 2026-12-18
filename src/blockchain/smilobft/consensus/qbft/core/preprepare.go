@@ -17,7 +17,6 @@
 package core
 
 import (
-	"bytes"
 	"fmt"
 	"time"
 
@@ -55,20 +54,21 @@ func (c *core) proposeIfReady() {
 	} else {
 		return
 	}
-	// A quorum of the messages is the justification: the one which proves the highest prepared round, then the others
-	// in the order of their senders. (All of them would make the PRE-PREPARE N times its size for nothing.)
+	// A quorum of the messages is the justification: the one which proves the highest prepared round, with its proof,
+	// then the others in the order of their senders, without theirs.
 	var justification [][]byte
-	if best := c.roundChanges.highestPrepared(round.Uint64()); best != nil {
-		justification = append(justification, best.payload)
+	best := c.roundChanges.highestPrepared(round.Uint64())
+	if best != nil {
+		justification = append(justification, best.proved)
 	}
 	for _, e := range entries {
 		if len(justification) >= c.quorum() {
 			break
 		}
-		if len(justification) == 1 && bytes.Equal(justification[0], e.payload) {
+		if best != nil && e.sender == best.sender {
 			continue
 		}
-		justification = append(justification, e.payload)
+		justification = append(justification, e.bare)
 	}
 	c.sendPreprepare(proposal, justification)
 }
@@ -178,13 +178,17 @@ func (c *core) checkJustification(p *preprepareMsg, proposer common.Address) err
 	}
 	senders := make(map[[20]byte]struct{}, len(p.RoundChanges))
 	var best *roundChangeMsg
-	for _, payload := range p.RoundChanges {
+	var proof [][]byte // of the first message: the one which proves the highest prepared round
+	for i, payload := range p.RoundChanges {
 		m, err := c.verifySigned(payload)
 		if err != nil {
 			return err
 		}
-		if m.Code != msgRoundChange {
+		if m.Code != msgRoundChange || len(m.Block) != 0 || (i > 0 && len(m.Proof) != 0) {
 			return errInvalidJustification
+		}
+		if i == 0 {
+			proof = m.Proof
 		}
 		var rc *roundChangeMsg
 		if err := m.Decode(&rc); err != nil {
@@ -196,9 +200,6 @@ func (c *core) checkJustification(p *preprepareMsg, proposer common.Address) err
 		if _, dup := senders[m.Address]; dup {
 			return errInvalidJustification
 		}
-		if err := c.checkPreparedProof(rc); err != nil {
-			return err
-		}
 		senders[m.Address] = struct{}{}
 		if rc.Prepared && (best == nil || rc.PreparedRound.Cmp(best.PreparedRound) > 0) {
 			best = rc
@@ -208,8 +209,14 @@ func (c *core) checkJustification(p *preprepareMsg, proposer common.Address) err
 		return errInvalidJustification
 	}
 	if best != nil {
-		if best.Proposal.Hash() != p.Proposal.Hash() {
-			return fmt.Errorf("%w: the block of the highest prepared round %v is %v", errInvalidJustification, best.PreparedRound, best.Proposal.Hash())
+		// The highest prepared round decides the block, so that one has to be proven: what the others say they prepared
+		// in rounds which are not higher changes nothing.
+		best.Prepares = proof
+		if err := c.checkPreparedProof(best); err != nil {
+			return err
+		}
+		if best.digest() != p.Proposal.Hash() {
+			return fmt.Errorf("%w: the block of the highest prepared round %v is %v", errInvalidJustification, best.PreparedRound, best.digest())
 		}
 		// the block was made by the proposer of an earlier round, and its coinbase was checked then
 		return nil

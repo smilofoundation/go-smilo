@@ -65,13 +65,13 @@ func (c *core) broadcastRoundChange(round *big.Int) {
 	if c.preparedProposal != nil {
 		rc.Prepared, rc.PreparedRound, rc.Proposal, rc.Prepares = true, c.preparedRound, c.preparedProposal, c.preparedProof
 	}
-	payload, err := Encode(rc)
+	msg, err := rc.message()
 	if err != nil {
 		logger.Error("Failed to encode ROUND CHANGE", "err", err)
 		return
 	}
 	c.sentRoundChange = new(big.Int).Set(round)
-	c.broadcast(&message{Code: msgRoundChange, Msg: payload})
+	c.broadcast(msg)
 }
 
 // checkPreparedProof checks what a ROUND-CHANGE says about the block which its sender prepared: the round is an
@@ -80,7 +80,7 @@ func (c *core) checkPreparedProof(rc *roundChangeMsg) error {
 	if !rc.Prepared {
 		return nil
 	}
-	if rc.PreparedRound.Cmp(rc.View.Round) >= 0 || rc.Proposal.Number().Cmp(rc.View.Sequence) != 0 {
+	if rc.PreparedRound.Cmp(rc.View.Round) >= 0 || (rc.Proposal != nil && rc.Proposal.Number().Cmp(rc.View.Sequence) != 0) {
 		return errInvalidJustification
 	}
 	if len(rc.Prepares) > c.valSet.Size() {
@@ -99,7 +99,7 @@ func (c *core) checkPreparedProof(rc *roundChangeMsg) error {
 		if err := m.Decode(&sub); err != nil || sub == nil || sub.View == nil || sub.View.Round == nil || sub.View.Sequence == nil {
 			return errInvalidJustification
 		}
-		if sub.View.Sequence.Cmp(rc.View.Sequence) != 0 || sub.View.Round.Cmp(rc.PreparedRound) != 0 || sub.Digest != rc.Proposal.Hash() {
+		if sub.View.Sequence.Cmp(rc.View.Sequence) != 0 || sub.View.Round.Cmp(rc.PreparedRound) != 0 || sub.Digest != rc.digest() {
 			return errInvalidJustification
 		}
 		senders[m.Address] = struct{}{}
@@ -121,6 +121,10 @@ func (c *core) handleRoundChange(msg *message, src istanbul.Validator) error {
 	if err := c.checkMessage(msgRoundChange, rc.View); err != nil {
 		return err
 	}
+	if err := rc.attach(msg); err != nil {
+		logger.Warn("Invalid block or proof with ROUND CHANGE", "err", err)
+		return err
+	}
 	if err := c.checkPreparedProof(rc); err != nil {
 		logger.Warn("Invalid proof in ROUND CHANGE", "err", err)
 		return err
@@ -139,11 +143,11 @@ func (c *core) handleRoundChange(msg *message, src istanbul.Validator) error {
 		}
 		rc.Proposal = clean
 	}
-	payload, err := msg.Payload()
+	entry, err := newRCEntry(msg, rc)
 	if err != nil {
 		return err
 	}
-	c.roundChanges.add(rc.View.Round.Uint64(), &rcEntry{payload: payload, sender: msg.Address, rc: rc})
+	c.roundChanges.add(rc.View.Round.Uint64(), entry)
 
 	current := c.current.Round().Uint64()
 

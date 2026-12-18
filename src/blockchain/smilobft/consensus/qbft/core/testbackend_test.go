@@ -307,6 +307,9 @@ func (s *testSystem) signedBy(t *testing.T, i int, code uint64, payload interfac
 	}
 	b := s.backends[i]
 	m := &message{Code: code, Msg: enc, Address: b.address, CommittedSeal: seal}
+	if rc, ok := payload.(*roundChangeMsg); ok && rc.Prepared {
+		m.Proof = rc.Prepares // without the block: a message of a justification
+	}
 	if m.CommittedSeal == nil {
 		m.CommittedSeal = []byte{}
 	}
