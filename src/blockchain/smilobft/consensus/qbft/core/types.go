@@ -183,12 +183,27 @@ func (m *message) FromPayload(b []byte, validateFn func([]byte, []byte) (common.
 	return err
 }
 
+// The most a proof can hold: a signed PREPARE is under 200 bytes. The number of validators of the height is checked
+// when the proof is (checkPreparedProof), these bounds hold for a message which waits for its turn.
+const (
+	maxProofMessages = 4096
+	maxProofEntry    = 256
+)
+
 // shape refuses a message with a part which its code has no use for. Nobody signs Block and Proof, and nobody reads the
 // committed seal of a message which is no COMMIT: padded, they would travel on in proofs, queues and gossip, and a
 // message which carries a padded PREPARE in its proof would pass the 10 MiB of a message.
 func (m *message) shape() error {
 	if m.Code != msgRoundChange && (len(m.Block) != 0 || len(m.Proof) != 0) {
 		return errInvalidMessage
+	}
+	if len(m.Proof) > maxProofMessages {
+		return errInvalidMessage
+	}
+	for _, p := range m.Proof {
+		if len(p) == 0 || len(p) > maxProofEntry {
+			return errInvalidMessage
+		}
 	}
 	want := 0
 	if m.Code == msgCommit {
@@ -204,7 +219,7 @@ func (m *message) shape() error {
 func (m *message) size() int {
 	size := len(m.Msg) + len(m.Signature) + len(m.CommittedSeal) + len(m.Block)
 	for _, p := range m.Proof {
-		size += len(p)
+		size += len(p) + 24 // the header of the slice: many short entries take memory too
 	}
 	return size
 }

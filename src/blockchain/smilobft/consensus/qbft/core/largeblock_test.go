@@ -1,6 +1,7 @@
 package core
 
 import (
+	"math"
 	"math/big"
 	"sync"
 	"testing"
@@ -215,10 +216,28 @@ func TestPartsOfAMessage(t *testing.T) {
 		"a COMMIT without a seal":    read(msgCommit, nil, nil),
 		"a COMMIT with a long seal":  read(msgCommit, make([]byte, 66), nil),
 		"a COMMIT with a block":      read(msgCommit, seal, func(m *message) { m.Block = []byte{1} }),
+		"an empty entry of a proof":  read(msgRoundChange, nil, func(m *message) { m.Proof = [][]byte{{1}, {}} }),
+		"a long entry of a proof":    read(msgRoundChange, nil, func(m *message) { m.Proof = [][]byte{make([]byte, maxProofEntry+1)} }),
+		"a long proof": read(msgRoundChange, nil, func(m *message) {
+			m.Proof = make([][]byte, maxProofMessages+1)
+			for i := range m.Proof {
+				m.Proof[i] = []byte{1}
+			}
+		}),
 	} {
 		if err != errInvalidMessage {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// A signed PREPARE fits an entry of a proof with room to spare, whatever the height and the round.
+func TestPrepareFitsAProof(t *testing.T) {
+	sys := newTestSystem(4, 1000)
+	v := &istanbul.View{Sequence: new(big.Int).SetUint64(math.MaxUint64), Round: new(big.Int).SetUint64(maxRound)}
+	raw := sys.signedBy(t, 1, msgPrepare, &istanbul.Subject{View: v, Digest: common.Hash{1}}, nil)
+	if len(raw) > maxProofEntry*3/4 {
+		t.Fatalf("a PREPARE of %d bytes, an entry holds %d", len(raw), maxProofEntry)
 	}
 }
 
@@ -237,6 +256,11 @@ func TestBacklogCountsTheBlock(t *testing.T) {
 	}
 	if n := c.backlogs[addr].Size(); n != 2 {
 		t.Fatalf("%d messages of 7 MiB kept, the cap is %d bytes", n, maxBacklogBytes)
+	}
+	// short entries are counted with what they take in memory
+	entries := make([][]byte, 1000)
+	if n := (&message{Proof: entries}).size(); n < 24*len(entries) {
+		t.Fatalf("%d empty entries count as %d bytes", len(entries), n)
 	}
 }
 
