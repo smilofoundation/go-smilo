@@ -280,6 +280,11 @@ func startRelay(t *testing.T, nw *network, genesis string, name string) *node {
 // startRelayAPI is startRelay with the list of the RPC modules the node serves (a test which reads the state of a stage B chain from it
 // needs zbft).
 func startRelayAPI(t *testing.T, nw *network, genesis string, name string, rpcAPI string) *node {
+	return startRelayWith(t, nw, genesis, name, rpcAPI)
+}
+
+// startRelayWith is startRelayAPI with more arguments of geth.
+func startRelayWith(t *testing.T, nw *network, genesis string, name string, rpcAPI string, extra ...string) *node {
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
 	ports := freePorts(t, 2)
@@ -291,6 +296,7 @@ func startRelayAPI(t *testing.T, nw *network, genesis string, name string, rpcAP
 		"--port", fmt.Sprint(n.p2pPort), "--nat", "none", "--nodiscover",
 		"--rpc", "--rpcaddr", "127.0.0.1", "--rpcport", fmt.Sprint(n.rpcPort), "--rpcapi", rpcAPI,
 		"--ipcdisable", "--nousb", "--syncmode", "full"}
+	args = append(args, extra...)
 	nw.stops = append(nw.stops, start(t, n.dir, "geth.log", nil, nw.geth, args...))
 	eventually(t, 60*time.Second, "rpc endpoint of the relay", func() error {
 		client, err := rpc.Dial(fmt.Sprintf("http://127.0.0.1:%d", n.rpcPort))

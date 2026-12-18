@@ -458,6 +458,44 @@ func TestSettleStageBDepositsDuringTheSettlementAndTheReserveGoesBack(t *testing
 	require.Equal(t, new(big.Int).Sub(max, big.NewInt(back)).String(), f.shielded().String())
 }
 
+// While a settlement of more than one block is open, its reserve is in Shielded and still in the pool of the term (the pool is cleared by the
+// block which ends the settlement): a sum of the notes and the pools counts it twice, and a sum which takes `SettlementReserve` out of the
+// pools is the coin of the chain at every block. The counter of the pools is the sum of the pools less the reserve while it is open.
+func TestSettlementReserveIsInTheNotesAndInThePoolUntilTheEnd(t *testing.T) {
+	f := newSBFixture(t, 130, 130, 1300) // 130 keys: three blocks of settlement (a chunk is 64)
+	pools := func() *big.Int {
+		sum := new(big.Int)
+		for k := uint64(0); k <= 2; k++ {
+			sum.Add(sum, RewardPool(f.db, k))
+		}
+		return sum
+	}
+	coin := func() *big.Int { // the coin of the notes and the pools, counted once
+		c := new(big.Int).Add(f.shielded(), pools())
+		return c.Sub(c, SettlementReserve(f.db))
+	}
+	total := new(big.Int).Set(coin())
+	require.Equal(t, int64(1300), total.Int64())
+	require.Zero(t, SettlementReserve(f.db).Sign(), "no settlement is open")
+
+	f.settle(201, 201) // the start and the first chunk of 64 keys
+	require.Equal(t, int64(1300), SettlementReserve(f.db).Int64(), "the reserve of the reward of 130 keys of 10")
+	naive := new(big.Int).Add(f.shielded(), pools())
+	require.Equal(t, int64(2600), naive.Int64(), "the reserve is in the notes and in the pool: twice")
+	require.Equal(t, total.String(), coin().String(), "taken out once, the sum is the coin of the chain")
+	require.Equal(t, new(big.Int).Sub(pools(), SettlementReserve(f.db)).String(), counter(f.db, cRewards).String(), "the counter of the pools is the pools less the reserve")
+
+	f.settle(202, 202) // the second chunk: still open
+	require.Equal(t, uint64(0), f.verd().JudgedCount(), "the term is not judged yet")
+	require.Equal(t, total.String(), coin().String())
+
+	f.settle(203, 203) // the end
+	require.Equal(t, uint64(1), f.verd().JudgedCount())
+	require.Zero(t, SettlementReserve(f.db).Sign(), "closed")
+	require.Equal(t, total.String(), coin().String())
+	require.Equal(t, pools().String(), counter(f.db, cRewards).String(), "closed: the counter is the sum of the pools")
+}
+
 // The keys of a term which stays the committee after its term (stage B has no later committee yet) are measured in their own term only:
 // their counts do not move while the term is settled, so the verdict does not depend on the position of the key in the list, and a
 // deleted key does not come back.

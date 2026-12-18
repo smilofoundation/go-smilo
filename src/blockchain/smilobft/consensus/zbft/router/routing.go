@@ -320,9 +320,15 @@ func (m *Router) retryLatency() error {
 
 	m.logger.Debug("Router: retrying latency for nodes", "count", len(nodes))
 	latencyMap, failedNodes, err := m.latencyFetcher.Fetch(nodes, m.self)
-	if err != nil || len(latencyMap) == 0 {
+	if err != nil {
 		m.logger.Error("Router: failed to retry latency", "err", err)
 		return err
+	}
+	if len(latencyMap) == 0 {
+		// none of them answers: they stay in the list for the next retry. On a committee which is not all to all, the members a node has no
+		// connection to never answer, so this is not an error.
+		m.logger.Debug("Router: no node answered the latency retry", "count", len(nodes))
+		return nil
 	}
 
 	updated := false

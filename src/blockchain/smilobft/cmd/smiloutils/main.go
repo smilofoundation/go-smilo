@@ -33,6 +33,7 @@ func main() {
 	app.Commands = []*cli.Command{
 		src.TransactionCommand,
 		src.StageBCommand,
+		src.StakerCommand,
 	}
 
 	if err := app.Run(os.Args); err != nil {

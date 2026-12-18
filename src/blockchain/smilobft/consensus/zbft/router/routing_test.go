@@ -1,6 +1,7 @@
 package router
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"errors"
@@ -407,6 +408,26 @@ func TestRouter_retryLatency(t *testing.T) {
 	router.nodesToRetry = map[common.Address]struct{}{common.HexToAddress("0x222"): {}}
 	err = router.retryLatency()
 	assert.Error(t, err, "Expected error")
+}
+
+// A retry which no node answers is the normal state of a committee which is not all to all (the members a node has no connection to never
+// answer): the nodes stay in the list and nothing is logged as an error. Found by the first live run of a committee of 64.
+func TestRouter_retryLatencyWhichNoNodeAnswers(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	self, other := common.HexToAddress("0x111"), common.HexToAddress("0x222")
+	latencyFetcher := mocks.NewMockLatencyProvider(ctrl)
+	var logged bytes.Buffer
+	router := New(newTestKey(t), self, cache.New(), latencyFetcher, mocks.NewMockPeerSelector(ctrl), mocks.NewMockClustersProvider(ctrl),
+		log.NewLogger(log.NewTerminalHandlerWithLevel(&logged, log.LevelDebug, false)))
+	router.nodesToRetry = map[common.Address]struct{}{other: {}}
+	latencyFetcher.EXPECT().Fetch([]common.Address{other}, self).Return(map[common.Address]uint{}, []common.Address{other}, nil).Times(1)
+
+	assert.NoError(t, router.retryLatency())
+	assert.Contains(t, router.nodesToRetry, other, "the node is tried again")
+	assert.Contains(t, logged.String(), "no node answered the latency retry")
+	assert.NotContains(t, logged.String(), "ERROR")
 }
 
 func TestRouter_Loop_OverallFlow(t *testing.T) {
