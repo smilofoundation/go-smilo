@@ -33,6 +33,7 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
 
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
@@ -495,7 +496,7 @@ func (c *Core) HandleMessage(from common.Address, payload []byte) error {
 	switch env.Code {
 	case msgProposal:
 		var p proposalMsg
-		if err := decode(&p); err != nil || p.Block == nil {
+		if err := decode(&p); err != nil || p.Block == nil || reproposal.CheckBody(p.Block) != nil {
 			return errBadMessage
 		}
 		return c.onProposalLocked(from, &p)
@@ -528,6 +529,9 @@ func (c *Core) HandleMessage(from common.Address, payload []byte) error {
 		if err := decode(&b); err != nil {
 			return err
 		}
+		if reproposal.CheckBody(&b) != nil {
+			return errBadMessage
+		}
 		c.onProposalResponseLocked(from, &b)
 	case msgNE:
 		var ne neMsg
@@ -555,6 +559,9 @@ func (c *Core) HandleMessage(from common.Address, payload []byte) error {
 		var b types.Block
 		if err := decode(&b); err != nil {
 			return err
+		}
+		if reproposal.CheckBody(&b) != nil {
+			return errBadMessage
 		}
 		c.onBlockLocked(from, &b)
 	default:
@@ -1320,7 +1327,7 @@ func (c *Core) validTimeoutLocked(from common.Address, m *timeoutMsg) error {
 }
 
 func (c *Core) onTimeoutMsgLocked(from common.Address, m *timeoutMsg) error {
-	if m.View < c.view || m.View > c.view+maxAhead {
+	if m.View < c.view {
 		return nil
 	}
 	if old := c.timeouts[m.View][from]; old != nil {
@@ -1330,10 +1337,10 @@ func (c *Core) onTimeoutMsgLocked(from common.Address, m *timeoutMsg) error {
 		c.logger.Debug("A timeout which is not valid", "err", err)
 		return err
 	}
-	if c.timeouts[m.View] == nil {
-		c.timeouts[m.View] = map[common.Address]*timeoutMsg{}
-	}
-	c.timeouts[m.View][from] = m
+	// The certificates prove themselves, however far ahead they are: a validator which was away follows them. Only what is
+	// kept for a certificate of our own is bounded: else one which is more than maxAhead behind would drop the very messages
+	// which bring it forward, and the chain would stop when its vote is needed.
+	//
 	// the certificate of the view before takes this validator to the view of the timeout
 	if m.LastTC != nil {
 		if c.timedOut < m.LastTC.View && c.timeouts[m.LastTC.View][c.addr] == nil {
@@ -1352,6 +1359,13 @@ func (c *Core) onTimeoutMsgLocked(from common.Address, m *timeoutMsg) error {
 	if m.QC != nil && m.QC.View > 0 {
 		c.processQCLocked(m.QC, from)
 	}
+	if m.View < c.view || m.View > c.view+maxAhead {
+		return nil
+	}
+	if c.timeouts[m.View] == nil {
+		c.timeouts[m.View] = map[common.Address]*timeoutMsg{}
+	}
+	c.timeouts[m.View][from] = m
 	// f+1 validators which timed out in a view of this one or above make this one time out
 	if c.timedOut < c.view {
 		seen := map[common.Address]bool{}
@@ -1427,7 +1441,7 @@ func (c *Core) formTCLocked(view uint64, set map[common.Address]*timeoutMsg, hin
 }
 
 func (c *Core) onTCLocked(from common.Address, tc *types.MonadTC) error {
-	if tc.View < c.view || tc.View > c.view+maxAhead {
+	if tc.View < c.view {
 		return nil
 	}
 	if err := c.verifyTC(tc); err != nil {

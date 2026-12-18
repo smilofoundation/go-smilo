@@ -46,7 +46,9 @@ TC        2f+1 timeouts: the highest tip, or the highest QC, of them; it takes e
 - **The head of the chain is the block of the highest QC**, as in Jolteon (side blocks, the engine owns the head, `SyncSlack`). A block which is proposed again is the same block: one hash.
 - **The header** has the view the block was made in, the QC of the parent and the seal of the leader of that view; the proposal (with its TC and NEC) is a message, not part of the block. A block is valid with the QC of its parent, which may be of a later view than the one the parent was made in (a proposal again).
 - **Safety data** (a file written before a vote, a timeout, an NE or a proposal leaves): the view, the highest voted view, the high QC, the local tip, the last TC, the proposal ids voted for in the last 128 views, the views in which an NE was sent, the view proposed in.
+- The certificates in a timeout, and a TC on its own, are followed from any distance: they prove themselves. Only what is counted for a certificate of the validator's own is bounded to 32 views above it.
 - A validator does not vote for a block whose time is far ahead of its clock (ten views, or 30 seconds), as Jolteon does.
+- A block which comes in a message is taken only if its body is the one its header names (no uncles, no blob data, the same transactions and withdrawals): the hash of a block does not cover its body (from `v1.17.11.23`).
 
 ## What is read, what is not built
 

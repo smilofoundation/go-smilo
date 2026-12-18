@@ -24,6 +24,7 @@ import (
 	"math/big"
 	"sort"
 
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
@@ -204,6 +205,10 @@ func (p *Propose) DecodeRLP(s *rlp.Stream) error {
 	}
 	// quorum certificate and commit round of a proposal should always be set to the default value
 	if ext.ProposalBlock.HasCommitInformation() {
+		return constants.ErrInvalidMessage
+	}
+	// the signature is over the hash of the block, which says nothing about its body
+	if reproposal.CheckBody(ext.ProposalBlock) != nil {
 		return constants.ErrInvalidMessage
 	}
 	if ext.IsValidRoundNil {

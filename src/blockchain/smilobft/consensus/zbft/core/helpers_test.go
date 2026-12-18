@@ -174,7 +174,7 @@ func generateBlock(height *big.Int, parentHeader *types.Header) *types.Block {
 	for i := 0; i < len(nonce); i++ {
 		nonce[i] = byte(rand.Intn(256))
 	}
-	header := &types.Header{Number: height, Nonce: nonce, ParentHash: parentHeader.Hash()}
+	header := &types.Header{Number: height, Nonce: nonce, ParentHash: parentHeader.Hash(), TxHash: types.EmptyTxsHash}
 	block := types.NewBlockWithHeader(header)
 	return block
 }

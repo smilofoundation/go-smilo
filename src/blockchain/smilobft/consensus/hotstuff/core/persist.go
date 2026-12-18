@@ -20,6 +20,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/rlp"
 
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
@@ -152,7 +153,7 @@ func (c *core) restore(height uint64) (uint64, bool) {
 	c.voted, c.proposed = r.Voted, r.Proposed
 	decode := func(raw []byte, q *qc) *types.Block {
 		var b types.Block
-		if len(raw) == 0 || rlp.DecodeBytes(raw, &b) != nil || b.Hash() != q.Digest {
+		if len(raw) == 0 || rlp.DecodeBytes(raw, &b) != nil || b.Hash() != q.Digest || reproposal.CheckBody(&b) != nil {
 			return nil
 		}
 		return &b

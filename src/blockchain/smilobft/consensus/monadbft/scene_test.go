@@ -26,6 +26,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -115,7 +116,7 @@ func (s *scene) qc(b *types.Block, view uint64, signers ...int) *types.MonadQC {
 func (s *scene) block(parent *types.Block, view uint64, qc *types.MonadQC) *types.Block {
 	leader := int(view % uint64(len(s.h.hosts)))
 	header := &types.Header{ParentHash: parent.Hash(), Number: new(big.Int).Add(parent.Number(), big.NewInt(1)), GasLimit: 1, Root: parent.Root(),
-		Coinbase: s.h.addrs[leader], MixDigest: types.MonadDigest, Difficulty: big.NewInt(1), UncleHash: nilUncleHash, Time: parent.Time(),
+		Coinbase: s.h.addrs[leader], MixDigest: types.MonadDigest, TxHash: types.EmptyTxsHash, Difficulty: big.NewInt(1), UncleHash: nilUncleHash, Time: parent.Time(),
 		Extra: make([]byte, types.BFTExtraVanity)}
 	extra := &types.MonadExtra{BlockView: view, QC: qc}
 	require.NoError(s.t, types.SetMonadExtra(header, extra))
@@ -198,4 +199,19 @@ func (s *scene) happy(n int) *happy {
 		hp.qcs = append(hp.qcs, s.qc(b, uint64(v), s.quorum()...))
 	}
 	return hp
+}
+
+// A block whose body is not the one of its header has the hash of the right one: it is dropped wherever it comes from,
+// and does not keep the right one out.
+func TestBlockWithAnotherBody(t *testing.T) {
+	s := newScene(t, 4)
+	b1 := s.block(s.h.genesis, 1, s.genesisQC())
+	bad := b1.WithBody(types.Body{Transactions: []*types.Transaction{types.NewTransaction(0, common.Address{1}, big.NewInt(1), 21000, big.NewInt(1), nil)}})
+	require.Equal(t, b1.Hash(), bad.Hash())
+	assert.Error(t, s.try(1, msgProposal, s.proposal(bad, 1, nil, nil)))
+	assert.Error(t, s.try(1, msgProposalResponse, bad))
+	assert.Error(t, s.try(1, msgBlock, bad))
+	assert.Empty(t, s.votes())
+	s.propose(s.proposal(b1, 1, nil, nil))
+	assert.Len(t, s.votes(), 2, "one vote, to the leader of the view and to the one of the next")
 }

@@ -113,7 +113,7 @@ func TestMessageDecode(t *testing.T) {
 		require.Equal(t, vote.Signature(), decoded.Signature())
 	})
 	t.Run("propose", func(t *testing.T) {
-		header := &types.Header{Number: common.Big2}
+		header := &types.Header{Number: common.Big2, TxHash: types.EmptyTxsHash}
 		block := types.NewBlockWithHeader(header)
 		proposal := NewPropose(1, 2, -1, block, defaultSigner, testCommitteeMember)
 		decoded := &Propose{}
@@ -129,7 +129,7 @@ func TestMessageDecode(t *testing.T) {
 		require.Equal(t, proposal.Signature(), decoded.Signature())
 	})
 	t.Run("invalid propose with vr > r", func(t *testing.T) {
-		header := &types.Header{Number: common.Big2}
+		header := &types.Header{Number: common.Big2, TxHash: types.EmptyTxsHash}
 		block := types.NewBlockWithHeader(header)
 		proposal := NewPropose(1, 2, 57, block, defaultSigner, testCommitteeMember)
 		decoded := &Propose{}
@@ -140,7 +140,7 @@ func TestMessageDecode(t *testing.T) {
 		}
 	})
 	t.Run("invalid propose with proposal height != block number", func(t *testing.T) {
-		header := &types.Header{Number: common.Big2}
+		header := &types.Header{Number: common.Big2, TxHash: types.EmptyTxsHash}
 		block := types.NewBlockWithHeader(header)
 		proposal := NewPropose(1, 4, 57, block, defaultSigner, testCommitteeMember)
 		decoded := &Propose{}
@@ -667,7 +667,7 @@ func BenchmarkDecodeVote(b *testing.B) {
 }
 
 func newHeader(number uint64, c *types.Committee) *types.Header {
-	header := &types.Header{Number: new(big.Int).SetUint64(number)}
+	header := &types.Header{Number: new(big.Int).SetUint64(number), TxHash: types.EmptyTxsHash}
 
 	var epoch types.Epoch
 	epoch.Committee = c
@@ -679,4 +679,19 @@ func newHeader(number uint64, c *types.Committee) *types.Header {
 	}
 
 	return header
+}
+
+// The signature of a proposal names the hash of the block, which does not cover its body: a proposal with another body
+// than the one of the header is refused when it is read.
+func TestProposeBodyMustMatchHeader(t *testing.T) {
+	header := &types.Header{Number: common.Big2, TxHash: types.EmptyTxsHash}
+	block := types.NewBlockWithHeader(header)
+	other := block.WithBody(types.Body{Transactions: []*types.Transaction{types.NewTransaction(0, common.Address{1}, big.NewInt(1), 21000, big.NewInt(1), nil)}})
+	require.Equal(t, block.Hash(), other.Hash())
+	read := func(b *types.Block) error {
+		propose := NewPropose(1, 2, -1, b, defaultSigner, testCommitteeMember)
+		return rlp.Decode(bytes.NewReader(propose.Payload()), &Propose{})
+	}
+	require.NoError(t, read(block))
+	require.Error(t, read(other))
 }

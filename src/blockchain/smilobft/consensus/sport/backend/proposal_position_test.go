@@ -30,3 +30,18 @@ func TestVerifyRefusesBlocksOffTheHead(t *testing.T) {
 	_, err = engine.Verify(sealedBlock(t, chain, engine, head))
 	assert.NoError(t, err, "the next block")
 }
+
+// The hash of a block does not cover its body: a proposal with another body than the one of the header is refused.
+func TestProposalBodyMustMatchHeader(t *testing.T) {
+	chain, engine, _ := newLotteryChain(t, 4)
+	genesis := chain.Genesis()
+	block, err := engine.updateBlock(genesis.Header(), makeBlockWithoutSeal(chain, engine, genesis))
+	require.NoError(t, err)
+	other := block.WithBody(types.Body{Withdrawals: []*types.Withdrawal{{Index: 1}}})
+	require.Equal(t, block.Hash(), other.Hash())
+	_, err = engine.Verify(other)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "body")
+	_, err = engine.Verify(block)
+	assert.NoError(t, err, "the block itself")
+}

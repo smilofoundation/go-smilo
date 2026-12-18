@@ -24,7 +24,7 @@ func vrfFixture(t *testing.T) (*types.CommitteeMember, Signer, []byte, []byte, *
 	member := &types.CommitteeMember{Address: crypto.PubkeyToAddress(seal.PublicKey), ConsensusKey: bk.PublicKey(), ConsensusKeyBytes: bk.PublicKey().Marshal(), VotingPower: common.Big1, Index: 0}
 	_, proof, err := vrf.Prove(seal, []byte("alpha"))
 	require.NoError(t, err)
-	block := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(3)})
+	block := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(3), TxHash: types.EmptyTxsHash})
 	return member, func(h common.Hash) blst.Signature { return bk.Sign(h[:]) }, crypto.CompressPubkey(&seal.PublicKey), proof, block
 }
 
@@ -77,9 +77,9 @@ func TestRoundMessagesLotteryProposals(t *testing.T) {
 	member, signer, key, proof, _ := vrfFixture(t)
 	member2, signer2, key2, proof2, _ := vrfFixture(t)
 	member2.Index = 1
-	b1 := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(3), Nonce: types.EncodeNonce(1)})
-	b2 := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(3), Nonce: types.EncodeNonce(2)})
-	b3 := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(3), Nonce: types.EncodeNonce(3)})
+	b1 := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(3), Nonce: types.EncodeNonce(1), TxHash: types.EmptyTxsHash})
+	b2 := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(3), Nonce: types.EncodeNonce(2), TxHash: types.EmptyTxsHash})
+	b3 := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(3), Nonce: types.EncodeNonce(3), TxHash: types.EmptyTxsHash})
 	p1 := NewProposeVRF(1, 3, -1, b1, signer, member, key, proof)
 	p2 := NewProposeVRF(1, 3, -1, b2, signer2, member2, key2, proof2)
 	dup := NewProposeVRF(1, 3, -1, b3, signer, member, key, proof) // the same signer, another block
@@ -148,7 +148,7 @@ func TestLightProposalVRFRoundTrip(t *testing.T) {
 
 // A light proposal has one encoding: the same signed proposal with empty optional fields at its end is not another message.
 func TestLightProposalHasOneEncoding(t *testing.T) {
-	block := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(7)})
+	block := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(7), TxHash: types.EmptyTxsHash})
 	sk, err := blst.RandKey()
 	require.NoError(t, err)
 	member := &types.CommitteeMember{Address: common.Address{1}, ConsensusKey: sk.PublicKey(), ConsensusKeyBytes: sk.PublicKey().Marshal(), VotingPower: big.NewInt(1)}
@@ -171,7 +171,7 @@ func TestLightProposalHasOneEncoding(t *testing.T) {
 // A full proposal has one encoding too: empty optional fields at the end make the same signed proposal another message, and a light one of
 // it which could not be decoded.
 func TestProposeHasOneEncoding(t *testing.T) {
-	block := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(7)})
+	block := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(7), TxHash: types.EmptyTxsHash})
 	sk, err := blst.RandKey()
 	require.NoError(t, err)
 	member := &types.CommitteeMember{Address: common.Address{1}, ConsensusKey: sk.PublicKey(), ConsensusKeyBytes: sk.PublicKey().Marshal(), VotingPower: big.NewInt(1)}
