@@ -20,7 +20,8 @@ import (
 
 // A reply stops at its target of 2 MiB only after the item which passes it, so a large block behind small ones made a
 // message above the limit, and the peer which asked dropped the connection. A reply which has items does not take one
-// which would make it too long, and a large one is served alone.
+// which would make it too long, and a large one is served alone. Receipts which fit no message are left out, also as
+// the first item: the peer asks for them in parts (receipt_parts.go).
 func TestReplyFitsAMessage(t *testing.T) {
 	db := rawdb.NewMemoryDatabase()
 	(&core.Genesis{
@@ -36,10 +37,13 @@ func TestReplyFitsAMessage(t *testing.T) {
 
 	// five blocks with about 400 KiB of call data and of logs each, then one with about 9 MiB of both
 	signer := types.LatestSigner(params.TestChainConfig)
-	blocks, _ := core.GenerateChain(params.TestChainConfig, chain.Genesis(), ethash.NewFaker(), db, 6, func(i int, gen *core.BlockGen) {
+	blocks, _ := core.GenerateChain(params.TestChainConfig, chain.Genesis(), ethash.NewFaker(), db, 7, func(i int, gen *core.BlockGen) {
 		data, times := 400<<10, byte(3)
-		if i == 5 {
+		switch i {
+		case 5:
 			data, times = 9<<20, 72
+		case 6:
+			data, times = 0, 100 // receipts of 12.5 MiB
 		}
 		for _, tx := range []*types.Transaction{
 			types.NewTransaction(gen.TxNonce(testAddr), common.Address{1}, new(big.Int), 100_000_000, gen.BaseFee(), make([]byte, data)),
@@ -56,8 +60,20 @@ func TestReplyFitsAMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	var hashes []common.Hash
-	for _, b := range blocks {
+	for _, b := range blocks[:6] {
 		hashes = append(hashes, b.Hash())
+	}
+	tooLarge := blocks[6].Hash()
+	for name, serve := range map[string]func([]common.Hash) []rlp.RawValue{
+		"receipts eth/68": func(q []common.Hash) []rlp.RawValue { return ServiceGetReceiptsQuery(chain, q) },
+		"receipts eth/69": func(q []common.Hash) []rlp.RawValue { return serviceGetReceiptsQuery69(chain, q) },
+	} {
+		if reply := serve([]common.Hash{tooLarge, hashes[0]}); len(reply) != 0 {
+			t.Errorf("%s: receipts which fit no message are sent first: %d items", name, len(reply))
+		}
+		if reply := serve([]common.Hash{hashes[0], tooLarge}); len(reply) != 1 {
+			t.Errorf("%s: receipts which fit no message are sent second: %d items", name, len(reply))
+		}
 	}
 
 	for name, serve := range map[string]func([]common.Hash) []rlp.RawValue{

@@ -119,6 +119,7 @@ func MakeProtocols(backend Backend, network uint64, disc enode.Iterator) []p2p.P
 	engineProtocol := engine.ProtocolOld()
 	protocols := make([]p2p.Protocol, 0, len(ProtocolVersions)+1)
 	link := newEngineLink()
+	parts := newReceiptParts()
 	for _, version := range ProtocolVersions {
 		version := version // Closure
 
@@ -141,6 +142,7 @@ func MakeProtocols(backend Backend, network uint64, disc enode.Iterator) []p2p.P
 				defer link.attachPeer(peer)()
 
 				return backend.RunPeer(peer, func(peer *Peer) error {
+					defer parts.link.attachPeer(peer)() // after the handshake: the channel serves the peers of the chain
 					return Handle(backend, peer)
 				})
 			},
@@ -154,6 +156,15 @@ func MakeProtocols(backend Backend, network uint64, disc enode.Iterator) []p2p.P
 			DialCandidates: disc,
 		})
 	}
+	// The receipts of a block which do not fit a message go in parts, over a capability of their own (receipt_parts.go).
+	protocols = append(protocols, p2p.Protocol{
+		Name:    partsProtocolName,
+		Version: 1,
+		Length:  partsProtocolLength,
+		Run: func(p *p2p.Peer, rw p2p.MsgReadWriter) error {
+			return parts.run(backend.Chain(), p, rw)
+		},
+	})
 	// The engines which gossip over p2p have a capability of their own for it (engine_channel.go).
 	handler, isHandler := engine.(consensus.Handler)
 	if channel, ok := engine.(consensus.MessageChannel); ok && isHandler {

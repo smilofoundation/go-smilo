@@ -17,6 +17,7 @@
 package eth
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -24,6 +25,7 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/p2p"
 	"go-smilo/src/blockchain/smilobft/trie"
 )
 
@@ -283,7 +285,7 @@ func serviceGetReceiptsQuery69(chain *core.BlockChain, query GetReceiptsRequest)
 		}
 		if encoded, err := encodeReceipts69(results); err != nil {
 			log.Error("Failed to encode receipt", "err", err)
-		} else if overflows(len(receipts), bytes, len(encoded)) {
+		} else if len(encoded) > maxResponseSize || overflows(len(receipts), bytes, len(encoded)) {
 			break
 		} else {
 			receipts = append(receipts, encoded)
@@ -316,7 +318,7 @@ func ServiceGetReceiptsQuery(chain *core.BlockChain, query GetReceiptsRequest) [
 		// If known, encode and queue for response packet
 		if encoded, err := rlp.EncodeToBytes(results); err != nil {
 			log.Error("Failed to encode receipt", "err", err)
-		} else if overflows(len(receipts), bytes, len(encoded)) {
+		} else if len(encoded) > maxResponseSize || overflows(len(receipts), bytes, len(encoded)) {
 			break
 		} else {
 			receipts = append(receipts, encoded)
@@ -425,19 +427,50 @@ func handleReceipts69(backend Backend, msg Decoder, peer *Peer) error {
 	if err != nil {
 		return fmt.Errorf("%w: message %v: %v", errDecode, msg, err)
 	}
-	metadata := func() interface{} {
-		hasher := trie.NewStackTrie(nil)
-		hashes := make([]common.Hash, len(receipts))
-		for i, receipt := range receipts {
-			hashes[i] = types.DeriveSha(types.Receipts(receipt), hasher)
+	return deliverReceipts(peer, res.RequestId, receipts)
+}
+
+// deliverReceipts hands the receipts of a reply to the one who asked. A reply with none can be a peer which does not have
+// them, or a first block whose receipts do not fit a message: those are fetched in parts, by another goroutine, because
+// this one has to keep reading (receipt_parts.go).
+func deliverReceipts(peer *Peer, id uint64, receipts ReceiptsResponse) error {
+	deliver := func(receipts ReceiptsResponse) error {
+		metadata := func() interface{} {
+			hasher := trie.NewStackTrie(nil)
+			hashes := make([]common.Hash, len(receipts))
+			for i, receipt := range receipts {
+				hashes[i] = types.DeriveSha(types.Receipts(receipt), hasher)
+			}
+			return hashes
 		}
-		return hashes
+		return peer.dispatchResponse(&Response{
+			id:   id,
+			code: ReceiptsMsg,
+			Res:  &receipts,
+		}, metadata)
 	}
-	return peer.dispatchResponse(&Response{
-		id:   res.RequestId,
-		code: ReceiptsMsg,
-		Res:  &receipts,
-	}, metadata)
+	channel, hash, ok := peer.takeWantedInParts(id)
+	if !ok || len(receipts) > 0 {
+		return deliver(receipts)
+	}
+	go func() {
+		block, err := channel.fetch(hash, peer.term)
+		switch {
+		case err == nil:
+			receipts = ReceiptsResponse{block}
+		case errors.Is(err, errInvalidPart):
+			peer.Log().Warn("Invalid receipts in parts", "block", hash, "err", err)
+			peer.Disconnect(p2p.DiscUselessPeer)
+			return
+		default:
+			peer.Log().Debug("No receipts in parts", "block", hash, "err", err)
+		}
+		if err := deliver(receipts); err != nil {
+			peer.Log().Debug("Failed to deliver receipts fetched in parts", "block", hash, "err", err)
+			peer.Disconnect(p2p.DiscUselessPeer)
+		}
+	}()
+	return nil
 }
 
 // handleBlockRangeUpdate takes the range of blocks an eth/69 peer says it has.
@@ -459,19 +492,7 @@ func handleReceipts(backend Backend, msg Decoder, peer *Peer) error {
 	if err := msg.Decode(res); err != nil {
 		return fmt.Errorf("%w: message %v: %v", errDecode, msg, err)
 	}
-	metadata := func() interface{} {
-		hasher := trie.NewStackTrie(nil)
-		hashes := make([]common.Hash, len(res.ReceiptsResponse))
-		for i, receipt := range res.ReceiptsResponse {
-			hashes[i] = types.DeriveSha(types.Receipts(receipt), hasher)
-		}
-		return hashes
-	}
-	return peer.dispatchResponse(&Response{
-		id:   res.RequestId,
-		code: ReceiptsMsg,
-		Res:  &res.ReceiptsResponse,
-	}, metadata)
+	return deliverReceipts(peer, res.RequestId, res.ReceiptsResponse)
 }
 
 func handleNewPooledTransactionHashes(backend Backend, msg Decoder, peer *Peer) error {
