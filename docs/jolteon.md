@@ -27,6 +27,7 @@
 - `validators`: the addresses of the node keys. One validator, or at least four (two and three tolerate no fault). The leader of round `r` is the validator at the place `r mod N` of the list. The quorum is `ceil(2N/3)`.
 - `block-period`: the least number of seconds between two blocks (default 1).
 - `round-timeout`: how long a round may take on top of the block period, in milliseconds (default 2000). Each round in a row without a QC doubles the wait, up to 60 seconds. The paper gives no value for the timer: this one is ours.
+- The timer of a round also doubles for each time four rounds per validator pass without a commit (up to the same 60 seconds): a round which needs a little more than the timer would else time out every other time, and no rounds in a row would be certified. Before this change there was no such rule, and a node which restarted could put its `finalized` block back to an older one when a certificate of an old block reached it again.
 - `mixHash` must be the Jolteon digest above. `extraData` is 32 bytes of vanity.
 - Every validator starts with `--mine` and its key as the node key. **Run every validator with `--gcmode archive`** (see "Crash and restart"). The validators have to be peers of each other (static or trusted peers): the votes go to one validator, and the timeouts to all.
 - The messages go over the capability `jolteon/1`. The safety data is the file `jolteon-safety` in the data directory: do not delete it.
@@ -60,7 +61,7 @@ The safety data has the round, what was voted and timed out, the QC the validato
 
 The node writes the state of its chain to disk now and then, and the engine keeps the blocks which are not certified as side blocks. This is the one rule which was changed in the chain (`InsertBlockWithoutSetHead` adds to the time which makes the trie flush: without it the state of the side blocks was written only when the memory was full, and a crash brought the chain back to the genesis). With the defaults a crash can still bring the head back by up to 128 blocks, and the snapshot of the node can bring it further back. **Use `--gcmode archive`**: the state of every block is on disk and the head is where it was (tested on a real blockchain). A validator whose head is behind its safety data asks for the block of its highest QC and takes it when it comes.
 
-A validator which has blocks and no safety file does not start: it could vote again in a round it voted in (the Raft engine has the same rule). Restore the file from a backup; if you accept the risk, create the empty file `jolteon-rejoin` next to it.
+A validator which has blocks and no safety file does not start: it could vote again in a round it voted in (the Raft engine has the same rule). If you accept the risk of voting twice (an old copy of the file has the same risk), create the empty file `jolteon-rejoin` next to it: it works once, the node removes it when the safety data is written again. A data directory which was removed as a whole cannot be told from a new one. The file names its chain (genesis hash) and its key: the file of another chain or key counts as no file, so copy it along when a key moves to another node.
 
 ## What is not done
 
@@ -69,7 +70,8 @@ A validator which has blocks and no safety file does not start: it could vote ag
 - **BLS aggregate QCs.** A QC is the list of the signatures, as large as the quorum: the header of every block holds one, and a TC when it has one.
 - **A node which is not a validator** follows the chain by the normal sync, and has no `finalized` from the engine. It takes a block when the validators have certified it, not before.
 - **Accountability.** The votes are signed and can be kept, nothing checks for a validator which signed two blocks in a round.
-- Not tested with a power loss during a write of the safety file, with large blocks (a block is at most about 8 MiB, one message), with validators behind a partial mesh, or with clocks which differ by more than a round.
+- A block holds at most 7 MiB of transactions (the miner's rule, as in go-ethereum; a proposal is one message of at most 10 MiB). A validator does not vote for a block whose time is more than ten rounds ahead of its clock.
+- A partial mesh of validators is not supported: the engine passes no message on. Not tested with a power loss during a write of the safety file.
 - The timer is ours (the paper does not give one) and was chosen for a local network: a wide area network needs a longer `round-timeout`.
 
 ## Tests

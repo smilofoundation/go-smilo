@@ -36,6 +36,10 @@ var (
 	// JolteonDigest is the mix digest of the headers of Jolteon chains ("Smilo Jolteon").
 	JolteonDigest = common.HexToHash("0x0000000000000000000000000000000000000000536d696c6f204a6f6c746f6e")
 
+	// ChainedHotStuffDigest is the mix digest of the headers of chained HotStuff chains ("Smilo HS Chain"). Their extra
+	// data has the form of Jolteon's (consensus/chainedhotstuff).
+	ChainedHotStuffDigest = common.HexToHash("0x000000000000000000000000000000000000536d696c6f20485320436861696e")
+
 	// ErrInvalidJolteonExtra is returned when the extra data of a Jolteon header is not a vanity and a JolteonExtra.
 	ErrInvalidJolteonExtra = errors.New("invalid jolteon header extra-data")
 	// ErrInvalidJolteonSignature is returned for a signature which is not in the canonical form.
@@ -52,6 +56,13 @@ type JolteonQC struct {
 	Round uint64
 	Hash  common.Hash
 	Sigs  [][]byte
+}
+
+// ChainedHotStuffLeader is the leader of a round of chained HotStuff: each validator leads two rounds in a row. The votes
+// go to the leader of the next round, and a commit takes three certified rounds in a row: with one round each, four
+// validators of which one is stopped would never have them.
+func ChainedHotStuffLeader(set []common.Address, round uint64) common.Address {
+	return set[(round/2)%uint64(len(set))]
 }
 
 // JolteonTimeout is what a validator signed when it timed out in a round: the round of the highest QC it had.

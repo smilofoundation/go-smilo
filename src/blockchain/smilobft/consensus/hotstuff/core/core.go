@@ -35,7 +35,9 @@ import (
 	"github.com/ethereum/go-ethereum/metrics"
 	"gopkg.in/karalabe/cookiejar.v2/collections/prque"
 
+	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
+	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
@@ -59,6 +61,8 @@ type Backend interface {
 	Verify(istanbul.Proposal) (time.Duration, error)
 	// Sign signs input data with the backend's private key
 	Sign([]byte) ([]byte, error)
+	// Certificates are the BLS keys of the validators of the height, nil before the block of the BLS certificates
+	Certificates(number uint64) (*blscert.Committee, error)
 	// CheckSignature verifies the signature by checking if it's signed by the given validator
 	CheckSignature(data []byte, addr common.Address, sig []byte) error
 	// LastProposal retrieves latest committed proposal and the address of proposer
@@ -70,11 +74,16 @@ type Backend interface {
 	SaveState(data []byte) error
 	LoadState() ([]byte, error)
 	Close() error
+	// Evidence takes the proof that a validator signed two things where one is allowed
+	Evidence(e *Evidence)
+	// Joining is true when the address is not a validator of the height but has an open vote to be added
+	Joining(number uint64, address common.Address) bool
 }
 
 // New creates a HotStuff consensus core
 func New(backend Backend, config *istanbul.Config) Engine {
 	c := &core{
+		seen:               newSeen(),
 		config:             config,
 		address:            backend.Address(),
 		state:              StateAcceptRequest,
@@ -129,8 +138,12 @@ type core struct {
 	lockedQC     *qc
 	lockedBlock  istanbul.Proposal
 	voted        votedRecord
+	// proposed is the last proposal of this validator at the height: it is on disk before the PROPOSE leaves
+	proposed proposedRecord
 	// silentHeight is the height this validator does not vote at: its safety data could not be read after a restart
 	silentHeight uint64
+	// recordedHeight is the height of a safety record which is above the chain: below it this validator is silent
+	recordedHeight uint64
 
 	newViews *senderViews // the NEW-VIEW messages of this height by view and sender (for the leader)
 	timeouts *senderViews // the TIMEOUT messages, by view and sender (view synchronisation)
@@ -138,6 +151,17 @@ type core struct {
 
 	roundChangeTimer *time.Timer
 	timerMu          sync.RWMutex
+
+	seen seen // what was signed at this height, to find two signatures where one is allowed (evidence.go)
+
+	// cert are the BLS keys of the height, nil while its certificates are lists of signatures (certificate.go)
+	cert *blscert.Committee
+
+	// early are messages of the next height from senders who are not validators yet
+	early valvote.Early
+
+	// forwarded are the messages of this height which were passed on (forward.go)
+	forwarded map[forwardKey]struct{}
 
 	// verified are the QCs of this height which were checked (by the hash of the QC and what it was checked against)
 	verified map[common.Hash]struct{}
@@ -166,6 +190,12 @@ type votedRecord struct {
 	View   uint64
 	Phase  uint64
 	Hash   common.Hash
+}
+
+// proposedRecord is the last proposal of this validator at the height: it never leads a view with a second block.
+type proposedRecord struct {
+	View uint64
+	Hash common.Hash
 }
 
 // maxVerifiedQCs bounds the cache of the QCs which were checked (a height has a few hundred).
@@ -200,7 +230,7 @@ func sealData(proposal istanbul.Proposal, round *big.Int) ([]byte, error) {
 	if round == nil || !round.IsUint64() || round.Uint64() > math.MaxUint32 {
 		return nil, fmt.Errorf("view %v does not fit the header", round)
 	}
-	h := b.Header().QBFTHashWithRoundNumber(uint32(round.Uint64()))
+	h := b.Header().SealHashWithRound(uint32(round.Uint64()))
 	if h == (common.Hash{}) {
 		// the extra data of the header cannot be read: there is nothing to seal, and a constant would be a seal for all
 		return nil, errors.New("the header of the proposal has no extra data")
@@ -234,8 +264,20 @@ func (c *core) finalizeMessage(msg *message, voteSig []byte) ([]byte, error) {
 	return msg.Payload()
 }
 
+// isValidator tells whether this node is one of the validators of the height: only they sign and send messages.
+func (c *core) isValidator() bool {
+	if c.valSet == nil {
+		return false
+	}
+	_, v := c.valSet.GetByAddress(c.Address())
+	return v != nil
+}
+
 // toAll sends a message to all validators, this one included.
 func (c *core) toAll(msg *message, voteSig []byte) {
+	if !c.isValidator() {
+		return
+	}
 	payload, err := c.finalizeMessage(msg, voteSig)
 	if err != nil {
 		c.logger.Error("Failed to finalize message", "msg", msg, "err", err)
@@ -248,14 +290,15 @@ func (c *core) toAll(msg *message, voteSig []byte) {
 
 // toLeader sends a message to the leader of the view (this validator, when it is).
 func (c *core) toLeader(leader common.Address, msg *message, voteSig []byte) {
+	if !c.isValidator() {
+		return
+	}
 	payload, err := c.finalizeMessage(msg, voteSig)
 	if err != nil {
 		c.logger.Error("Failed to finalize message", "msg", msg, "err", err)
 		return
 	}
-	if err = c.backend.Send(leader, payload); err != nil {
-		c.logger.Warn("Failed to send message to the leader", "leader", leader, "err", err)
-	}
+	c.sendTowards(leader, payload)
 }
 
 func (c *core) currentView() *istanbul.View {
@@ -302,11 +345,7 @@ func (c *core) setPending(r *istanbul.Request) {
 func (c *core) decide(block istanbul.Proposal, q *qc) {
 	c.setState(StateDecided)
 	view := c.current.Round()
-	seals := make([][]byte, len(q.Sigs))
-	for i, s := range q.Sigs {
-		seals[i] = bytes.Clone(s)
-	}
-	if err := c.backend.Commit(block, seals, view); err != nil {
+	if err := c.backend.Commit(block, c.sealsOf(q), view); err != nil {
 		c.logger.Warn("Failed to commit the proposal, change view", "err", err)
 		c.nextView()
 	}
@@ -358,11 +397,15 @@ func (c *core) startNewView(view *big.Int) {
 	if newHeight {
 		newView = &istanbul.View{Sequence: new(big.Int).Add(lastProposal.Number(), common.Big1), Round: new(big.Int)}
 		c.valSet = c.backend.Validators(newView.Sequence.Uint64())
+		c.cert = c.certificates(newView.Sequence.Uint64())
+		c.seen = newSeen()
 		c.newViews = newSenderViews()
 		c.timeouts = newSenderViews()
 		c.sentNew = nil
 		c.prepareQC, c.prepareBlock, c.lockedQC, c.lockedBlock = nil, nil, nil, nil
 		c.voted = votedRecord{Height: newView.Sequence.Uint64()}
+		c.proposed = proposedRecord{}
+		c.forwarded = make(map[forwardKey]struct{})
 		c.verified = make(map[common.Hash]struct{})
 		// a restart in the middle of the height: what was voted, the QC and the lock come back, and the validator
 		// starts in a view above the last one it voted in
@@ -378,6 +421,12 @@ func (c *core) startNewView(view *big.Int) {
 	}
 
 	c.current = newViewState(newView, pending)
+	if newHeight {
+		// now that the validators of this height are known
+		for _, payload := range c.early.Take() {
+			go c.sendEvent(istanbul.MessageEvent{Payload: payload})
+		}
+	}
 	c.valSet.CalcProposer(lastProposer, newView.Round.Uint64())
 	c.proposer.Store(c.isLeader())
 	if newHeight {
@@ -476,7 +525,11 @@ func (c *core) verifyQC(q *qc, block istanbul.Proposal) error {
 	if !q.valid() {
 		return errInvalidQC
 	}
-	if len(q.Sigs) > c.valSet.Size() || len(q.Sigs) < c.quorum() {
+	if c.cert == nil {
+		if len(q.Sigs) > c.valSet.Size() || len(q.Sigs) < c.quorum() || len(q.Signers) != 0 {
+			return errInvalidQC
+		}
+	} else if len(q.Sigs) != 1 || len(q.Signers) != (c.valSet.Size()+7)/8 {
 		return errInvalidQC
 	}
 	// The QC of the COMMIT phase is of this block: checked before the cache, which knows the QC and not the block it is
@@ -485,7 +538,7 @@ func (c *core) verifyQC(q *qc, block istanbul.Proposal) error {
 		return errInvalidQC
 	}
 	for _, sig := range q.Sigs {
-		if len(sig) != types.BFTExtraSeal {
+		if len(sig) != types.BFTExtraSeal && c.cert == nil {
 			return errInvalidQC
 		}
 	}
@@ -501,6 +554,14 @@ func (c *core) verifyQC(q *qc, block istanbul.Proposal) error {
 		}
 	} else {
 		data = voteData(q.Phase, q.View, q.Digest)
+	}
+	if c.cert != nil {
+		if _, err := blscert.VerifyAggregate(c.cert.Keys, c.cert.Message(data), q.Sigs[0], q.Signers, c.quorum()); err != nil {
+			return errInvalidQC
+		}
+		c.remember(cacheKey)
+		c.sawCertificate(q)
+		return nil
 	}
 	seen := make(map[common.Address]struct{}, len(q.Sigs))
 	for _, sig := range q.Sigs {
@@ -519,11 +580,16 @@ func (c *core) verifyQC(q *qc, block istanbul.Proposal) error {
 		}
 		seen[signer] = struct{}{}
 	}
+	c.remember(cacheKey)
+	return nil
+}
+
+// remember keeps that the QC of the key was checked.
+func (c *core) remember(cacheKey common.Hash) {
 	if len(c.verified) >= maxVerifiedQCs {
 		c.verified = make(map[common.Hash]struct{})
 	}
 	c.verified[cacheKey] = struct{}{}
-	return nil
 }
 
 var errInvalidQC = errors.New("invalid quorum certificate")
@@ -554,6 +620,8 @@ func qcKey(q *qc) common.Hash {
 	buf = append(buf, q.View.Round.Bytes()...)
 	buf = append(buf, 0xff)
 	buf = append(buf, q.Digest[:]...)
+	buf = append(buf, byte(len(q.Signers)>>8), byte(len(q.Signers)))
+	buf = append(buf, q.Signers...)
 	for _, s := range sigs {
 		// each signature with its length: the same bytes cut in other places are another QC
 		buf = append(buf, byte(len(s)>>8), byte(len(s)))

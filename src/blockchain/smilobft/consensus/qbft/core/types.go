@@ -17,17 +17,20 @@
 package core
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"math"
 	"math/big"
 
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/rlp"
 
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
@@ -98,6 +101,14 @@ type message struct {
 	Address       common.Address
 	Signature     []byte
 	CommittedSeal []byte
+
+	// What a ROUND-CHANGE of a validator which prepared a block brings with it, outside of what it signs: the block and
+	// the signed PREPARE messages of a quorum. The signed payload names the block by its hash and the PREPARE messages
+	// are signed by their senders, so neither needs the signature, and a PRE-PREPARE takes the ROUND-CHANGE messages of
+	// its justification without them: one block and one proof, whatever the number of validators. A message between
+	// validators is limited to 10 MiB.
+	Block []byte
+	Proof [][]byte
 }
 
 // ==============================================
@@ -106,7 +117,11 @@ type message struct {
 
 // EncodeRLP serializes m into the Ethereum RLP format.
 func (m *message) EncodeRLP(w io.Writer) error {
-	return rlp.Encode(w, []interface{}{m.Code, m.Msg, m.Address, m.Signature, m.CommittedSeal})
+	fields := []interface{}{m.Code, m.Msg, m.Address, m.Signature, m.CommittedSeal}
+	if len(m.Block) > 0 || len(m.Proof) > 0 {
+		fields = append(fields, m.Block, m.Proof)
+	}
+	return rlp.Encode(w, fields)
 }
 
 // DecodeRLP implements rlp.Decoder, and load the consensus fields from a RLP stream.
@@ -117,12 +132,15 @@ func (m *message) DecodeRLP(s *rlp.Stream) error {
 		Address       common.Address
 		Signature     []byte
 		CommittedSeal []byte
+		Block         []byte   `rlp:"optional"`
+		Proof         [][]byte `rlp:"optional"`
 	}
 
 	if err := s.Decode(&msg); err != nil {
 		return err
 	}
 	m.Code, m.Msg, m.Address, m.Signature, m.CommittedSeal = msg.Code, msg.Msg, msg.Address, msg.Signature, msg.CommittedSeal
+	m.Block, m.Proof = msg.Block, msg.Proof
 	return nil
 }
 
@@ -135,6 +153,9 @@ func (m *message) FromPayload(b []byte, validateFn func([]byte, []byte) (common.
 	err := rlp.DecodeBytes(b, &m)
 	if err != nil {
 		log.Error("Istanbul, core/types.go, FromPayload, DecodeBytes, ", "err", err, "message", m)
+		return err
+	}
+	if err := m.shape(); err != nil {
 		return err
 	}
 
@@ -160,6 +181,47 @@ func (m *message) FromPayload(b []byte, validateFn func([]byte, []byte) (common.
 	}
 	// Still return the message even the err is not nil
 	return err
+}
+
+// The most a proof can hold: a signed PREPARE is under 200 bytes. The number of validators of the height is checked
+// when the proof is (checkPreparedProof), these bounds hold for a message which waits for its turn.
+const (
+	maxProofMessages = 4096
+	maxProofEntry    = 256
+)
+
+// shape refuses a message with a part which its code has no use for. Nobody signs Block and Proof, and nobody reads the
+// committed seal of a message which is no COMMIT: padded, they would travel on in proofs, queues and gossip, and a
+// message which carries a padded PREPARE in its proof would pass the 10 MiB of a message.
+func (m *message) shape() error {
+	if m.Code != msgRoundChange && (len(m.Block) != 0 || len(m.Proof) != 0) {
+		return errInvalidMessage
+	}
+	if len(m.Proof) > maxProofMessages {
+		return errInvalidMessage
+	}
+	for _, p := range m.Proof {
+		if len(p) == 0 || len(p) > maxProofEntry {
+			return errInvalidMessage
+		}
+	}
+	want := 0
+	if m.Code == msgCommit {
+		want = crypto.SignatureLength
+	}
+	if len(m.CommittedSeal) != want {
+		return errInvalidMessage
+	}
+	return nil
+}
+
+// size is the number of bytes of the parts of the message which have no fixed size.
+func (m *message) size() int {
+	size := len(m.Msg) + len(m.Signature) + len(m.CommittedSeal) + len(m.Block)
+	for _, p := range m.Proof {
+		size += len(p) + 24 // the header of the slice: many short entries take memory too
+	}
+	return size
 }
 
 func (m *message) Payload() ([]byte, error) {
@@ -228,34 +290,89 @@ func (p *preprepareMsg) DecodeRLP(s *rlp.Stream) error {
 }
 
 // roundChangeMsg is the payload of a ROUND-CHANGE. A validator which prepared a block in an earlier round of the same
-// height says in which round (PreparedRound), which block, and proves it with the signed PREPARE messages of a quorum.
+// height says in which round (PreparedRound) and which block, and proves it with the signed PREPARE messages of a quorum.
+// The signed payload has the hash of the block (Digest); the block and the proof travel next to it (message.Block and
+// message.Proof), and attach puts them into Proposal and Prepares.
 type roundChangeMsg struct {
 	View *istanbul.View
 	// Prepared is false when the validator prepared nothing at this height: the other fields are empty.
 	Prepared      bool
 	PreparedRound *big.Int
-	Proposal      istanbul.Proposal
-	Prepares      [][]byte
+	Digest        common.Hash
+	Proposal      istanbul.Proposal // not in the signed payload
+	Prepares      [][]byte          // not in the signed payload
 }
 
-// EncodeRLP serializes the ROUND-CHANGE payload. The prepared block is a byte string, empty when nothing was prepared.
+// digest is the hash of the prepared block: the one which was signed, or that of the block which the message was made with.
+func (r *roundChangeMsg) digest() common.Hash {
+	if r.Proposal != nil {
+		return r.Proposal.Hash()
+	}
+	return r.Digest
+}
+
+// message is the ROUND-CHANGE message of the payload, before the address and the signature: the signed part, and next to
+// it the proof and the block, as its proposer made it (the seals and the round of its header emptied).
+func (r *roundChangeMsg) message() (*message, error) {
+	payload, err := Encode(r)
+	if err != nil {
+		return nil, err
+	}
+	m := &message{Code: msgRoundChange, Msg: payload}
+	if r.Prepared {
+		block, ok := r.Proposal.(*types.Block)
+		if !ok {
+			return nil, errInvalidMessage
+		}
+		clean, err := reproposal.Clean(block)
+		if err != nil {
+			return nil, err
+		}
+		if m.Block, err = rlp.EncodeToBytes(clean); err != nil {
+			return nil, err
+		}
+		m.Proof = r.Prepares
+	}
+	return m, nil
+}
+
+// attach takes the block and the proof which came with the message. The block has to be the one which was signed, and as
+// its proposer made it: the hash says nothing about the seals, the round and the body, so whoever sends the message along
+// could otherwise change them, and the message would travel on in as many forms as anyone cared to make.
+func (r *roundChangeMsg) attach(m *message) error {
+	if !r.Prepared {
+		if len(m.Block) != 0 || len(m.Proof) != 0 {
+			return errInvalidMessage
+		}
+		return nil
+	}
+	var block types.Block
+	if err := rlp.DecodeBytes(m.Block, &block); err != nil {
+		return errInvalidMessage
+	}
+	if block.Hash() != r.Digest {
+		return errInvalidJustification
+	}
+	clean, err := reproposal.Clean(&block)
+	if err != nil {
+		return errInvalidJustification
+	}
+	if data, err := rlp.EncodeToBytes(clean); err != nil || !bytes.Equal(data, m.Block) {
+		return errInvalidJustification
+	}
+	r.Proposal, r.Prepares = clean, m.Proof
+	return nil
+}
+
+// EncodeRLP serializes the signed ROUND-CHANGE payload.
 func (r *roundChangeMsg) EncodeRLP(w io.Writer) error {
 	var prepared uint64
 	var round = new(big.Int)
-	var block []byte
+	var digest common.Hash
 	if r.Prepared {
-		prepared = 1
-		round = r.PreparedRound
-		var err error
-		if block, err = rlp.EncodeToBytes(r.Proposal); err != nil {
-			return err
-		}
+		prepared, round, digest = 1, r.PreparedRound, r.digest()
 	}
-	prepares := r.Prepares
-	if prepares == nil {
-		prepares = [][]byte{}
-	}
-	return rlp.Encode(w, []interface{}{r.View, prepared, round, block, prepares})
+	return rlp.Encode(w, []interface{}{r.View, prepared, round, digest})
 }
 
 // DecodeRLP loads the ROUND-CHANGE payload from a RLP stream.
@@ -264,8 +381,7 @@ func (r *roundChangeMsg) DecodeRLP(s *rlp.Stream) error {
 		View          *istanbul.View
 		Prepared      uint64
 		PreparedRound *big.Int
-		Block         []byte
-		Prepares      [][]byte
+		Digest        common.Hash
 	}
 	if err := s.Decode(&rc); err != nil {
 		return err
@@ -274,14 +390,10 @@ func (r *roundChangeMsg) DecodeRLP(s *rlp.Stream) error {
 		return errInvalidMessage
 	}
 	r.View = rc.View
-	r.Prepared, r.PreparedRound, r.Proposal, r.Prepares = false, new(big.Int), nil, nil
+	r.Prepared, r.PreparedRound, r.Digest, r.Proposal, r.Prepares = false, new(big.Int), common.Hash{}, nil, nil
 	if rc.Prepared == 1 {
-		var block types.Block
-		if err := rlp.DecodeBytes(rc.Block, &block); err != nil {
-			return err
-		}
-		r.Prepared, r.PreparedRound, r.Proposal, r.Prepares = true, rc.PreparedRound, &block, rc.Prepares
-	} else if len(rc.Block) != 0 || len(rc.Prepares) != 0 || rc.PreparedRound.Sign() != 0 {
+		r.Prepared, r.PreparedRound, r.Digest = true, rc.PreparedRound, rc.Digest
+	} else if rc.Digest != (common.Hash{}) || rc.PreparedRound.Sign() != 0 {
 		return errInvalidMessage
 	}
 	return nil

@@ -25,8 +25,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
-	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
-	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
 var errInvalidJustification = errors.New("invalid justification")
@@ -51,6 +49,11 @@ func (c *core) sendNextRoundChange() {
 // broadcastRoundChange sends the ROUND-CHANGE for the round: what this validator prepared at this height, and the proof.
 func (c *core) broadcastRoundChange(round *big.Int) {
 	logger := c.logger.New("state", c.state)
+	// the chain may have gone on while the round was started: the validator is then in another round of another height,
+	// and what it saves must be what it sends
+	if c.current.Round().Cmp(round) != 0 {
+		return
+	}
 	if c.sentRoundChange != nil && c.sentRoundChange.Cmp(round) >= 0 {
 		return
 	}
@@ -60,13 +63,13 @@ func (c *core) broadcastRoundChange(round *big.Int) {
 	if c.preparedProposal != nil {
 		rc.Prepared, rc.PreparedRound, rc.Proposal, rc.Prepares = true, c.preparedRound, c.preparedProposal, c.preparedProof
 	}
-	payload, err := Encode(rc)
+	msg, err := rc.message()
 	if err != nil {
 		logger.Error("Failed to encode ROUND CHANGE", "err", err)
 		return
 	}
 	c.sentRoundChange = new(big.Int).Set(round)
-	c.broadcast(&message{Code: msgRoundChange, Msg: payload})
+	c.broadcast(msg)
 }
 
 // checkPreparedProof checks what a ROUND-CHANGE says about the block which its sender prepared: the round is an
@@ -75,7 +78,7 @@ func (c *core) checkPreparedProof(rc *roundChangeMsg) error {
 	if !rc.Prepared {
 		return nil
 	}
-	if rc.PreparedRound.Cmp(rc.View.Round) >= 0 || rc.Proposal.Number().Cmp(rc.View.Sequence) != 0 {
+	if rc.PreparedRound.Cmp(rc.View.Round) >= 0 || (rc.Proposal != nil && rc.Proposal.Number().Cmp(rc.View.Sequence) != 0) {
 		return errInvalidJustification
 	}
 	if len(rc.Prepares) > c.valSet.Size() {
@@ -94,7 +97,7 @@ func (c *core) checkPreparedProof(rc *roundChangeMsg) error {
 		if err := m.Decode(&sub); err != nil || sub == nil || sub.View == nil || sub.View.Round == nil || sub.View.Sequence == nil {
 			return errInvalidJustification
 		}
-		if sub.View.Sequence.Cmp(rc.View.Sequence) != 0 || sub.View.Round.Cmp(rc.PreparedRound) != 0 || sub.Digest != rc.Proposal.Hash() {
+		if sub.View.Sequence.Cmp(rc.View.Sequence) != 0 || sub.View.Round.Cmp(rc.PreparedRound) != 0 || sub.Digest != rc.digest() {
 			return errInvalidJustification
 		}
 		senders[m.Address] = struct{}{}
@@ -113,32 +116,28 @@ func (c *core) handleRoundChange(msg *message, src istanbul.Validator) error {
 		logger.Error("Failed to decode ROUND CHANGE", "err", err)
 		return errInvalidMessage
 	}
+	// before the message can be queued for later: a block which is not the one of the message is not kept
+	if err := rc.attach(msg); err != nil {
+		logger.Warn("Invalid block or proof with ROUND CHANGE", "err", err)
+		return err
+	}
 	if err := c.checkMessage(msgRoundChange, rc.View); err != nil {
 		return err
+	}
+	// The first message of a sender for a round counts. Another one is not passed on either: the proof is not signed, so
+	// one message can be made into many.
+	if c.roundChanges.has(rc.View.Round.Uint64(), msg.Address) {
+		return errIgnored
 	}
 	if err := c.checkPreparedProof(rc); err != nil {
 		logger.Warn("Invalid proof in ROUND CHANGE", "err", err)
 		return err
 	}
-	// The proof is of the hash, which says nothing about the seals, the round and the body of the block: it is proposed
-	// again as its proposer made it.
-	if rc.Prepared {
-		block, ok := rc.Proposal.(*types.Block)
-		if !ok {
-			return errInvalidJustification
-		}
-		clean, err := reproposal.Clean(block)
-		if err != nil {
-			logger.Warn("Invalid block in ROUND CHANGE", "err", err)
-			return errInvalidJustification
-		}
-		rc.Proposal = clean
-	}
-	payload, err := msg.Payload()
+	entry, err := newRCEntry(msg, rc)
 	if err != nil {
 		return err
 	}
-	c.roundChanges.add(rc.View.Round.Uint64(), &rcEntry{payload: payload, sender: msg.Address, rc: rc})
+	c.roundChanges.add(rc.View.Round.Uint64(), entry)
 
 	current := c.current.Round().Uint64()
 

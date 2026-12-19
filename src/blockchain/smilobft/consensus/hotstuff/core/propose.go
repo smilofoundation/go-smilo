@@ -83,13 +83,38 @@ func (c *core) sendPropose(proposal istanbul.Proposal, justify *qc) {
 	if justify != nil {
 		j = []*qc{justify}
 	}
+	seq, view := c.current.Sequence().Uint64(), c.current.Round().Uint64()
+	if c.silent(seq) {
+		return
+	}
+	// one block per view: the proposal is on disk before it leaves, and a restart does not lead the view with another one
+	if c.proposed.Hash != (common.Hash{}) && c.proposed.View >= view {
+		return
+	}
 	payload, err := Encode(&proposeMsg{View: c.currentView(), Proposal: proposal, Justify: j})
 	if err != nil {
 		c.logger.Error("Failed to encode", "view", c.currentView())
 		return
 	}
+	// with BLS certificates the leader signs what it proposes: two of these of one view prove that it said two things
+	var signed []byte
+	if c.cert != nil {
+		if signed, err = c.sign(proposeData(c.currentView(), proposal.Hash())); err != nil {
+			c.logger.Error("Failed to sign the proposal", "err", err)
+			return
+		}
+	}
+	previous := c.proposed
+	c.proposed = proposedRecord{View: view, Hash: proposal.Hash()}
+	if err := c.persist(); err != nil {
+		c.logger.Error("Failed to save the safety data: no proposal", "err", err)
+		c.proposed = previous
+		return
+	}
+	c.crashPoint("propose", seq, view)
 	c.sentPropose = true
-	c.toAll(&message{Code: msgPropose, Msg: payload}, nil)
+	c.toAll(&message{Code: msgPropose, Msg: payload}, signed)
+	c.equivocate(proposal)
 }
 
 func (c *core) handlePropose(msg *message, src istanbul.Validator) error {
@@ -106,13 +131,18 @@ func (c *core) handlePropose(msg *message, src istanbul.Validator) error {
 		logger.Warn("Ignore propose messages from non-leader")
 		return errNotFromProposer
 	}
-	// one PROPOSE per view: another one is the leader saying two things
-	if c.state != StateAcceptRequest {
-		return errIgnored
-	}
 	proposal := p.Proposal
 	if proposal.Number().Cmp(c.current.Sequence()) != 0 {
 		return errInvalidMessage
+	}
+	if c.cert != nil {
+		if err := c.sawProposal(p.View.Round.Uint64(), proposal, msg.Address, msg.CommittedSeal); err != nil {
+			return err
+		}
+	}
+	// one PROPOSE per view: another one is the leader saying two things
+	if c.state != StateAcceptRequest {
+		return errIgnored
 	}
 
 	var justify *qc

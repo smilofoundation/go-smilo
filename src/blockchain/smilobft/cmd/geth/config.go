@@ -345,7 +345,7 @@ func smiloValidateConsensus(backend ethapi.Backend) {
 		return
 	}
 	config := backend.ChainConfig()
-	if config.Sport == nil && config.Istanbul == nil && config.SportDAO == nil && config.Tendermint == nil && config.Clique == nil && config.QBFT == nil && config.HotStuff == nil && config.Raft == nil && config.Jolteon == nil && config.MonadBFT == nil && config.FastHotStuff == nil && config.ZBFT == nil && config.PoW == nil {
+	if config.Sport == nil && config.Istanbul == nil && config.SportDAO == nil && config.Tendermint == nil && config.Clique == nil && config.QBFT == nil && config.HotStuff == nil && config.Raft == nil && config.Jolteon == nil && config.ChainedHotStuff == nil && config.MonadBFT == nil && config.FastHotStuff == nil && config.ZBFT == nil && config.PoW == nil {
 		log.Warn("Consensus not specified")
 	}
 }

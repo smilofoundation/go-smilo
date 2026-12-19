@@ -353,6 +353,11 @@ func (h *Header) Hash() common.Hash {
 		if qbftHeader := QBFTFilteredHeader(h); qbftHeader != nil {
 			return rlpHash(qbftHeader)
 		}
+	} else if h.MixDigest == HotStuffBLSDigest {
+		// neither the aggregate of the committed seals, nor who signed it, nor the round
+		if blsHeader := BLSFilteredHeader(h, 0); blsHeader != nil {
+			return rlpHash(blsHeader)
+		}
 	} else if h.MixDigest == BFTDigest || IsTendermintHeaderDigest(h.MixDigest) {
 		// Seal is reserved in extra-data. To prove block is signed by the proposer.
 		if posHeader := BFTFilteredHeader(h, true); posHeader != nil {

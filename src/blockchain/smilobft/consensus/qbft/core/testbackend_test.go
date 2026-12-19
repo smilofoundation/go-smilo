@@ -54,6 +54,7 @@ func makeBlockBy(number int64, salt uint64, coinbase common.Address) *types.Bloc
 // A testBackend is one validator of the test network: it signs with a real key, sends to the others through the
 // network of the test, and keeps the chain of the blocks it committed.
 type testBackend struct {
+	joining map[common.Address]bool // who has an open vote to be added
 	id      int
 	sys     *testSystem
 	key     *ecdsa.PrivateKey
@@ -66,6 +67,29 @@ type testBackend struct {
 	committed []committedBlock
 	// a block which Verify refuses
 	badHash common.Hash
+
+	// the safety data the core saves, and a failure of the disk
+	state    []byte
+	saves    int
+	failSave bool
+	loadFrom []byte // what a restarted validator finds on disk
+}
+
+func (b *testBackend) SaveState(data []byte) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.failSave {
+		return errors.New("disk full")
+	}
+	b.state = append([]byte(nil), data...)
+	b.saves++
+	return nil
+}
+
+func (b *testBackend) LoadState() ([]byte, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.loadFrom, nil
 }
 
 type committedBlock struct {
@@ -74,8 +98,13 @@ type committedBlock struct {
 	round    uint64
 }
 
-func (b *testBackend) Address() common.Address                        { return b.address }
-func (b *testBackend) Validators(number uint64) istanbul.ValidatorSet { return b.vset }
+func (b *testBackend) Address() common.Address { return b.address }
+func (b *testBackend) Validators(number uint64) istanbul.ValidatorSet {
+	if b.sys.setOf != nil {
+		return b.sys.setOf(number)
+	}
+	return b.vset
+}
 func (b *testBackend) EventMux() *cmn.TypeMux                         { return b.events }
 func (b *testBackend) Gossip(_ istanbul.ValidatorSet, _ []byte) error { return nil }
 func (b *testBackend) HasBadProposal(common.Hash) bool                { return false }
@@ -156,7 +185,9 @@ type testSystem struct {
 	mu sync.Mutex
 	// drop decides which messages the network loses: from is the sender, to the receiver.
 	drop func(from, to int, msg *message) bool
-	quit chan struct{}
+	// setOf is nil when the validators never change; else the set of each height
+	setOf func(number uint64) istanbul.ValidatorSet
+	quit  chan struct{}
 }
 
 // newTestSystem makes n validators with the given timeout of a round.
@@ -276,6 +307,9 @@ func (s *testSystem) signedBy(t *testing.T, i int, code uint64, payload interfac
 	}
 	b := s.backends[i]
 	m := &message{Code: code, Msg: enc, Address: b.address, CommittedSeal: seal}
+	if rc, ok := payload.(*roundChangeMsg); ok && rc.Prepared {
+		m.Proof = rc.Prepares // without the block: a message of a justification
+	}
 	if m.CommittedSeal == nil {
 		m.CommittedSeal = []byte{}
 	}
@@ -313,3 +347,5 @@ func newTestValidatorSet(n int) istanbul.ValidatorSet {
 	}
 	return validator.NewSet(addrs, istanbul.RoundRobin)
 }
+
+func (b *testBackend) Joining(number uint64, address common.Address) bool { return b.joining[address] }

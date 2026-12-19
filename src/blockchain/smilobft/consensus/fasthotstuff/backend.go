@@ -34,6 +34,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
+	"go-smilo/src/blockchain/smilobft/consensus/safetyfile"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
@@ -74,7 +75,7 @@ var (
 	// ErrLostSafety is returned when the chain has blocks and the safety data of the validator is gone: it could vote
 	// twice in a round it already voted in.
 	ErrLostSafety = errors.New("fasthotstuff: the chain has blocks, but the safety data of the validator (what it voted) is missing. " +
-		"Restore the file \"fasthotstuff-safety\" of the data directory from a backup; if the operator accepts the risk, create the empty file \"fasthotstuff-rejoin\" next to it and start again")
+		"If the operator accepts the risk of voting twice (an old copy of \"fasthotstuff-safety\" has the same risk), create the empty file \"fasthotstuff-rejoin\" next to it and start again")
 
 	defaultDifficulty = big.NewInt(1)
 	nilUncleHash      = types.CalcUncleHash(nil)
@@ -127,14 +128,24 @@ func New(config *params.FastHotStuffConfig, key *ecdsa.PrivateKey, db ethdb.Data
 		}
 	}
 	if b.index >= 0 && dir != "" && db != nil {
-		if err := checkSafety(db, dir); err != nil {
+		if err := checkSafety(db, dir, b.address); err != nil {
 			return nil, err
 		}
 	}
 	return b, nil
 }
 
-func checkSafety(db ethdb.Database, dir string) error {
+// ownerOf is whose safety data the file of this node holds: the chain of the database and the key of the validator. A
+// file of another chain or key is not the safety data of this validator.
+func ownerOf(db ethdb.Database, address common.Address) safetyfile.Owner {
+	owner := safetyfile.Owner{Validator: address}
+	if db != nil {
+		owner.Genesis = rawdb.ReadCanonicalHash(db, 0)
+	}
+	return owner
+}
+
+func checkSafety(db ethdb.Database, dir string, address common.Address) error {
 	hash := rawdb.ReadHeadBlockHash(db)
 	if hash == (common.Hash{}) {
 		return nil
@@ -142,8 +153,10 @@ func checkSafety(db ethdb.Database, dir string) error {
 	if number, ok := rawdb.ReadHeaderNumber(db, hash); !ok || number == 0 {
 		return nil
 	}
-	if st, err := os.Stat(filepath.Join(dir, safetyFile)); err == nil && st.Size() > 0 {
-		return nil
+	if content, err := os.ReadFile(filepath.Join(dir, safetyFile)); err == nil && len(content) > 0 {
+		if _, ours := safetyfile.Unwrap(ownerOf(db, address), content); ours {
+			return nil
+		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, rejoinFile)); err == nil {
 		return nil
@@ -536,6 +549,13 @@ func (c *chainBackend) SetHead(blk *types.Block) error {
 	return err
 }
 
+func (c *chainBackend) FinalizedNumber() uint64 {
+	if fin := c.b.chain.CurrentFinalBlock(); fin != nil {
+		return fin.Number.Uint64()
+	}
+	return 0
+}
+
 func (c *chainBackend) Finalize(blk *types.Block) { c.b.chain.SetFinalized(blk.Header()) }
 
 func (c *chainBackend) Save(data []byte) error {
@@ -545,7 +565,14 @@ func (c *chainBackend) Save(data []byte) error {
 		c.b.stateMu.Unlock()
 		return nil
 	}
-	return writeFileSynced(filepath.Join(c.b.dir, safetyFile), data)
+	if err := safetyfile.Write(filepath.Join(c.b.dir, safetyFile), safetyfile.Wrap(ownerOf(c.b.db, c.b.address), data)); err != nil {
+		return err
+	}
+	// the file which let this validator start without safety data works once: the data is there again
+	if err := os.Remove(filepath.Join(c.b.dir, rejoinFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func (c *chainBackend) Load() ([]byte, error) {
@@ -554,11 +581,15 @@ func (c *chainBackend) Load() ([]byte, error) {
 		defer c.b.stateMu.Unlock()
 		return c.b.memState, nil
 	}
-	data, err := os.ReadFile(filepath.Join(c.b.dir, safetyFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+	content, err := safetyfile.Read(filepath.Join(c.b.dir, safetyFile))
+	if err != nil || content == nil {
+		return nil, err
 	}
-	return data, err
+	data, ours := safetyfile.Unwrap(ownerOf(c.b.db, c.b.address), content)
+	if !ours {
+		return nil, nil // of another chain or key: New let the validator start, so it has signed nothing here
+	}
+	return data, nil
 }
 
 // Send and Broadcast put the payload in the queue of the validator: the wire can block, and the core must not.
@@ -617,35 +648,6 @@ func (b *Backend) sendLoop(to common.Address, q chan []byte, done chan struct{})
 			}
 		}
 	}
-}
-
-// writeFileSynced writes the file so that it is complete on disk when it returns, or the old one is still there.
-func writeFileSynced(path string, data []byte) error {
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	d, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
 }
 
 var _ = rlp.EncodeToBytes

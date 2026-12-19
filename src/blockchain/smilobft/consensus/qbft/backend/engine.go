@@ -31,6 +31,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	qbftCore "go-smilo/src/blockchain/smilobft/consensus/qbft/core"
+	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -69,8 +70,8 @@ var (
 	errMismatchTxhashes = errors.New("mismatch transactions hashes")
 	// errProposalNotOnHead is returned for a proposal which does not extend the head of the chain.
 	errProposalNotOnHead = errors.New("the proposed block does not extend the head of the chain")
-	// errVoteNotSupported is returned for a header with a validator vote: the field is reserved.
-	errVoteNotSupported = errors.New("validator votes are not supported yet")
+	// errVoteNotSupported is returned for a header with a validator vote before the block of the validator votes.
+	errVoteNotSupported = errors.New("validator votes are not active at this block")
 	// errInvalidRound is returned for a round which does not fit the header.
 	errInvalidRound     = errors.New("invalid round")
 	errWaitTransactions = errors.New("waiting for transactions")
@@ -115,8 +116,10 @@ func (sb *Backend) verifyHeader(chain consensus.ChainReader, header *types.Heade
 	if err != nil {
 		return errInvalidExtraDataFormat
 	}
-	if extra.Vote != nil {
+	if err := sb.voting.VerifyVote(header.Number.Uint64(), header.Coinbase, &types.HeaderValidators{Vote: extra.Vote}); errors.Is(err, valvote.ErrNotActive) {
 		return errVoteNotSupported
+	} else if err != nil {
+		return err
 	}
 	if header.Nonce != emptyNonce {
 		return errInvalidNonce
@@ -143,7 +146,7 @@ func (sb *Backend) verifyCascadingFields(chain consensus.ChainReader, header *ty
 	}
 	var parent *types.Header
 	if len(parents) > 0 {
-		parent = parents[len(parents)-1]
+		parent, parents = parents[len(parents)-1], parents[:len(parents)-1]
 	} else {
 		parent = chain.GetHeader(header.ParentHash, number-1)
 	}
@@ -166,9 +169,11 @@ func (sb *Backend) verifyCascadingFields(chain consensus.ChainReader, header *ty
 	if err != nil {
 		return err
 	}
-	// The validators of the header are the ones of the parent: they are the set which validates the next block
-	if !sameValidators(validators, extra.Validators) {
+	// The validators of the header validate the next block: the ones of the parent, changed by the vote of this header
+	if err := sb.voting.Verify(chain, header, parent, parents); errors.Is(err, valvote.ErrValidators) {
 		return errInconsistentValidatorSet
+	} else if err != nil {
+		return err
 	}
 	if err := verifySigner(header, validators); err != nil {
 		return err
@@ -183,18 +188,6 @@ func validatorsOf(header *types.Header) ([]common.Address, error) {
 		return nil, err
 	}
 	return extra.Validators, nil
-}
-
-func sameValidators(a, b []common.Address) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // verifySigner checks that the proposer of the block is a validator.
@@ -304,12 +297,12 @@ func (sb *Backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 	if parent == nil {
 		return consensus.ErrUnknownAncestor
 	}
-	validators, err := validatorsOf(parent)
+	said, err := sb.voting.Prepare(chain, parent, sb.address)
 	if err != nil {
-		log.Error("QBFT: the parent names no validators", "err", err)
+		log.Error("QBFT: no validators for the block after the parent", "err", err)
 		return err
 	}
-	if err := types.SetQBFTExtra(header, &types.QBFTExtra{Validators: validators, CommittedSeal: [][]byte{}}); err != nil {
+	if err := types.SetQBFTExtra(header, &types.QBFTExtra{Validators: said.Validators, Vote: said.Vote, CommittedSeal: [][]byte{}}); err != nil {
 		return err
 	}
 
@@ -337,7 +330,12 @@ func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 	number := header.Number.Uint64()
 
 	if _, v := sb.Validators(number).GetByAddress(sb.address); v == nil {
-		sb.logger.Error("Seal, bail out: not a validator", "addr", sb.address.String())
+		// on a chain whose validators vote a node can mine before it is added
+		log := sb.logger.Error
+		if sb.voting.Configured() {
+			log = sb.logger.Debug
+		}
+		log("Seal, bail out: not a validator", "addr", sb.address.String())
 		return nil, errUnauthorized
 	}
 	if parent := chain.GetHeader(header.ParentHash, number-1); parent == nil {

@@ -18,12 +18,14 @@ package backend
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/ecdsa"
 	"errors"
 	"math/big"
-	"os"
 	"path/filepath"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -36,9 +38,14 @@ import (
 	hsCore "go-smilo/src/blockchain/smilobft/consensus/hotstuff/core"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul/validator"
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
+	"go-smilo/src/blockchain/smilobft/consensus/safetyfile"
+	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/trie"
@@ -53,8 +60,9 @@ const (
 const DefaultMaxTimeout = 60
 
 // New creates the HotStuff engine: the Ethereum side of the core. The settings are the ones of the chain config, with the
-// defaults of the engine where the genesis has none.
-func New(chainConfig *params.HotStuffConfig, privateKey *ecdsa.PrivateKey, db ethdb.Database, vmConfig *vm.Config, statePath string) *Backend {
+// defaults of the engine where the genesis has none. statePath is the file of the safety data of the validator ("" keeps it
+// in memory: tests). New refuses a validator which has blocks and lost that file (see checkSafety).
+func New(chainConfig *params.HotStuffConfig, privateKey *ecdsa.PrivateKey, db ethdb.Database, vmConfig *vm.Config, statePath string, options ...Option) (*Backend, error) {
 	config := &istanbul.Config{
 		RequestTimeout:       istanbul.DefaultConfig.RequestTimeout,
 		MaxTimeout:           DefaultMaxTimeout,
@@ -88,8 +96,157 @@ func New(chainConfig *params.HotStuffConfig, privateKey *ecdsa.PrivateKey, db et
 		vmConfig:         vmConfig,
 		statePath:        statePath,
 	}
+	for _, option := range options {
+		option(backend)
+	}
+	var err error
+	if backend.voting, err = backend.newVoting(chainConfig); err != nil {
+		return nil, err
+	}
+	if statePath != "" {
+		if err := backend.checkSafety(); err != nil {
+			return nil, err
+		}
+	}
 	backend.core = hsCore.New(backend, backend.config)
-	return backend
+	return backend, nil
+}
+
+// owner is whose safety data the file of this node holds: the chain of the database and the key of the validator.
+func (sb *Backend) owner() safetyfile.Owner {
+	owner := safetyfile.Owner{Validator: sb.address}
+	if sb.db != nil {
+		owner.Genesis = rawdb.ReadCanonicalHash(sb.db, 0)
+	}
+	return owner
+}
+
+// readState is the data of the safety file, and false when there is none of this validator: no file, or the file of
+// another chain or another key (the data directory was used for them).
+func (sb *Backend) readState() ([]byte, bool, error) {
+	content, err := safetyfile.Read(sb.statePath)
+	if err != nil || content == nil {
+		return nil, false, err
+	}
+	data, ours := safetyfile.Unwrap(sb.owner(), content)
+	return data, ours, nil
+}
+
+// rejoinFile, next to the safety file, lets a validator which lost that file (or whose chain went back below it) start
+// with an empty one, at the risk of the operator. It works once: the engine removes it.
+const rejoinFile = "hotstuff-rejoin"
+
+// ErrLostSafety is returned when the chain has blocks and the safety data of a validator is gone: it could vote twice.
+var ErrLostSafety = errors.New("hotstuff: the chain has blocks, but the safety data of this validator (what it voted, its lock) is missing. " +
+	"If the operator accepts the risk of voting twice (an old copy of \"hotstuff-safety\" has the same risk), create the empty file \"hotstuff-rejoin\" next to it and start again")
+
+// checkSafety runs before the engine starts. A validator which has blocks in its database and no safety file of its own
+// has lost it. Any other node without one gets an empty one now, so that a later loss shows: that is the validator which
+// starts for the first time and syncs before it votes, and the node which is not a validator. A data directory which was
+// removed as a whole can not be told from a new one.
+func (sb *Backend) checkSafety() error {
+	data, present, err := sb.readState()
+	if err != nil {
+		return err
+	}
+	head, validators, err := sb.head()
+	if err != nil {
+		return err
+	}
+	rejoin := filepath.Join(filepath.Dir(sb.statePath), rejoinFile)
+	if ok, err := safetyfile.Exists(rejoin); err != nil {
+		return err
+	} else if ok {
+		// a file which is there and not ahead of the chain is what the validator needs: it is not thrown away
+		if height, good := hsCore.RecordHeight(data); present && good && height <= head+1 {
+			sb.logger.Warn("HotStuff: the file hotstuff-rejoin has no effect, the safety data is there")
+		} else {
+			sb.logger.Warn("HotStuff: the file hotstuff-rejoin is there: this validator starts with empty safety data, and can vote again for what it voted before")
+			if err := sb.writeFirstState(); err != nil {
+				return err
+			}
+		}
+		return safetyfile.Remove(rejoin)
+	}
+	if present {
+		return sb.mark() // what is in it is for the core to judge
+	}
+	if head > 0 {
+		if slices.Contains(validators, sb.address) {
+			return ErrLostSafety
+		}
+		if lost, err := sb.lost(); err != nil || lost {
+			return cmp.Or(err, ErrLostSafety)
+		}
+	}
+	return sb.writeFirstState()
+}
+
+// lost is true when the node had a safety file and there is no file at all. It does not ask whether the node is a validator
+// of its head: one which a vote adds or has dropped can be a validator at the height it is going to vote in. So it is only
+// asked on a chain whose validators vote. A file of another key or chain is not a lost one.
+func (sb *Backend) lost() (bool, error) {
+	if !sb.voting.Configured() {
+		return false, nil
+	}
+	there, err := safetyfile.Exists(sb.statePath)
+	if err != nil || there {
+		return false, err
+	}
+	return sb.marked()
+}
+
+// safetyMarker is, with the address of the validator, the key of the database which says that this validator has had a
+// safety file. A database which is copied to the node of another key says nothing about that one.
+const safetyMarker = "hotstuff-safety-written-"
+
+func (sb *Backend) markerKey() []byte { return append([]byte(safetyMarker), sb.address.Bytes()...) }
+
+// writeFirstState writes the empty record, and then the marker: a crash between the two leaves a file and no marker.
+func (sb *Backend) writeFirstState() error {
+	if err := sb.SaveState(hsCore.EmptyRecord()); err != nil {
+		return err
+	}
+	return sb.mark()
+}
+
+func (sb *Backend) mark() error {
+	if sb.db == nil {
+		return nil
+	}
+	return sb.db.Put(sb.markerKey(), []byte{1})
+}
+
+// marked is true when this node has had a safety file.
+func (sb *Backend) marked() (bool, error) {
+	if sb.db == nil {
+		return false, nil
+	}
+	return sb.db.Has(sb.markerKey())
+}
+
+// head is the number of the head of the database and the validators its header names: zero for a database without a chain.
+func (sb *Backend) head() (uint64, []common.Address, error) {
+	if sb.db == nil {
+		return 0, nil, nil
+	}
+	hash := rawdb.ReadHeadBlockHash(sb.db)
+	if hash == (common.Hash{}) {
+		return 0, nil, nil
+	}
+	number, ok := rawdb.ReadHeaderNumber(sb.db, hash)
+	if ok && number == 0 {
+		return 0, nil, nil
+	}
+	var header *types.Header
+	if ok {
+		header = rawdb.ReadHeader(sb.db, hash, number)
+	}
+	if header == nil {
+		return 0, nil, errors.New("hotstuff: the header of the head of the chain can not be read")
+	}
+	validators, err := validatorsOf(header)
+	return number, validators, err
 }
 
 // ----------------------------------------------------------------------------
@@ -122,6 +279,14 @@ type Backend struct {
 	knownMessages  *lru.ARCCache // the cache of self messages
 
 	vmConfig *vm.Config // the configuration of the EVM which executes the proposals
+
+	voting *valvote.Voting // the changes of the validators by the votes in the headers
+
+	chainID *big.Int       // with BLS certificates: the chain
+	blsKey  blst.SecretKey // and the BLS key of the node
+
+	unkeyedChecked atomic.Bool // warnUnkeyed has run
+	evidenceMu     sync.Mutex  // the stored evidence is read, changed and written
 
 	statePath string // the file of the safety data of the core, "" keeps it in memory (tests)
 	stateMu   sync.Mutex
@@ -238,6 +403,10 @@ func (sb *Backend) Verify(proposal istanbul.Proposal) (time.Duration, error) {
 	}
 	if sb.HasBadProposal(block.Hash()) {
 		return 0, core.ErrBannedHash
+	}
+
+	if err := reproposal.CheckSize(block); err != nil {
+		return 0, err
 	}
 
 	// check block body
@@ -373,7 +542,7 @@ func (sb *Backend) SaveState(data []byte) error {
 	if sb.statePath == "" {
 		return nil
 	}
-	return writeFileSynced(sb.statePath, data)
+	return safetyfile.Write(sb.statePath, safetyfile.Wrap(sb.owner(), data))
 }
 
 // LoadState implements hsCore.Backend.LoadState: what was saved last, nil when nothing was.
@@ -386,39 +555,15 @@ func (sb *Backend) LoadState() ([]byte, error) {
 	if sb.statePath == "" {
 		return nil, nil
 	}
-	data, err := os.ReadFile(sb.statePath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+	data, _, err := sb.readState()
 	return data, err
 }
 
-// writeFileSynced writes the file so that it is complete on disk when it returns, or the old one is still there.
-func writeFileSynced(path string, data []byte) error {
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
+// Joining is true when the validator of the address can be one from the block after number on: there is an open vote to add
+// it at the head below number.
+func (sb *Backend) Joining(number uint64, address common.Address) bool {
+	if !sb.voting.Configured() || number == 0 || sb.blockchain == nil {
+		return false
 	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	// the rename itself is on disk too
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return sb.voting.Joining(sb.blockchain, sb.blockchain.GetHeaderByNumber(number-1), address)
 }

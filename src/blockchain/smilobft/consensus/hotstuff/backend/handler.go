@@ -109,7 +109,7 @@ func (sb *Backend) HandleMsg(addr common.Address, msg p2p.Msg, _ chan<- error) (
 				return false, nil
 			}
 			newRequestedBlock := request.Block
-			if newRequestedBlock.Header().MixDigest == types.HotStuffDigest && sb.core.IsCurrentProposal(newRequestedBlock.Hash()) {
+			if digest := newRequestedBlock.Header().MixDigest; (digest == types.HotStuffDigest || digest == types.HotStuffBLSDigest) && sb.core.IsCurrentProposal(newRequestedBlock.Hash()) {
 				log.Debug("Proposer already proposed this block", "hash", newRequestedBlock.Hash(), "sender", addr)
 				return true, nil
 			}

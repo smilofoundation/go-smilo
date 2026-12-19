@@ -22,7 +22,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
-	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
 // vote sends this validator's vote of the phase to the leader of the view, after the vote is on disk. It does not vote
@@ -30,8 +29,8 @@ import (
 func (c *core) vote(phase uint64) bool {
 	view := c.current.Round().Uint64()
 	seq := c.current.Sequence().Uint64()
-	if c.silentHeight == seq {
-		return false // the safety data of this height was lost: this validator waits the height out
+	if c.silent(seq) {
+		return false // the safety data of this height was lost, or is of a higher one: this validator waits
 	}
 	if c.voted.Height == seq && (c.voted.View > view || (c.voted.View == view && c.voted.Phase >= phase)) {
 		return false
@@ -42,7 +41,7 @@ func (c *core) vote(phase uint64) bool {
 		c.logger.Error("Failed to make the vote", "err", err)
 		return false
 	}
-	sig, err := c.backend.Sign(data)
+	sig, err := c.sign(data)
 	if err != nil {
 		c.logger.Error("Failed to sign the vote", "err", err)
 		return false
@@ -58,6 +57,9 @@ func (c *core) vote(phase uint64) bool {
 	payload, err := Encode(&voteMsg{Phase: phase, View: c.currentView(), Digest: proposal.Hash()})
 	if err != nil {
 		return false
+	}
+	if phase == phaseCommit {
+		c.crashPoint("commit-vote", seq, view)
 	}
 	c.toLeader(c.valSet.GetProposer().Address(), &message{Code: msgVote, Msg: payload}, sig)
 	return true
@@ -76,7 +78,13 @@ func (c *core) handleVote(msg *message, src istanbul.Validator) error {
 		return errIgnored
 	}
 	proposal := c.current.Proposal()
-	if v.Phase < phasePrepare || v.Phase > phaseCommit || v.Digest != proposal.Hash() {
+	if v.Phase < phasePrepare || v.Phase > phaseCommit {
+		return errInconsistentSubject
+	}
+	if v.Digest != proposal.Hash() {
+		if c.cert != nil {
+			c.sawStray(v.Phase, v.Digest, msg.Address, msg.CommittedSeal)
+		}
 		return errInconsistentSubject
 	}
 	data, err := signData(v.Phase, v.View, proposal)
@@ -85,10 +93,7 @@ func (c *core) handleVote(msg *message, src istanbul.Validator) error {
 	}
 	// the signature of the vote ends up in the QC and, for the COMMIT phase, in the header of the block: a bad one, as a
 	// byzantine validator can send, would make the block invalid for everyone
-	if len(msg.CommittedSeal) != types.BFTExtraSeal {
-		return errInvalidVoteSignature
-	}
-	if err := c.backend.CheckSignature(data, msg.Address, msg.CommittedSeal); err != nil {
+	if err := c.checkSignature(data, msg.Address, msg.CommittedSeal); err != nil {
 		c.logger.Warn("Invalid vote signature", "from", src, "err", err)
 		return errInvalidVoteSignature
 	}
@@ -96,10 +101,16 @@ func (c *core) handleVote(msg *message, src istanbul.Validator) error {
 		c.votes[v.Phase] = make(map[common.Address][]byte)
 	}
 	c.votes[v.Phase][msg.Address] = common.CopyBytes(msg.CommittedSeal)
+	if c.cert != nil {
+		c.compareVotes(v.Phase, msg.Address)
+	}
 
 	if len(c.votes[v.Phase]) >= c.quorum() && !c.qcSent[v.Phase] {
 		c.qcSent[v.Phase] = true
-		q := &qc{Phase: v.Phase, View: c.currentView(), Digest: v.Digest, Sigs: sortedVotes(c.votes[v.Phase])}
+		q, err := c.certify(v.Phase, v.Digest, c.votes[v.Phase])
+		if err != nil {
+			return err
+		}
 		payload, err := Encode(&qcMsg{QC: q})
 		if err != nil {
 			return err
@@ -124,6 +135,10 @@ func (c *core) handleQC(msg *message, src istanbul.Validator) error {
 	}
 	proposal := c.current.Proposal()
 	if q.Digest != proposal.Hash() {
+		// a certificate for another block: when it verifies it may prove with the one before that validators voted twice
+		if c.cert != nil {
+			_ = c.verifyQC(q, c.blockOf(q.Digest))
+		}
 		return errInconsistentSubject
 	}
 	// a QC of a phase which this validator went through already is not verified again (only the leader makes them,

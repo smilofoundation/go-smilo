@@ -21,6 +21,7 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"math/big"
+	"slices"
 	"testing"
 	"time"
 
@@ -29,23 +30,32 @@ import (
 	elog "github.com/ethereum/go-ethereum/log"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/params"
+	"go-smilo/src/blockchain/smilobft/trie"
 	"go-smilo/src/blockchain/smilobft/triedb"
 )
 
 // A chain of n validators: the genesis names them in its extra data, the engine is the one of the first key.
 type chain struct {
-	chain  *core.BlockChain
-	engine *Backend
-	keys   []*ecdsa.PrivateKey
-	addrs  []common.Address
+	chain   *core.BlockChain
+	engine  *Backend
+	keys    []*ecdsa.PrivateKey
+	addrs   []common.Address
+	genesis *core.Genesis
 }
 
 func newChain(t *testing.T, n int) *chain {
+	t.Helper()
+	return newChainWith(t, n, func(*params.QBFTConfig) {})
+}
+
+// newChainWith is newChain with a change of the engine settings of the genesis.
+func newChainWith(t *testing.T, n int, setup func(*params.QBFTConfig)) *chain {
 	t.Helper()
 	elog.SetDefault(elog.NewLogger(elog.DiscardHandler()))
 	c := &chain{keys: make([]*ecdsa.PrivateKey, n), addrs: make([]common.Address, n)}
@@ -56,6 +66,7 @@ func newChain(t *testing.T, n int) *chain {
 	cfg := *params.TestChainConfig // a copy: the test must not change the config of the other tests
 	cfg.Ethash = nil
 	cfg.QBFT = &params.QBFTConfig{BlockPeriod: 1}
+	setup(cfg.QBFT)
 	genesis := &core.Genesis{
 		Config:     &cfg,
 		Difficulty: big.NewInt(1),
@@ -69,9 +80,28 @@ func newChain(t *testing.T, n int) *chain {
 		t.Fatal(err)
 	}
 	genesis.ExtraData = header.Extra
+	c.genesis = genesis
+	c.start(t)
+	return c
+}
 
+// copy is another node of the chain, with nothing but the genesis.
+func (c *chain) copy(t *testing.T) *chain {
+	t.Helper()
+	other := &chain{keys: c.keys, addrs: c.addrs, genesis: c.genesis}
+	other.start(t)
+	return other
+}
+
+func (c *chain) start(t *testing.T) {
+	t.Helper()
+	genesis := c.genesis
 	db := rawdb.NewMemoryDatabase()
-	c.engine = New(cfg.QBFT, c.keys[0], db, &vm.Config{})
+	engine, err := New(genesis.Config.QBFT, c.keys[0], db, &vm.Config{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.engine = engine
 	genesis.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	bc, err := core.NewBlockChain(db, nil, genesis.Config, c.engine, vm.Config{}, nil, nil, nil, nil)
 	if err != nil {
@@ -82,7 +112,6 @@ func newChain(t *testing.T, n int) *chain {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.engine.Stop(); bc.Stop() })
-	return c
 }
 
 // next builds the block after the parent with the engine, and leaves the time of it one block period after the parent.
@@ -153,7 +182,7 @@ func TestPrepare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !sameValidators(extra.Validators, c.addrs) || extra.Round != 0 || len(extra.CommittedSeal) != 0 || extra.Vote != nil {
+	if !slices.Equal(extra.Validators, c.addrs) || extra.Round != 0 || len(extra.CommittedSeal) != 0 || extra.Vote != nil {
 		t.Fatalf("extra %+v", extra)
 	}
 	if header.Time < genesis.Time()+1 {
@@ -331,7 +360,7 @@ func TestChainAcceptsCommittedBlocks(t *testing.T) {
 	}
 	// the validators of the chain
 	rpcVals, err := (&API{chain: consensus.ToChainReader(c.chain), qbft: c.engine}).GetValidatorsAtHash(c.chain.CurrentBlock().Hash())
-	if err != nil || !sameValidators(rpcVals, c.addrs) {
+	if err != nil || !slices.Equal(rpcVals, c.addrs) {
 		t.Fatalf("validators %v %v", rpcVals, err)
 	}
 }
@@ -389,6 +418,12 @@ func TestVerifyProposal(t *testing.T) {
 	h.TxHash = common.Hash{1}
 	if _, err := c.engine.Verify(types.NewBlockWithHeader(h)); !errors.Is(err, errMismatchTxhashes) {
 		t.Fatalf("transactions hash: %v", err)
+	}
+	// a block which is too large to be sent again is refused, whatever else it is
+	tx := types.NewTransaction(0, common.Address{1}, common.Big1, 21000, common.Big1, make([]byte, reproposal.MaxProposalSize))
+	large := types.NewBlock(block.Header(), &types.Body{Transactions: types.Transactions{tx}}, nil, trie.NewStackTrie(nil))
+	if _, err := c.engine.Verify(large); !errors.Is(err, reproposal.ErrTooLarge) {
+		t.Fatalf("a block of %v: %v", large.Size(), err)
 	}
 	// a block which is in the future waits
 	h = block.Header()

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/rlp"
 
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
@@ -13,20 +14,28 @@ import (
 // propose that: every validator would refuse the proposal, round after round.
 func TestPoisonedRoundChange(t *testing.T) {
 	f := newJustificationFixture(t, 4)
-	handle := func(sender int, block *types.Block) error {
-		rc := &roundChangeMsg{View: view(1, 1), Prepared: true, PreparedRound: big.NewInt(0), Proposal: block, Prepares: f.prepares([]int{0, 1, 2}, 0, f.a)}
-		enc, err := Encode(rc)
+	_, src := f.c.valSet.GetByAddress(f.sys.backends[1].address)
+	message := func(block *types.Block) *message {
+		m, err := (&roundChangeMsg{View: view(1, 1), Prepared: true, PreparedRound: big.NewInt(0), Proposal: block, Prepares: f.prepares([]int{0, 1, 2}, 0, f.a)}).message()
 		if err != nil {
 			t.Fatal(err)
 		}
-		address := f.sys.backends[sender].address
-		_, src := f.c.valSet.GetByAddress(address)
-		return f.c.handleRoundChange(&message{Code: msgRoundChange, Msg: enc, Address: address}, src)
+		m.Address = f.sys.backends[1].address
+		return m
+	}
+	// the ROUND-CHANGE of the prepared block, with the given block next to it in its place
+	handle := func(block *types.Block) error {
+		m := message(f.a)
+		var err error
+		if m.Block, err = rlp.EncodeToBytes(block); err != nil {
+			t.Fatal(err)
+		}
+		return f.c.handleRoundChange(m, src)
 	}
 
 	tx := types.NewTransaction(0, common.Address{2}, common.Big1, 21000, common.Big1, nil)
 	other := types.NewBlockWithHeader(f.a.Header()).WithBody(types.Body{Transactions: types.Transactions{tx}})
-	if err := handle(1, other); err != errInvalidJustification {
+	if err := handle(other); err != errInvalidJustification {
 		t.Fatalf("a ROUND-CHANGE with another body: %v", err)
 	}
 	if best := f.c.roundChanges.highestPrepared(1); best != nil {
@@ -46,7 +55,12 @@ func TestPoisonedRoundChange(t *testing.T) {
 	if junk.Hash() != f.a.Hash() {
 		t.Fatal("the seals are part of the hash")
 	}
-	if err := handle(1, junk); err != nil {
+	// with seals in its block it is refused: the block comes as its proposer made it, or not at all
+	if err := handle(junk); err != errInvalidJustification {
+		t.Fatalf("a ROUND-CHANGE with seals in its block: %v", err)
+	}
+	// the sender's own encoding empties them
+	if err := f.c.handleRoundChange(message(junk), src); err != nil {
 		t.Fatal(err)
 	}
 	best := f.c.roundChanges.highestPrepared(1)

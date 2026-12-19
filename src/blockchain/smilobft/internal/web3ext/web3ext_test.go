@@ -19,3 +19,23 @@ func TestConsoleModulesOfGoSmilo(t *testing.T) {
 		}
 	}
 }
+
+// The voting of HotStuff takes the BLS key of a new validator, QBFT has no certificates of this kind.
+func TestVotingModules(t *testing.T) {
+	for _, engine := range []string{"hotstuff", "qbft"} {
+		js := Modules[engine]
+		if !strings.Contains(js, "property: '"+engine+"'") || !strings.Contains(js, "call: '"+engine+"_propose', params: 2") || strings.Contains(js, "MORE") {
+			t.Errorf("module %q: %s", engine, js)
+		}
+		with := strings.Contains(js, "call: 'hotstuff_propose', params: 4") && strings.Contains(js, "call: 'hotstuff_blsKey'")
+		if with != (engine == "hotstuff") {
+			t.Errorf("module %q, keys: %v", engine, with)
+		}
+	}
+}
+
+func TestEvidenceInTheConsole(t *testing.T) {
+	if !strings.Contains(Modules["hotstuff"], "call: 'hotstuff_getEvidence'") || strings.Contains(Modules["qbft"], "getEvidence") {
+		t.Fatal("getEvidence is a method of the hotstuff module")
+	}
+}

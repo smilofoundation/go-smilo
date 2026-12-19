@@ -48,6 +48,8 @@ const (
 	maxAhead = 32
 	// maxPending is how many proposals wait for their parent.
 	maxPending = 32
+	// commitStall times the number of validators rounds without a commit double the round timer once more.
+	commitStall = 4
 	// maxTimerShift is the number of doublings of the round timer at most; maxTimer is the longest round.
 	maxTimerShift = 5
 	maxTimer      = 60 * time.Second
@@ -83,6 +85,7 @@ type Host interface {
 	// so its ancestors, are committed.
 	SetHead(b *types.Block) error
 	Finalize(b *types.Block)
+	FinalizedNumber() uint64 // the number of the final block of the chain, which a commit never goes below
 	// Save keeps the safety data on disk before a vote or a timeout leaves; Load returns what was saved, nil if nothing.
 	Save(data []byte) error
 	Load() ([]byte, error)
@@ -165,6 +168,7 @@ type Core struct {
 	qcHigh      *types.JolteonQC
 	tcLast      *types.JolteonTC // the TC of round-1 when the round was entered by it
 	committed   uint64           // the number of the highest committed block
+	commitRound uint64           // the round of the certificate of the last commit, or the one the node started in
 	proposed    uint64           // the round of the last proposal of this node
 	resends     uint
 
@@ -236,6 +240,7 @@ func (c *Core) Start(head *types.Block) error {
 	if c.round <= c.qcHigh.Round {
 		c.round = c.qcHigh.Round + 1
 	}
+	c.committed, c.commitRound = c.be.FinalizedNumber(), c.round
 	c.started = true
 	if len(data) == 0 {
 		// the safety file exists from the start: a validator which has one and loses it is told so (see the lost safety rail)
@@ -306,6 +311,11 @@ func (c *Core) timerLocked() time.Duration {
 		shift = uint(c.round - c.qcHigh.Round - 1)
 	}
 	shift += c.resends
+	// A round which needs a little more than the timer would else time out every other time, while certificates are made and
+	// no rounds in a row are certified: so the timer also grows while nothing is committed.
+	if c.round > c.commitRound {
+		shift += uint((c.round - c.commitRound) / uint64(commitStall*c.n))
+	}
 	if shift > maxTimerShift {
 		shift = maxTimerShift
 	}
@@ -589,7 +599,7 @@ func (c *Core) processQCLocked(qc *types.JolteonQC, hint common.Address) bool {
 	// the 2-chain rule: the parent of a certified block of the round before is committed
 	if p := c.be.GetBlock(b.ParentHash()); p != nil && qc.Round > 0 {
 		if pr, ok := blockRound(p); ok && pr+1 == qc.Round && p.NumberU64() > c.committed {
-			c.committed = p.NumberU64()
+			c.committed, c.commitRound = p.NumberU64(), qc.Round
 			c.be.Finalize(p)
 		}
 	}

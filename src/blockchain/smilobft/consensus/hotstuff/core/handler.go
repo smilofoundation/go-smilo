@@ -20,6 +20,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
+	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 )
 
 // Start implements core.Engine.Start
@@ -97,11 +98,14 @@ func (c *core) handleEvents() {
 					c.storeRequestMsg(r)
 				}
 			case istanbul.MessageEvent:
-				if msg, err := c.handleMsg(ev.Payload); err == nil {
+				msg, err := c.handleMsg(ev.Payload)
+				if err == nil {
 					c.relay(msg.Code, ev.Payload)
 				} else {
 					c.logger.Debug("Message refused", "err", err)
 				}
+				// for a network which is not a full mesh (msg is nil when it is not signed by a validator)
+				c.forward(msg, ev.Payload, err == nil)
 			case backlogEvent:
 				// No need to check signature for internal messages
 				if err := c.handleCheckedMsg(ev.msg, ev.src); err == nil {
@@ -149,6 +153,7 @@ func (c *core) handleMsg(payload []byte) (*message, error) {
 	// Decode message and check its signature
 	msg := new(message)
 	if err := msg.FromPayload(payload, c.validateFn); err != nil {
+		c.keepEarly(msg, payload)
 		logger.Error("Failed to decode message from payload", "err", err)
 		return nil, err
 	}
@@ -204,13 +209,32 @@ func (c *core) handleTimeoutMsg() {
 }
 
 // relay passes a message on to the other validators when it is one for all of them (a PROPOSE, a QC, a TIMEOUT): on a
-// network which is not a full mesh that is what brings it to the validators which are not peers of its sender. The votes
-// and the NEW-VIEW messages are for the leader only and are not passed on: the validators have to be peers (full mesh).
+// network which is not a full mesh that is what brings it to the validators which are not peers of its sender. Every
+// validator does it, in a full mesh too. The votes and the NEW-VIEW messages are for the leader only: see forward.
 func (c *core) relay(code uint64, payload []byte) {
 	switch code {
 	case msgPropose, msgQC, msgTimeout:
 		if err := c.backend.Gossip(c.valSet, payload); err != nil {
 			c.logger.Error("Failed to gossip", "err", err)
 		}
+	}
+}
+
+// keepEarly keeps a refused message of the next height whose sender is not a validator of this one but has an open vote to
+// be added: it is looked at again, signature and all, when the validators of that height are known (valvote.Early).
+func (c *core) keepEarly(msg *message, payload []byte) {
+	if c.current == nil || c.valSet == nil {
+		return
+	}
+	if _, v := c.valSet.GetByAddress(msg.Address); v != nil || !c.backend.Joining(c.current.Sequence().Uint64(), msg.Address) {
+		return
+	}
+	data, err := msg.PayloadNoSig()
+	if err != nil || !valvote.Signed(data, msg.Signature, msg.Address) {
+		return
+	}
+	view, _ := sentView(msg)
+	if validView(view) && view.Sequence.Uint64() == c.current.Sequence().Uint64()+1 {
+		c.early.Keep(payload)
 	}
 }

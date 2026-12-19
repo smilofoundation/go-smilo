@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -14,7 +15,11 @@ import (
 // proposal is a block as a proposer of the form makes it: no seals, round zero.
 func proposal(t *testing.T, digest common.Hash, withdrawals types.Withdrawals) *types.Block {
 	header := &types.Header{Number: big.NewInt(7), Difficulty: big.NewInt(1), MixDigest: digest, GasLimit: 100000}
-	require.NoError(t, types.SetQBFTExtra(header, &types.QBFTExtra{Validators: []common.Address{{1}}, CommittedSeal: [][]byte{}}))
+	if digest == types.HotStuffBLSDigest {
+		require.NoError(t, types.SetBLSExtra(header, &types.BLSExtra{Validators: []common.Address{{1}}, Signature: []byte{}, Signers: []byte{}}))
+	} else {
+		require.NoError(t, types.SetQBFTExtra(header, &types.QBFTExtra{Validators: []common.Address{{1}}, CommittedSeal: [][]byte{}}))
+	}
 	tx := types.NewTransaction(0, common.Address{2}, big.NewInt(1), 21000, big.NewInt(1), nil)
 	header.TxHash = types.DeriveSha(types.Transactions{tx}, trie.NewStackTrie(nil))
 	header.UncleHash = types.EmptyUncleHash
@@ -28,18 +33,28 @@ func proposal(t *testing.T, digest common.Hash, withdrawals types.Withdrawals) *
 // seal changes what the hash of the block says nothing about.
 func seal(t *testing.T, block *types.Block, seals int, round uint32) *types.Block {
 	header := block.Header()
-	extra, err := types.ExtractQBFTExtra(header)
-	require.NoError(t, err)
-	extra.Round = round
-	for i := 0; i < seals; i++ {
-		extra.CommittedSeal = append(extra.CommittedSeal, make([]byte, 65))
+	if header.MixDigest == types.HotStuffBLSDigest {
+		extra, err := types.ExtractBLSExtra(header)
+		require.NoError(t, err)
+		extra.Round = round
+		if seals > 0 {
+			extra.Signature, extra.Signers = make([]byte, 96), []byte{0x0f}
+		}
+		require.NoError(t, types.SetBLSExtra(header, extra))
+	} else {
+		extra, err := types.ExtractQBFTExtra(header)
+		require.NoError(t, err)
+		extra.Round = round
+		for i := 0; i < seals; i++ {
+			extra.CommittedSeal = append(extra.CommittedSeal, make([]byte, 65))
+		}
+		require.NoError(t, types.SetQBFTExtra(header, extra))
 	}
-	require.NoError(t, types.SetQBFTExtra(header, extra))
 	return block.WithSeal(header)
 }
 
 func TestSealsAndRoundAreEmptied(t *testing.T) {
-	for name, digest := range map[string]common.Hash{"qbft": types.QBFTDigest, "hotstuff": types.HotStuffDigest} {
+	for name, digest := range map[string]common.Hash{"qbft": types.QBFTDigest, "hotstuff": types.HotStuffDigest, "hotstuff with BLS": types.HotStuffBLSDigest} {
 		t.Run(name, func(t *testing.T) {
 			block := proposal(t, digest, nil)
 			for what, changed := range map[string]*types.Block{
@@ -107,4 +122,18 @@ func TestUnreadableHeaderIsRefused(t *testing.T) {
 	block := types.NewBlockWithHeader(&types.Header{Number: big.NewInt(1), MixDigest: types.QBFTDigest, Extra: []byte("junk")})
 	_, err := Clean(block)
 	require.Equal(t, errHeader, err)
+}
+
+// A block which only just fits a message could not be sent again with certificates: none above MaxProposalSize is taken.
+func TestCheckSize(t *testing.T) {
+	for _, c := range []struct {
+		data int
+		ok   bool
+	}{{MaxProposalSize - 4096, true}, {MaxProposalSize, false}} {
+		tx := types.NewTransaction(0, common.Address{1}, common.Big1, 21000, common.Big1, make([]byte, c.data))
+		header := &types.Header{Number: common.Big1, Difficulty: common.Big1}
+		block := types.NewBlock(header, &types.Body{Transactions: types.Transactions{tx}}, nil, trie.NewStackTrie(nil))
+		assert.Equal(t, c.ok, CheckSize(block) == nil, "size %v", block.Size())
+		assert.Equal(t, c.ok, CheckBody(block) == nil, "body, size %v", block.Size())
+	}
 }

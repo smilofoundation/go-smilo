@@ -118,6 +118,13 @@ var (
 		Lengths:   map[uint]uint64{eth69: 18, eth68: 17, eth67: 17, eth65: 17},
 	}
 
+	ChainedHotStuffProtocol = Protocol{
+		Name:      "eth",
+		Consensus: "chainedhotstuff",
+		Versions:  []uint{eth69, eth68, eth67, eth65},
+		Lengths:   map[uint]uint64{eth69: 18, eth68: 17, eth67: 17, eth65: 17},
+	}
+
 	JolteonProtocol = Protocol{
 		Name:      "eth",
 		Consensus: "jolteon",

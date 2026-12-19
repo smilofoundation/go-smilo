@@ -30,6 +30,7 @@ import (
 	elog "github.com/ethereum/go-ethereum/log"
 
 	"go-smilo/src/blockchain/smilobft/cmn"
+	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul/validator"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -54,13 +55,15 @@ func makeBlockBy(number int64, salt uint64, coinbase common.Address) *types.Bloc
 // A testBackend is one validator of the test network: it signs with a real key, sends to the others through the
 // network of the test, and keeps the chain of the blocks it committed.
 type testBackend struct {
-	id      int
-	sys     *testSystem
-	key     *ecdsa.PrivateKey
-	address common.Address
-	vset    istanbul.ValidatorSet
-	events  *cmn.TypeMux
-	engine  *core
+	evidence []*Evidence
+	joining  map[common.Address]bool // who has an open vote to be added
+	id       int
+	sys      *testSystem
+	key      *ecdsa.PrivateKey
+	address  common.Address
+	vset     istanbul.ValidatorSet
+	events   *cmn.TypeMux
+	engine   *core
 
 	mu        sync.Mutex
 	committed []committedBlock
@@ -72,6 +75,8 @@ type testBackend struct {
 	saves    int
 	failSave bool
 	loadFrom []byte // what a restarted validator finds on disk
+
+	seen map[common.Hash]bool // in a partial mesh: what this validator has sent or been given
 }
 
 type committedBlock struct {
@@ -80,16 +85,57 @@ type committedBlock struct {
 	round    uint64
 }
 
-func (b *testBackend) Address() common.Address                        { return b.address }
-func (b *testBackend) Validators(number uint64) istanbul.ValidatorSet { return b.vset }
-func (b *testBackend) EventMux() *cmn.TypeMux                         { return b.events }
-func (b *testBackend) Gossip(_ istanbul.ValidatorSet, _ []byte) error { return nil }
-func (b *testBackend) HasBadProposal(common.Hash) bool                { return false }
-func (b *testBackend) Close() error                                   { return nil }
+func (b *testBackend) Address() common.Address { return b.address }
+func (b *testBackend) Validators(number uint64) istanbul.ValidatorSet {
+	if b.sys.setOf != nil {
+		return b.sys.setOf(number)
+	}
+	return b.vset
+}
+func (b *testBackend) EventMux() *cmn.TypeMux { return b.events }
+func (b *testBackend) Gossip(_ istanbul.ValidatorSet, p []byte) error {
+	// in a full mesh every message reaches everybody at once: the gossip is left out
+	if b.sys.links != nil {
+		b.see(p)
+		b.sys.deliver(b.id, p)
+	}
+	return nil
+}
+
+// see notes a payload, and tells whether it was noted before: the cache of the known messages of the backend.
+func (b *testBackend) see(p []byte) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.seen == nil {
+		b.seen = make(map[common.Hash]bool)
+	}
+	h := crypto.Keccak256Hash(p)
+	old := b.seen[h]
+	b.seen[h] = true
+	return old
+}
+func (b *testBackend) HasBadProposal(common.Hash) bool { return false }
+func (b *testBackend) Close() error                    { return nil }
+
+// Certificates gives the BLS keys of the height in a system which has them (certificate_test.go).
+func (b *testBackend) Certificates(number uint64) (*blscert.Committee, error) {
+	if b.sys.certOf == nil {
+		return nil, nil
+	}
+	return b.sys.certOf(b.id, number)
+}
+
 func (b *testBackend) Sign(data []byte) ([]byte, error) {
 	return crypto.Sign(crypto.Keccak256(data), b.key)
 }
 func (b *testBackend) Send(to common.Address, p []byte) error {
+	if links := b.sys.links; links != nil {
+		for id, other := range b.sys.backends {
+			if other.address == to && id != b.id && !links(b.id, id) {
+				return errors.New("not a peer")
+			}
+		}
+	}
 	b.sys.deliverTo(b.id, to, p)
 	return nil
 }
@@ -184,7 +230,13 @@ type testSystem struct {
 	mu sync.Mutex
 	// drop decides which messages the network loses: from is the sender, to the receiver.
 	drop func(from, to int, msg *message) bool
-	quit chan struct{}
+	// links is nil in a full mesh; else the pairs of validators which are peers of each other
+	links func(a, b int) bool
+	// setOf is nil when the validators never change; else the set of each height
+	setOf func(number uint64) istanbul.ValidatorSet
+	// certOf is nil when the certificates are lists of signatures; else the BLS keys for node id at the height
+	certOf func(id int, number uint64) (*blscert.Committee, error)
+	quit   chan struct{}
 }
 
 // newTestSystem makes n validators with the given timeout of a round.
@@ -218,10 +270,13 @@ func (s *testSystem) deliver(from int, payload []byte) {
 	drop := s.drop
 	s.mu.Unlock()
 	for to, b := range s.backends {
+		if s.links != nil && to != from && !s.links(from, to) {
+			continue
+		}
 		if drop != nil && drop(from, to, msg) {
 			continue
 		}
-		go func(b *testBackend) { _ = b.events.Post(istanbul.MessageEvent{Payload: payload}) }(b)
+		s.hand(from, to, b, payload)
 	}
 }
 
@@ -239,7 +294,7 @@ func (s *testSystem) deliverTo(from int, to common.Address, payload []byte) {
 		if drop != nil && drop(from, id, msg) {
 			return
 		}
-		go func(b *testBackend) { _ = b.events.Post(istanbul.MessageEvent{Payload: payload}) }(b)
+		s.hand(from, id, b, payload)
 	}
 }
 
@@ -359,3 +414,15 @@ func newTestValidatorSet(n int) istanbul.ValidatorSet {
 	}
 	return validator.NewSet(addrs, istanbul.RoundRobin)
 }
+
+// hand gives the payload to the core of the validator. In a partial mesh a validator hears a payload of others once.
+func (s *testSystem) hand(from, to int, b *testBackend, payload []byte) {
+	if s.links != nil && from != to && b.see(payload) {
+		return
+	}
+	go func() { _ = b.events.Post(istanbul.MessageEvent{Payload: payload}) }()
+}
+
+func (b *testBackend) Joining(number uint64, address common.Address) bool { return b.joining[address] }
+
+func (b *testBackend) Evidence(e *Evidence) { b.evidence = append(b.evidence, e) }

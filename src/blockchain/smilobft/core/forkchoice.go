@@ -38,6 +38,9 @@ type ChainReader interface {
 
 	// GetTd returns the total difficulty of a local block.
 	GetTd(common.Hash, uint64) *big.Int
+
+	// GetHeader returns a local header.
+	GetHeader(common.Hash, uint64) *types.Header
 }
 
 // ForkChoice is the fork chooser based on the highest total difficulty of the
@@ -104,5 +107,30 @@ func (f *ForkChoice) ReorgNeeded(current *types.Header, header *types.Header) (b
 			reorg = !currentPreserve && (externPreserve || f.rand.Float64() < 0.5)
 		}
 	}
+	if reorg && f.dropsSealedBlock(current, header) {
+		log.Warn("Refused a chain which drops a sealed block", "head", current.Number, "headhash", current.Hash(), "other", header.Number, "otherhash", header.Hash())
+		return false, nil
+	}
 	return reorg, nil
+}
+
+// dropsSealedBlock tells whether taking the header as the head would take a block out of a chain whose blocks are final.
+//
+// A QBFT or HotStuff block is sealed by a quorum, and two blocks of one height are never both sealed by the validators of
+// that height. Where the validators can change (from the validator vote block on), the keys of validators which left could
+// still seal another, longer chain from a block at which they were validators: the total difficulty alone would take it.
+func (f *ForkChoice) dropsSealedBlock(current, header *types.Header) bool {
+	from, _, ok := f.chain.Config().ValidatorVoting()
+	if !ok || from == nil || current.Number.Cmp(from) < 0 {
+		return false
+	}
+	// below a required block the chain may still be the wrong one: it is not kept against a heavier one (sealed_chain.go)
+	if chain, ok := f.chain.(interface{ requiredHeight() uint64 }); ok && current.Number.Uint64() < chain.requiredHeight() {
+		return false
+	}
+	h := header
+	for h != nil && h.Number.Uint64() > current.Number.Uint64() {
+		h = f.chain.GetHeader(h.ParentHash, h.Number.Uint64()-1)
+	}
+	return h == nil || h.Hash() != current.Hash()
 }

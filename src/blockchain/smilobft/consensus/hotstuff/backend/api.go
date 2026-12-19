@@ -17,10 +17,17 @@
 package backend
 
 import (
+	"errors"
+
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
+	hsCore "go-smilo/src/blockchain/smilobft/consensus/hotstuff/core"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
+	"go-smilo/src/blockchain/smilobft/consensus/valvote"
+	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/rpc"
 )
 
@@ -61,4 +68,70 @@ func addressesOf(set istanbul.ValidatorSet) []common.Address {
 		addresses[i] = v.Address()
 	}
 	return addresses
+}
+
+// Propose makes this node vote, in the blocks it proposes, to add the address to the validators or to drop it. It takes
+// more than half of the validators to change them. Adding a validator which does not run can stop a small chain for good:
+// with four of five needed, two nodes which are down are too many.
+//
+// With BLS certificates a validator to add comes with its BLS key and the proof of it, which the node of that validator
+// gives (BlsKey).
+func (api *API) Propose(address common.Address, add bool, key, proof *hexutil.Bytes) error {
+	var k, p []byte
+	if key != nil {
+		k = *key
+	}
+	if proof != nil {
+		p = *proof
+	}
+	// also before bls-block: a vote which is still open there is cast again with the key, and without one it would be
+	// dropped in silence
+	if add && len(k) == 0 && api.hotstuff.voting.HasKeys() {
+		return errors.New("this chain has BLS certificates: propose(address, true, key, proof), with what hotstuff.blsKey gives on the new validator")
+	}
+	return api.hotstuff.voting.Propose(address, add, k, p)
+}
+
+// GetEvidence is what this node saw of validators which signed two things where one is allowed, newest last
+// (chains with BLS certificates).
+func (api *API) GetEvidence() ([]*hsCore.Evidence, error) {
+	api.hotstuff.evidenceMu.Lock()
+	defer api.hotstuff.evidenceMu.Unlock()
+	all, err := api.hotstuff.readEvidence()
+	if all == nil {
+		all = []*hsCore.Evidence{}
+	}
+	return all, err
+}
+
+// BlsKey is the BLS key of this node and the proof that it holds it, for "bls-keys" of the genesis config and for Propose.
+func (api *API) BlsKey() (*params.BLSKey, error) {
+	sb := api.hotstuff
+	if sb.blsKey == nil || sb.chainID == nil {
+		return nil, errors.New("the node has no BLS key")
+	}
+	key, proof := blscert.Prove(sb.chainID, sb.address, sb.blsKey)
+	return &params.BLSKey{Key: key, Proof: proof}, nil
+}
+
+// Discard stops the votes of this node about the address.
+func (api *API) Discard(address common.Address) {
+	api.hotstuff.voting.Discard(address)
+}
+
+// Proposals is what this node votes for.
+func (api *API) Proposals() map[common.Address]bool {
+	return api.hotstuff.voting.Candidates()
+}
+
+// GetVotes is the validators and the open votes after the given block (none: the last one).
+func (api *API) GetVotes(number *rpc.BlockNumber) (valvote.State, error) {
+	header := api.chain.CurrentHeader()
+	if number != nil && *number >= 0 {
+		header = api.chain.GetHeaderByNumber(uint64(*number))
+	}
+	if header == nil {
+		return valvote.State{}, errUnknownBlock
+	}
+	return api.hotstuff.voting.At(api.chain, header, nil)
 }

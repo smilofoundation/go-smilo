@@ -140,7 +140,7 @@ func (c *core) storeBacklog(msg *message, src istanbul.Validator) {
 	if view == nil {
 		return
 	}
-	size := len(msg.Msg)
+	size := msg.size()
 	if backlog.Size() >= maxBacklogPerValidator || backlog.Bytes()+size > maxBacklogBytes {
 		logger.Warn("The backlog of the validator is full, drop the message")
 		return

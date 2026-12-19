@@ -17,12 +17,14 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,24 +34,38 @@ import (
 	elog "github.com/ethereum/go-ethereum/log"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
+	hsCore "go-smilo/src/blockchain/smilobft/consensus/hotstuff/core"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
+	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
+	"go-smilo/src/blockchain/smilobft/trie"
 	"go-smilo/src/blockchain/smilobft/triedb"
 )
 
 // A chain of n validators: the genesis names them in its extra data, the engine is the one of the first key.
 type chain struct {
-	chain  *core.BlockChain
-	engine *Backend
-	keys   []*ecdsa.PrivateKey
-	addrs  []common.Address
+	chain   *core.BlockChain
+	engine  *Backend
+	keys    []*ecdsa.PrivateKey
+	addrs   []common.Address
+	genesis *core.Genesis
+	secrets []blst.SecretKey // the BLS keys of keys
 }
 
 func newChain(t *testing.T, n int) *chain {
+	t.Helper()
+	return newChainWith(t, n, func(*params.HotStuffConfig) {})
+}
+
+// newChainWith is newChain with a change of the engine settings of the genesis.
+func newChainWith(t *testing.T, n int, setup func(*params.HotStuffConfig)) *chain {
 	t.Helper()
 	elog.SetDefault(elog.NewLogger(elog.DiscardHandler()))
 	c := &chain{keys: make([]*ecdsa.PrivateKey, n), addrs: make([]common.Address, n)}
@@ -60,6 +76,18 @@ func newChain(t *testing.T, n int) *chain {
 	cfg := *params.TestChainConfig // a copy: the test must not change the config of the other tests
 	cfg.Ethash = nil
 	cfg.HotStuff = &params.HotStuffConfig{BlockPeriod: 1}
+	setup(cfg.HotStuff)
+	c.secrets = make([]blst.SecretKey, n)
+	for i := range c.secrets {
+		c.secrets[i], _ = blst.RandKey()
+	}
+	if cfg.HotStuff.BLSBlock != nil && cfg.HotStuff.BLSKeys == nil {
+		cfg.HotStuff.BLSKeys = map[common.Address]params.BLSKey{}
+		for i, a := range c.addrs {
+			key, proof := blscert.Prove(cfg.ChainID, a, c.secrets[i])
+			cfg.HotStuff.BLSKeys[a] = params.BLSKey{Key: key, Proof: proof}
+		}
+	}
 	genesis := &core.Genesis{
 		Config:     &cfg,
 		Difficulty: big.NewInt(1),
@@ -73,9 +101,28 @@ func newChain(t *testing.T, n int) *chain {
 		t.Fatal(err)
 	}
 	genesis.ExtraData = header.Extra
+	c.genesis = genesis
+	c.start(t)
+	return c
+}
 
+// copy is another node of the chain, with nothing but the genesis.
+func (c *chain) copy(t *testing.T) *chain {
+	t.Helper()
+	other := &chain{keys: c.keys, addrs: c.addrs, genesis: c.genesis, secrets: c.secrets}
+	other.start(t)
+	return other
+}
+
+func (c *chain) start(t *testing.T) {
+	t.Helper()
+	genesis := c.genesis
 	db := rawdb.NewMemoryDatabase()
-	c.engine = New(cfg.HotStuff, c.keys[0], db, &vm.Config{}, "")
+	engine, err := New(genesis.Config.HotStuff, c.keys[0], db, &vm.Config{}, "", WithBLS(genesis.Config.ChainID, c.secrets[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.engine = engine
 	genesis.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	bc, err := core.NewBlockChain(db, nil, genesis.Config, c.engine, vm.Config{}, nil, nil, nil, nil)
 	if err != nil {
@@ -86,7 +133,6 @@ func newChain(t *testing.T, n int) *chain {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.engine.Stop(); bc.Stop() })
-	return c
 }
 
 // next builds the block after the parent with the engine, and leaves the time of it one block period after the parent.
@@ -117,6 +163,9 @@ func (c *chain) next(t *testing.T, parent *types.Block) *types.Block {
 
 // seals are the committed seals of the validators ids for the block with the round, as the core makes them.
 func (c *chain) seals(block *types.Block, round uint32, ids ...int) [][]byte {
+	if block.Header().MixDigest == types.HotStuffBLSDigest {
+		return c.aggregate(block, round, ids...)
+	}
 	var out [][]byte
 	data := block.Header().QBFTHashWithRoundNumber(round).Bytes()
 	for _, i := range ids {
@@ -157,7 +206,7 @@ func TestPrepare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !sameValidators(extra.Validators, c.addrs) || extra.Round != 0 || len(extra.CommittedSeal) != 0 || extra.Vote != nil {
+	if !slices.Equal(extra.Validators, c.addrs) || extra.Round != 0 || len(extra.CommittedSeal) != 0 || extra.Vote != nil {
 		t.Fatalf("extra %+v", extra)
 	}
 	if header.Time < genesis.Time()+1 {
@@ -335,7 +384,7 @@ func TestChainAcceptsCommittedBlocks(t *testing.T) {
 	}
 	// the validators of the chain
 	rpcVals, err := (&API{chain: consensus.ToChainReader(c.chain), hotstuff: c.engine}).GetValidatorsAtHash(c.chain.CurrentBlock().Hash())
-	if err != nil || !sameValidators(rpcVals, c.addrs) {
+	if err != nil || !slices.Equal(rpcVals, c.addrs) {
 		t.Fatalf("validators %v %v", rpcVals, err)
 	}
 }
@@ -393,6 +442,12 @@ func TestVerifyProposal(t *testing.T) {
 	h.TxHash = common.Hash{1}
 	if _, err := c.engine.Verify(types.NewBlockWithHeader(h)); !errors.Is(err, errMismatchTxhashes) {
 		t.Fatalf("transactions hash: %v", err)
+	}
+	// a block which is too large to be sent again is refused, whatever else it is
+	tx := types.NewTransaction(0, common.Address{1}, common.Big1, 21000, common.Big1, make([]byte, reproposal.MaxProposalSize))
+	large := types.NewBlock(block.Header(), &types.Body{Transactions: types.Transactions{tx}}, nil, trie.NewStackTrie(nil))
+	if _, err := c.engine.Verify(large); !errors.Is(err, reproposal.ErrTooLarge) {
+		t.Fatalf("a block of %v: %v", large.Size(), err)
 	}
 	// a block which is in the future waits
 	h = block.Header()
@@ -525,9 +580,9 @@ func TestSafetyDataFile(t *testing.T) {
 	c := newChain(t, 4)
 	path := filepath.Join(t.TempDir(), "hotstuff-safety")
 	cfg := &params.HotStuffConfig{BlockPeriod: 1}
-	first := New(cfg, c.keys[0], rawdb.NewMemoryDatabase(), &vm.Config{}, path)
-	if data, err := first.LoadState(); data != nil || err != nil {
-		t.Fatalf("nothing saved yet: %v %v", data, err)
+	first := newAt(t, cfg, c.keys[0], rawdb.NewMemoryDatabase(), path)
+	if data, err := first.LoadState(); err != nil || !bytes.Equal(data, hsCore.EmptyRecord()) {
+		t.Fatalf("the first start writes an empty record: %x %v", data, err)
 	}
 	if err := first.SaveState([]byte("one")); err != nil {
 		t.Fatal(err)
@@ -536,7 +591,7 @@ func TestSafetyDataFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	// another run of the node
-	second := New(cfg, c.keys[0], rawdb.NewMemoryDatabase(), &vm.Config{}, path)
+	second := newAt(t, cfg, c.keys[0], rawdb.NewMemoryDatabase(), path)
 	if data, err := second.LoadState(); err != nil || string(data) != "two" {
 		t.Fatalf("read back %q %v, want the last one", data, err)
 	}
@@ -544,12 +599,17 @@ func TestSafetyDataFile(t *testing.T) {
 	if err := os.WriteFile(path+".tmp", []byte("half"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	third := New(cfg, c.keys[0], rawdb.NewMemoryDatabase(), &vm.Config{}, path)
+	third := newAt(t, cfg, c.keys[0], rawdb.NewMemoryDatabase(), path)
 	if data, _ := third.LoadState(); string(data) != "two" {
 		t.Fatalf("the temporary file was taken for the data: %q", data)
 	}
 	// an unwritable place is an error: no vote is sent after it
-	bad := New(cfg, c.keys[0], rawdb.NewMemoryDatabase(), &vm.Config{}, filepath.Join(t.TempDir(), "no", "such", "dir", "file"))
+	missing := filepath.Join(t.TempDir(), "no", "such", "dir", "file")
+	if _, err := New(cfg, c.keys[0], rawdb.NewMemoryDatabase(), &vm.Config{}, missing); err == nil {
+		t.Fatal("a node started with a safety file which can not be written")
+	}
+	bad := newAt(t, cfg, c.keys[0], rawdb.NewMemoryDatabase(), filepath.Join(t.TempDir(), "hotstuff-safety"))
+	bad.statePath = missing
 	if err := bad.SaveState([]byte("x")); err == nil {
 		t.Fatal("a save into a directory which does not exist went well")
 	}
@@ -565,4 +625,32 @@ func TestOtherEnginesDigestIsRefused(t *testing.T) {
 	if err := c.verify(sealed(t, b, c.seals(b, 0, 0, 1, 2), 0)); !errors.Is(err, errInvalidMixDigest) {
 		t.Fatalf("a QBFT header: %v", err)
 	}
+}
+
+func newAt(t *testing.T, cfg *params.HotStuffConfig, key *ecdsa.PrivateKey, db ethdb.Database, path string) *Backend {
+	t.Helper()
+	b, err := New(cfg, key, db, &vm.Config{}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// aggregate is the BLS certificate of the validators ids for the block with the round, as the core makes it.
+func (c *chain) aggregate(block *types.Block, round uint32, ids ...int) [][]byte {
+	parent := c.chain.GetHeader(block.ParentHash(), block.NumberU64()-1)
+	committee, err := c.engine.committee(c.chain, parent, nil)
+	if err != nil {
+		panic(err)
+	}
+	message := committee.Message(block.Header().SealHashWithRound(round).Bytes())
+	signatures := map[common.Address][]byte{}
+	for _, i := range ids {
+		signatures[c.addrs[i]] = c.secrets[i].Sign(message).Marshal()
+	}
+	aggregate, bitmap, err := blscert.Aggregate(committee.Order, signatures)
+	if err != nil {
+		panic(err)
+	}
+	return [][]byte{aggregate, bitmap}
 }

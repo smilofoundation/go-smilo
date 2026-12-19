@@ -20,6 +20,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
+	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 )
 
 // Start implements core.Engine.Start
@@ -30,6 +31,8 @@ func (c *core) Start() error {
 	// Tests will handle events itself, so we have to make subscribeEvents()
 	// be able to call in test.
 	c.subscribeEvents()
+	c.running = true
+	c.announceRestored()
 	go c.handleEvents()
 
 	return nil
@@ -43,6 +46,7 @@ func (c *core) Stop() error {
 	c.handlerStopCh <- struct{}{}
 	// only now: the handler starts timers while it runs
 	c.stopTimer()
+	c.running = false
 	return nil
 }
 
@@ -156,6 +160,7 @@ func (c *core) handleMsg(payload []byte) error {
 	// Decode message and check its signature
 	msg := new(message)
 	if err := msg.FromPayload(payload, c.validateFn); err != nil {
+		c.keepEarly(msg, payload)
 		logger.Error("Failed to decode message from payload", "err", err)
 		return err
 	}
@@ -208,4 +213,23 @@ func (c *core) handleTimeoutMsg() {
 	// The round did not finish: ask for the next one. The messages of the validators which are past this round were
 	// handled when they came (handleRoundChange).
 	c.sendNextRoundChange()
+}
+
+// keepEarly keeps a refused message of the next height whose sender is not a validator of this one but has an open vote to
+// be added: it is looked at again, signature and all, when the validators of that height are known (valvote.Early).
+func (c *core) keepEarly(msg *message, payload []byte) {
+	if c.current == nil || c.valSet == nil || msg.shape() != nil {
+		return
+	}
+	if _, v := c.valSet.GetByAddress(msg.Address); v != nil || !c.backend.Joining(c.current.Sequence().Uint64(), msg.Address) {
+		return
+	}
+	data, err := msg.PayloadNoSig()
+	if err != nil || !valvote.Signed(data, msg.Signature, msg.Address) {
+		return
+	}
+	view := viewOf(msg)
+	if validView(view) && view.Sequence.Uint64() == c.current.Sequence().Uint64()+1 {
+		c.early.Keep(payload)
+	}
 }

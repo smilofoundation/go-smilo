@@ -26,8 +26,9 @@
 
 - `validators`: the addresses of the node keys, at least four (two consecutive views have different leaders). The leader of view `v` is the validator `v mod N`. The quorum is `ceil(2N/3)`.
 - `block-period` (seconds, default 1) and `round-timeout` (milliseconds on top of the period, default 2000; each view in a row without a QC doubles the wait, up to 60 seconds). The paper gives no timer value: this one is ours.
+- The timer of a view also doubles for each time four views per validator pass without a commit (up to the same 60 seconds): a view which needs a little more than the timer would else time out every other time, and no views in a row would be certified. Releases before this one did not have the rule.
 - Every validator starts with `--mine`, its key as the node key, and **`--gcmode archive`**. The validators are static or trusted peers of each other. The messages go over the capability `monadbft/1`. The safety data is the file `monadbft-safety` in the data directory.
-- A validator with blocks and no safety file does not start (create `monadbft-rejoin` next to it to accept the risk).
+- A validator with blocks and no safety file does not start (create `monadbft-rejoin` next to it to accept the risk of voting twice: it works once, the node removes it when the safety data is written again). A data directory which was removed as a whole cannot be told from a new one. The file names its chain (genesis hash) and its key: the file of another chain or key counts as no file, so copy it along when a key moves to another node.
 
 ## How it works
 
@@ -55,7 +56,9 @@ TC        2f+1 timeouts: the highest tip, or the highest QC, of them; it takes e
 - Read from the paper: the whole protocol (the pseudocode of Algorithms 1 to 7), Lemma 4, Lemma 5 and Theorem 1 (safety). Not read: the liveness theorems and the text of the worked examples (figures 13 and 14); the paper is v4 of July 2026.
 - **Not built: backup QCs** (leader fault isolation: the old leader makes a QC from the votes sent to it and broadcasts it) and **the QC made of the tip votes** which timeouts carry. They are for latency: without them a view with a slow leader costs a timeout (this is the paper's own description of the happy path without them), and a Byzantine leader costs one view. A validator still accepts such a QC, in a header or a proposal. Do not claim fault isolation.
 - Not built, as in Jolteon: BLS aggregate certificates (a QC is the list of the signatures), changing the validators, accountability. Tips are not nested (a tip with an NEC has no TC, a tip with a TC has a TC with a high QC), as the paper allows.
-- Not tested: a power loss during a write of the safety file, large blocks, a partial mesh of validators, clocks which differ by more than the drift check, a wide area network.
+- A block holds at most 7 MiB of transactions (the miner's rule, as in go-ethereum; a proposal is one message of at most 10 MiB).
+- A partial mesh of validators is not supported: the engine passes no message on.
+- Not tested: a power loss during a write of the safety file, clocks which differ by more than the drift check, a wide area network.
 
 ## Tests
 

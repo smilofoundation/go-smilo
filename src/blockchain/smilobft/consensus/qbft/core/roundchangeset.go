@@ -10,12 +10,28 @@ import (
 // maxRoundChangesPerSender is how many ROUND-CHANGE messages of one height are kept for one validator.
 const maxRoundChangesPerSender = 8
 
-// rcEntry is a ROUND-CHANGE message which passed the checks: the signed message as it was sent (it goes into the
-// justification of a PRE-PREPARE as it is) and its decoded payload.
+// rcEntry is a ROUND-CHANGE message which passed the checks: the signed message as it goes into the justification of a
+// PRE-PREPARE, without its block, and with or without its proof; and its decoded payload, with the block.
 type rcEntry struct {
-	payload []byte
-	sender  common.Address
-	rc      *roundChangeMsg
+	bare   []byte
+	proved []byte
+	sender common.Address
+	rc     *roundChangeMsg
+}
+
+func newRCEntry(msg *message, rc *roundChangeMsg) (*rcEntry, error) {
+	stripped := *msg
+	stripped.Block = nil
+	proved, err := stripped.Payload()
+	if err != nil {
+		return nil, err
+	}
+	stripped.Proof = nil
+	bare, err := stripped.Payload()
+	if err != nil {
+		return nil, err
+	}
+	return &rcEntry{bare: bare, proved: proved, sender: msg.Address, rc: rc}, nil
 }
 
 // roundChangeSet holds the ROUND-CHANGE messages of one height by round and sender. One validator has one message per
@@ -58,6 +74,12 @@ func (s *roundChangeSet) add(round uint64, e *rcEntry) {
 			}
 		}
 	}
+}
+
+// has tells whether the sender has a message for the round.
+func (s *roundChangeSet) has(round uint64, sender common.Address) bool {
+	_, ok := s.byRound[round][sender]
+	return ok
 }
 
 // count is the number of validators with a message for the round.

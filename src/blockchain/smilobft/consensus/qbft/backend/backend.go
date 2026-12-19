@@ -32,6 +32,8 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul/validator"
 	qbftCore "go-smilo/src/blockchain/smilobft/consensus/qbft/core"
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
+	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
@@ -49,8 +51,9 @@ const (
 const DefaultMaxTimeout = 60
 
 // New creates the QBFT engine: the Ethereum side of the core. The settings are the ones of the chain config, with the
-// defaults of the engine where the genesis has none.
-func New(chainConfig *params.QBFTConfig, privateKey *ecdsa.PrivateKey, db ethdb.Database, vmConfig *vm.Config) *Backend {
+// defaults of the engine where the genesis has none. statePath is the file of the safety data of the validator ("" keeps
+// it in memory: tests). New refuses a validator which lost that file (see checkSafety).
+func New(chainConfig *params.QBFTConfig, privateKey *ecdsa.PrivateKey, db ethdb.Database, vmConfig *vm.Config, statePath string) (*Backend, error) {
 	config := &istanbul.Config{
 		RequestTimeout:       istanbul.DefaultConfig.RequestTimeout,
 		MaxTimeout:           DefaultMaxTimeout,
@@ -82,9 +85,16 @@ func New(chainConfig *params.QBFTConfig, privateKey *ecdsa.PrivateKey, db ethdb.
 		recentMessages: recentMessages,
 		knownMessages:  knownMessages,
 		vmConfig:       vmConfig,
+		statePath:      statePath,
+		voting:         valvote.New(chainConfig.ValidatorVoteBlock, chainConfig.Epoch),
+	}
+	if statePath != "" {
+		if err := backend.checkSafety(); err != nil {
+			return nil, err
+		}
 	}
 	backend.core = qbftCore.New(backend, backend.config)
-	return backend
+	return backend, nil
 }
 
 // ----------------------------------------------------------------------------
@@ -117,6 +127,12 @@ type Backend struct {
 	knownMessages  *lru.ARCCache // the cache of self messages
 
 	vmConfig *vm.Config // the configuration of the EVM which executes the proposals
+
+	voting *valvote.Voting // the changes of the validators by the votes in the headers
+
+	statePath string // the file of the safety data of the core, "" keeps it in memory (tests)
+	stateMu   sync.Mutex
+	state     []byte
 }
 
 // Address implements qbftCore.Backend.Address
@@ -231,6 +247,10 @@ func (sb *Backend) Verify(proposal istanbul.Proposal) (time.Duration, error) {
 		return 0, core.ErrBannedHash
 	}
 
+	if err := reproposal.CheckSize(block); err != nil {
+		return 0, err
+	}
+
 	// check block body
 	if txnHash := types.DeriveSha(block.Transactions(), trie.NewStackTrie(nil)); txnHash != block.Header().TxHash {
 		return 0, errMismatchTxhashes
@@ -331,4 +351,13 @@ func (sb *Backend) verifyState(block *types.Block) error {
 		return err
 	}
 	return nil
+}
+
+// Joining is true when the validator of the address can be one from the block after number on: there is an open vote to add
+// it at the head below number.
+func (sb *Backend) Joining(number uint64, address common.Address) bool {
+	if !sb.voting.Configured() || number == 0 || sb.blockchain == nil {
+		return false
+	}
+	return sb.voting.Joining(sb.blockchain, sb.blockchain.GetHeaderByNumber(number-1), address)
 }
