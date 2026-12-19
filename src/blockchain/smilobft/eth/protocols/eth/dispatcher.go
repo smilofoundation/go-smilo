@@ -19,6 +19,7 @@ package eth
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"go-smilo/src/blockchain/smilobft/p2p"
@@ -53,7 +54,16 @@ type Request struct {
 
 	Peer string    // Demultiplexer if cross-peer requests are batched together
 	Sent time.Time // Timestamp when the request was sent
+
+	long atomic.Bool // the reply takes longer than a reply does (receipt_parts.go)
 }
+
+// ExpectLongReply says that the reply takes as long as the link does, and has time limits of its own: the receipts of
+// the request are being fetched in parts (receipt_parts.go). The one who waits for it does not time it out.
+func (r *Request) ExpectLongReply() { r.long.Store(true) }
+
+// LongReplyExpected says whether ExpectLongReply was called.
+func (r *Request) LongReplyExpected() bool { return r.long.Load() }
 
 // Close aborts an in-flight request. Although there's no way to notify the
 // remote peer about the cancellation, this method notifies the dispatcher to

@@ -51,7 +51,7 @@ func TestACGasFeesReachTheContract(t *testing.T) {
 				return err
 			}
 			from := crypto.PubkeyToAddress(validator.nodeKey.PublicKey)
-			nonce, err := client.PendingNonceAt(ctx, from)
+			nonce, err := nextNonce(client, from)
 			if err != nil {
 				return err
 			}

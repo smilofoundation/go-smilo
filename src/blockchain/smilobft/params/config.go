@@ -607,6 +607,11 @@ type ChainConfig struct {
 	// docs/fees.md). The encoding of the accounts is a setting of the process: a node runs one chain.
 	NoSmiloPay bool `json:"noSmiloPay,omitempty"`
 
+	// ReceiptsLimitBlock is the first block whose receipts may not be above MaxBlockReceiptsSize, nil: never. A node
+	// which snap syncs gets the receipts of a block in one message of at most 10 MiB, and the gas limit alone does not
+	// keep them below that: log data costs 8 gas a byte.
+	ReceiptsLimitBlock *big.Int `json:"receiptsLimitBlock,omitempty"`
+
 	RequiredMinFunds           int64  `json:"required_min_funds"` // 1e16 -> 1 -> 1e16
 	CustomTransactionSizeLimit uint64 `json:"custom_transaction_size_limit"`
 	MaxCodeSize                uint64 `json:"maxCodeSize"` // Quorum -  maximum CodeSize of contract
@@ -1783,6 +1788,11 @@ func (c *ChainConfig) IsQIP714(num *big.Int) bool {
 
 // Quorum
 //
+// IsReceiptsLimit tells whether the receipts of the block with this number are limited (ReceiptsLimitBlock).
+func (c *ChainConfig) IsReceiptsLimit(num *big.Int) bool {
+	return isForked(c.ReceiptsLimitBlock, num)
+}
+
 // IsMaxCodeSizeChangeBlock returns whether num represents a block number max code size
 // was changed from default 24K to new value
 func (c *ChainConfig) IsMaxCodeSizeChangeBlock(num *big.Int) bool {
@@ -2051,6 +2061,9 @@ func (c *ChainConfig) checkCompatible(newcfg *ChainConfig, head *big.Int, headTi
 	}
 	if err := c.checkBLSCompatible(newcfg, head); err != nil {
 		return err
+	}
+	if isForkIncompatible(c.ReceiptsLimitBlock, newcfg.ReceiptsLimitBlock, head) {
+		return newBlockCompatError("receipts limit fork block", c.ReceiptsLimitBlock, newcfg.ReceiptsLimitBlock)
 	}
 	if isForkIncompatible(c.HomesteadBlock, newcfg.HomesteadBlock, head) {
 		return newBlockCompatError("Homestead fork block", c.HomesteadBlock, newcfg.HomesteadBlock)

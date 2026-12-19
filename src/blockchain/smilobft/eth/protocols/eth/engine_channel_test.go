@@ -75,7 +75,9 @@ func TestEngineHasItsOwnCapability(t *testing.T) {
 		backend.chain = chain
 
 		protocols := MakeProtocols(backend, 1, nil)
-		require.Len(t, protocols, len(ProtocolVersions)+test.extra, test.name)
+		// eth, the receipts in parts, and the capability of the engine
+		require.Len(t, protocols, len(ProtocolVersions)+1+test.extra, test.name)
+		assert.Equal(t, partsProtocolName, protocols[len(ProtocolVersions)].Name, test.name)
 		for _, protocol := range protocols[:len(ProtocolVersions)] {
 			assert.Equal(t, "eth", protocol.Name)
 			assert.Equal(t, protocolLengths[protocol.Version], protocol.Length, "version %d", protocol.Version)

@@ -76,7 +76,12 @@ type Peer struct {
 	// The channel of the consensus engine of the connection (Sport, SportDAO, Istanbul), see engine_channel.go. Nil
 	// when the peer does not run the capability of the engine. Protected by lock.
 	engineRW p2p.MsgReadWriter
-	version   uint              // Protocol version negotiated
+
+	// For receipts which do not fit a message (receipt_parts.go): the capability of the node, once the peer passed the
+	// handshake, and the requests of receipts which may be fetched over it. Protected by lock.
+	parts   *receiptParts
+	wanted  map[uint64]wantedReceipts
+	version uint // Protocol version negotiated
 
 	head common.Hash // Latest advertised head block hash
 	td   *big.Int    // Latest advertised head block total difficulty
@@ -544,7 +549,9 @@ func (p *Peer) RequestReceipts(hashes []common.Hash, sink chan *Response) (*Requ
 			GetReceiptsRequest: hashes,
 		},
 	}
+	p.wantInParts(req, hashes)
 	if err := p.dispatchRequest(req); err != nil {
+		p.takeWantedInParts(id)
 		return nil, err
 	}
 	return req, nil

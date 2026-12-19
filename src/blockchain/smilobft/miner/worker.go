@@ -33,6 +33,8 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/event"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/rlp"
+	lru "github.com/hashicorp/golang-lru"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/core"
@@ -77,6 +79,16 @@ type Agent interface {
 // margin for the header and the rest). It is a rule of building only: a larger block of another node is as valid as before.
 const maxBlockTxBytes = 8<<20 - 1_000_000
 
+// maxBlockReceiptBytes is the most the receipts of a block which the miner builds may take together. A node which syncs asks
+// for the receipts of a block in one answer, which may be 10 MiB as any message: a block with more can not be synced past.
+// With the gas limit of a Smilo chain the logs of one block could take over 20 MiB. A rule of building only.
+const maxBlockReceiptBytes = 8<<20 - 1_000_000
+
+var errReceiptsFull = errors.New("no room in the block for the receipt of the transaction")
+
+// neverFitKept is the number of transactions which are remembered as too large for any block (their receipts).
+const neverFitKept = 16384
+
 // Work is the workers current environment and holds
 // all of the current state information
 type Work struct {
@@ -102,7 +114,10 @@ type Work struct {
 	sidecars []*types.BlobTxSidecar // the blobs of the blob transactions of the block (EIP-4844)
 	blobs    int                    // the number of blobs of the block
 
-	txBytes common.StorageSize // the encoded size of the transactions of the block, without sidecars
+	txBytes      common.StorageSize // the encoded size of the transactions of the block, without sidecars
+	receiptBytes uint64             // the encoded size of the receipts of the block
+	discardedGas uint64             // the gas of the executions of this block which were thrown away for their receipts
+	neverFit     *lru.Cache         // hashes of transactions whose receipt no block takes (of the worker, may be nil)
 
 	createdAt time.Time
 
@@ -156,6 +171,8 @@ type worker struct {
 	coinbase common.Address
 	extra    []byte
 
+	neverFit *lru.Cache // transactions whose receipt no block takes, see Work
+
 	currentMu sync.Mutex
 	current   *Work
 
@@ -201,6 +218,7 @@ func newWorker(config *Config, chainConfig *params.ChainConfig, engine consensus
 		minBlocksEmptyMining: minBlocksEmptyMining,
 		resubmitIntervalCh:   make(chan time.Duration),
 	}
+	worker.neverFit, _ = lru.New(neverFitKept)
 	if config != nil && config.GasPrice != nil {
 		tip, overflow := uint256.FromBig(config.GasPrice)
 		if overflow {
@@ -225,7 +243,6 @@ func newWorker(config *Config, chainConfig *params.ChainConfig, engine consensus
 		//panic("$$$ Could not commitNewWork non BFT Consensus Engine")
 		log.Warn("$$$ Could not commitNewWork non BFT Consensus Engine")
 	}
-
 	return worker
 }
 
@@ -573,6 +590,7 @@ func (self *worker) makeWork(parent *types.Block, header *types.Header) (*Work, 
 		header:       header,
 		createdAt:    time.Now(),
 		privateState: privateState,
+		neverFit:     self.neverFit,
 	}
 	// when 08 is processed ancestors contain 07 (quick block)
 	for _, ancestor := range self.chain.GetBlocksFromHash(parent.Hash(), 7) {
@@ -827,6 +845,10 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 			env.tcount++
 			txs.Shift()
 
+		case errors.Is(err, errReceiptsFull):
+			log.Debug("Not enough room in the block for the receipt", "hash", tx.Hash(), "have", env.receiptBytes)
+			txs.Pop()
+
 		default:
 			// Transaction is regarded as invalid, drop all consecutive transactions from
 			// the same sender because of the `nonce-too-high` clause (go-ethereum 1.11.6, #27038).
@@ -881,16 +903,53 @@ func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, c
 		snap      = env.state.Snapshot()
 		vaultSnap = env.privateState.Snapshot()
 		gasLeft   = gp.Gas()
+		ran       uint64 // the gas of an execution which the check refused
+		needs     uint64 // what its receipt takes
 	)
+	// An execution which is thrown away is paid by nobody, so there is a bound: a transaction which did not fit an empty
+	// block is not executed again, and a build throws away no more than the gas of a block before it stops trying the
+	// ones which may not fit (a byte of a log costs params.LogDataGas gas; the kilobyte is for the rest of a receipt).
+	if tx.Gas()/params.LogDataGas+1024 > maxBlockReceiptBytes-env.receiptBytes &&
+		(env.discardedGas >= env.header.GasLimit || env.neverFit != nil && env.neverFit.Contains(tx.Hash())) {
+		return errReceiptsFull, nil
+	}
+	// The receipt is measured before the transaction is finalised, while it can still be undone. The gas of the block is
+	// counted with what is not refunded yet, so the estimate is not below the receipt.
+	check := func(usedGas uint64, public, private []*types.Log) error {
+		size, err := logsSize(env.header.GasUsed+usedGas, public, private)
+		if err != nil {
+			return err
+		}
+		if env.receiptBytes+size > maxBlockReceiptBytes {
+			ran, needs = usedGas, size
+			return errReceiptsFull
+		}
+		return nil
+	}
 
-	receipt, vaultReceipt, err := core.ApplyTransaction(env.chainConfig, bc, &coinbase, gp, env.state, env.privateState, env.header, tx, &env.header.GasUsed, vm.Config{})
+	receipt, vaultReceipt, err := core.ApplyTransactionChecked(env.chainConfig, bc, &coinbase, gp, env.state, env.privateState, env.header, tx, &env.header.GasUsed, vm.Config{}, check)
 	if err != nil {
 		env.state.RevertToSnapshot(snap)
 		env.privateState.RevertToSnapshot(vaultSnap)
 		// the gas of a transaction which is not included is given back to the block (go-ethereum 1.11.3, #26...)
 		gp.SetGas(gasLeft)
+		if errors.Is(err, errReceiptsFull) {
+			if tx.IsPrivate() {
+				ran = tx.Gas() // a private transaction is charged only what its hash costs, whatever it ran
+			}
+			env.discardedGas += ran
+			if needs > maxBlockReceiptBytes && env.neverFit != nil {
+				env.neverFit.Add(tx.Hash(), nil)
+				log.Warn("A transaction can not be mined: its receipt is larger than what a block may have", "hash", tx.Hash(), "size", needs, "limit", maxBlockReceiptBytes)
+			}
+		}
 		return err, nil
 	}
+	size, err := receiptSize(receipt, vaultReceipt)
+	if err != nil {
+		return err, nil
+	}
+	env.receiptBytes += size
 	if sidecar != nil {
 		// the block has the blob transaction without its blobs
 		env.txs = append(env.txs, tx.WithoutBlobTxSidecar())
@@ -909,6 +968,37 @@ func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, c
 		env.vaultReceipts = append(env.vaultReceipts, vaultReceipt)
 	}
 	return nil, logs
+}
+
+// logsSize is at least what the receipt of a transaction with these logs takes: the logs of the private receipt when they
+// are the larger, the longest form of a receipt, and room for the state root which receipts had before Byzantium.
+func logsSize(cumulativeGas uint64, public, private []*types.Log) (uint64, error) {
+	var largest uint64
+	for _, logs := range [][]*types.Log{public, private} {
+		size, _, err := rlp.EncodeToReader(&types.Receipt{Type: types.DynamicFeeTxType, Status: types.ReceiptStatusSuccessful, CumulativeGasUsed: cumulativeGas, Logs: logs})
+		if err != nil {
+			return 0, err
+		}
+		largest = max(largest, uint64(size))
+	}
+	return largest + 40, nil
+}
+
+// receiptSize is what the receipt of a transaction takes in the receipts of its block. A node which is a party to a private
+// transaction keeps the private receipt in place of the public one.
+func receiptSize(public, private *types.Receipt) (uint64, error) {
+	var largest uint64
+	for _, r := range []*types.Receipt{public, private} {
+		if r == nil {
+			continue
+		}
+		size, _, err := rlp.EncodeToReader(r)
+		if err != nil {
+			return 0, err
+		}
+		largest = max(largest, uint64(size))
+	}
+	return largest, nil
 }
 
 // postSideBlock fires a side chain event, only use it for testing.

@@ -140,9 +140,10 @@ func (dl *downloadTester) dropPeer(id string, _ p2p.DiscReason) {
 }
 
 type downloadTesterPeer struct {
-	dl    *downloadTester
-	id    string
-	chain *core.BlockChain
+	longReceipts time.Duration // receipts come this long after the request, which says so
+	dl           *downloadTester
+	id           string
+	chain        *core.BlockChain
 
 	withholdHeaders map[common.Hash]struct{}
 	corruptBodies   bool // if set, the peer serves incorrect blocks
@@ -326,6 +327,9 @@ func (dlp *downloadTesterPeer) RequestReceipts(hashes []common.Hash, sink chan *
 	req := &eth.Request{
 		Peer: dlp.id,
 	}
+	if dlp.longReceipts > 0 {
+		req.ExpectLongReply()
+	}
 	res := &eth.Response{
 		Req:  req,
 		Res:  (*eth.ReceiptsResponse)(&receipts),
@@ -334,6 +338,7 @@ func (dlp *downloadTesterPeer) RequestReceipts(hashes []common.Hash, sink chan *
 		Done: make(chan error, 1), // Ignore the returned status
 	}
 	go func() {
+		time.Sleep(dlp.longReceipts)
 		sink <- res
 	}()
 	return req, nil

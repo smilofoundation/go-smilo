@@ -28,7 +28,7 @@ func TestProtocolsOfTheEngine(t *testing.T) {
 	defer backend.close()
 
 	// go-ethereum's engine of the test chain: "eth", the codes of the protocol
-	for _, protocol := range MakeProtocols(backend, 1, nil) {
+	for _, protocol := range MakeProtocols(backend, 1, nil)[:len(ProtocolVersions)] {
 		assert.Equal(t, "eth", protocol.Name)
 		assert.Equal(t, protocolLengths[protocol.Version], protocol.Length, "version %d", protocol.Version)
 	}
@@ -43,8 +43,9 @@ func TestProtocolsOfTheEngine(t *testing.T) {
 	backend.chain = chain
 
 	protocols := MakeProtocols(backend, 1, nil)
-	require.Len(t, protocols, len(ProtocolVersions))
-	for _, protocol := range protocols {
+	require.Len(t, protocols, len(ProtocolVersions)+1) // and the receipts in parts, a capability of every node
+	assert.Equal(t, partsProtocolName, protocols[len(ProtocolVersions)].Name)
+	for _, protocol := range protocols[:len(ProtocolVersions)] {
 		assert.Equal(t, "eth", protocol.Name)
 		assert.Equal(t, protocolLengths[protocol.Version], protocol.Length, "version %d", protocol.Version)
 	}

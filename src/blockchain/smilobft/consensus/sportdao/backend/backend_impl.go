@@ -219,16 +219,22 @@ func (sb *Backend) Verify(proposal sportdao.BlockProposal) (time.Duration, error
 			gp := new(core.GasPool).AddGas(block.GasLimit())
 			usedGas := new(uint64)
 			// blockchain.Processor().Process() would have been a better choice but it calls back Finalize()
+			var receipts types.Receipts
 			for i, tx := range block.Transactions() {
 				state.SetTxContext(tx.Hash(), i)
 				// Might be vulnerable to DoS Attack depending on gaslimit
 				// Todo : Double check
-				_, _, err := core.ApplyTransaction(sb.blockchain.Config(), sb.blockchain, nil,
+				receipt, _, err := core.ApplyTransaction(sb.blockchain.Config(), sb.blockchain, nil,
 					gp, state, vaultstate, header, tx, usedGas, *sb.vmConfig)
 
 				if err != nil {
 					return 0, err
 				}
+				receipts = append(receipts, receipt)
+			}
+			// this Verify does not call ValidateState, which has the rule for every other engine
+			if err := core.CheckReceiptsSize(sb.blockchain.Config(), header.Number, receipts); err != nil {
+				return 0, err
 			}
 
 			validators, err = sb.blockchain.GetAutonityContract().ContractGetValidators(sb.blockchain, header, state)

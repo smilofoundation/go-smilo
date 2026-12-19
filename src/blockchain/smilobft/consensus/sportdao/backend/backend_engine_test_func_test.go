@@ -44,6 +44,11 @@ const EnodeStub = "enode://d73b857969c86415c0c000371bcebd9ed3cca6c376032b3f65e58
 // block by one node. Otherwise, if n is larger than 1, we have to generate
 // other fake events to process Sport.
 func newBlockChain(n int) (*core.BlockChain, *Backend, error) {
+	return newBlockChainWithGenesis(n, func(*core.Genesis) {})
+}
+
+// newBlockChainWithGenesis is newBlockChain with a change of the genesis block before it is committed.
+func newBlockChainWithGenesis(n int, modify func(genesis *core.Genesis)) (*core.BlockChain, *Backend, error) {
 	genesis, nodeKeys, err := getGenesisAndKeys(n)
 	if err != nil {
 		return nil, nil, err
@@ -52,6 +57,7 @@ func newBlockChain(n int) (*core.BlockChain, *Backend, error) {
 	config := sportdao.DefaultConfig
 	// Use the first key as private key
 	b := New(config, nodeKeys[0], memDB, genesis.Config, &vm.Config{})
+	modify(genesis)
 	genesis.MustCommit(memDB, triedb.NewDatabase(memDB, triedb.HashDefaults))
 	blockchain, err := core.NewBlockChain(memDB, nil, genesis.Config, b, vm.Config{}, nil, nil, nil, nil)
 	if err != nil {

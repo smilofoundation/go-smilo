@@ -38,6 +38,11 @@ const (
 	// softResponseLimit is the target maximum size of replies to data retrievals.
 	softResponseLimit = 2 * 1024 * 1024
 
+	// maxResponseSize is the most the items of a reply may take: a message is MaxMessageSize at most, with the request id
+	// and the headers of the lists. softResponseLimit is a target which the last item passes; a reply which has items
+	// already does not take one more which would go above this.
+	maxResponseSize = MaxMessageSize - 1024
+
 	// maxHeadersServe is the maximum number of block headers to serve. This number
 	// is there to limit the number of disk lookups.
 	maxHeadersServe = 1024
@@ -114,6 +119,7 @@ func MakeProtocols(backend Backend, network uint64, disc enode.Iterator) []p2p.P
 	engineProtocol := engine.ProtocolOld()
 	protocols := make([]p2p.Protocol, 0, len(ProtocolVersions)+1)
 	link := newEngineLink()
+	parts := newReceiptParts()
 	for _, version := range ProtocolVersions {
 		version := version // Closure
 
@@ -136,6 +142,7 @@ func MakeProtocols(backend Backend, network uint64, disc enode.Iterator) []p2p.P
 				defer link.attachPeer(peer)()
 
 				return backend.RunPeer(peer, func(peer *Peer) error {
+					defer parts.accept(peer)() // after the handshake: the capability is for the peers of the chain
 					return Handle(backend, peer)
 				})
 			},
@@ -149,6 +156,19 @@ func MakeProtocols(backend Backend, network uint64, disc enode.Iterator) []p2p.P
 			DialCandidates: disc,
 		})
 	}
+	// The receipts of a block which do not fit a message go in parts, over a capability of their own (receipt_parts.go).
+	var ethVersions []uint
+	for _, protocol := range protocols {
+		ethVersions = append(ethVersions, protocol.Version)
+	}
+	protocols = append(protocols, p2p.Protocol{
+		Name:    partsProtocolName,
+		Version: 1,
+		Length:  partsProtocolLength,
+		Run: func(p *p2p.Peer, rw p2p.MsgReadWriter) error {
+			return parts.run(backend.Chain(), engineProtocol.Name, ethVersions, p, rw)
+		},
+	})
 	// The engines which gossip over p2p have a capability of their own for it (engine_channel.go).
 	handler, isHandler := engine.(consensus.Handler)
 	if channel, ok := engine.(consensus.MessageChannel); ok && isHandler {

@@ -241,6 +241,16 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 // for the transaction, gas used and an error if the transaction failed,
 // indicating the block was invalid.
 func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common.Address, gp *GasPool, statedb, privateState *state.StateDB, header *types.Header, tx *types.Transaction, usedGas *uint64, cfg vm.Config) (receipt *types.Receipt, privateReceipt *types.Receipt, err error) {
+	return ApplyTransactionChecked(config, bc, author, gp, statedb, privateState, header, tx, usedGas, cfg, nil)
+}
+
+// LogsCheck is told what a transaction has used and logged before it is finalised: privateLogs is nil for a public one.
+type LogsCheck func(usedGas uint64, logs, privateLogs []*types.Log) error
+
+// ApplyTransactionChecked is ApplyTransaction which a caller can still refuse by what the transaction logged. When check
+// returns an error, so does this, and the snapshots which the caller took of the two states before are still good: nothing
+// is finalised, usedGas is as it was, and only the gas pool has to be set back, as for any transaction which fails here.
+func ApplyTransactionChecked(config *params.ChainConfig, bc *BlockChain, author *common.Address, gp *GasPool, statedb, privateState *state.StateDB, header *types.Header, tx *types.Transaction, usedGas *uint64, cfg vm.Config, check LogsCheck) (receipt *types.Receipt, privateReceipt *types.Receipt, err error) {
 	//if Smilo is enabled and transaction is Private, set the PrivateStateDB = StateDB
 	if !config.IsSmilo || !tx.IsPrivate() {
 		privateState = statedb
@@ -294,6 +304,15 @@ func ApplyTransaction(config *params.ChainConfig, bc *BlockChain, author *common
 	result, err := ApplyMessage(vmenv, msg, gp)
 	if err != nil {
 		return nil, nil, err
+	}
+	if check != nil {
+		var privateLogs []*types.Log
+		if privateState != statedb {
+			privateLogs = privateState.GetLogs(tx.Hash(), blockNumber.Uint64(), blockHash, header.Time)
+		}
+		if err := check(result.UsedGas, statedb.GetLogs(tx.Hash(), blockNumber.Uint64(), blockHash, header.Time), privateLogs); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	// Update the state with pending changes.

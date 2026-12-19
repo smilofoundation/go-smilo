@@ -27,6 +27,10 @@ var (
 )
 
 const (
+	// MaxBlockReceiptsSize is the most the RLP of the receipts of the transactions of a block may take on a chain with "receiptsLimitBlock".
+	// It leaves room for the rest of a message of the eth protocol.
+	MaxBlockReceiptsSize = 9 << 20
+
 	GasLimitBoundDivisor uint64 = 1024               // The bound divisor of the gas limit, used in update calculations.
 	MinGasLimit          uint64 = 180000000          // Minimum the gas limit may ever be. (actual gasLimit on eth network)
 	EthereumMinGasLimit  uint64 = 5000               // The same minimum of an Ethereum chain (a chain with noSmiloPay, ChainConfig.MinGasLimit).

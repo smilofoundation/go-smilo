@@ -1,0 +1,52 @@
+# Block size limits
+
+**TLDR:** a message of the eth protocol is 10 MiB at most, and the gas limit alone lets a block be larger than that. The miner keeps its blocks well below it; `receiptsLimitBlock` in a genesis makes the limit on receipts a rule every node checks; receipts which are too large for a message all the same are fetched in parts.
+
+## Why
+
+- With the default gas limit (190 million, up to 230 million), about 42 million gas of zero call data makes a block of 10 MiB, and one transaction of logs makes receipts of 12.5 MiB.
+- No validator takes a proposal which does not fit a message.
+- A node which snap syncs gets the receipts of a block in one message of eth. A node of before `v1.17.11.25`, or a go-ethereum node, can not get past a block whose receipts do not fit.
+
+## What the miner does (no rule of the chain)
+
+- Transactions of a block: at most 8 MiB less 1,000,000 bytes (since `v1.17.11.24`).
+- Receipts of the transactions of a block: at most 8 MiB less 1,000,000 bytes. A transaction whose receipt does not fit waits for the next block. One whose receipt fits no block is never mined: the node logs a warning once ("A transaction can not be mined") and does not try it again until a restart (or 16,384 such transactions later); its sender has to replace it, or its later transactions wait behind it.
+- A transaction has to be executed to be measured. What is thrown away this way is bounded: about the gas of one block for each block built. Once that is used up, a block takes no more transactions whose gas limit would allow a receipt above the room left (more than about 59 million gas on an empty block): senders of many transactions which never fit, ranked first by their tip, can keep such large ones out. Ordinary transactions are not affected.
+
+## What validators refuse
+
+- A proposal whose block is above 9 MiB (since `v1.17.11.24`).
+- With `receiptsLimitBlock`: a block from that number on whose transaction receipts are above 9 MiB together (their RLP, the public ones). It is a rule of validity: no node imports such a block, and no engine which executes a proposal votes for it. Sport votes and Raft commits without executing, so there the refusal happens at import, as for a block with a wrong state.
+- The receipt of the finalization of a Tendermint chain is **not** counted: a proposer can not make it smaller, so a rule on it would stop the chain. It grows with the bonding requests of an epoch (about 160 bytes each, by the size of its log), so the receipts of the last block of an epoch can be too large for a message: they are fetched in parts.
+
+## `receiptsLimitBlock`
+
+- A key of the chain config of the genesis. It is off unless the genesis has it.
+- The miner rule covers honest validators. The key also covers a faulty one, which builds its own block.
+- **A new chain:** set it to 0.
+
+```json
+"config": {
+  "receiptsLimitBlock": 0
+}
+```
+
+- **A running chain:** upgrade every node first, then `geth init` each with the same block ahead of the head.
+- **Every node needs the same value.** A block above 0 which no other fork has is part of the fork id, so a node with another value is disconnected once it is passed. 0, or the block of another fork, does not change the fork id: a node without the key stays connected and takes what the others refuse.
+- **The built-in networks:** on the main network, and on any node started with a network flag (`--testnet`, `--sport`, `--classic`...), the config is the one in the binary, which replaces the stored one: `geth init` can not add the key there, it takes a release.
+- A block below that number which is already too large stays. A new node fetches its receipts in parts.
+
+## Replies to peers
+
+A reply of bodies or receipts takes items until about 2 MiB, and after the first never one which would make it longer than a message. A large item is served alone, and receipts which fit no message are left out, also as the first item.
+
+## Receipts in parts (`rcpt`)
+
+Since `v1.17.11.25` a node runs the capability `rcpt` next to `eth`. When a reply of `eth` has no receipts, the node which asked fetches those of the first block over `rcpt`, 4 MiB at a time, and checks them against the receipt root of the header like any others.
+
+- **Nothing to set up**, and the messages of `eth` are unchanged: go-ethereum nodes and earlier releases connect as before and ignore `rcpt`.
+- **Both sides need it.** A node which syncs past such a block needs a peer of `v1.17.11.25` or later which has the block.
+- **The sync waits** for receipts which come in parts: the timeout of a reply does not apply to them, their own limits do.
+- **Limits:** the receipts of one block up to 64 MiB (about 400,000 bonding requests), two blocks fetched at once, 30 seconds for a part and 2 minutes for a block. A peer which misses one of these times, or whose parts do not add up, is dropped. A link which can not carry the block in 2 minutes (under about 5 Mbit/s for the largest) can not sync past it.
+- **Only for peers of the chain:** a connection has to run `eth` next to `rcpt`, and a node serves parts only to a peer which passed the handshake of `eth`.
