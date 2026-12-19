@@ -174,7 +174,7 @@ func TestPrivateTransactionSameOnEveryNode(t *testing.T) {
 		// the revert of the public state does not undo a touch of the account 0x03
 		{name: "public contract makes a static call to an empty account 0x03", to: &agreeContract, payload: common.FromHex("0x01"),
 			setup: func(public, _ *state.StateDB) {
-				public.SetCode(agreeContract, common.FromHex("0x60006000600060006003" + "5afa00"))
+				public.SetCode(agreeContract, common.FromHex("0x60006000600060006003"+"5afa00"))
 				public.CreateAccount(common.BytesToAddress([]byte{3}))
 			}},
 		// the refunds of a private account which a public contract calls statically go to the public state
@@ -293,7 +293,7 @@ func TestPrivateContractCannotPayThePublicState(t *testing.T) {
 	// slot 1 gets 1 plus what the CALL with 1000 wei to agreeTarget gave
 	code := common.FromHex("0x6000600060006000" + "6103e8" + "73")
 	code = append(code, agreeTarget.Bytes()...)
-	code = append(code, common.FromHex("0x5af1" + "600101" + "600155" + "00")...)
+	code = append(code, common.FromHex("0x5af1"+"600101"+"600155"+"00")...)
 	var privateState *state.StateDB
 	c := agreeCase{name: "pay", to: &agreeContract, payload: []byte{1}, setup: func(public, private *state.StateDB) {
 		public.SetBalance(agreeContract, uint256.NewInt(10_000), big.NewInt(0), tracing.BalanceChangeUnspecified)
