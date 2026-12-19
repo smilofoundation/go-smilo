@@ -47,6 +47,15 @@ Only a chain with `pragueTime` in its configuration (after `cancunTime`) has the
 - Sport has no such rule: only each node's transaction pool has a floor. A block producer can include transactions at price 0.
 - Private transactions must have gas price 0, so SmiloPay does not limit them. An Autonity chain which takes them needs a minimum gas price of 0. A chain with `londonBlock` mines no private transaction: a price of 0 is below the base fee (#290).
 
+## Private transactions
+
+Only the parties of a private transaction have its payload, and every node has to agree on the block: the public state, the receipts and the gas used.
+
+- **Gas price and value are 0.** A block with a private transaction which has either is not valid.
+- **Block gas:** a private transaction takes the intrinsic gas of its public data (the hash of the payload) from the gas limit of the block, on every node. It adds nothing to the gas used of the header and of the receipts: its public receipt has a gas used of 0.
+- **The public state:** the payload can read it. It can not write it: storage, logs, creation, self-destruct and sending coin fail inside the execution, and whatever else it does to the public state is undone. The nonce of the sender changes. The fee of 0 touches the accounts as the fee of any transaction does: from EIP-158 an empty account which is touched is deleted, and on a chain without it an account of 0 is made for the block producer.
+- **A node without a vault,** or whose vault does not answer, takes the same blocks as the others. Its private state does not have the transaction.
+
 ## Simulated calls (`eth_call`, `eth_simulateV1`)
 
 A simulated call runs the same state transition as a transaction, so it pays in SmiloPay like one and gets the same gas used as `eth_call`.
@@ -60,6 +69,7 @@ A simulated call runs the same state transition as a transaction, so it pays in 
 
 - Before `v1.9.7.4` a Sport chain with refunds destroyed the coin deposit of unused gas, no chain gave back SmiloPay for unused gas, and a block could carry a private transaction with a gas price, which splits the chain.
 - Blocks made before these changes don't replay to the same state.
+- Before `v1.17.11.27` the nodes of a network could disagree about a block with a private transaction, and one from any account could stop the chain: the gas it took from the block depended on the vault of the node, and a public contract which it called could send coin on the nodes of the parties only. A block which carries a private transaction with a value is no longer valid. A block in which a payload had changed the public state, which only the parties could accept, replays to another state root: such a chain can not be synced with this release.
 - Before `v1.17.11.26` the miner of an Istanbul or SportDAO chain with the Autonity contract did not share the fees, while every import does: with more than one validator, no node imported a block with a fee from another one. A chain of one validator went on, because a validator stores the state which it built: its blocks with fees still can't be imported by any node, so another node can't sync them.
 
 ## Staking with the contracts of 0.10.1 and 0.12.0
