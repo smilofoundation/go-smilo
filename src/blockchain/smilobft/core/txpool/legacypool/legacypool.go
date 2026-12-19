@@ -599,7 +599,8 @@ func (pool *LegacyPool) Pending(filter txpool.PendingFilter) map[common.Address]
 		// If the miner requests tip enforcement, cap the lists now
 		if filter.MinTip != nil && !pool.locals.contains(addr) {
 			for i, tx := range txs {
-				if tx.EffectiveGasTipIntCmp(filter.MinTip, filter.BaseFee) < 0 {
+				// a private transaction has no gas price: the tip of the miner is not for it
+				if !tx.IsPrivate() && tx.EffectiveGasTipIntCmp(filter.MinTip, filter.BaseFee) < 0 {
 					txs = txs[:i]
 					break
 				}
