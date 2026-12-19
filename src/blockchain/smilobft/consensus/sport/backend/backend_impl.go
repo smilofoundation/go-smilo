@@ -189,10 +189,17 @@ func (sb *backend) Verify(proposal sport.BlockProposal) (time.Duration, error) {
 	err := sb.VerifyHeader(sb.chain, block.Header(), false)
 	// ignore errEmptyCommittedSeals error because we don't have the committed seals yet
 	if err == nil || err == errEmptyCommittedSeals {
-		return 0, nil
+		// The block executes to what its header says, as an import will ask: otherwise a quorum could commit a block
+		// which no node can insert.
+		chain, ok := sb.chain.(*core.BlockChain)
+		if !ok {
+			return 0, errNoBlockChain
+		}
+		_, err := chain.ExecuteProposal(block, nil)
+		return 0, err
 	} else if err == consensus.ErrFutureBlock {
 		sb.logger.Error("Invalid proposal, consensus.ErrFutureBlock %v", proposal)
-		return time.Unix(int64(block.Header().Time), 0).Sub(now()), consensus.ErrFutureBlock
+		return reproposal.FutureDelay(block.Time(), now()), consensus.ErrFutureBlock
 	}
 	return 0, err
 }

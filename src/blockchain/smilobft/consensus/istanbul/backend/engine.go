@@ -17,6 +17,7 @@
 package backend
 
 import (
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"bytes"
@@ -146,7 +147,7 @@ func (sb *Backend) verifyHeader(chain consensus.ChainReader, header *types.Heade
 	}
 
 	// Don't waste time checking blocks from the future
-	if big.NewInt(int64(header.Time)).Cmp(big.NewInt(now().Unix())) > 0 {
+	if header.Time > uint64(now().Unix()) {
 		log.Warn("$$$ Don't waste time checking blocks from the future, ", "header.Time", header.Time, "now().Unix()", now().Unix())
 		return consensus.ErrFutureBlock
 	}
@@ -531,7 +532,7 @@ func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 		sb.logger.Error("Seal, Bail out ErrUnknownAncestor")
 		return nil, consensus.ErrUnknownAncestor
 	}
-	block, err := sb.updateBlock(block)
+	block, err := sb.updateBlock(reproposal.FaultyProposal(block))
 	if err != nil {
 		sb.logger.Error("seal error updateBlock", "err", err.Error())
 		return nil, err

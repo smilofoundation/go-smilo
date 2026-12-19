@@ -5,6 +5,7 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/state"
@@ -23,7 +24,8 @@ func Execute(bc *core.BlockChain, header *types.Header, parentRoot common.Hash, 
 	if header.BaseFee != nil {
 		price.Set(header.BaseFee)
 	}
-	tx, err := types.SignTx(LogTx(0, times, price), types.LatestSigner(bc.Config()), key)
+	nonce := statedb.GetNonce(crypto.PubkeyToAddress(key.PublicKey))
+	tx, err := types.SignTx(LogTx(nonce, times, price), types.LatestSigner(bc.Config()), key)
 	if err != nil {
 		return nil, nil, nil, err
 	}

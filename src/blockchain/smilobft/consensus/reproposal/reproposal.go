@@ -4,6 +4,7 @@ package reproposal
 
 import (
 	"errors"
+	"time"
 
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/trie"
@@ -71,4 +72,12 @@ func Clean(block *types.Block) (*types.Block, error) {
 		return nil, err
 	}
 	return block.WithSeal(header), nil
+}
+
+// FutureDelay is how long a proposal whose time is ahead of the clock waits before it is looked at again. The time is
+// the proposer's: as an int64 one which no clock reaches is a time in the past, the delay is negative, and the proposal
+// would be handled again at once, over and over.
+func FutureDelay(blockTime uint64, now time.Time) time.Duration {
+	const far = 1 << 40 // about 34 thousand years; Sub saturates
+	return time.Unix(int64(min(blockTime, far)), 0).Sub(now)
 }

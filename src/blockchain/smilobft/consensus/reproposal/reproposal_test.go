@@ -3,6 +3,7 @@ package reproposal
 import (
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/assert"
@@ -135,5 +136,20 @@ func TestCheckSize(t *testing.T) {
 		block := types.NewBlock(header, &types.Body{Transactions: types.Transactions{tx}}, nil, trie.NewStackTrie(nil))
 		assert.Equal(t, c.ok, CheckSize(block) == nil, "size %v", block.Size())
 		assert.Equal(t, c.ok, CheckBody(block) == nil, "body, size %v", block.Size())
+	}
+}
+
+// The delay of a proposal of the future is never one in the past, whatever time its proposer wrote.
+func TestFutureDelay(t *testing.T) {
+	now := time.Unix(1000, 0)
+	for at, want := range map[uint64]time.Duration{1001: time.Second, 1000: 0, 990: -10 * time.Second} {
+		if got := FutureDelay(at, now); got != want {
+			t.Errorf("time %d: %v, want %v", at, got, want)
+		}
+	}
+	for _, at := range []uint64{1 << 40, 1<<63 - 1, 1 << 63, 1<<64 - 1} {
+		if got := FutureDelay(at, now); got < 24*365*time.Hour {
+			t.Errorf("time %d: %v", at, got)
+		}
 	}
 }

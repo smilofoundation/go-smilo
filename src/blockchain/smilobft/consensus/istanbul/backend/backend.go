@@ -286,47 +286,22 @@ func (sb *Backend) Verify(proposal istanbul.Proposal) (time.Duration, error) {
 	err := sb.VerifyHeader(sb.blockchain, block.Header(), false)
 	// ignore errEmptyCommittedSeals error because we don't have the committed seals yet
 	if err == nil || err == types.ErrEmptyCommittedSeals {
-		// the current blockchain state is synchronised with Istanbul's state
-		// and we know that the proposed block was mined by a valid validator
 		header := block.Header()
-		//We need at this point to process all the transactions in the block
-		//in order to extract the list of the next validators and validate the extradata field
+		// The block executes to what its header says, as an import will ask: otherwise a quorum could commit a block
+		// which no node can insert.
+		state, err := sb.blockchain.ExecuteProposal(block, sb.vmConfig)
+		if err != nil {
+			return 0, err
+		}
+		// ... and the validators in the extra data are the ones of the contract after the block
 		var validators []common.Address
-		var err error
 		if header.Number.Uint64() > 1 {
-
-			state, vaultstate, _ := sb.blockchain.State()
-			state = state.Copy() // copy the state, we don't want to save modifications
-			gp := new(core.GasPool).AddGas(block.GasLimit())
-			usedGas := new(uint64)
-			// blockchain.Processor().Process() would have been a better choice but it calls back Finalize()
-			var receipts types.Receipts
-			for i, tx := range block.Transactions() {
-				state.SetTxContext(tx.Hash(), i)
-				// Might be vulnerable to DoS Attack depending on gaslimit
-				// Todo : Double check
-				receipt, _, err := core.ApplyTransaction(sb.blockchain.Config(), sb.blockchain, nil,
-					gp, state, vaultstate, header, tx, usedGas, *sb.vmConfig)
-
-				if err != nil {
-					return 0, err
-				}
-				receipts = append(receipts, receipt)
-			}
-			// this Verify does not call ValidateState, which has the rule for every other engine
-			if err := core.CheckReceiptsSize(sb.blockchain.Config(), header.Number, receipts); err != nil {
-				return 0, err
-			}
-
 			validators, err = sb.blockchain.GetAutonityContract().ContractGetValidators(sb.blockchain, header, state)
-			if err != nil {
-				return 0, err
-			}
 		} else {
 			validators, err = sb.retrieveSavedValidators(1, sb.blockchain) //genesis block and block #1 have the same validators
-			if err != nil {
-				return 0, err
-			}
+		}
+		if err != nil {
+			return 0, err
 		}
 		istanbulExtra, _ := types.ExtractBFTHeaderExtra(header)
 
@@ -364,7 +339,7 @@ func (sb *Backend) Verify(proposal istanbul.Proposal) (time.Duration, error) {
 
 		return 0, nil
 	} else if err == consensus.ErrFutureBlock {
-		return time.Unix(int64(block.Header().Time), 0).Sub(now()), consensus.ErrFutureBlock
+		return reproposal.FutureDelay(block.Time(), now()), consensus.ErrFutureBlock
 	}
 	return 0, err
 }
