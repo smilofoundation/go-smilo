@@ -91,10 +91,7 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 
 	var contractMinGasPrice = new(big.Int)
 	if (p.bc.Config().Istanbul != nil || p.bc.Config().SportDAO != nil) && p.autonityContract != nil {
-		minGasPrice, err := p.autonityContract.GetMinimumGasPrice(block.Header(), statedb)
-		if err == nil {
-			contractMinGasPrice.SetUint64(minGasPrice)
-		}
+		contractMinGasPrice = minGasPrice(p.bc.Config(), p.autonityContract, block.Header(), statedb)
 	} else if p.bc.Config().ZBFT != nil {
 		// a ZBFT chain has no minimum base fee of a contract: the pool and the config of the chain say what a transaction pays
 	} else if p.bc.Config().Tendermint != nil && p.protocolContracts != nil {
@@ -201,7 +198,7 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 		return nil, nil, nil, 0, nil, nil, errors.New("block has a requests hash before the Prague fork")
 	}
 	if (p.bc.chainConfig.Istanbul != nil || p.bc.chainConfig.SportDAO != nil) && p.autonityContract != nil {
-		err := p.autonityContract.ApplyPerformRedistribution(block.Transactions(), receipts, block.Header(), statedb)
+		err := redistributeFees(p.bc.Config(), p.autonityContract, block.Header(), block.Transactions(), receipts, statedb)
 		if err != nil {
 			log.Error("Could not ApplyPerformRedistribution on smart contract, ", "err", err)
 			return nil, nil, nil, 0, nil, nil, err

@@ -107,6 +107,7 @@ type Work struct {
 	contractsConfig *types.ContractsConfig // the contracts config of the new block (Tendermint chains)
 
 	header        *types.Header
+	minGasPrice   *big.Int // the lowest gas price of the Autonity contract (zero if the chain has no such rule)
 	txs           []*types.Transaction
 	receipts      []*types.Receipt
 	vaultReceipts []*types.Receipt
@@ -600,6 +601,8 @@ func (self *worker) makeWork(parent *types.Block, header *types.Header) (*Work, 
 		work.family.Add(ancestor.Hash())
 		work.ancestors.Add(ancestor.Hash())
 	}
+	// the lowest gas price of the Autonity contract, which an import holds every transaction of the block to
+	work.minGasPrice = self.chain.ContractMinGasPrice(header, work.state)
 	// EIP-4788: the beacon root of the parent goes to the beacon roots contract, before any transaction
 	processBeaconRoot(self.chain, self.chainConfig, header, work.state)
 	// EIP-2935: the hash of the parent goes to the history storage contract, before any transaction (Prague)
@@ -718,6 +721,12 @@ func (self *worker) commitNewWork(timestamp int64) {
 	for _, hash := range badUncles {
 		delete(self.possibleUncles, hash)
 	}
+	// An Istanbul or SportDAO chain redistributes the fees of the block out of the Autonity contract, as an import does:
+	// without it the state root of the block is not the one which the other validators compute.
+	if err := self.chain.RedistributeFees(header, work.txs, work.receipts, work.state); err != nil {
+		log.Error("Failed to redistribute the fees of the block for sealing", "number", header.Number, "err", err)
+		return
+	}
 	log.Debug("****************** worker.commitNewWork, Create the new block to seal with the consensus engine", "txs", len(work.txs))
 	// The block of a Shanghai chain has an empty list of withdrawals: no engine of go-smilo pays any
 	var withdrawals []*types.Withdrawal
@@ -823,6 +832,12 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 		if tx.Protected() && !env.chainConfig.IsEIP155(env.header.Number) && !tx.IsPrivate() {
 			log.Trace("Ignoring replay protected transaction", "hash", tx.Hash(), "eip155", env.chainConfig.EIP155Block)
 
+			txs.Pop()
+			continue
+		}
+		if env.minGasPrice != nil && tx.GasPrice().Cmp(env.minGasPrice) < 0 {
+			// a block with it is refused by every node which imports it; the next ones of the account wait for it
+			log.Trace("Transaction below the minimum gas price of the contract", "hash", tx.Hash(), "price", tx.GasPrice(), "minimum", env.minGasPrice)
 			txs.Pop()
 			continue
 		}
