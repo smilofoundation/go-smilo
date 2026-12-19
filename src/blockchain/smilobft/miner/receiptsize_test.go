@@ -183,3 +183,23 @@ func TestPrivateTransactionWithLargeReceiptIsUndone(t *testing.T) {
 	require.Empty(t, env.vaultReceipts)
 	require.Equal(t, tx.Gas(), env.discardedGas, "the whole gas limit of a private transaction counts as thrown away")
 }
+
+// The estimate before a transaction is finalised is not below the receipt which it gets.
+func TestLogsSizeCoversTheReceipt(t *testing.T) {
+	logs := []*types.Log{{Address: common.Address{1}, Topics: []common.Hash{{1}, {2}}, Data: make([]byte, 70000)}}
+	for _, r := range []*types.Receipt{
+		types.NewReceipt(make([]byte, 32), false, 1<<60),
+		{Type: types.BlobTxType, Status: types.ReceiptStatusSuccessful, CumulativeGasUsed: 1 << 60},
+	} {
+		r.Logs = logs
+		r.Bloom = types.CreateBloom(r)
+		actual, err := receiptSize(r, nil)
+		require.NoError(t, err)
+		for name, pair := range map[string][2][]*types.Log{"public": {logs, nil}, "private": {nil, logs}} {
+			estimate, err := logsSize(1<<60, pair[0], pair[1])
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, estimate, actual, name)
+			require.Less(t, estimate, actual+100, name)
+		}
+	}
+}

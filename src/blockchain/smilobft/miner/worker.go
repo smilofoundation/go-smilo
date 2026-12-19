@@ -31,10 +31,10 @@ import (
 
 	mapset "github.com/deckarep/golang-set"
 	"github.com/ethereum/go-ethereum/common"
-	lru "github.com/hashicorp/golang-lru"
-	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/ethereum/go-ethereum/event"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/rlp"
+	lru "github.com/hashicorp/golang-lru"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/core"
@@ -903,48 +903,51 @@ func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, c
 		snap      = env.state.Snapshot()
 		vaultSnap = env.privateState.Snapshot()
 		gasLeft   = gp.Gas()
-		gasUsed   = env.header.GasUsed
-		saved     *state.StateDB
-		savedPriv *state.StateDB
+		ran       uint64 // the gas of an execution which the check refused
+		needs     uint64 // what its receipt takes
 	)
-	// The snapshots above are gone once a transaction is applied, and its receipt is only known then. A byte of a log costs
-	// params.LogDataGas gas: only a transaction with that much gas for the room which is left can go over it, and only for
-	// one of those the state is copied. The kilobyte is for what a receipt has besides its logs.
-	if tx.Gas()/params.LogDataGas+1024 > maxBlockReceiptBytes-env.receiptBytes {
-		// An execution which is thrown away is paid by nobody, so there is a bound: a transaction which did not fit an empty
-		// block is not executed again, and a build throws away no more than the gas of a block before it stops trying the
-		// ones which may not fit.
-		if env.discardedGas >= env.header.GasLimit || env.neverFit != nil && env.neverFit.Contains(tx.Hash()) {
-			return errReceiptsFull, nil
+	// An execution which is thrown away is paid by nobody, so there is a bound: a transaction which did not fit an empty
+	// block is not executed again, and a build throws away no more than the gas of a block before it stops trying the
+	// ones which may not fit (a byte of a log costs params.LogDataGas gas; the kilobyte is for the rest of a receipt).
+	if tx.Gas()/params.LogDataGas+1024 > maxBlockReceiptBytes-env.receiptBytes &&
+		(env.discardedGas >= env.header.GasLimit || env.neverFit != nil && env.neverFit.Contains(tx.Hash())) {
+		return errReceiptsFull, nil
+	}
+	// The receipt is measured before the transaction is finalised, while it can still be undone. The gas of the block is
+	// counted with what is not refunded yet, so the estimate is not below the receipt.
+	check := func(usedGas uint64, public, private []*types.Log) error {
+		size, err := logsSize(env.header.GasUsed+usedGas, public, private)
+		if err != nil {
+			return err
 		}
-		saved, savedPriv = env.state.Copy(), env.privateState.Copy()
+		if env.receiptBytes+size > maxBlockReceiptBytes {
+			ran, needs = usedGas, size
+			return errReceiptsFull
+		}
+		return nil
 	}
 
-	receipt, vaultReceipt, err := core.ApplyTransaction(env.chainConfig, bc, &coinbase, gp, env.state, env.privateState, env.header, tx, &env.header.GasUsed, vm.Config{})
+	receipt, vaultReceipt, err := core.ApplyTransactionChecked(env.chainConfig, bc, &coinbase, gp, env.state, env.privateState, env.header, tx, &env.header.GasUsed, vm.Config{}, check)
 	if err != nil {
 		env.state.RevertToSnapshot(snap)
 		env.privateState.RevertToSnapshot(vaultSnap)
 		// the gas of a transaction which is not included is given back to the block (go-ethereum 1.11.3, #26...)
 		gp.SetGas(gasLeft)
+		if errors.Is(err, errReceiptsFull) {
+			if tx.IsPrivate() {
+				ran = tx.Gas() // a private transaction is charged only what its hash costs, whatever it ran
+			}
+			env.discardedGas += ran
+			if needs > maxBlockReceiptBytes && env.neverFit != nil {
+				env.neverFit.Add(tx.Hash(), nil)
+				log.Warn("A transaction can not be mined: its receipt is larger than what a block may have", "hash", tx.Hash(), "size", needs, "limit", maxBlockReceiptBytes)
+			}
+		}
 		return err, nil
 	}
 	size, err := receiptSize(receipt, vaultReceipt)
 	if err != nil {
 		return err, nil
-	}
-	if saved != nil && env.receiptBytes+size > maxBlockReceiptBytes {
-		env.state, env.privateState, env.header.GasUsed = saved, savedPriv, gasUsed
-		gp.SetGas(gasLeft)
-		if vaultReceipt != nil {
-			env.discardedGas += tx.Gas() // a private transaction is charged only what its hash costs, whatever it ran
-		} else {
-			env.discardedGas += receipt.GasUsed
-		}
-		if size > maxBlockReceiptBytes && env.neverFit != nil {
-			env.neverFit.Add(tx.Hash(), nil)
-			log.Warn("A transaction can not be mined: its receipt is larger than what a block may have", "hash", tx.Hash(), "size", size, "limit", maxBlockReceiptBytes)
-		}
-		return errReceiptsFull, nil
 	}
 	env.receiptBytes += size
 	if sidecar != nil {
@@ -965,6 +968,20 @@ func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, c
 		env.vaultReceipts = append(env.vaultReceipts, vaultReceipt)
 	}
 	return nil, logs
+}
+
+// logsSize is at least what the receipt of a transaction with these logs takes: the logs of the private receipt when they
+// are the larger, the longest form of a receipt, and room for the state root which receipts had before Byzantium.
+func logsSize(cumulativeGas uint64, public, private []*types.Log) (uint64, error) {
+	var largest uint64
+	for _, logs := range [][]*types.Log{public, private} {
+		size, _, err := rlp.EncodeToReader(&types.Receipt{Type: types.DynamicFeeTxType, Status: types.ReceiptStatusSuccessful, CumulativeGasUsed: cumulativeGas, Logs: logs})
+		if err != nil {
+			return 0, err
+		}
+		largest = max(largest, uint64(size))
+	}
+	return largest + 40, nil
 }
 
 // receiptSize is what the receipt of a transaction takes in the receipts of its block. A node which is a party to a private
