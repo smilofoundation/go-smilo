@@ -115,7 +115,7 @@ func (s *scene) qc(b *types.Block, view uint64, signers ...int) *types.MonadQC {
 // block is the block of the leader of the view, on the parent, with the QC of it.
 func (s *scene) block(parent *types.Block, view uint64, qc *types.MonadQC) *types.Block {
 	leader := int(view % uint64(len(s.h.hosts)))
-	header := &types.Header{ParentHash: parent.Hash(), Number: new(big.Int).Add(parent.Number(), big.NewInt(1)), GasLimit: 1, Root: parent.Root(),
+	header := &types.Header{ParentHash: parent.Hash(), Number: new(big.Int).Add(parent.Number(), big.NewInt(1)), GasLimit: parent.GasLimit(), Root: parent.Root(),
 		Coinbase: s.h.addrs[leader], MixDigest: types.MonadDigest, TxHash: types.EmptyTxsHash, Difficulty: big.NewInt(1), UncleHash: nilUncleHash, Time: parent.Time(),
 		Extra: make([]byte, types.BFTExtraVanity)}
 	extra := &types.MonadExtra{BlockView: view, QC: qc}

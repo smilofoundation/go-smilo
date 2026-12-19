@@ -62,7 +62,7 @@ func TestLockOfTheSameRound(t *testing.T) {
 	s.votes()
 	other := s.block(s.h.genesis, 1, s.qc(s.h.genesis, 0), nil)
 	header := other.Header()
-	header.GasLimit = 7
+	header.GasLimit += 7
 	other = s.reseal(header, 1)
 	require.NoError(t, s.rec.StoreBlock(other))
 	require.NotEqual(t, b[0].Hash(), other.Hash())

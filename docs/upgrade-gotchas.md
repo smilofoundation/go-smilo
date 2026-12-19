@@ -657,3 +657,11 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 ### A proposal block is at most 9 MiB (v1.17.11.24)
 
 - **Upgrade all validators together, at a time with few pending transactions.** No engine of this release takes a proposal block above 9 MiB (`reproposal.MaxProposalSize`). The miner of an earlier release has no byte limit and, under a flood of large transactions, can build a block of 9 to 10 MiB. A validator of this release refuses it as a proposal (it still imports it once committed). A set which mixes releases can lose rounds at such a height, and a height where such a block already holds a certificate or a lock may not be completed by this release.
+
+### The header of a block of a BFT engine is bounded by its parent (v1.17.11.29)
+
+- **A new BFT engine calls `eip1559.VerifyBFTGasHeader(config, parent, header)`** where it verifies a header, and shows it with `headertest.Rules` in its tests. Executing a block proves its gas used, state and receipts; nothing but the header rules bounds the gas limit and the base fee, and a London block without a base fee panics in the state transition.
+- **The gas limit of the miner and the check share `misc.GasLimitRange`.** `core.CalcGasLimitMin` used to jump: to the minimum of the chain (180 million) from a low genesis when `--miner.gastarget` was at or below it, and up to `--miner.gaslimit` when that was below the computed limit. A port of the gas limit code has to keep the clamp.
+- **The floor of 180 million holds only once a chain is there.** As a plain rule (go-ethereum's `VerifyGaslimit` with `ChainConfig.MinGasLimit`) it refuses every block of a Smilo chain whose genesis is below it: London Tendermint and ZBFT chains did that before this release.
+- **Hand made test chains** need real gas limits: a genesis with a limit of 0 has no valid child.
+- **The coinbase is where the block reward goes** (Sport, Istanbul, SportDAO), not where the fees go: the fees follow `engine.Author`, the signer. Sport also writes its votes there, and a drop vote (nonce 0) is indistinguishable from no vote, so its coinbase can not be bound to the signer.

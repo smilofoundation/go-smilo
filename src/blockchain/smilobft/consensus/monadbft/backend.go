@@ -34,6 +34,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
+	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	"go-smilo/src/blockchain/smilobft/consensus/safetyfile"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -228,6 +229,10 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 		return errInvalidTimestamp
 	}
 	if err := misc.VerifyBFTCancunHeader(chain.Config(), parent, header); err != nil {
+		return err
+	}
+	// gas limit, gas used and base fee
+	if err := eip1559.VerifyBFTGasHeader(chain.Config(), parent, header); err != nil {
 		return err
 	}
 	// the QC: of the parent, valid, of a view which is not below the one the parent was made in (it can be above: the proposal of

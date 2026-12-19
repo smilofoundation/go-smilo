@@ -20,6 +20,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core/tracing"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
+	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	"bytes"
 	"context"
 	"errors"
@@ -68,6 +69,8 @@ var (
 	errInvalidMixDigest = errors.New("invalid Istanbul mix digest")
 	// errInvalidNonce is returned if a block's nonce is invalid
 	errInvalidNonce = errors.New("invalid nonce")
+	// errInvalidCoinbase is returned for a block whose coinbase, which gets the block reward, can not be it
+	errInvalidCoinbase = errors.New("invalid coinbase")
 	// errInvalidUncleHash is returned if a block contains an non-empty uncle list.
 	errInvalidUncleHash = errors.New("non empty uncle hash")
 	// errInconsistentValidatorSet is returned if the validator set is inconsistent
@@ -204,6 +207,10 @@ func (sb *Backend) verifyCascadingFields(chain consensus.ChainReader, header *ty
 	if err := misc.VerifyBFTCancunHeader(chain.Config(), parent, header); err != nil {
 		return err
 	}
+	// gas limit, gas used and base fee
+	if err := eip1559.VerifyBFTGasHeader(chain.Config(), parent, header); err != nil {
+		return err
+	}
 
 	if err := sb.verifySigner(chain, header, parents); err != nil {
 		return err
@@ -267,6 +274,10 @@ func (sb *Backend) verifySigner(chain consensus.ChainReader, header *types.Heade
 
 	for i := range validators {
 		if validators[i] == signer {
+			// the block reward goes to the coinbase: the proposer itself (Prepare)
+			if header.Coinbase != signer {
+				return errInvalidCoinbase
+			}
 			return nil
 		}
 	}

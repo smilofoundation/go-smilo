@@ -17,6 +17,7 @@
 package core
 
 import (
+	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/triedb"
 	"runtime"
 	"testing"
@@ -244,11 +245,52 @@ func TestCalcGasLimitMin(t *testing.T) {
 	if got := CalcGasLimitMin(params.EthereumMinGasLimit, 0, parent, 0, free); got >= parent || got < params.EthereumMinGasLimit {
 		t.Errorf("an ethereum chain steps down from 30 million: %d", got)
 	}
-	if got := CalcGasLimit(0, parent, 0, free); got != params.MinGasLimit {
-		t.Errorf("a go-smilo chain is raised to its floor: %d, want %d", got, params.MinGasLimit)
+	if got, step := CalcGasLimit(0, parent, 0, free), uint64(parent/params.GasLimitBoundDivisor-1); got != parent+step {
+		t.Errorf("a go-smilo chain goes towards its floor by one step: %d, want %d", got, parent+step)
 	}
 	cfg := &params.ChainConfig{NoSmiloPay: true}
 	if cfg.MinGasLimit() != params.EthereumMinGasLimit || (&params.ChainConfig{}).MinGasLimit() != params.MinGasLimit {
 		t.Error("the floor follows the chain config")
+	}
+}
+
+// Whatever the miner is told, the gas limit it takes for a block is one which the header check of the BFT engines
+// takes (and go-ethereum's, above the minimum of the chain).
+func TestCalcGasLimitMinIsNeverRefused(t *testing.T) {
+	limits := []uint64{1024, 2047, 4000, 5000, 5001, 8_000_000, 30_000_000, params.MinGasLimit - 1, params.MinGasLimit,
+		params.MinGasLimit + 1, 190_000_000, 230_000_000, 0x20000000, 1 << 40}
+	for _, config := range []*params.ChainConfig{{}, {NoSmiloPay: true}} {
+		for _, parent := range limits {
+			lowest, highest, ok := misc.GasLimitRange(config.MinGasLimit(), parent)
+			if !ok {
+				t.Fatalf("no range for %d", parent)
+			}
+			for _, used := range []uint64{0, parent / 2, parent} {
+				for _, floor := range append([]uint64{0}, limits...) {
+					for _, ceil := range append([]uint64{0, ^uint64(0) >> 1}, limits...) {
+						got := CalcGasLimitMin(config.MinGasLimit(), used, parent, floor, ceil)
+						if got < lowest || got > highest {
+							t.Fatalf("min %d, parent %d, used %d, floor %d, ceil %d: %d is outside %d to %d",
+								config.MinGasLimit(), parent, used, floor, ceil, got, lowest, highest)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// A chain whose genesis is below the minimum of the chain gets there, step by step.
+func TestCalcGasLimitMinClimbsToTheMinimum(t *testing.T) {
+	limit := uint64(30_000_000)
+	for i := 0; i < 2000 && limit < params.MinGasLimit; i++ {
+		next := CalcGasLimit(0, limit, 0, ^uint64(0)>>1)
+		if next <= limit {
+			t.Fatalf("block %d: the gas limit does not grow: %d after %d", i, next, limit)
+		}
+		limit = next
+	}
+	if limit != params.MinGasLimit {
+		t.Fatalf("the gas limit is %d, want %d", limit, params.MinGasLimit)
 	}
 }

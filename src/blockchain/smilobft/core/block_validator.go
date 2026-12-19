@@ -30,6 +30,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/params"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/trie"
 )
 
@@ -241,6 +242,12 @@ func CalcGasLimitMin(minGasLimit, parentGasUsed, parentGasLimit, gasFloor, gasCe
 		if limit < gasCeil {
 			limit = gasCeil
 		}
+	}
+
+	// One block moves the limit by a bounded step, whatever the minimum, the floor and the ceiling say: a header
+	// which jumps to them is refused (misc.GasLimitRange).
+	if lowest, highest, ok := misc.GasLimitRange(minGasLimit, parentGasLimit); ok {
+		limit = min(max(limit, lowest), highest)
 	}
 
 	return limit

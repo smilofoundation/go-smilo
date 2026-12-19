@@ -39,3 +39,22 @@ func VerifyGaslimit(config *params.ChainConfig, parentGasLimit, headerGasLimit u
 	}
 	return nil
 }
+
+// GasLimitRange is the lowest and the highest gas limit which the child of a block with parentGasLimit can have
+// under a BFT engine: the limit moves by less than parentGasLimit/1024 in one block, as on Ethereum. It does not go
+// below Ethereum's minimum, nor below minGasLimit (params.ChainConfig.MinGasLimit), once it is there: a chain
+// which starts below, with a low limit in the genesis, climbs step by step. A parent below the divisor has no
+// valid child (ok is false), as under VerifyGaslimit.
+func GasLimitRange(minGasLimit, parentGasLimit uint64) (lowest, highest uint64, ok bool) {
+	if parentGasLimit < params.GasLimitBoundDivisor {
+		return 0, 0, false
+	}
+	step := parentGasLimit/params.GasLimitBoundDivisor - 1
+	lowest, highest = parentGasLimit-step, parentGasLimit+step
+	for _, floor := range []uint64{params.EthereumMinGasLimit, minGasLimit} {
+		if parentGasLimit >= floor && lowest < floor {
+			lowest = floor
+		}
+	}
+	return lowest, highest, true
+}

@@ -47,7 +47,7 @@ func signed(t *testing.T, b *Backend, parent *types.Block, mutate func(*types.He
 	header := &types.Header{
 		ParentHash: parent.Hash(), Number: new(big.Int).Add(parent.Number(), big.NewInt(1)), Time: parent.Time() + 1,
 		Coinbase: b.address, MixDigest: types.RaftDigest, Difficulty: big.NewInt(1), UncleHash: nilUncleHash,
-		Extra: make([]byte, types.RaftExtraVanity+types.RaftExtraSeal), GasLimit: 1,
+		Extra: make([]byte, types.RaftExtraVanity+types.RaftExtraSeal), GasLimit: parent.GasLimit(),
 	}
 	if mutate != nil {
 		mutate(header)
@@ -141,7 +141,7 @@ func TestApplyRules(t *testing.T) {
 	assert.Equal(t, b1.Hash(), c.head().Hash())
 	// the same block again, and another block at its height: skipped, the head does not move
 	require.NoError(t, applyTo(t, b, b1, nil))
-	rival := signed(t, b, g, func(h *types.Header) { h.GasLimit = 7 })
+	rival := signed(t, b, g, func(h *types.Header) { h.GasLimit += 7 })
 	require.NoError(t, applyTo(t, b, rival, nil))
 	assert.Equal(t, b1.Hash(), c.head().Hash())
 	// above the head by one, on another parent: dropped
@@ -375,7 +375,7 @@ func TestSealReturnsWhenTheHeadIsPast(t *testing.T) {
 	parent := m.chain.head()
 	blk := signed(t, m.b, parent, nil)
 	require.NoError(t, m.insert(blk))
-	got, err := m.b.Seal(stubChain{c: m.chain}, signed(t, m.b, parent, func(h *types.Header) { h.GasLimit = 3 }), nil)
+	got, err := m.b.Seal(stubChain{c: m.chain}, signed(t, m.b, parent, func(h *types.Header) { h.GasLimit += 3 }), nil)
 	assert.NoError(t, err)
 	assert.Nil(t, got, "Seal never gives a block to the miner: the log decides")
 	// it ends with the stop channel too

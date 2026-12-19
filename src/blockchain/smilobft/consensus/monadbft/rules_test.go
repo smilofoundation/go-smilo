@@ -44,7 +44,7 @@ func TestVoteGoesToTwoLeaders(t *testing.T) {
 	// a block of the same view by the same leader (an equivocation) is not voted for either
 	other := s.block(s.h.genesis, 1, s.genesisQC())
 	h := other.Header()
-	h.GasLimit = 9
+	h.GasLimit += 9
 	ex, _ := types.ExtractMonadExtra(h)
 	ex.Seal = nil
 	require.NoError(t, types.SetMonadExtra(h, ex))
@@ -296,7 +296,7 @@ func TestNoEndorsementRules(t *testing.T) {
 	// another block of view 2 which this validator did not vote for (the leader of view 2 equivocated)
 	other := s.block(hp.blocks[1], 2, hp.qcs[1])
 	h := other.Header()
-	h.GasLimit = 7
+	h.GasLimit += 7
 	ex, _ := types.ExtractMonadExtra(h)
 	ex.Seal = nil
 	require.NoError(t, types.SetMonadExtra(h, ex))
@@ -343,7 +343,7 @@ func TestNoEndorsementRules(t *testing.T) {
 	s3.votes()
 	other3 := s3.block(hp3.blocks[1], 2, hp3.qcs[1])
 	h3 := other3.Header()
-	h3.GasLimit = 7
+	h3.GasLimit += 7
 	ex3, _ := types.ExtractMonadExtra(h3)
 	ex3.Seal = nil
 	require.NoError(t, types.SetMonadExtra(h3, ex3))

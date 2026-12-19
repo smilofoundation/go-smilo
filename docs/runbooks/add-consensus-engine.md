@@ -38,6 +38,7 @@ The candidates and the research are in the issues of the label `consensus-engine
 - Prerequisites first, in their own commits, each with its tests.
 - The engine in its own package under `consensus/`, selected by a key of the genesis `config`. A new genesis key needs a line in `cmd/geth/testdata/config-keys.txt`.
 - Nothing may change the hash or the RLP of the header or the state root of an existing chain: the golden tests (`core/types/header_golden_test.go`, `genesis_golden_test.go`, `core/state/state_roots_test.go`) pass unchanged.
+- A BFT engine checks the gas limit, gas used and base fee of a header with `eip1559.VerifyBFTGasHeader`, and binds the coinbase to what it pays ([Block limits](../block-limits.md)). Its tests run `headertest.Rules` against its header verification.
 - Messages go over the capability of the engine next to `eth` (`eth/protocols/eth/engine_channel.go`), never on an `eth` message code.
 - Add the engine to `consensus/protocol.go` tables and to `eth/protocol_tables_test.go`.
 

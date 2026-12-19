@@ -31,6 +31,7 @@ import (
 	hsCore "go-smilo/src/blockchain/smilobft/consensus/hotstuff/core"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
+	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/state"
@@ -160,6 +161,10 @@ func (sb *Backend) verifyCascadingFields(chain consensus.ChainReader, header *ty
 	}
 	// the fields of the Cancun fork (EIP-4844, EIP-4788), only from the fork on
 	if err := misc.VerifyBFTCancunHeader(chain.Config(), parent, header); err != nil {
+		return err
+	}
+	// gas limit, gas used and base fee
+	if err := eip1559.VerifyBFTGasHeader(chain.Config(), parent, header); err != nil {
 		return err
 	}
 
