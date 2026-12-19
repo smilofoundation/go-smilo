@@ -2099,7 +2099,7 @@ func setSportDAO(ctx *cli.Context, cfg *ethconfig.Config) {
 		cfg.SportDAO.RequestTimeout = ctx.Uint64(SportDAORequestTimeoutFlag.Name)
 	}
 	if ctx.IsSet(SportDAOBlockPeriodFlag.Name) {
-		cfg.SportDAO.BlockPeriod = ctx.Uint64(SportBlockPeriodFlag.Name)
+		cfg.SportDAO.BlockPeriod = ctx.Uint64(SportDAOBlockPeriodFlag.Name)
 	}
 	if ctx.IsSet(DataDirFlag.Name) {
 		cfg.SportDAO.DataDir = ctx.String(DataDirFlag.Name)

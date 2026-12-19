@@ -587,6 +587,10 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 		if chainConfig.SportDAO.MinFunds != 0 {
 			config.SportDAO.MinFunds = chainConfig.SportDAO.MinFunds
 		}
+		if config.SportDAO.RequestTimeout == 0 {
+			// the node has no default for it: with none every round times out as soon as it starts
+			config.SportDAO.RequestTimeout = sportdao.DefaultConfig.RequestTimeout
+		}
 		if config.SportDAO.MaxTimeout == 0 {
 			config.SportDAO.MaxTimeout = sportdao.DefaultConfig.MaxTimeout
 		}
