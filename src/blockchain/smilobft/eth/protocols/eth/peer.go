@@ -79,9 +79,9 @@ type Peer struct {
 
 	// For receipts which do not fit a message (receipt_parts.go): the capability of the node, once the peer passed the
 	// handshake, and the requests of receipts which may be fetched over it. Protected by lock.
-	parts  *receiptParts
-	wanted map[uint64]wantedReceipts
-	version   uint              // Protocol version negotiated
+	parts   *receiptParts
+	wanted  map[uint64]wantedReceipts
+	version uint // Protocol version negotiated
 
 	head common.Hash // Latest advertised head block hash
 	td   *big.Int    // Latest advertised head block total difficulty
