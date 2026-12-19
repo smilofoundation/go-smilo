@@ -200,3 +200,35 @@ func TestSendRawPrivateTransactionMarksAnUnprotectedOne(t *testing.T) {
 	assert.Error(t, err)
 	assert.Equal(t, sent, len(b.sent))
 }
+
+// pendingTxs is a backend with transactions waiting in its pool.
+type pendingTxs struct {
+	*backendMock
+	pending types.Transactions
+}
+
+func (b pendingTxs) GetPoolTransactions() (types.Transactions, error) { return b.pending, nil }
+
+// eth_resend without privateFor is a public transaction: it does not stand for a private one which waits,
+// whose hash of the vault it would then run as public data.
+func TestResendDoesNotMakeAPrivateTransactionPublic(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	to := common.Address{1}
+	waiting := types.NewTransaction(3, to, new(big.Int), 100000, new(big.Int), []byte{0xaa})
+	waiting.SetPrivate()
+	signed, err := types.SignTx(waiting, types.QuorumPrivateTxSigner{}, key)
+	require.NoError(t, err)
+
+	mock := newBackendMock()
+	mock.config.IsSmilo = true
+	require.NoError(t, mock.setFork("legacy"))
+	api := &TransactionAPI{b: pendingTxs{mock, types.Transactions{signed}}}
+
+	from, nonce, gas, data := crypto.PubkeyToAddress(key.PublicKey), hexutil.Uint64(3), hexutil.Uint64(100000), hexutil.Bytes{0xaa}
+	_, err = api.Resend(context.Background(), TransactionArgs{
+		From: &from, To: &to, Nonce: &nonce, Gas: &gas, Data: &data, GasPrice: new(hexutil.Big),
+	}, nil, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not found")
+}
