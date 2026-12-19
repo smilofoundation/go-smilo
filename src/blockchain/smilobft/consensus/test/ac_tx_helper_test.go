@@ -80,7 +80,7 @@ func (i *interactor) tx(operatorKey *ecdsa.PrivateKey) *transactor {
 	}
 
 	operatorAddress := crypto.PubkeyToAddress(operatorKey.PublicKey)
-	nonce, err := i.client.PendingNonceAt(context.Background(), operatorAddress)
+	nonce, err := nextNonce(i.client, operatorAddress)
 	if err != nil {
 		t.err = err
 		return t
@@ -438,4 +438,19 @@ func (c *caller) getNewContract() ([]byte, string, error) {
 		return err
 	})
 	return byteCode, abi, err
+}
+
+// nextNonce is the nonce of the next transaction of an account. The pool's alone is not enough: the pool of a node which
+// has just imported many blocks at once (a late joiner) can still be at an old head and name a used nonce, which the node
+// then refuses ("nonce too low") or accepts and drops.
+func nextNonce(client *ethclient.Client, account common.Address) (uint64, error) {
+	pending, err := client.PendingNonceAt(context.Background(), account)
+	if err != nil {
+		return 0, err
+	}
+	mined, err := client.NonceAt(context.Background(), account, nil)
+	if err != nil {
+		return 0, err
+	}
+	return max(pending, mined), nil
 }
