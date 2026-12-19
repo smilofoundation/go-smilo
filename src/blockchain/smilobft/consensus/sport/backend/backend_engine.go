@@ -33,6 +33,7 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
 
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/rpc"
 
 	"go-smilo/src/blockchain/smilobft/cmn/etherutils"
@@ -94,6 +95,9 @@ var (
 	// errProposalNotOnHead is returned for a proposal which does not extend the
 	// head of the chain.
 	errProposalNotOnHead = errors.New("the proposed block does not extend the head of the chain")
+
+	// errNoBlockChain is returned when the engine has no chain which can execute a proposal.
+	errNoBlockChain = errors.New("no block chain to execute the proposal on")
 
 	// errWaitTransactions is returned if an empty block is attempted to be sealed
 	// on an instant chain (0 second period). It's important to refuse these as the
@@ -163,7 +167,7 @@ func (sb *backend) verifyHeader(chain consensus.ChainReader, header *types.Heade
 	}
 
 	// Don't waste time checking blocks from the future
-	if big.NewInt(int64(header.Time)).Cmp(big.NewInt(now().Unix())) > 0 {
+	if header.Time > uint64(now().Unix()) {
 		return consensus.ErrFutureBlock
 	}
 
@@ -431,7 +435,7 @@ func (sb *backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 		log.Error("Seal, Bail out ErrUnknownAncestor")
 		return nil, consensus.ErrUnknownAncestor
 	}
-	block, err = sb.updateBlock(parent, block)
+	block, err = sb.updateBlock(parent, reproposal.FaultyProposal(block))
 	if err != nil {
 		log.Error("Seal, Bail out updateBlock", "err", err)
 		return nil, err

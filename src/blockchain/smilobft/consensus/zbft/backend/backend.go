@@ -3,6 +3,7 @@ package backend
 import (
 	"crypto/ecdsa"
 	"errors"
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/params"
 	"math"
 	"reflect"
@@ -495,7 +496,7 @@ func (sb *Backend) VerifyProposal(proposalBlock *types.Block) (time.Duration, er
 
 		return 0, nil
 	} else if errors.Is(err, consensus.ErrFutureBlock) {
-		return time.Unix(int64(proposalBlock.Header().Time), 0).Sub(now()), consensus.ErrFutureBlock
+		return reproposal.FutureDelay(proposalBlock.Time(), now()), consensus.ErrFutureBlock
 	}
 
 	// Here we are considering this proposal invalid because we pruned the parent's state

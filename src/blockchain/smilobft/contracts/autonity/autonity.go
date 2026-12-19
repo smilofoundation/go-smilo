@@ -442,7 +442,13 @@ func (ac *Contract) ApplyPerformRedistribution(transactions types.Transactions, 
 	}
 	blockGas := new(big.Int)
 	for i, tx := range transactions {
-		blockGas.Add(blockGas, new(big.Int).Mul(tx.GasPrice(), new(big.Int).SetUint64(receipts[i].GasUsed)))
+		// What the contract received: with a base fee (London) a transaction pays it and its tip, at most its fee cap. A sum
+		// of the fee caps would be more than the contract has, and the call would revert.
+		price := tx.GasPrice()
+		if header.BaseFee != nil {
+			price = cmn.BigMin(new(big.Int).Add(tx.GasTipCap(), header.BaseFee), tx.GasFeeCap())
+		}
+		blockGas.Add(blockGas, new(big.Int).Mul(price, new(big.Int).SetUint64(receipts[i].GasUsed)))
 	}
 
 	log.Info("execution start ApplyPerformRedistribution", "balance", statedb.GetBalance(ac.Address()), "block", header.Number.Uint64(), "gas", blockGas.Uint64())

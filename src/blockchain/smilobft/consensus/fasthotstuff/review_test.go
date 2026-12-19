@@ -46,17 +46,20 @@ func (s *scene) reblock(b *types.Block, tm uint64) *types.Block {
 // The time of a block is not in the rules of the header, but a validator does not vote for a block which is far ahead of its clock:
 // one block of a leader with the clock of a year ahead would stop the chain (every next leader waits for its time).
 func TestNoVoteForABlockFromTheFuture(t *testing.T) {
-	s := newScene(t, 4)
 	now := time.Now()
-	s.c.cfg.Now = func() time.Time { return now }
-	b1 := s.block(s.h.genesis, 1, s.qc(s.h.genesis, 0), nil)
-	future := s.reblock(b1, uint64(now.Add(24*time.Hour).Unix()))
-	require.NoError(t, s.h.hosts[0].b.verifyHeader(stubChain{h: s.rec.fakeHost}, future.Header(), nil), "the header rules do not look at the clock")
-	s.propose(future)
-	assert.Empty(t, s.votes(), "no vote for a block a day ahead")
-	// the same block of the time of the clock is voted for
-	s.propose(s.reblock(b1, uint64(now.Unix())))
-	assert.Len(t, s.votes(), 1)
+	// a day ahead, and times which are in the past as an int64 or as a time.Time
+	for _, at := range []uint64{uint64(now.Add(24 * time.Hour).Unix()), 1<<63 - 1, 1<<63 + 5, 1<<64 - 1} {
+		s := newScene(t, 4)
+		s.c.cfg.Now = func() time.Time { return now }
+		b1 := s.block(s.h.genesis, 1, s.qc(s.h.genesis, 0), nil)
+		future := s.reblock(b1, at)
+		require.NoError(t, s.h.hosts[0].b.verifyHeader(stubChain{h: s.rec.fakeHost}, future.Header(), nil), "the header rules do not look at the clock")
+		s.propose(future)
+		assert.Empty(t, s.votes(), "no vote for a block of the time %d", at)
+		// the same block of the time of the clock is voted for
+		s.propose(s.reblock(b1, uint64(now.Unix())))
+		assert.Len(t, s.votes(), 1)
+	}
 }
 
 // One validator cannot fill the table of the votes: its second vote in a round counts for nothing, whatever the block.

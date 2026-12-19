@@ -24,6 +24,7 @@ import (
 	"math/big"
 	"time"
 
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/consensus/sportdao/fullnode"
 	"go-smilo/src/blockchain/smilobft/core"
 
@@ -162,7 +163,7 @@ func (sb *Backend) verifyHeader(chain consensus.ChainReader, header *types.Heade
 	}
 
 	// Don't waste time checking blocks from the future
-	if big.NewInt(int64(header.Time)).Cmp(big.NewInt(now().Unix())) > 0 {
+	if header.Time > uint64(now().Unix()) {
 		return consensus.ErrFutureBlock
 	}
 
@@ -322,8 +323,9 @@ func (sb *Backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 	}
 	header.Extra = extra
 
-	// set header's timestamp
-	header.Time = parent.Time + sb.config.BlockPeriod
+	// set header's timestamp. A node makes no two blocks in the same second, also when no period is set (verification
+	// asks only for the configured one, so that a chain which has such blocks still syncs).
+	header.Time = parent.Time + max(sb.config.BlockPeriod, 1)
 	if int64(header.Time) < time.Now().Unix() {
 		header.Time = uint64(time.Now().Unix())
 	}
@@ -391,7 +393,7 @@ func (sb *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-
 		log.Error("Seal, Bail out ErrUnknownAncestor")
 		return nil, consensus.ErrUnknownAncestor
 	}
-	block, err := sb.updateBlock(block)
+	block, err := sb.updateBlock(reproposal.FaultyProposal(block))
 	if err != nil {
 		log.Error("Seal, Bail out updateBlock", "err", err)
 		return nil, err

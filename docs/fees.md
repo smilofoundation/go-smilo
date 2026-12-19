@@ -42,9 +42,10 @@ Only a chain with `pragueTime` in its configuration (after `cancunTime`) has the
 
 ## The lowest gas price
 
-- With an Autonity contract, a block can't carry a transaction below the contract's minimum gas price. For Tendermint with the contract of 0.10.1 that is its minimum base fee (`getMinimumBaseFee`, `minBaseFee` of the genesis): go-smilo has no base fee (London is off), the number is a floor on the gas price.
+- With an Autonity contract, a block can't carry a transaction below the contract's minimum gas price. For Tendermint with the contract of 0.10.1 that is its minimum base fee (`getMinimumBaseFee`, `minBaseFee` of the genesis): go-smilo has no base fee (London is off), the number is a floor on the gas price. A transaction pool checks the minimum when it takes a transaction; one which waits there when the operator raises the minimum stays in the pool and the miner leaves it out.
+- Istanbul and SportDAO share the gas fees at the end of every block (`performRedistribution` of the contract): what the transactions of the block paid for their gas, which with London is below their fee caps. A blob fee goes to the contract too, but is not part of what is shared: it stays there. The contract pays each stake holder with `transfer`, which gives a receiver 2300 gas: a stake holder which is a contract that needs more to receive coin makes the block impossible, and the chain stops.
 - Sport has no such rule: only each node's transaction pool has a floor. A block producer can include transactions at price 0.
-- Private transactions must have gas price 0, so SmiloPay does not limit them. An Autonity chain which takes them needs a minimum gas price of 0.
+- Private transactions must have gas price 0, so SmiloPay does not limit them. An Autonity chain which takes them needs a minimum gas price of 0. A chain with `londonBlock` mines no private transaction: a price of 0 is below the base fee (#290).
 
 ## Simulated calls (`eth_call`, `eth_simulateV1`)
 
@@ -59,6 +60,7 @@ A simulated call runs the same state transition as a transaction, so it pays in 
 
 - Before `v1.9.7.4` a Sport chain with refunds destroyed the coin deposit of unused gas, no chain gave back SmiloPay for unused gas, and a block could carry a private transaction with a gas price, which splits the chain.
 - Blocks made before these changes don't replay to the same state.
+- Before `v1.17.11.26` the miner of an Istanbul or SportDAO chain with the Autonity contract did not share the fees, while every import does: with more than one validator, no node imported a block with a fee from another one. A chain of one validator went on, because a validator stores the state which it built: its blocks with fees still can't be imported by any node, so another node can't sync them.
 
 ## Staking with the contracts of 0.10.1 and 0.12.0
 

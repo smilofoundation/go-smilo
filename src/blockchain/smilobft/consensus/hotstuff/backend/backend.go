@@ -393,8 +393,8 @@ func (sb *Backend) EventMux() *cmn.TypeMux {
 	return sb.hotstuffEventMux
 }
 
-// Verify implements hsCore.Backend.Verify: the proposal is the next block of the chain with a valid header. The
-// state is not executed here: a block whose state root is wrong is refused when it is inserted, after the commit.
+// Verify implements hsCore.Backend.Verify: the proposal is the next block of the chain with a valid header, and it
+// executes to what the header says (verifyState).
 func (sb *Backend) Verify(proposal istanbul.Proposal) (time.Duration, error) {
 	block, ok := proposal.(*types.Block)
 	if !ok {
@@ -432,7 +432,7 @@ func (sb *Backend) Verify(proposal istanbul.Proposal) (time.Duration, error) {
 		return 0, sb.verifyState(block)
 	}
 	if err == consensus.ErrFutureBlock {
-		return time.Unix(int64(block.Header().Time), 0).Sub(now()), consensus.ErrFutureBlock
+		return reproposal.FutureDelay(block.Time(), now()), consensus.ErrFutureBlock
 	}
 	return 0, err
 }
@@ -484,28 +484,8 @@ func (sb *Backend) Close() error {
 // verifyState executes the block on the state of its parent, and compares what comes out with the header: the body, the
 // gas used, the receipts and the state root.
 func (sb *Backend) verifyState(block *types.Block) error {
-	parent := sb.blockchain.GetBlock(block.ParentHash(), block.NumberU64()-1)
-	if parent == nil {
-		return consensus.ErrUnknownAncestor
-	}
-	state, privateState, err := sb.blockchain.StateAt(parent.Root())
-	if err != nil {
-		return err
-	}
-	if err := sb.blockchain.Validator().ValidateBody(block); err != nil {
-		return err
-	}
-	vmConfig := vm.Config{}
-	if sb.vmConfig != nil {
-		vmConfig = *sb.vmConfig
-	}
-	receipts, _, _, usedGas, _, _, err := sb.blockchain.Processor().Process(block, state, privateState, vmConfig)
-	if err != nil {
-		sb.logger.Warn("HotStuff: the proposal does not execute", "number", block.NumberU64(), "err", err)
-		return err
-	}
-	if err := sb.blockchain.Validator().ValidateState(block, parent, state, receipts, usedGas); err != nil {
-		sb.logger.Warn("HotStuff: the state of the proposal is not the one of its header", "number", block.NumberU64(), "err", err)
+	if _, err := sb.blockchain.ExecuteProposal(block, sb.vmConfig); err != nil {
+		sb.logger.Warn("HotStuff: the proposal cannot be imported", "number", block.NumberU64(), "err", err)
 		return err
 	}
 	return nil
