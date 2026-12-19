@@ -536,6 +536,10 @@ func (s *PersonalAccountAPI) SendTransaction(ctx context.Context, args Transacti
 
 	// Quorum
 	if args.IsPrivate() {
+		// before the payload goes to the recipients
+		if err := args.checkPrivate(s.b.ChainConfig()); err != nil {
+			return common.Hash{}, err
+		}
 		err := args.setPrivateTransactionHash(true)
 		if err != nil {
 			return common.Hash{}, err
@@ -2784,6 +2788,11 @@ func (s *TransactionAPI) Resend(ctx context.Context, sendArgs TransactionArgs, g
 		return common.Hash{}, err
 	}
 	for _, p := range pending {
+		// the hash of a private transaction does not tell it from a public one with the same fields, which
+		// would replace it and run the hash of the vault as its data
+		if p.IsPrivate() != sendArgs.IsPrivate() {
+			continue
+		}
 		var signer types.Signer = types.HomesteadSigner{}
 		if p.IsPrivate() {
 			signer = types.QuorumPrivateTxSigner{}

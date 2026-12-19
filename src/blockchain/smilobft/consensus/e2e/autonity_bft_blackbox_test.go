@@ -361,7 +361,7 @@ func TestBFTNetworksOnPrague(t *testing.T) {
 			}
 			waitForBlock(t, nodes, 3)
 
-			// public transactions only: a private one has gas price 0, which is below the base fee of London
+			// private transactions on these forks: TestPrivateTransactionsOnNodesWhichAreNotAlike
 			recipient := common.HexToAddress("0x00000000000000000000000000000000000000aa")
 			sendAndWait(t, nodes, 0, map[string]interface{}{
 				"from": nodes[0].address, "to": recipient, "value": "0x2a", "gas": "0x5208", "gasPrice": "0x3b9aca00",

@@ -548,6 +548,10 @@ func (api *SignerAPI) SignTransaction(ctx context.Context, args apitypes.SendTxA
 		msgs   *apitypes.ValidationMessages
 	)
 	if args.IsPrivate {
+		// a typed transaction has no mark of a private one: it would be signed as a public one
+		if args.MaxFeePerGas != nil || args.MaxPriorityFeePerGas != nil || args.AccessList != nil {
+			return nil, errors.New("a private transaction can not have maxFeePerGas, maxPriorityFeePerGas or accessList")
+		}
 		msgs = new(apitypes.ValidationMessages)
 	} else {
 		msgs, err = api.validator.ValidateTransaction(methodSelector, &args)

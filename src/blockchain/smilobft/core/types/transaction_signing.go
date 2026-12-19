@@ -250,6 +250,9 @@ func (s *modernSigner) Equal(s2 Signer) bool {
 }
 
 func (s *modernSigner) Hash(tx *Transaction) common.Hash {
+	if isPrivateLegacy(tx) {
+		return HomesteadSigner{}.Hash(tx)
+	}
 	return tx.inner.sigHash(s.chainID)
 }
 
@@ -404,7 +407,16 @@ func (s EIP155Signer) SignatureValues(tx *Transaction, sig []byte) (R, S, V *big
 // Hash returns the hash to be signed by the sender.
 // It does not uniquely identify the transaction.
 func (s EIP155Signer) Hash(tx *Transaction) common.Hash {
+	if isPrivateLegacy(tx) {
+		return HomesteadSigner{}.Hash(tx)
+	}
 	return tx.inner.sigHash(s.chainId)
+}
+
+// isPrivateLegacy reports a private transaction: it is signed over the hash of Homestead, which is what its
+// sender is recovered from, so a signer for a chain ID has to sign that one too.
+func isPrivateLegacy(tx *Transaction) bool {
+	return tx.Type() == LegacyTxType && tx.IsPrivate()
 }
 
 // HomesteadSigner implements Signer using the homestead rules. The only valid reason to

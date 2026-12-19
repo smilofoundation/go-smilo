@@ -65,6 +65,8 @@ type agreeCase struct {
 	refused error
 	// config changes the chain of the test, which is SmiloTestChainConfig
 	config func(*params.ChainConfig)
+	// baseFee of the block, for a chain with London
+	baseFee int64
 }
 
 // agreeResult is what the header of a block commits to.
@@ -112,7 +114,7 @@ func applyOn(t *testing.T, c agreeCase, vault private.BlackboxVault, party bool)
 		tx = types.NewTransaction(0, *c.to, big.NewInt(c.value), gas, new(big.Int), data)
 	}
 	tx.SetPrivate()
-	header := &types.Header{Number: big.NewInt(1), Time: 1, Difficulty: big.NewInt(1), GasLimit: agreePool, BaseFee: new(big.Int)}
+	header := &types.Header{Number: big.NewInt(1), Time: 1, Difficulty: big.NewInt(1), GasLimit: agreePool, BaseFee: big.NewInt(c.baseFee)}
 	config := *params.SmiloTestChainConfig
 	if c.config != nil {
 		c.config(&config)
@@ -214,6 +216,9 @@ func TestPrivateTransactionSameOnEveryNode(t *testing.T) {
 			config: func(c *params.ChainConfig) { c.IsGas, c.IsGasRefunded = false, false }},
 		{name: "public contract sends coin, Cancun and Prague", to: &agreeContract, payload: common.FromHex("0x01"),
 			setup: code(agreeContract, sendCoin()), config: prague},
+		// no gas price is below any base fee (#290)
+		{name: "public contract sends coin, base fee", to: &agreeContract, payload: common.FromHex("0x01"),
+			setup: code(agreeContract, sendCoin()), config: prague, baseFee: params.InitialBaseFee},
 		{name: "value", to: &agreeContract, payload: common.FromHex("0x01"), value: 1000, refused: ErrPrivateValue},
 		{name: "value of a contract creation", payload: common.FromHex("0x00"), value: 1000, refused: ErrPrivateValue},
 		{name: "gas below the intrinsic gas", to: &agreeContract, payload: common.FromHex("0x01"), gas: 21_000, refused: ErrIntrinsicGas},

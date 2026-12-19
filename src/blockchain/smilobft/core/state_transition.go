@@ -375,7 +375,7 @@ func (st *StateTransition) preCheck() error {
 	if st.evm.ChainConfig().IsLondon(st.evm.Context.BlockNumber) {
 		// Skip the checks if gas fields are zero and baseFee was explicitly disabled (eth_call)
 		skipCheck := st.evm.Config.NoBaseFee && msg.GasFeeCap.BitLen() == 0 && msg.GasTipCap.BitLen() == 0
-		if !skipCheck {
+		if !skipCheck && !st.freePrivate() {
 			if l := msg.GasFeeCap.BitLen(); l > 256 {
 				return fmt.Errorf("%w: address %v, maxFeePerGas bit length: %d", ErrFeeCapVeryHigh,
 					msg.From.Hex(), l)
@@ -789,12 +789,23 @@ func (st *StateTransition) tipFee() *uint256.Int {
 	return toU256(new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.effectiveTip()))
 }
 
+// freePrivate tells whether the message is a private transaction which pays nothing: a private
+// transaction of a Smilo chain has gas price 0 and no value, so the base fee of London is not for it (#290).
+func (st *StateTransition) freePrivate() bool {
+	msg := st.msg
+	return msg.IsPrivate && st.evm.ChainConfig().IsSmilo &&
+		msg.GasPrice.Sign() == 0 && msg.GasFeeCap.Sign() == 0 && msg.GasTipCap.Sign() == 0 && msg.Value.Sign() == 0
+}
+
 // effectiveTip is what the block producer gets for each gas used: the gas price, and since
 // EIP-1559 (London) the part of it which is not the base fee. Only the coin which goes to the block
 // producer follows it: the share of the Autonity contract and SmiloPay are not designed for the
 // base fee (docs/fees.md), and London is off in every network of go-smilo.
 func (st *StateTransition) effectiveTip() *big.Int {
 	if st.evm.ChainConfig().IsLondon(st.evm.Context.BlockNumber) {
+		if st.freePrivate() {
+			return new(big.Int) // the base fee would make the tip negative
+		}
 		if st.evm.Config.NoBaseFee && st.msg.GasFeeCap.Sign() == 0 && st.msg.GasTipCap.Sign() == 0 {
 			// A simulated call (NoBaseFee) with no fee fields pays nothing: the base fee would make the
 			// tip negative and take coin from the block producer (go-ethereum 1.10.21, #25214).
