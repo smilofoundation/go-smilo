@@ -506,13 +506,22 @@ func (pool *LegacyPool) SetGasTip(tip *big.Int) {
 	// If the min miner fee increased, remove transactions below the new threshold
 	if newTip.Cmp(old) > 0 {
 		// pool.priced is sorted by GasFeeCap, so we have to iterate through pool.all instead
-		drop := pool.all.RemotesBelowTip(tip)
-		for _, tx := range drop {
+		dropped := 0
+		for _, tx := range pool.all.RemotesBelowTip(tip) {
+			if pool.isPrivate(tx) {
+				continue // it has no gas price: the tip is not for it
+			}
 			pool.removeTx(tx.Hash(), false, true)
+			dropped++
 		}
-		pool.priced.Removed(len(drop))
+		pool.priced.Removed(dropped)
 	}
 	log.Info("Legacy pool tip threshold updated", "tip", newTip)
+}
+
+// isPrivate tells whether the transaction is a private one of this chain: only a Smilo chain has them.
+func (pool *LegacyPool) isPrivate(tx *types.Transaction) bool {
+	return pool.chainconfig.IsSmilo && tx.IsPrivate()
 }
 
 // Nonce returns the next nonce of an account, with all transactions executable
@@ -600,7 +609,7 @@ func (pool *LegacyPool) Pending(filter txpool.PendingFilter) map[common.Address]
 		if filter.MinTip != nil && !pool.locals.contains(addr) {
 			for i, tx := range txs {
 				// a private transaction has no gas price: the tip of the miner is not for it
-				if !tx.IsPrivate() && tx.EffectiveGasTipIntCmp(filter.MinTip, filter.BaseFee) < 0 {
+				if !pool.isPrivate(tx) && tx.EffectiveGasTipIntCmp(filter.MinTip, filter.BaseFee) < 0 {
 					txs = txs[:i]
 					break
 				}

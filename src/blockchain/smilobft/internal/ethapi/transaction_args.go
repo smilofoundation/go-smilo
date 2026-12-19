@@ -279,11 +279,36 @@ func (args *TransactionArgs) checkSetCode() error {
 	return nil
 }
 
+// checkPrivate refuses the arguments which a private transaction can not have. A private transaction is
+// a legacy one (docs/fees.md): with the fields of a typed transaction it would be sent as a public one,
+// those types have no mark of a private transaction. Only a Smilo chain has private transactions, another
+// one would run the hash of the payload as a public one. It is called before the payload goes to the vault.
+func (args *TransactionArgs) checkPrivate(config *params.ChainConfig) error {
+	if !args.IsPrivate() {
+		return nil
+	}
+	if !config.IsSmilo {
+		return errNoPrivateTransactions
+	}
+	if args.MaxFeePerGas != nil || args.MaxPriorityFeePerGas != nil || args.AccessList != nil || args.BlobHashes != nil || args.BlobFeeCap != nil || args.AuthorizationList != nil {
+		return errors.New("a private transaction can not have maxFeePerGas, maxPriorityFeePerGas, accessList, blobs or authorizationList")
+	}
+	return nil
+}
+
+var errNoPrivateTransactions = errors.New("private transactions are only on a Smilo chain")
+
 // setFeeDefaults fills in default fee values for unspecified tx fields.
 func (args *TransactionArgs) setFeeDefaults(ctx context.Context, b Backend, head *types.Header) error {
 	// Sanity check the EIP-4844 fee parameters.
 	if args.BlobFeeCap != nil && args.BlobFeeCap.ToInt().Sign() == 0 {
 		return errors.New("maxFeePerBlobGas, if specified, must be non-zero")
+	}
+	if err := args.checkPrivate(b.ChainConfig()); err != nil {
+		return err
+	}
+	if args.IsPrivate() && args.GasPrice == nil {
+		args.GasPrice = new(hexutil.Big)
 	}
 	args.setCancunFeeDefaults(b.ChainConfig(), head)
 	// If both gasPrice and at least one of the EIP-1559 fee parameters are specified, error.

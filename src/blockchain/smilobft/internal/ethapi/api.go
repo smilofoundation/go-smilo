@@ -536,6 +536,10 @@ func (s *PersonalAccountAPI) SendTransaction(ctx context.Context, args Transacti
 
 	// Quorum
 	if args.IsPrivate() {
+		// before the payload goes to the recipients
+		if err := args.checkPrivate(s.b.ChainConfig()); err != nil {
+			return common.Hash{}, err
+		}
 		err := args.setPrivateTransactionHash(true)
 		if err != nil {
 			return common.Hash{}, err

@@ -52,6 +52,20 @@ func TestChainIndexerWithChildren(t *testing.T) {
 // multiple backends. The section size and required confirmation count parameters
 // are randomized.
 func testChainIndexer(t *testing.T, count int) {
+	testChainIndexerOfSizes(t, count, nil)
+}
+
+// A child indexer is told of the last block of its parent's last valid section after a reorg, not of the
+// block after it, which is of the new fork: the child kept a section of the old one and was behind. With
+// these sizes the reorg at block 500 leaves 3 sections of the parent, up to block 500, and block 501 is the
+// last of a section of the child. With random sizes this showed only once in many runs.
+func TestChainIndexerChildAfterReorg(t *testing.T) {
+	testChainIndexerOfSizes(t, 2, []uint64{167, 251})
+}
+
+// testChainIndexerOfSizes runs testChainIndexer with sections of the sizes given and no confirmations;
+// without sizes both are random.
+func testChainIndexerOfSizes(t *testing.T, count int, sizes []uint64) {
 	db := rawdb.NewMemoryDatabase()
 	defer db.Close()
 
@@ -62,6 +76,9 @@ func testChainIndexer(t *testing.T, count int) {
 			sectionSize = uint64(rand.Intn(100) + 1)
 			confirmsReq = uint64(rand.Intn(10))
 		)
+		if sizes != nil {
+			sectionSize, confirmsReq = sizes[i], 0
+		}
 		backends[i] = &testChainIndexBackend{t: t, processCh: make(chan uint64)}
 		backends[i].indexer = NewChainIndexer(db, rawdb.NewTable(db, string([]byte{byte(i)})), backends[i], sectionSize, confirmsReq, 0, fmt.Sprintf("indexer-%d", i))
 
@@ -212,7 +229,11 @@ func (b *testChainIndexBackend) reorg(headNum uint64) uint64 {
 	if firstChanged < b.stored {
 		b.stored = firstChanged
 	}
-	return b.stored * b.indexer.sectionSize
+	if b.stored == 0 {
+		return 0
+	}
+	// the last block of the sections which stay valid
+	return b.stored*b.indexer.sectionSize - 1
 }
 
 func (b *testChainIndexBackend) Reset(ctx context.Context, section uint64, prevHead common.Hash) error {

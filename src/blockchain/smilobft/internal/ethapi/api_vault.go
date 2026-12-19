@@ -54,6 +54,17 @@ func (s *TransactionAPI) SendRawPrivateTransaction(ctx context.Context, encodedT
 	IsPrivate := args.PrivateFor != nil
 
 	if IsPrivate {
+		// before the payload goes to the recipients: a transaction which is not signed as a private one
+		// would be executed as a public one
+		if !s.b.ChainConfig().IsSmilo {
+			return common.Hash{}, errNoPrivateTransactions
+		}
+		if tx.Type() != types.LegacyTxType || !tx.IsPrivate() {
+			return common.Hash{}, fmt.Errorf("sign the transaction as a private one: a legacy transaction with v 37 or 38")
+		}
+		if tx.GasPrice().Sign() != 0 || tx.Value().Sign() != 0 {
+			return common.Hash{}, fmt.Errorf("a private transaction has gas price 0 and value 0")
+		}
 		if len(data) > 0 {
 			log.Info("sending vault tx", "data", fmt.Sprintf("%x", data), "privatefrom", args.PrivateFor)
 			data, err := private.VaultInstance.PostRawTransaction(data, args.PrivateFor)

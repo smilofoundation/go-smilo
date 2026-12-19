@@ -499,7 +499,20 @@ func (h *priceHeap) Less(i, j int) bool {
 	}
 }
 
+func paysNothing(tx *types.Transaction) bool {
+	return tx.IsPrivate() && tx.GasFeeCapIntCmp(common.Big0) == 0
+}
+
 func (h *priceHeap) cmp(a, b *types.Transaction) int {
+	// A private transaction with no gas price pays nothing, whatever the base fee: below every other one.
+	// Its tip for the miner is 0, which is above the negative one of a transaction below the base fee, and
+	// a full pool would drop paying transactions for it.
+	if freeA, freeB := paysNothing(a), paysNothing(b); freeA != freeB {
+		if freeA {
+			return -1
+		}
+		return 1
+	}
 	if h.baseFee != nil {
 		// Compare effective tips if baseFee is specified
 		if c := a.EffectiveGasTipCmp(b, h.baseFee); c != 0 {
