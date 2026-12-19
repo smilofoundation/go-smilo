@@ -528,24 +528,13 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 	isPrivate := false
 	publicState := st.state
 	if isSmilo && msg.IsPrivate {
+		// What the vault answers decides what runs on the private state, and nothing else: see applyPrivate.
+		isPrivate = true
 		if private.VaultInstance == nil {
-			log.Error("&*&*&*&*& state_transition TransitionDb, Got Vault message but Vault is offline. Please report to SystemAdmin. ", "msg.Data", cmn.Bytes2Hex(msg.Data), "contractCreation", contractCreation, "isPrivate", isPrivate, "st.gasUsed", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice, "sender.Address", sender)
-			publicState.SetNonce(sender, publicState.GetNonce(sender)+1)
-			return &ExecutionResult{}, nil
-		} else {
-			isPrivate = true
-			data, err = private.VaultInstance.Get(msg.Data)
-			// Increment the public account nonce if:
-			// 1. Tx is private and *not* a participant of the group and either call or create
-			// 2. Tx is private we are part of the group and is a call
-			if err != nil || !contractCreation {
-				publicState.SetNonce(sender, publicState.GetNonce(sender)+1)
-			}
-
-			if err != nil {
-				log.Error("&*&*&*&*& state_transition TransitionDb, Got Vault message but Vault failed. Please report to SystemAdmin. ", "msg.Data", cmn.Bytes2Hex(msg.Data), "contractCreation", contractCreation, "isPrivate", isPrivate, "st.gasUsed", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice, "sender.Address", sender)
-				return &ExecutionResult{}, nil
-			}
+			log.Error("Private transaction on a node which has no vault", "payload", cmn.Bytes2Hex(msg.Data), "sender", sender)
+		} else if data, err = private.VaultInstance.Get(msg.Data); err != nil {
+			log.Error("The vault failed to give the payload of a private transaction", "payload", cmn.Bytes2Hex(msg.Data), "sender", sender, "err", err)
+			data = nil
 		}
 	} else {
 		data = msg.Data
@@ -595,6 +584,9 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 	// Set up the initial access list (post-Berlin) and the warm coinbase (Shanghai).
 	rules := st.evm.ChainConfig().Rules(st.evm.Context.BlockNumber, st.evm.Context.Random != nil, st.evm.Context.BlockTime())
 	st.state.Prepare(rules, msg.From, st.evm.Context.Coinbase, msg.To, vm.ActivePrecompiles(rules), msg.AccessList)
+	if isPrivate {
+		return st.applyPrivate(rules, data, value), nil
+	}
 	var (
 		leftoverGas uint64
 		evm         = st.evm
@@ -603,14 +595,9 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		gasRefund   uint64
 	)
 	if contractCreation {
-		ret, _, leftoverGas, vmerr = evm.Create(sender, data, st.gasRemaining, value, isPrivate)
+		ret, _, leftoverGas, vmerr = evm.Create(sender, data, st.gasRemaining, value, false)
 	} else {
-		// Increment the account nonce only if the transaction isn't private.
-		// If the transaction is private it has already been incremented on
-		// the public state.
-		if !isPrivate {
-			publicState.SetNonce(msg.From, publicState.GetNonce(sender)+1)
-		}
+		publicState.SetNonce(msg.From, publicState.GetNonce(sender)+1)
 		// Apply the EIP-7702 authorizations (Prague). Errors are ignored: an invalid authorization is skipped.
 		if msg.SetCodeAuthorizations != nil {
 			for _, auth := range msg.SetCodeAuthorizations {
@@ -630,19 +617,7 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		} else {
 			to = st.to()
 		}
-		//if input is empty for the smart contract call, return
-		if len(data) == 0 && isPrivate {
-			if isSmilo && isGas {
-				st.refundGasSmiloVersion()
-			} else {
-				st.refundGas(st.refundQuotient())
-				st.payCoinbase()
-			}
-			return &ExecutionResult{}, nil
-		}
-
-		log.Debug("############### state_transition, will execute evm.Call, ", "isPrivate", isPrivate)
-		ret, leftoverGas, vmerr = evm.Call(sender, to, data, st.gasRemaining, value, isPrivate)
+		ret, leftoverGas, vmerr = evm.Call(sender, to, data, st.gasRemaining, value, false)
 	}
 	if vmerr != nil {
 		// A stage B anonymous operation which fails is no valid transaction (docs/zbft-stage-b.md, the carrier): the error invalidates the
@@ -667,10 +642,10 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 			return nil, vmerr
 		}
 	} else {
-		log.Debug("############### state_transition, VM returned with NO error after executing evm, ", "contractCreation", contractCreation, "isPrivate", isPrivate, "leftoverGas", leftoverGas, "len(ret)", len(ret), "st.gasUsed()", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice)
+		log.Debug("############### state_transition, VM returned with NO error after executing evm, ", "contractCreation", contractCreation, "leftoverGas", leftoverGas, "len(ret)", len(ret), "st.gasUsed()", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice)
 	}
 
-	if !isPrivate && st.evm.ChainConfig().AutonityContractConfig != nil && (st.evm.ChainConfig().Istanbul != nil || st.evm.ChainConfig().SportDAO != nil || st.evm.ChainConfig().Tendermint != nil) {
+	if st.evm.ChainConfig().AutonityContractConfig != nil && (st.evm.ChainConfig().Istanbul != nil || st.evm.ChainConfig().SportDAO != nil || st.evm.ChainConfig().Tendermint != nil) {
 
 		// Charge what the execution used, not only the intrinsic gas. Blocks produced
 		// before this on Istanbul or SportDAO chains don't replay to the same state.
@@ -706,31 +681,72 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 	} else {
 
 		// Pay gas used during contract creation or execution (st.gasRemaining tracks remaining gas)
-		// However, if private contract then we don't want to do this else we can get
-		// a mismatch between a (non-participant) minter and (participant) validator,
-		// which can cause a 'BAD BLOCK' crash.
-		if !isPrivate {
-			st.gasRemaining = leftoverGas
-		}
+		st.gasRemaining = leftoverGas
 
 		//give back gas if no err on EVM && IsSmilo=true,IsGas=true,IsGasRefund=true
 		if vmerr == nil && isSmilo && isGas && isGasRefunded {
-			log.Debug("############### state_transition, give back gas if no err on EVM after executing evm.Call, isSmilo && isGas && isGasRefunded", "contractCreation", contractCreation, "isPrivate", isPrivate, "leftoverGas", leftoverGas, "len(ret)", len(ret), "st.gasUsed()", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice)
+			log.Debug("############### state_transition, give back gas if no err on EVM after executing evm.Call, isSmilo && isGas && isGasRefunded", "contractCreation", contractCreation, "leftoverGas", leftoverGas, "len(ret)", len(ret), "st.gasUsed()", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice)
 			gasRefund = st.refundGasSmiloVersion()
 			// miners do not get reward in gas for transactions on smilo
 			//st.state.AddBalance(st.evm.Context.Coinbase, new(big.Int).Mul(new(big.Int).SetUint64(st.gasUsed()), st.effectiveTip()), st.evm.Context.BlockNumber)
 			//running normal node should do the default
 		} else {
-			log.Debug("############### state_transition, refund gas left if err on EVM after executing evm.Call, ", "contractCreation", contractCreation, "isPrivate", isPrivate, "leftoverGas", leftoverGas, "len(ret)", len(ret), "st.gasUsed()", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice)
+			log.Debug("############### state_transition, refund gas left if err on EVM after executing evm.Call, ", "contractCreation", contractCreation, "leftoverGas", leftoverGas, "len(ret)", len(ret), "st.gasUsed()", st.gasUsed(), "st.msg.GasPrice", st.msg.GasPrice)
 			gasRefund = st.refundGas(st.refundQuotient())
 			st.payCoinbase()
 		}
 
-		if isPrivate {
-			return &ExecutionResult{UsedGas: 0, Err: vmerr, ReturnData: ret}, nil
-		}
 		return &ExecutionResult{UsedGas: st.gasUsed(), MaxUsedGas: st.peakGasUsed, RefundedGas: gasRefund, Err: vmerr, ReturnData: ret}, nil
 	}
+}
+
+// applyPrivate runs the payload of a private transaction and settles its gas. Only the parties of the
+// transaction have the payload, and the header of a block commits to the public state, the receipts and
+// the gas used. So whatever the execution does to the public state is undone, and the gas is settled by
+// what every node knows: a party, a node which is not one, a node whose vault does not answer and one
+// which has none agree on the block (#291). An error of the execution never makes the transaction invalid.
+func (st *StateTransition) applyPrivate(rules params.Rules, data []byte, value *uint256.Int) *ExecutionResult {
+	var (
+		sender       = st.msg.From
+		public       = st.state
+		privateState = st.evm.PrivateState()
+		creation     = st.msg.To == nil
+		nonce        = public.GetNonce(sender)
+		ret          []byte
+		vmerr        error
+	)
+	// A caller with one state for both (the generator of test chains) has nothing to tell apart.
+	separate := any(privateState) != any(public)
+	if separate {
+		// The access list (EIP-2929) and the transient storage (EIP-1153) are of one transaction. The private
+		// state is the one of the whole block, and a node runs only the transactions it is a party of.
+		privateState.Prepare(rules, sender, st.evm.Context.Coinbase, st.msg.To, vm.ActivePrecompiles(rules), st.msg.AccessList)
+	}
+	snapshot := public.Snapshot()
+	if creation {
+		ret, _, _, vmerr = st.evm.Create(sender, data, st.gasRemaining, value, true)
+	} else if len(data) > 0 {
+		ret, _, vmerr = st.evm.Call(sender, *st.msg.To, data, st.gasRemaining, value, true)
+	}
+	if separate {
+		public.RevertToSnapshot(snapshot)
+	}
+	public.SetNonce(sender, nonce+1)
+	if vmerr != nil {
+		log.Info("VM returned with error", "err", vmerr)
+	}
+
+	// The gas of the block is the intrinsic gas of the public data only. The coin and SmiloPay of a private
+	// transaction are zero (its gas price is zero): what is left of these calls is the same as a node which
+	// is not a party did before.
+	config := st.evm.ChainConfig()
+	if config.IsGas && (config.IsGasRefunded || !creation) {
+		st.refundGasSmiloVersion()
+	} else {
+		st.refundGas(st.refundQuotient())
+		st.payCoinbase()
+	}
+	return &ExecutionResult{Err: vmerr, ReturnData: ret}
 }
 
 // refundQuotient is the cap of the gas refund: gas used divided by 2, and by 5 since EIP-3529

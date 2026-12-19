@@ -313,7 +313,9 @@ func (evm *EVM) Call(caller common.Address, addr common.Address, input []byte, g
 	} else if evm.ChainConfig().IsSmilo {
 		// skip transfer if value /= 0 (see note: Quorum, States, and Value Transfer)
 		if !value.IsZero() {
-			if evm.smiloReadOnly && IsPrivate {
+			// Nothing of the public state is changed by a private execution. IsPrivate says where the callee is:
+			// a public one gets no coin either (gas estimation is not refused).
+			if evm.smiloWriteProtected() {
 				log.Debug("***************** EVM.Call, Transfer, ", "error", ErrReadOnlyValueTransfer, "IsPrivate", IsPrivate, "IsSmilo", evm.ChainConfig().IsSmilo, "value", value, "smiloReadOnly", evm.smiloReadOnly)
 				return nil, gas, ErrReadOnlyValueTransfer
 			}
@@ -511,7 +513,12 @@ func (evm *EVM) StaticCall(caller common.Address, addr common.Address, input []b
 	// This doesn't matter on Mainnet, where all empties are gone at the time of Byzantium,
 	// but is the correct thing to do and matters on other networks, in tests, and potential
 	// future scenarios
-	stateDB.AddBalance(addr, new(uint256.Int), evm.Context.BlockNumber, tracing.BalanceChangeTouchAccount)
+	// A touch deletes an empty account (EIP-161): not one of the public state in an execution which has a private
+	// state too, which only the parties of a private transaction run. The revert of the state after it does not
+	// undo the touch of the account 0x03.
+	if any(stateDB) != any(evm.publicState) || any(evm.publicState) == any(evm.privateState) {
+		stateDB.AddBalance(addr, new(uint256.Int), evm.Context.BlockNumber, tracing.BalanceChangeTouchAccount)
+	}
 
 	if sp, ok := evm.zbftOracleReadable(addr, input); ok && any(stateDB) == any(evm.publicState) {
 		// the oracle of a ZBFT chain: a contract reads a price with a static call (the account has no code)

@@ -91,6 +91,11 @@ func precacheTransaction(config *params.ChainConfig, bc ChainContext, author *co
 		return err
 	}
 	// Create the EVM and execute the transaction
+	// As ApplyTransactionChecked: a public transaction has one state. With two, its execution is taken for a
+	// private one which may not write.
+	if !config.IsSmilo || !tx.IsPrivate() {
+		vaultstatedb = statedb
+	}
 	context := NewEVMBlockContext(header, bc, author)
 	txContext := NewEVMTxContext(msg)
 	vm := vm.NewEVM(context, txContext, statedb, vaultstatedb, config, cfg)

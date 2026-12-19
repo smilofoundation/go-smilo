@@ -262,6 +262,10 @@ func ApplyTransactionChecked(config *params.ChainConfig, bc *BlockChain, author 
 	if config.IsSmilo && tx.IsPrivate() && tx.GasPrice() != nil && tx.GasPrice().Sign() != 0 {
 		return nil, nil, ErrInvalidGasPrice
 	}
+	// The same holds for value. The pool refuses it, a block must not carry it either.
+	if config.IsSmilo && tx.IsPrivate() && tx.Value().Sign() != 0 {
+		return nil, nil, ErrPrivateValue
+	}
 
 	msg, err := TransactionToMessage(tx, types.MakeSigner(config, header.Number, header.Time), header.BaseFee)
 	if err != nil {

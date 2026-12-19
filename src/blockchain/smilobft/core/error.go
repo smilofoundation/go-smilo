@@ -113,6 +113,10 @@ var (
 	// gas (or a private transaction) has a gas price.
 	ErrInvalidGasPrice = errors.New("Gas price not 0")
 
+	// ErrPrivateValue is returned for a private transaction which transfers value: the parties alone would
+	// move the coin.
+	ErrPrivateValue = errors.New("ether value is not supported for private transactions")
+
 	// ErrBlobFeeCapTooLow is returned if the transaction fee cap is less than the
 	// blob gas fee of the block.
 	ErrBlobFeeCapTooLow = errors.New("max fee per blob gas less than block blob gas fee")
