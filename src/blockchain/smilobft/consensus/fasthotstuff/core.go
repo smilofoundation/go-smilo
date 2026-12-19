@@ -751,7 +751,7 @@ func (c *Core) handleProposalLocked(from common.Address, b *types.Block, e *type
 	}
 	// the time of a block is not in the rules of the header (every node must say the same of a block whenever it looks
 	// at it), but a validator does not vote for a block which is far ahead of its clock: it would stop the chain until then
-	if drift := c.maxDrift(); time.Unix(int64(b.Time()), 0).After(c.now().Add(drift)) {
+	if drift := c.maxDrift(); b.Time() > uint64(c.now().Add(drift).Unix()) {
 		c.logger.Warn("A proposal from the future, not voted for", "round", r, "time", b.Time(), "now", c.now().Unix())
 		return
 	}

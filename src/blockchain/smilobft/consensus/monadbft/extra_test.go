@@ -113,23 +113,26 @@ func TestNoVoteWithoutSafetyData(t *testing.T) {
 
 // A block far ahead of the clock is not voted for.
 func TestNoVoteForABlockFromTheFuture(t *testing.T) {
-	s := newScene(t, 4)
 	now := time.Now()
-	s.c.cfg.Now = func() time.Time { return now }
-	hp := s.happy(1)
-	h := hp.blocks[1].Header()
-	h.Time = uint64(now.Add(24 * time.Hour).Unix())
-	e, _ := types.ExtractMonadExtra(h)
-	e.Seal = nil
-	require.NoError(t, types.SetMonadExtra(h, e))
-	hash, _ := types.MonadSealHash(h)
-	e.Seal, _ = crypto.Sign(hash.Bytes(), s.key(1))
-	require.NoError(t, types.SetMonadExtra(h, e))
-	future := types.NewBlockWithHeader(h)
-	s.propose(s.proposal(future, 1, nil, nil))
-	assert.Empty(t, s.votes())
-	s.propose(hp.props[0])
-	assert.NotEmpty(t, s.votes())
+	// a day ahead, and times which are in the past as an int64 or as a time.Time
+	for _, at := range []uint64{uint64(now.Add(24 * time.Hour).Unix()), 1<<63 - 1, 1<<63 + 5, 1<<64 - 1} {
+		s := newScene(t, 4)
+		s.c.cfg.Now = func() time.Time { return now }
+		hp := s.happy(1)
+		h := hp.blocks[1].Header()
+		h.Time = at
+		e, _ := types.ExtractMonadExtra(h)
+		e.Seal = nil
+		require.NoError(t, types.SetMonadExtra(h, e))
+		hash, _ := types.MonadSealHash(h)
+		e.Seal, _ = crypto.Sign(hash.Bytes(), s.key(1))
+		require.NoError(t, types.SetMonadExtra(h, e))
+		future := types.NewBlockWithHeader(h)
+		s.propose(s.proposal(future, 1, nil, nil))
+		assert.Empty(t, s.votes(), "no vote for a block of the time %d", at)
+		s.propose(hp.props[0])
+		assert.NotEmpty(t, s.votes())
+	}
 }
 
 // A block is sent to a validator once in a while, not a thousand times.

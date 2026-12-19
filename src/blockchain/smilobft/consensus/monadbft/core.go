@@ -866,7 +866,7 @@ func (c *Core) handleProposalLocked(from common.Address, p *proposalMsg, e *type
 	if p.View != c.view || p.View <= c.highestVoted {
 		return
 	}
-	if drift := c.maxDrift(); time.Unix(int64(p.Block.Time()), 0).After(c.now().Add(drift)) {
+	if drift := c.maxDrift(); p.Block.Time() > uint64(c.now().Add(drift).Unix()) {
 		c.logger.Warn("A proposal from the future, not voted for", "view", p.View, "time", p.Block.Time())
 		return
 	}
