@@ -19,11 +19,21 @@ import (
 
 // The nodes of a network are not alike for a private transaction: here nodes 0 and 1 are parties
 // of the ones sent, node 2 is not and node 3 has no vault. All of them have to take the same blocks
-// (#291).
+// (#291), also on a chain with London, whose base fee is above the gas price of 0 which a private
+// transaction has (#290).
 func TestPrivateTransactionsOnNodesWhichAreNotAlike(t *testing.T) {
-	for _, engine := range []string{"istanbul", "sportdao", "sport", "tendermint"} {
-		engine := engine
-		t.Run(engine, func(t *testing.T) {
+	for _, c := range []struct {
+		engine string
+		prague bool
+	}{
+		{"istanbul", false}, {"sportdao", false}, {"sport", false}, {"tendermint", false},
+		{"istanbul", true}, {"sportdao", true}, {"sport", true}, {"tendermint", true},
+	} {
+		engine, prague, name := c.engine, c.prague, c.engine
+		if prague {
+			name += "-prague"
+		}
+		t.Run(name, func(t *testing.T) {
 			nw := newNetwork(t)
 			nw.nodeEnv = func(i int) []string {
 				if i == 3 {
@@ -39,6 +49,9 @@ func TestPrivateTransactionsOnNodesWhichAreNotAlike(t *testing.T) {
 				genesis = writeGenesis(t, nw.dir, nw.nodes)
 			default:
 				genesis = writeAutonityBFTGenesis(t, nw.dir, engine, nw.nodes)
+			}
+			if prague {
+				onPrague(t, genesis)
 			}
 			nw.startValidators(genesis, "eth,net,web3,personal,admin,"+engine)
 			nodes := nw.nodes
@@ -93,7 +106,8 @@ func checkPrivateCannotMoveCoin(t *testing.T, nodes []*node) {
 	// a payload which fails: only the parties know, the block is the same for all
 	var reverts common.Hash
 	require.NoError(t, nodes[0].client.Call(&reverts, "eth_sendTransaction", map[string]interface{}{
-		"from": nodes[0].address, "data": "0x60006000fd", "gas": "0x30d40", "gasPrice": "0x0",
+		// no gasPrice: the node gives a private transaction 0, not the fee fields of London
+		"from": nodes[0].address, "data": "0x60006000fd", "gas": "0x30d40",
 		"privateFor": []string{nodes[1].publicKey},
 	}))
 	waitReceipts(t, nodes, reverts)

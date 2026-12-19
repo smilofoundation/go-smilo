@@ -435,6 +435,10 @@ func (tx *Transaction) calcEffectiveGasTip(dst *uint256.Int, baseFee *uint256.In
 		}
 		return nil
 	}
+	if tx.freePrivate() {
+		dst.Clear()
+		return nil
+	}
 	if dst.SetFromBig(tx.inner.gasFeeCap()) {
 		return ErrUint256Overflow
 	}
@@ -452,6 +456,13 @@ func (tx *Transaction) calcEffectiveGasTip(dst *uint256.Int, baseFee *uint256.In
 	return nil
 }
 
+// freePrivate tells whether the transaction is a private one with no gas price. The base fee is not for
+// it: its tip is 0, not negative. Whether the chain takes it at all is for the state transition, which
+// knows the chain.
+func (tx *Transaction) freePrivate() bool {
+	return tx.IsPrivate() && tx.inner.gasFeeCap().Sign() == 0
+}
+
 // EffectiveGasTipValue returns the effective gasTip value for the given base fee,
 // even if it would be negative. This can be used for sorting purposes.
 func (tx *Transaction) EffectiveGasTipValue(baseFee *big.Int) *big.Int {
@@ -459,6 +470,10 @@ func (tx *Transaction) EffectiveGasTipValue(baseFee *big.Int) *big.Int {
 	dst := new(big.Int)
 	if baseFee == nil {
 		dst.Set(tx.inner.gasTipCap())
+		return dst
+	}
+
+	if tx.freePrivate() {
 		return dst
 	}
 

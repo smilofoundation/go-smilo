@@ -285,6 +285,16 @@ func (args *TransactionArgs) setFeeDefaults(ctx context.Context, b Backend, head
 	if args.BlobFeeCap != nil && args.BlobFeeCap.ToInt().Sign() == 0 {
 		return errors.New("maxFeePerBlobGas, if specified, must be non-zero")
 	}
+	// A private transaction is a legacy one with gas price 0 (docs/fees.md). With the fields of a typed
+	// transaction it would be sent as a public one: those types have no mark of a private transaction.
+	if args.IsPrivate() {
+		if args.MaxFeePerGas != nil || args.MaxPriorityFeePerGas != nil || args.AccessList != nil || args.BlobHashes != nil || args.BlobFeeCap != nil {
+			return errors.New("a private transaction can not have maxFeePerGas, maxPriorityFeePerGas, accessList or blobs")
+		}
+		if args.GasPrice == nil {
+			args.GasPrice = new(hexutil.Big)
+		}
+	}
 	args.setCancunFeeDefaults(b.ChainConfig(), head)
 	// If both gasPrice and at least one of the EIP-1559 fee parameters are specified, error.
 	if args.GasPrice != nil && (args.MaxFeePerGas != nil || args.MaxPriorityFeePerGas != nil) {
