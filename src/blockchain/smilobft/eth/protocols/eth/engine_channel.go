@@ -37,11 +37,9 @@ var errNoEngineChannel = errors.New("peer does not run the capability of the con
 type engineLink struct {
 	mu    sync.Mutex
 	slots map[enode.ID]*engineSlot
-	set   func(*Peer, p2p.MsgReadWriter) // gives the peer the channel, nil takes it away
 }
 
 type engineSlot struct {
-	set   func(*Peer, p2p.MsgReadWriter)
 	peer  *Peer
 	rw    p2p.MsgReadWriter
 	refs  int           // the eth peer and the channel, the slot goes when both are gone
@@ -51,13 +49,7 @@ type engineSlot struct {
 }
 
 func newEngineLink() *engineLink {
-	return newChannelLink((*Peer).setEngineRW)
-}
-
-// newChannelLink pairs the channels of another capability of a connection with the eth peers: the receipts in parts
-// (receipt_parts.go) use it too.
-func newChannelLink(set func(*Peer, p2p.MsgReadWriter)) *engineLink {
-	return &engineLink{slots: make(map[enode.ID]*engineSlot), set: set}
+	return &engineLink{slots: make(map[enode.ID]*engineSlot)}
 }
 
 // take returns the slot of the node and counts one more user of it. A slot which has its eth peer (forPeer) or its
@@ -69,7 +61,7 @@ func (l *engineLink) take(id enode.ID, forPeer bool) *engineSlot {
 		s = nil
 	}
 	if s == nil {
-		s = &engineSlot{set: l.set, ready: make(chan struct{}), gone: make(chan struct{})}
+		s = &engineSlot{ready: make(chan struct{}), gone: make(chan struct{})}
 		l.slots[id] = s
 	}
 	s.refs++
@@ -87,7 +79,7 @@ func (l *engineLink) drop(id enode.ID, s *engineSlot) {
 // pair hands the channel to the peer once both are there. Call with the lock.
 func (s *engineSlot) pair() {
 	if s.peer != nil && s.rw != nil && !s.isSet {
-		s.set(s.peer, s.rw)
+		s.peer.setEngineRW(s.rw)
 		s.isSet = true
 		close(s.ready)
 	}
@@ -105,15 +97,15 @@ func (l *engineLink) attachPeer(peer *Peer) func() {
 
 	return func() {
 		l.mu.Lock()
-		l.set(peer, nil)
+		peer.setEngineRW(nil)
 		close(s.gone)
 		l.drop(id, s)
 		l.mu.Unlock()
 	}
 }
 
-// join waits for the eth peer of the connection of the channel. The returned function is called when the channel ends.
-func (l *engineLink) join(p *p2p.Peer, rw p2p.MsgReadWriter) (*Peer, func(), error) {
+// run is the Run function of the capability of the engine.
+func (l *engineLink) run(handler consensus.Handler, p *p2p.Peer, rw p2p.MsgReadWriter) error {
 	id := p.ID()
 
 	l.mu.Lock()
@@ -121,33 +113,20 @@ func (l *engineLink) join(p *p2p.Peer, rw p2p.MsgReadWriter) (*Peer, func(), err
 	s.rw = rw
 	s.pair()
 	l.mu.Unlock()
-	leave := func() {
+	defer func() {
 		l.mu.Lock()
 		l.drop(id, s)
 		l.mu.Unlock()
-	}
+	}()
 
 	select {
 	case <-s.ready:
-		return s.peer, leave, nil
 	case <-s.gone:
-		leave()
-		return nil, nil, errors.New("the eth peer of the channel ended")
+		return errors.New("the eth peer of the engine channel ended")
 	case <-time.After(engineChannelPairTimeout):
-		leave()
-		return nil, nil, errors.New("the eth peer of the channel did not start")
+		return errors.New("the eth peer of the engine channel did not start")
 	}
-}
-
-// run is the Run function of the capability of the engine.
-func (l *engineLink) run(handler consensus.Handler, p *p2p.Peer, rw p2p.MsgReadWriter) error {
-	id := p.ID()
-	peer, leave, err := l.join(p, rw)
-	if err != nil {
-		return err
-	}
-	defer leave()
-
+	peer := s.peer
 	addr, ok := peer.Address()
 	if !ok {
 		return fmt.Errorf("no public key found for the peer %s", id.GoString())

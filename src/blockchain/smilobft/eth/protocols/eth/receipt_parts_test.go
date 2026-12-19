@@ -24,21 +24,26 @@ func receiptsOfSize(size int) types.Receipts {
 	return receipts
 }
 
-// startParts runs the capability for one connection and returns the end of the other node.
-func startParts(t *testing.T, chain partsChain) (*p2p.MsgPipeRW, <-chan error) {
+// ethCaps is what a peer of the chain says it runs.
+var ethCaps = []p2p.Cap{{Name: "eth", Version: ETH69}, {Name: partsProtocolName, Version: 1}}
+
+// startParts runs the capability for one connection and returns the end of the other node. With accepted, the eth peer of
+// the connection passed the handshake.
+func startParts(t *testing.T, node *receiptParts, chain partsChain, id enode.ID, accepted bool) (*p2p.MsgPipeRW, <-chan error) {
 	t.Helper()
 	var (
-		node        = newReceiptParts()
-		id          = enode.ID{9}
 		ours, other = p2p.MsgPipe()
-		peer        = NewPeer(ETH69, p2p.NewPeer(id, "", nil), nil, nil)
+		peer        = NewPeer(ETH69, p2p.NewPeer(id, "", ethCaps), nil, nil)
 		done        = make(chan error, 1)
-		detach      = node.link.attachPeer(peer)
+		leave       = func() {}
 	)
-	go func() { done <- node.run(chain, p2p.NewPeer(id, "", nil), ours) }()
+	if accepted {
+		leave = node.accept(peer)
+	}
+	go func() { done <- node.run(chain, "eth", []uint{ETH68, ETH69}, p2p.NewPeer(id, "", ethCaps), ours) }()
 	t.Cleanup(func() {
 		other.Close()
-		detach()
+		leave()
 		peer.Close()
 	})
 	return other, done
@@ -75,7 +80,8 @@ func TestServeReceiptsParts(t *testing.T) {
 		huge:  receiptsOfSize(maxReceiptsInParts),
 		small: receiptsOfSize(1000),
 	}
-	rw, _ := startParts(t, chain)
+	node := newReceiptParts()
+	rw, _ := startParts(t, node, chain, enode.ID{9}, true)
 	want, err := rlp.EncodeToBytes(chain[large])
 	if err != nil {
 		t.Fatal(err)
@@ -104,9 +110,78 @@ func TestServeReceiptsParts(t *testing.T) {
 			t.Errorf("%s: %d bytes of %d", name, len(part.Data), part.Size)
 		}
 	}
-	// the block asked for before is read again after another one
-	if part := askPart(t, rw, 101, large, 0); part.Size != uint64(len(want)) {
+	// a connection whose eth peer did not pass the handshake gets nothing, also of a block which is cached
+	stranger, _ := startParts(t, node, chain, enode.ID{8}, false)
+	if part := askPart(t, stranger, 101, large, 0); part.Size != 0 {
+		t.Errorf("served before the handshake: %d", part.Size)
+	}
+	// another large block takes the place of the cached one, and the first is read again when it is asked for
+	other := common.Hash{5}
+	chain[other] = receiptsOfSize(receiptsPartSize + 7)
+	if part := askPart(t, rw, 102, other, 0); part.Size <= uint64(receiptsPartSize) || part.Size >= uint64(len(want)) {
+		t.Errorf("the other block: %d", part.Size)
+	}
+	if part := askPart(t, rw, 103, large, 0); part.Size != uint64(len(want)) {
 		t.Errorf("asked again: %d", part.Size)
+	}
+}
+
+// The cached receipts are dropped when they are not asked for.
+func TestReceiptsPartsCacheExpires(t *testing.T) {
+	node := newReceiptParts()
+	node.partsTimeout = 100 * time.Millisecond
+	chain := mapChain{{1}: receiptsOfSize(receiptsPartSize + 7)}
+	if node.encodedReceipts(chain, common.Hash{1}) == nil {
+		t.Fatal("not served")
+	}
+	cached := func() bool {
+		node.cacheLock.Lock()
+		defer node.cacheLock.Unlock()
+		return node.encoded != nil
+	}
+	if !cached() {
+		t.Fatal("not kept")
+	}
+	for deadline := time.Now().Add(5 * time.Second); cached(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("still kept")
+		}
+	}
+}
+
+// A connection without eth, or with no version of it which the node has, is not kept by the capability; one which ends is
+// forgotten.
+func TestReceiptsPartsNeedsEth(t *testing.T) {
+	node := newReceiptParts()
+	for name, caps := range map[string][]p2p.Cap{
+		"only rcpt":       {{Name: partsProtocolName, Version: 1}},
+		"another version": {{Name: "eth", Version: 99}, {Name: partsProtocolName, Version: 1}},
+	} {
+		ours, other := p2p.MsgPipe()
+		done := make(chan error, 1)
+		go func() {
+			done <- node.run(mapChain{}, "eth", []uint{ETH68, ETH69}, p2p.NewPeer(enode.ID{7}, "", caps), ours)
+		}()
+		select {
+		case err := <-done:
+			if !errors.Is(err, errNoEthPeer) {
+				t.Errorf("%s: %v", name, err)
+			}
+		case <-time.After(time.Second):
+			t.Errorf("%s: the connection is kept", name)
+		}
+		other.Close()
+	}
+	// the channel does not wait for the eth peer: a connection which ends before the handshake ends at once
+	rw, done := startParts(t, node, mapChain{}, enode.ID{6}, false)
+	rw.Close()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("the channel of a closed connection stays")
+	}
+	if node.channel(enode.ID{6}) != nil {
+		t.Error("the channel is not forgotten")
 	}
 }
 
@@ -128,7 +203,7 @@ func TestReceiptsPartsMisbehaviour(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rw, done := startParts(t, mapChain{})
+			rw, done := startParts(t, newReceiptParts(), mapChain{}, enode.ID{9}, true)
 			go send(rw) // nothing reads the replies
 			select {
 			case err := <-done:
@@ -142,12 +217,17 @@ func TestReceiptsPartsMisbehaviour(t *testing.T) {
 	}
 }
 
+const (
+	testPartTimeout  = 300 * time.Millisecond
+	testPartsTimeout = time.Second
+)
+
 // fetchFrom fetches from a peer which answers with what answer says, one reply for every request.
 func fetchFrom(t *testing.T, answer func(n int, req *getReceiptsPartPacket) []*receiptsPartPacket) (types.Receipts, error) {
 	t.Helper()
 	ours, other := p2p.MsgPipe()
 	t.Cleanup(func() { other.Close() })
-	channel := &partsChannel{rw: ours, node: newReceiptParts(), replies: make(chan *receiptsPartPacket, 1)}
+	channel := newPartsChannel(ours)
 	go func() {
 		for n := 0; ; n++ {
 			msg, err := other.ReadMsg()
@@ -163,15 +243,13 @@ func fetchFrom(t *testing.T, answer func(n int, req *getReceiptsPartPacket) []*r
 			}
 		}
 	}()
-	return channel.fetch(common.Hash{1}, make(chan struct{}))
+	node := newReceiptParts()
+	node.partTimeout, node.partsTimeout = testPartTimeout, testPartsTimeout
+	return node.fetch(channel, common.Hash{1}, make(chan struct{}), nil)
 }
 
 // What a peer sends is checked part by part: it can not make the node take more than it said, or more than the most.
 func TestFetchReceiptsParts(t *testing.T) {
-	oldPart, oldAll := partTimeout, partsTimeout
-	partTimeout, partsTimeout = 300*time.Millisecond, time.Second
-	defer func() { partTimeout, partsTimeout = oldPart, oldAll }()
-
 	data, err := rlp.EncodeToBytes(receiptsOfSize(100))
 	if err != nil {
 		t.Fatal(err)
@@ -227,39 +305,91 @@ func TestFetchReceiptsParts(t *testing.T) {
 	}
 	// a peer which answers every request in time, a byte at a time, is given up on after the time for the block
 	start := time.Now()
-	slow := partTimeout / 3
 	_, err = fetchFrom(t, func(n int, req *getReceiptsPartPacket) []*receiptsPartPacket {
-		time.Sleep(slow)
+		time.Sleep(testPartTimeout / 3)
 		return []*receiptsPartPacket{{RequestId: req.RequestId, Size: 1000, Data: []byte{1}}}
 	})
-	if !errors.Is(err, errPartsTimeout) || time.Since(start) > 3*partsTimeout {
+	if !errors.Is(err, errPartsTimeout) || time.Since(start) > 3*testPartsTimeout {
 		t.Errorf("a byte at a time: %v after %v", err, time.Since(start))
 	}
 }
 
-// No more than partsFetches blocks are fetched at once; one which waits ends with its peer.
+// No more than partsFetches blocks are fetched at once, and one over a connection. One which waits ends with its peer or
+// its request, or gives up after the time for a block.
 func TestReceiptsPartsFetchLimit(t *testing.T) {
+	full := func(node *receiptParts, c *partsChannel) {
+		for i := 0; i < partsFetches; i++ {
+			node.fetches <- struct{}{}
+		}
+	}
+	turnTaken := func(node *receiptParts, c *partsChannel) { c.turn <- struct{}{} }
+	for name, test := range map[string]struct {
+		take         func(*receiptParts, *partsChannel)
+		term, cancel bool
+		want         error
+	}{
+		"limit, peer ends":         {take: full, term: true, want: errDisconnected},
+		"limit, request cancelled": {take: full, cancel: true, want: errPartsCancelled},
+		"limit, for long":          {take: full, want: errPartsBusy},
+		"turn, request cancelled":  {take: turnTaken, cancel: true, want: errPartsCancelled},
+	} {
+		ours, other := p2p.MsgPipe()
+		node, channel := newReceiptParts(), newPartsChannel(ours)
+		node.partsTimeout = 2 * time.Second
+		test.take(node, channel)
+		term, cancel := make(chan struct{}), make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			_, err := node.fetch(channel, common.Hash{1}, term, cancel)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			t.Fatalf("%s: a fetch above the limit went on: %v", name, err)
+		case <-time.After(200 * time.Millisecond):
+		}
+		if test.term {
+			close(term)
+		}
+		if test.cancel {
+			close(cancel)
+		}
+		if err := <-done; !errors.Is(err, test.want) {
+			t.Errorf("%s: got %v", name, err)
+		}
+		other.Close()
+	}
+}
+
+// A fetch whose request is cancelled asks for no further part, and leaves its turn to the next one.
+func TestReceiptsPartsFetchCancelled(t *testing.T) {
 	ours, other := p2p.MsgPipe()
 	defer other.Close()
-	node := newReceiptParts()
-	for i := 0; i < partsFetches; i++ {
-		node.fetches <- struct{}{}
-	}
-	channel := &partsChannel{rw: ours, node: node, replies: make(chan *receiptsPartPacket, 1)}
-	term := make(chan struct{})
-	done := make(chan error, 1)
+	node, channel := newReceiptParts(), newPartsChannel(ours)
+	cancel := make(chan struct{})
+	asked := make(chan uint64, 8)
 	go func() {
-		_, err := channel.fetch(common.Hash{1}, term)
-		done <- err
+		for {
+			msg, err := other.ReadMsg()
+			if err != nil {
+				return
+			}
+			req := new(getReceiptsPartPacket)
+			if msg.Decode(req) != nil {
+				return
+			}
+			asked <- req.Offset
+			if req.Offset == 0 {
+				close(cancel) // while the first part is on its way
+			}
+			channel.replies <- &receiptsPartPacket{RequestId: req.RequestId, Size: 100, Data: []byte{1}}
+		}
 	}()
-	select {
-	case err := <-done:
-		t.Fatalf("a fetch above the limit went on: %v", err)
-	case <-time.After(200 * time.Millisecond):
-	}
-	close(term)
-	if err := <-done; !errors.Is(err, errDisconnected) {
+	if _, err := node.fetch(channel, common.Hash{1}, make(chan struct{}), cancel); !errors.Is(err, errPartsCancelled) {
 		t.Fatalf("got %v", err)
+	}
+	if len(asked) != 1 || len(channel.turn) != 0 || len(node.fetches) != 0 {
+		t.Fatalf("asked %d times, turn %d, fetches %d", len(asked), len(channel.turn), len(node.fetches))
 	}
 }
 
@@ -278,6 +408,7 @@ func TestEmptyReplyOfReceiptsIsFetchedInParts(t *testing.T) {
 		"the block":     {receiptsPartPacket{Size: uint64(len(block)), Data: block}, 1},
 		"not there":     {receiptsPartPacket{}, 0},
 		"something bad": {receiptsPartPacket{Size: 3, Data: []byte{1, 2, 3}}, -1},
+		"never the end": {receiptsPartPacket{Size: 3, Data: []byte{1}}, -1}, // and nothing after: the peer is too slow
 	} {
 		t.Run(name, func(t *testing.T) {
 			ours, other := p2p.MsgPipe()
@@ -288,8 +419,10 @@ func TestEmptyReplyOfReceiptsIsFetchedInParts(t *testing.T) {
 				partsOther.Close()
 				peer.Close()
 			}()
-			channel := &partsChannel{rw: partsOurs, node: newReceiptParts(), replies: make(chan *receiptsPartPacket, 1), wanted: map[uint64]wantedReceipts{}}
-			peer.setPartsRW(&partsRW{partsOurs, channel})
+			node, channel := newReceiptParts(), newPartsChannel(partsOurs)
+			node.partTimeout = 200 * time.Millisecond
+			node.channels[enode.ID{5}] = channel
+			defer node.accept(peer)()
 			go func() { // the other node, over rcpt
 				msg, err := partsOther.ReadMsg()
 				if err != nil {
@@ -302,6 +435,13 @@ func TestEmptyReplyOfReceiptsIsFetchedInParts(t *testing.T) {
 				part := test.part
 				part.RequestId = req.RequestId
 				channel.replies <- &part
+				for { // further requests are read and not answered
+					msg, err := partsOther.ReadMsg()
+					if err != nil {
+						return
+					}
+					msg.Discard()
+				}
 			}()
 			go func() { // the other node, over eth: it has nothing to say
 				msg, err := other.ReadMsg()

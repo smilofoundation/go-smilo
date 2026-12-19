@@ -142,7 +142,7 @@ func MakeProtocols(backend Backend, network uint64, disc enode.Iterator) []p2p.P
 				defer link.attachPeer(peer)()
 
 				return backend.RunPeer(peer, func(peer *Peer) error {
-					defer parts.link.attachPeer(peer)() // after the handshake: the channel serves the peers of the chain
+					defer parts.accept(peer)() // after the handshake: the capability is for the peers of the chain
 					return Handle(backend, peer)
 				})
 			},
@@ -157,12 +157,16 @@ func MakeProtocols(backend Backend, network uint64, disc enode.Iterator) []p2p.P
 		})
 	}
 	// The receipts of a block which do not fit a message go in parts, over a capability of their own (receipt_parts.go).
+	var ethVersions []uint
+	for _, protocol := range protocols {
+		ethVersions = append(ethVersions, protocol.Version)
+	}
 	protocols = append(protocols, p2p.Protocol{
 		Name:    partsProtocolName,
 		Version: 1,
 		Length:  partsProtocolLength,
 		Run: func(p *p2p.Peer, rw p2p.MsgReadWriter) error {
-			return parts.run(backend.Chain(), p, rw)
+			return parts.run(backend.Chain(), engineProtocol.Name, ethVersions, p, rw)
 		},
 	})
 	// The engines which gossip over p2p have a capability of their own for it (engine_channel.go).

@@ -449,20 +449,27 @@ func deliverReceipts(peer *Peer, id uint64, receipts ReceiptsResponse) error {
 			Res:  &receipts,
 		}, metadata)
 	}
-	channel, wanted, ok := peer.takeWantedInParts(id)
+	wanted, ok := peer.takeWantedInParts(id)
 	if !ok || len(receipts) > 0 {
+		return deliver(receipts)
+	}
+	parts, channel, ok := peer.partsChannel()
+	if !ok {
 		return deliver(receipts)
 	}
 	hash := wanted.first
 	wanted.req.ExpectLongReply()
 	go func() {
-		block, err := channel.fetch(hash, peer.term)
+		block, err := parts.fetch(channel, hash, peer.term, wanted.req.cancel)
 		switch {
 		case err == nil:
 			receipts = ReceiptsResponse{block}
-		case errors.Is(err, errInvalidPart):
-			peer.Log().Warn("Invalid receipts in parts", "block", hash, "err", err)
+		case errors.Is(err, errInvalidPart), errors.Is(err, errPartsTimeout):
+			// the sync waits for the parts without a timeout of its own, so a peer which does not deliver them is dropped here
+			peer.Log().Warn("Failed to fetch receipts in parts", "block", hash, "err", err)
 			peer.Disconnect(p2p.DiscUselessPeer)
+			return
+		case errors.Is(err, errPartsCancelled), errors.Is(err, errDisconnected):
 			return
 		default:
 			peer.Log().Debug("No receipts in parts", "block", hash, "err", err)

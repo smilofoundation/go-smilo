@@ -39,13 +39,14 @@
 
 ## Replies to peers
 
-A reply of bodies or receipts takes items until about 2 MiB, and never one which would make it longer than a message. A large item is served alone, and receipts which fit no message are left out.
+A reply of bodies or receipts takes items until about 2 MiB, and after the first never one which would make it longer than a message. A large item is served alone, and receipts which fit no message are left out, also as the first item.
 
 ## Receipts in parts (`rcpt`)
 
 Since `v1.17.11.25` a node runs the capability `rcpt` next to `eth`. When a reply of `eth` has no receipts, the node which asked fetches those of the first block over `rcpt`, 4 MiB at a time, and checks them against the receipt root of the header like any others.
 
-- **Nothing to set up**, and `eth` is unchanged: go-ethereum nodes and earlier releases connect as before and ignore `rcpt`.
+- **Nothing to set up**, and the messages of `eth` are unchanged: go-ethereum nodes and earlier releases connect as before and ignore `rcpt`.
 - **Both sides need it.** A node which syncs past such a block needs a peer of `v1.17.11.25` or later which has the block.
 - **The sync waits** for receipts which come in parts: the timeout of a reply does not apply to them, their own limits do.
-- **Limits:** the receipts of one block up to 64 MiB (about 400,000 bonding requests), two blocks fetched at once, 30 seconds for a part and 2 minutes for a block. A peer whose parts do not add up is dropped.
+- **Limits:** the receipts of one block up to 64 MiB (about 400,000 bonding requests), two blocks fetched at once, 30 seconds for a part and 2 minutes for a block. A peer which misses one of these times, or whose parts do not add up, is dropped. A link which can not carry the block in 2 minutes (under about 5 Mbit/s for the largest) can not sync past it.
+- **Only for peers of the chain:** a connection has to run `eth` next to `rcpt`, and a node serves parts only to a peer which passed the handshake of `eth`.

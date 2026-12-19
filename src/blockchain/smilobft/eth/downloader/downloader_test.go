@@ -141,9 +141,9 @@ func (dl *downloadTester) dropPeer(id string, _ p2p.DiscReason) {
 
 type downloadTesterPeer struct {
 	longReceipts time.Duration // receipts come this long after the request, which says so
-	dl    *downloadTester
-	id    string
-	chain *core.BlockChain
+	dl           *downloadTester
+	id           string
+	chain        *core.BlockChain
 
 	withholdHeaders map[common.Hash]struct{}
 	corruptBodies   bool // if set, the peer serves incorrect blocks
