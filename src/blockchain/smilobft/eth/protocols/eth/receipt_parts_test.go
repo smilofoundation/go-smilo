@@ -288,7 +288,7 @@ func TestEmptyReplyOfReceiptsIsFetchedInParts(t *testing.T) {
 				partsOther.Close()
 				peer.Close()
 			}()
-			channel := &partsChannel{rw: partsOurs, node: newReceiptParts(), replies: make(chan *receiptsPartPacket, 1), wanted: map[uint64]common.Hash{}}
+			channel := &partsChannel{rw: partsOurs, node: newReceiptParts(), replies: make(chan *receiptsPartPacket, 1), wanted: map[uint64]wantedReceipts{}}
 			peer.setPartsRW(&partsRW{partsOurs, channel})
 			go func() { // the other node, over rcpt
 				msg, err := partsOther.ReadMsg()
@@ -315,7 +315,8 @@ func TestEmptyReplyOfReceiptsIsFetchedInParts(t *testing.T) {
 				deliverReceipts(peer, req.RequestId, ReceiptsResponse{})
 			}()
 			sink := make(chan *Response)
-			if _, err := peer.RequestReceipts([]common.Hash{{1}, {2}}, sink); err != nil {
+			req, err := peer.RequestReceipts([]common.Hash{{1}, {2}}, sink)
+			if err != nil {
 				t.Fatal(err)
 			}
 			select {
@@ -325,6 +326,9 @@ func TestEmptyReplyOfReceiptsIsFetchedInParts(t *testing.T) {
 					t.Errorf("answered with %d blocks, want %d", len(got), test.blocks)
 				}
 				res.Done <- nil
+				if !req.LongReplyExpected() {
+					t.Error("the request is not marked, the sync would time it out")
+				}
 			case <-time.After(time.Second):
 				if test.blocks != -1 {
 					t.Error("no answer")

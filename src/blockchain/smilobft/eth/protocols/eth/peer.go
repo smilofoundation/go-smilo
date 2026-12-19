@@ -547,7 +547,7 @@ func (p *Peer) RequestReceipts(hashes []common.Hash, sink chan *Response) (*Requ
 			GetReceiptsRequest: hashes,
 		},
 	}
-	p.wantInParts(id, hashes)
+	p.wantInParts(req, hashes)
 	if err := p.dispatchRequest(req); err != nil {
 		p.takeWantedInParts(id)
 		return nil, err

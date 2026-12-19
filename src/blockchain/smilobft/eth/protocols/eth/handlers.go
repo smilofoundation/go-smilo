@@ -449,10 +449,12 @@ func deliverReceipts(peer *Peer, id uint64, receipts ReceiptsResponse) error {
 			Res:  &receipts,
 		}, metadata)
 	}
-	channel, hash, ok := peer.takeWantedInParts(id)
+	channel, wanted, ok := peer.takeWantedInParts(id)
 	if !ok || len(receipts) > 0 {
 		return deliver(receipts)
 	}
+	hash := wanted.first
+	wanted.req.ExpectLongReply()
 	go func() {
 		block, err := channel.fetch(hash, peer.term)
 		switch {

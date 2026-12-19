@@ -277,6 +277,20 @@ func (d *Downloader) concurrentFetch(queue typedQueue, beaconMode bool) error {
 			}
 			req := item
 
+			// The receipts of a block which fits no message are being fetched in parts, which takes as long as the link
+			// does and ends by its own limits: the request is not late, and its peer is not at fault.
+			if req.LongReplyExpected() {
+				timeouts.Pop()
+				delete(ordering, req) // after the pop, as below
+
+				ttl := d.peers.rates.TargetTimeout()
+				ordering[req] = timeouts.Size()
+				timeouts.Push(req, -time.Now().Add(ttl).UnixNano())
+				_, exp := timeouts.Peek()
+				timeout.Reset(time.Until(time.Unix(0, -exp)))
+				continue
+			}
+
 			// Stop tracking the timed out request from a timing perspective,
 			// cancel it, so it's not considered in-flight anymore, but keep
 			// the peer marked busy to prevent assigning a second request and

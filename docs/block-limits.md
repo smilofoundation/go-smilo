@@ -47,4 +47,5 @@ Since `v1.17.11.25` a node runs the capability `rcpt` next to `eth`. When a repl
 
 - **Nothing to set up**, and `eth` is unchanged: go-ethereum nodes and earlier releases connect as before and ignore `rcpt`.
 - **Both sides need it.** A node which syncs past such a block needs a peer of `v1.17.11.25` or later which has the block.
+- **The sync waits** for receipts which come in parts: the timeout of a reply does not apply to them, their own limits do.
 - **Limits:** the receipts of one block up to 64 MiB (about 400,000 bonding requests), two blocks fetched at once, 30 seconds for a part and 2 minutes for a block. A peer whose parts do not add up is dropped.

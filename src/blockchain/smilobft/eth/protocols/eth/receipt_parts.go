@@ -80,8 +80,14 @@ func newReceiptParts() *receiptParts {
 type partsChannel struct {
 	rw      p2p.MsgReadWriter
 	node    *receiptParts
-	replies chan *receiptsPartPacket // the part which is waited for
-	wanted  map[uint64]common.Hash   // the first block of every request of receipts over eth, protected by the lock of the peer
+	replies chan *receiptsPartPacket  // the part which is waited for
+	wanted  map[uint64]wantedReceipts // every request of receipts over eth, protected by the lock of the peer
+}
+
+// wantedReceipts is a request of receipts which may have to be fetched in parts.
+type wantedReceipts struct {
+	first common.Hash // its first block
+	req   *Request
 }
 
 // setPartsRW gives the peer the channel for receipts in parts (nil takes it away).
@@ -108,7 +114,7 @@ func (n *receiptParts) run(chain partsChain, p *p2p.Peer, rw p2p.MsgReadWriter) 
 		rw:      rw,
 		node:    n,
 		replies: make(chan *receiptsPartPacket, 1),
-		wanted:  make(map[uint64]common.Hash),
+		wanted:  make(map[uint64]wantedReceipts),
 	}
 	_, leave, err := n.link.join(p, &partsRW{rw, channel})
 	if err != nil {
@@ -261,22 +267,22 @@ func (c *partsChannel) wait(id uint64, term <-chan struct{}, deadline <-chan tim
 }
 
 // wantInParts keeps the first block of a request of receipts, for the case that the reply has none.
-func (p *Peer) wantInParts(id uint64, hashes []common.Hash) {
+func (p *Peer) wantInParts(req *Request, hashes []common.Hash) {
 	p.lock.Lock()
 	defer p.lock.Unlock()
 	if p.parts != nil && len(hashes) > 0 {
-		p.parts.wanted[id] = hashes[0]
+		p.parts.wanted[req.id] = wantedReceipts{first: hashes[0], req: req}
 	}
 }
 
-// takeWantedInParts returns the channel and the first block of a request, once.
-func (p *Peer) takeWantedInParts(id uint64) (*partsChannel, common.Hash, bool) {
+// takeWantedInParts returns the channel and what was asked for with a request, once.
+func (p *Peer) takeWantedInParts(id uint64) (*partsChannel, wantedReceipts, bool) {
 	p.lock.Lock()
 	defer p.lock.Unlock()
 	if p.parts == nil {
-		return nil, common.Hash{}, false
+		return nil, wantedReceipts{}, false
 	}
-	hash, ok := p.parts.wanted[id]
+	wanted, ok := p.parts.wanted[id]
 	delete(p.parts.wanted, id)
-	return p.parts, hash, ok
+	return p.parts, wanted, ok
 }
