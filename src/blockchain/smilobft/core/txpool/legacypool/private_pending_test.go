@@ -99,3 +99,56 @@ func TestMinTipIsForEveryTransactionWithoutSmilo(t *testing.T) {
 		t.Fatal("it was kept below the minimum tip")
 	}
 }
+
+// A full pool with a base fee drops a private transaction first and takes no new one: it pays nothing,
+// while a public transaction below the base fee pays when the base fee falls.
+func TestFullPoolKeepsPayingTransactionsOverPrivateOnes(t *testing.T) {
+	config := *params.SmiloTestChainConfig
+	config.LondonBlock = big.NewInt(0)
+	db := rawdb.NewMemoryDatabase()
+	statedb, _ := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
+	poolConfig := testTxPoolConfig
+	poolConfig.GlobalSlots, poolConfig.GlobalQueue = 2, 2
+	pool := NewTxPool(poolConfig, &config, newTestBlockChain(1000000, statedb, new(event.Feed)))
+	defer pool.Close()
+
+	private := func() *types.Transaction {
+		key, _ := crypto.GenerateKey()
+		tx, err := types.SignTx(types.NewTransaction(0, common.Address{1}, new(big.Int), 100000, new(big.Int), []byte{1}), types.HomesteadSigner{}, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx.SetPrivate()
+		return tx
+	}
+	public := func() *types.Transaction {
+		key, _ := crypto.GenerateKey()
+		testAddBalance(pool, crypto.PubkeyToAddress(key.PublicKey), big.NewInt(1_000_000_000_000))
+		return pricedTransaction(0, 100000, big.NewInt(10), key)
+	}
+	pool.priced.SetBaseFee(big.NewInt(1000))
+
+	// the pool takes a private transaction and drops it for a public one
+	first := private()
+	paying := []*types.Transaction{public(), public(), public()}
+	for i, err := range pool.Add(append([]*types.Transaction{first}, paying...), false, true) {
+		if err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	last := public()
+	if err := pool.Add([]*types.Transaction{last}, false, true)[0]; err != nil {
+		t.Fatal(err)
+	}
+	if pool.Get(first.Hash()) != nil {
+		t.Fatal("the private transaction was kept over a paying one")
+	}
+	if err := pool.Add([]*types.Transaction{private()}, false, true)[0]; err != txpool.ErrUnderpriced {
+		t.Fatalf("a private transaction for a full pool: %v", err)
+	}
+	for i, tx := range append(paying, last) {
+		if pool.Get(tx.Hash()) == nil {
+			t.Fatalf("public transaction %d was dropped", i)
+		}
+	}
+}
