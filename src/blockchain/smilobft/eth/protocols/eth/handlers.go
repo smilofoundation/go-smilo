@@ -236,10 +236,19 @@ func ServiceGetBlockBodiesQuery(chain *core.BlockChain, query GetBlockBodiesRequ
 		if len(data) == 0 {
 			break // If we don't have this block's body, stop serving.
 		}
+		if overflows(len(bodies), bytes, len(data)) {
+			break
+		}
 		bodies = append(bodies, data)
 		bytes += len(data)
 	}
 	return bodies
+}
+
+// overflows tells whether one more item would make a reply too long for a message. The first item is always taken: there
+// is no other way to send it.
+func overflows(items, bytes, next int) bool {
+	return items > 0 && bytes+next > maxResponseSize
 }
 
 func handleGetReceipts(backend Backend, msg Decoder, peer *Peer) error {
@@ -274,6 +283,8 @@ func serviceGetReceiptsQuery69(chain *core.BlockChain, query GetReceiptsRequest)
 		}
 		if encoded, err := encodeReceipts69(results); err != nil {
 			log.Error("Failed to encode receipt", "err", err)
+		} else if overflows(len(receipts), bytes, len(encoded)) {
+			break
 		} else {
 			receipts = append(receipts, encoded)
 			bytes += len(encoded)
@@ -305,6 +316,8 @@ func ServiceGetReceiptsQuery(chain *core.BlockChain, query GetReceiptsRequest) [
 		// If known, encode and queue for response packet
 		if encoded, err := rlp.EncodeToBytes(results); err != nil {
 			log.Error("Failed to encode receipt", "err", err)
+		} else if overflows(len(receipts), bytes, len(encoded)) {
+			break
 		} else {
 			receipts = append(receipts, encoded)
 			bytes += len(encoded)

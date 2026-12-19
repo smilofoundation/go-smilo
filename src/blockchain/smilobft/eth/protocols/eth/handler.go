@@ -38,6 +38,11 @@ const (
 	// softResponseLimit is the target maximum size of replies to data retrievals.
 	softResponseLimit = 2 * 1024 * 1024
 
+	// maxResponseSize is the most the items of a reply may take: a message is MaxMessageSize at most, with the request id
+	// and the headers of the lists. softResponseLimit is a target which the last item passes; a reply which has items
+	// already does not take one more which would go above this.
+	maxResponseSize = MaxMessageSize - 1024
+
 	// maxHeadersServe is the maximum number of block headers to serve. This number
 	// is there to limit the number of disk lookups.
 	maxHeadersServe = 1024
