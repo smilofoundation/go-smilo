@@ -27,7 +27,7 @@ var (
 )
 
 const (
-	// MaxBlockReceiptsSize is the most the RLP of the receipts of a block may take on a chain with "receiptsLimitBlock".
+	// MaxBlockReceiptsSize is the most the RLP of the receipts of the transactions of a block may take on a chain with "receiptsLimitBlock".
 	// It leaves room for the rest of a message of the eth protocol.
 	MaxBlockReceiptsSize = 9 << 20
 
