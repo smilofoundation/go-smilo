@@ -19,8 +19,10 @@ package core
 import (
 	"errors"
 	"fmt"
+	"math/big"
 
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/rlp"
 
 	"go-smilo/src/blockchain/smilobft/core/types"
 
@@ -147,6 +149,9 @@ func (v *BlockValidator) ValidateState(block, parent *types.Block, statedb *stat
 	if rbloom != header.Bloom {
 		return fmt.Errorf("invalid bloom (remote: %x  local: %x)", header.Bloom, rbloom)
 	}
+	if err := CheckReceiptsSize(v.config, header.Number, receipts); err != nil {
+		return err
+	}
 	// The receipt root is independent of the state: derive it in the background
 	// while the state root is computed.
 	receiptCh := make(chan error, 1)
@@ -173,6 +178,26 @@ func (v *BlockValidator) ValidateState(block, parent *types.Block, statedb *stat
 		return err
 	}
 	return rootErr
+}
+
+// ErrReceiptsTooLarge is returned for a block whose receipts are above params.MaxBlockReceiptsSize.
+var ErrReceiptsTooLarge = errors.New("the receipts of the block are too large for a node which syncs")
+
+// CheckReceiptsSize refuses the receipts of the block with this number when they are above params.MaxBlockReceiptsSize,
+// on a chain which has that rule at this block. It is for the public receipts: the ones every node has, whose root is in
+// the header. ValidateState calls it; so does a Verify of an engine which executes a proposal without it.
+func CheckReceiptsSize(config *params.ChainConfig, number *big.Int, receipts types.Receipts) error {
+	if !config.IsReceiptsLimit(number) {
+		return nil
+	}
+	size, _, err := rlp.EncodeToReader(receipts)
+	if err != nil {
+		return err
+	}
+	if size > params.MaxBlockReceiptsSize {
+		return ErrReceiptsTooLarge
+	}
+	return nil
 }
 
 // CalcGasLimit computes the gas limit of the next block after parent. It aims

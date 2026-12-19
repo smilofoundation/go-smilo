@@ -450,10 +450,17 @@ func newBlockChain(n int) (*core.BlockChain, *Backend) {
 
 // newBlockChainWithConfig is newBlockChain with a change of the chain config before the genesis block is committed.
 func newBlockChainWithConfig(n int, modify func(config *params.ChainConfig)) (*core.BlockChain, *Backend) {
+	return newBlockChainWithGenesis(n, func(genesis *core.Genesis) {
+		if modify != nil {
+			modify(genesis.Config)
+		}
+	})
+}
+
+// newBlockChainWithGenesis is newBlockChain with a change of the genesis block before it is committed.
+func newBlockChainWithGenesis(n int, modify func(genesis *core.Genesis)) (*core.BlockChain, *Backend) {
 	genesis, nodeKeys, consensusKeys := getGenesisAndKeys(n)
-	if modify != nil {
-		modify(genesis.Config)
-	}
+	modify(genesis)
 
 	memDB := rawdb.NewMemoryDatabase()
 	msgStore := tdmcore.NewMsgStore()
