@@ -209,8 +209,8 @@ func (c *core) handleTimeoutMsg() {
 }
 
 // relay passes a message on to the other validators when it is one for all of them (a PROPOSE, a QC, a TIMEOUT): on a
-// network which is not a full mesh that is what brings it to the validators which are not peers of its sender. The votes
-// and the NEW-VIEW messages are for the leader only and are not passed on: the validators have to be peers (full mesh).
+// network which is not a full mesh that is what brings it to the validators which are not peers of its sender. Every
+// validator does it, in a full mesh too. The votes and the NEW-VIEW messages are for the leader only: see forward.
 func (c *core) relay(code uint64, payload []byte) {
 	switch code {
 	case msgPropose, msgQC, msgTimeout:

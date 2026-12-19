@@ -25,7 +25,7 @@ The genesis is the one of QBFT, with the key `hotstuff` and the digest of HotStu
 
 - `block-period`, `request-timeout`, `policy`: as in QBFT. The first view waits `request-timeout`, each next one `2^view` seconds more, up to 60 seconds.
 - Every validator starts with `--mine` and its key as the node key.
-- The validators have to be **connected** through each other (static or trusted peers); they need not all be peers of each other. In a full mesh a vote goes to the leader only, so a view costs `O(N)` messages. A validator which is not a peer of the leader sends to its peers, and they pass it on; then a view costs more. A node which is not a validator passes nothing on.
+- The validators have to be **connected** through each other (static or trusted peers); they need not all be peers of each other. In a full mesh a vote goes to the leader only; a validator which is not a peer of the leader sends to its peers, and they pass it on. Proposals and certificates are passed on by every validator, full mesh or not: a view costs `O(N)` vote messages and up to `O(N^2)` messages of proposals and certificates. A node which is not a validator passes nothing on.
 - The messages go over the capability `hotstuff/1`.
 - The safety data (below) is the file `hotstuff-safety` in the data directory of the node. Do not delete it while the node is a validator, see "A lost or stale safety file".
 
@@ -125,7 +125,7 @@ A validator which forgot what it voted can vote again, and with one faulty valid
 
 ## What it is not
 
-- **Not pipelined.** One block is decided before the next is proposed. The latency is seven message delays (QBFT: three). What it has is the linear count of messages in a view: `O(N)`, against `O(N^2)`. The chained form of the paper is an engine of its own, [Chained HotStuff](chainedhotstuff.md), and so are [Jolteon](jolteon.md), [Fast-HotStuff](fasthotstuff.md) and [MonadBFT](monadbft.md).
+- **Not pipelined.** One block is decided before the next is proposed. The latency is seven message delays (QBFT: three). Its votes are linear in the number of validators: `O(N)`, to the leader, where a QBFT validator sends its votes to all. Its proposals and certificates are not: every validator passes them on, which is what serves a partial mesh, so a view still costs up to `O(N^2)` messages, and a proposal carries the block. The chained form of the paper is an engine of its own, [Chained HotStuff](chainedhotstuff.md), and so are [Jolteon](jolteon.md), [Fast-HotStuff](fasthotstuff.md) and [MonadBFT](monadbft.md).
 - The validators cannot come from a contract ([votes](validator-voting.md) can change them).
 - Votes do not name the chain id: a vote signs the phase, the height, the view and the hash of a block, and the hash covers the parent, so it is a vote of this chain only. BLS votes name the chain id and the genesis too.
 - Without `bls-block` votes are ECDSA signatures in a list, not a BLS aggregate: a QC is `Q` signatures of 65 bytes, as the seals of the header.
