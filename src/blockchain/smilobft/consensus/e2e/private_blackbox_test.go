@@ -65,6 +65,7 @@ func TestPrivateTransactionsOnNodesWhichAreNotAlike(t *testing.T) {
 			waitForBlock(t, nodes, 3)
 
 			checkPrivateCannotMoveCoin(t, nodes)
+			checkPrivatePayload(t, nodes)
 			checkPrivateGas(t, nodes)
 
 			waitForBlockAfter(t, nodes, uint64(len(nodes)))
@@ -117,6 +118,38 @@ func checkPrivateCannotMoveCoin(t *testing.T, nodes []*node) {
 		"from": nodes[0].address, "to": deployed.ContractAddress, "data": "0x01", "gas": "0x30d40", "gasPrice": "0x3b9aca00",
 	})
 	balance(1000, "after the public call")
+}
+
+// A contract of which only the parties have the code, sent with the payload as "input". The transaction
+// which every node has carries the hash of the vault, never the payload.
+func checkPrivatePayload(t *testing.T, nodes []*node) {
+	t.Helper()
+	// the code deploys the two bytes 0x602a
+	payload := hexutil.MustDecode("0x6002600c60003960026000f3602a")
+
+	var hash common.Hash
+	require.NoError(t, nodes[0].client.Call(&hash, "eth_sendTransaction", map[string]interface{}{
+		"from": nodes[0].address, "input": hexutil.Bytes(payload), "gas": "0x30d40",
+		"privateFor": []string{nodes[1].publicKey},
+	}))
+	waitReceipts(t, nodes, hash)
+	for i, n := range nodes {
+		var tx struct {
+			Input hexutil.Bytes `json:"input"`
+		}
+		require.NoError(t, n.client.Call(&tx, "eth_getTransactionByHash", hash))
+		require.Len(t, tx.Input, 64, "node %d has another input than a hash of the vault: %x", i, []byte(tx.Input))
+	}
+	// only the parties ran it: nodes 0 and 1 have the code, node 2 does not
+	var receipt txReceipt
+	require.NoError(t, nodes[0].client.Call(&receipt, "eth_getTransactionReceipt", hash))
+	require.NotNil(t, receipt.ContractAddress)
+	for i, want := range []string{"0x602a", "0x602a", "0x"} {
+		var code hexutil.Bytes
+		require.NoError(t, nodes[i].client.Call(&code, "eth_getCode", receipt.ContractAddress, "latest"))
+		require.Equal(t, want, code.String(), "code on node %d", i)
+	}
+	checkSameBlocks(t, nodes)
 }
 
 // Private transactions whose gas limits are together more than a block has go into one block, as a

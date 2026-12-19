@@ -7,6 +7,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -110,4 +111,92 @@ func TestSendRawPrivateTransactionRefusesBeforeTheVault(t *testing.T) {
 		assert.Error(t, err, name)
 	}
 	assert.Equal(t, 0, posts)
+}
+
+// hashVault is a vault which answers every payload with the same hash.
+type hashVault struct{ private.BlackboxVault }
+
+var vaultHash = []byte{0xaa, 0xbb}
+
+func (hashVault) Post([]byte, string, []string) ([]byte, error)       { return vaultHash, nil }
+func (hashVault) StoreRaw([]byte, string) ([]byte, error)             { return vaultHash, nil }
+func (hashVault) PostRawTransaction([]byte, []string) ([]byte, error) { return vaultHash, nil }
+
+// The payload of a private transaction goes to the vault and the transaction has the hash. A request
+// may name the payload "data" or "input": it must not stay in either, the transaction is public.
+func TestPrivatePayloadIsNotInTheTransaction(t *testing.T) {
+	saved := private.VaultInstance
+	defer func() { private.VaultInstance = saved }()
+	private.VaultInstance = hashVault{}
+
+	payload := hexutil.Bytes{1, 2, 3}
+	for name, set := range map[string]func(*TransactionArgs){
+		"data":  func(a *TransactionArgs) { a.Data = &payload },
+		"input": func(a *TransactionArgs) { a.Input = &payload },
+		"both":  func(a *TransactionArgs) { a.Data, a.Input = &payload, &payload },
+	} {
+		for _, send := range []bool{true, false} {
+			args := &TransactionArgs{}
+			args.PrivateFor = []string{"key"}
+			set(args)
+			require.NoError(t, args.setPrivateTransactionHash(send), name)
+			assert.Equal(t, vaultHash, args.data(), "%s, send %v", name, send)
+		}
+	}
+}
+
+// sentTxs is a backend which keeps the transactions it is given.
+type sentTxs struct {
+	*backendMock
+	sent []*types.Transaction
+}
+
+func (b *sentTxs) SendTx(_ context.Context, tx *types.Transaction) error {
+	b.sent = append(b.sent, tx)
+	return nil
+}
+
+// A transaction signed without a chain id (v 27 or 28), as the common libraries of the web do it,
+// signs the hash which a private one signs: eth_sendRawPrivateTransaction marks it as private. One
+// signed for a chain id would be another sender once marked, so it is refused.
+func TestSendRawPrivateTransactionMarksAnUnprotectedOne(t *testing.T) {
+	saved := private.VaultInstance
+	defer func() { private.VaultInstance = saved }()
+	private.VaultInstance = hashVault{}
+	b := &sentTxs{backendMock: newBackendMock()}
+	b.config.IsSmilo = true
+	api := &TransactionAPI{b: b}
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	from := crypto.PubkeyToAddress(key.PublicKey)
+
+	send := func(signer types.Signer, nonce uint64) (common.Hash, error) {
+		tx := types.NewTransaction(nonce, common.Address{1}, new(big.Int), 100000, new(big.Int), []byte{1})
+		if _, ok := signer.(types.QuorumPrivateTxSigner); ok {
+			tx.SetPrivate()
+		}
+		signed, err := types.SignTx(tx, signer, key)
+		require.NoError(t, err)
+		encoded, err := rlp.EncodeToBytes(signed)
+		require.NoError(t, err)
+		return api.SendRawPrivateTransaction(context.Background(), encoded, PrivateTxArgs{PrivateFor: []string{"key"}})
+	}
+	// enough of them that both parities of v are tried
+	for name, signer := range map[string]types.Signer{"no chain id": types.HomesteadSigner{}, "private": types.QuorumPrivateTxSigner{}} {
+		for nonce := uint64(0); nonce < 16; nonce++ {
+			hash, err := send(signer, nonce)
+			require.NoError(t, err, "%s %d", name, nonce)
+			tx := b.sent[len(b.sent)-1]
+			assert.True(t, tx.IsPrivate(), "%s %d", name, nonce)
+			assert.Equal(t, tx.Hash(), hash, "%s %d", name, nonce)
+			sender, err := types.Sender(types.QuorumPrivateTxSigner{}, tx)
+			require.NoError(t, err)
+			assert.Equal(t, from, sender, "%s %d", name, nonce)
+		}
+	}
+
+	sent := len(b.sent)
+	_, err = send(types.NewEIP155Signer(big.NewInt(42)), 0)
+	assert.Error(t, err)
+	assert.Equal(t, sent, len(b.sent))
 }

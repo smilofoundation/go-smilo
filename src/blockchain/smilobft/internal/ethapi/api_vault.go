@@ -38,6 +38,18 @@ type PrivateTxArgs struct {
 	PrivateFor []string `json:"privateFor"`
 }
 
+// signsAsPrivate reports whether the signature is one of a private transaction, or one without a chain ID,
+// which is over the same hash: SubmitTransaction marks that one as private. A signature for a chain ID would
+// give another sender once marked, and a typed transaction can not be marked.
+func signsAsPrivate(tx *types.Transaction) bool {
+	v, _, _ := tx.RawSignatureValues()
+	if tx.Type() != types.LegacyTxType || !v.IsUint64() {
+		return false
+	}
+	u := v.Uint64()
+	return u == 27 || u == 28 || tx.IsPrivate()
+}
+
 // SendRawTransactionVault will add the signed transaction to the Vault and to the transaction pool.
 // The sender is responsible for signing the transaction and using the correct nonce.
 func (s *TransactionAPI) SendRawPrivateTransaction(ctx context.Context, encodedTx hexutil.Bytes, args PrivateTxArgs) (common.Hash, error) {
@@ -59,8 +71,8 @@ func (s *TransactionAPI) SendRawPrivateTransaction(ctx context.Context, encodedT
 		if !s.b.ChainConfig().IsSmilo {
 			return common.Hash{}, errNoPrivateTransactions
 		}
-		if tx.Type() != types.LegacyTxType || !tx.IsPrivate() {
-			return common.Hash{}, fmt.Errorf("sign the transaction as a private one: a legacy transaction with v 37 or 38")
+		if !signsAsPrivate(tx) {
+			return common.Hash{}, fmt.Errorf("sign a legacy transaction as a private one (v 37 or 38) or without a chain ID (v 27 or 28)")
 		}
 		if tx.GasPrice().Sign() != 0 || tx.Value().Sign() != 0 {
 			return common.Hash{}, fmt.Errorf("a private transaction has gas price 0 and value 0")

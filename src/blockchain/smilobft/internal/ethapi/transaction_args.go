@@ -255,7 +255,8 @@ func (args *TransactionArgs) setPrivateTransactionHash(sendTxn bool) error {
 			return err
 		}
 		d := hexutil.Bytes(data)
-		args.Data = &d
+		// data() reads input before data: the payload in clear must stay in neither
+		args.Data, args.Input = &d, nil
 	}
 	return nil
 }
