@@ -31,6 +31,7 @@ import (
 
 	mapset "github.com/deckarep/golang-set"
 	"github.com/ethereum/go-ethereum/common"
+	lru "github.com/hashicorp/golang-lru"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/ethereum/go-ethereum/event"
 	"github.com/ethereum/go-ethereum/log"
@@ -85,6 +86,9 @@ const maxBlockReceiptBytes = 8<<20 - 1_000_000
 
 var errReceiptsFull = errors.New("no room in the block for the receipt of the transaction")
 
+// neverFitKept is the number of transactions which are remembered as too large for any block (their receipts).
+const neverFitKept = 16384
+
 // Work is the workers current environment and holds
 // all of the current state information
 type Work struct {
@@ -112,6 +116,8 @@ type Work struct {
 
 	txBytes      common.StorageSize // the encoded size of the transactions of the block, without sidecars
 	receiptBytes uint64             // the encoded size of the receipts of the block
+	discardedGas uint64             // the gas of the executions of this block which were thrown away for their receipts
+	neverFit     *lru.Cache         // hashes of transactions whose receipt no block takes (of the worker, may be nil)
 
 	createdAt time.Time
 
@@ -165,6 +171,8 @@ type worker struct {
 	coinbase common.Address
 	extra    []byte
 
+	neverFit *lru.Cache // transactions whose receipt no block takes, see Work
+
 	currentMu sync.Mutex
 	current   *Work
 
@@ -210,6 +218,7 @@ func newWorker(config *Config, chainConfig *params.ChainConfig, engine consensus
 		minBlocksEmptyMining: minBlocksEmptyMining,
 		resubmitIntervalCh:   make(chan time.Duration),
 	}
+	worker.neverFit, _ = lru.New(neverFitKept)
 	if config != nil && config.GasPrice != nil {
 		tip, overflow := uint256.FromBig(config.GasPrice)
 		if overflow {
@@ -234,7 +243,6 @@ func newWorker(config *Config, chainConfig *params.ChainConfig, engine consensus
 		//panic("$$$ Could not commitNewWork non BFT Consensus Engine")
 		log.Warn("$$$ Could not commitNewWork non BFT Consensus Engine")
 	}
-
 	return worker
 }
 
@@ -582,6 +590,7 @@ func (self *worker) makeWork(parent *types.Block, header *types.Header) (*Work, 
 		header:       header,
 		createdAt:    time.Now(),
 		privateState: privateState,
+		neverFit:     self.neverFit,
 	}
 	// when 08 is processed ancestors contain 07 (quick block)
 	for _, ancestor := range self.chain.GetBlocksFromHash(parent.Hash(), 7) {
@@ -902,6 +911,12 @@ func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, c
 	// params.LogDataGas gas: only a transaction with that much gas for the room which is left can go over it, and only for
 	// one of those the state is copied. The kilobyte is for what a receipt has besides its logs.
 	if tx.Gas()/params.LogDataGas+1024 > maxBlockReceiptBytes-env.receiptBytes {
+		// An execution which is thrown away is paid by nobody, so there is a bound: a transaction which did not fit an empty
+		// block is not executed again, and a build throws away no more than the gas of a block before it stops trying the
+		// ones which may not fit.
+		if env.discardedGas >= env.header.GasLimit || env.neverFit != nil && env.neverFit.Contains(tx.Hash()) {
+			return errReceiptsFull, nil
+		}
 		saved, savedPriv = env.state.Copy(), env.privateState.Copy()
 	}
 
@@ -920,6 +935,15 @@ func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, c
 	if saved != nil && env.receiptBytes+size > maxBlockReceiptBytes {
 		env.state, env.privateState, env.header.GasUsed = saved, savedPriv, gasUsed
 		gp.SetGas(gasLeft)
+		if vaultReceipt != nil {
+			env.discardedGas += tx.Gas() // a private transaction is charged only what its hash costs, whatever it ran
+		} else {
+			env.discardedGas += receipt.GasUsed
+		}
+		if size > maxBlockReceiptBytes && env.neverFit != nil {
+			env.neverFit.Add(tx.Hash(), nil)
+			log.Warn("A transaction can not be mined: its receipt is larger than what a block may have", "hash", tx.Hash(), "size", size, "limit", maxBlockReceiptBytes)
+		}
 		return errReceiptsFull, nil
 	}
 	env.receiptBytes += size

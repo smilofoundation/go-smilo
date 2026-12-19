@@ -12,6 +12,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/cmn"
 	"go-smilo/src/blockchain/smilobft/consensus/beacon"
+	"go-smilo/src/blockchain/smilobft/consensus/reproposal/reproposaltest"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/txpool"
@@ -19,6 +20,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/params"
+	"go-smilo/src/blockchain/smilobft/private"
 	"go-smilo/src/blockchain/smilobft/triedb"
 )
 
@@ -117,4 +119,67 @@ func TestReceiptSize(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, uint64(len(want)), size, name)
 	}
+}
+
+// An execution which is thrown away is paid by nobody. A transaction which no block takes is executed once, and a build
+// throws away no more than about the gas of a block: the ones which may not fit are left for the next one.
+func TestDiscardedExecutionsAreBounded(t *testing.T) {
+	env, chain, gp, call := newReceiptWork(t)
+	logger := common.Address{0xbb}
+	var large []*types.Transaction
+	for i := 0; i < 5; i++ {
+		large = append(large, call(i, 150_000_000, logger, 100)) // 12.5 MiB of logs, about 105 million gas
+	}
+	small := call(5, 150_000_000, logger, 1)
+	commit := func(tx *types.Transaction) error {
+		env.state.SetTxContext(tx.Hash(), len(env.txs))
+		env.privateState.SetTxContext(tx.Hash(), len(env.txs))
+		err, _ := env.commitTransaction(tx, chain, common.Address{}, gp)
+		return err
+	}
+	for _, tx := range large {
+		require.Equal(t, errReceiptsFull, commit(tx))
+	}
+	require.Equal(t, 3, env.neverFit.Len(), "the fourth and the fifth were not executed: the gas of a block was thrown away")
+	require.Equal(t, errReceiptsFull, commit(small), "one which may not fit is left for the next block too")
+
+	// the next build: the three are known, so the other two are executed
+	env.discardedGas = 0
+	for _, tx := range large {
+		require.Equal(t, errReceiptsFull, commit(tx))
+	}
+	require.Equal(t, 5, env.neverFit.Len())
+	require.Less(t, env.discardedGas, env.header.GasLimit, "only two executions this time")
+	require.NoError(t, commit(small))
+	require.Len(t, env.txs, 1)
+}
+
+// A transaction which is left out leaves nothing behind: not in the state, not in the private state of a party to it, not
+// in the gas of the block.
+func TestPrivateTransactionWithLargeReceiptIsUndone(t *testing.T) {
+	saved := private.VaultInstance
+	defer func() { private.VaultInstance = saved }()
+	// the payload of the private transaction is a contract creation which logs 12.5 MiB
+	private.VaultInstance = stubVault(reproposaltest.LogTx(0, 100, new(big.Int)).Data())
+
+	env, chain, gp, _ := newReceiptWork(t)
+	key, sender := env.keys(0)
+	tx, err := types.SignTx(types.NewContractCreation(0, new(big.Int), 150_000_000, new(big.Int), make([]byte, 64)), types.QuorumPrivateTxSigner{}, key)
+	require.NoError(t, err)
+	require.True(t, tx.IsPrivate())
+	contract := crypto.CreateAddress(sender, 0)
+	gasLeft := gp.Gas()
+
+	env.state.SetTxContext(tx.Hash(), 0)
+	env.privateState.SetTxContext(tx.Hash(), 0)
+	err, _ = env.commitTransaction(tx, chain, common.Address{}, gp)
+	require.Equal(t, errReceiptsFull, err)
+	require.Zero(t, env.state.GetNonce(sender), "the public state")
+	require.Zero(t, env.privateState.GetNonce(contract), "the private state")
+	require.Equal(t, gasLeft, gp.Gas())
+	require.Zero(t, env.header.GasUsed)
+	require.Empty(t, env.txs)
+	require.Empty(t, env.receipts)
+	require.Empty(t, env.vaultReceipts)
+	require.Equal(t, tx.Gas(), env.discardedGas, "the whole gas limit of a private transaction counts as thrown away")
 }
