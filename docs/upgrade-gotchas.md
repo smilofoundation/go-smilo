@@ -646,3 +646,7 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - **A block which is proposed again** (QBFT, HotStuff) also carries seals and a round which the hash leaves out: `reproposal.Clean` empties them.
 - **A new engine or a new message with a block in it** needs the check in its decoder. So does a block which is read back from a file of the node (the ZBFT log, the HotStuff safety file): an older release could have written the wrong copy.
 - **A pacemaker must take a certificate from any distance.** A limit on how far ahead a message may be is a limit on what is stored, not on the certificates it carries: Jolteon, Fast-HotStuff and MonadBFT dropped them and a validator far behind never caught up. The timeout certificate is part of the safety data: the others may have no other copy.
+
+### A proposal block is at most 9 MiB (v1.17.11.24)
+
+- **Upgrade all validators together, at a time with few pending transactions.** No engine of this release takes a proposal block above 9 MiB (`reproposal.MaxProposalSize`). The miner of an earlier release has no byte limit and, under a flood of large transactions, can build a block of 9 to 10 MiB. A validator of this release refuses it as a proposal (it still imports it once committed). A set which mixes releases can lose rounds at such a height, and a height where such a block already holds a certificate or a lock may not be completed by this release.
