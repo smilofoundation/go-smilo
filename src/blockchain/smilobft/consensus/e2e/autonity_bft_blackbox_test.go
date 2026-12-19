@@ -6,6 +6,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -25,6 +26,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/ethclient"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
+	"go-smilo/src/blockchain/smilobft/params"
 )
 
 // startAutonityBFT starts an Istanbul or SportDAO network with the Autonity contract and connects the nodes: they have
@@ -309,4 +311,82 @@ func writeAutonityBFTGenesis(t *testing.T, dir, engine string, nodes []*node, se
 		"alloc":      alloc,
 	})
 	return path
+}
+
+// onPrague gives the chain of the genesis file every fork up to Prague from the first block, with the system contracts.
+func onPrague(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var genesis map[string]interface{}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	require.NoError(t, decoder.Decode(&genesis))
+	config := genesis["config"].(map[string]interface{})
+	for _, fork := range []string{"istanbulBlock", "berlinBlock", "londonBlock", "shanghaiTime", "cancunTime", "pragueTime"} {
+		config[fork] = 0
+	}
+	alloc := genesis["alloc"].(map[string]interface{})
+	for address, code := range map[common.Address][]byte{
+		params.BeaconRootsAddress:        params.BeaconRootsCode,
+		params.HistoryStorageAddress:     params.HistoryStorageCode,
+		params.WithdrawalQueueAddress:    params.WithdrawalQueueCode,
+		params.ConsolidationQueueAddress: params.ConsolidationQueueCode,
+	} {
+		alloc[address.Hex()] = map[string]string{"balance": "0x0", "nonce": "0x1", "code": hexutil.Encode(code)}
+	}
+	writeJSON(t, path, genesis)
+}
+
+// Networks with the forks of Cancun and Prague: a validator makes the system calls of a proposal before it votes, as
+// an import does, so the proposals pass and every node imports the blocks.
+func TestBFTNetworksOnPrague(t *testing.T) {
+	for _, engine := range []string{"istanbul", "sportdao", "sport"} {
+		engine := engine
+		t.Run(engine, func(t *testing.T) {
+			nw := newNetwork(t)
+			var genesis string
+			if engine == "sport" {
+				genesis = writeSportGenesis(t, nw.dir, nw.nodes)
+			} else {
+				genesis = writeAutonityBFTGenesis(t, nw.dir, engine, nw.nodes)
+			}
+			onPrague(t, genesis)
+			nw.startValidators(genesis, "eth,net,web3,personal,admin,"+engine)
+			nodes := nw.nodes
+			for i, n := range nodes {
+				for _, other := range nodes[i+1:] {
+					connectPeer(t, n, other)
+				}
+			}
+			waitForBlock(t, nodes, 3)
+
+			// public transactions only: a private one has gas price 0, which is below the base fee of London
+			recipient := common.HexToAddress("0x00000000000000000000000000000000000000aa")
+			sendAndWait(t, nodes, 0, map[string]interface{}{
+				"from": nodes[0].address, "to": recipient, "value": "0x2a", "gas": "0x5208", "gasPrice": "0x3b9aca00",
+			})
+			// a contract which writes its storage, from another node
+			sendAndWait(t, nodes, 1, map[string]interface{}{
+				"from": nodes[1].address, "data": storeContract, "gas": "0x30d40", "gasPrice": "0x3b9aca00",
+			})
+			waitForBlockAfter(t, nodes, 2*uint64(len(nodes)))
+			checkSameBlocks(t, nodes)
+
+			// the blocks are of Prague, and the history storage contract of every node has the parent of the head
+			head, err := blockNumber(nodes[0].client)
+			require.NoError(t, err)
+			waitForBlock(t, nodes, head)
+			header, err := ethclient.NewClient(nodes[0].client).HeaderByNumber(context.Background(), new(big.Int).SetUint64(head))
+			require.NoError(t, err)
+			require.NotNil(t, header.ParentBeaconRoot)
+			require.NotNil(t, header.RequestsHash)
+			slot := common.BigToHash(new(big.Int).SetUint64((head - 1) % params.HistoryServeWindow))
+			for i, n := range nodes {
+				var stored hexutil.Bytes
+				require.NoError(t, n.client.Call(&stored, "eth_getStorageAt", params.HistoryStorageAddress, slot, hexutil.Uint64(head)))
+				require.Equal(t, header.ParentHash, common.BytesToHash(stored), "node %d", i)
+			}
+		})
+	}
 }
