@@ -34,7 +34,7 @@
 
 - **A running chain:** upgrade every node first, then `geth init` each with the same block ahead of the head.
 - **Every node needs the same value.** A block above 0 which no other fork has is part of the fork id, so a node with another value is disconnected once it is passed. 0, or the block of another fork, does not change the fork id: a node without the key stays connected and takes what the others refuse.
-- **The built-in networks** (the main network and those of a flag such as `--testnet`, `--sport` or `--classic`) have their config in the binary, which replaces the stored one at start: `geth init` can not add the key there. It takes a release.
+- **The built-in networks:** on the main network, and on any node started with a network flag (`--testnet`, `--sport`, `--classic`...), the config is the one in the binary, which replaces the stored one: `geth init` can not add the key there, it takes a release.
 - A block below that number which is already too large stays. A new node gets past it with `--syncmode full`.
 
 ## Replies to peers
