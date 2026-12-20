@@ -100,11 +100,14 @@ type Backend struct {
 	started     bool
 	chain       *core.BlockChain
 	broadcaster consensus.Broadcaster
-	queues      map[common.Address]chan []byte
-	done        chan struct{}
-	wg          sync.WaitGroup
-	memState    []byte
-	stateMu     sync.Mutex
+	// qmu guards done and queues. The core sends while Start holds mu (it asks for the block of its high QC when the chain is behind
+	// what the validator signed), so enqueue cannot take mu.
+	qmu      sync.Mutex
+	queues   map[common.Address]chan []byte
+	done     chan struct{}
+	wg       sync.WaitGroup
+	memState []byte
+	stateMu  sync.Mutex
 }
 
 // New creates the engine. dir is the data directory of the safety file ("" keeps it in memory: tests). It refuses a
@@ -493,14 +496,18 @@ func (b *Backend) startWith(head *types.Block, host Host) error {
 		b.logger.Warn("This node is not a validator of the Jolteon network of the genesis: it follows the chain, and does not take part")
 		return nil
 	}
+	b.qmu.Lock()
 	b.done = make(chan struct{})
 	b.queues = map[common.Address]chan []byte{}
+	b.qmu.Unlock()
 	c := NewCore(host, Config{BlockPeriod: time.Duration(b.period) * time.Second, RoundTimeout: b.timeout})
 	if err := c.Start(head); err != nil {
 		// not an error of Start: the miner panics on one. The validator does not take part, and says so.
 		b.logger.Error("Jolteon: the core cannot start, this validator does not take part", "err", err)
+		b.qmu.Lock()
 		close(b.done)
 		b.done = nil
+		b.qmu.Unlock()
 		return nil
 	}
 	b.core = c
@@ -510,9 +517,13 @@ func (b *Backend) startWith(head *types.Block, host Host) error {
 // Stop implements consensus.BFT: messages are dropped until Start again.
 func (b *Backend) Stop() error {
 	b.mu.Lock()
-	c, done := b.core, b.done
-	b.core, b.started, b.done = nil, false, nil
+	c := b.core
+	b.core, b.started = nil, false
 	b.mu.Unlock()
+	b.qmu.Lock()
+	done := b.done
+	b.done = nil
+	b.qmu.Unlock()
 	if c != nil {
 		c.Stop()
 	}
@@ -615,9 +626,9 @@ func (c *chainBackend) Broadcast(payload []byte) error {
 }
 
 func (b *Backend) enqueue(to common.Address, payload []byte) error {
-	b.mu.Lock()
+	b.qmu.Lock()
 	if b.done == nil {
-		b.mu.Unlock()
+		b.qmu.Unlock()
 		return errNotStarted
 	}
 	q, ok := b.queues[to]
@@ -627,7 +638,7 @@ func (b *Backend) enqueue(to common.Address, payload []byte) error {
 		b.wg.Add(1)
 		go b.sendLoop(to, q, b.done)
 	}
-	b.mu.Unlock()
+	b.qmu.Unlock()
 	select {
 	case q <- payload:
 		return nil
