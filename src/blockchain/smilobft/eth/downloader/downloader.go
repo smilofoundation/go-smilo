@@ -449,6 +449,15 @@ func (d *Downloader) synchronise(id string, hash common.Hash, td, ttd *big.Int, 
 
 	defer d.Cancel() // No matter what, we can't leave the cancel channel open
 
+	// Terminate closes quitCh and then cancels. A sync which made its channel
+	// after that cancel would run on until a request timed out, and the node
+	// waits for it as it stops.
+	select {
+	case <-d.quitCh:
+		return errCanceled
+	default:
+	}
+
 	// Atomically set the requested sync mode
 	d.mode.Store(uint32(mode))
 

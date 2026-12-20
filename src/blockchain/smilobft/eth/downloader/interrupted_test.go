@@ -9,6 +9,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/eth/protocols/eth"
 )
 
 // refusingChain is a chain which takes no block, for the reason it is given.
@@ -29,4 +30,16 @@ func TestAnInterruptedImportIsNotABadChain(t *testing.T) {
 	}
 	assert.Equal(t, errCancelContentProcessing, importing(core.ErrInsertionInterrupted))
 	assert.True(t, errors.Is(importing(errors.New("bad block")), errInvalidChain))
+}
+
+// A sync which starts while the downloader is being terminated (its cancel channel is made after Terminate cancelled)
+// must end at once: the node waits for it as it stops, and nothing would cancel it until a request times out.
+func TestASyncOfATerminatedDownloaderEnds(t *testing.T) {
+	tester := newTester(t)
+	defer tester.chain.Stop()
+	chain := testChainBase.shorten(MaxHeaderFetch)
+	tester.newPeer("peer", eth.ETH68, chain.blocks[1:])
+	tester.downloader.Terminate()
+
+	assert.Equal(t, errCanceled, tester.sync("peer", nil, FullSync))
 }
