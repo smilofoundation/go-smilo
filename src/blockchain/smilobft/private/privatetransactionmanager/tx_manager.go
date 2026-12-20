@@ -126,6 +126,11 @@ func (b *BlackboxVault) PostRawTransaction(data []byte, to []string) (out []byte
 	return out, nil
 }
 
+// slowAnswer is how long an answer of "no payload" takes for it to be
+// remembered. The vault answers for a hash it does not know in under a
+// millisecond.
+var slowAnswer = 10 * time.Millisecond
+
 // Get gives the payload of a hash. No payload and no error: the vault was
 // asked and has none for this node. An *UnreachableError: the vault could not
 // be asked.
@@ -150,6 +155,7 @@ func (b *BlackboxVault) Get(data []byte) ([]byte, error) {
 		return nil, &UnreachableError{Hash: data, Err: err}
 	}
 	for attempt := 1; ; attempt++ {
+		start := time.Now()
 		payload, err := node.GetData(data)
 		var answered *answeredError
 		switch {
@@ -157,7 +163,12 @@ func (b *BlackboxVault) Get(data []byte) ([]byte, error) {
 			b.cache.Set(dataStr, payload, cache.DefaultExpiration)
 			return payload, nil
 		case errors.As(err, &answered):
-			// Not cached: the payload may come later.
+			// Not cached, the payload may come later, but for a slow answer: a
+			// sender can put a payload into the vault which it takes long to
+			// refuse, and name it in many transactions.
+			if time.Since(start) >= slowAnswer {
+				b.cache.Set(dataStr, []byte(nil), cache.DefaultExpiration)
+			}
 			log.Debug("The vault has no payload for this node", "hash", fmt.Sprintf("%x", data), "answer", err)
 			return nil, nil
 		}

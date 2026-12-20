@@ -92,6 +92,7 @@ func TestAPayloadIsAskedOnce(t *testing.T) {
 
 // An answer which is no payload is not kept: the payload can come later.
 func TestNoPayloadIsNotCached(t *testing.T) {
+	slowAfter(t, time.Hour) // a loaded machine is not the case under test
 	for _, status := range []int{http.StatusNotFound, http.StatusInternalServerError, http.StatusBadRequest} {
 		f, vault := newFake(t)
 		f.set(func(_ string, w http.ResponseWriter) { w.WriteHeader(status) })
@@ -105,6 +106,30 @@ func TestNoPayloadIsNotCached(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "secret", string(got), "after a %d", status)
 	}
+}
+
+// slowAfter sets from when on an answer of "no payload" counts as slow.
+func slowAfter(t *testing.T, d time.Duration) {
+	saved := slowAnswer
+	slowAnswer = d
+	t.Cleanup(func() { slowAnswer = saved })
+}
+
+// A sender can make a payload which the vault takes long to refuse and name it
+// in many transactions: it is asked once.
+func TestASlowNoPayloadIsAskedOnce(t *testing.T) {
+	slowAfter(t, 50*time.Millisecond)
+	f, vault := newFake(t)
+	f.set(func(_ string, w http.ResponseWriter) {
+		time.Sleep(60 * time.Millisecond)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	for i := 0; i < 5; i++ {
+		got, err := vault.Get([]byte("hash"))
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	}
+	assert.Equal(t, 1, f.count("hash"))
 }
 
 // A vault which was not running at the start is used as soon as it runs, and

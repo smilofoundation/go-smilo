@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
+	"go-smilo/src/blockchain/smilobft/private"
 	"go-smilo/src/blockchain/smilobft/triedb"
 	"io"
 	stdmath "math"
@@ -1683,7 +1684,7 @@ func (bc *BlockChain) Stop() {
 // calling this method.
 func (bc *BlockChain) StopInsert() {
 	// an import which waits for the vault ends here
-	bc.stopWaiting.Do(func() { close(bc.waitStopped) })
+	bc.EndVaultWait()
 	bc.InterruptInsert(true)
 }
 
@@ -2722,7 +2723,7 @@ func (bc *BlockChain) processBlock(block *types.Block, parent *types.Header, pub
 	if err != nil {
 		log.Error("error Process block using the parent state as reference point, running c.processor.Process")
 		// A block which this node cannot execute now is not a bad block.
-		if !vaultUnreachable(err) {
+		if !private.Unreachable(err) {
 			bc.reportBlock(block, receipts, err)
 		}
 		return nil, err

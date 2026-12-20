@@ -33,16 +33,17 @@ var (
 	vaultWarn = 10 * time.Second
 )
 
-func vaultUnreachable(err error) bool {
-	var unreachable *private.UnreachableError
-	return errors.As(err, &unreachable)
+// EndVaultWait ends the imports which wait for the vault, now and from now on.
+func (bc *BlockChain) EndVaultWait() {
+	bc.stopWaiting.Do(func() { close(bc.waitStopped) })
 }
 
 // waitingForVault runs an import again for as long as it fails because the
 // vault cannot be asked for the payload of a private transaction. The wait is
 // outside the import, so no lock of the chain is held: the node goes on
 // answering. It ends with errInsertionInterrupted when the chain stops
-// (StopInsert; InterruptInsert, which a sync uses for a moment, does not end it).
+// (StopInsert) or insertions are interrupted (InterruptInsert, with which a sync
+// which is cancelled waits for its import).
 func (bc *BlockChain) waitingForVault(insert func() error) error {
 	for {
 		err := insert()
@@ -57,7 +58,7 @@ func (bc *BlockChain) waitingForVault(insert func() error) error {
 }
 
 // awaitPayload returns true when the vault can be asked for the payload again,
-// and false when the chain stops.
+// and false when the import has to end.
 func (bc *BlockChain) awaitPayload(unreachable *private.UnreachableError) bool {
 	var warned time.Time
 	for {
@@ -71,10 +72,13 @@ func (bc *BlockChain) awaitPayload(unreachable *private.UnreachableError) bool {
 			return false
 		case <-time.After(vaultPoll):
 		}
+		if bc.insertStopped() {
+			return false
+		}
 		_, err := private.VaultInstance.Get(unreachable.Hash)
-		if !vaultUnreachable(err) {
+		if !private.Unreachable(err) {
 			log.Info("The vault can be reached again", "payload", fmt.Sprintf("%x", unreachable.Hash))
-			return true
+			return !bc.insertStopped()
 		}
 		errors.As(err, &unreachable)
 	}

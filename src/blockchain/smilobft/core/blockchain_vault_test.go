@@ -159,20 +159,18 @@ func TestImportWithoutSetHeadWaitsForTheVault(t *testing.T) {
 	assert.Equal(t, common.BytesToHash(vaultPayload), storedByTheParty(t, chain, blocks[0]))
 }
 
+// A wait ends when the chain stops, when `geth import` is interrupted, and when a sync which is cancelled interrupts
+// insertions and waits for its import (debug_setHead does that).
 func TestStopEndsTheWaitForTheVault(t *testing.T) {
 	for name, stop := range map[string]func(*BlockChain){
-		"StopInsert": func(chain *BlockChain) { chain.StopInsert() },
-		"Stop":       func(chain *BlockChain) { chain.Stop() },
+		"StopInsert":      func(chain *BlockChain) { chain.StopInsert() },
+		"Stop":            func(chain *BlockChain) { chain.Stop() },
+		"EndVaultWait":    func(chain *BlockChain) { chain.EndVaultWait() },
+		"InterruptInsert": func(chain *BlockChain) { chain.InterruptInsert(true) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			chain, blocks, vault := vaultChain(t)
 			done := waits(t, chain, vault, func() error { _, err := chain.InsertChain(blocks); return err })
-
-			// a sync which is cancelled interrupts insertions for a moment only
-			chain.InterruptInsert(true)
-			chain.InterruptInsert(false)
-			asked := vault.asked.Load()
-			require.Eventually(t, func() bool { return vault.asked.Load() > asked+3 }, 10*time.Second, 5*time.Millisecond)
 
 			stopped := make(chan struct{})
 			go func() { stop(chain); close(stopped) }()
