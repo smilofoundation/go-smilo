@@ -33,6 +33,9 @@ import (
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
+// testGasLimit is the gas limit of the genesis of the hand made chains: the header rules bound each block by the one of its parent.
+const testGasLimit = 30_000_000
+
 // ---------------------------------------------------------------------------------------------------------------------
 // A test network: validators in one process, each with a chain of blocks which only checks the rules of the engine,
 // joined by a hub which can cut them off from each other and drop messages. The delivery is asynchronous (a goroutine
@@ -66,7 +69,7 @@ type fakeHost struct {
 
 func newGenesis() *types.Block {
 	return types.NewBlockWithHeader(&types.Header{
-		Number: big.NewInt(0), Difficulty: big.NewInt(1), MixDigest: types.ChainedHotStuffDigest, TxHash: types.EmptyTxsHash, UncleHash: nilUncleHash, Time: 1,
+		Number: big.NewInt(0), GasLimit: testGasLimit, Difficulty: big.NewInt(1), MixDigest: types.ChainedHotStuffDigest, TxHash: types.EmptyTxsHash, UncleHash: nilUncleHash, Time: 1,
 		Extra: make([]byte, types.BFTExtraVanity),
 	})
 }
@@ -294,7 +297,7 @@ func (f *fakeHost) mine(quit chan struct{}) {
 		default:
 		}
 		parent := f.headBlock()
-		header := &types.Header{ParentHash: parent.Hash(), Number: new(big.Int).Add(parent.Number(), big.NewInt(1)), GasLimit: 1, Root: parent.Root()}
+		header := &types.Header{ParentHash: parent.Hash(), Number: new(big.Int).Add(parent.Number(), big.NewInt(1)), GasLimit: parent.GasLimit(), Root: parent.Root()}
 		if err := f.b.Prepare(stubChain{h: f}, header); err != nil {
 			time.Sleep(5 * time.Millisecond)
 			continue

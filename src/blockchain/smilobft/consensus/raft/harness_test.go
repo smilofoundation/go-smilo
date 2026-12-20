@@ -39,6 +39,9 @@ import (
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
+// testGasLimit is the gas limit of the genesis of the hand made chains: the header rules bound each block by the one of its parent.
+const testGasLimit = 30_000_000
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The test cluster: members in one process, joined by a hub which can cut them off from each other, each with a chain
 // of its own (a list of blocks which only checks that a block follows the head and passes the rules of the engine).
@@ -52,7 +55,7 @@ type fakeChain struct {
 
 func newFakeChain() *fakeChain {
 	g := types.NewBlockWithHeader(&types.Header{
-		Number: big.NewInt(0), Difficulty: big.NewInt(1), MixDigest: types.RaftDigest, UncleHash: nilUncleHash,
+		Number: big.NewInt(0), GasLimit: testGasLimit, Difficulty: big.NewInt(1), MixDigest: types.RaftDigest, UncleHash: nilUncleHash,
 		Extra: make([]byte, types.RaftExtraVanity+types.RaftExtraSeal), Time: 1,
 	})
 	return &fakeChain{blocks: []*types.Block{g}}
@@ -82,6 +85,13 @@ type stubChain struct {
 func (s stubChain) Config() *params.ChainConfig { return testChainConfig }
 func (s stubChain) GetHeader(hash common.Hash, number uint64) *types.Header {
 	if b := s.c.at(number); b != nil && b.Hash() == hash {
+		return b.Header()
+	}
+	return nil
+}
+
+func (s stubChain) GetHeaderByNumber(number uint64) *types.Header {
+	if b := s.c.at(number); b != nil {
 		return b.Header()
 	}
 	return nil
@@ -252,7 +262,7 @@ func (m *tmember) mine(quit chan struct{}) {
 		}
 		parent := m.chain.head()
 		header := &types.Header{ParentHash: parent.Hash(), Number: new(big.Int).Add(parent.Number(), big.NewInt(1)),
-			GasLimit: 1, GasUsed: 0, Root: parent.Root()}
+			GasLimit: parent.GasLimit(), GasUsed: 0, Root: parent.Root()}
 		if err := m.b.Prepare(stubChain{c: m.chain}, header); err != nil {
 			time.Sleep(10 * time.Millisecond)
 			continue

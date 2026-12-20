@@ -19,6 +19,7 @@ package backend
 
 import (
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
+	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	"errors"
 	"math/big"
 	"time"
@@ -75,6 +76,8 @@ var (
 	errInvalidMixDigest = errors.New("invalid Sport mix digest")
 	// errInvalidNonce is returned if a block's nonce is invalid
 	errInvalidNonce = errors.New("invalid nonce")
+	// errInvalidCoinbase is returned for a block whose coinbase, which gets the block reward, can not be it
+	errInvalidCoinbase = errors.New("invalid coinbase")
 	// errInvalidUncleHash is returned if a block contains an non-empty uncle list.
 	errInvalidUncleHash = errors.New("non empty uncle hash")
 	// errInvalidTimestamp is returned if the timestamp of a block is lower than the previous block's timestamp + the minimum block period.
@@ -162,6 +165,9 @@ func (sb *backend) verifyHeader(chain consensus.ChainReader, header *types.Heade
 	if header.Number == nil {
 		return errUnknownBlock
 	}
+	if err := consensus.VerifyNumber(chain, header); err != nil {
+		return err
+	}
 	if err := misc.VerifyWithdrawalsHash(chain.Config(), header); err != nil {
 		return err
 	}
@@ -216,11 +222,20 @@ func (sb *backend) verifyCascadingFields(chain consensus.ChainReader, header *ty
 	if parent == nil || parent.Number.Uint64() != number-1 || parent.Hash() != header.ParentHash {
 		return consensus.ErrUnknownAncestor
 	}
+	// The block reward goes to the coinbase, and nothing is minted for the zero address, not even the part of the
+	// community. It is not bound to the signer: a vote writes its candidate there.
+	if header.Coinbase == (common.Address{}) {
+		return errInvalidCoinbase
+	}
 	if parent.Time+sb.config.BlockPeriod > header.Time {
 		return errInvalidTimestamp
 	}
 	// the fields of the Cancun fork (EIP-4844, EIP-4788), only from the fork on
 	if err := misc.VerifyBFTCancunHeader(chain.Config(), parent, header); err != nil {
+		return err
+	}
+	// gas limit, gas used and base fee
+	if err := eip1559.VerifyBFTGasHeader(chain.Config(), parent, header); err != nil {
 		return err
 	}
 	// Verify fullnodes in extraData. Fullnodes in snapshot and extraData should be the same.
@@ -327,7 +342,8 @@ func (sb *backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 			return err
 		}
 		for address, authorize := range sb.candidates {
-			if snap.checkVote(address, authorize) {
+			// a header with the zero address as coinbase is not valid: it can not be voted for
+			if address != (common.Address{}) && snap.checkVote(address, authorize) {
 
 				//check that the address have 10k smilos in it
 				if statedb.GetBalance(address).ToBig().Cmp(big.NewInt(sb.config.MinFunds)) < 0 {
@@ -344,7 +360,7 @@ func (sb *backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 	} else {
 		log.Debug("****** sb core is not yet started, will not check that the candidates have 10k smilos in it ******")
 		for address, authorize := range sb.candidates {
-			if snap.checkVote(address, authorize) {
+			if address != (common.Address{}) && snap.checkVote(address, authorize) {
 				addresses = append(addresses, address)
 				authorizes = append(authorizes, authorize)
 			}

@@ -176,6 +176,9 @@ type LightChain interface {
 	// GetTd returns the total difficulty of a local block.
 	GetTd(common.Hash, uint64) *big.Int
 
+	// GetCanonicalHash returns the hash of the canonical block of a number.
+	GetCanonicalHash(uint64) common.Hash
+
 	// InsertHeaderChain inserts a batch of headers into the local chain.
 	InsertHeaderChain([]*types.Header, int) (int, error)
 
@@ -1308,7 +1311,8 @@ func (d *Downloader) fetchReceipts(from uint64, beaconMode bool) error {
 func (d *Downloader) processHeaders(origin uint64, td, ttd *big.Int, beaconMode bool) error {
 	var (
 		mode       = d.getMode()
-		gotHeaders = false // Wait for batches of headers to process
+		gotHeaders = false       // Wait for batches of headers to process
+		lastHeader *types.Header // The last header which this sync wrote (snap and light)
 		timer      = time.NewTimer(time.Second)
 	)
 	defer timer.Stop()
@@ -1359,7 +1363,16 @@ func (d *Downloader) processHeaders(origin uint64, td, ttd *big.Int, beaconMode 
 					// peer gave us something useful, we're already happy/progressed (above check).
 					if mode == SnapSync || mode == LightSync {
 						head := d.lightchain.CurrentHeader()
-						if td.Cmp(d.lightchain.GetTd(head.Hash(), head.Number.Uint64())) > 0 {
+						delivered := d.lightchain.GetTd(head.Hash(), head.Number.Uint64())
+						// A snap sync imports the blocks above the pivot while the headers are still coming in, and
+						// each import sets the head header to its block: the head can be below what the peer delivered.
+						// Headers which the fork choice did not take do not count.
+						if lastHeader != nil && d.lightchain.GetCanonicalHash(lastHeader.Number.Uint64()) == lastHeader.Hash() {
+							if last := d.lightchain.GetTd(lastHeader.Hash(), lastHeader.Number.Uint64()); last != nil && last.Cmp(delivered) > 0 {
+								delivered = last
+							}
+						}
+						if td.Cmp(delivered) > 0 {
 							return errStallingPeer
 						}
 					}
@@ -1436,6 +1449,7 @@ func (d *Downloader) processHeaders(origin uint64, td, ttd *big.Int, beaconMode 
 							log.Warn("Invalid header encountered", "number", chunkHeaders[n].Number, "hash", chunkHashes[n], "parent", chunkHeaders[n].ParentHash, "err", err)
 							return fmt.Errorf("%w: %v", errInvalidChain, err)
 						}
+						lastHeader = chunkHeaders[len(chunkHeaders)-1]
 					}
 					if len(rejected) != 0 {
 						log.Info("Legacy sync reached merge threshold", "number", rejected[0].Number, "hash", rejected[0].Hash(), "td", td, "ttd", ttd)

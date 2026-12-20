@@ -132,7 +132,7 @@ func (s *scene) tc(round uint64, high *types.FastHotStuffQC, entries map[int]uin
 // block makes the proposal of the leader of the round on the parent, with the QC and the TC.
 func (s *scene) block(parent *types.Block, round uint64, qc *types.FastHotStuffQC, tc *types.FastHotStuffTC) *types.Block {
 	leader := int(round % uint64(len(s.h.hosts)))
-	header := &types.Header{ParentHash: parent.Hash(), Number: new(big.Int).Add(parent.Number(), big.NewInt(1)), GasLimit: 1, Root: parent.Root(),
+	header := &types.Header{ParentHash: parent.Hash(), Number: new(big.Int).Add(parent.Number(), big.NewInt(1)), GasLimit: parent.GasLimit(), Root: parent.Root(),
 		Coinbase: s.h.addrs[leader], MixDigest: types.FastHotStuffDigest, TxHash: types.EmptyTxsHash, Difficulty: big.NewInt(1), UncleHash: nilUncleHash,
 		Time: parent.Time(), Extra: make([]byte, types.BFTExtraVanity)}
 	extra := &types.FastHotStuffExtra{Round: round, QC: qc, TC: tc}
@@ -187,7 +187,7 @@ func TestVoteOnceInARound(t *testing.T) {
 	s.propose(b1)
 	other := s.block(s.h.genesis, 1, s.qc(s.h.genesis, 0), nil)
 	hdr := other.Header()
-	hdr.GasLimit = 2
+	hdr.GasLimit += 2
 	require.NoError(t, types.SetFastHotStuffExtra(hdr, &types.FastHotStuffExtra{Round: 1, QC: s.qc(s.h.genesis, 0)}))
 	h2, _ := types.FastHotStuffSealHash(hdr)
 	sig, _ := crypto.Sign(h2.Bytes(), s.h.hosts[1].key)

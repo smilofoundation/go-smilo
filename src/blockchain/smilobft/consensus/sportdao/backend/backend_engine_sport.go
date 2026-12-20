@@ -67,6 +67,10 @@ func (sb *Backend) verifySigner(chain consensus.ChainReader, header *types.Heade
 	// Signer should be in the fullnode set of previous block's extraData.
 	for i := range fullnodes {
 		if fullnodes[i] == signer {
+			// the block reward goes to the coinbase: the proposer itself (Prepare)
+			if header.Coinbase != signer {
+				return errInvalidCoinbase
+			}
 			return nil
 		}
 	}

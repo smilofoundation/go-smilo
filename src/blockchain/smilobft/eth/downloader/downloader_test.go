@@ -506,9 +506,10 @@ func testThrottling(t *testing.T, protocol uint, mode SyncMode) {
 		if retrieved >= targetBlocks+1 {
 			break
 		}
-		// Wait a bit for sync to throttle itself
+		// Wait a bit for sync to throttle itself. It ends as soon as the cache is full; the limit is for a loaded
+		// machine, where 3 seconds were not enough.
 		var cached, frozen int
-		for start := time.Now(); time.Since(start) < 3*time.Second; {
+		for start := time.Now(); time.Since(start) < time.Minute; {
 			time.Sleep(25 * time.Millisecond)
 
 			tester.lock.Lock()

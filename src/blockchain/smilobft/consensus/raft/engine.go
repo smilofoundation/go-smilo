@@ -34,6 +34,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
+	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
@@ -201,6 +202,9 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	if header.Number == nil {
 		return errUnknownBlock
 	}
+	if err := consensus.VerifyNumber(chain, header); err != nil {
+		return err
+	}
 	if err := misc.VerifyWithdrawalsHash(chain.Config(), header); err != nil {
 		return err
 	}
@@ -236,6 +240,10 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 		return errInvalidTimestamp
 	}
 	if err := misc.VerifyBFTCancunHeader(chain.Config(), parent, header); err != nil {
+		return err
+	}
+	// gas limit, gas used and base fee
+	if err := eip1559.VerifyBFTGasHeader(chain.Config(), parent, header); err != nil {
 		return err
 	}
 	return b.verifySigner(header)

@@ -803,9 +803,10 @@ func TestSkeletonSyncRetrievals(t *testing.T) {
 			return nil
 		}
 
+		// The deadline is for a loaded machine: the 10000 headers of the first cases take seconds there, and the
+		// second which was given before was too short (the sync was still on its way down to the genesis).
 		waitStart := time.Now()
-		for waitTime := 20 * time.Millisecond; time.Since(waitStart) < time.Second; waitTime = waitTime * 2 {
-			time.Sleep(waitTime)
+		for ; time.Since(waitStart) < 30*time.Second; time.Sleep(10 * time.Millisecond) {
 			// Check the post-init end state if it matches the required results
 			json.Unmarshal(rawdb.ReadSkeletonSyncStatus(db), &progress)
 			if err := check(); err == nil {
@@ -829,7 +830,7 @@ func TestSkeletonSyncRetrievals(t *testing.T) {
 			for _, peer := range tt.peers {
 				d += peer.dropped.Load()
 			}
-			if (served == tt.midserve && d == tt.middrop) || time.Since(waitStart) > 5*time.Second {
+			if (served == tt.midserve && d == tt.middrop) || time.Since(waitStart) > 30*time.Second {
 				break
 			}
 		}
@@ -869,8 +870,7 @@ func TestSkeletonSyncRetrievals(t *testing.T) {
 			return nil
 		}
 		waitStart = time.Now()
-		for waitTime := 20 * time.Millisecond; time.Since(waitStart) < time.Second; waitTime = waitTime * 2 {
-			time.Sleep(waitTime)
+		for ; time.Since(waitStart) < 30*time.Second; time.Sleep(10 * time.Millisecond) {
 			// Check the post-init end state if it matches the required results
 			json.Unmarshal(rawdb.ReadSkeletonSyncStatus(db), &progress)
 			if err := check(); err == nil {
@@ -896,7 +896,7 @@ func TestSkeletonSyncRetrievals(t *testing.T) {
 		}
 		for waitStart := time.Now(); ; time.Sleep(10 * time.Millisecond) {
 			s, d := count()
-			if (s == tt.endserve && d == tt.middrop) || time.Since(waitStart) > 5*time.Second {
+			if (s == tt.endserve && d == tt.middrop) || time.Since(waitStart) > 30*time.Second {
 				break
 			}
 		}

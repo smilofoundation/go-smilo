@@ -175,7 +175,7 @@ func TestProposalAgainChecks(t *testing.T) {
 	// the proposal again of another block of view 1 (the leader of view 1 equivocated) than the high tip
 	otherBlock := s.block(s.h.genesis, 1, s.genesisQC())
 	oh := otherBlock.Header()
-	oh.GasLimit = 9
+	oh.GasLimit += 9
 	oe, _ := types.ExtractMonadExtra(oh)
 	oe.Seal = nil
 	require.NoError(t, types.SetMonadExtra(oh, oe))

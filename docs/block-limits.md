@@ -50,3 +50,27 @@ Since `v1.17.11.25` a node runs the capability `rcpt` next to `eth`. When a repl
 - **The sync waits** for receipts which come in parts: the timeout of a reply does not apply to them, their own limits do.
 - **Limits:** the receipts of one block up to 64 MiB (about 400,000 bonding requests), two blocks fetched at once, 30 seconds for a part and 2 minutes for a block. A peer which misses one of these times, or whose parts do not add up, is dropped. A link which can not carry the block in 2 minutes (under about 5 Mbit/s for the largest) can not sync past it.
 - **Only for peers of the chain:** a connection has to run `eth` next to `rcpt`, and a node serves parts only to a peer which passed the handshake of `eth`.
+
+## Number, gas limit, base fee and coinbase of a header
+
+Since `v1.17.11.29` every BFT engine checks these fields, when it verifies a header and when it votes on a proposal. Before, only Tendermint and ZBFT with London bounded the gas limit and looked at the base fee: under the other engines a proposer could set any gas limit, and a London block without a base fee panicked the node which executed it. **All validators have to upgrade together.**
+
+- **Number:** fits in 64 bits, and only the genesis is block 0. Raft and clique take the same rule, and core asks it of every block and header it inserts. The network decoding already refused a number over 64 bits, so only number 0 came from a peer. Before, every engine but Tendermint and ZBFT took any header of number 0 for the genesis and checked no seal. Under Sport, where it was tried, **one unsigned block from a peer became the head** of a chain up to 7 blocks high, or of a node which had not synced yet (#301). **A node which may have been hit** shows it in `eth_getBlockByNumber("0x0")`: a hash which is not the one of the genesis. Remove its chain data and sync again; the fix does not repair it.
+
+- **Gas limit:** differs from the one of the parent by less than 1/1024 of it (on the first London block: of twice the parent's). Not under 5000, and not under the minimum of the chain (180 million on a chain with SmiloPay) once the parent is there. At most 2^63-1.
+- **Gas used:** at most the gas limit.
+- **Base fee:** none before London. From London on exactly the one computed from the parent, as go-ethereum does.
+- **The miner** builds no block which these rules refuse: the gas limit moves by one step a block whatever `--miner.gaslimit` and `--miner.gastarget` say. A chain which starts below the minimum (a low gas limit in the genesis) climbs to it step by step as long as `--miner.gastarget` or `--miner.gaslimit` of the proposers is above it (the default of both is). Before, a London Tendermint or ZBFT chain which started below the minimum refused its own blocks. A genesis with a gas limit below 1024 gets no block 1.
+
+The coinbase gets the block reward, where the engine pays one:
+
+- **Tendermint, ZBFT without terms, Jolteon, chained HotStuff, Fast-HotStuff, MonadBFT, Raft:** the signer of the block. ZBFT with terms: the staker of the signer. **ZBFT stage B: not checked.** The whole fee goes to the pool of the term there (`reward-share-bps` is 10000), so the address gets nothing; a proposer only chooses what the `COINBASE` opcode returns.
+- **QBFT, HotStuff:** a validator; the validators refuse a proposal whose coinbase is not the proposer.
+- **Istanbul, SportDAO:** the signer (new in `v1.17.11.29`).
+- **Sport:** not the zero address, for which nothing would be minted, also not the part of the community (new in `v1.17.11.29`). It is not bound to the signer: a vote writes its candidate there, and a vote to drop one looks like no vote.
+
+The fees of the transactions go to the signer under Sport, SportDAO and Istanbul whatever the coinbase is.
+
+**A chain which is running:** a new node refuses an earlier block which breaks one of these rules, so it can not sync past it. A node with the default `--miner.gaslimit` and `--miner.gastarget` built none. One with a value below 180 million may have.
+
+The rules are tested for each engine by `TestVerifyHeaderGasAndBaseFee` in its package (the cases are in `consensus/misc/eip1559/headertest`), with a test of its proposal path, and on real nodes by `TestChainsWhichStartBelowTheMinimumGasLimit`.

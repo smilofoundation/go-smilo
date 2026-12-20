@@ -36,7 +36,7 @@ func (c *cancunChain) Config() *params.ChainConfig { return c.config }
 func cancunConfigOf(config *params.ChainConfig) *params.ChainConfig {
 	cpy := *config
 	zero := uint64(0)
-	cpy.LondonBlock = big.NewInt(0)
+	cpy.LondonBlock = big.NewInt(1) // the block of the header: its parent, the genesis, has no base fee
 	cpy.CancunTime = &zero
 	return &cpy
 }
@@ -50,6 +50,7 @@ func TestVerifyHeaderOfTheCancunFork(t *testing.T) {
 	build := func(mutate func(*types.Header)) *types.Header {
 		header := block.Header()
 		header.BaseFee = big.NewInt(params.InitialBaseFee)
+		header.GasLimit *= params.ElasticityMultiplier // the first London block
 		used, excess, root := uint64(0), uint64(0), common.Hash{}
 		header.BlobGasUsed, header.ExcessBlobGas, header.ParentBeaconRoot = &used, &excess, &root
 		if mutate != nil {
@@ -59,7 +60,7 @@ func TestVerifyHeaderOfTheCancunFork(t *testing.T) {
 	}
 	// the header is good as far as the fork goes: the error is the one of the seals, which are checked last
 	err := engine.verifyHeader(cancun, build(nil), nil)
-	if err == nil || strings.Contains(err.Error(), "blobGasUsed") || strings.Contains(err.Error(), "excessBlobGas") || strings.Contains(err.Error(), "eaconRoot") {
+	if err == nil || strings.Contains(err.Error(), "blobGasUsed") || strings.Contains(err.Error(), "excessBlobGas") || strings.Contains(err.Error(), "eaconRoot") || strings.Contains(err.Error(), "gas limit") || strings.Contains(err.Error(), "baseFee") {
 		t.Errorf("a header of the fork: have %v", err)
 	}
 	for name, mutate := range map[string]func(*types.Header){

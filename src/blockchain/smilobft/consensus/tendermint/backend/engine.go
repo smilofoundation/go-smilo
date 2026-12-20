@@ -85,6 +85,9 @@ func (sb *Backend) Author(header *types.Header) (common.Address, error) {
 // given engine. Verifying the seal may be done optionally here, or explicitly
 // via the VerifySeal method.
 func (sb *Backend) VerifyHeader(chain consensus.ChainHeaderReader, header *types.Header, _ bool) error {
+	if err := consensus.VerifyNumber(chain, header); err != nil {
+		return err
+	}
 	// Short circuit if the header is known, or its parent not
 	number := header.Number.Uint64()
 	if chain.GetHeader(header.Hash(), number) != nil {
@@ -154,15 +157,6 @@ func (sb *Backend) verifyHeader(config *params.ChainConfig, header *types.Header
 	if header.Difficulty == nil || header.Difficulty.Cmp(defaultDifficulty) != 0 {
 		return errInvalidDifficulty
 	}
-	// Verify that the gas limit is <= 2^63-1
-	if header.GasLimit > params.MaxGasLimit {
-		return fmt.Errorf("invalid gasLimit: have %v, max %v", header.GasLimit, params.MaxGasLimit)
-	}
-	// Verify that the gasUsed is <= gasLimit
-	if header.GasUsed > header.GasLimit {
-		return fmt.Errorf("invalid gasUsed: have %d, gasLimit %d", header.GasUsed, header.GasLimit)
-	}
-
 	// header number should pass the corresponding epoch boundary check.
 	if header.Number.Uint64() <= epoch.EpochBlock.Uint64() || header.Number.Uint64() > epoch.NextEpochBlock.Uint64() {
 		sb.logger.Error("header is out of epoch range",
@@ -170,13 +164,10 @@ func (sb *Backend) verifyHeader(config *params.ChainConfig, header *types.Header
 		return consensus.ErrOutOfEpochRange
 	}
 
-	// Autonity runs with London from genesis. go-smilo has London off in every network (SmiloPay pays the
-	// gas), so the EIP-1559 attributes are checked only where a chain config turns the fork on.
-	if config.IsLondon(header.Number) {
-		if err := eip1559.VerifyEIP1559Header(config, parent, header); err != nil {
-			// Verify the header's EIP-1559 attributes.
-			return err
-		}
+	// gas limit, gas used and base fee. Autonity runs with London from genesis, go-smilo has it off in every network
+	// (SmiloPay pays the gas): the base fee is checked where a chain config turns the fork on, and refused elsewhere.
+	if err := eip1559.VerifyBFTGasHeader(config, parent, header); err != nil {
+		return err
 	}
 
 	// the fields of the Cancun fork (EIP-4844, EIP-4788), only from the fork on
@@ -279,7 +270,7 @@ func (sb *Backend) VerifyHeaders(chain consensus.ChainHeaderReader, headers []*t
 
 			if parent == nil {
 				err = consensus.ErrUnknownAncestor
-			} else {
+			} else if err = consensus.VerifyNumber(chain, header); err == nil {
 				// check header against parent and parent epoch head.
 				err = sb.verifyHeader(chainConfig, header, parent, epoch, hash)
 			}

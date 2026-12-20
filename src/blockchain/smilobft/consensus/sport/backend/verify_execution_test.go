@@ -36,7 +36,7 @@ func TestVerifyExecutesTheProposal(t *testing.T) {
 	parent := chain.Genesis()
 	for number := 1; number <= 2; number++ {
 		header := makeHeader(parent, engine.config)
-		header.GasLimit = 2 * reproposaltest.LogGas // Sport has no rule for it
+		header.Coinbase = rewardAddress
 		require.NoError(t, engine.Prepare(chain, header))
 		state, txs, receipts, err := reproposaltest.Execute(chain, header, parent.Root(), key, 1)
 		require.NoError(t, err)
