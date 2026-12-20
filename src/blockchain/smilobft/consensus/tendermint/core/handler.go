@@ -12,6 +12,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/events"
 	autonity "go-smilo/src/blockchain/smilobft/contracts/autonity_tendermint_0130"
+	"go-smilo/src/blockchain/smilobft/private"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/metrics"
@@ -101,6 +102,8 @@ func shouldJailSigner(err error) bool {
 	case errors.Is(err, consensus.ErrFutureBlock):
 		fallthrough
 	case errors.Is(err, consensus.ErrPrunedAncestor):
+		fallthrough
+	case private.Unreachable(err):
 		fallthrough
 	case errors.Is(err, constants.ErrAlreadyHaveProposal):
 		return false
