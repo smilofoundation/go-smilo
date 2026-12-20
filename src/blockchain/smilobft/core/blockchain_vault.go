@@ -33,6 +33,10 @@ var (
 	vaultWarn = 10 * time.Second
 )
 
+// ErrInsertionInterrupted is what an import ends with which is interrupted while
+// it waits for the vault: the blocks are not refused.
+var ErrInsertionInterrupted = errInsertionInterrupted
+
 // EndVaultWait ends the imports which wait for the vault, now and from now on.
 func (bc *BlockChain) EndVaultWait() {
 	bc.stopWaiting.Do(func() { close(bc.waitStopped) })

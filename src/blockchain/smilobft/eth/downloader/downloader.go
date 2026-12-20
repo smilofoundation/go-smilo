@@ -20,6 +20,7 @@ package downloader
 import (
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/p2p"
 	"math/big"
 	"sync"
@@ -1570,6 +1571,11 @@ func (d *Downloader) importBlockResults(results []*fetchResult) error {
 	// transition. Because the downloaded chain is guided by the
 	// consensus-layer.
 	if index, err := d.blockchain.InsertChain(blocks); err != nil {
+		// A cancel of this sync interrupts an import which waits for the private
+		// transaction manager: the peer has sent nothing wrong.
+		if errors.Is(err, core.ErrInsertionInterrupted) {
+			return errCancelContentProcessing
+		}
 		if index < len(results) {
 			log.Debug("Downloaded item processing failed", "number", results[index].Header.Number, "hash", results[index].Header.Hash(), "err", err)
 
