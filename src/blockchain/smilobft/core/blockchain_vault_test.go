@@ -184,3 +184,18 @@ func TestStopEndsTheWaitForTheVault(t *testing.T) {
 		})
 	}
 }
+
+// The engines which execute a proposal to verify it (ExecuteProposal) refuse one with a private transaction while the
+// vault cannot be asked, without taking it for a bad block.
+func TestAProposalIsNotVerifiedWhileTheVaultIsDown(t *testing.T) {
+	chain, blocks, vault := vaultChain(t)
+	vault.down.Store(true)
+
+	_, err := chain.ExecuteProposal(blocks[0], nil)
+	require.True(t, private.Unreachable(err), "have %v", err)
+	assert.Empty(t, rawdb.ReadAllBadBlocks(chain.db))
+
+	vault.down.Store(false)
+	_, err = chain.ExecuteProposal(blocks[0], nil)
+	require.NoError(t, err)
+}

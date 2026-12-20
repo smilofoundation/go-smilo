@@ -114,47 +114,107 @@ func TestAPartyWaitsForItsVault(t *testing.T) {
 	}
 }
 
+// startWithVaults starts a network of an engine whose validators have private transaction managers.
+func startWithVaults(t *testing.T, engine string) *network {
+	switch engine {
+	case "zbft":
+		return startZBFT(t)
+	case "qbft":
+		return startQBFT(t)
+	case "hotstuff":
+		return startHotStuff(t)
+	case "jolteon":
+		return startJolteon(t)
+	case "chainedhotstuff":
+		return startChainedHotStuff(t)
+	case "fasthotstuff":
+		return startFastHotStuff(t)
+	case "monadbft":
+		return startMonad(t)
+	case "raft":
+		return startRaft(t)
+	}
+	nw := newNetwork(t)
+	switch engine {
+	case "tendermint":
+		nw.startValidators(writeGenesis(t, nw.dir, nw.nodes), "eth,net,web3,personal,tendermint,admin")
+		return nw
+	case "sport":
+		nw.startValidators(writeSportGenesis(t, nw.dir, nw.nodes), "eth,net,web3,personal,admin,sport")
+	default:
+		nw.startValidators(writeAutonityBFTGenesis(t, nw.dir, engine, nw.nodes), "eth,net,web3,personal,admin,"+engine)
+	}
+	for i, n := range nw.nodes {
+		for _, other := range nw.nodes[i+1:] {
+			connectPeer(t, n, other)
+		}
+	}
+	return nw
+}
+
 // A validator whose private transaction manager goes down while it runs does not vote for a block with a private
-// transaction, and does not take that for a fault of the proposer: it does not jail it and does not stop. With its
-// manager back it catches up and votes again (#293).
+// transaction, and does not take that for a fault of the proposer: it does not jail it and does not stop. It can be
+// stopped and started while it waits. With its manager back it catches up and votes again (#293).
 func TestAValidatorWhichLosesItsVault(t *testing.T) {
-	for _, engine := range []string{"tendermint", "zbft", "jolteon"} {
+	for _, engine := range []string{
+		"tendermint", "zbft", "istanbul", "sport", "sportdao", "qbft", "hotstuff",
+		"jolteon", "chainedhotstuff", "fasthotstuff", "monadbft", "raft",
+	} {
 		engine := engine
 		t.Run(engine, func(t *testing.T) {
-			var nw *network
-			switch engine {
-			case "jolteon":
-				nw = startJolteon(t)
-			case "zbft":
-				nw = startZBFT(t)
-			default:
-				nw = newNetwork(t)
-				nw.startValidators(writeGenesis(t, nw.dir, nw.nodes), "eth,net,web3,personal,tendermint,admin")
-			}
+			nw := startWithVaults(t, engine)
 			nodes := nw.nodes
 			waitForBlock(t, nodes, 3)
-			lost, others := nodes[3], nodes[:3]
+
+			lostIndex := 3
+			if engine == "raft" {
+				// without its manager a leader would leave the transaction out for good: take a follower down
+				var leader common.Address
+				eventually(t, 60*time.Second, "a leader", func() error {
+					if err := nodes[0].client.Call(&leader, "raft_leader"); err != nil {
+						return err
+					}
+					if leader == (common.Address{}) {
+						return errors.New("no leader yet")
+					}
+					return nil
+				})
+				if nodes[lostIndex].address == leader {
+					lostIndex = 2
+				}
+			}
+			lost := nodes[lostIndex]
+			var others []*node
+			for i, n := range nodes {
+				if i != lostIndex {
+					others = append(others, n)
+				}
+			}
+			logName := "geth.log"
 			log := func() string {
-				content, err := os.ReadFile(filepath.Join(lost.dir, "geth.log"))
+				content, err := os.ReadFile(filepath.Join(lost.dir, logName))
 				require.NoError(t, err)
 				return string(content)
 			}
+			waiting := func() {
+				eventually(t, 120*time.Second, "the validator waits for its manager", func() error {
+					if !strings.Contains(log(), "the vault cannot be reached: waiting") {
+						return errors.New("not waiting yet")
+					}
+					return nil
+				})
+			}
 
-			nw.stopVault(3)
+			nw.stopVault(lostIndex)
 			var hash common.Hash
 			eventually(t, 60*time.Second, "transaction submission", func() error {
-				return nodes[0].client.Call(&hash, "eth_sendTransaction", map[string]interface{}{
-					"from": nodes[0].address, "data": storeContract, "gas": "0x30d40", "gasPrice": "0x0",
-					"privateFor": []string{nodes[1].publicKey},
+				return others[0].client.Call(&hash, "eth_sendTransaction", map[string]interface{}{
+					"from": others[0].address, "data": storeContract, "gas": "0x30d40", "gasPrice": "0x0",
+					"privateFor": []string{others[1].publicKey},
 				})
 			})
 			block := waitReceipts(t, others, hash)
-			eventually(t, 60*time.Second, "the validator waits for its manager", func() error {
-				if !strings.Contains(log(), "the vault cannot be reached") {
-					return errors.New("not waiting yet")
-				}
-				return nil
-			})
+			waiting()
 			// the others decide blocks without it, and it goes on answering
 			waitForBlock(t, others, block+10)
 			head, err := blockNumber(lost.client)
@@ -162,7 +222,20 @@ func TestAValidatorWhichLosesItsVault(t *testing.T) {
 			require.Less(t, head, block, "it took the block without asking its manager")
 			require.NotContains(t, log(), "BAD BLOCK")
 
-			nw.startVault(3)
+			// it ends when it is asked to, and starts while its manager is down
+			asked := time.Now()
+			lost.interruptGeth()
+			require.True(t, time.Since(asked) < 30*time.Second, "the node did not stop while it waited: %s", time.Since(asked))
+			nw.restartGeth(lostIndex, nw.genesisFile)
+			logName = "geth-restart.log"
+			if engine != "tendermint" {
+				for _, other := range others {
+					connectPeer(t, lost, other)
+				}
+			}
+			waiting()
+
+			nw.startVault(lostIndex)
 			eventually(t, 120*time.Second, "the validator catches up", func() error {
 				head, err := blockNumber(lost.client)
 				if err != nil {
@@ -175,8 +248,8 @@ func TestAValidatorWhichLosesItsVault(t *testing.T) {
 			})
 			// without another validator, no block is decided unless it votes
 			others[2].interruptGeth()
-			running := []*node{nodes[0], nodes[1], lost}
-			reached, err := blockNumber(nodes[0].client)
+			running := []*node{others[0], others[1], lost}
+			reached, err := blockNumber(others[0].client)
 			require.NoError(t, err)
 			waitForBlock(t, running, reached+8)
 			checkSameBlocks(t, running)

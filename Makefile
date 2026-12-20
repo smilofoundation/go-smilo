@@ -45,15 +45,19 @@ zbft-stageb-fixtures: ## Regenerate the test fixtures of ZBFT stage B (proof, ke
 test-blackbox: clean ## Run tests
 	TEST_MODE=blackbox  go test -v -race ./src/blockchain/smilobft/core -test.run TestPrivateTransactionBlackbox
 
-test-e2e: ## Run a tendermint network with blackbox, using real processes (all of it: the two targets below together)
+test-e2e: ## Run a tendermint network with blackbox, using real processes (all of it: the three targets below together)
 	TEST_MODE=blackbox go test -v -count=1 -timeout 240m ./src/blockchain/smilobft/consensus/e2e/
 
-# the same tests in two parts, which CI runs as two jobs: the live tests of ZBFT stage B (real proofs, several terms, hours together) and the rest
-test-e2e-main: ## the e2e tests except those of ZBFT stage B
-	TEST_MODE=blackbox go test -v -count=1 -timeout 105m -skip '^TestZBFTStageB' ./src/blockchain/smilobft/consensus/e2e/
+# the same tests in three parts, which CI runs as three jobs: the live tests of ZBFT stage B (real proofs, several terms, hours together), the
+# validator which loses its vault on every engine, and the rest
+test-e2e-main: ## the e2e tests except those of the two targets below
+	TEST_MODE=blackbox go test -v -count=1 -timeout 105m -skip '^(TestZBFTStageB|TestAValidatorWhichLosesItsVault)' ./src/blockchain/smilobft/consensus/e2e/
 
 test-e2e-stageb: ## the e2e tests of ZBFT stage B
 	TEST_MODE=blackbox go test -v -count=1 -timeout 120m -run '^TestZBFTStageB' ./src/blockchain/smilobft/consensus/e2e/
+
+test-e2e-vault: ## the e2e test of a validator which loses its vault, on every engine
+	TEST_MODE=blackbox go test -v -count=1 -timeout 45m -run '^TestAValidatorWhichLosesItsVault' ./src/blockchain/smilobft/consensus/e2e/
 
 test-all: clean
 	$(foreach pkg,$(PACKAGES),\
