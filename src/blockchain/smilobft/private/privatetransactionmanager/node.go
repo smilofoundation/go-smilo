@@ -57,11 +57,15 @@ func launchNode(cfgPath string) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
+// requestTimeout is how long the vault has for a request and for its answer (a
+// variable for the tests).
+var requestTimeout = 5 * time.Second
+
 func unixTransport(socketPath string) *httpunix.Transport {
 	t := &httpunix.Transport{
 		DialTimeout:           1 * time.Second,
-		RequestTimeout:        5 * time.Second,
-		ResponseHeaderTimeout: 5 * time.Second,
+		RequestTimeout:        requestTimeout,
+		ResponseHeaderTimeout: requestTimeout,
 	}
 	t.RegisterLocation("c", socketPath)
 	return t
@@ -195,6 +199,14 @@ func (c *Client) PostDataRawTransaction(signedPayload []byte, b64To []string) ([
 	return ioutil.ReadAll(base64.NewDecoder(base64.StdEncoding, res.Body))
 }
 
+// answeredError is a failure which the vault said itself: it was reached and it
+// answered, with a status or with something which is not a payload.
+type answeredError struct{ reason string }
+
+func (e *answeredError) Error() string { return e.reason }
+
+// GetData asks the vault for the payload of a hash. An *answeredError is an
+// answer of the vault; every other error means that no whole answer came.
 func (c *Client) GetData(key []byte) ([]byte, error) {
 	req, err := http.NewRequest("GET", "http+unix://c/receiveraw", nil)
 	if err != nil {
@@ -210,10 +222,17 @@ func (c *Client) GetData(key []byte) ([]byte, error) {
 		return nil, err
 	}
 	if res.StatusCode != 200 {
-		return nil, fmt.Errorf("non-200 status code: %+v", res)
+		return nil, &answeredError{fmt.Sprintf("non-200 status code: %d", res.StatusCode)}
 	}
-
-	return ioutil.ReadAll(base64.NewDecoder(base64.StdEncoding, res.Body))
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		return nil, err
+	}
+	payload, err := base64.StdEncoding.DecodeString(string(body))
+	if err != nil {
+		return nil, &answeredError{"the answer is not base64: " + err.Error()}
+	}
+	return payload, nil
 }
 
 func CreateClient(socketPath string) (*Client, error) {

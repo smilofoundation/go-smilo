@@ -292,6 +292,8 @@ type BlockChain struct {
 	wg            sync.WaitGroup // chain processing wait group for shutting down
 	stopping      atomic.Bool    // false if chain is running, true when stopped
 	procInterrupt atomic.Bool    // interrupt signaler for block processing
+	stopWaiting   sync.Once      // closes waitStopped
+	waitStopped   chan struct{}  // closed by StopInsert: no import waits for the vault any more
 
 	engine     consensus.Engine
 	processor  Processor  // block processor interface
@@ -351,6 +353,7 @@ func NewBlockChain(db ethdb.Database, cacheConfig *CacheConfig, chainConfig *par
 		triedb:        triedb,
 		stateCache:    state.NewDatabase(triedb, nil),
 		quit:          make(chan struct{}),
+		waitStopped:   make(chan struct{}),
 		bodyCache:     bodyCache,
 		bodyRLPCache:  bodyRLPCache,
 		receiptsCache: receiptsCache,
@@ -1679,6 +1682,8 @@ func (bc *BlockChain) Stop() {
 // errInsertionInterrupted as soon as possible. Insertion is permanently disabled after
 // calling this method.
 func (bc *BlockChain) StopInsert() {
+	// an import which waits for the vault ends here
+	bc.stopWaiting.Do(func() { close(bc.waitStopped) })
 	bc.InterruptInsert(true)
 }
 
@@ -2266,18 +2271,24 @@ func (bc *BlockChain) InsertChain(chain types.Blocks) (int, error) {
 		}
 	}
 	// Pre-checks passed, start the full block imports
-	bc.chainmu.Lock()
-	defer bc.chainmu.Unlock()
+	var n int
+	err := bc.waitingForVault(func() error {
+		bc.chainmu.Lock()
+		defer bc.chainmu.Unlock()
 
-	if !bc.beginInsert() {
-		return 0, nil
-	}
-	defer bc.wg.Done()
+		n = 0
+		if !bc.beginInsert() {
+			return nil
+		}
+		defer bc.wg.Done()
 
-	n, err := bc.insertChain(chain, true, true)
-	if err == nil && bc.refused(chain[len(chain)-1].Header()) {
-		return len(chain) - 1, ErrDropsSealedBlock
-	}
+		var err error
+		n, err = bc.insertChain(chain, true, true)
+		if err == nil && bc.refused(chain[len(chain)-1].Header()) {
+			n, err = len(chain)-1, ErrDropsSealedBlock
+		}
+		return err
+	})
 	return n, err
 }
 
@@ -2710,7 +2721,10 @@ func (bc *BlockChain) processBlock(block *types.Block, parent *types.Header, pub
 	receipts, privateReceipts, logs, usedGas, contractsConfig, err := bc.processFromCache(block, publicState, privState)
 	if err != nil {
 		log.Error("error Process block using the parent state as reference point, running c.processor.Process")
-		bc.reportBlock(block, receipts, err)
+		// A block which this node cannot execute now is not a bad block.
+		if !vaultUnreachable(err) {
+			bc.reportBlock(block, receipts, err)
+		}
 		return nil, err
 	}
 	var (
@@ -3009,22 +3023,33 @@ func preserveHeader(bc *BlockChain, shouldPreserve func(*types.Block) bool) func
 // updating. It relies on the additional SetCanonical call to finalize the entire
 // procedure.
 func (bc *BlockChain) InsertBlockWithoutSetHead(block *types.Block) error {
-	bc.chainmu.Lock()
-	defer bc.chainmu.Unlock()
+	return bc.waitingForVault(func() error {
+		bc.chainmu.Lock()
+		defer bc.chainmu.Unlock()
 
-	if !bc.beginInsert() {
-		return errInsertionInterrupted
-	}
-	defer bc.wg.Done()
+		if !bc.beginInsert() {
+			return errInsertionInterrupted
+		}
+		defer bc.wg.Done()
 
-	_, err := bc.insertChain(types.Blocks{block}, true, false)
-	return err
+		_, err := bc.insertChain(types.Blocks{block}, true, false)
+		return err
+	})
 }
 
 // SetCanonical rewinds the chain to set the new head block as the specified
 // block. It's possible that the state of the new head is missing, and it will
 // be recovered in this function as well.
 func (bc *BlockChain) SetCanonical(head *types.Block) (common.Hash, error) {
+	var hash common.Hash
+	err := bc.waitingForVault(func() (err error) {
+		hash, err = bc.setCanonical(head)
+		return err
+	})
+	return hash, err
+}
+
+func (bc *BlockChain) setCanonical(head *types.Block) (common.Hash, error) {
 	bc.chainmu.Lock()
 	defer bc.chainmu.Unlock()
 

@@ -75,6 +75,9 @@ type network struct {
 	// nodeGeth and nodeEnv choose the binary and add environment variables for one node (the byzantine node of a test)
 	nodeGeth func(i int) string
 	nodeEnv  func(i int) []string
+	// stopVault and startVault take the private transaction manager of one node down and up again
+	stopVault  func(i int)
+	startVault func(i int)
 }
 
 func (n *network) stop() {
@@ -159,9 +162,16 @@ func newNetworkOf(t *testing.T, size int) *network {
 		writeBlackboxConfig(t, nodes, i)
 	}
 	restart := make([]func(), len(nodes))
+	halt := make([]func(), len(nodes))
 	for i, n := range nodes {
 		n := n
 		var stop func()
+		halt[i] = func() {
+			if stop != nil {
+				stop()
+				stop = nil
+			}
+		}
 		restart[i] = func() {
 			if stop != nil {
 				stop()
@@ -169,7 +179,7 @@ func newNetworkOf(t *testing.T, size int) *network {
 			stop = start(t, n.dir, "blackbox.log", nil, blackbox, "--configfile="+filepath.Join(n.dir, "bb.json"))
 		}
 		restart[i]()
-		nw.stops = append(nw.stops, func() { stop() })
+		nw.stops = append(nw.stops, halt[i])
 	}
 	// blackbox can delete its own socket while it starts: it creates the socket
 	// in a goroutine, and a deferred removal of the same path may run after that.
@@ -179,6 +189,17 @@ func newNetworkOf(t *testing.T, size int) *network {
 		for attempt := 1; !appears(socket, 10*time.Second); attempt++ {
 			require.True(t, attempt < 3, "no blackbox socket %s", socket)
 			t.Logf("no blackbox socket %s, starting blackbox again", socket)
+			restart[i]()
+		}
+	}
+
+	nw.stopVault = func(i int) { halt[i]() }
+	nw.startVault = func(i int) {
+		socket := filepath.Join(nodes[i].dir, "bb.ipc")
+		require.NoError(t, os.RemoveAll(socket))
+		restart[i]()
+		for attempt := 1; !appears(socket, 10*time.Second); attempt++ {
+			require.True(t, attempt < 3, "no blackbox socket %s", socket)
 			restart[i]()
 		}
 	}

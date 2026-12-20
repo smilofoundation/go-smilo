@@ -25,6 +25,10 @@ import (
 	"go-smilo/src/blockchain/smilobft/private/privatetransactionmanager"
 )
 
+// UnreachableError says that the vault could not be asked for a payload, see
+// privatetransactionmanager.UnreachableError.
+type UnreachableError = privatetransactionmanager.UnreachableError
+
 type BlackboxVault interface {
 	Post(data []byte, from string, to []string) ([]byte, error)
 	StoreRaw(data []byte, from string) ([]byte, error)
