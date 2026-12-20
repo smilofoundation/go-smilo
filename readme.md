@@ -63,7 +63,7 @@ The `go-smilo` project comes with a hand full of consensus available for you.
 | `PoW`        | Real proof of work, back after v1.17.11.5 (`pow` genesis key): Ethash, or Etchash (the epoch length of ECIP-1099, as Ethereum Classic has it) from a fork block; an Ethereum chain (`noSmiloPay`, no `isSmilo`); see [docs/pow.md](docs/pow.md). |
 | `Ethash`     | The rules of the header and the fakers for chains driven through the Engine API (a `terminalTotalDifficulty` in the genesis) and for tests. Real proof of work is the `pow` key. |
 
-How large a block can be, the genesis key `receiptsLimitBlock`, and what the engines check of the gas limit, base fee and coinbase of a block: [docs/block-limits.md](docs/block-limits.md).
+How large a block can be, the genesis key `receiptsLimitBlock`, and what the engines check of the number, gas limit, base fee and coinbase of a block: [docs/block-limits.md](docs/block-limits.md).
 
 ### Full node on the main Smilo SPoRT network
 

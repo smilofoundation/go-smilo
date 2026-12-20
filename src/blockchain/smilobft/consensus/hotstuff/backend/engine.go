@@ -104,6 +104,9 @@ func (sb *Backend) verifyHeader(chain consensus.ChainReader, header *types.Heade
 	if header.Number == nil {
 		return errUnknownBlock
 	}
+	if err := consensus.VerifyNumber(chain, header); err != nil {
+		return err
+	}
 	if err := misc.VerifyWithdrawalsHash(chain.Config(), header); err != nil {
 		return err
 	}

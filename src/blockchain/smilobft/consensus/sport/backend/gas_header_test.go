@@ -91,3 +91,21 @@ func TestPrepareDoesNotVoteForTheZeroAddress(t *testing.T) {
 	require.Equal(t, rewardAddress, header.Coinbase)
 	require.Equal(t, emptyNonce, header.Nonce)
 }
+
+// An unsigned block of number 0 with the right state root became the head.
+func TestInsertRefusesAnUnsignedBlockZero(t *testing.T) {
+	chain, engine := newBlockChain(4)
+	genesis := chain.Genesis()
+	header := makeBlockWithoutSeal(chain, engine, genesis).Header()
+	header.Number = new(big.Int)
+	state, _, err := chain.StateAt(genesis.Root())
+	require.NoError(t, err)
+	_, err = engine.Finalize(chain, header, state, nil, nil, nil, nil)
+	require.NoError(t, err)
+	header.Root = state.IntermediateRoot(chain.Config().IsEIP158(header.Number))
+
+	_, err = chain.InsertChain(types.Blocks{types.NewBlockWithHeader(header)})
+	require.True(t, errors.Is(err, consensus.ErrInvalidNumber), "have %v", err)
+	require.Equal(t, genesis.Hash(), chain.CurrentBlock().Hash())
+	require.Equal(t, genesis.Hash(), chain.GetBlockByNumber(0).Hash())
+}

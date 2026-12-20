@@ -86,6 +86,9 @@ func (sb *Backend) Author(header *types.Header) (common.Address, error) {
 // given engine. Verifying the seal may be done optionally here, or explicitly
 // via the VerifySeal method.
 func (sb *Backend) VerifyHeader(chain consensus.ChainHeaderReader, header *types.Header, _ bool) error {
+	if err := consensus.VerifyNumber(chain, header); err != nil {
+		return err
+	}
 	// Short circuit if the header is known, or its parent not
 	number := header.Number.Uint64()
 	if chain.GetHeader(header.Hash(), number) != nil {
@@ -286,7 +289,7 @@ func (sb *Backend) VerifyHeaders(chain consensus.ChainHeaderReader, headers []*t
 
 			if parent == nil {
 				err = consensus.ErrUnknownAncestor
-			} else {
+			} else if err = consensus.VerifyNumber(chain, header); err == nil {
 				// check header against parent and parent epoch head. The committee of a recovery fork holds from its block to the end of
 				// its epoch: a batch follows the epochs of the headers, so it is applied to each header.
 				headerEpoch, rerr := core.ZBFTRecoveryEpoch(chainConfig, epoch, header.Number.Uint64())

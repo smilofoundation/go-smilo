@@ -27,3 +27,13 @@ func TestVerifyHeaderGasAndBaseFee(t *testing.T) {
 		return c.engine.VerifyHeader(withConfig{c.chain, config}, header, true)
 	})
 }
+
+// The proposal is refused when it is verified, before it is executed.
+func TestVerifyRefusesALondonProposalWithoutBaseFee(t *testing.T) {
+	c := newChain(t, 4)
+	genesis := c.chain.Genesis()
+	block := c.next(t, genesis)
+	header := headertest.WithoutBaseFee(t, c.chain.Config(), genesis.Header(), block.Header())
+	_, err := c.engine.Verify(block.WithSeal(header))
+	headertest.CheckRefused(t, err)
+}

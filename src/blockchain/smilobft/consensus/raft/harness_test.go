@@ -90,6 +90,13 @@ func (s stubChain) GetHeader(hash common.Hash, number uint64) *types.Header {
 	return nil
 }
 
+func (s stubChain) GetHeaderByNumber(number uint64) *types.Header {
+	if b := s.c.at(number); b != nil {
+		return b.Header()
+	}
+	return nil
+}
+
 // tmember is one member of a test cluster.
 type tmember struct {
 	idx   int

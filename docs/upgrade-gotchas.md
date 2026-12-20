@@ -660,6 +660,7 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 
 ### The header of a block of a BFT engine is bounded by its parent (v1.17.11.29)
 
+- **Number 0 is not proof of being the genesis.** An engine which returns early for `number == 0` (go-ethereum's clique does) accepts any header which says 0, without a seal, and `Number.Uint64()` reads 2^64 as 0. go-ethereum relies on `SanityCheck` at the network, which lets 0 through. Call `consensus.VerifyNumber(chain, header)` first; core calls it on every insert, so a port of the insert paths has to keep that.
 - **A new BFT engine calls `eip1559.VerifyBFTGasHeader(config, parent, header)`** where it verifies a header, and shows it with `headertest.Rules` in its tests. Executing a block proves its gas used, state and receipts; nothing but the header rules bounds the gas limit and the base fee, and a London block without a base fee panics in the state transition.
 - **The gas limit of the miner and the check share `misc.GasLimitRange`.** `core.CalcGasLimitMin` used to jump: to the minimum of the chain (180 million) from a low genesis when `--miner.gastarget` was at or below it, and up to `--miner.gaslimit` when that was below the computed limit. A port of the gas limit code has to keep the clamp.
 - **The floor of 180 million holds only once a chain is there.** As a plain rule (go-ethereum's `VerifyGaslimit` with `ChainConfig.MinGasLimit`) it refuses every block of a Smilo chain whose genesis is below it: London Tendermint and ZBFT chains did that before this release.

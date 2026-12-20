@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
@@ -45,4 +46,18 @@ func TestVerifyHeaderCoinbaseIsTheSigner(t *testing.T) {
 	require.True(t, errors.Is(verify(func(*types.Header) {}), types.ErrEmptyCommittedSeals), "types.ErrEmptyCommittedSeals")
 	require.True(t, errors.Is(verify(func(h *types.Header) { h.Coinbase = common.Address{0xbe, 0xef} }), errInvalidCoinbase), "errInvalidCoinbase")
 	require.True(t, errors.Is(verify(func(h *types.Header) { h.Coinbase = common.Address{} }), errInvalidCoinbase), "errInvalidCoinbase")
+}
+
+// The proposal is refused when it is verified, before it is executed.
+func TestVerifyRefusesALondonProposalWithoutBaseFee(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	chain, engine := newExecutionChain(t, key)
+	parent := chain.Genesis()
+	unsealed, err := makeBlockWithoutSeal(chain, engine, parent)
+	require.NoError(t, err)
+	block := seal(t, engine, parent, unsealed)
+	header := headertest.WithoutBaseFee(t, chain.Config(), parent.Header(), block.Header())
+	_, err = engine.Verify(seal(t, engine, parent, block.WithSeal(header)))
+	headertest.CheckRefused(t, err)
 }

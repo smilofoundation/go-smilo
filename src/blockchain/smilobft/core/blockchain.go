@@ -2328,6 +2328,13 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 	if bc.procInterrupt.Load() {
 		return 0, nil
 	}
+	// Before anything reads the number: a block of number 0 would pass an engine
+	// as the genesis and be stored in its place.
+	for i, block := range chain {
+		if err := consensus.VerifyNumber(bc, block.Header()); err != nil {
+			return i, err
+		}
+	}
 	// The block processing feed fires for every insertion path (InsertChain,
 	// InsertChainWithoutSealVerification, reorgs), once for nested calls.
 	if atomic.AddInt32(&bc.blockProcCounter, 1) == 1 {

@@ -3,6 +3,7 @@ package backend
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -35,4 +36,19 @@ func TestVerifyHeaderGasAndBaseFee(t *testing.T) {
 		}
 		return err
 	})
+}
+
+// The proposal is refused when it is verified, before it is executed.
+func TestVerifyProposalRefusesALondonBlockWithoutBaseFee(t *testing.T) {
+	chain, engine := newBlockChain(1)
+	genesis := chain.Genesis()
+	unsealed, err := makeBlockWithoutSeal(chain, engine, genesis)
+	require.NoError(t, err)
+	block, err := engine.AddSeal(unsealed)
+	require.NoError(t, err)
+	// not a block from the future
+	time.Sleep(time.Duration(engine.config.BlockPeriod) * time.Second)
+	header := headertest.WithoutBaseFee(t, chain.Config(), genesis.Header(), block.Header())
+	_, err = engine.VerifyProposal(block.WithSeal(header))
+	headertest.CheckRefused(t, err)
 }
