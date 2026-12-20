@@ -19,6 +19,7 @@ kill the loops by their PID when done (no pkill with a pattern)
 - Run the whole package, not only the test: some need the other tests to compete for the CPU.
 - A diagnostic `t.Logf` of the suspect value, or the goroutine dump of a run which hit the binary timeout, proves a cause faster than reading code.
 - A raised timer which takes the failures to zero proves a timer cause. Raise only the one constant you suspect.
+- Heavy loops on the whole machine make unrelated tests fail first, and other jobs change the result. To slow one test by a known factor, pin it and the loops to one core: `taskset -c 0`.
 - If a test fails in your sweep and is not here: run it alone three times, then reproduce it under load. If it passes alone and you cannot reproduce it, say so in the pull request.
 
 ## Still unexplained
@@ -27,7 +28,6 @@ Seen once or twice in a sweep, never reproduced. Do not retry them blindly. If o
 
 - `rpc` `TestClientCancelWebsocket`: "connection reset by peer" in the dial of the test helper (`httpTestClient` panics). The fault injection of the test only starts after the dial.
   - Tried, no failure: 200 runs alone, 28 package runs next to six busy loops per core, 10 package runs with `GOMAXPROCS=2` and 64 parallel tests, 360 runs as 24 concurrent processes next to 48 busy loops.
-- `eth/downloader` `TestMultiSynchronisation68Snap`: "failed to synchronise blocks: peer is stalling" (`downloader_test.go:713`), once in the unit job of CI on a pull request which changed only markdown (2026-12-12, the whole sweep running on the runner). Tried, no failure: 30 runs of the test, six processes at a time, each with `GOMAXPROCS=2`, next to a verification sweep. The stall detection of the downloader is a timer (`rttMin`, `qosTuningPeers`): a loaded runner is the likely cause, not reproduced.
 - `eth/catalyst` `TestEth2NewBlock`: "invalid number of transactions, have 0 want 1", once, at a load average of 25. Same symptom as the fixed `TestEth2PrepareAndGetPayload`, but its pool add is synchronous, so that cause does not apply.
   - Tried, no failure: 60 package runs next to six busy loops per core, 40 package runs with `GOMAXPROCS=2` and 64 parallel tests.
 - `consensus/e2e` `TestZBFTLivenessAndSafety`: the network stayed at block 0 once in a full ZBFT end to end run (2026-12-13, 90 seconds, with the ACN transport, which is gone since `v1.17.11.12`). Passed 2 of 2 alone.
@@ -54,6 +54,8 @@ Numbers are failures per runs under load, before and after the fix.
 - `cmd/geth` `TestWSAttachWelcome` and the IPC and HTTP attach tests: 3 seconds for a new geth process to open its endpoint ("did not open within 3s"). 1 in 60, then 0 in 180 (#194).
 - `les/downloader` `TestThrottling66Full` and `TestThrottling66Fast`: 3 seconds to fill the block cache ("block count mismatch: have 0, want 1024"). 12 of 24 runs next to six busy loops per core, then 0; 12 of 12 package runs pass (#197).
 - `TestBeaconForkedSyncProgress68Full`: a fixed wait of 3 seconds in the test.
+- `eth/downloader` `TestThrottling68Full`: 3 seconds to fill the block cache ("block count mismatch: have 0, want 1024"), the same as in `les/downloader` above. A run which fails it does not end: the cleanup of the test waits for the sync which is blocked. Test and 8 busy loops pinned to one core (`taskset -c 0`): "have 5, want 1024" and killed after 8 minutes before, passed in 4.2 s after. The wait ends when the cache is full, and after a minute at the latest.
+- `eth/downloader` `TestSkeletonSyncRetrievals`: 1.26 seconds (sleeps doubling from 20 ms) for the sync to fetch 10000 headers ("subchain 0 tail mismatch: have 3343, want 1", the sync still on its way down). Found in a whole package run next to six busy loops per core. The test alone, `GOMAXPROCS=2`, 96 loops on 16 cores: 20 of 20 failed, then 0 of 20. It waits up to 30 seconds, looking every 10 ms.
 
 ### Races in the test itself
 
@@ -77,6 +79,7 @@ Numbers are failures per runs under load, before and after the fix.
 
 - `TestTendermintOneMalicious` (issue 184): the block builder of the miner ran after the stop of the chain. The cause is in the issue and its fix.
 - `eth/downloader` `TestMissingHeaderAttack68Light` and `testFailedSyncProgress`: a header chain cache bug, the caches were filled before the batch was written.
+- `eth/downloader`, "peer is stalling" from a peer which delivered everything: `TestMultiSynchronisation68Snap` (the unit job of CI on a pull request which changed only markdown, 2026-12-12), `TestBoundedForkedSync68Snap` (a sweep, 2026-12-20, after 1 second) and `testFailedSyncProgress` (once next to two busy loops per core, `GOMAXPROCS=2` and 64 parallel tests; the trace does not show the sync mode). A snap sync imports the blocks above the pivot while the last headers still come in, and each import sets the head header to its block. When a block below the tip was imported after the last headers were written, the check at the end of the header download read a head header below the difficulty the peer had promised, and the peer was dropped. `TestSnapSyncEndsWhileBlocksAreImported` forces that order: it failed 50 of 50, and passed 50 of 50 after the check counts the headers which the sync wrote. The order was not caught in the three failures themselves. The message is also what a sync says when a header request fails and the goroutine which reports it is delayed (shown with a 50 ms sleep), but a request has 60 seconds in these tests.
 - `rpc` `TestWebsocketLargeRead` and `TestClientWebsocketLargeMessage`: the server writes a message of 32 MB with a write deadline of 10 seconds (`defaultWriteTimeout`), ignores the failed write (`handler.go:307`), and the client waits until the websocket ping closes the connection ("close 1006 (abnormal closure)").
   - 8 of 10 package runs failed with `GOMAXPROCS=2`, 64 parallel tests and six busy loops per core. Raising only the write deadline took it to 0 of 8.
   - First reading was "the ping is the cause"; the durations showed the ping only ends the wait.
