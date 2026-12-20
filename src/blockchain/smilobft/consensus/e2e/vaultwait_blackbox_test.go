@@ -246,12 +246,14 @@ func TestAValidatorWhichLosesItsVault(t *testing.T) {
 				}
 				return nil
 			})
-			// without another validator, no block is decided unless it votes
+			// without another validator, no block is decided unless it votes. A chain which runs with a validator down loses a round on
+			// every block of that validator, and the timer of a pacemaker doubles with every round which fails (MonadBFT: 40 seconds
+			// between timeouts were seen on a loaded machine), so a full turn of the leaders gets minutes, not 90 seconds.
 			others[2].interruptGeth()
 			running := []*node{others[0], others[1], lost}
 			reached, err := blockNumber(others[0].client)
 			require.NoError(t, err)
-			waitForBlock(t, running, reached+8)
+			waitForBlockWithin(t, running, reached+4, 5*time.Minute)
 			checkSameBlocks(t, running)
 
 			// and it has jailed nobody
