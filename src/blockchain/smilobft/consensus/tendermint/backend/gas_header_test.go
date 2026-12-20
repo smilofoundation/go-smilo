@@ -2,11 +2,13 @@ package backend
 
 import (
 	"errors"
+	"math/big"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559/headertest"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -51,4 +53,18 @@ func TestVerifyProposalRefusesALondonBlockWithoutBaseFee(t *testing.T) {
 	header := headertest.WithoutBaseFee(t, chain.Config(), genesis.Header(), block.Header())
 	_, err = engine.VerifyProposal(block.WithSeal(header))
 	headertest.CheckRefused(t, err)
+}
+
+// The batch of an import refuses a misread number too, not only core before it.
+func TestVerifyHeadersRefusesAMisreadNumber(t *testing.T) {
+	chain, engine := newBlockChain(1)
+	genesis := chain.Genesis()
+	for _, number := range []*big.Int{new(big.Int), new(big.Int).Lsh(big.NewInt(1), 64)} {
+		header := genesis.Header()
+		header.ParentHash = genesis.Hash()
+		header.Number = number
+		_, results := engine.VerifyHeaders(chain, []*types.Header{header}, []bool{true})
+		err := <-results
+		require.True(t, errors.Is(err, consensus.ErrInvalidNumber), "number %v: have %v", number, err)
+	}
 }

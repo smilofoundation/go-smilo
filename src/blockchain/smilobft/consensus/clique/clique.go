@@ -287,6 +287,9 @@ func (c *Clique) verifyHeader(chain consensus.ChainHeaderReader, header *types.H
 	if header.Number == nil {
 		return errUnknownBlock
 	}
+	if err := consensus.VerifyNumber(chain, header); err != nil {
+		return err
+	}
 	if err := misc.VerifyNoWithdrawals(chain.Config(), header, "clique"); err != nil {
 		return err
 	}
