@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
+
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/eth/protocols/eth"
 )
@@ -16,6 +18,14 @@ type orderedImport struct {
 	tip, below        uint64        // the last block of the peer, and the block which is imported after its header
 	headersAtTip      chan struct{} // closed when the header of the tip is written
 	blockBelowWritten chan struct{} // closed when the block `below` is imported
+	tipNotCanonical   bool          // the fork choice did not take the header of the tip
+}
+
+func (s *orderedImport) GetCanonicalHash(number uint64) common.Hash {
+	if s.tipNotCanonical && number == s.tip {
+		return common.Hash{}
+	}
+	return s.BlockChain.GetCanonicalHash(number)
 }
 
 func (s *orderedImport) wait(c chan struct{}, what string) {
@@ -53,14 +63,15 @@ func (s *orderedImport) InsertChain(blocks types.Blocks) (int, error) {
 	return len(blocks), nil
 }
 
-// TestSnapSyncEndsWhileBlocksAreImported: the peer has delivered all it promised, but the head header is below the tip
-// when the header download ends, because a block above the pivot was imported after the last headers were written.
-// The sync took that for a stalling peer and dropped it.
-func TestSnapSyncEndsWhileBlocksAreImported(t *testing.T) {
+// orderedSync runs a snap sync from an honest peer in the order above, and returns the error of the sync.
+func orderedSync(t *testing.T, tipNotCanonical bool) error {
 	tester := newTester(t)
-	defer tester.terminate()
+	t.Cleanup(tester.terminate)
 
-	chain := testChainBase.shorten(blockCacheMaxItems - 15)
+	// The last headers have to be asked for after the others. They are held back until the head is within 48 blocks of
+	// them (reorgProtThreshold): the tip of this chain (1223) is more than 48 above 1152, the last header of the
+	// skeleton (6 times MaxHeaderFetch), and nothing above 1152 is imported before the headers above it are here.
+	chain := testChainBase
 	tester.newPeer("peer", eth.ETH68, chain.blocks[1:])
 	tip := uint64(len(chain.blocks) - 1)
 	ordered := &orderedImport{
@@ -71,16 +82,35 @@ func TestSnapSyncEndsWhileBlocksAreImported(t *testing.T) {
 		below:             tip - 20,
 		headersAtTip:      make(chan struct{}),
 		blockBelowWritten: make(chan struct{}),
+		tipNotCanonical:   tipNotCanonical,
 	}
 	tester.downloader.blockchain, tester.downloader.lightchain = ordered, ordered
 
-	if err := tester.sync("peer", nil, SnapSync); err != nil {
-		t.Fatalf("sync with an honest peer failed: %v", err)
-	}
+	err := tester.sync("peer", nil, SnapSync)
 	select {
 	case <-ordered.blockBelowWritten:
 	default:
-		t.Fatal("the order of the test was not reached")
+		t.Fatalf("the order of the test was not reached, sync error: %v", err)
 	}
-	assertOwnChain(t, tester, len(chain.blocks))
+	if err == nil {
+		assertOwnChain(t, tester, len(chain.blocks))
+	}
+	return err
+}
+
+// TestSnapSyncEndsWhileBlocksAreImported: the peer has delivered all it promised, but the head header is below the tip
+// when the header download ends, because a block above the pivot was imported after the last headers were written.
+// The sync took that for a stalling peer and dropped it.
+func TestSnapSyncEndsWhileBlocksAreImported(t *testing.T) {
+	if err := orderedSync(t, false); err != nil {
+		t.Fatalf("sync with an honest peer failed: %v", err)
+	}
+}
+
+// TestSnapSyncDoesNotCountHeadersWhichAreNotCanonical: the same order, but the fork choice did not take the last header
+// (a header chain which drops a sealed block stays a side chain), so it does not stand for what the peer delivered.
+func TestSnapSyncDoesNotCountHeadersWhichAreNotCanonical(t *testing.T) {
+	if err := orderedSync(t, true); err != errStallingPeer {
+		t.Fatalf("sync error: have %v, want %v", err, errStallingPeer)
+	}
 }

@@ -176,6 +176,9 @@ type LightChain interface {
 	// GetTd returns the total difficulty of a local block.
 	GetTd(common.Hash, uint64) *big.Int
 
+	// GetCanonicalHash returns the hash of the canonical block of a number.
+	GetCanonicalHash(uint64) common.Hash
+
 	// InsertHeaderChain inserts a batch of headers into the local chain.
 	InsertHeaderChain([]*types.Header, int) (int, error)
 
@@ -1363,7 +1366,8 @@ func (d *Downloader) processHeaders(origin uint64, td, ttd *big.Int, beaconMode 
 						delivered := d.lightchain.GetTd(head.Hash(), head.Number.Uint64())
 						// A snap sync imports the blocks above the pivot while the headers are still coming in, and
 						// each import sets the head header to its block: the head can be below what the peer delivered.
-						if lastHeader != nil {
+						// Headers which the fork choice did not take do not count.
+						if lastHeader != nil && d.lightchain.GetCanonicalHash(lastHeader.Number.Uint64()) == lastHeader.Hash() {
 							if last := d.lightchain.GetTd(lastHeader.Hash(), lastHeader.Number.Uint64()); last != nil && last.Cmp(delivered) > 0 {
 								delivered = last
 							}
