@@ -440,7 +440,7 @@ func (ac *Contract) ApplyPerformRedistribution(transactions types.Transactions, 
 	if header.Number.Cmp(big.NewInt(1)) < 1 {
 		return nil
 	}
-	blockGas := new(big.Int)
+	fees := new(big.Int)
 	for i, tx := range transactions {
 		// What the contract received: with a base fee (London) a transaction pays it and its tip, at most its fee cap. A sum
 		// of the fee caps would be more than the contract has, and the call would revert.
@@ -448,15 +448,19 @@ func (ac *Contract) ApplyPerformRedistribution(transactions types.Transactions, 
 		if header.BaseFee != nil {
 			price = cmn.BigMin(new(big.Int).Add(tx.GasTipCap(), header.BaseFee), tx.GasFeeCap())
 		}
-		blockGas.Add(blockGas, new(big.Int).Mul(price, new(big.Int).SetUint64(receipts[i].GasUsed)))
+		fees.Add(fees, new(big.Int).Mul(price, new(big.Int).SetUint64(receipts[i].GasUsed)))
+		// The blob fee of a blob transaction (EIP-4844) went to the contract as the fee of its gas did.
+		if receipts[i].BlobGasPrice != nil {
+			fees.Add(fees, new(big.Int).Mul(receipts[i].BlobGasPrice, new(big.Int).SetUint64(receipts[i].BlobGasUsed)))
+		}
 	}
 
-	log.Info("execution start ApplyPerformRedistribution", "balance", statedb.GetBalance(ac.Address()), "block", header.Number.Uint64(), "gas", blockGas.Uint64())
-	if blockGas.Cmp(new(big.Int)) == 0 {
-		log.Info("execution start ApplyPerformRedistribution with 0 gas", "balance", statedb.GetBalance(ac.Address()), "block", header.Number.Uint64())
+	log.Info("execution start ApplyPerformRedistribution", "balance", statedb.GetBalance(ac.Address()), "block", header.Number.Uint64(), "fees", fees)
+	if fees.Sign() == 0 {
+		log.Info("execution start ApplyPerformRedistribution with no fees", "balance", statedb.GetBalance(ac.Address()), "block", header.Number.Uint64())
 		return nil
 	}
-	return ac.PerformRedistribution(header, statedb, blockGas)
+	return ac.PerformRedistribution(header, statedb, fees)
 }
 
 func emptyAddress(addr common.Address) bool {
