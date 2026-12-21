@@ -30,6 +30,13 @@ import (
 // privatetransactionmanager.UnreachableError.
 type UnreachableError = privatetransactionmanager.UnreachableError
 
+// MaxPayloadSize is the most bytes of the payload of a private transaction, see
+// privatetransactionmanager.MaxPayloadSize.
+const MaxPayloadSize = privatetransactionmanager.MaxPayloadSize
+
+// ErrPayloadTooLarge is the refusal to send a payload above MaxPayloadSize.
+var ErrPayloadTooLarge = privatetransactionmanager.ErrPayloadTooLarge
+
 // Unreachable says that the error is one of the vault of this node: it is no
 // fault of the block or of who sent it.
 func Unreachable(err error) bool {
