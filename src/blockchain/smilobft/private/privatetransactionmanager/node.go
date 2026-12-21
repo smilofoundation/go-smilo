@@ -112,6 +112,7 @@ func RunNode(socketPath string) error {
 	if err != nil {
 		return err
 	}
+	defer res.Body.Close()
 	if res.StatusCode == 200 {
 		return nil
 	}
@@ -120,24 +121,6 @@ func RunNode(socketPath string) error {
 
 type Client struct {
 	httpClient *http.Client
-}
-
-func (c *Client) doJson(path string, apiReq interface{}) (*http.Response, error) {
-	buf := new(bytes.Buffer)
-	err := json.NewEncoder(buf).Encode(apiReq)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequest("POST", "http+unix://c/"+path, buf)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	res, err := c.httpClient.Do(req)
-	if err == nil && res.StatusCode != 200 {
-		return nil, fmt.Errorf("Non-200 status code: %+v", res)
-	}
-	return res, err
 }
 
 func (c *Client) PostData(pl []byte, b64From string, b64To []string) ([]byte, error) {
@@ -184,6 +167,7 @@ func (c *Client) StorePayload(pl []byte, b64From string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer res.Body.Close()
 
 	if res.StatusCode == http.StatusNotFound {
 		return nil, fmt.Errorf("Non-200 status code, verify that tessera is running and version is 0.10.5+: %v", res)
@@ -248,6 +232,15 @@ var ErrPayloadTooLarge = fmt.Errorf("the payload of a private transaction is lar
 // a payload.
 var errPayloadTooLarge = &answeredError{fmt.Sprintf("the payload is larger than %d bytes", MaxPayloadSize)}
 
+// maxEncodedSize is the most bytes the answer of the vault for a payload of the
+// largest size can have: its base64, with a line end (CRLF) after every 64
+// characters, which is the shortest line of an encoder (MIME uses 76, PEM 64),
+// and room for a last one and for white space.
+func maxEncodedSize() int64 {
+	n := int64(base64.StdEncoding.EncodedLen(MaxPayloadSize))
+	return n + (n/64+1)*2 + 1024
+}
+
 // GetData asks the vault for the payload of a hash. An *answeredError is an
 // answer of the vault; every other error means that no whole answer came.
 func (c *Client) GetData(key []byte) ([]byte, error) {
@@ -267,8 +260,7 @@ func (c *Client) GetData(key []byte) ([]byte, error) {
 	if res.StatusCode != 200 {
 		return nil, &answeredError{fmt.Sprintf("non-200 status code: %d", res.StatusCode)}
 	}
-	// no more than a payload of the largest size is read, with room for the line ends which an encoder may add
-	limit := int64(base64.StdEncoding.EncodedLen(MaxPayloadSize)) + 1024
+	limit := maxEncodedSize()
 	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil {
 		return nil, err

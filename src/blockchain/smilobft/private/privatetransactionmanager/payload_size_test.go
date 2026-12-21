@@ -90,6 +90,34 @@ func TestTheLargestPayloadWithLineEndsIsRead(t *testing.T) {
 	assert.Equal(t, payloadOf(MaxPayloadSize), got)
 }
 
+// An encoder which breaks its lines (MIME: 76 characters, PEM: 64, with CRLF) makes an answer which is longer than the base64
+// of the payload: a payload of the largest size is still read, and one byte more is not.
+func TestTheLargestPayloadWithWrappedLinesIsRead(t *testing.T) {
+	for _, width := range []int{64, 76} {
+		wrap := func(encoded string) string {
+			var b strings.Builder
+			for len(encoded) > width {
+				b.WriteString(encoded[:width] + "\r\n")
+				encoded = encoded[width:]
+			}
+			return b.String() + encoded + "\r\n"
+		}
+		for _, size := range []int{MaxPayloadSize, MaxPayloadSize + 1} {
+			slowAfter(t, time.Hour)
+			f, vault := newFake(t)
+			body := wrap(base64.StdEncoding.EncodeToString(payloadOf(size)))
+			f.set(func(_ string, w http.ResponseWriter) { w.Write([]byte(body)) })
+			got, err := vault.Get([]byte("hash"))
+			require.NoError(t, err, "width %d size %d", width, size)
+			if size == MaxPayloadSize {
+				assert.Equal(t, payloadOf(size), got, "width %d", width)
+			} else {
+				assert.Empty(t, got, "width %d", width)
+			}
+		}
+	}
+}
+
 // A payload which is too large is not sent, and the vault is not asked.
 func TestAPayloadAboveTheLargestSizeIsNotSent(t *testing.T) {
 	f, vault := newFake(t)
@@ -103,6 +131,21 @@ func TestAPayloadAboveTheLargestSizeIsNotSent(t *testing.T) {
 	_, err = vault.PostRawTransaction(big, []string{"to"})
 	assert.True(t, errors.Is(err, ErrPayloadTooLarge), "%v", err)
 	assert.Equal(t, 0, f.count(""), "the vault was not asked")
+}
+
+// A payload of the largest size is sent: the limit is the size of a transaction which the pool takes, and not one byte less.
+func TestAPayloadOfTheLargestSizeIsSent(t *testing.T) {
+	f, vault := newFake(t)
+	f.set(notFound)
+	full := payloadOf(MaxPayloadSize)
+
+	_, err := vault.Post(full, "from", []string{"to"})
+	assert.False(t, errors.Is(err, ErrPayloadTooLarge), "%v", err)
+	_, err = vault.StoreRaw(full, "from")
+	assert.False(t, errors.Is(err, ErrPayloadTooLarge), "%v", err)
+	_, err = vault.PostRawTransaction(full, []string{"to"})
+	assert.False(t, errors.Is(err, ErrPayloadTooLarge), "%v", err)
+	assert.Equal(t, 3, f.count(""), "the vault was asked by each of the three")
 }
 
 // Each request of the node has a connection of its own, and the connection is closed with the answer: a node which asks its
@@ -125,4 +168,24 @@ func TestEveryRequestClosesItsConnection(t *testing.T) {
 		require.NoError(t, err)
 	}
 	assert.Less(t, open()-before, 10, "files which 300 requests left open")
+}
+
+// The same for the requests which send: a send of every private transaction made with a raw payload, and the upcheck at start.
+func TestASendAndAnUpcheckCloseTheirConnections(t *testing.T) {
+	open := func() int {
+		entries, err := os.ReadDir("/proc/self/fd")
+		if err != nil {
+			t.Skip("no /proc/self/fd on this system")
+		}
+		return len(entries)
+	}
+	f, vault := newFake(t)
+	f.set(func(_ string, w http.ResponseWriter) { w.Write([]byte(`{"key":"aGFzaA=="}`)) })
+	before := open()
+	for i := 0; i < 300; i++ {
+		_, err := vault.StoreRaw([]byte("payload"), "from")
+		require.NoError(t, err)
+		require.NoError(t, RunNode(vault.path))
+	}
+	assert.Less(t, open()-before, 10, "files which 600 requests left open")
 }
