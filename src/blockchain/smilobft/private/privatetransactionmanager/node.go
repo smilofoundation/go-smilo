@@ -30,6 +30,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -188,8 +189,11 @@ func (c *Client) StorePayload(pl []byte, b64From string) ([]byte, error) {
 	return encryptedPayloadHash, nil
 }
 
+// PostDataRawTransaction asks the vault to send the payload which it holds under a hash (a raw transaction: /storeraw) to the
+// recipients. The vault answers the key of the payload which the recipients got: the same hash when it is a vault which keeps
+// it (MinRawVaultVersion). The hash goes as base64 text, as every call to the vault does.
 func (c *Client) PostDataRawTransaction(signedPayload []byte, b64To []string) ([]byte, error) {
-	buf := bytes.NewBuffer(signedPayload)
+	buf := bytes.NewBuffer([]byte(base64.StdEncoding.EncodeToString(signedPayload)))
 	req, err := http.NewRequest("POST", "http+unix://c/sendsignedtx", buf)
 	if err != nil {
 		return nil, err
@@ -209,7 +213,59 @@ func (c *Client) PostDataRawTransaction(signedPayload []byte, b64To []string) ([
 		return nil, fmt.Errorf("non-200 status code: %+v", res)
 	}
 
-	return ioutil.ReadAll(base64.NewDecoder(base64.StdEncoding, res.Body))
+	return ioutil.ReadAll(io.LimitReader(base64.NewDecoder(base64.StdEncoding, res.Body), 1024))
+}
+
+// MinRawVaultVersion is the first release of Smilo-blackbox which keeps the key of a raw transaction (/storeraw, then
+// /sendsignedtx): the payload which the recipients get has the key which the transaction holds. An older vault makes it
+// again with another key, so no party can read it.
+const MinRawVaultVersion = "v2.0.2"
+
+// Version asks the vault for its release ("v2.0.2").
+func (c *Client) Version() (string, error) {
+	res, err := c.httpClient.Get("http+unix://c/version")
+	if res != nil {
+		defer res.Body.Close()
+	}
+	if err != nil {
+		return "", err
+	}
+	if res.StatusCode != 200 {
+		return "", fmt.Errorf("non-200 status code: %+v", res)
+	}
+	body, err := ioutil.ReadAll(io.LimitReader(res.Body, 64))
+	return strings.TrimSpace(string(body)), err
+}
+
+// versionAtLeast reports whether a release "vMAJOR.MINOR.PATCH" is not older than another one. A text which is not a release
+// is older than every release.
+func versionAtLeast(have, want string) bool {
+	parse := func(v string) ([3]int, bool) {
+		var n [3]int
+		parts := strings.Split(strings.TrimPrefix(strings.TrimSpace(v), "v"), ".")
+		if len(parts) != 3 {
+			return n, false
+		}
+		for i, p := range parts {
+			x, err := strconv.Atoi(p)
+			if err != nil || x < 0 {
+				return n, false
+			}
+			n[i] = x
+		}
+		return n, true
+	}
+	h, ok := parse(have)
+	if !ok {
+		return false
+	}
+	w, _ := parse(want)
+	for i := range h {
+		if h[i] != w[i] {
+			return h[i] > w[i]
+		}
+	}
+	return true
 }
 
 // answeredError is a failure which the vault said itself: it was reached and it

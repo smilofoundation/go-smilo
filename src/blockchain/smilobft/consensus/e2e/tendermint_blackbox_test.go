@@ -113,8 +113,16 @@ func newNetwork(t *testing.T) *network {
 	return newNetworkOf(t, validators)
 }
 
+// defaultVault is the release of Smilo-blackbox which the networks run: v2.0.2 keeps the key of a raw transaction (#299).
+const defaultVault = "blackbox-v2-2"
+
 // newNetworkOf is newNetwork with another number of nodes.
 func newNetworkOf(t *testing.T, size int) *network {
+	return newNetworkWithVault(t, size, defaultVault)
+}
+
+// newNetworkWithVault is newNetworkOf with a release of the vault of build/third-party.
+func newNetworkWithVault(t *testing.T, size int, vault string) *network {
 	if os.Getenv("TEST_MODE") != "blackbox" {
 		t.Skip("set TEST_MODE=blackbox to run")
 	}
@@ -131,7 +139,7 @@ func newNetworkOf(t *testing.T, size int) *network {
 
 	nw.geth = filepath.Join(dir, "geth")
 	run(t, root, "go", "build", "-o", nw.geth, "./src/blockchain/smilobft/cmd/geth")
-	blackbox := filepath.Join(root, "build", "third-party", "blackbox-v2-0")
+	blackbox := filepath.Join(root, "build", "third-party", vault)
 
 	nodes := make([]*node, size)
 	ports := freePorts(t, 4*size)

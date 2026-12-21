@@ -215,7 +215,12 @@ func (args *TransactionArgs) setDefaults(ctx context.Context, b Backend) error {
 	// If chain id is provided, ensure it matches the local chain id. Otherwise, set the local
 	// chain id as the default.
 	want := b.ChainConfig().ChainID
-	if args.ChainID != nil {
+	if args.ChainID != nil && args.IsPrivate() {
+		// A private transaction is signed with no chain id, and the transaction which eth_fillTransaction gives back says
+		// 1 (its v of 37 reads as the chain id of EIP-155): it is signed as it was filled (#299), so a chain id which the
+		// caller gives has no meaning and is not compared.
+		args.ChainID = (*hexutil.Big)(want)
+	} else if args.ChainID != nil {
 		if have := (*big.Int)(args.ChainID); have.Cmp(want) != 0 {
 			return fmt.Errorf("chainId does not match node's (have=%v, want=%v)", have, want)
 		}

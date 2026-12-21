@@ -18,6 +18,7 @@
 package ethapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -78,12 +79,16 @@ func (s *TransactionAPI) SendRawPrivateTransaction(ctx context.Context, encodedT
 			return common.Hash{}, fmt.Errorf("a private transaction has gas price 0 and value 0")
 		}
 		if len(data) > 0 {
-			log.Info("sending vault tx", "data", fmt.Sprintf("%x", data), "privatefrom", args.PrivateFor)
-			data, err := private.VaultInstance.PostRawTransaction(data, args.PrivateFor)
-			log.Info("sent vault tx", "data", fmt.Sprintf("%x", data), "privatefrom", args.PrivateFor)
-
+			log.Info("sending vault tx", "data", fmt.Sprintf("%x", data), "privatefor", args.PrivateFor)
+			key, err := private.VaultInstance.PostRawTransaction(data, args.PrivateFor)
 			if err != nil {
 				return common.Hash{}, err
+			}
+			log.Info("sent vault tx", "key", fmt.Sprintf("%x", key), "privatefor", args.PrivateFor)
+			// the recipients got the payload under the key which the vault answers: it has to be the one the transaction
+			// holds, or no party can read what it runs
+			if !bytes.Equal(key, data) {
+				return common.Hash{}, fmt.Errorf("the vault sent the payload under the key %x, the transaction holds %x", key, data)
 			}
 		}
 	} else {
