@@ -302,7 +302,7 @@ func New(config Config, chain BlockChain) *LegacyPool {
 		pending:         make(map[common.Address]*list),
 		queue:           make(map[common.Address]*list),
 		beats:           make(map[common.Address]time.Time),
-		all:             newLookup(),
+		all:             newLookup(chain.Config().ChainID),
 		reqResetCh:      make(chan *txpoolResetRequest),
 		reqPromoteCh:    make(chan *accountSet),
 		queueTxEventCh:  make(chan *types.Transaction),
@@ -734,7 +734,7 @@ func (pool *LegacyPool) ValidateTxBasics(tx *types.Transaction) error {
 	}
 	// Ensure the transaction can cover the floor data gas (EIP-7623, Prague). A private transaction has the hash
 	// of its payload as data and no floor.
-	if pool.prague.Load() && !tx.IsPrivate() {
+	if pool.prague.Load() && !tx.IsPrivateOn(pool.chainconfig.ChainID) {
 		floorDataGas, err := core.FloorDataGas(tx.Data())
 		if err != nil {
 			return err
@@ -816,7 +816,7 @@ func (pool *LegacyPool) validateAuth(tx *types.Transaction) error {
 // rules and adheres to some heuristic limits of the local node (price and size).
 func (pool *LegacyPool) validateTx(tx *types.Transaction, local bool) error {
 	isGas := pool.chainconfig.IsGas
-	IsPrivate := tx.IsPrivate()
+	IsPrivate := tx.IsPrivateOn(pool.chainconfig.ChainID)
 	gasPrice := tx.GasPrice()
 	gas := tx.Gas()
 	// Signature has been checked already, this cannot error.
@@ -867,7 +867,7 @@ func (pool *LegacyPool) validateTx(tx *types.Transaction, local bool) error {
 		}
 	}
 	// Ether value is not supported for vault transactions
-	if tx.IsPrivate() && (len(tx.Data()) == 0 || tx.Value().Sign() != 0) {
+	if IsPrivate && (len(tx.Data()) == 0 || tx.Value().Sign() != 0) {
 		return txpool.ErrEtherValueUnsupported
 	}
 	// Transactor should have enough funds to cover the costs
@@ -2209,6 +2209,7 @@ type lookup struct {
 	// transaction for each nullifier (a re-randomised proof of the same statement is another transaction, and the pool keeps the one which
 	// pays more). It is kept here, where every path which adds or removes a transaction goes through.
 	anon    map[common.Hash]common.Hash
+	chainID *big.Int // of the pool: chain ID 1 has no private transactions
 	slots   int
 	lock    sync.RWMutex
 	locals  map[common.Hash]*types.Transaction
@@ -2217,8 +2218,9 @@ type lookup struct {
 }
 
 // newLookup returns a new lookup structure.
-func newLookup() *lookup {
+func newLookup(chainID *big.Int) *lookup {
 	return &lookup{
+		chainID: chainID,
 		locals:  make(map[common.Hash]*types.Transaction),
 		remotes: make(map[common.Hash]*types.Transaction),
 		auths:   make(map[common.Address][]common.Hash),
@@ -2322,7 +2324,7 @@ func (t *lookup) Add(tx *types.Transaction, local bool) {
 		t.remotes[tx.Hash()] = tx
 	}
 	t.addAuthorities(tx)
-	if nf, ok := anonNullifierOf(tx); ok {
+	if nf, ok := anonNullifierOf(tx, t.chainID); ok {
 		t.anon[nf] = tx.Hash()
 	}
 }
@@ -2375,7 +2377,7 @@ func (t *lookup) Remove(hash common.Hash) {
 	t.removeAuthorities(tx)
 	t.slots -= numSlots(tx)
 	slotsGauge.Update(int64(t.slots))
-	if nf, ok := anonNullifierOf(tx); ok && t.anon[nf] == hash {
+	if nf, ok := anonNullifierOf(tx, t.chainID); ok && t.anon[nf] == hash {
 		delete(t.anon, nf) // (not when another transaction took the nullifier over)
 	}
 

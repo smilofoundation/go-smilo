@@ -1054,6 +1054,19 @@ func (c *PoWConfig) String() string {
 	return "pow (ethash)"
 }
 
+// EthereumChainID is the chain ID of Ethereum. The V of an EIP-155 legacy transaction of it is 37 or 38, which is the V
+// of a private transaction of a Smilo chain, so a chain with this ID has no private transactions (#297).
+const EthereumChainID = 1
+
+// CheckChainID refuses a Smilo chain with the chain ID of Ethereum: its public legacy transactions have the V of a private
+// one, and the sender of every one of them would be another account.
+func (c *ChainConfig) CheckChainID() error {
+	if c.IsSmilo && c.ChainID != nil && c.ChainID.IsUint64() && c.ChainID.Uint64() == EthereumChainID {
+		return errors.New("isSmilo: chain ID 1 is the one of Ethereum, and the V of its transactions (37 and 38) is the V of a private transaction: use another chain ID, or make it an Ethereum chain: \"noSmiloPay\": true, or \"isSmilo\": false")
+	}
+	return nil
+}
+
 // CheckPoW refuses a chain of proof of work which is not an Ethereum chain: with SmiloPay the miner gets no fee and the
 // fees of the transactions are paid in a currency the proof of work does not mint; with isSmilo the old shim skipped
 // the checks of the headers.

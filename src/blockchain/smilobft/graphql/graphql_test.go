@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/internal/ethapi"
 	"go-smilo/src/blockchain/smilobft/private"
 	"io"
 	"math/big"
@@ -677,6 +678,37 @@ func TestGraphQLConcurrentResolvers(t *testing.T) {
 		}
 		if string(have) != tt.want {
 			t.Errorf("response unmatch for testcase #%d.\nExpected:\n%s\nGot:\n%s\n", i, tt.want, have)
+		}
+	}
+}
+
+// chainBackend is a backend which knows only its chain config.
+type chainBackend struct {
+	ethapi.Backend
+	config *params.ChainConfig
+}
+
+func (b chainBackend) ChainConfig() *params.ChainConfig { return b.config }
+
+// The V of an EIP-155 transaction of chain ID 1 is 37 or 38: it is not a private transaction there (#297), and it is on
+// another chain.
+func TestIsPrivateOfATransactionOfChainOne(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := types.SignTx(types.NewTransaction(0, common.Address{1}, big.NewInt(0), 21000, big.NewInt(1), nil), types.NewEIP155Signer(big.NewInt(1)), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		chain int64
+		want  bool
+	}{{1, false}, {10, true}} {
+		resolver := &Resolver{backend: chainBackend{config: &params.ChainConfig{ChainID: big.NewInt(tc.chain)}}}
+		isPrivate, err := (&Transaction{r: resolver, tx: tx}).IsPrivate(context.Background())
+		if err != nil || *isPrivate != tc.want {
+			t.Errorf("chain %d: isPrivate %v (%v), want %v", tc.chain, isPrivate, err, tc.want)
 		}
 	}
 }

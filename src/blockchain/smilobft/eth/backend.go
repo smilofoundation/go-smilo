@@ -561,6 +561,9 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 	if err := checkEngineSections(chainConfig); err != nil {
 		return nil, err
 	}
+	if err := chainConfig.CheckChainID(); err != nil {
+		return nil, err
+	}
 
 	// If proof-of-authority is requested, set it up
 	if chainConfig.Clique != nil {

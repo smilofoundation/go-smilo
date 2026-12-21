@@ -215,7 +215,7 @@ func TestPoolKeepsOneAnonymousOperationForANullifier(t *testing.T) {
 }
 
 func mustNullifier(t *testing.T, tx *types.Transaction) common.Hash {
-	nf, ok := anonNullifierOf(tx)
+	nf, ok := anonNullifierOf(tx, nil)
 	require.True(t, ok)
 	return nf
 }
@@ -374,7 +374,7 @@ func TestLookupAnonymousIndex(t *testing.T) {
 	t1, t2 := f.tx(a, 0, f.unshield(61), 0, 3_000_000, 10), f.tx(b, 0, f.unshield(61), 0, 3_000_000, 20)
 	nf := mustNullifier(t, t1)
 	require.Equal(t, nf, mustNullifier(t, t2))
-	l := newLookup()
+	l := newLookup(nil)
 	l.Add(t1, false)
 	require.Equal(t, t1.Hash(), l.anonHolder(nf).Hash())
 	l.Add(t2, false) // (the pool does not do this: it removes the first before it adds the second)
@@ -453,4 +453,36 @@ func TestPoolRefusesBeforeThePairingWhatItCan(t *testing.T) {
 	require.True(t, errors.Is(err, txpool.ErrAnonGapped), "%v", err)
 	require.True(t, errors.Is(err, txpool.ErrAnonWasted), "%v", err)
 	require.Equal(t, calls+1, f.fake.calls.Load(), "the proof was checked once")
+}
+
+// A transaction with the V of 37 is a private one on every chain but chain ID 1, which has none (#297): there it is a public
+// call, and an anonymous operation holds its nullifier.
+func TestAnAnonymousOperationOfChainOneHoldsItsNullifier(t *testing.T) {
+	f := anonSetup(t, nil)
+	data := f.unshield(77)
+	acct := params.ZBFTStakingAddress
+	key := f.funded()
+	op, err := types.SignTx(types.NewTransaction(0, acct, new(big.Int), 3_000_000, big.NewInt(10), data), types.NewEIP155Signer(big.NewInt(1)), key)
+	require.NoError(t, err)
+	v, _, _ := op.RawSignatureValues()
+	for nonce := uint64(1); v.Uint64() != 37 && nonce < 40; nonce++ { // the V of the chain 1: 37 or 38; take a 37
+		op, err = types.SignTx(types.NewTransaction(nonce, acct, new(big.Int), 3_000_000, big.NewInt(10), data), types.NewEIP155Signer(big.NewInt(1)), key)
+		require.NoError(t, err)
+		v, _, _ = op.RawSignatureValues()
+	}
+	require.EqualValues(t, 37, v.Uint64())
+	nf, ok := anonNullifierOf(op, big.NewInt(1))
+	require.True(t, ok, "a public call of the account on chain 1")
+	_, ok = anonNullifierOf(op, big.NewInt(10))
+	require.False(t, ok, "on another chain the V is a private transaction")
+	require.NotEqual(t, common.Hash{}, nf)
+	// the lookup of the pool of a chain holds it by that nullifier, and lets it go
+	l := newLookup(big.NewInt(1))
+	l.Add(op, false)
+	require.Equal(t, op.Hash(), l.anonHolder(nf).Hash())
+	l.Remove(op.Hash())
+	require.Nil(t, l.anonHolder(nf))
+	other := newLookup(big.NewInt(10))
+	other.Add(op, false)
+	require.Nil(t, other.anonHolder(nf), "a private transaction holds no nullifier")
 }

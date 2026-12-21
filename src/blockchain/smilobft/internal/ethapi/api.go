@@ -1078,7 +1078,7 @@ func (s *BlockChainAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash rpc.
 	}
 	result := make([]map[string]interface{}, len(txs))
 	for i, tx := range txs {
-		result[i] = MarshalReceipt(receipts[i], block.Hash(), block.NumberU64(), ReceiptSigner(tx), tx, i)
+		result[i] = MarshalReceipt(receipts[i], block.Hash(), block.NumberU64(), ReceiptSigner(s.b.ChainConfig(), tx), tx, i)
 	}
 	return result, nil
 }
@@ -1969,7 +1969,7 @@ func newRPCTransaction(tx *types.Transaction, blockHash common.Hash, blockNumber
 	// block's fork, so that an old block is served with the signer it was made with (go-ethereum #23683).
 	var signer types.Signer = types.HomesteadSigner{}
 	// joel: this is one of the two places we used a wrong signer to print txes
-	if !tx.IsPrivate() {
+	if !tx.IsPrivateOn(config.ChainID) {
 		signer = types.MakeSigner(config, new(big.Int).SetUint64(blockNumber), blockTime)
 	}
 	from, _ := types.Sender(signer, tx)
@@ -2325,7 +2325,7 @@ func (s *TransactionAPI) GetTransactionReceipt(ctx context.Context, hash common.
 	if err != nil {
 		return nil, err
 	}
-	return MarshalReceipt(receipt, blockHash, blockNumber, ReceiptSigner(tx), tx, int(index)), nil
+	return MarshalReceipt(receipt, blockHash, blockNumber, ReceiptSigner(s.b.ChainConfig(), tx), tx, int(index)), nil
 }
 
 // effectiveGasPrice computes the transaction gas fee, based on the given basefee value.
@@ -2341,10 +2341,11 @@ func effectiveGasPrice(tx *types.Transaction, baseFee *big.Int) *big.Int {
 }
 
 // ReceiptSigner returns the signer to derive the sender of a transaction of a receipt: a transaction which is
-// not protected by a chain id is signed by the Homestead signer, and so is a private one (Quorum).
-func ReceiptSigner(tx *types.Transaction) types.Signer {
+// not protected by a chain id is signed by the Homestead signer, and so is a private one (Quorum) of a chain which has
+// them (chain ID 1 has none).
+func ReceiptSigner(config *params.ChainConfig, tx *types.Transaction) types.Signer {
 	var signer types.Signer = types.HomesteadSigner{}
-	if tx.Protected() && !tx.IsPrivate() {
+	if tx.Protected() && !tx.IsPrivateOn(config.ChainID) {
 		signer = types.LatestSignerForChainID(tx.ChainId())
 	}
 	return signer
@@ -2438,7 +2439,7 @@ func SubmitTransaction(ctx context.Context, b Backend, tx *types.Transaction, Is
 	}
 	// Print a log with full tx details for manual investigations and interventions
 	var signer types.Signer
-	if tx.IsPrivate() {
+	if tx.IsPrivateOn(b.ChainConfig().ChainID) {
 		signer = types.QuorumPrivateTxSigner{}
 	} else {
 		head := b.CurrentBlock()
@@ -2555,7 +2556,7 @@ func (s *TransactionAPI) SendRawTransaction(ctx context.Context, input hexutil.B
 	if err := tx.UnmarshalBinary(input); err != nil {
 		return common.Hash{}, err
 	}
-	return SubmitTransaction(ctx, s.b, tx, tx.IsPrivate())
+	return SubmitTransaction(ctx, s.b, tx, tx.IsPrivateOn(s.b.ChainConfig().ChainID))
 }
 
 // SendRawTransactionSync will add the signed transaction to the transaction pool
@@ -2570,7 +2571,7 @@ func (api *TransactionAPI) SendRawTransactionSync(ctx context.Context, input hex
 	sub := api.b.SubscribeChainEvent(ch)
 	defer sub.Unsubscribe()
 
-	hash, err := SubmitTransaction(ctx, api.b, tx, tx.IsPrivate())
+	hash, err := SubmitTransaction(ctx, api.b, tx, tx.IsPrivateOn(api.b.ChainConfig().ChainID))
 	if err != nil {
 		return nil, err
 	}
@@ -2634,7 +2635,7 @@ func (api *TransactionAPI) SendRawTransactionSync(ctx context.Context, input hex
 							rs[i],
 							rs[i].BlockHash,
 							rs[i].BlockNumber.Uint64(),
-							ReceiptSigner(txs[i]),
+							ReceiptSigner(api.b.ChainConfig(), txs[i]),
 							txs[i],
 							int(rs[i].TransactionIndex),
 						), nil
@@ -2742,7 +2743,7 @@ func (s *TransactionAPI) PendingTransactions() ([]*RPCTransaction, error) {
 	transactions := make([]*RPCTransaction, 0, len(pending))
 	for _, tx := range pending {
 		var signer types.Signer = types.HomesteadSigner{}
-		if tx.Protected() && !tx.IsPrivate() {
+		if tx.Protected() && !tx.IsPrivateOn(s.b.ChainConfig().ChainID) {
 			signer = types.LatestSignerForChainID(tx.ChainId())
 		}
 		from, _ := types.Sender(signer, tx)
@@ -2790,11 +2791,11 @@ func (s *TransactionAPI) Resend(ctx context.Context, sendArgs TransactionArgs, g
 	for _, p := range pending {
 		// the hash of a private transaction does not tell it from a public one with the same fields, which
 		// would replace it and run the hash of the vault as its data
-		if p.IsPrivate() != sendArgs.IsPrivate() {
+		if p.IsPrivateOn(s.b.ChainConfig().ChainID) != sendArgs.IsPrivate() {
 			continue
 		}
 		var signer types.Signer = types.HomesteadSigner{}
-		if p.IsPrivate() {
+		if p.IsPrivateOn(s.b.ChainConfig().ChainID) {
 			signer = types.QuorumPrivateTxSigner{}
 		} else if p.Protected() {
 			signer = types.LatestSignerForChainID(p.ChainId())

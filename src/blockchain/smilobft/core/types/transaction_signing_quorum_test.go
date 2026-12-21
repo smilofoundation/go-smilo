@@ -144,67 +144,44 @@ func TestSignQuorumEIP155Public(t *testing.T) {
 }
 
 /**
- *  As of quorum v2.2.3 commit be7cc31ce208525ea1822e7d0fee88bf7f14500b 30 April 2019 behavior
+ * Quorum read a transaction of chain ID 1 as a private one (its v is 37 or 38, the v of a private
+ * transaction) and recovered another sender (#297). Chain ID 1 is the one of Ethereum and has no private
+ * transactions, so the signers of chain ID 1 read the v as a public signature: the sender is the key which signed.
+ * A Smilo chain cannot have chain ID 1 (params.ChainConfig.CheckChainID).
  *
- * When the signer is EIP155Signer, chainId == 1 cannot be used because the EIP155 computed `v` value conflicts
- * with the private `v` value that quorum uses to indicate a private transaction: v == 37 and v == 38.
- *
- *  $> go test -run TestSignQuorumEIP155FailPublicChain1
+ *  $> go test -run TestSignQuorumEIP155PublicChain1
  */
-func TestSignQuorumEIP155FailPublicChain1(t *testing.T) {
+func TestSignQuorumEIP155PublicChain1(t *testing.T) {
 
 	k0, _ := createKey(crypto.S256(), k0v)
 	k1, _ := createKey(crypto.S256(), k1v)
 
-	// chainId 1 even  EIP155Signer should be 37.38 which conflicts with private transaction
 	var chainId int64 = 1
 
 	v0 := chainId*2 + 35 // sig[64] + 35 .. where sig[64] == 0
 	v1 := chainId*2 + 36 // sig[64] + 35 .. where sig[64] == 1
 
-	// Will calculate v to be `v = CHAINID * 2 + 35`
 	// To compute V:
 	// 	2 * 1 + 35 == 37
 	// 	2 * 1 + 36 == 38
-	// To retrieve Sender, pull out 27, 28 Eth Frontier / Homestead values.
-	// 	37 - (1 * 2) - 8 == 27
-	// 	38 - (1 * 2) - 8 == 28
 	EIPsigner := NewEIP155Signer(big.NewInt(chainId))
 
-	signedTx, addr, _ := signTx(k0, EIPsigner)
+	for i, tc := range []struct {
+		key *ecdsa.PrivateKey
+		v   int64
+	}{{k0, v0}, {k1, v1}} {
+		signedTx, addr, _ := signTx(tc.key, EIPsigner)
 
-	// the calculated v value should equal `chainId * 2 + 35 `
-	require.True(t, txV(signedTx).Cmp(big.NewInt(v0)) == 0, fmt.Sprintf("v wasn't [%v] it was "+
-		"[%v]\n", v0, txV(signedTx)))
+		require.True(t, txV(signedTx).Cmp(big.NewInt(tc.v)) == 0, fmt.Sprintf("%d: v wasn't [%v] it was [%v]", i, tc.v, txV(signedTx)))
 
-	// the sender will not be equal as HomesteadSigner{}.Sender(tx) is used because IsPrivate() will be true
-	// although it is a public tx.
-	// This is test to catch when / if this behavior changes.
-	require.True(t, signedTx.IsPrivate(), "A public transaction with EIP155 and chainID 1 is expected to be "+
-		"considered vault, as its v param conflict with a vault transaction. signedTx.IsPrivate() == [%v]", signedTx.IsPrivate())
-	from, _ := Sender(EIPsigner, signedTx)
+		// the v alone has the shape of a private transaction, the chain says it is not one
+		require.True(t, signedTx.IsPrivate())
+		require.False(t, signedTx.IsPrivateOn(big.NewInt(chainId)))
+		from, err := Sender(EIPsigner, signedTx)
+		require.NoError(t, err)
 
-	require.False(t, from == addr, fmt.Sprintf("Expected the sender of a public TX from chainId 1, \n "+
-		"should not be recoverable from [%x] addr [%v] ", from, addr))
-
-	signedTx, addr, _ = signTx(k1, EIPsigner)
-
-	// the calculated v value should equal `chainId * 2 + 35`
-	require.True(t, txV(signedTx).Cmp(big.NewInt(v1)) == 0,
-		fmt.Sprintf("v wasn't [%v] it was [%v]", v1, txV(signedTx)))
-
-	// the sender will not be equal as HomesteadSigner{}.Sender(tx) is used because IsPrivate() will be true
-	// although it is a public tx.
-	// This is test to catch when / if this behavior changes.
-	// we are signing the data with EIPsigner and chainID 1, so this would be considered a private tx.
-	require.True(t, signedTx.IsPrivate(), "A public transaction with EIP155 and chainID 1 is expected to "+
-		"to be considered private, as its v param conflict with a private transaction. "+
-		"signedTx.IsPrivate() == [%v]", signedTx.IsPrivate())
-	from, _ = Sender(EIPsigner, signedTx)
-
-	require.False(t, from == addr, fmt.Sprintf("Expected the sender of a public TX from chainId 1, "+
-		"should not be recoverable from [%x] addr [%v] ", from, addr))
-
+		require.Equal(t, addr, from, "the sender of a public TX from chainId 1 is the key which signed it")
+	}
 }
 
 /*

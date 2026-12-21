@@ -8,23 +8,31 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/stretchr/testify/require"
 
+	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
 )
 
 // startPoW starts the nodes of a chain of proof of work on real processes: every node mines on the CPU, with the tiny dataset of
 // the test mode (the nonces are searched and checked for real; there is no security in it), and they peer over eth.
 func startPoW(t *testing.T, classic bool) *network {
+	return startPoWWithID(t, classic, chainID)
+}
+
+// startPoWWithID is startPoW for a chain with the given chain ID.
+func startPoWWithID(t *testing.T, classic bool, id int) *network {
 	nw := newNetwork(t)
 	config := filepath.Join(nw.dir, "powmode.toml")
 	require.NoError(t, os.WriteFile(config, []byte("[Eth]\nPowMode = 2\n"), 0o600))
 	nw.extraArgs = []string{"--config", config}
-	nw.startValidators(writePoWGenesis(t, nw.dir, nw.nodes, classic), "eth,net,web3,personal,admin,debug")
+	nw.startValidators(writePoWGenesisWithID(t, nw.dir, nw.nodes, classic, id), "eth,net,web3,personal,admin,debug")
 	for i, n := range nw.nodes {
 		for _, other := range nw.nodes[i+1:] {
 			url := enode.NewV4(&other.key.PublicKey, []byte{127, 0, 0, 1}, other.p2pPort, other.p2pPort).URLv4()
@@ -92,13 +100,17 @@ func TestPoWNetwork(t *testing.T) {
 }
 
 func writePoWGenesis(t *testing.T, dir string, nodes []*node, classic bool) string {
+	return writePoWGenesisWithID(t, dir, nodes, classic, chainID)
+}
+
+func writePoWGenesisWithID(t *testing.T, dir string, nodes []*node, classic bool, id int) string {
 	alloc := map[string]interface{}{}
 	for _, n := range nodes {
 		alloc[n.address.Hex()] = map[string]string{"balance": "0x100000000000000000000000000000000"}
 	}
 	path := filepath.Join(dir, "genesis.json")
 	config := map[string]interface{}{
-		"chainId": chainID, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
+		"chainId": id, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0,
 		"byzantiumBlock": 0, "constantinopleBlock": 0, "petersburgBlock": 0,
 		"noSmiloPay": true,
 		"pow":        map[string]interface{}{},
@@ -151,5 +163,64 @@ func TestClassicNetwork(t *testing.T) {
 			reference = block.Hash
 		}
 		require.Equal(t, reference, block.Hash, "node %d", i)
+	}
+}
+
+// An Ethereum chain with chain ID 1: the V of its EIP-155 transactions is 37 or 38, the V of a private transaction of a Smilo
+// chain, and it is read as a public signature (#297). Signed transactions of the chain are sent as raw ones, so the
+// nodes read them with their signers: every node has the sender, the nonce and the balance of the key which signed.
+func TestAnEthereumChainWithIDOneKnowsTheSenders(t *testing.T) {
+	nw := startPoWWithID(t, false, 1)
+	nodes := nw.nodes
+	waitForBlock(t, nodes, 3)
+	signer := types.LatestSignerForChainID(big.NewInt(1))
+	recipient := common.HexToAddress("0x00000000000000000000000000000000000000bb")
+	// until both parities of v are seen (the key of the node is random)
+	seen := map[uint64]bool{}
+	var hashes []common.Hash
+	for nonce := uint64(0); nonce < 40 && (nonce < 4 || len(seen) < 2); nonce++ {
+		tx, err := types.SignTx(types.NewTransaction(nonce, recipient, big.NewInt(7), 21000, big.NewInt(1_000_000_000), nil), signer, nodes[0].key)
+		require.NoError(t, err)
+		v, _, _ := tx.RawSignatureValues()
+		require.True(t, v.Uint64() == 37 || v.Uint64() == 38, "v of chain 1 is %v", v)
+		seen[v.Uint64()] = true
+		raw, err := tx.MarshalBinary()
+		require.NoError(t, err)
+		var hash common.Hash
+		eventually(t, 60*time.Second, "send", func() error {
+			return nodes[0].client.Call(&hash, "eth_sendRawTransaction", hexutil.Bytes(raw))
+		})
+		require.Equal(t, tx.Hash(), hash)
+		hashes = append(hashes, hash)
+	}
+	require.Len(t, seen, 2, "both parities of v were tried")
+	count := len(hashes)
+
+	for i, n := range nodes {
+		for _, hash := range hashes {
+			var rpcTx struct {
+				From common.Address `json:"from"`
+			}
+			eventually(t, 3*time.Minute, fmt.Sprintf("transaction %s on node %d", hash.Hex(), i), func() error {
+				var r map[string]interface{}
+				if err := n.client.Call(&r, "eth_getTransactionReceipt", hash); err != nil {
+					return err
+				}
+				if r == nil || r["blockNumber"] == nil {
+					return fmt.Errorf("not mined yet")
+				}
+				require.Equal(t, "0x1", r["status"])
+				require.Equal(t, strings.ToLower(nodes[0].address.Hex()), strings.ToLower(fmt.Sprint(r["from"])), "from of the receipt")
+				return nil
+			})
+			require.NoError(t, n.client.Call(&rpcTx, "eth_getTransactionByHash", hash))
+			require.Equal(t, nodes[0].address, rpcTx.From, "from of the transaction on node %d", i)
+		}
+		var balance hexutil.Big
+		require.NoError(t, n.client.Call(&balance, "eth_getBalance", recipient, "latest"))
+		require.Equal(t, int64(7*count), balance.ToInt().Int64(), "balance on node %d", i)
+		var nonce hexutil.Uint64
+		require.NoError(t, n.client.Call(&nonce, "eth_getTransactionCount", nodes[0].address, "latest"))
+		require.Equal(t, hexutil.Uint64(count), nonce, "nonce on node %d", i)
 	}
 }

@@ -271,6 +271,9 @@ func loadGenesis(genesisPath string) (*core.Genesis, error) {
 		// charged (isGas: a chain without it takes no gas price at all), never refunded.
 		genesis.Config.IsSmilo, genesis.Config.IsGas, genesis.Config.IsGasRefunded = false, true, false
 	}
+	if err := genesis.Config.CheckChainID(); err != nil {
+		return nil, err
+	}
 
 	log.Info("$$$$$$$$$$ Init, SMILO Genesis, ", "IsSmilo", genesis.Config.IsSmilo, "IsGas", genesis.Config.IsGas, "IsGasRefunded", genesis.Config.IsGasRefunded)
 

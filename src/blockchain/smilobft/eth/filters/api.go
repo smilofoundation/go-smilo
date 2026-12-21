@@ -393,7 +393,7 @@ func (api *FilterAPI) TransactionReceipts(ctx context.Context, filter *Transacti
 							receiptWithTx.Receipt,
 							receiptWithTx.Receipt.BlockHash,
 							receiptWithTx.Receipt.BlockNumber.Uint64(),
-							ethapi.ReceiptSigner(receiptWithTx.Transaction),
+							ethapi.ReceiptSigner(api.sys.backend.ChainConfig(), receiptWithTx.Transaction),
 							receiptWithTx.Transaction,
 							int(receiptWithTx.Receipt.TransactionIndex),
 						)

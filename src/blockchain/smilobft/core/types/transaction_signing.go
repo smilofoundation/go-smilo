@@ -250,7 +250,7 @@ func (s *modernSigner) Equal(s2 Signer) bool {
 }
 
 func (s *modernSigner) Hash(tx *Transaction) common.Hash {
-	if isPrivateLegacy(tx) {
+	if isPrivateLegacy(tx, s.chainID) {
 		return HomesteadSigner{}.Hash(tx)
 	}
 	return tx.inner.sigHash(s.chainID)
@@ -367,7 +367,7 @@ func (s EIP155Signer) Sender(tx *Transaction) (common.Address, error) {
 	if tx.Type() != LegacyTxType {
 		return common.Address{}, ErrTxTypeNotSupported
 	}
-	if tx.IsPrivate() {
+	if tx.IsPrivateOn(s.chainId) {
 		//TODO: Quorum. find out why this wont work
 		//return QuorumPrivateTxSigner{}.Sender(tx)
 		return HomesteadSigner{}.Sender(tx)
@@ -381,13 +381,13 @@ func (s EIP155Signer) Sender(tx *Transaction) (common.Address, error) {
 	V, R, S := tx.RawSignatureValues()
 	V = new(big.Int).Sub(V, s.chainIdMul)
 	V.Sub(V, big8)
-	return recoverPlain(s.Hash(tx), R, S, V, true, tx.IsPrivate())
+	return recoverPlain(s.Hash(tx), R, S, V, true, false)
 }
 
 // SignatureValues returns signature values. This signature
 // needs to be in the [R || S || V] format where V is 0 or 1.
 func (s EIP155Signer) SignatureValues(tx *Transaction, sig []byte) (R, S, V *big.Int, err error) {
-	if tx.IsPrivate() {
+	if tx.IsPrivateOn(s.chainId) {
 		return HomesteadSigner{}.SignatureValues(tx, sig)
 	}
 	if tx.Type() != LegacyTxType {
@@ -407,16 +407,17 @@ func (s EIP155Signer) SignatureValues(tx *Transaction, sig []byte) (R, S, V *big
 // Hash returns the hash to be signed by the sender.
 // It does not uniquely identify the transaction.
 func (s EIP155Signer) Hash(tx *Transaction) common.Hash {
-	if isPrivateLegacy(tx) {
+	if isPrivateLegacy(tx, s.chainId) {
 		return HomesteadSigner{}.Hash(tx)
 	}
 	return tx.inner.sigHash(s.chainId)
 }
 
-// isPrivateLegacy reports a private transaction: it is signed over the hash of Homestead, which is what its
-// sender is recovered from, so a signer for a chain ID has to sign that one too.
-func isPrivateLegacy(tx *Transaction) bool {
-	return tx.Type() == LegacyTxType && tx.IsPrivate()
+// isPrivateLegacy reports a private transaction of the chain of a signer: it is signed over the hash of Homestead,
+// which is what its sender is recovered from, so a signer for a chain ID has to sign that one too. Chain ID 1 has no
+// private transactions (IsPrivateOn).
+func isPrivateLegacy(tx *Transaction, chainID *big.Int) bool {
+	return tx.Type() == LegacyTxType && tx.IsPrivateOn(chainID)
 }
 
 // HomesteadSigner implements Signer using the homestead rules. The only valid reason to
