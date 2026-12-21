@@ -18,12 +18,24 @@
 package private
 
 import (
+	"errors"
 	"os"
 
 	"github.com/ethereum/go-ethereum/log"
 
 	"go-smilo/src/blockchain/smilobft/private/privatetransactionmanager"
 )
+
+// UnreachableError says that the vault could not be asked for a payload, see
+// privatetransactionmanager.UnreachableError.
+type UnreachableError = privatetransactionmanager.UnreachableError
+
+// Unreachable says that the error is one of the vault of this node: it is no
+// fault of the block or of who sent it.
+func Unreachable(err error) bool {
+	var unreachable *UnreachableError
+	return errors.As(err, &unreachable)
+}
 
 type BlackboxVault interface {
 	Post(data []byte, from string, to []string) ([]byte, error)

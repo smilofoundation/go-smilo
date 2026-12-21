@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"go-smilo/src/blockchain/smilobft/private"
@@ -120,19 +119,14 @@ func runConstellation() (*osExec.Cmd, error) {
 		return nil, err
 	}
 	constellationCmd := osExec.Command("constellation-node", cfgFile.Name())
-	var stdout, stderr bytes.Buffer
-	constellationCmd.Stdout = &stdout
-	constellationCmd.Stderr = &stderr
-	var constellationErr error
-	go func() {
-		constellationErr = constellationCmd.Start()
-	}()
+	constellationCmd.Stdout = os.Stdout
+	constellationCmd.Stderr = os.Stderr
+	// Start does not wait for the process
+	if err := constellationCmd.Start(); err != nil {
+		return nil, err
+	}
 	// Give the constellation subprocess some time to start.
 	time.Sleep(5 * time.Second)
-	fmt.Println(stdout.String() + stderr.String())
-	if constellationErr != nil {
-		return nil, constellationErr
-	}
 	private.VaultInstance = privatetransactionmanager.CreateNew(cfgFile.Name())
 	return constellationCmd, nil
 }

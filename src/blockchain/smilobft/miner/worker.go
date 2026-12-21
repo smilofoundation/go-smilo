@@ -17,6 +17,7 @@
 package miner
 
 import (
+	"go-smilo/src/blockchain/smilobft/private"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"bytes"
 	"context"
@@ -119,6 +120,8 @@ type Work struct {
 	receiptBytes uint64             // the encoded size of the receipts of the block
 	discardedGas uint64             // the gas of the executions of this block which were thrown away for their receipts
 	neverFit     *lru.Cache         // hashes of transactions whose receipt no block takes (of the worker, may be nil)
+
+	vaultDown bool // the vault could not be asked: the block takes no private transaction
 
 	createdAt time.Time
 
@@ -841,6 +844,11 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 			txs.Pop()
 			continue
 		}
+		// A vault which does not answer costs seconds each time it is asked.
+		if env.vaultDown && tx.IsPrivate() {
+			txs.Pop()
+			continue
+		}
 		// Start executing the transaction
 		env.state.SetTxContext(tx.Hash(), env.tcount)
 		env.privateState.SetTxContext(tx.Hash(), env.tcount)
@@ -862,6 +870,11 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 
 		case errors.Is(err, errReceiptsFull):
 			log.Debug("Not enough room in the block for the receipt", "hash", tx.Hash(), "have", env.receiptBytes)
+			txs.Pop()
+
+		case private.Unreachable(err):
+			log.Warn("Private transactions are left out: the vault cannot be reached", "hash", tx.Hash(), "err", err)
+			env.vaultDown = true
 			txs.Pop()
 
 		default:

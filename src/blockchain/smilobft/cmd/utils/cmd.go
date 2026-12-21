@@ -156,6 +156,8 @@ func ImportChain(chain *core.BlockChain, fn string) error {
 	go func() {
 		if _, ok := <-interrupt; ok {
 			log.Info("Interrupted during import, stopping at next batch")
+			// a batch which waits for the private transaction manager would not end
+			chain.EndVaultWait()
 		}
 		close(stop)
 	}()

@@ -7,10 +7,11 @@ import (
 	"time"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
-	com "go-smilo/src/blockchain/smilobft/consensus/zbft/core/committee"
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
+	com "go-smilo/src/blockchain/smilobft/consensus/zbft/core/committee"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/events"
+	"go-smilo/src/blockchain/smilobft/private"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/metrics"
@@ -99,6 +100,8 @@ func shouldJailSigner(err error) bool {
 	case errors.Is(err, consensus.ErrFutureBlock):
 		fallthrough
 	case errors.Is(err, consensus.ErrPrunedAncestor):
+		fallthrough
+	case private.Unreachable(err):
 		fallthrough
 	case errors.Is(err, constants.ErrAlreadyHaveProposal):
 		return false

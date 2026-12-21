@@ -20,6 +20,7 @@ package downloader
 import (
 	"errors"
 	"fmt"
+	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/p2p"
 	"math/big"
 	"sync"
@@ -447,6 +448,15 @@ func (d *Downloader) synchronise(id string, hash common.Hash, td, ttd *big.Int, 
 	d.cancelLock.Unlock()
 
 	defer d.Cancel() // No matter what, we can't leave the cancel channel open
+
+	// Terminate closes quitCh and then cancels. A sync which made its channel
+	// after that cancel would run on until a request timed out, and the node
+	// waits for it as it stops.
+	select {
+	case <-d.quitCh:
+		return errCanceled
+	default:
+	}
 
 	// Atomically set the requested sync mode
 	d.mode.Store(uint32(mode))
@@ -1570,6 +1580,11 @@ func (d *Downloader) importBlockResults(results []*fetchResult) error {
 	// transition. Because the downloaded chain is guided by the
 	// consensus-layer.
 	if index, err := d.blockchain.InsertChain(blocks); err != nil {
+		// A cancel of this sync interrupts an import which waits for the private
+		// transaction manager: the peer has sent nothing wrong.
+		if errors.Is(err, core.ErrInsertionInterrupted) {
+			return errCancelContentProcessing
+		}
 		if index < len(results) {
 			log.Debug("Downloaded item processing failed", "number", results[index].Header.Number, "hash", results[index].Header.Hash(), "err", err)
 

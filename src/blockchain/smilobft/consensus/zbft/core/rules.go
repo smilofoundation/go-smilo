@@ -9,6 +9,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/tendermint/core/constants"
 	"go-smilo/src/blockchain/smilobft/consensus/zbft/core/message"
 	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/private"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/metrics"
@@ -160,6 +161,12 @@ func (c *Core) quorumPrecommitsCheck(ctx context.Context, proposal *message.Prop
 				c.logger.Info("Verified proposal that was already in our local chain", "err", err)
 				c.SetStep(ctx, PrecommitDone) // we do not need to process interface{} more consensus messages for this height
 				return true
+			}
+			// The vault of this node is down, the others have decided: the block
+			// comes to this node by the import, which waits for the vault.
+			if private.Unreachable(err) {
+				c.logger.Warn("A block with a quorum of precommits cannot be verified without the vault", "number", proposal.Block().NumberU64(), "err", err)
+				return false
 			}
 			// Impossible with the BFT assumptions of 1/3rd honest.
 			panic("Fatal Safety Error: Quorum on unverifiable proposal. err: " + err.Error())

@@ -533,6 +533,12 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 		if private.VaultInstance == nil {
 			log.Error("Private transaction on a node which has no vault", "payload", cmn.Bytes2Hex(msg.Data), "sender", sender)
 		} else if data, err = private.VaultInstance.Get(msg.Data); err != nil {
+			// A vault which cannot be asked has not said that this node is no
+			// party: the transaction is not executed without that answer.
+			var unreachable *private.UnreachableError
+			if errors.As(err, &unreachable) {
+				return nil, err
+			}
 			log.Error("The vault failed to give the payload of a private transaction", "payload", cmn.Bytes2Hex(msg.Data), "sender", sender, "err", err)
 			data = nil
 		}

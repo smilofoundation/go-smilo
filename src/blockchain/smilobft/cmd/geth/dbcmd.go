@@ -858,6 +858,7 @@ func dbHasLegacyReceipts(db ethdb.Database, firstIdx uint64) (bool, uint64, erro
 	// Find first block with non-empty receipt, only if
 	// the index is not already provided.
 	if firstIdx == 0 {
+		found := false
 		for i := uint64(0); i < numAncients; i++ {
 			blob, err = db.Ancient("receipts", i)
 			if err != nil {
@@ -867,9 +868,14 @@ func dbHasLegacyReceipts(db ethdb.Database, firstIdx uint64) (bool, uint64, erro
 				continue
 			}
 			if !bytes.Equal(blob, emptyRLPList) {
-				firstIdx = i
+				firstIdx, found = i, true
 				break
 			}
+		}
+		// an empty list reads as both formats: blocks which are all empty have
+		// no receipts in an old one
+		if !found {
+			return false, 0, nil
 		}
 	}
 	// Is first non-empty receipt legacy?
