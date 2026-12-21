@@ -400,7 +400,7 @@ func New(stack *node.Node, config *ethconfig.Config, cons func(basic consensus.E
 	if err := eth.blockchain.SetRequiredBlocks(config.RequiredBlocks); err != nil {
 		return nil, err
 	}
-	if leftItsVault(chainDb, eth.blockchain.CurrentBlock().Root) {
+	if leftItsVault(chainDb, eth.blockchain.CurrentBlock()) {
 		eth.log.Warn("The chain has a private state and PRIVATE_CONFIG is not set: this node runs as no party of any private transaction from here on")
 	}
 	// Rewind the chain in case of an incompatible config upgrade.

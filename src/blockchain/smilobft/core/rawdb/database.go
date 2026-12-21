@@ -430,6 +430,9 @@ func InspectDatabase(db ethdb.Database, keyPrefix, keyStart []byte) error {
 		chtTrieNodes   stat
 		bloomTrieNodes stat
 
+		// Private state of the node (Smilo): the roots after a block, the blooms of its private receipts
+		privateRoots stat
+
 		// Meta- and unaccounted data
 		metadata    stat
 		unaccounted stat
@@ -515,6 +518,10 @@ func InspectDatabase(db ethdb.Database, keyPrefix, keyStart []byte) error {
 				bytes.HasPrefix(key, []byte("bltIndex-")) ||
 				bytes.HasPrefix(key, []byte("bltRoot-")): // Bloomtrie sub
 				bloomTrieNodes.add(size)
+			case bytes.HasPrefix(key, privateRootPrefix) && len(key) == len(privateRootPrefix)+common.HashLength,
+				bytes.HasPrefix(key, privateRootOfBlockPrefix) && len(key) == len(privateRootOfBlockPrefix)+common.HashLength,
+				bytes.HasPrefix(key, privateBloomPrefix) && len(key) == len(privateBloomPrefix)+8:
+				privateRoots.add(size)
 			default:
 				var accounted bool
 				for _, meta := range [][]byte{
@@ -612,6 +619,7 @@ func InspectDatabase(db ethdb.Database, keyPrefix, keyStart []byte) error {
 		{"Key-Value store", "Storage snapshot", storageSnaps.sizeString(), storageSnaps.countString()},
 		{"Key-Value store", "Beacon sync headers", beaconHeaders.sizeString(), beaconHeaders.countString()},
 		{"Key-Value store", "Clique snapshots", cliqueSnaps.sizeString(), cliqueSnaps.countString()},
+		{"Key-Value store", "Private state roots and blooms", privateRoots.sizeString(), privateRoots.countString()},
 		{"Key-Value store", "Singleton metadata", metadata.sizeString(), metadata.countString()},
 		{"Ancient store", "Headers", ancientHeadersSize.String(), ancients.String()},
 		{"Ancient store", "Bodies", ancientBodiesSize.String(), ancients.String()},

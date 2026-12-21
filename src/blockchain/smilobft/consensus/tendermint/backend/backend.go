@@ -408,7 +408,7 @@ func (sb *Backend) VerifyProposal(proposalBlock *types.Block) (time.Duration, er
 		)
 
 		// We need to process all the transaction to get the latest state to get the latest committee
-		state, privateState, stateErr := sb.blockchain.StateAt(parent.Root())
+		state, privateState, stateErr := sb.blockchain.StateAtHeader(parent.Header())
 		if stateErr != nil {
 			return 0, stateErr
 		}

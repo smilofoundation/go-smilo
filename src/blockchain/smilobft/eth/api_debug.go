@@ -84,7 +84,7 @@ func (api *DebugAPI) DumpBlock(blockNr rpc.BlockNumber, typ *string) (state.Dump
 		if header == nil {
 			return state.Dump{}, fmt.Errorf("block #%d not found", blockNr)
 		}
-		publicState, privateState, err = api.eth.BlockChain().StateAt(header.Root)
+		publicState, privateState, err = api.eth.BlockChain().StateAtHeader(header)
 		if err != nil {
 			return state.Dump{}, err
 		}

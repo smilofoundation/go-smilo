@@ -963,6 +963,7 @@ func DeleteBlock(db ethdb.KeyValueWriter, hash common.Hash, number uint64) {
 	DeleteHeader(db, hash, number)
 	DeleteBody(db, hash, number)
 	DeleteTd(db, hash, number)
+	DeletePrivateStateRootOfBlock(db, hash)
 }
 
 // DeleteBlockWithoutNumber removes all block data associated with a hash, except
@@ -972,6 +973,8 @@ func DeleteBlockWithoutNumber(db ethdb.KeyValueWriter, hash common.Hash, number 
 	deleteHeaderWithoutNumber(db, hash, number)
 	DeleteBody(db, hash, number)
 	DeleteTd(db, hash, number)
+	// the private root of the block stays: the freezer calls this for the canonical blocks which it moves to the ancient store, and
+	// an archive node reads their private state by it. Without it the root of the public root, shared by blocks, is read (#295).
 }
 
 const badBlockToKeep = 10

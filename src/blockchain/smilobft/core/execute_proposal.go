@@ -33,7 +33,7 @@ func (bc *BlockChain) ExecuteProposal(block *types.Block, vmConfig *vm.Config) (
 	if parent == nil {
 		return nil, consensus.ErrUnknownAncestor
 	}
-	publicState, privateState, err := bc.StateAt(parent.Root())
+	publicState, privateState, err := bc.StateAtHeader(parent.Header())
 	if err != nil {
 		return nil, err
 	}

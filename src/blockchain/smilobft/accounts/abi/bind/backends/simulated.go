@@ -211,7 +211,7 @@ func (b *SimulatedBackend) stateByBlockNumber(ctx context.Context, blockNumber *
 	if err != nil {
 		return nil, nil, err
 	}
-	return b.blockchain.StateAt(block.Root())
+	return b.blockchain.StateAtHeader(block.Header())
 }
 
 // CodeAt returns the code associated with a certain account in the blockchain.
