@@ -22,10 +22,11 @@ type fakeVault struct {
 	answer func(hash string, w http.ResponseWriter)
 
 	// what a vault of Smilo-blackbox does for a raw transaction (/version, /sendsignedtx)
-	version  string                                              // the release it says, "v2.0.2" when empty
-	signed   func(body []byte, to string, w http.ResponseWriter) // /sendsignedtx; it answers the body as it is when nil
-	versions int                                                 // how often /version was asked
-	signedTo [][3]string                                         // body, c11n-to, Content-Type of every /sendsignedtx
+	version       string                                              // the release it says, "v2.0.2" when empty
+	signed        func(body []byte, to string, w http.ResponseWriter) // /sendsignedtx; it answers the body as it is when nil
+	versionStatus int                                                 // the status of /version, 200 when 0
+	versions      int                                                 // how often /version was asked
+	signedTo      [][3]string                                         // body, c11n-to, Content-Type of every /sendsignedtx
 }
 
 func (f *fakeVault) count(hash string) int {
@@ -51,8 +52,12 @@ func (f *fakeVault) serve(t *testing.T, socket string) {
 		if r.URL.Path == "/version" {
 			f.mu.Lock()
 			f.versions++
-			version := f.version
+			version, status := f.version, f.versionStatus
 			f.mu.Unlock()
+			if status != 0 {
+				w.WriteHeader(status)
+				return
+			}
 			if version == "" {
 				version = "v2.0.2"
 			}

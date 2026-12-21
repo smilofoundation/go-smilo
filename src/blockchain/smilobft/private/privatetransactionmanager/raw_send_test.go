@@ -62,31 +62,48 @@ func TestARawSendNeedsAVaultWhichKeepsTheKey(t *testing.T) {
 	}
 }
 
-// The release is asked until it is a good one, then no more.
-func TestTheReleaseOfTheVaultIsAskedOnce(t *testing.T) {
+// The release is asked for every send: a vault which is replaced by an older one while the node runs is not trusted for what it was.
+func TestTheReleaseOfTheVaultIsAskedForEverySend(t *testing.T) {
 	f, vault := newFake(t)
 	for i := 0; i < 3; i++ {
 		_, err := vault.PostRawTransaction([]byte("the key"), []string{"to"})
 		require.NoError(t, err)
 	}
-	assert.Equal(t, 1, f.versions)
+	assert.Equal(t, 3, f.versions)
 
-	g, other := newFake(t)
-	g.version = "v2.0.1"
-	_, err := other.PostRawTransaction([]byte("the key"), []string{"to"})
+	f.mu.Lock()
+	f.version = "v2.0.1" // downgraded while the node runs
+	f.mu.Unlock()
+	_, err := vault.PostRawTransaction([]byte("the key"), []string{"to"})
 	require.Error(t, err)
-	g.mu.Lock()
-	g.version = "v2.1.0" // the vault was updated while the node runs
-	g.mu.Unlock()
-	_, err = other.PostRawTransaction([]byte("the key"), []string{"to"})
+	assert.Len(t, f.signedTo, 3, "the downgraded vault was not asked to send")
+
+	f.mu.Lock()
+	f.version = "v2.1.0"
+	f.mu.Unlock()
+	_, err = vault.PostRawTransaction([]byte("the key"), []string{"to"})
 	require.NoError(t, err)
-	assert.Equal(t, 2, g.versions)
+	assert.Equal(t, 5, f.versions)
+}
+
+// A vault which does not tell its release is refused, and the failure is not kept.
+func TestAVaultWhichDoesNotTellItsReleaseIsRefused(t *testing.T) {
+	f, vault := newFake(t)
+	f.versionStatus = http.StatusInternalServerError
+	_, err := vault.PostRawTransaction([]byte("the key"), []string{"to"})
+	require.Error(t, err)
+	assert.Empty(t, f.signedTo)
+	f.mu.Lock()
+	f.versionStatus = 0
+	f.mu.Unlock()
+	_, err = vault.PostRawTransaction([]byte("the key"), []string{"to"})
+	require.NoError(t, err)
 }
 
 func TestVersionAtLeast(t *testing.T) {
 	for have, want := range map[string]bool{
 		"v2.0.2": true, "v2.0.3": true, "v2.1.0": true, "v3.0.0": true, "2.0.2": true, " v2.0.2\n": true, "v10.0.0": true,
-		"v2.0.1": false, "v1.99.99": false, "v2.0": false, "v2.0.2.1": false, "": false, "vx.y.z": false, "v2.0.-1": false,
+		"v2.0.1": false, "v1.99.99": false, "v2.0": false, "v2.0.2.1": false, "": false, "vx.y.z": false, "v2.0.-1": false, "v2.0.3-rc1": false, "v+2.0.2": false, "v2.0.2-5-gabc": false, "v02.0.2": false,
 	} {
 		assert.Equal(t, want, versionAtLeast(have, "v2.0.2"), "%q", have)
 	}

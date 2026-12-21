@@ -248,8 +248,8 @@ func versionAtLeast(have, want string) bool {
 		}
 		for i, p := range parts {
 			x, err := strconv.Atoi(p)
-			if err != nil || x < 0 {
-				return n, false
+			if err != nil || x < 0 || p != strconv.Itoa(x) {
+				return n, false // a sign, a space, a suffix ("-rc1"): not a release
 			}
 			n[i] = x
 		}

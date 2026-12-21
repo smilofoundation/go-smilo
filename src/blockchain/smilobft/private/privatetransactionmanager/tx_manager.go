@@ -25,7 +25,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/ethereum/go-ethereum/log"
@@ -39,8 +38,6 @@ type BlackboxVault struct {
 
 	mu   sync.Mutex
 	node *Client // nil until the vault could be set up
-
-	rawVault atomic.Bool // the vault is a release which keeps the key of a raw transaction (MinRawVaultVersion)
 }
 
 var (
@@ -131,16 +128,14 @@ func (b *BlackboxVault) PostRawTransaction(data []byte, to []string) (out []byte
 	if err != nil {
 		return nil, err
 	}
-	if !b.rawVault.Load() {
-		// an older vault would make the payload again under another key and send it, and no party could read it
-		version, err := node.Version()
-		if err != nil {
-			return nil, err
-		}
-		if !versionAtLeast(version, MinRawVaultVersion) {
-			return nil, fmt.Errorf("the vault is release %q: a raw private transaction needs Smilo-blackbox %s or later", version, MinRawVaultVersion)
-		}
-		b.rawVault.Store(true)
+	// Asked for every send: the vault can be replaced while the node runs, and an older one would make the payload again
+	// under another key and send that, and no party could read it. A request to the socket of the vault is cheap.
+	version, err := node.Version()
+	if err != nil {
+		return nil, err
+	}
+	if !versionAtLeast(version, MinRawVaultVersion) {
+		return nil, fmt.Errorf("the vault is release %q: a raw private transaction needs Smilo-blackbox %s or later", version, MinRawVaultVersion)
 	}
 	out, err = node.PostDataRawTransaction(data, to)
 	if err != nil {
