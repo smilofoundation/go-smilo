@@ -495,8 +495,9 @@ func isReimbursable(msg *Message) bool {
 // Quorum:
 //  1. Intrinsic gas is calculated based on the encrypted payload hash
 //     and NOT the actual private payload
-//  2. For private transactions, we only deduct intrinsic gas from the gas pool
-//     regardless the current node is party to the transaction or not
+//  2. For private transactions, the whole gas limit is deducted from the gas pool and none of it is given
+//     back (#294), regardless the current node is party to the transaction or not. Before, only the intrinsic
+//     gas was deducted, and the limits of the private transactions of a block could add to many times its gas limit
 func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 	// First check this message satisfies all consensus rules before
 	// applying the message. The rules include these clauses
@@ -711,6 +712,12 @@ func (st *StateTransition) TransitionDb() (*ExecutionResult, error) {
 // the gas used. So whatever the execution does to the public state is undone, and the gas is settled by
 // what every node knows: a party, a node which is not one, a node whose vault does not answer and one
 // which has none agree on the block (#291). An error of the execution never makes the transaction invalid.
+//
+// The block keeps the whole gas limit of the transaction (#294). A party runs the payload up to that limit and
+// the others run nothing, so what a block takes from a party is bound by the gas which the transactions of the
+// block took from the pool: the sum of the gas limits of its private transactions and the gas used by its public
+// ones is not above the gas limit of the block. The gas used by the transaction, in its receipt and in the header,
+// is still the intrinsic gas of the hash and nothing else.
 func (st *StateTransition) applyPrivate(rules params.Rules, data []byte, value *uint256.Int) *ExecutionResult {
 	var (
 		sender       = st.msg.From
@@ -720,6 +727,8 @@ func (st *StateTransition) applyPrivate(rules params.Rules, data []byte, value *
 		nonce        = public.GetNonce(sender)
 		ret          []byte
 		vmerr        error
+		// what the pool has after the gas of the transaction was taken from it, and is not given back
+		held = st.gp.Gas()
 	)
 	// A caller with one state for both (the generator of test chains) has nothing to tell apart.
 	separate := any(privateState) != any(public)
@@ -728,11 +737,25 @@ func (st *StateTransition) applyPrivate(rules params.Rules, data []byte, value *
 		// state is the one of the whole block, and a node runs only the transactions it is a party of.
 		privateState.Prepare(rules, sender, st.evm.Context.Coinbase, st.msg.To, vm.ActivePrecompiles(rules), st.msg.AccessList)
 	}
+	// The payload is paid as the data of a transaction is. The gas limit does not pay for the bytes of a payload (the
+	// transaction has its hash), so without this the run and the analysis of the jump destinations of a payload of any
+	// size would be free for every party. What the payload costs more than the hash is taken from the gas it runs with.
+	// If that is not enough, the payload runs with no gas, the same on every party: code or an init code runs out of gas
+	// at its first operation, a call to an account with no code does nothing. Only the run is bound by gas, not the read of
+	// the payload from the vault (see private.MaxPayloadSize).
+	gas := st.gasRemaining
+	if len(data) > 0 {
+		if cost, err := st.payloadGas(data, creation); err != nil || cost > gas {
+			gas = 0
+		} else {
+			gas -= cost
+		}
+	}
 	snapshot := public.Snapshot()
 	if creation {
-		ret, _, _, vmerr = st.evm.Create(sender, data, st.gasRemaining, value, true)
+		ret, _, _, vmerr = st.evm.Create(sender, data, gas, value, true)
 	} else if len(data) > 0 {
-		ret, _, vmerr = st.evm.Call(sender, *st.msg.To, data, st.gasRemaining, value, true)
+		ret, _, vmerr = st.evm.Call(sender, *st.msg.To, data, gas, value, true)
 	}
 	if separate {
 		public.RevertToSnapshot(snapshot)
@@ -752,7 +775,30 @@ func (st *StateTransition) applyPrivate(rules params.Rules, data []byte, value *
 		st.refundGas(st.refundQuotient())
 		st.payCoinbase()
 	}
+	// the refund gave the gas which is left back to the pool: the block keeps it (#294)
+	st.gp.SetGas(held)
 	return &ExecutionResult{Err: vmerr, ReturnData: ret}
+}
+
+// payloadGas is what the payload of a private transaction costs as data, apart from the base gas of the transaction
+// and what its hash costs: the gas of its bytes, and of the words of an init code once Shanghai is on.
+func (st *StateTransition) payloadGas(payload []byte, creation bool) (uint64, error) {
+	var (
+		config    = st.evm.ChainConfig()
+		number    = st.evm.Context.BlockNumber
+		homestead = config.IsHomestead(number)
+		istanbul  = config.IsIstanbul(number)
+		shanghai  = config.IsEIP3860(number, st.evm.Context.BlockTime())
+	)
+	base, err := IntrinsicGas(nil, nil, nil, creation, homestead, istanbul, shanghai)
+	if err != nil {
+		return 0, err
+	}
+	full, err := IntrinsicGas(payload, nil, nil, creation, homestead, istanbul, shanghai)
+	if err != nil {
+		return 0, err
+	}
+	return full - base, nil
 }
 
 // refundQuotient is the cap of the gas refund: gas used divided by 2, and by 5 since EIP-3529

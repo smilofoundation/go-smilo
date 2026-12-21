@@ -18,6 +18,7 @@
 package privatetransactionmanager
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
@@ -25,13 +26,12 @@ import (
 	"fmt"
 	"io"
 	"io/ioutil"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"strings"
 	"time"
-
-	"github.com/tv42/httpunix"
 )
 
 type storeRawReq struct {
@@ -61,19 +61,48 @@ func launchNode(cfgPath string) (*exec.Cmd, error) {
 // variable for the tests).
 var requestTimeout = 5 * time.Second
 
-func unixTransport(socketPath string) *httpunix.Transport {
-	t := &httpunix.Transport{
-		DialTimeout:           1 * time.Second,
-		RequestTimeout:        requestTimeout,
-		ResponseHeaderTimeout: requestTimeout,
+// unixTransport sends the requests to the vault over its socket, each on a connection of its own. The URL has the scheme
+// "http+unix" and any host: there is one socket. The connection is closed when the body of the answer is closed, read to its
+// end or not: the client of net/http reads what is left of a body before it closes it, so on a connection which is not
+// closed, an answer of any size is read whole (#294). The whole exchange has requestTimeout, also the reading of the body.
+type unixTransport struct{ socketPath string }
+
+func (t *unixTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL == nil || req.URL.Scheme != "http+unix" || req.URL.Host == "" {
+		return nil, errors.New("unsupported protocol scheme or host: " + req.URL.String())
 	}
-	t.RegisterLocation("c", socketPath)
-	return t
+	conn, err := net.DialTimeout("unix", t.socketPath, time.Second)
+	if err != nil {
+		return nil, err
+	}
+	conn.SetDeadline(time.Now().Add(requestTimeout))
+	if err := req.Write(conn); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), req)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	resp.Body = &connBody{ReadCloser: resp.Body, conn: conn}
+	return resp, nil
+}
+
+// connBody closes the connection of the answer with its body.
+type connBody struct {
+	io.ReadCloser
+	conn net.Conn
+}
+
+func (b *connBody) Close() error {
+	b.conn.Close() // first: what is left of the body is not read from a connection which is closed
+	return b.ReadCloser.Close()
 }
 
 func unixClient(socketPath string) *http.Client {
 	return &http.Client{
-		Transport: unixTransport(socketPath),
+		Transport: &unixTransport{socketPath: socketPath},
 	}
 }
 
@@ -83,6 +112,7 @@ func RunNode(socketPath string) error {
 	if err != nil {
 		return err
 	}
+	defer res.Body.Close()
 	if res.StatusCode == 200 {
 		return nil
 	}
@@ -91,24 +121,6 @@ func RunNode(socketPath string) error {
 
 type Client struct {
 	httpClient *http.Client
-}
-
-func (c *Client) doJson(path string, apiReq interface{}) (*http.Response, error) {
-	buf := new(bytes.Buffer)
-	err := json.NewEncoder(buf).Encode(apiReq)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequest("POST", "http+unix://c/"+path, buf)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	res, err := c.httpClient.Do(req)
-	if err == nil && res.StatusCode != 200 {
-		return nil, fmt.Errorf("Non-200 status code: %+v", res)
-	}
-	return res, err
 }
 
 func (c *Client) PostData(pl []byte, b64From string, b64To []string) ([]byte, error) {
@@ -155,6 +167,7 @@ func (c *Client) StorePayload(pl []byte, b64From string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer res.Body.Close()
 
 	if res.StatusCode == http.StatusNotFound {
 		return nil, fmt.Errorf("Non-200 status code, verify that tessera is running and version is 0.10.5+: %v", res)
@@ -205,6 +218,29 @@ type answeredError struct{ reason string }
 
 func (e *answeredError) Error() string { return e.reason }
 
+// MaxPayloadSize is the most bytes of a private payload (#294). The gas limit of a private transaction pays for what a party
+// runs, and a payload which costs more than the limit leaves runs with no gas, but the transaction has only the hash, so
+// without a limit a party would read a payload of any size from its vault for each transaction of a block. A node does not
+// send a payload larger than this, and does not read one: it takes the answer for no payload. It is the size which the
+// transaction pool takes for a public transaction. Every party has to have the same value, as it has the same gas rules.
+const MaxPayloadSize = 128 * 1024
+
+// ErrPayloadTooLarge is the refusal to send a payload of more than MaxPayloadSize bytes.
+var ErrPayloadTooLarge = fmt.Errorf("the payload of a private transaction is larger than %d bytes", MaxPayloadSize)
+
+// errPayloadTooLarge is what the vault holds for a hash, and a node does not read: an answer, as the others which are not
+// a payload.
+var errPayloadTooLarge = &answeredError{fmt.Sprintf("the payload is larger than %d bytes", MaxPayloadSize)}
+
+// maxEncodedSize is the most bytes the answer of the vault for a payload of the
+// largest size can have: its base64, with a line end (CRLF) after every 64
+// characters, which is the shortest line of an encoder (MIME uses 76, PEM 64),
+// and room for a last one and for white space.
+func maxEncodedSize() int64 {
+	n := int64(base64.StdEncoding.EncodedLen(MaxPayloadSize))
+	return n + (n/64+1)*2 + 1024
+}
+
 // GetData asks the vault for the payload of a hash. An *answeredError is an
 // answer of the vault; every other error means that no whole answer came.
 func (c *Client) GetData(key []byte) ([]byte, error) {
@@ -224,13 +260,20 @@ func (c *Client) GetData(key []byte) ([]byte, error) {
 	if res.StatusCode != 200 {
 		return nil, &answeredError{fmt.Sprintf("non-200 status code: %d", res.StatusCode)}
 	}
-	body, err := io.ReadAll(res.Body)
+	limit := maxEncodedSize()
+	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil {
 		return nil, err
+	}
+	if int64(len(body)) > limit {
+		return nil, errPayloadTooLarge
 	}
 	payload, err := base64.StdEncoding.DecodeString(string(body))
 	if err != nil {
 		return nil, &answeredError{"the answer is not base64: " + err.Error()}
+	}
+	if len(payload) > MaxPayloadSize {
+		return nil, errPayloadTooLarge
 	}
 	return payload, nil
 }

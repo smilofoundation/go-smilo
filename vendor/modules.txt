@@ -394,9 +394,6 @@ github.com/syndtr/goleveldb/leveldb/opt
 github.com/syndtr/goleveldb/leveldb/storage
 github.com/syndtr/goleveldb/leveldb/table
 github.com/syndtr/goleveldb/leveldb/util
-# github.com/tv42/httpunix v0.0.0-20150427012821-b75d8614f926
-## explicit
-github.com/tv42/httpunix
 # github.com/tyler-smith/go-bip39 v1.0.1-0.20181017060643-dbb3b84ba2ef
 ## explicit
 github.com/tyler-smith/go-bip39

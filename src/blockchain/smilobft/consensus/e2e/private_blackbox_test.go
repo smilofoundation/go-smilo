@@ -152,15 +152,17 @@ func checkPrivatePayload(t *testing.T, nodes []*node) {
 	checkSameBlocks(t, nodes)
 }
 
-// Private transactions whose gas limits are together more than a block has go into one block, as a
-// private transaction takes its intrinsic gas from the block only. Every node has to agree on that.
+// A private transaction takes its whole gas limit from the block, as a public one does (#294): a party runs it up
+// to that limit, so the gas limits of the private transactions of a block are not more than the block has. Three
+// private transactions of 60% of a block each go into three blocks, and a public one sent with them is not kept
+// out. Every node, the parties, the one which is not and the one without a vault, takes the same blocks.
 func checkPrivateGas(t *testing.T, nodes []*node) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	client := ethclient.NewClient(nodes[1].client)
 
-	for round := 0; round < 10; round++ {
+	for round := 0; round < 3; round++ {
 		head, err := client.HeaderByNumber(ctx, nil)
 		require.NoError(t, err)
 		gas := hexutil.Uint64(head.GasLimit * 6 / 10)
@@ -178,19 +180,46 @@ func checkPrivateGas(t *testing.T, nodes []*node) {
 			}))
 			hashes = append(hashes, hash)
 		}
+		var public common.Hash
+		require.NoError(t, nodes[2].client.CallContext(ctx, &public, "eth_sendTransaction", map[string]interface{}{
+			"from": nodes[2].address, "to": common.HexToAddress("0x00000000000000000000000000000000000000d3"), "value": "0x1",
+		}))
 
-		together := map[uint64]int{}
+		inBlock := map[uint64]int{}
 		for _, hash := range hashes {
-			together[waitReceipts(t, nodes, hash)]++
+			inBlock[waitReceipts(t, nodes, hash)]++
 		}
+		for number, count := range inBlock {
+			require.Equal(t, 1, count, "round %d: block %d has %d private transactions of 60%% of its gas limit", round, number, count)
+		}
+		require.Len(t, inBlock, 3)
+		waitReceipts(t, nodes, public)
 		checkSameBlocks(t, nodes)
-		for _, count := range together {
-			if count > 1 {
-				return
+	}
+
+	// no block of any node has private transactions with gas limits above its own
+	for i, n := range nodes {
+		head, err := ethclient.NewClient(n.client).HeaderByNumber(ctx, nil)
+		require.NoError(t, err)
+		for number := uint64(1); number <= head.Number.Uint64(); number++ {
+			var block struct {
+				GasLimit     hexutil.Uint64 `json:"gasLimit"`
+				Transactions []struct {
+					Gas hexutil.Uint64 `json:"gas"`
+					V   hexutil.Big    `json:"v"`
+				} `json:"transactions"`
 			}
+			require.NoError(t, n.client.CallContext(ctx, &block, "eth_getBlockByNumber", hexutil.Uint64(number), true))
+			var sum uint64
+			for _, tx := range block.Transactions {
+				// a private transaction has V 37 or 38
+				if v := tx.V.ToInt().Uint64(); v == 37 || v == 38 {
+					sum += uint64(tx.Gas)
+				}
+			}
+			require.LessOrEqual(t, sum, uint64(block.GasLimit), "node %d, block %d: the gas limits of its private transactions", i, number)
 		}
 	}
-	t.Fatal("no block had two of the private transactions: the gas of the block was not tried")
 }
 
 // waitReceipts waits until every node has the transaction and gives the number of its block. The status is

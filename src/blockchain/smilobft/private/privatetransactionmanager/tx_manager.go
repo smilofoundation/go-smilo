@@ -80,6 +80,9 @@ func (b *BlackboxVault) Post(data []byte, from string, to []string) (out []byte,
 		log.Error("Could not start Blackbox, Post, PostData, ", "b", b, "error", ErrBlackboxIsNotStarted)
 		return nil, ErrBlackboxIsNotStarted
 	}
+	if len(data) > MaxPayloadSize {
+		return nil, ErrPayloadTooLarge
+	}
 	node, err := b.client()
 	if err != nil {
 		return nil, err
@@ -98,6 +101,9 @@ func (b *BlackboxVault) StoreRaw(data []byte, from string) (out []byte, err erro
 		log.Error("Could not start Blackbox, Post, PostData, ", "b", b, "error", ErrBlackboxIsNotStarted)
 		return nil, ErrBlackboxIsNotStarted
 	}
+	if len(data) > MaxPayloadSize {
+		return nil, ErrPayloadTooLarge
+	}
 	node, err := b.client()
 	if err != nil {
 		return nil, err
@@ -114,6 +120,9 @@ func (b *BlackboxVault) PostRawTransaction(data []byte, to []string) (out []byte
 	if b == nil || b.isBlackboxNotInUse {
 		log.Error("Could not start Blackbox, Post, PostData, ", "b", b, "error", ErrBlackboxIsNotStarted)
 		return nil, ErrBlackboxIsNotStarted
+	}
+	if len(data) > MaxPayloadSize {
+		return nil, ErrPayloadTooLarge
 	}
 	node, err := b.client()
 	if err != nil {
@@ -165,8 +174,9 @@ func (b *BlackboxVault) Get(data []byte) ([]byte, error) {
 		case errors.As(err, &answered):
 			// Not cached, the payload may come later, but for a slow answer: a
 			// sender can put a payload into the vault which it takes long to
-			// refuse, and name it in many transactions.
-			if time.Since(start) >= slowAnswer {
+			// refuse, and name it in many transactions. The same for one which is
+			// too large to be read.
+			if err == errPayloadTooLarge || time.Since(start) >= slowAnswer {
 				b.cache.Set(dataStr, []byte(nil), cache.DefaultExpiration)
 			}
 			log.Debug("The vault has no payload for this node", "hash", fmt.Sprintf("%x", data), "answer", err)

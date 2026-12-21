@@ -963,7 +963,7 @@ func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, c
 		gp.SetGas(gasLeft)
 		if errors.Is(err, errReceiptsFull) {
 			if tx.IsPrivate() {
-				ran = tx.Gas() // a private transaction is charged only what its hash costs, whatever it ran
+				ran = tx.Gas() // a private transaction keeps its whole gas limit in the block (#294), whatever it ran
 			}
 			env.discardedGas += ran
 			if needs > maxBlockReceiptBytes && env.neverFit != nil {

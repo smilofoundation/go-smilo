@@ -237,6 +237,13 @@ func TestPrivateTransactionSameOnEveryNode(t *testing.T) {
 				assert.Contains(t, notParty.err, c.refused.Error(), "a block with this transaction is not valid")
 			} else {
 				assert.Empty(t, notParty.err)
+				// the block keeps the whole gas limit of the transaction, and its receipt has no gas (#294)
+				gas := c.gas
+				if gas == 0 {
+					gas = agreeGas
+				}
+				assert.Equal(t, agreePool-gas, notParty.gas, "what is left of the pool")
+				assert.Equal(t, uint64(0), notParty.used, "gas used of the block")
 			}
 		})
 	}
