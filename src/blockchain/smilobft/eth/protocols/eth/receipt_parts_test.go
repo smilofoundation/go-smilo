@@ -16,7 +16,7 @@ import (
 
 type mapChain map[common.Hash]types.Receipts
 
-func (c mapChain) GetReceiptsByHash(hash common.Hash) types.Receipts { return c[hash] }
+func (c mapChain) GetPublicReceiptsByHash(hash common.Hash) types.Receipts { return c[hash] }
 
 func receiptsOfSize(size int) types.Receipts {
 	receipts := types.Receipts{{Status: types.ReceiptStatusSuccessful, Logs: []*types.Log{{Data: bytes.Repeat([]byte{7}, size)}}}}
