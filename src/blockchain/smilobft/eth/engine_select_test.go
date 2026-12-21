@@ -227,3 +227,23 @@ func (f fakeHeaderChain) GetHeader(hash common.Hash, number uint64) *types.Heade
 	}
 	return nil
 }
+
+// A node does not start a Smilo chain with chain ID 1: the V of a transaction of chain 1 (37, 38) is the V of a private
+// one, and its sender would be another account (#297). An Ethereum chain with the ID starts.
+func TestASmiloChainWithChainIDOneIsRefused(t *testing.T) {
+	for name, c := range map[string]*params.ChainConfig{
+		"istanbul":  {ChainID: big.NewInt(1), IsSmilo: true, Istanbul: &params.IstanbulConfig{}},
+		"qbft":      {ChainID: big.NewInt(1), IsSmilo: true, QBFT: &params.QBFTConfig{}},
+		"ethash":    {ChainID: big.NewInt(1), IsSmilo: true, Ethash: new(params.EthashConfig)},
+		"no engine": {ChainID: big.NewInt(1), IsSmilo: true},
+	} {
+		if e, err := createEngine(t, c, ethconfig.ModeNormal); err == nil || e != nil || !strings.Contains(err.Error(), "chain ID 1") {
+			t.Errorf("%s: engine %v, error %v", name, e, err)
+		}
+	}
+	// the same chain without isSmilo is an Ethereum chain
+	pow := &params.ChainConfig{ChainID: big.NewInt(1), NoSmiloPay: true, PoW: &params.PoWConfig{}}
+	if e, err := createEngine(t, pow, ethconfig.ModeNormal); err != nil || e == nil {
+		t.Fatalf("an Ethereum chain with ID 1: engine %v, error %v", e, err)
+	}
+}

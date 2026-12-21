@@ -74,19 +74,23 @@ func TestSetGasTipKeepsPrivateTransactionsOfPeers(t *testing.T) {
 }
 
 // On a chain which is not Smilo nothing is private, whatever the value of the signature says: the
-// minimum tip is for every transaction.
+// minimum tip is for every transaction. (It had chain ID 1 for the V of 37: the V of a transaction of chain 1 is a public
+// signature now (#297), so the V of a private transaction is made with the Homestead signer and SetPrivate.)
 func TestMinTipIsForEveryTransactionWithoutSmilo(t *testing.T) {
 	config := *params.TestChainConfig
-	config.ChainID = big.NewInt(1)
 	db := rawdb.NewMemoryDatabase()
 	statedb, _ := state.New(common.Hash{}, state.NewDatabase(triedb.NewDatabase(db, nil), nil))
 	pool := NewTxPool(testTxPoolConfig, &config, newTestBlockChain(1000000, statedb, new(event.Feed)))
 	defer pool.Close()
 	key, _ := crypto.GenerateKey()
 
-	free, err := types.SignTx(types.NewTransaction(0, common.Address{1}, new(big.Int), 100000, new(big.Int), []byte{1}), types.NewEIP155Signer(config.ChainID), key)
+	free, err := types.SignTx(types.NewTransaction(0, common.Address{1}, new(big.Int), 100000, new(big.Int), []byte{1}), types.HomesteadSigner{}, key)
 	if err != nil {
 		t.Fatal(err)
+	}
+	free.SetPrivate()
+	if !free.IsPrivate() || config.IsSmilo {
+		t.Fatal("the transaction has the V of a private one, on a chain which is not Smilo")
 	}
 	if err := pool.Add([]*types.Transaction{free}, false, true)[0]; err != nil {
 		t.Fatal(err)

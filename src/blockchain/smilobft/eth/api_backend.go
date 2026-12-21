@@ -328,8 +328,13 @@ func (b *EthAPIBackend) SubscribeLogsEvent(ch chan<- []*types.Log) event.Subscri
 func (b *EthAPIBackend) SendTx(_ context.Context, signedTx *types.Transaction) error {
 	// validation for node need to happen here and cannot be done as a part of
 	// validateTx in tx_pool.go as tx_pool validation will happen in every node
-	if b.hexNodeId != "" && !types.ValidateNodeForTxn(b.hexNodeId, signedTx.From()) {
-		return errors.New("cannot send transaction from this node")
+	if b.hexNodeId != "" {
+		head := b.CurrentBlock()
+		// the sender is the one of the signer of the chain (a V of 37 or 38 is a private transaction on a Smilo chain,
+		// and a public one on chain 1); a signature which does not recover is for the pool to refuse
+		if from, err := types.Sender(types.MakeSigner(b.ChainConfig(), head.Number, head.Time), signedTx); err == nil && !types.ValidateNodeForTxn(b.hexNodeId, from) {
+			return errors.New("cannot send transaction from this node")
+		}
 	}
 	return b.eth.txPool.Add([]*types.Transaction{signedTx}, true, false)[0]
 }

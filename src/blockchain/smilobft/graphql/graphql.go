@@ -630,6 +630,14 @@ func (t *Transaction) YParity(ctx context.Context) (*hexutil.Big, error) {
 	return &ret, nil
 }
 
+// chainID is the chain ID of the chain of the resolver (nil: not known, a transaction made apart from one).
+func (t *Transaction) chainID() *big.Int {
+	if t.r == nil || t.r.backend == nil {
+		return nil
+	}
+	return t.r.backend.ChainConfig().ChainID
+}
+
 // Quorum
 func (t *Transaction) IsPrivate(ctx context.Context) (*bool, error) {
 	ret := false
@@ -637,7 +645,7 @@ func (t *Transaction) IsPrivate(ctx context.Context) (*bool, error) {
 	if tx == nil {
 		return &ret, nil
 	}
-	ret = tx.IsPrivate()
+	ret = tx.IsPrivateOn(t.chainID())
 	return &ret, nil
 }
 
@@ -646,7 +654,7 @@ func (t *Transaction) PrivateInputData(ctx context.Context) (*hexutil.Bytes, err
 	if tx == nil {
 		return &hexutil.Bytes{}, nil
 	}
-	if tx.IsPrivate() {
+	if tx.IsPrivateOn(t.chainID()) {
 		privateInputData, err := private.VaultInstance.Get(tx.Data())
 		if err != nil {
 			return &hexutil.Bytes{}, err
@@ -1412,7 +1420,7 @@ func (r *Resolver) SendRawTransaction(ctx context.Context, args struct{ Data hex
 	if err := tx.UnmarshalBinary(args.Data); err != nil {
 		return common.Hash{}, err
 	}
-	hash, err := ethapi.SubmitTransaction(ctx, r.backend, tx, tx.IsPrivate())
+	hash, err := ethapi.SubmitTransaction(ctx, r.backend, tx, tx.IsPrivateOn(r.backend.ChainConfig().ChainID))
 	return hash, err
 }
 

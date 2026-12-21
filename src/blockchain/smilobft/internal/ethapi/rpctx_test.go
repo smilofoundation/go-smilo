@@ -79,3 +79,49 @@ func TestNewRPCPendingTransactionSender(t *testing.T) {
 		t.Errorf("private pending transaction: from %x, want %x", rpc.From, addr)
 	}
 }
+
+// The V of an EIP-155 transaction of chain ID 1 is 37 or 38, the V of a private transaction. Chain ID 1 has no private
+// transactions: the sender of the transaction, of the pending one and of the receipt is the key which signed (#297); on
+// another chain a private transaction still has the Homestead signer.
+func TestTheSenderOfATransactionOfChainOne(t *testing.T) {
+	key, _ := crypto.GenerateKey()
+	addr := crypto.PubkeyToAddress(key.PublicKey)
+	config := *params.MergedTestChainConfig
+	config.IsSmilo = false
+	seen := map[uint64]bool{}
+	// until both parities of v are seen (the key is random)
+	for nonce := uint64(0); nonce < 64 && (nonce < 4 || len(seen) < 2); nonce++ {
+		tx, err := types.SignTx(types.NewTransaction(nonce, common.Address{0x42}, big.NewInt(1), 21000, big.NewInt(1), nil), types.LatestSigner(&config), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, _, _ := tx.RawSignatureValues()
+		seen[v.Uint64()] = true
+		if v.Uint64() != 37 && v.Uint64() != 38 {
+			t.Fatalf("v of chain 1 is %v", v)
+		}
+		if rpc := newRPCTransaction(tx, common.Hash{1}, 7, 0, 0, nil, &config); rpc.From != addr {
+			t.Errorf("nonce %d: from %x, want %x", nonce, rpc.From, addr)
+		}
+		if rpc := NewRPCPendingTransaction(tx, nil, &config); rpc.From != addr {
+			t.Errorf("nonce %d, pending: from %x, want %x", nonce, rpc.From, addr)
+		}
+		if from, err := types.Sender(ReceiptSigner(&config, tx), tx); err != nil || from != addr {
+			t.Errorf("nonce %d, receipt: from %x (%v), want %x", nonce, from, err, addr)
+		}
+	}
+	if len(seen) != 2 {
+		t.Fatalf("both parities of v were not tried: %v", seen)
+	}
+
+	// another chain: a private transaction is signed with the Homestead signer, and the receipt is read with it
+	other := params.TestChainConfig
+	private, err := types.SignTx(types.NewTransaction(0, common.Address{0x42}, big.NewInt(0), 21000, big.NewInt(0), []byte("payload hash")), types.HomesteadSigner{}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	private.SetPrivate()
+	if from, err := types.Sender(ReceiptSigner(other, private), private); err != nil || from != addr {
+		t.Errorf("private, receipt: from %x (%v), want %x", from, err, addr)
+	}
+}

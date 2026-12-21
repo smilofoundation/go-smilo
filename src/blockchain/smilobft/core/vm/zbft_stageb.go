@@ -103,7 +103,7 @@ func IsAnonymousOp(op byte) bool { return op >= StageBOpRegister && op <= StageB
 // byte is the operation of a register, exit, bond or unshield. A byte test, no state. The pool and the rate limit of the peers use it, so they
 // agree on what an anonymous operation is.
 func IsAnonymousTx(config *params.ChainConfig, tx *types.Transaction) bool {
-	if config == nil || config.ZBFT == nil || config.ZBFT.StageB == nil || tx.IsPrivate() {
+	if config == nil || config.ZBFT == nil || config.ZBFT.StageB == nil || tx.IsPrivateOn(config.ChainID) {
 		return false
 	}
 	to := tx.To()

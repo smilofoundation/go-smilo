@@ -128,7 +128,7 @@ func (p *StateProcessor) Process(block *types.Block, statedb, privateState *stat
 		for _, tx := range block.Transactions() {
 			var data []byte
 			from := common.Address{}
-			if to := tx.To(); to != nil && *to == params.ZBFTStakingAddress && !tx.IsPrivate() {
+			if to := tx.To(); to != nil && *to == params.ZBFTStakingAddress && !tx.IsPrivateOn(p.config.ChainID) {
 				if f, err := types.Sender(signer, tx); err == nil {
 					data, from = tx.Data(), f
 				}

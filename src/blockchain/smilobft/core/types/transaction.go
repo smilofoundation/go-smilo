@@ -32,6 +32,8 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/holiman/uint256"
+
+	"go-smilo/src/blockchain/smilobft/params"
 )
 
 var (
@@ -61,6 +63,11 @@ const (
 func deriveSigner(V *big.Int) Signer {
 	// joel: this is one of the two places we used a wrong signer to print txes
 	if V.Sign() != 0 && isProtectedV(V) {
+		// V 37 and 38 are the V of a private transaction and of chain ID 1: it has no chain here, so it is read as a
+		// private one (Homestead). The sender of a transaction of a chain is for types.Sender with the signer of the chain.
+		if v := V.Uint64(); V.IsUint64() && (v == 37 || v == 38) {
+			return HomesteadSigner{}
+		}
 		return NewEIP155Signer(deriveChainId(V))
 	} else {
 		return HomesteadSigner{}
@@ -943,12 +950,26 @@ func (t *TransactionsByPriceAndNonce) Pop() {
 // IsPrivate reports whether the transaction is private. Only legacy transactions
 // can be private: the typed transactions of EIP-2718 carry the parity of the
 // signature (0 or 1) in V, never 37 or 38.
+//
+// This is the shape of the signature only. The V of an EIP-155 legacy transaction of chain ID 1 is 37 or 38 too, and
+// chain ID 1 has no private transactions: where the chain is known, ask IsPrivateOn.
 func (tx *Transaction) IsPrivate() bool {
 	v, _, _ := tx.RawSignatureValues()
 	if v == nil {
 		return false
 	}
 	return v.Uint64() == 37 || v.Uint64() == 38
+}
+
+// IsPrivateOn reports whether the transaction is a private one of the chain with the given ID (nil: a chain which is
+// not known, the shape of the signature is all there is). Chain ID 1 is the one of Ethereum: it has no private
+// transactions, and the V of its EIP-155 transactions, 37 and 38, is a public signature there (#297). A genesis with
+// isSmilo and chain ID 1 is refused (params.ChainConfig.CheckChainID).
+func (tx *Transaction) IsPrivateOn(chainID *big.Int) bool {
+	if chainID != nil && chainID.IsUint64() && chainID.Uint64() == params.EthereumChainID {
+		return false
+	}
+	return tx.IsPrivate()
 }
 
 /*

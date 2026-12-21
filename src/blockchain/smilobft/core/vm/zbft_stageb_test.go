@@ -340,8 +340,8 @@ func TestWalletConstantsAreTheNodes(t *testing.T) {
 // What the pool and the rate limit of the peers call an anonymous operation: a public call of the reserved account of a stage B chain whose
 // first byte is register, exit, bond or unshield. Not a deposit or a report (ordinary calls), not another account, not a private transaction.
 func TestIsAnonymousTx(t *testing.T) {
-	stageB := &params.ChainConfig{ChainID: big.NewInt(1), ZBFT: &params.ZBFTConfig{StageB: &params.ZBFTStageB{}}}
-	stageA := &params.ChainConfig{ChainID: big.NewInt(1), ZBFT: &params.ZBFTConfig{}}
+	stageB := &params.ChainConfig{ChainID: big.NewInt(10), ZBFT: &params.ZBFTConfig{StageB: &params.ZBFTStageB{}}}
+	stageA := &params.ChainConfig{ChainID: big.NewInt(10), ZBFT: &params.ZBFTConfig{}}
 	mk := func(to *common.Address, data []byte) *types.Transaction {
 		return types.NewTx(&types.LegacyTx{Gas: 1, GasPrice: big.NewInt(1), To: to, Data: data})
 	}
@@ -358,6 +358,9 @@ func TestIsAnonymousTx(t *testing.T) {
 	private := types.NewTx(&types.LegacyTx{Gas: 1, GasPrice: big.NewInt(1), To: &acct, Data: []byte{StageBOpRegister, 1}, V: big.NewInt(37), R: big.NewInt(1), S: big.NewInt(1)})
 	require.True(t, private.IsPrivate())
 	require.False(t, IsAnonymousTx(stageB, private), "a private transaction carries a vault hash, not an operation")
+	// chain ID 1 has no private transactions: the V of 37 is the signature of a public one there (#297)
+	chainOne := &params.ChainConfig{ChainID: big.NewInt(1), ZBFT: &params.ZBFTConfig{StageB: &params.ZBFTStageB{}}}
+	require.True(t, IsAnonymousTx(chainOne, private), "on chain 1 the call is a public one")
 	require.False(t, IsAnonymousTx(stageB, mk(&acct, nil)), "no data")
 	require.False(t, IsAnonymousTx(stageB, mk(nil, []byte{StageBOpRegister})), "a creation")
 }

@@ -830,7 +830,7 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 		from, _ := types.Sender(env.signer, tx)
 		// Check whether the tx is replay protected. If we're not in the EIP155 hf
 		// phase, start ignoring the sender until we do.
-		if tx.Protected() && !env.chainConfig.IsEIP155(env.header.Number) && !tx.IsPrivate() {
+		if tx.Protected() && !env.chainConfig.IsEIP155(env.header.Number) && !tx.IsPrivateOn(env.chainConfig.ChainID) {
 			log.Trace("Ignoring replay protected transaction", "hash", tx.Hash(), "eip155", env.chainConfig.EIP155Block)
 
 			txs.Pop()
@@ -843,7 +843,7 @@ func (env *Work) commitTransactions(pendingLogs *event.Feed, txs *types.Transact
 			continue
 		}
 		// A vault which does not answer costs seconds each time it is asked.
-		if env.vaultDown && tx.IsPrivate() {
+		if env.vaultDown && tx.IsPrivateOn(env.chainConfig.ChainID) {
 			txs.Pop()
 			continue
 		}
@@ -960,7 +960,7 @@ func (env *Work) commitTransaction(tx *types.Transaction, bc *core.BlockChain, c
 		// the gas of a transaction which is not included is given back to the block (go-ethereum 1.11.3, #26...)
 		gp.SetGas(gasLeft)
 		if errors.Is(err, errReceiptsFull) {
-			if tx.IsPrivate() {
+			if tx.IsPrivateOn(env.chainConfig.ChainID) {
 				ran = tx.Gas() // a private transaction keeps its whole gas limit in the block (#294), whatever it ran
 			}
 			env.discardedGas += ran

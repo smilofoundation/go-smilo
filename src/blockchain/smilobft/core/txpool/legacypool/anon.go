@@ -177,7 +177,7 @@ func (pool *LegacyPool) validateAnon(tx *types.Transaction, from common.Address)
 // is full, the cheapest of the lane if the new one pays more. ErrAnonUnderpriced or ErrAnonPoolFull when it takes no place. They are removed
 // by the caller after the new one is in the pool, never before.
 func (pool *LegacyPool) anonPlan(tx *types.Transaction, from common.Address) ([]*types.Transaction, error) {
-	nf, _ := anonNullifierOf(tx)
+	nf, _ := anonNullifierOf(tx, pool.chainconfig.ChainID)
 	if holder := pool.all.anonHolder(nf); holder != nil {
 		if hf, _ := types.Sender(pool.signer, holder); hf == from && holder.Nonce() != tx.Nonce() {
 			return nil, fmt.Errorf("%w: the sender holds it at nonce %d", txpool.ErrAnonUnderpriced, holder.Nonce())
@@ -259,8 +259,8 @@ func (pool *LegacyPool) removeSupersededAnon(old []*types.Transaction) {
 
 // anonNullifierOf is the nullifier a transaction spends, if it is a public call of the reserved account with the operation byte of an
 // anonymous operation (the first word of its calldata).
-func anonNullifierOf(tx *types.Transaction) (common.Hash, bool) {
-	if to := tx.To(); to == nil || *to != params.ZBFTStakingAddress || tx.IsPrivate() || len(tx.Data()) == 0 {
+func anonNullifierOf(tx *types.Transaction, chainID *big.Int) (common.Hash, bool) {
+	if to := tx.To(); to == nil || *to != params.ZBFTStakingAddress || tx.IsPrivateOn(chainID) || len(tx.Data()) == 0 {
 		return common.Hash{}, false
 	}
 	return ledger.NullifierOf(tx.Data()[0], tx.Data()[1:])
