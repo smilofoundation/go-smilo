@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"math/big"
+	"sort"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -166,73 +167,161 @@ func TestAPublicBlockKeepsItsPool(t *testing.T) {
 	assert.Equal(t, uint64(2*21_000), res.used)
 }
 
-// A payload is paid as the data of a transaction is: a party which gets a large payload for a small gas limit runs
-// it with no gas, and it fails as it does on every other party. The same payload with enough gas runs.
+// payloadRan tells if a party, given gas as the limit of a private transaction with this payload, ran it: a call stores 1 in
+// the slot 0 of agreeContract (in the private state), a creation leaves its code.
+func payloadRan(t *testing.T, config *params.ChainConfig, payload []byte, creation bool, gas uint64) bool {
+	t.Helper()
+	party := boundNodes(payload)[0]
+	setup := func(priv *state.StateDB) {
+		priv.SetCode(agreeContract, common.FromHex("0x600160005500")) // PUSH1 1 PUSH1 0 SSTORE STOP
+		priv.SetNonce(agreeContract, 1)
+	}
+	res := runBoundPayload(t, party, config, creation, gas, setup)
+	if res.errs[0] != nil {
+		return false // not even the gas of the hash
+	}
+	if creation {
+		return len(res.private.GetCode(crypto.CreateAddress(agreeSender, 0))) > 0
+	}
+	return res.private.GetState(agreeContract, common.Hash{}) == common.BigToHash(common.Big1)
+}
+
+// minimumGas is the smallest gas limit with which the payload runs.
+func minimumGas(t *testing.T, config *params.ChainConfig, payload []byte, creation bool) uint64 {
+	t.Helper()
+	const most = 1_900_000 // the block of runBoundPayload has 2M
+	require.True(t, payloadRan(t, config, payload, creation, most), "it runs with a lot of gas")
+	return uint64(sort.Search(most, func(gas int) bool { return payloadRan(t, config, payload, creation, uint64(gas)) }))
+}
+
+// A payload is paid as the data of a transaction is (#294): the gas it needs is that of the hash of the transaction, that of
+// its bytes (16 for a byte which is not zero, 68 before Istanbul, 4 for a zero) and that of its words as an init code after
+// Shanghai, and what it runs. With less the party gives it no gas, and every party does the same. The limit is found by search, so
+// the test sees one gas more or less.
 func TestAPrivatePayloadIsPaidAsData(t *testing.T) {
-	// the init code returns the two bytes 0x602a as the code; the rest of the payload is data which it never runs
-	small := common.FromHex("0x6002600c60003960026000f3602a")
-	large := append(append([]byte{}, small...), make([]byte, 20_000)...)
-	for i := len(small); i < len(large); i++ {
-		large[i] = 0x5b
+	// the init code returns the two bytes 0x602a as the code, and the rest of the payload is data it never runs
+	smallCreate := common.FromHex("0x6002600c60003960026000f3602a")
+	largeCreate := append(append([]byte{}, smallCreate...), make([]byte, 5_000)...)
+	for i := len(smallCreate); i < len(largeCreate); i += 2 {
+		largeCreate[i] = 0x5b // zero and non-zero bytes
+	}
+	smallCall := []byte{0x01}
+	largeCall := make([]byte, 6_000)
+	for i := range largeCall {
+		if i%3 != 0 {
+			largeCall[i] = byte(i)
+		}
 	}
 	hash := common.FromHex("0x4ab80888354582b92ab442a317828386e4bf21ea4a38d1a9183fbb715f199475")
-	hashGas, err := IntrinsicGas(hash, nil, nil, true, true, true, false)
-	require.NoError(t, err)
-	// as the transaction is a contract creation, the payload is data of a creation
-	dataGas := func(payload []byte) uint64 {
+
+	// what the transaction has to pay, from the rules, written again here
+	dataGas := func(config *params.ChainConfig, payload []byte, creation bool) uint64 {
+		nonZero := params.TxDataNonZeroGasEIP2028
+		if !config.IsIstanbul(big.NewInt(1)) {
+			nonZero = params.TxDataNonZeroGasFrontier
+		}
 		var gas uint64
 		for _, b := range payload {
 			if b == 0 {
 				gas += params.TxDataZeroGas
 			} else {
-				gas += params.TxDataNonZeroGasEIP2028
+				gas += nonZero
 			}
+		}
+		if creation && config.IsEIP3860(big.NewInt(1), 1) {
+			gas += 2 * ((uint64(len(payload)) + 31) / 32)
 		}
 		return gas
 	}
-	created := crypto.CreateAddress(agreeSender, 0)
-	// what the init code needs apart from the data (the base gas of a creation is in the gas of the hash): about 700
-	const run = 3_000
-
-	cases := []struct {
-		name    string
-		payload []byte
-		gas     uint64
-		code    string
-	}{
-		{name: "a small payload with the gas which the run needs", payload: small, gas: hashGas + dataGas(small) + run, code: "0x602a"},
-		{name: "a large payload with the gas of its bytes and of the run", payload: large, gas: hashGas + dataGas(large) + run, code: "0x602a"},
-		{name: "a large payload with the gas of its bytes and nothing for the run", payload: large, gas: hashGas + dataGas(large), code: "0x"},
-		{name: "a large payload with one gas less than its bytes", payload: large, gas: hashGas + dataGas(large) - 1, code: "0x"},
-		{name: "a large payload with the gas of the run and not that of its bytes", payload: large, gas: hashGas + run, code: "0x"},
+	hashGas := func(config *params.ChainConfig, creation bool) uint64 {
+		gas, err := IntrinsicGas(hash, nil, nil, creation, true, config.IsIstanbul(big.NewInt(1)), config.IsEIP3860(big.NewInt(1), 1))
+		require.NoError(t, err)
+		return gas
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			var first *boundResult
-			for _, n := range boundNodes(c.payload) {
-				res := runBoundCreation(t, n, c.gas)
-				require.NoError(t, res.errs[0], n.name)
-				// every node takes the same from the block and has the same public state
-				assert.Equal(t, uint64(2_000_000)-c.gas, res.pool, n.name)
-				assert.Equal(t, uint64(0), res.used, n.name)
-				root := res.public.IntermediateRoot(true)
-				if first == nil {
-					first = &res
-				} else {
-					assert.Equal(t, first.public.IntermediateRoot(true), root, "the public state of %s", n.name)
-				}
-				if n.party {
-					assert.Equal(t, c.code, hexutilBytes(res.private.GetCode(created)), "the code of the party")
+
+	configs := map[string]func(*params.ChainConfig){
+		"istanbul":        func(*params.ChainConfig) {},
+		"before istanbul": func(c *params.ChainConfig) { c.IstanbulBlock, c.MuirGlacierBlock = nil, nil },
+		"shanghai":        func(c *params.ChainConfig) { prague(c) },
+	}
+	for name, change := range configs {
+		config := *params.SmiloTestChainConfig
+		change(&config)
+		t.Run(name+", a call", func(t *testing.T) {
+			// PUSH1, PUSH1 and the SSTORE of a slot which was zero (and cold, after Berlin)
+			need := uint64(3 + 3 + 20_000)
+			if config.IsBerlin(big.NewInt(1)) {
+				need += 2_100
+			}
+			small, large := minimumGas(t, &config, smallCall, false), minimumGas(t, &config, largeCall, false)
+			assert.Equal(t, hashGas(&config, false)+dataGas(&config, smallCall, false)+need, small, "the small payload")
+			assert.Equal(t, hashGas(&config, false)+dataGas(&config, largeCall, false)+need, large, "the large payload")
+		})
+		t.Run(name+", a creation", func(t *testing.T) {
+			small, large := minimumGas(t, &config, smallCreate, true), minimumGas(t, &config, largeCreate, true)
+			assert.Equal(t, dataGas(&config, largeCreate, true)-dataGas(&config, smallCreate, true), large-small,
+				"the large payload needs the gas of its bytes more than the small one")
+			// what the init code needs is the same for both, and it is what the small one has left
+			run := small - hashGas(&config, true) - dataGas(&config, smallCreate, true)
+			assert.Less(t, run, uint64(3_000), "what the init code runs")
+			assert.Equal(t, run, large-hashGas(&config, true)-dataGas(&config, largeCreate, true))
+		})
+		t.Run(name+", the four kinds of node agree", func(t *testing.T) {
+			for _, c := range []struct {
+				payload  []byte
+				creation bool
+			}{{largeCall, false}, {largeCreate, true}} {
+				// on both sides of the limit at which the payload runs
+				min := minimumGas(t, &config, c.payload, c.creation)
+				for _, gas := range []uint64{min - 1, min} {
+					var first *boundResult
+					for _, n := range boundNodes(c.payload) {
+						res := runBoundPayload(t, n, &config, c.creation, gas, func(priv *state.StateDB) {
+							priv.SetCode(agreeContract, common.FromHex("0x600160005500"))
+							priv.SetNonce(agreeContract, 1)
+						})
+						require.NoError(t, res.errs[0], n.name)
+						assert.Equal(t, uint64(2_000_000)-gas, res.pool, "the pool of %s", n.name)
+						assert.Equal(t, uint64(0), res.used, n.name)
+						if first == nil {
+							first = &res
+						} else {
+							assert.Equal(t, first.public.IntermediateRoot(true), res.public.IntermediateRoot(true), "the public state of %s", n.name)
+						}
+					}
 				}
 			}
 		})
 	}
 }
 
+// What a payload has when its bytes cost more than the gas limit leaves: no gas. A call to an account which has no code is not
+// hurt by it, and a call to code or a creation runs out of gas on the first operation, on every party.
+func TestAPayloadWithNoGasLeftDoesNothing(t *testing.T) {
+	config := *params.SmiloTestChainConfig
+	payload := make([]byte, 1000)
+	for i := range payload {
+		payload[i] = 0xff
+	}
+	hash := common.FromHex("0x4ab80888354582b92ab442a317828386e4bf21ea4a38d1a9183fbb715f199475")
+	hashGas, err := IntrinsicGas(hash, nil, nil, false, true, true, false)
+	require.NoError(t, err)
+	// the limit pays for the hash and for 999 of the bytes
+	res := runBoundPayload(t, boundNodes(payload)[0], &config, false, hashGas+999*params.TxDataNonZeroGasEIP2028, func(priv *state.StateDB) {
+		priv.SetCode(agreeContract, common.FromHex("0x600160005500"))
+		priv.SetNonce(agreeContract, 1)
+	})
+	require.NoError(t, res.errs[0])
+	assert.Equal(t, common.Hash{}, res.private.GetState(agreeContract, common.Hash{}), "the code did not run")
+	// and the transaction is valid, took the whole limit from the block, and has its nonce used
+	assert.Equal(t, uint64(1), res.public.GetNonce(agreeSender))
+}
+
 func hexutilBytes(b []byte) string { return "0x" + common.Bytes2Hex(b) }
 
-// runBoundCreation is a private contract creation with the gas limit gas, in a block of 2M.
-func runBoundCreation(t *testing.T, n boundNode, gas uint64) boundResult {
+// runBoundPayload is one private transaction of a block of 2M, a call of agreeContract or a creation, with the gas limit gas.
+// setup fills the private state of a party.
+func runBoundPayload(t *testing.T, n boundNode, config *params.ChainConfig, creation bool, gas uint64, setup func(*state.StateDB)) boundResult {
 	t.Helper()
 	saved := private.VaultInstance
 	defer func() { private.VaultInstance = saved }()
@@ -243,15 +332,24 @@ func runBoundCreation(t *testing.T, n boundNode, gas uint64) boundResult {
 	privateState, err := state.New(common.Hash{}, state.NewDatabaseForTesting())
 	require.NoError(t, err)
 	public.SetBalance(agreeSender, uint256.NewInt(params.Ether), big.NewInt(0), tracing.BalanceChangeUnspecified)
+	if n.party && setup != nil {
+		setup(privateState)
+	}
 	public.IntermediateRoot(false)
 	privateState.IntermediateRoot(false)
 
-	cfg := *params.SmiloTestChainConfig
+	cfg := *config
 	header := &types.Header{Number: big.NewInt(1), Time: 1, Difficulty: big.NewInt(1), GasLimit: 2_000_000, BaseFee: big.NewInt(0)}
 	pool := new(GasPool).AddGas(2_000_000)
 	coinbase := agreeCoinbase
 	used := new(uint64)
-	tx := types.NewContractCreation(0, new(big.Int), gas, new(big.Int), common.FromHex("0x4ab80888354582b92ab442a317828386e4bf21ea4a38d1a9183fbb715f199475"))
+	hash := common.FromHex("0x4ab80888354582b92ab442a317828386e4bf21ea4a38d1a9183fbb715f199475")
+	var tx *types.Transaction
+	if creation {
+		tx = types.NewContractCreation(0, new(big.Int), gas, new(big.Int), hash)
+	} else {
+		tx = types.NewTransaction(0, agreeContract, new(big.Int), gas, new(big.Int), hash)
+	}
 	tx.SetPrivate()
 	tx = signAgree(t, tx, types.QuorumPrivateTxSigner{}, agreeKey)
 	_, _, err = ApplyTransaction(&cfg, nil, &coinbase, pool, public, privateState, header, tx, used, vm.Config{})

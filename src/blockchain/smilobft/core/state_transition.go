@@ -738,9 +738,11 @@ func (st *StateTransition) applyPrivate(rules params.Rules, data []byte, value *
 		privateState.Prepare(rules, sender, st.evm.Context.Coinbase, st.msg.To, vm.ActivePrecompiles(rules), st.msg.AccessList)
 	}
 	// The payload is paid as the data of a transaction is. The gas limit does not pay for the bytes of a payload (the
-	// transaction has its hash), so without this a payload of any size, which the vault holds, would be read and
-	// analysed for free by every party. What the payload costs more than the hash is taken from the gas it runs
-	// with, and if that is not enough the execution has no gas: it fails, as it does on every party.
+	// transaction has its hash), so without this the run and the analysis of the jump destinations of a payload of any
+	// size would be free for every party. What the payload costs more than the hash is taken from the gas it runs with.
+	// If that is not enough, the payload runs with no gas, the same on every party: code or an init code runs out of gas
+	// at its first operation, a call to an account with no code does nothing. Only the run is bound by gas, not the read of
+	// the payload from the vault (see private.MaxPayloadSize).
 	gas := st.gasRemaining
 	if len(data) > 0 {
 		if cost, err := st.payloadGas(data, creation); err != nil || cost > gas {

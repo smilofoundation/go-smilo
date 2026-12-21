@@ -54,7 +54,7 @@ func TestPrivateTransactionsTakeTheirGasLimitFromTheBlock(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, private, "the limits of two of 60% are more than the block")
-	require.Equal(t, 1, other, "the public transaction takes what is left")
+	require.Equal(t, 1, other, "the public transaction is in the block (its price puts it first; what is left of the pool is checked below)")
 	require.Equal(t, limit-limit*6/10-21_000, gp.Gas(), "the pool keeps the limit of the private transaction")
 	require.Equal(t, uint64(21_000), env.header.GasUsed, "the gas used is the public gas only")
 }
