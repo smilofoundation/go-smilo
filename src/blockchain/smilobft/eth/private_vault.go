@@ -11,10 +11,10 @@ import (
 
 // leftItsVault says that the node has the private state of a party, at the head
 // whose public root this is, and no vault is configured.
-func leftItsVault(db ethdb.Database, root common.Hash) bool {
+func leftItsVault(db ethdb.Database, head *types.Header) bool {
 	if private.VaultInstance != nil {
 		return false
 	}
-	privateRoot := rawdb.GetPrivateStateRoot(db, root)
+	privateRoot := rawdb.GetPrivateStateRootOfBlock(db, head.Hash(), head.Root)
 	return privateRoot != (common.Hash{}) && privateRoot != types.EmptyRootHash
 }

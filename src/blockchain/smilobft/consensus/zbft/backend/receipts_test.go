@@ -39,7 +39,7 @@ func testVerifyProposalLargeReceipts(t *testing.T, key *ecdsa.PrivateKey, limite
 		header := makeHeader(parent, nil)
 		header.GasLimit = parent.GasLimit()
 		require.NoError(t, backend.Prepare(blockchain, header))
-		state, txs, receipts, err := reproposaltest.Execute(blockchain, header, parent.Root(), key, times)
+		state, txs, receipts, err := reproposaltest.Execute(blockchain, header, parent.Header(), key, times)
 		require.NoError(t, err)
 		block, err := backend.Finalize(blockchain, header, state, txs, nil, receipts, nil)
 		require.NoError(t, err)

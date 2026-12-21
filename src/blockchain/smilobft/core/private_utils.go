@@ -5,12 +5,12 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
+	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 )
 
 var (
-	privateRootPrefix = []byte("P")
 	//vaultblockReceiptsPrefix = []byte("Pr") // blockReceiptsPrefix + num (uint64 big endian) + hash -> block receipts
 	//vaultReceiptPrefix       = []byte("Prs")
 	privateBloomPrefix = []byte("Pb")
@@ -23,17 +23,13 @@ func encodeBlockNumber(number uint64) []byte {
 	return enc
 }
 
+// GetPrivateStateRoot is rawdb.GetPrivateStateRoot: the private root which was last written for a public root.
 func GetPrivateStateRoot(db ethdb.Database, blockRoot common.Hash) common.Hash {
-	root, _ := db.Get(append(privateRootPrefix, blockRoot[:]...))
-	if len(root) == 0 {
-		// A block without private state: the trie database refuses a zero root.
-		return types.EmptyRootHash
-	}
-	return common.BytesToHash(root)
+	return rawdb.GetPrivateStateRoot(db, blockRoot)
 }
 
 func WritePrivateStateRoot(db ethdb.Database, blockRoot, root common.Hash) error {
-	return db.Put(append(privateRootPrefix, blockRoot[:]...), root[:])
+	return rawdb.WritePrivateStateRoot(db, blockRoot, root)
 }
 
 // GetPrivateBlockBloom retrieves the vault bloom associated with the given number.

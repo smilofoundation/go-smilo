@@ -4,7 +4,6 @@ import (
 	"crypto/ecdsa"
 	"math/big"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 
 	"go-smilo/src/blockchain/smilobft/core"
@@ -15,8 +14,8 @@ import (
 
 // Execute runs LogTx of the key on the state of the parent, for a block with the header. The caller finalizes the block with
 // its engine.
-func Execute(bc *core.BlockChain, header *types.Header, parentRoot common.Hash, key *ecdsa.PrivateKey, times byte) (*state.StateDB, types.Transactions, types.Receipts, error) {
-	statedb, private, err := bc.StateAt(parentRoot)
+func Execute(bc *core.BlockChain, header *types.Header, parent *types.Header, key *ecdsa.PrivateKey, times byte) (*state.StateDB, types.Transactions, types.Receipts, error) {
+	statedb, private, err := bc.StateAtHeader(parent)
 	if err != nil {
 		return nil, nil, nil, err
 	}

@@ -61,7 +61,7 @@ func (s *EthereumAPI) StorageRoot(addr common.Address, blockNr *rpc.BlockNumber)
 		pub, priv, err = s.e.blockchain.State()
 	} else {
 		if ch := s.e.blockchain.GetHeaderByNumber(uint64(blockNr.Int64())); ch != nil {
-			pub, priv, err = s.e.blockchain.StateAt(ch.Root)
+			pub, priv, err = s.e.blockchain.StateAtHeader(ch)
 		} else {
 			return common.Hash{}, fmt.Errorf("invalid block number")
 		}

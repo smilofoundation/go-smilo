@@ -512,9 +512,7 @@ func (self *worker) wait() {
 				log.BlockHash = block.Hash()
 			}
 
-			// write private transactions
-			privateStateRoot, _ := work.privateState.Commit(block.NumberU64(), self.chainConfig.IsEIP158(block.Number()))
-			core.WritePrivateStateRoot(self.chainDb, block.Root(), privateStateRoot)
+			// The private state and its root are written with the block by WriteBlockAndSetHead.
 			allReceipts := mergeReceipts(work.receipts, work.vaultReceipts)
 
 			// The private state has to be passed through so that its trie is flushed to disk.
@@ -579,7 +577,7 @@ func (self *worker) makeCurrent(parent *types.Block, header *types.Header) error
 
 // makeWork creates a new environment on top of the parent, without making it the current one.
 func (self *worker) makeWork(parent *types.Block, header *types.Header) (*Work, error) {
-	publicState, privateState, err := self.chain.StateAt(parent.Root())
+	publicState, privateState, err := self.chain.StateAtHeader(parent.Header())
 	if err != nil {
 		return nil, err
 	}

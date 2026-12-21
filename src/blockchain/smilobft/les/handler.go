@@ -812,11 +812,9 @@ func (pm *ProtocolManager) handleMsg(p *peer) error {
 						atomic.AddUint32(&p.invalidCount, 1)
 						continue
 					}
-					results = rawdb.ReadRawReceipts(pm.chainDb, hash, number)
-					if results == nil {
-						if header := pm.blockchain.GetHeaderByHash(hash); header == nil || header.ReceiptHash != types.EmptyRootHash {
-							continue
-						}
+					results, ok = core.ServedRawReceipts(pm.chainDb, pm.blockchain.Config(), pm.blockchain.GetHeaderByHash(hash), hash, number)
+					if !ok {
+						continue
 					}
 					// If known, encode and queue for response packet
 					if encoded, err := rlp.EncodeToBytes(results); err != nil {

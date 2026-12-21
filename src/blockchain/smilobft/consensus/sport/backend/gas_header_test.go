@@ -49,7 +49,7 @@ func TestVerifyRefusesALondonProposalWithoutBaseFee(t *testing.T) {
 	header.GasLimit = parent.GasLimit() * params.ElasticityMultiplier
 	header.BaseFee = big.NewInt(params.InitialBaseFee)
 	require.NoError(t, engine.Prepare(chain, header))
-	state, txs, receipts, err := reproposaltest.Execute(chain, header, parent.Root(), key, 1)
+	state, txs, receipts, err := reproposaltest.Execute(chain, header, parent.Header(), key, 1)
 	require.NoError(t, err)
 	unsealed, err := engine.Finalize(chain, header, state, txs, nil, receipts, nil)
 	require.NoError(t, err)

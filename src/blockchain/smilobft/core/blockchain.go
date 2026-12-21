@@ -611,7 +611,7 @@ func (bc *BlockChain) loadLastState() error {
 		return bc.Reset()
 	}
 	// Quorum
-	if _, err := state.New(rawdb.GetPrivateStateRoot(bc.db, headBlock.Root()), bc.privateStateCache); err != nil {
+	if _, err := state.New(rawdb.GetPrivateStateRootOfBlock(bc.db, headBlock.Hash(), headBlock.Root()), bc.privateStateCache); err != nil {
 		bc.log.Warn("Head private state missing, resetting chain", "number", headBlock.Number(), "hash", headBlock.Hash())
 		return bc.Reset()
 	}
@@ -1002,6 +1002,8 @@ func (bc *BlockChain) setHeadBeyondRoot(head uint64, root common.Hash, repair bo
 			// hash will be removed by the hc.SetHead function.
 			rawdb.DeleteBody(db, hash, num)
 			rawdb.DeleteReceipts(db, hash, num)
+			// a block which is rewound is executed again when it comes back: no root of its own, no marker of a side block
+			rawdb.DeletePrivateStateRootOfBlock(db, hash)
 		}
 		// Todo(rjl493456442) txlookup, bloombits, etc
 	}
@@ -1119,6 +1121,11 @@ func (bc *BlockChain) SnapSyncComplete(hash common.Hash) error {
 		}
 	}
 
+	// The pivot has its state now: it is not a block which was only stored (a side block of an earlier run has a marker), or the
+	// next block would find its parent "not executed" and every ancestor of it with it.
+	if rawdb.PrivateStateRootOfBlockIsUnknown(bc.db, hash) {
+		rawdb.DeletePrivateStateRootOfBlock(bc.db, hash)
+	}
 	// If all checks out, manually set the head block.
 	bc.mu.Lock()
 	rawdb.WriteHeadBlockHash(bc.db, hash)
@@ -1223,16 +1230,33 @@ func (bc *BlockChain) Processor() Processor {
 
 // State returns a new mutable state based on the current HEAD block.
 func (bc *BlockChain) State() (*state.StateDB, *state.StateDB, error) {
-	return bc.StateAt(bc.CurrentBlock().Root)
+	return bc.StateAtHeader(bc.CurrentBlock())
 }
 
-// StateAt returns a new mutable state based on a particular point in time.
+// StateAt returns a new mutable state based on a public state root. Its private state is the one of the last block
+// which was written with this public root: blocks which have the same public root (siblings with other private
+// payloads) do not have the same private state, so a caller which uses the private state takes StateAtHeader. Nothing
+// in the tree but a test does: TestNothingTakesThePrivateStateOfARoot.
 func (bc *BlockChain) StateAt(root common.Hash) (*state.StateDB, *state.StateDB, error) {
+	return bc.stateAt(root, rawdb.GetPrivateStateRoot(bc.db, root))
+}
+
+// StateAtHeader returns a new mutable state based on the state after the block of a header: its public state and the
+// private state which this node has after this very block (#295).
+func (bc *BlockChain) StateAtHeader(header *types.Header) (*state.StateDB, *state.StateDB, error) {
+	if rawdb.PrivateStateRootOfBlockIsUnknown(bc.db, header.Hash()) {
+		// stored and not executed: the private state of a block with its public root is not its own
+		return nil, nil, fmt.Errorf("the block %x was not executed by this node", header.Hash())
+	}
+	return bc.stateAt(header.Root, rawdb.GetPrivateStateRootOfBlock(bc.db, header.Hash(), header.Root))
+}
+
+func (bc *BlockChain) stateAt(root, privateRoot common.Hash) (*state.StateDB, *state.StateDB, error) {
 	publicStateDb, publicStateDbErr := state.New(root, bc.stateCache)
 	if publicStateDbErr != nil {
 		return nil, nil, publicStateDbErr
 	}
-	privateStateDb, privateStateDbErr := state.New(rawdb.GetPrivateStateRoot(bc.db, root), bc.privateStateCache) // private state has no snapshot
+	privateStateDb, privateStateDbErr := state.New(privateRoot, bc.privateStateCache) // private state has no snapshot
 	if privateStateDbErr != nil {
 		return nil, nil, privateStateDbErr
 	}
@@ -1343,6 +1367,10 @@ func (bc *BlockChain) writeHeadBlock(block *types.Block) {
 	rawdb.WriteHeadBlockHash(batch, block.Hash())
 	rawdb.WriteHeadFastBlockHash(batch, block.Hash())
 	rawdb.WriteHeadHeaderHash(batch, block.Hash())
+	if rawdb.PrivateStateRootOfBlockIsUnknown(bc.db, block.Hash()) {
+		// the head has its state: it is not a block which was only stored
+		rawdb.DeletePrivateStateRootOfBlock(batch, block.Hash())
+	}
 
 	// Flush the whole batch into the disk, exit the node if failed
 	if err := batch.Write(); err != nil {
@@ -1456,7 +1484,14 @@ func (bc *BlockChain) HasBlockAndState(hash common.Hash, number uint64) bool {
 	if block == nil {
 		return false
 	}
-	return bc.HasState(block.Root())
+	return bc.hasStateOfBlock(block.Hash(), block.Root())
+}
+
+// hasStateOfBlock tells whether the state after a block is there: its public root has state, and the block was not stored
+// without being executed. A block which was only stored and has the public root of an executed block (a sibling with another
+// private payload) has that public state, and not a private state of its own (#295).
+func (bc *BlockChain) hasStateOfBlock(hash, root common.Hash) bool {
+	return bc.HasState(root) && !rawdb.PrivateStateRootOfBlockIsUnknown(bc.db, hash)
 }
 
 // GetBlock retrieves a block from the database by hash and number,
@@ -1596,10 +1631,16 @@ func (bc *BlockChain) TrieNode(hash common.Hash) ([]byte, error) {
 // If the code doesn't exist in the in-memory cache, check the storage with
 // new code scheme.
 func (bc *BlockChain) ContractCodeWithPrefix(hash common.Hash) ([]byte, error) {
+	// The first argument is an address, as that of CachingDB: with a hash here the assertion failed on every call, and a snap peer which
+	// asked for byte codes (a node which syncs, with a contract in the chain) crashed the node which served it.
 	type codeReader interface {
-		ContractCodeWithPrefix(addrHash, codeHash common.Hash) ([]byte, error)
+		ContractCodeWithPrefix(address common.Address, codeHash common.Hash) ([]byte, error)
 	}
-	return bc.stateCache.(codeReader).ContractCodeWithPrefix(common.Hash{}, hash)
+	reader, ok := bc.stateCache.(codeReader)
+	if !ok {
+		return nil, errors.New("the state database does not serve contract code")
+	}
+	return reader.ContractCodeWithPrefix(common.Address{}, hash)
 }
 
 // Stop stops the blockchain service. If any imports are currently in progress
@@ -1994,6 +2035,12 @@ func (bc *BlockChain) writeBlockWithoutState(block *types.Block, td *big.Int) (e
 	batch := bc.db.NewBatch()
 	rawdb.WriteTd(batch, block.Hash(), block.NumberU64(), td)
 	rawdb.WriteBlock(batch, block)
+	if !rawdb.HasPrivateStateRootOfBlock(bc.db, block.Hash()) {
+		// not executed: its public root may be that of a block which was, and its private state is not that block's (#295)
+		if err := rawdb.WritePrivateStateRootOfBlockUnknown(batch, block.Hash()); err != nil {
+			return err
+		}
+	}
 	if err := batch.Write(); err != nil {
 		bc.log.Crit("Failed to write block into disk", "err", err)
 	}
@@ -2121,6 +2168,23 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 		//panic(msg)
 	}
 
+	// Quorum
+	// The private state of the block goes to the database before the block does, and its root is written in the batch of
+	// the block, by the hash of the block (#295): a block is never stored without the private state which it leaves,
+	// and two blocks which have the same public root do not share their private root.
+	var privateRoot common.Hash
+	if privateState != nil {
+		privateRoot, err = privateState.Commit(block.NumberU64(), bc.chainConfig.IsEIP158(block.Number()))
+		if err != nil {
+			return err
+		}
+		// Explicit commit for privateStateTriedb
+		if err := bc.privateStateCache.TrieDB().Commit(privateRoot, false); err != nil {
+			return err
+		}
+	}
+	// /Quorum
+
 	// Irrelevant of the canonical status, write the block itself to the database.
 	//
 	// Note all the components of block(td, hash->number map, header, body, receipts)
@@ -2129,6 +2193,14 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 	defer blockBatch.Close()
 	rawdb.WriteTd(blockBatch, block.Hash(), block.NumberU64(), externTd)
 	rawdb.WriteBlock(blockBatch, block)
+	if privateState != nil {
+		if err := rawdb.WritePrivateStateRootOfBlock(blockBatch, block.Hash(), block.Root(), privateRoot); err != nil {
+			return err
+		}
+	} else if rawdb.PrivateStateRootOfBlockIsUnknown(bc.db, block.Hash()) {
+		// executed now, with no private state to keep: it was stored before without being executed, and is not "unknown" any more
+		rawdb.DeletePrivateStateRootOfBlock(blockBatch, block.Hash())
+	}
 	rawdb.WriteReceipts(blockBatch, block.Hash(), block.NumberU64(), receipts)
 	rawdb.WritePreimages(blockBatch, statedb.Preimages())
 	if contractsConfig != nil {
@@ -2146,20 +2218,6 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 		return err
 	}
 	triedb := bc.triedb
-
-	// Quorum
-	// Write private state changes to database
-	if privateState != nil {
-		vaultRoot, err := privateState.Commit(block.NumberU64(), bc.chainConfig.IsEIP158(block.Number()))
-		if err != nil {
-			return err
-		}
-		// Explicit commit for privateStateTriedb
-		privateTriedb := bc.privateStateCache.TrieDB()
-		if err := privateTriedb.Commit(vaultRoot, false); err != nil {
-			return err
-		}
-	}
 
 	// If node is running in path mode, skip explicit gc operation
 	// which is unnecessary in this mode.
@@ -2559,7 +2617,7 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 			return it.index, err
 		}
 		// Quorum
-		privateStateRoot := rawdb.GetPrivateStateRoot(bc.db, parent.Root)
+		privateStateRoot := rawdb.GetPrivateStateRootOfBlock(bc.db, parent.Hash(), parent.Root)
 		privateState, err := stateNew(privateStateRoot, bc.privateStateCache)
 		if err != nil {
 			return it.index, err
@@ -2767,15 +2825,7 @@ func (bc *BlockChain) processBlock(block *types.Block, parent *types.Header, pub
 	// Write the block to the chain and get the status.
 	wstart := time.Now()
 	// Smilo VAULT
-	// Write vault state changes to database
-	privateStateRoot, err := privateState.Commit(block.NumberU64(), bc.Config().IsEIP158(block.Number()))
-	if err != nil {
-		return nil, err
-	}
-	if err := WritePrivateStateRoot(bc.db, block.Root(), privateStateRoot); err != nil {
-		return nil, err
-	}
-	// Smilo VAULT
+	// The private state of the block, and its root, are written with the block (writeBlockWithState).
 
 	// Write the block to the chain and get the status.
 
@@ -2893,7 +2943,7 @@ func (bc *BlockChain) insertSideChain(block *types.Block, it *insertIterator) (i
 		numbers []uint64
 	)
 	parent := it.previous()
-	for parent != nil && !bc.HasState(parent.Root) {
+	for parent != nil && !bc.hasStateOfBlock(parent.Hash(), parent.Root) {
 		if bc.stateRecoverable(parent.Root) {
 			if err := bc.triedb.Recover(parent.Root); err != nil {
 				return 0, err
@@ -2961,7 +3011,7 @@ func (bc *BlockChain) recoverAncestors(block *types.Block) (common.Hash, error) 
 		numbers []uint64
 		parent  = block
 	)
-	for parent != nil && !bc.HasState(parent.Root()) {
+	for parent != nil && !bc.hasStateOfBlock(parent.Hash(), parent.Root()) {
 		if bc.stateRecoverable(parent.Root()) {
 			if err := bc.triedb.Recover(parent.Root()); err != nil {
 				return common.Hash{}, err
@@ -3060,7 +3110,7 @@ func (bc *BlockChain) setCanonical(head *types.Block) (common.Hash, error) {
 	defer bc.wg.Done()
 
 	// Re-execute the reorged chain in case the head state is missing.
-	if !bc.HasState(head.Root()) {
+	if !bc.hasStateOfBlock(head.Hash(), head.Root()) {
 		if latestValidHash, err := bc.recoverAncestors(head); err != nil {
 			return latestValidHash, err
 		}

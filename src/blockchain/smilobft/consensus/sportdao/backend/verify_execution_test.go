@@ -50,7 +50,7 @@ func TestVerifyExecutesTheProposal(t *testing.T) {
 		header := makeHeader(parent, engine.config)
 		header.GasLimit = parent.GasLimit()
 		require.NoError(t, engine.Prepare(chain, header))
-		state, txs, receipts, err := reproposaltest.Execute(chain, header, parent.Root(), key, 1)
+		state, txs, receipts, err := reproposaltest.Execute(chain, header, parent.Header(), key, 1)
 		require.NoError(t, err)
 		unsealed, err := engine.Finalize(chain, header, state, txs, nil, receipts, nil)
 		require.NoError(t, err)

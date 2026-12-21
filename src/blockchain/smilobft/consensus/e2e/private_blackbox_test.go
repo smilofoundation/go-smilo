@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -72,6 +74,87 @@ func TestPrivateTransactionsOnNodesWhichAreNotAlike(t *testing.T) {
 			checkSameBlocks(t, nodes)
 		})
 	}
+}
+
+// A node which syncs with `--syncmode snap` from parties of private transactions gets the receipts of the headers, not those of the
+// parties' own runs (#295). A party holds the receipt of its own run of a private transaction (a payload which reverts, a payload which
+// logs); the header commits to the public one, and a node which checks what it gets drops a peer which sends another. Every validator is a
+// party of the transactions here, and the new node connects to all of them (the committee is known to every node), so it has no peer which
+// holds the public receipts: it ends with the chain only if the parties answer with them.
+func TestASnapSyncFromAPartyGetsTheReceiptsOfTheHeaders(t *testing.T) {
+	nw := newNetwork(t)
+	genesis := writeAutonityBFTGenesis(t, nw.dir, "istanbul", nw.nodes)
+	nw.startValidators(genesis, "eth,net,web3,personal,admin,istanbul")
+	nodes := nw.nodes
+	for i, n := range nodes {
+		for _, other := range nodes[i+1:] {
+			connectPeer(t, n, other)
+		}
+	}
+	waitForBlock(t, nodes, 3)
+
+	// two private transactions of the four nodes: the code of the first reverts, the one of the second logs (LOG0)
+	send := func(payload string) common.Hash {
+		var hash common.Hash
+		// the vaults know each other a little after the nodes start: a send before is refused
+		eventually(t, 60*time.Second, "private transaction submission", func() error {
+			return nodes[0].client.Call(&hash, "eth_sendTransaction", map[string]interface{}{
+				"from": nodes[0].address, "input": hexutil.Bytes(hexutil.MustDecode(payload)), "gas": "0x30d40",
+				"privateFor": []string{nodes[1].publicKey, nodes[2].publicKey, nodes[3].publicKey},
+			})
+		})
+		waitReceipts(t, nodes, hash)
+		return hash
+	}
+	reverting, logging := send("0x60006000fd"), send("0x60006000a0")
+
+	type logsReceipt struct {
+		Status      hexutil.Uint64 `json:"status"`
+		BlockNumber *hexutil.Big   `json:"blockNumber"`
+		Logs        []interface{}  `json:"logs"`
+	}
+	receipt := func(n *node, hash common.Hash) logsReceipt {
+		var r *logsReceipt
+		require.NoError(t, n.client.Call(&r, "eth_getTransactionReceipt", hash))
+		require.NotNil(t, r)
+		return *r
+	}
+	// the party has the receipts of its own runs
+	require.Equal(t, hexutil.Uint64(0), receipt(nodes[0], reverting).Status, "the party's run reverted")
+	require.Len(t, receipt(nodes[0], logging).Logs, 1, "the party's run logged")
+
+	// the chain goes on until the blocks of the transactions are below the pivot of a snap sync (64 blocks from the head)
+	head := receipt(nodes[0], logging).BlockNumber.ToInt().Uint64() + 80
+	waitForBlockWithin(t, nodes, head, 8*time.Minute)
+
+	late := startRelayWith(t, nw, nw.genesisFile, "snap", "eth,net,web3,admin", "--syncmode", "snap")
+	var added bool
+	require.NoError(t, late.client.Call(&added, "admin_addPeer", enodeOf(nodes[0])))
+	waitForBlockWithin(t, []*node{late}, head, 3*time.Minute)
+
+	// it has the public receipts of the two transactions: they succeeded and logged nothing (the parties have the receipts of their runs)
+	for _, hash := range []common.Hash{reverting, logging} {
+		got := receipt(late, hash)
+		require.Equal(t, hexutil.Uint64(1), got.Status)
+		require.Empty(t, got.Logs)
+		require.Equal(t, receipt(nodes[0], hash).BlockNumber.ToInt(), got.BlockNumber.ToInt())
+	}
+	var want, have struct {
+		Hash common.Hash `json:"hash"`
+		Root common.Hash `json:"stateRoot"`
+	}
+	for _, number := range []uint64{receipt(nodes[0], reverting).BlockNumber.ToInt().Uint64(), head} {
+		require.NoError(t, nodes[2].client.Call(&want, "eth_getBlockByNumber", hexutil.EncodeUint64(number), false))
+		require.NoError(t, late.client.Call(&have, "eth_getBlockByNumber", hexutil.EncodeUint64(number), false))
+		require.Equal(t, want, have, "block %d", number)
+	}
+	log, err := os.ReadFile(filepath.Join(late.dir, "geth.log"))
+	require.NoError(t, err)
+	// the state came from the peers and a pivot above the blocks of the transactions was committed: their receipts were downloaded
+	for _, marker := range []string{"Enabled snap sync", "State sync phase is completed", "Committed new head block"} {
+		require.Contains(t, string(log), marker)
+	}
+	require.NotContains(t, string(log), "retrieved receipt is invalid", "the party was not dropped for its receipts")
 }
 
 // bankSink is who the contract of checkPrivateCannotMoveCoin pays.

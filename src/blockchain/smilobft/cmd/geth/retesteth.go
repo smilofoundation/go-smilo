@@ -492,7 +492,7 @@ func (api *RetestethAPI) mineBlock() error {
 			}
 		}
 	}
-	statedb, pvtstdb, err := api.blockchain.StateAt(parent.Root())
+	statedb, pvtstdb, err := api.blockchain.StateAtHeader(parent.Header())
 	if err != nil {
 		return err
 	}
@@ -666,7 +666,7 @@ func (api *RetestethAPI) AccountRange(ctx context.Context,
 		}
 	} else {
 		root = parentHeader.Root
-		statedb, pvtst, err = api.blockchain.StateAt(root)
+		statedb, pvtst, err = api.blockchain.StateAtHeader(parentHeader)
 		if err != nil {
 			return AccountRangeResult{}, err
 		}
@@ -781,7 +781,7 @@ func (api *RetestethAPI) StorageRangeAt(ctx context.Context,
 		}
 	} else {
 		root = parentHeader.Root
-		statedb, pvtstdb, err = api.blockchain.StateAt(root)
+		statedb, pvtstdb, err = api.blockchain.StateAtHeader(parentHeader)
 		if err != nil {
 			return StorageRangeResult{}, err
 		}

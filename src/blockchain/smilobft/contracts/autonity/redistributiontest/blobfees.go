@@ -95,7 +95,7 @@ func BlobFees(t *testing.T, chain *core.BlockChain, engine consensus.Engine, key
 	parent := chain.Genesis()
 	// build makes the next block with the transactions, as the worker of the miner does, and imports it.
 	build := func(txs ...*types.Transaction) types.Receipts {
-		statedb, vaultState, err := chain.StateAt(parent.Root())
+		statedb, vaultState, err := chain.StateAtHeader(parent.Header())
 		require.NoError(t, err)
 
 		header := makeHeader(parent)

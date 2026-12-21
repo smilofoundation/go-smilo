@@ -53,7 +53,7 @@ func testVerifyLargeReceipts(t *testing.T, key *ecdsa.PrivateKey, limited bool) 
 		parent := c.chain.Genesis()
 		header := c.next(t, parent).Header()
 		header.GasUsed = 0
-		state, txs, receipts, err := reproposaltest.Execute(c.chain, header, parent.Root(), key, times)
+		state, txs, receipts, err := reproposaltest.Execute(c.chain, header, parent.Header(), key, times)
 		if err != nil {
 			t.Fatal(err)
 		}

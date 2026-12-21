@@ -68,7 +68,7 @@ type receiptsPartPacket struct {
 
 // partsChain is what the capability needs of the chain.
 type partsChain interface {
-	GetReceiptsByHash(common.Hash) types.Receipts
+	GetPublicReceiptsByHash(common.Hash) types.Receipts
 }
 
 // receiptParts is the capability on a node. Its channels and the eth peers know each other by the node id: a channel reads
@@ -247,7 +247,7 @@ func (n *receiptParts) encodedReceipts(chain partsChain, hash common.Hash) []byt
 	defer n.cacheLock.Unlock()
 
 	if n.encoded == nil || n.cached != hash {
-		receipts := chain.GetReceiptsByHash(hash)
+		receipts := chain.GetPublicReceiptsByHash(hash)
 		if receipts == nil {
 			return nil
 		}

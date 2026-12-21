@@ -184,7 +184,7 @@ func (api *DebugAPI) traceChain(ctx context.Context, start, end *types.Block, co
 			return nil, fmt.Errorf("parent block #%d not found", number-1)
 		}
 	}
-	statedb, privateStateDb, err := api.eth.blockchain.StateAt(start.Root())
+	statedb, privateStateDb, err := api.eth.blockchain.StateAtHeader(start.Header())
 	if err != nil {
 		// If the starting state is missing, allow some number of blocks to be reexecuted
 		reexec := defaultTraceReexec
@@ -197,7 +197,7 @@ func (api *DebugAPI) traceChain(ctx context.Context, start, end *types.Block, co
 			if start == nil {
 				break
 			}
-			statedb, privateStateDb, err = api.eth.blockchain.StateAt(start.Root())
+			statedb, privateStateDb, err = api.eth.blockchain.StateAtHeader(start.Header())
 			if err == nil {
 				break
 			}
@@ -794,7 +794,7 @@ func containsTx(block *types.Block, hash common.Hash) bool {
 // attempted to be reexecuted to generate the desired state.
 func (api *DebugAPI) computeStateDB(block *types.Block, reexec uint64) (*state.StateDB, *state.StateDB, error) {
 	// If we have the state fully available, use that
-	statedb, privateStateDb, err := api.eth.blockchain.StateAt(block.Root())
+	statedb, privateStateDb, err := api.eth.blockchain.StateAtHeader(block.Header())
 	if err == nil {
 		return statedb, privateStateDb, nil
 	}
@@ -815,7 +815,7 @@ func (api *DebugAPI) computeStateDB(block *types.Block, reexec uint64) (*state.S
 			break
 		}
 		hashes = append(hashes, block.Hash())
-		statedb, privateStateDb, err = api.eth.blockchain.StateAt(block.Root())
+		statedb, privateStateDb, err = api.eth.blockchain.StateAtHeader(block.Header())
 		if err == nil {
 			break
 		}
