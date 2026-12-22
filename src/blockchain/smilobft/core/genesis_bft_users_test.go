@@ -45,13 +45,14 @@ func TestGenesisValidatorsAreTheUsersOfTypeValidator(t *testing.T) {
 	for _, engine := range []string{"istanbul", "sportdao"} {
 		engine := engine
 		t.Run(engine, func(t *testing.T) {
+			// not in the order of the addresses: the validators come in the order of the users
 			users := []params.User{
-				user(1, params.UserValidator), user(2, params.UserStakeHolder), user(3, params.UserValidator),
+				user(3, params.UserValidator), user(2, params.UserStakeHolder), user(1, params.UserValidator),
 				user(4, params.UserParticipant), user(5, ""), user(6, "Validator"),
 			}
 			g := bftUsersGenesis(engine, users)
 			require.NoError(t, g.SetBFT())
-			require.Equal(t, []common.Address{{1}, {3}}, validatorsOf(t, g))
+			require.Equal(t, []common.Address{{3}, {1}}, validatorsOf(t, g))
 
 			// the block which Commit stores has the same validators
 			db := rawdb.NewMemoryDatabase()
@@ -59,14 +60,14 @@ func TestGenesisValidatorsAreTheUsersOfTypeValidator(t *testing.T) {
 			require.NoError(t, err)
 			extra, err := types.ExtractBFTHeaderExtra(block.Header())
 			require.NoError(t, err)
-			require.Equal(t, []common.Address{{1}, {3}}, extra.Validators)
+			require.Equal(t, []common.Address{{3}, {1}}, extra.Validators)
 		})
 	}
 }
 
-// A genesis whose users are all validators has the validators it had and the hash it had: the hash of a chain which names no
-// other user does not change.
-func TestGenesisOfValidatorUsersKeepsItsHash(t *testing.T) {
+// A genesis whose users are all validators has the extra data it had (so the hash it had, the hash is a function of it and
+// TestGenesisHashChangesWithTheValidatorsOnly shows it moves with it): the hash of a chain which names no other user does not change.
+func TestGenesisOfValidatorUsersKeepsItsExtraData(t *testing.T) {
 	for _, engine := range []string{"istanbul", "sportdao"} {
 		engine := engine
 		t.Run(engine, func(t *testing.T) {
@@ -101,13 +102,17 @@ func TestGenesisHashChangesWithTheValidatorsOnly(t *testing.T) {
 // Users and not one of them a validator: the genesis is refused (before, the stake holders became the validators); no users: the
 // extra data of the file stays.
 func TestGenesisWithoutAValidatorUser(t *testing.T) {
-	g := bftUsersGenesis("istanbul", []params.User{user(1, params.UserStakeHolder), user(2, params.UserParticipant)})
-	require.Error(t, g.SetBFT())
-	db := rawdb.NewMemoryDatabase()
-	_, err := bftUsersGenesis("istanbul", []params.User{user(1, params.UserStakeHolder)}).Commit(db, triedb.NewDatabase(db, triedb.HashDefaults))
-	require.Error(t, err)
+	for _, engine := range []string{"istanbul", "sportdao"} {
+		g := bftUsersGenesis(engine, []params.User{user(1, params.UserStakeHolder), user(2, params.UserParticipant)})
+		require.Error(t, g.SetBFT(), engine)
+		db := rawdb.NewMemoryDatabase()
+		_, err := bftUsersGenesis(engine, []params.User{user(1, params.UserStakeHolder)}).Commit(db, triedb.NewDatabase(db, triedb.HashDefaults))
+		require.Error(t, err, engine)
+		// a type of another case is no validator either
+		require.Error(t, bftUsersGenesis(engine, []params.User{user(1, "Validator")}).SetBFT(), engine)
+	}
 
-	g = bftUsersGenesis("istanbul", nil)
+	g := bftUsersGenesis("istanbul", nil)
 	file := []byte{1, 2, 3}
 	g.SetExtraData(file)
 	require.NoError(t, g.SetBFT())

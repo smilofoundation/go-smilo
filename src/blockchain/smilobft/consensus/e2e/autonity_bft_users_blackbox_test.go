@@ -29,10 +29,11 @@ func TestAutonityBFTUsersWhichAreNoValidators(t *testing.T) {
 			others := func(config map[string]interface{}) {
 				contract := config["autonityContract"].(map[string]interface{})
 				users := contract["users"].([]map[string]interface{})
+				ports := freePorts(t, 2) // the node dials the enodes of the users: they are ports of nobody else
 				for i, kind := range []string{"stakeholder", "participant"} {
 					key, err := crypto.GenerateKey()
 					require.NoError(t, err)
-					url := enode.NewV4(&key.PublicKey, []byte{127, 0, 0, 1}, 30310+i, 30310+i).URLv4()
+					url := enode.NewV4(&key.PublicKey, []byte{127, 0, 0, 1}, ports[i], ports[i]).URLv4()
 					user := map[string]interface{}{"enode": url, "type": kind}
 					if kind == "stakeholder" {
 						user["stake"] = 100
