@@ -788,9 +788,18 @@ func (g *Genesis) SetBFT() error {
 
 		log.Debug("Genesis, going to SetBFT sets default BFT(IBFT or Tendermint or SportDAO) config values")
 
+		// Only the users of type validator are validators: the contract makes the others (stake holders and participants) no
+		// member of its committee, and they run no validator, so a chain which waited for their votes would never seal a block
+		// (#304). The order is the one of the users.
 		var validators []string
-		for _, v := range g.Config.AutonityContractConfig.Users {
+		for _, v := range g.Config.AutonityContractConfig.GetValidatorUsers() {
+			if v.Address == nil {
+				return errors.New("a user of type validator has no address: the autonity contract config is not prepared")
+			}
 			validators = append(validators, v.Address.String())
+		}
+		if len(validators) == 0 && len(g.Config.AutonityContractConfig.Users) > 0 {
+			return errors.New("the users of the autonity contract have no user of type validator: a BFT chain needs at least one validator")
 		}
 
 		if len(validators) != 0 {
