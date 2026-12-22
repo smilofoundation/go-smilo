@@ -142,8 +142,8 @@ func makeHeader(parent *types.Block, config *sport.Config) *types.Header {
 }
 
 // rewardAddress is the coinbase of the blocks of the tests: any but the zero address, and no fullnode. A node has
-// its own address there, which with the zero nonce of a block without a vote counts as a vote to drop itself: the
-// only fullnode of these chains would remove itself with its first block.
+// its own address there, which with the zero nonce of a block without a vote counted as a vote to drop itself before
+// #300: the only fullnode of these chains removed itself with its first block. The tests of the votes use the own address.
 var rewardAddress = common.Address{0x5e}
 
 func makeBlock(chain *core.BlockChain, engine *backend, parent *types.Block) *types.Block {

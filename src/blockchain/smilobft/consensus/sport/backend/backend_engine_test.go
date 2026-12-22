@@ -497,3 +497,68 @@ func TestWriteCommittedSeals(t *testing.T) {
 		t.Errorf("error mismatch: have %v, want %v", err, errInvalidCommittedSeals)
 	}
 }
+
+// A vote to drop the own address is the header of an ordinary block, so Prepare does not pick it (#300): with it as the only
+// candidate the header has no vote, and next to a vote against another validator the vote against the other is the one written.
+func TestPrepareDoesNotVoteToDropItself(t *testing.T) {
+	chain, engine := newBlockChain(4)
+	snap, err := engine.snapshot(chain, 0, common.Hash{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var other common.Address
+	for _, address := range snap.fullnodes() {
+		if address != engine.address {
+			other = address
+			break
+		}
+	}
+	marker := common.Address{0x5e}
+	// the candidates need a balance, and the chains of the tests have none; a copy of the config, which is shared
+	cfg := *engine.config
+	cfg.MinFunds = 0
+	engine.config = &cfg
+
+	engine.candidates[engine.address] = false
+	header := makeHeader(chain.Genesis(), engine.config)
+	header.Coinbase = marker
+	if err := engine.Prepare(chain, header); err != nil {
+		t.Fatal(err)
+	}
+	if header.Coinbase != marker || header.Nonce != (emptyNonce) {
+		t.Fatalf("a vote to drop the own address was written: coinbase %x, nonce %x", header.Coinbase, header.Nonce)
+	}
+
+	engine.candidates[other] = false
+	for i := 0; i < 20; i++ {
+		header := makeHeader(chain.Genesis(), engine.config)
+		header.Coinbase = marker
+		if err := engine.Prepare(chain, header); err != nil {
+			t.Fatal(err)
+		}
+		if header.Coinbase != other {
+			t.Fatalf("round %d: coinbase %x, want the vote against %x", i, header.Coinbase, other)
+		}
+	}
+}
+
+func TestCanVoteFor(t *testing.T) {
+	own, other := common.Address{1}, common.Address{2}
+	sb := &backend{address: own}
+	for _, tt := range []struct {
+		address   common.Address
+		authorize bool
+		want      bool
+	}{
+		{other, false, true},
+		{other, true, true},
+		{own, false, false},
+		{own, true, true}, // refused later: an own address is a member
+		{common.Address{}, false, false},
+		{common.Address{}, true, false},
+	} {
+		if got := sb.canVoteFor(tt.address, tt.authorize); got != tt.want {
+			t.Errorf("canVoteFor(%x, %v): have %v, want %v", tt.address, tt.authorize, got, tt.want)
+		}
+	}
+}
