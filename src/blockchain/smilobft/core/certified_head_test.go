@@ -3,7 +3,10 @@ package core
 import (
 	"testing"
 
+	"math/big"
+
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
@@ -34,11 +37,16 @@ type certifiedHeadNet struct {
 	engine  consensus.Engine
 	heads   chan ChainHeadEvent
 	events  chan ChainEvent
+	sides   chan ChainSideEvent
 }
 
 func newCertifiedHeadNet(t *testing.T, on bool) *certifiedHeadNet {
+	return newCertifiedHeadNetWith(t, on, nil)
+}
+
+func newCertifiedHeadNetWith(t *testing.T, on bool, alloc types.GenesisAlloc) *certifiedHeadNet {
 	db := rawdb.NewMemoryDatabase()
-	gspec := &Genesis{Config: params.TestChainConfig}
+	gspec := &Genesis{Config: params.TestChainConfig, Alloc: alloc}
 	genesis := gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	engine := certifiedByChildEngine{Engine: ethash.NewFaker(), on: on}
 	chain, err := NewBlockChain(db, nil, gspec.Config, engine, vm.Config{}, nil, nil, nil, nil)
@@ -47,9 +55,10 @@ func newCertifiedHeadNet(t *testing.T, on bool) *certifiedHeadNet {
 	}
 	t.Cleanup(chain.Stop)
 	n := &certifiedHeadNet{t: t, db: db, gspec: gspec, genesis: genesis, chain: chain, engine: engine,
-		heads: make(chan ChainHeadEvent, 64), events: make(chan ChainEvent, 64)}
+		heads: make(chan ChainHeadEvent, 64), events: make(chan ChainEvent, 64), sides: make(chan ChainSideEvent, 64)}
 	chain.SubscribeChainHeadEvent(n.heads)
 	chain.SubscribeChainEvent(n.events)
+	chain.SubscribeChainSideEvent(n.sides)
 	return n
 }
 
@@ -282,5 +291,117 @@ func TestCertifiedByChildSideChainOfPrunedBlocks(t *testing.T) {
 	}
 	if chain.GetCanonicalHash(side[len(side)-1].NumberU64()) != (common.Hash{}) {
 		t.Fatal("the newest block is not canonical")
+	}
+}
+
+// The receipts of the event, the transactions of it and the lookup of a transaction are the ones of the block which became the head
+// (the parent of the newest block), not the ones of the newest block.
+func TestCertifiedByChildTransactionsFollowTheHead(t *testing.T) {
+	key, _ := crypto.HexToECDSA("b71c71a67e1177ad4e901695e1b4b9ee17ae16c6668d313eac2f96dbcda3f291")
+	sender := crypto.PubkeyToAddress(key.PublicKey)
+	n := newCertifiedHeadNetWith(t, true, types.GenesisAlloc{sender: {Balance: big.NewInt(1e18)}})
+	var txs []*types.Transaction
+	blocks, _ := GenerateChain(n.gspec.Config, n.genesis, ethash.NewFaker(), n.db, 3, func(i int, g *BlockGen) {
+		g.SetCoinbase(common.Address{1})
+		if i < 2 { // the blocks 1 and 2 have one transaction each, the block 3 has none
+			tx, err := types.SignTx(types.NewTransaction(uint64(i), common.Address{9}, big.NewInt(1), 21000, g.header.BaseFee, nil), types.HomesteadSigner{}, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.AddTx(tx)
+			txs = append(txs, tx)
+		}
+	})
+	n.insert(blocks[0])
+	// the only block is the tip: no transaction is canonical, and it is a block which is not the head
+	if _, tx := n.chain.GetCanonicalTransaction(txs[0].Hash()); tx != nil {
+		t.Fatal("the transaction of the tip is found as a canonical one")
+	}
+	select {
+	case e := <-n.sides:
+		if e.Block.Hash() != blocks[0].Hash() {
+			t.Fatal("the side event is for the tip")
+		}
+	default:
+		t.Fatal("the tip, which is not the head, is a side block for the subscribers")
+	}
+	n.insert(blocks[1])
+	lookup, tx := n.chain.GetCanonicalTransaction(txs[0].Hash())
+	if tx == nil || lookup.BlockHash != blocks[0].Hash() || lookup.BlockIndex != 1 {
+		t.Fatalf("the transaction of block 1 is canonical in block 1: %v", lookup)
+	}
+	if _, tx := n.chain.GetCanonicalTransaction(txs[1].Hash()); tx != nil {
+		t.Fatal("the transaction of the tip (block 2) is not canonical")
+	}
+	var event *ChainEvent
+	for {
+		select {
+		case e := <-n.events:
+			event = &e
+			continue
+		default:
+		}
+		break
+	}
+	if event == nil || event.Header.Hash() != blocks[0].Hash() {
+		t.Fatal("the chain event is for block 1")
+	}
+	if len(event.Transactions) != 1 || event.Transactions[0].Hash() != txs[0].Hash() {
+		t.Fatalf("the transactions of the event are the ones of block 1: %d", len(event.Transactions))
+	}
+	if len(event.Receipts) != 1 || event.Receipts[0].TxHash != txs[0].Hash() || event.Receipts[0].BlockHash != blocks[0].Hash() {
+		t.Fatalf("the receipts of the event are the ones of block 1: %v", event.Receipts)
+	}
+	n.insert(blocks[2])
+	if lookup, tx := n.chain.GetCanonicalTransaction(txs[1].Hash()); tx == nil || lookup.BlockHash != blocks[1].Hash() {
+		t.Fatal("the transaction of block 2 is canonical when block 3 is imported")
+	}
+	if n.chain.GetReceiptsByHash(blocks[1].Hash()) == nil {
+		t.Fatal("the receipts of block 2")
+	}
+}
+
+// Two chains of the same height have the same total difficulty: the fork choice may keep the head or take the other parent, and
+// the next block of the chain which has the head or the other settles it.
+func TestCertifiedByChildEqualTotalDifficultyForks(t *testing.T) {
+	n := newCertifiedHeadNet(t, true)
+	a, b := n.fork(3, 1), n.fork(4, 2)
+	n.insert(a...) // the head is a[1]
+	n.insert(b[:3]...)
+	if h := n.head(); h != a[1].Hash() && h != b[1].Hash() {
+		t.Fatalf("the head is a block of height 2 of neither chain: %d", n.chain.CurrentBlock().Number)
+	}
+	n.insert(b[3])
+	if n.head() != b[2].Hash() {
+		t.Fatalf("the chain with a longer tip has the head at its block 3: %d", n.chain.CurrentBlock().Number)
+	}
+}
+
+// A block which is known and whose parent has no state any more (pruned) is not a head: the head stays, and nothing fails.
+func TestCertifiedByChildKnownBlockOfPrunedParent(t *testing.T) {
+	engine := certifiedByChildEngine{Engine: ethash.NewFaker(), on: true}
+	gspec := &Genesis{Config: params.TestChainConfig}
+	db := rawdb.NewMemoryDatabase()
+	genesis := gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
+	main, _ := GenerateChain(params.TestChainConfig, genesis, ethash.NewFaker(), db, 2*state.TriesInMemory, nil)
+	diskdb := rawdb.NewMemoryDatabase()
+	gspec.MustCommit(diskdb, triedb.NewDatabase(diskdb, triedb.HashDefaults))
+	chain, err := NewBlockChain(diskdb, nil, params.TestChainConfig, engine, vm.Config{}, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer chain.Stop()
+	if _, err := chain.InsertChain(main); err != nil {
+		t.Fatal(err)
+	}
+	head := chain.CurrentBlock().Hash()
+	if chain.HasState(main[5].Root()) {
+		t.Fatal("the state of block 6 is not pruned: the test does not go through the pruned parent")
+	}
+	if _, err := chain.InsertChain(main[6:9]); err != nil {
+		t.Fatal(err)
+	}
+	if chain.CurrentBlock().Hash() != head {
+		t.Fatalf("known blocks without the state of the parent moved the head to %d", chain.CurrentBlock().Number)
 	}
 }

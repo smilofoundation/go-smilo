@@ -25,7 +25,6 @@ type followerNet struct {
 	vals    []common.Address
 	genesis *types.Block
 	builder *Backend
-	db2     interface{}
 	chain   *core.BlockChain // the node which is not a validator
 	gen     func(parent *types.Block, header func(*types.Header)) *types.Block
 }
@@ -153,4 +152,16 @@ func indexOf(set []common.Address, a common.Address) int {
 		}
 	}
 	return -1
+}
+
+// A node which is a validator keeps its head with its own engine: it does not answer that its blocks are certified by the child
+// (consensus.CertifiedByChild), and a node which is not in the list of the validators does.
+func TestFollowerMarkerIsFalseForAValidator(t *testing.T) {
+	n := newFollowerNet(t)
+	require.True(t, n.builder.CertifiedByChild(), "a node which is not a validator")
+	for i, key := range n.keys {
+		b, err := New(n.cfg.ChainedHotStuff, key, rawdb.NewMemoryDatabase(), "")
+		require.NoError(t, err)
+		require.False(t, b.CertifiedByChild(), "validator %d", i)
+	}
 }
