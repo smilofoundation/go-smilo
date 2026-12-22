@@ -692,3 +692,11 @@ The steps are in the runbooks: [port an Autonity release](runbooks/autonity-rele
 - **A test with a block without a vote must have the proposer's own address as coinbase,** or it does not test the vote at all. `TestVoting` had no such block in any case.
 - **`TestVoting` changed the shared `sport.DefaultConfig`** (`config := sport.DefaultConfig` is a pointer, and the case with an epoch set it): a case with an epoch anywhere but last, or `-count` above 1, made every later case fail. It copies the config now.
 
+### The head of a node which follows a chained engine (v1.17.11.37)
+
+- **A block which has no child has no certificate.** In Jolteon, chained HotStuff, MonadBFT and Fast-HotStuff the header holds the QC of its parent, so what a node which is not a validator can prove about a block is that its child's header certifies it. `BlockChain.headFor` (and `certifiedHeadFor`, for the choice between chains) is the one place which says which block a new block makes the head: five places chose the head by the block itself (`writeBlockAndSetHead`, `writeKnownBlock`, the first skip loop of `insertChain`, the `lastCanon` of the head event, `insertSideChain`), and a new place which decides a head has to use it.
+- **A chain which is written as a side chain has no state yet.** `insertSideChain` chooses by `certifiedHeadFor(block, false)`: asked for the state of the parent it never chose a heavier chain (`TestCertifiedByChildSideChainOfPrunedBlocks` shows it).
+- **Events follow the head, not the block:** the `ChainEvent` of a batch is one for each block which became the head (the parent of each new block), its receipts are read with `collectReceiptsAndLogs`, and the head event is for the last of them.
+- **A test with a fake engine** (`certifiedByChildEngine` in `core`) and the real engines (`TestFollower*`) show the rule; the live test (`TestChainedEnginesFollower`) shows that the sync and the fetcher still bring a node there: its head is a block behind and the sync does not start for a peer which is ahead by up to `SyncSlack`.
+- **Not changed:** a validator (its engine sets the head), snap sync, `SetCanonical`, `finalized` (a node which does not run the engine has none).
+
