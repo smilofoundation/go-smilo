@@ -2054,13 +2054,54 @@ func (bc *BlockChain) writeKnownBlock(block *types.Block) error {
 	defer bc.wg.Done()
 
 	current := bc.CurrentBlock()
-	if block.ParentHash() != current.Hash() {
-		if err := bc.reorg(current, block.Header()); err != nil {
+	head := bc.headFor(block)
+	if head == nil || head.Hash() == current.Hash() {
+		return nil
+	}
+	if head.ParentHash() != current.Hash() {
+		if err := bc.reorg(current, head.Header()); err != nil {
 			return err
 		}
 	}
-	bc.writeHeadBlock(block)
+	bc.writeHeadBlock(head)
 	return nil
+}
+
+// headFor is the block which becomes the head of the chain when the block is imported: the block itself, and for an engine
+// whose block is certified by its child (consensus.CertifiedByChild) on a node which does not run it, the parent of the
+// block, the one which the header of this block certifies. The block itself has no certificate yet, and a leader which is
+// faulty can show a block which the validators never certify (#302). It is nil when the parent is not there with its state.
+func (bc *BlockChain) headFor(block *types.Block) *types.Block {
+	return bc.certifiedHeadFor(block, true)
+}
+
+// certifiedHeadFor is headFor, with the state of the parent asked for or not: a chain which is written as a side chain has
+// none until it is executed, and the choice between it and the chain of the node does not depend on it.
+func (bc *BlockChain) certifiedHeadFor(block *types.Block, withState bool) *types.Block {
+	c, ok := bc.engine.(consensus.CertifiedByChild)
+	if !ok || !c.CertifiedByChild() {
+		return block
+	}
+	if block.NumberU64() == 0 {
+		return block
+	}
+	parent := bc.GetBlock(block.ParentHash(), block.NumberU64()-1)
+	if parent == nil || (withState && !bc.HasState(parent.Root())) {
+		return nil
+	}
+	return parent
+}
+
+// reorgFor tells whether the fork choice makes the block (its head, see headFor) the head of the chain.
+func (bc *BlockChain) reorgFor(current *types.Header, block *types.Block) (bool, error) {
+	return bc.reorgWith(current, bc.headFor(block))
+}
+
+func (bc *BlockChain) reorgWith(current *types.Header, head *types.Block) (bool, error) {
+	if head == nil || head.Hash() == current.Hash() {
+		return false, nil
+	}
+	return bc.forker.ReorgNeeded(current, head.Header())
 }
 
 // WriteBlockAndSetHead writes the block and all associated state to the database,
@@ -2085,14 +2126,15 @@ func (bc *BlockChain) writeBlockAndSetHead(block *types.Block, receipts []*types
 		return NonStatTy, err
 	}
 	currentBlock := bc.CurrentBlock()
-	reorg, err := bc.forker.ReorgNeeded(currentBlock, block.Header())
+	head := bc.headFor(block)
+	reorg, err := bc.reorgFor(currentBlock, block)
 	if err != nil {
 		return NonStatTy, err
 	}
 	if reorg {
 		// Reorganise the chain if the parent is not the head block
-		if block.ParentHash() != currentBlock.Hash() {
-			if err := bc.reorg(currentBlock, block.Header()); err != nil {
+		if head.ParentHash() != currentBlock.Hash() {
+			if err := bc.reorg(currentBlock, head.Header()); err != nil {
 				return NonStatTy, err
 			}
 		}
@@ -2102,22 +2144,26 @@ func (bc *BlockChain) writeBlockAndSetHead(block *types.Block, receipts []*types
 	}
 	// Set new head.
 	if status == CanonStatTy {
-		bc.writeHeadBlock(block)
+		bc.writeHeadBlock(head)
+		if head != block {
+			// the block which the header certifies is the head: its receipts and logs are the ones of an earlier import
+			receipts, logs = bc.collectReceiptsAndLogs(head.Hash(), false)
+		}
 	}
 	bc.futureBlocks.Remove(block.Hash())
 
 	if status == CanonStatTy {
 		bc.chainFeed.Send(ChainEvent{
-			Header:       block.Header(),
+			Header:       head.Header(),
 			Receipts:     receipts,
-			Transactions: block.Transactions(),
+			Transactions: head.Transactions(),
 		})
 		if len(logs) > 0 {
 			bc.logsFeed.Send(logs)
 		}
-		if block.IsEpochHead() {
-			bc.epochHeadFeed.Send(EpochHeadEvent{block.Header()})
-			bc.log.Debug("writeBlockAndSetHead: Set the epoch head", "number", block.Number(), "hash", block.Hash())
+		if head.IsEpochHead() {
+			bc.epochHeadFeed.Send(EpochHeadEvent{head.Header()})
+			bc.log.Debug("writeBlockAndSetHead: Set the epoch head", "number", head.Number(), "hash", head.Hash())
 		}
 		// In theory we should fire a ChainHeadEvent when we inject
 		// a canonical block, but sometimes we can insert a batch of
@@ -2125,7 +2171,7 @@ func (bc *BlockChain) writeBlockAndSetHead(block *types.Block, receipts []*types
 		// we will fire an accumulated ChainHeadEvent and disable fire
 		// event here.
 		if emitHeadEvent {
-			bc.chainHeadFeed.Send(ChainHeadEvent{Header: block.Header()})
+			bc.chainHeadFeed.Send(ChainHeadEvent{Header: head.Header()})
 		}
 	} else {
 		bc.chainSideFeed.Send(ChainSideEvent{Block: block})
@@ -2456,7 +2502,7 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 			current = bc.CurrentBlock()
 		)
 		for block != nil && bc.skipBlock(err, it) {
-			reorg, err = bc.forker.ReorgNeeded(current, block.Header())
+			reorg, err = bc.reorgFor(current, block)
 			if err != nil {
 				return it.index, err
 			}
@@ -2466,7 +2512,8 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 				// In eth2 the forker always returns true for reorg decision (blindly trusting
 				// the external consensus engine), but in order to prevent the unnecessary
 				// reorgs when importing known blocks, the special case is handled here.
-				if block.NumberU64() > current.Number.Uint64() || bc.GetCanonicalHash(block.NumberU64()) != block.Hash() {
+				head := bc.headFor(block)
+				if head.NumberU64() > current.Number.Uint64() || bc.GetCanonicalHash(head.NumberU64()) != head.Hash() {
 					break
 				}
 			}
@@ -2488,7 +2535,9 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 			if err := bc.writeKnownBlock(block); err != nil {
 				return it.index, err
 			}
-			lastCanon = block
+			if head := bc.headFor(block); head != nil {
+				lastCanon = head
+			}
 
 			block, err = it.next()
 		}
@@ -2596,7 +2645,9 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 
 			// We can assume that logs are empty here, since the only way for consecutive
 			// Clique blocks to have the same state is if there are no transactions.
-			lastCanon = block
+			if head := bc.headFor(block); head != nil {
+				lastCanon = head
+			}
 			continue
 		}
 		// Print confirmation that a future fork is scheduled, but not yet active.
@@ -2689,7 +2740,8 @@ func (bc *BlockChain) insertChain(chain types.Blocks, verifySeals, setHead bool)
 				"elapsed", common.PrettyDuration(time.Since(start)),
 				"root", block.Root())
 
-			lastCanon = block
+			// the head is the block, or the block which its header certifies (headFor)
+			lastCanon = bc.headFor(block)
 
 			// Only count canonical blocks for GC processing time
 			bc.gcproc += proctime
@@ -2928,7 +2980,7 @@ func (bc *BlockChain) insertSideChain(block *types.Block, it *insertIterator) (i
 	//
 	// If the externTd was larger than our local TD, we now need to reimport the previous
 	// blocks to regenerate the required state
-	reorg, err := bc.forker.ReorgNeeded(current, lastBlock.Header())
+	reorg, err := bc.reorgWith(current, bc.certifiedHeadFor(lastBlock, false))
 	if err != nil {
 		return it.index, err
 	}

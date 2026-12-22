@@ -469,6 +469,10 @@ func (b *Backend) ProtocolOld() consensus.Protocol { return consensus.ChainedHot
 // blocks uncommitted).
 func (b *Backend) SyncSlack() uint64 { return 4 }
 
+// CertifiedByChild implements consensus.CertifiedByChild: a node which is not a validator of the network takes a block as its head
+// when the header of a child certifies it, not before (#302).
+func (b *Backend) CertifiedByChild() bool { return b.index < 0 }
+
 // Close implements consensus.Engine.
 func (b *Backend) Close() error { return b.Stop() }
 
