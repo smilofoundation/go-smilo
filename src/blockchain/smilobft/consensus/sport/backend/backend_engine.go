@@ -305,6 +305,12 @@ func (sb *backend) VerifySeal(headerChain consensus.ChainHeaderReader, header *t
 	return sb.verifySigner(chain, header, nil)
 }
 
+// canVoteFor tells if a header of this node can carry a vote for the address. The zero address can not be voted for (a header
+// with it as coinbase is not valid), and a drop vote for the own address is the header of an ordinary block: it is no vote (#300).
+func (sb *backend) canVoteFor(address common.Address, authorize bool) bool {
+	return address != (common.Address{}) && (authorize || address != sb.address)
+}
+
 // Prepare (clique override) initializes the consensus fields of a block header according to the
 // rules of a particular engine. The changes are executed inline.
 func (sb *backend) Prepare(headerChain consensus.ChainHeaderReader, header *types.Header) error {
@@ -343,7 +349,7 @@ func (sb *backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 		}
 		for address, authorize := range sb.candidates {
 			// a header with the zero address as coinbase is not valid: it can not be voted for
-			if address != (common.Address{}) && snap.checkVote(address, authorize) {
+			if sb.canVoteFor(address, authorize) && snap.checkVote(address, authorize) {
 
 				//check that the address have 10k smilos in it
 				if statedb.GetBalance(address).ToBig().Cmp(big.NewInt(sb.config.MinFunds)) < 0 {
@@ -360,7 +366,7 @@ func (sb *backend) Prepare(headerChain consensus.ChainHeaderReader, header *type
 	} else {
 		log.Debug("****** sb core is not yet started, will not check that the candidates have 10k smilos in it ******")
 		for address, authorize := range sb.candidates {
-			if address != (common.Address{}) && snap.checkVote(address, authorize) {
+			if sb.canVoteFor(address, authorize) && snap.checkVote(address, authorize) {
 				addresses = append(addresses, address)
 				authorizes = append(authorizes, authorize)
 			}

@@ -119,12 +119,15 @@ func TestVoting(t *testing.T) {
 			},
 			results: []string{"A", "B", "C", "D"},
 		}, {
-			name:       "Single fullnode, dropping itself (weird, but one less cornercase by explicitly allowing this)",
+			// A block of a validator has its own address as coinbase and the zero nonce, the same as a vote to drop: it is no
+			// vote of the validator to remove itself (#300). Before, the only validator was gone with its first block.
+			name:       "Single fullnode, its own blocks are no vote to drop itself",
 			validators: []string{"A"},
 			votes: []testerVote{
 				{fullnode: "A", voted: "A", auth: false},
+				{fullnode: "A", voted: "A", auth: false},
 			},
-			results: []string{},
+			results: []string{"A"},
 		}, {
 			name:       "Two validators, actually needing mutual consent to drop either of them (not fulfilled)",
 			validators: []string{"A", "B"},
@@ -133,13 +136,113 @@ func TestVoting(t *testing.T) {
 			},
 			results: []string{"A", "B"},
 		}, {
-			name:       "Two validators, actually needing mutual consent to drop either of them (fulfilled)",
+			// The vote of B against itself is its own block. Of two validators nothing is dropped by votes: more than half of
+			// two is both, and the target is not one of the voters.
+			name:       "Two validators, the block of the target is not its consent (not fulfilled)",
 			validators: []string{"A", "B"},
 			votes: []testerVote{
 				{fullnode: "A", voted: "B", auth: false},
 				{fullnode: "B", voted: "B", auth: false},
 			},
-			results: []string{"A"},
+			results: []string{"A", "B"},
+		}, {
+			name:       "Two validators vote against each other: neither is dropped",
+			validators: []string{"A", "B"},
+			votes: []testerVote{
+				{fullnode: "A", voted: "B", auth: false},
+				{fullnode: "B", voted: "A", auth: false},
+				{fullnode: "A", voted: "B", auth: false},
+			},
+			results: []string{"A", "B"},
+		}, {
+			name:       "Three validators, one vote and the blocks of the target: it stays",
+			validators: []string{"A", "B", "C"},
+			votes: []testerVote{
+				{fullnode: "A", voted: "C", auth: false},
+				{fullnode: "C", voted: "C", auth: false},
+				{fullnode: "C", voted: "C", auth: false},
+			},
+			results: []string{"A", "B", "C"},
+		}, {
+			name:       "Three validators, a vote of another and the blocks of the target in between: it is dropped",
+			validators: []string{"A", "B", "C"},
+			votes: []testerVote{
+				{fullnode: "A", voted: "C", auth: false},
+				{fullnode: "C", voted: "C", auth: false},
+				{fullnode: "B", voted: "C", auth: false},
+			},
+			results: []string{"A", "B"},
+		}, {
+			name:       "Three validators, the own block of a voter does not take back its vote",
+			validators: []string{"A", "B", "C"},
+			votes: []testerVote{
+				{fullnode: "A", voted: "C", auth: false},
+				{fullnode: "A", voted: "A", auth: false},
+				{fullnode: "B", voted: "B", auth: false},
+				{fullnode: "B", voted: "C", auth: false},
+			},
+			results: []string{"A", "B"},
+		}, {
+			name:       "Four validators, two votes and the blocks of the target and of the voters: it stays",
+			validators: []string{"A", "B", "C", "D"},
+			votes: []testerVote{
+				{fullnode: "A", voted: "D", auth: false},
+				{fullnode: "D", voted: "D", auth: false},
+				{fullnode: "B", voted: "D", auth: false},
+				{fullnode: "D", voted: "D", auth: false},
+				{fullnode: "A", voted: "A", auth: false},
+				{fullnode: "B", voted: "B", auth: false},
+				{fullnode: "C", voted: "C", auth: false},
+			},
+			results: []string{"A", "B", "C", "D"},
+		}, {
+			name:       "Four validators, three votes of others between the blocks of the target: it is dropped",
+			validators: []string{"A", "B", "C", "D"},
+			votes: []testerVote{
+				{fullnode: "A", voted: "D", auth: false},
+				{fullnode: "D", voted: "D", auth: false},
+				{fullnode: "B", voted: "D", auth: false},
+				{fullnode: "D", voted: "D", auth: false},
+				{fullnode: "C", voted: "D", auth: false},
+			},
+			results: []string{"A", "B", "C"},
+		}, {
+			name:       "A vote to drop with a reward address which is no validator is no vote",
+			validators: []string{"A", "B", "C"},
+			votes: []testerVote{
+				{fullnode: "A", voted: "Z", auth: false},
+				{fullnode: "B", voted: "Z", auth: false},
+				{fullnode: "C", voted: "Z", auth: false},
+			},
+			results: []string{"A", "B", "C"},
+		}, {
+			name:       "A checkpoint block with the own address as coinbase starts without votes",
+			epoch:      3,
+			validators: []string{"A", "B", "C"},
+			votes: []testerVote{
+				{fullnode: "A", voted: "C", auth: false},
+				{fullnode: "B", voted: "B", auth: false},
+				{fullnode: "A", voted: "A", auth: false}, // Checkpoint block: the tally is reset
+				{fullnode: "B", voted: "C", auth: false},
+			},
+			results: []string{"A", "B", "C"},
+		}, {
+			name:       "Changes reaching consensus out of bounds (via a deauth) execute on the own block of the target",
+			validators: []string{"A", "B", "C", "D"},
+			votes: []testerVote{
+				{fullnode: "A", voted: "C", auth: false},
+				{fullnode: "B"},
+				{fullnode: "C"},
+				{fullnode: "A", voted: "D", auth: false},
+				{fullnode: "B", voted: "C", auth: false},
+				{fullnode: "C"},
+				{fullnode: "A"},
+				{fullnode: "B", voted: "D", auth: false},
+				{fullnode: "C", voted: "D", auth: false},
+				{fullnode: "A"},
+				{fullnode: "C", voted: "C", auth: false},
+			},
+			results: []string{"A", "B"},
 		}, {
 			name:       "Three validators, two of them deciding to drop the third",
 			validators: []string{"A", "B", "C"},
@@ -354,7 +457,9 @@ func TestVoting(t *testing.T) {
 			db := rawdb.NewMemoryDatabase()
 			genesis.Commit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 
-			config := sport.DefaultConfig
+			// a copy: DefaultConfig is shared, and a case with an epoch changed it for every test after it
+			defaults := *sport.DefaultConfig
+			config := &defaults
 			if tt.epoch != 0 {
 				config.Epoch = tt.epoch
 			}
@@ -465,5 +570,52 @@ func TestSaveAndLoad(t *testing.T) {
 	}
 	if !reflect.DeepEqual(snap.FullnodeSet, snap.FullnodeSet) {
 		t.Errorf("fullnode set mismatch: have %v, want %v", snap1.FullnodeSet, snap.FullnodeSet)
+	}
+}
+
+// A snapshot stored by a node of the release before has the votes of validators against themselves, one for each block
+// they proposed. The next block of such a validator takes the vote back (the rule that a signer has one vote for an address)
+// and casts none, so the old votes are gone and the tally is as the new rule has it (#300).
+func TestOwnBlockTakesBackAStoredSelfVote(t *testing.T) {
+	accounts := newTesterAccountPool()
+	names := []string{"A", "B", "C"}
+	addrs := make([]common.Address, len(names))
+	for i, name := range names {
+		addrs[i] = accounts.address(name)
+	}
+	a, c := addrs[0], addrs[2]
+
+	genesis := &types.Header{Number: big.NewInt(0), Difficulty: defaultDifficulty, MixDigest: types.SportDigest}
+	extra, _ := prepareExtra(genesis, addrs)
+	genesis.Extra = extra
+	snap := newSnapshot(sport.DefaultConfig.Epoch, 0, genesis.Hash(), fullnode.NewFullnodeSet(addrs, sport.DefaultConfig.SpeakerPolicy))
+
+	// the old rule: A voted C out, and C voted itself out with the block it proposed
+	snap.Votes = []*Vote{
+		{Fullnode: a, BlockNum: 1, Address: c, Authorize: false},
+		{Fullnode: c, BlockNum: 2, Address: c, Authorize: false},
+	}
+	snap.Tally = map[common.Address]Tally{c: {Authorize: false, Votes: 2}}
+
+	header := &types.Header{
+		ParentHash: genesis.Hash(), Number: big.NewInt(1), Coinbase: c, Difficulty: defaultDifficulty, MixDigest: types.SportDigest,
+	}
+	header.Extra = append([]byte{}, genesis.Extra...)
+	accounts.sign(header, "C")
+
+	next, err := snap.apply([]*types.Header{header})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the stored tally of C was 2 of 3: the block of C is a touch of C, but it first takes back the vote of C against itself, so
+	// the tally is 1, which is not more than half of three, and C stays
+	if len(next.fullnodes()) != 3 {
+		t.Fatalf("validators: have %d, want 3 (tally %+v, votes %+v)", len(next.fullnodes()), next.Tally, next.Votes)
+	}
+	if got := next.Tally[c]; got.Votes != 1 {
+		t.Fatalf("tally of C: have %+v, want one vote (the one of A)", got)
+	}
+	if len(next.Votes) != 1 || next.Votes[0].Fullnode != a {
+		t.Fatalf("votes: have %+v, want the one of A", next.Votes)
 	}
 }

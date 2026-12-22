@@ -186,7 +186,12 @@ func (s *Snapshot) apply(headers []*types.Header) (*Snapshot, error) {
 		default:
 			return nil, errInvalidVote
 		}
-		if snap.cast(header.Coinbase, authorize) {
+		// A header of a validator whose coinbase is the validator itself and whose nonce is zero is an ordinary block: the miner
+		// writes the node's own address as coinbase (the reward goes there) and a block without a vote has the same zero nonce
+		// as a vote to drop. It is not a vote of the validator to remove itself. A validator is removed by the votes of the
+		// others (#300).
+		ownBlock := !authorize && header.Coinbase == fullnode
+		if !ownBlock && snap.cast(header.Coinbase, authorize) {
 			snap.Votes = append(snap.Votes, &Vote{
 				Fullnode:  fullnode,
 				BlockNum:  number,

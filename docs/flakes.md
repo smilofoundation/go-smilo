@@ -101,6 +101,11 @@ Numbers are failures per runs under load, before and after the fix.
   - The cause is older than the vault wait: it needs a chain which is behind the safety data of the validator (a database restored, a crash which lost the last blocks). A node which waited for its vault is the first test which made it.
   - After the fix 3 of 30 runs failed in the test itself: one network did not start (a port taken by another of the networks run at once) and two waited 90 seconds for 8 blocks of a chain with a validator down. The timer of MonadBFT doubles with every view which fails, and 40 seconds between timeouts were seen, so the chain moved (6 of 8 blocks) and the window was short. The wait is 5 minutes for 4 blocks now.
 
+- `consensus/e2e` `TestAValidatorWhichLosesItsVault/sport` (the `e2e-vault` lane, local gate of `v1.17.11.36`, 2026-12-22: "timed out waiting for block 15 on node 0: at block 14", 110 seconds): the wait for 10 blocks of the three validators which have their manager was 90 seconds.
+  - The chain was not stuck. A round which has the validator without its manager as the speaker is lost (one in four under the lottery of Sport), and the timeout of a round grows with each one which fails: the log of the node has `REACHED MAX ROUNDS` at 10, 12, 14 and 18 seconds one after the other, 8 of them in the 90 seconds, with the head at block 14 at the end.
+  - Alone, the same case passed 3 of 3, in 249, 45 and 109 seconds: the time of the case follows the draws, not the code. The change of that release (`Snapshot.apply`) casts no vote in this test, so it is not in the path. The test had said the same about a later step (5 minutes, because "a full turn of the leaders gets minutes").
+  - Fixed: the wait is `waitForBlockWithin(..., 5*time.Minute)` like that step.
+
 ### Not a hang
 
 - `eth` `TestGraphDiamter`: builds a 1000 node network. 200 seconds alone, 320 for the package, 980 under load. Give the sweep `-timeout 30m`.
