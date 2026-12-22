@@ -215,8 +215,10 @@ func TestAValidatorWhichLosesItsVault(t *testing.T) {
 			})
 			block := waitReceipts(t, others, hash)
 			waiting()
-			// the others decide blocks without it, and it goes on answering
-			waitForBlock(t, others, block+10)
+			// the others decide blocks without it, and it goes on answering. A round which has the validator without its manager as
+			// the speaker (one in four under the lottery of Sport) is lost, and the timeout of a round grows with each one which fails
+			// (10, 12, 14, 18 seconds in a run), so ten blocks can take longer than the 90 seconds of waitForBlock.
+			waitForBlockWithin(t, others, block+10, 5*time.Minute)
 			head, err := blockNumber(lost.client)
 			require.NoError(t, err)
 			require.Less(t, head, block, "it took the block without asking its manager")
