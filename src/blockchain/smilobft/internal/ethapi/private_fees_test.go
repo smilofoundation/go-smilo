@@ -77,9 +77,10 @@ type postCounter struct {
 	posts *int
 }
 
-func (p postCounter) PostRawTransaction([]byte, []string) ([]byte, error) {
+// PostRawTransaction answers the key it was given: a vault which keeps the key of a raw transaction.
+func (p postCounter) PostRawTransaction(key []byte, _ []string) ([]byte, error) {
 	*p.posts++
-	return []byte{1}, nil
+	return key, nil
 }
 
 // eth_sendRawPrivateTransaction sends nothing to the recipients for a transaction which would not be a
@@ -118,9 +119,9 @@ type hashVault struct{ private.BlackboxVault }
 
 var vaultHash = []byte{0xaa, 0xbb}
 
-func (hashVault) Post([]byte, string, []string) ([]byte, error)       { return vaultHash, nil }
-func (hashVault) StoreRaw([]byte, string) ([]byte, error)             { return vaultHash, nil }
-func (hashVault) PostRawTransaction([]byte, []string) ([]byte, error) { return vaultHash, nil }
+func (hashVault) Post([]byte, string, []string) ([]byte, error)             { return vaultHash, nil }
+func (hashVault) StoreRaw([]byte, string) ([]byte, error)                   { return vaultHash, nil }
+func (hashVault) PostRawTransaction(key []byte, _ []string) ([]byte, error) { return key, nil }
 
 // The payload of a private transaction goes to the vault and the transaction has the hash. A request
 // may name the payload "data" or "input": it must not stay in either, the transaction is public.
@@ -231,4 +232,50 @@ func TestResendDoesNotMakeAPrivateTransactionPublic(t *testing.T) {
 	}, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not found")
+}
+
+// otherKeyVault sends the payload under a key of its own, as a vault which makes the payload again does.
+type otherKeyVault struct {
+	private.BlackboxVault
+	posts *int
+}
+
+func (v otherKeyVault) PostRawTransaction([]byte, []string) ([]byte, error) {
+	*v.posts++
+	return []byte{0xde, 0xad}, nil
+}
+
+// The recipients have the payload under the key which the vault answers. When it is not the key of the transaction, no party
+// can read what the transaction runs: it is not sent to the pool.
+func TestSendRawPrivateTransactionNeedsTheVaultToKeepTheKey(t *testing.T) {
+	saved := private.VaultInstance
+	defer func() { private.VaultInstance = saved }()
+	posts := 0
+	b := &sentTxs{backendMock: newBackendMock()}
+	b.config.IsSmilo = true
+	api := &TransactionAPI{b: b}
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+
+	send := func() (common.Hash, error) {
+		tx := types.NewTransaction(0, common.Address{1}, new(big.Int), 100000, new(big.Int), vaultHash)
+		signed, err := types.SignTx(tx, types.HomesteadSigner{}, key)
+		require.NoError(t, err)
+		encoded, err := rlp.EncodeToBytes(signed)
+		require.NoError(t, err)
+		return api.SendRawPrivateTransaction(context.Background(), encoded, PrivateTxArgs{PrivateFor: []string{"key"}})
+	}
+
+	private.VaultInstance = otherKeyVault{posts: &posts}
+	_, err = send()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "dead", "the error shows the key of the vault")
+	assert.Contains(t, err.Error(), "aabb", "and the one of the transaction")
+	assert.Equal(t, 1, posts)
+	assert.Empty(t, b.sent, "nothing was sent to the pool")
+
+	private.VaultInstance = hashVault{}
+	_, err = send()
+	require.NoError(t, err)
+	assert.Len(t, b.sent, 1)
 }

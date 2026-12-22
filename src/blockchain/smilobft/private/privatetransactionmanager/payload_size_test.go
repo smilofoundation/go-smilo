@@ -145,7 +145,8 @@ func TestAPayloadOfTheLargestSizeIsSent(t *testing.T) {
 	assert.False(t, errors.Is(err, ErrPayloadTooLarge), "%v", err)
 	_, err = vault.PostRawTransaction(full, []string{"to"})
 	assert.False(t, errors.Is(err, ErrPayloadTooLarge), "%v", err)
-	assert.Equal(t, 3, f.count(""), "the vault was asked by each of the three")
+	assert.Equal(t, 2, f.count(""), "the vault was asked by Post and StoreRaw")
+	assert.Len(t, f.signedTo, 1, "and by PostRawTransaction")
 }
 
 // Each request of the node has a connection of its own, and the connection is closed with the answer: a node which asks its

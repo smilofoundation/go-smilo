@@ -128,6 +128,15 @@ func (b *BlackboxVault) PostRawTransaction(data []byte, to []string) (out []byte
 	if err != nil {
 		return nil, err
 	}
+	// Asked for every send: the vault can be replaced while the node runs, and an older one would make the payload again
+	// under another key and send that, and no party could read it. A request to the socket of the vault is cheap.
+	version, err := node.Version()
+	if err != nil {
+		return nil, err
+	}
+	if !versionAtLeast(version, MinRawVaultVersion) {
+		return nil, fmt.Errorf("the vault is release %q: a raw private transaction needs Smilo-blackbox %s or later", version, MinRawVaultVersion)
+	}
 	out, err = node.PostDataRawTransaction(data, to)
 	if err != nil {
 		return nil, err

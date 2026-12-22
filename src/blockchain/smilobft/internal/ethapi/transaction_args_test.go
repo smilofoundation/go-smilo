@@ -567,3 +567,29 @@ func (b *backendMock) SubscribeRemovedLogsEvent(ch chan<- core.RemovedLogsEvent)
 }
 
 func (b *backendMock) Engine() consensus.Engine { return nil }
+
+// The transaction which eth_fillTransaction gives back for a private send says chainId 1 (the v of 37), and the documented flow
+// signs it as it is: the chain id of a private transaction is not compared, the one of a public transaction still is.
+func TestAPrivateTransactionIsSignedWithTheChainIDItWasFilledWith(t *testing.T) {
+	b := newBackendMock()
+	b.config.IsSmilo = true
+	chainID := (*hexutil.Big)(big.NewInt(1))
+	gas := hexutil.Uint64(21000)
+	zero := (*hexutil.Big)(new(big.Int))
+	payloadHash := hexutil.Bytes(make([]byte, 64))
+
+	private := TransactionArgs{From: &common.Address{1}, To: &common.Address{2}, Data: &payloadHash, Gas: &gas, GasPrice: zero, ChainID: chainID, PrivateFor: []string{"key"}}
+	if err := private.setDefaults(context.Background(), b); err != nil {
+		t.Fatalf("a private transaction with the chain id of its V: %v", err)
+	}
+	if (*big.Int)(private.ChainID).Cmp(b.config.ChainID) != 0 {
+		t.Fatalf("the chain id is %v, the node's is %v", private.ChainID.ToInt(), b.config.ChainID)
+	}
+
+	public := TransactionArgs{From: &common.Address{1}, To: &common.Address{2}, Gas: &gas, GasPrice: zero, ChainID: chainID}
+	if b.config.ChainID.Cmp(big.NewInt(1)) != 0 {
+		if err := public.setDefaults(context.Background(), b); err == nil {
+			t.Fatal("a public transaction of another chain id was taken")
+		}
+	}
+}
