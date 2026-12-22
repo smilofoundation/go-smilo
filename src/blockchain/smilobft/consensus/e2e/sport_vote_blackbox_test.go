@@ -4,14 +4,20 @@
 package e2e
 
 import (
+	"context"
 	"fmt"
+	"math/big"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/stretchr/testify/require"
 
+	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/ethclient"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
 )
 
@@ -44,8 +50,8 @@ func connectSport(t *testing.T, nodes []*node) {
 	}
 }
 
-// blocksBy counts the blocks from..to of the chain whose coinbase is the address (a block without a vote has its proposer's own
-// address as coinbase).
+// blocksBy counts the blocks from..to of the chain whose coinbase is the address. A block without a vote has its proposer's own
+// address as coinbase, and a block with a vote has the target of the vote: it is not the count of the blocks of a proposer.
 func blocksBy(t *testing.T, n *node, who common.Address, from, to uint64) int {
 	t.Helper()
 	count := 0
@@ -55,6 +61,29 @@ func blocksBy(t *testing.T, n *node, who common.Address, from, to uint64) int {
 		}
 		require.NoError(t, n.client.Call(&block, "eth_getBlockByNumber", hexutil.Uint64(number), false))
 		if block.Miner == who {
+			count++
+		}
+	}
+	return count
+}
+
+// blocksProposedBy counts the blocks from..to which the address signed.
+func blocksProposedBy(t *testing.T, n *node, who common.Address, from, to uint64) int {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client := ethclient.NewClient(n.client)
+	count := 0
+	for number := from; number <= to; number++ {
+		header, err := client.HeaderByNumber(ctx, new(big.Int).SetUint64(number))
+		require.NoError(t, err)
+		extra, err := types.ExtractSportExtra(header)
+		require.NoError(t, err)
+		sealHash, err := rlp.EncodeToBytes(types.SportFilteredHeader(header, false))
+		require.NoError(t, err)
+		key, err := crypto.SigToPub(crypto.Keccak256(crypto.Keccak256(sealHash)), extra.Seal)
+		require.NoError(t, err)
+		if crypto.PubkeyToAddress(*key) == who {
 			count++
 		}
 	}
@@ -99,12 +128,22 @@ func TestSportADropVoteNeedsTheVotesOfOthers(t *testing.T) {
 		}
 		return nil
 	})
+	// the proposers are drawn: go on until D has signed a block, and at least 12 blocks in all
 	start := snap.Number
-	waitForBlock(t, nodes, start+12)
-	snap = sportSnapshotOf(t, nodes[2])
-	require.Len(t, snap.Fullnodes, 4, "D is still a validator with two votes against it, at block %d", snap.Number)
+	proposed := 0
+	for height := start + 6; ; height += 6 {
+		require.True(t, height <= start+120, "D signed no block in %d blocks", height-start)
+		waitForBlock(t, nodes, height)
+		snap = sportSnapshotOf(t, nodes[2])
+		require.Len(t, snap.Fullnodes, 4, "D is still a validator with two votes against it (block %d)", snap.Number)
+		proposed = blocksProposedBy(t, nodes[2], d, start, snap.Number)
+		t.Logf("blocks %d..%d: %d signed by D, tally of D %+v", start, snap.Number, proposed, snap.Tally[d])
+		if proposed > 0 && snap.Number >= start+12 {
+			break
+		}
+	}
+	require.Len(t, snap.Fullnodes, 4, "D is still a validator with two votes against it, after %d blocks of its own (block %d)", proposed, snap.Number)
 	require.Equal(t, 2, snap.Tally[d].Votes, "the blocks of D are not votes")
-	require.True(t, blocksBy(t, nodes[2], d, start, snap.Number) > 0, "D proposed blocks in the window")
 
 	// the third vote removes it
 	require.NoError(t, nodes[2].client.Call(nil, "smilobft_propose", d, false))

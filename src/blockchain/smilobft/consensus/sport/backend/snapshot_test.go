@@ -183,7 +183,7 @@ func TestVoting(t *testing.T) {
 			},
 			results: []string{"A", "B"},
 		}, {
-			name:       "Four validators, two votes and the blocks of the target: it stays, the third vote drops it",
+			name:       "Four validators, two votes and the blocks of the target and of the voters: it stays",
 			validators: []string{"A", "B", "C", "D"},
 			votes: []testerVote{
 				{fullnode: "A", voted: "D", auth: false},
@@ -607,8 +607,8 @@ func TestOwnBlockTakesBackAStoredSelfVote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// the stored tally of C was 2 of 3: the block of C is a touch of C, which executes the stale tally as before, and with the
-	// vote of C taken back there is one vote left, which is not more than half of three
+	// the stored tally of C was 2 of 3: the block of C is a touch of C, but it first takes back the vote of C against itself, so
+	// the tally is 1, which is not more than half of three, and C stays
 	if len(next.fullnodes()) != 3 {
 		t.Fatalf("validators: have %d, want 3 (tally %+v, votes %+v)", len(next.fullnodes()), next.Tally, next.Votes)
 	}

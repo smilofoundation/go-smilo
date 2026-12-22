@@ -75,6 +75,11 @@ func (api *API) Proposals() map[common.Address]bool {
 
 // Propose (clique override) injects a new authorization candidate that the fullnode will attempt to push through.
 func (api *API) Propose(address common.Address, auth bool) {
+	// A header which drops the own address is the header of an ordinary block: it is no vote, and Prepare never writes it (#300).
+	if !auth && address == api.smilo.address {
+		log.Error("Could not propose to drop the own address: a validator can not remove itself, the others vote it out", "address", address)
+		return
+	}
 	api.smilo.candidatesLock.Lock()
 	defer api.smilo.candidatesLock.Unlock()
 

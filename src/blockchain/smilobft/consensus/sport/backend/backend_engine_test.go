@@ -562,3 +562,13 @@ func TestCanVoteFor(t *testing.T) {
 		}
 	}
 }
+
+// A proposal to drop the own address is refused with a log, not kept: Prepare would never write it (#300).
+func TestProposeToDropTheOwnAddressIsRefused(t *testing.T) {
+	_, engine := newBlockChain(4)
+	api := &API{smilo: engine}
+	api.Propose(engine.address, false)
+	if got := api.Proposals(); len(got) != 0 {
+		t.Fatalf("proposals: have %v, want none", got)
+	}
+}
