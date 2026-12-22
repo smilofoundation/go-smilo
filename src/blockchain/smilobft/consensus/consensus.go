@@ -163,6 +163,15 @@ type SyncSlack interface {
 	SyncSlack() uint64
 }
 
+// CertifiedByChild is implemented by the engines whose header holds the certificate of its parent and none of its own (Jolteon,
+// chained HotStuff, MonadBFT, Fast-HotStuff): a block is certified by the header of its child, so a node which does not run the
+// engine (it is not a validator) has a certificate for the parent of the newest block it has, and for no more. The chain makes
+// that parent the head of such a node, and keeps the newest block as a block which is not the head (#302). A validator moves
+// its head with the certificates which it sees, and it answers false.
+type CertifiedByChild interface {
+	CertifiedByChild() bool
+}
+
 // Handler should be implemented is the consensus needs to handle and send peer's message
 type Handler interface {
 	// NewChainHead handles a new head block comes
