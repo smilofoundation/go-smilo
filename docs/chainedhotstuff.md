@@ -121,7 +121,7 @@ The node writes the state of its chain to disk now and then: **use `--gcmode arc
 
 ## What is not done
 
-The first two are open for the whole chained family, with [Jolteon](jolteon.md) (issue #218); the BLS certificates are built for these two engines and not yet for Fast-HotStuff and MonadBFT.
+The first two are open for the whole chained family, with [Jolteon](jolteon.md) (issue #218); the BLS certificates are for these two engines; Fast-HotStuff and MonadBFT have certificates of other types and their own issues (#212, #221).
 
 - **BLS aggregate certificates for a running chain.** A chain has them from its genesis (see above) or never; the basic [HotStuff](hotstuff.md) engine can switch at a block.
 - **No change of the validators.** The validators of the genesis are the network for good.
