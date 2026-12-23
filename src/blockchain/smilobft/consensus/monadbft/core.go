@@ -33,6 +33,7 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
 
+	"go-smilo/src/blockchain/smilobft/consensus/relay"
 	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
@@ -49,6 +50,9 @@ const (
 	msgNE               = 8  // a no-endorsement
 	msgGetBlock         = 9  // the hash of a block which the sender is missing
 	msgBlock            = 10 // the answer
+	// msgSignedRequest is a request of the leader of the next view which is signed, for a network with a relay (Config.Relay): the
+	// request which a validator passes on has to say who made it
+	msgSignedRequest = 11
 )
 
 const (
@@ -77,6 +81,10 @@ type Host interface {
 	Sign(hash common.Hash) ([]byte, error)
 	Send(to common.Address, payload []byte) error
 	Broadcast(payload []byte) error
+	// IsPeer tells whether a validator is a peer of this node, and Forward sends a payload to the validators which are,
+	// except the ones named: both are for a network in which the validators are not all peers of each other (Config.Relay).
+	IsPeer(to common.Address) bool
+	Forward(payload []byte, except ...common.Address) error
 	// GetBlock returns a block the node has, in the chain or not. StoreBlock checks it (the header rules, the execution) and keeps it
 	// without making it the head; idempotent.
 	GetBlock(hash common.Hash) *types.Block
@@ -98,6 +106,9 @@ type Config struct {
 	RoundTimeout time.Duration
 	MaxDrift     time.Duration
 	Now          func() time.Time
+	// Relay makes the validator pass on what it has checked of the others and send what has to reach one validator through its
+	// peers when that validator is not one: for a network whose validators are not all peers of each other (relay.go).
+	Relay bool
 }
 
 // safety is what is written to disk: what the validator promised.
@@ -221,6 +232,9 @@ type Core struct {
 	wanted   map[common.Hash]struct{}
 	wantQC   *types.MonadQC
 	verified map[common.Hash]struct{}
+	gate     *relay.Gate            // what was passed on (Config.Relay)
+	in       *inbound               // the message which is being handled, for the relay
+	expected map[common.Hash]uint64 // the blocks which a request which was passed on asks for, with the view of its TC
 	timer    *time.Timer
 	changed  chan struct{}
 }
@@ -235,6 +249,7 @@ func NewCore(be Host, cfg Config) *Core {
 		timeouts: map[uint64]map[common.Address]*timeoutMsg{}, seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*proposalMsg{},
 		asked: map[common.Hash]time.Time{}, served: map[servedKey]time.Time{}, reqs: map[reqKey]struct{}{}, wanted: map[common.Hash]struct{}{},
 		verified: map[common.Hash]struct{}{}, changed: make(chan struct{}),
+		gate: relay.New(relayAgain(cfg)), expected: map[common.Hash]uint64{},
 	}
 }
 
@@ -495,6 +510,8 @@ func (c *Core) HandleMessage(from common.Address, payload []byte) error {
 	if !c.isValidator(from) {
 		return errNotMember
 	}
+	c.in = &inbound{from: from, payload: payload}
+	defer func() { c.in = nil }()
 	decode := func(v interface{}) error {
 		if err := rlp.DecodeBytes(env.Data, v); err != nil {
 			return errBadMessage
@@ -540,13 +557,21 @@ func (c *Core) HandleMessage(from common.Address, payload []byte) error {
 		if reproposal.CheckBody(&b) != nil {
 			return errBadMessage
 		}
+		c.passResponseLocked(&b)
 		c.onProposalResponseLocked(from, &b)
 	case msgNE:
 		var ne neMsg
 		if err := decode(&ne); err != nil {
 			return err
 		}
+		c.passNELocked(&ne)
 		return c.onNELocked(from, &ne)
+	case msgSignedRequest:
+		var rm requestMsg
+		if !c.cfg.Relay || decode(&rm) != nil {
+			return errBadMessage
+		}
+		return c.onSignedRequestLocked(from, &rm)
 	case msgGetBlock:
 		var h common.Hash
 		if err := decode(&h); err != nil {
@@ -609,7 +634,7 @@ func (c *Core) requestLocked(from common.Address, hash common.Hash) {
 		c.asked = map[common.Hash]time.Time{}
 	}
 	c.asked[hash] = time.Now()
-	if from == c.addr || !c.isValidator(from) {
+	if from == c.addr || !c.isValidator(from) || c.cfg.Relay { // with a relay the validator which passed the message on may not have the block
 		c.broadcastLocked(msgGetBlock, hash)
 		return
 	}
@@ -824,7 +849,7 @@ func (c *Core) validProposalLocked(p *proposalMsg, e *types.MonadExtra) error {
 }
 
 func (c *Core) onProposalLocked(from common.Address, p *proposalMsg) error {
-	if p.View < c.view || p.View > c.view+maxAhead || from != c.leader(p.View) {
+	if p.View < c.view || p.View > c.view+maxAhead || (!c.cfg.Relay && from != c.leader(p.View)) {
 		return nil
 	}
 	_, e, ok := blockView(p.Block)
@@ -843,6 +868,7 @@ func (c *Core) onProposalLocked(from common.Address, p *proposalMsg) error {
 		c.seen = map[common.Hash]struct{}{}
 	}
 	c.seen[id] = struct{}{}
+	c.passOnLocked(c.leader(p.View), msgProposal, p.View)
 	if c.be.GetBlock(p.Block.ParentHash()) == nil {
 		if len(c.pending) < maxPending {
 			c.pending[id] = p
@@ -886,11 +912,7 @@ func (c *Core) handleProposalLocked(from common.Address, p *proposalMsg, e *type
 		c.logger.Error("Safety data not saved, no vote", "err", err)
 		return
 	}
-	v := &voteMsg{View: c.view, BlockHash: tip.Header.Hash(), Sig: sig}
-	c.sendLocked(c.leader(c.view), msgVote, v)
-	if c.leader(c.view+1) != c.leader(c.view) {
-		c.sendLocked(c.leader(c.view+1), msgVote, v)
-	}
+	c.sendVoteLocked(&voteMsg{View: c.view, BlockHash: tip.Header.Hash(), Sig: sig})
 }
 
 // tipForVote is GetTip: the tip of a fresh proposal, the high tip of the TC of a proposal again.
@@ -954,20 +976,24 @@ func (c *Core) retryLocked(from common.Address) {
 // Votes, timeouts, certificates.
 
 func (c *Core) onVoteLocked(from common.Address, v *voteMsg) error {
-	if c.leader(v.View+1) != c.addr || v.View < c.view || v.View > c.view+maxAhead || v.View <= c.highQC.View {
+	if c.leader(v.View+1) != c.addr {
+		c.passVoteLocked(v)
+		return nil
+	}
+	if v.View < c.view || v.View > c.view+maxAhead || v.View <= c.highQC.View {
 		return nil
 	}
 	signer, err := types.JolteonRecover(types.MonadVoteHash(v.View, v.BlockHash), v.Sig)
-	if err != nil || signer != from {
+	if err != nil || !c.isAuthor(signer, from) {
 		return fmt.Errorf("monadbft: a vote which is not the sender's")
 	}
-	if _, dup := c.voters[v.View][from]; dup {
+	if _, dup := c.voters[v.View][signer]; dup {
 		return nil
 	}
 	if c.voters[v.View] == nil {
 		c.voters[v.View] = map[common.Address]struct{}{}
 	}
-	c.voters[v.View][from] = struct{}{}
+	c.voters[v.View][signer] = struct{}{}
 	id := types.MonadProposalID(v.BlockHash, v.View)
 	set := c.votes[id]
 	if set == nil {
@@ -975,7 +1001,7 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) error {
 		c.votes[id] = set
 		c.voteView[id] = v.View
 	}
-	set[from] = v.Sig
+	set[signer] = v.Sig
 	if len(set) < c.q {
 		return nil
 	}
@@ -1075,7 +1101,7 @@ func (c *Core) recoverLocked(tc *types.MonadTC) {
 		return
 	}
 	c.rec = &recovery{tc: tc, nes: map[common.Address][]byte{}, requested: map[common.Address]bool{}}
-	c.broadcastLocked(msgNERequest, tc)
+	c.askLocked(common.Address{}, msgNERequest, tc)
 	c.requestBatchLocked()
 	// the leader is one of the 2f+1: its own no-endorsement counts, if the rule allows it
 	if ne := c.makeNELocked(tc); ne != nil {
@@ -1100,7 +1126,7 @@ func (c *Core) requestBatchLocked() {
 			}
 			r.requested[v] = true
 			asked++
-			c.sendLocked(v, msgProposalRequest, r.tc)
+			c.askLocked(v, msgProposalRequest, r.tc)
 		}
 	}
 	interval := c.cfg.RoundTimeout / 2
@@ -1146,13 +1172,14 @@ func (c *Core) onNELocked(from common.Address, ne *neMsg) error {
 	if r == nil || ne.View != r.tc.View+1 || ne.QCView != tipQCView(r.tc.HighTip) {
 		return nil
 	}
-	if signer, err := types.JolteonRecover(types.MonadNEHash(c.genesis, ne.View, ne.QCView), ne.Sig); err != nil || signer != from {
+	signer, err := types.JolteonRecover(types.MonadNEHash(c.genesis, ne.View, ne.QCView), ne.Sig)
+	if err != nil || !c.isAuthor(signer, from) {
 		return fmt.Errorf("monadbft: a no-endorsement which is not the sender's")
 	}
-	if _, dup := r.nes[from]; dup {
+	if _, dup := r.nes[signer]; dup {
 		return nil
 	}
-	r.nes[from] = ne.Sig
+	r.nes[signer] = ne.Sig
 	if len(r.nes) < c.q || c.proposed >= c.view {
 		return nil
 	}
@@ -1200,11 +1227,11 @@ func (c *Core) onRequestLocked(from common.Address, code uint8, tc *types.MonadT
 	switch code {
 	case msgProposalRequest:
 		if b := c.be.GetBlock(tc.HighTip.Header.Hash()); b != nil {
-			c.sendLocked(from, msgProposalResponse, b)
+			c.answerLocked(from, msgProposalResponse, b)
 		}
 	case msgNERequest:
 		if ne := c.makeNELocked(tc); ne != nil {
-			c.sendLocked(from, msgNE, ne)
+			c.answerLocked(from, msgNE, ne)
 		}
 	}
 	return nil
@@ -1284,66 +1311,74 @@ func (c *Core) timeoutLocked() {
 	c.armTimerLocked()
 }
 
-// validTimeoutLocked is ValidTimeoutMessage.
-func (c *Core) validTimeoutLocked(from common.Address, m *timeoutMsg) error {
+// validTimeoutLocked is ValidTimeoutMessage. It gives the validator which signed the timeout: the peer it came from, or with a
+// relay any validator.
+func (c *Core) validTimeoutLocked(from common.Address, m *timeoutMsg) (common.Address, error) {
 	switch {
 	case m.LastQC != nil && m.LastTC == nil:
 		if m.LastQC.View+1 != m.View {
-			return errors.New("the certificate is not of the view before")
+			return common.Address{}, errors.New("the certificate is not of the view before")
 		}
 		if err := c.verifyQC(m.LastQC); err != nil {
-			return err
+			return common.Address{}, err
 		}
 	case m.LastTC != nil && m.LastQC == nil:
 		if m.LastTC.View+1 != m.View {
-			return errors.New("the certificate is not of the view before")
+			return common.Address{}, errors.New("the certificate is not of the view before")
 		}
 		if err := c.verifyTC(m.LastTC); err != nil {
-			return err
+			return common.Address{}, err
 		}
 	default:
-		return errors.New("one certificate of the view before")
+		return common.Address{}, errors.New("one certificate of the view before")
 	}
 	if (m.Tip == nil) == (m.QC == nil) {
-		return errors.New("a tip or a QC, one of them")
+		return common.Address{}, errors.New("a tip or a QC, one of them")
 	}
 	if m.Tip != nil {
-		if signer, err := types.JolteonRecover(types.MonadVoteHash(m.View, m.Tip.Header.Hash()), m.TipVote); err != nil || signer != from {
-			return errors.New("the tip vote is not the sender's")
+		signer, err := types.JolteonRecover(types.MonadVoteHash(m.View, m.Tip.Header.Hash()), m.TipVote)
+		if err != nil || !c.isAuthor(signer, from) {
+			return common.Address{}, errors.New("the tip vote is not the sender's")
 		}
 		if m.Tip.View > m.View {
-			return errors.New("a tip of a later view")
+			return common.Address{}, errors.New("a tip of a later view")
 		}
 		if err := c.verifyTip(m.Tip); err != nil {
-			return err
+			return common.Address{}, err
 		}
-		if signer, err := types.JolteonRecover(types.MonadTimeoutHash(c.genesis, m.View, m.Tip.View, tipQCView(m.Tip)), m.Sig); err != nil || signer != from {
-			return errors.New("the timeout is not signed by the sender")
+		if again, err := types.JolteonRecover(types.MonadTimeoutHash(c.genesis, m.View, m.Tip.View, tipQCView(m.Tip)), m.Sig); err != nil || again != signer {
+			return common.Address{}, errors.New("the timeout is not signed by the sender")
 		}
-		return nil
+		return signer, nil
 	}
 	if m.QC.View >= m.View {
-		return errors.New("a QC of a later view")
+		return common.Address{}, errors.New("a QC of a later view")
 	}
 	if err := c.verifyQC(m.QC); err != nil {
-		return err
+		return common.Address{}, err
 	}
-	if signer, err := types.JolteonRecover(types.MonadTimeoutHash(c.genesis, m.View, 0, m.QC.View), m.Sig); err != nil || signer != from {
-		return errors.New("the timeout is not signed by the sender")
+	signer, err := types.JolteonRecover(types.MonadTimeoutHash(c.genesis, m.View, 0, m.QC.View), m.Sig)
+	if err != nil || !c.isAuthor(signer, from) {
+		return common.Address{}, errors.New("the timeout is not signed by the sender")
 	}
-	return nil
+	return signer, nil
 }
 
 func (c *Core) onTimeoutMsgLocked(from common.Address, m *timeoutMsg) error {
 	if m.View < c.view {
 		return nil
 	}
-	if old := c.timeouts[m.View][from]; old != nil {
+	if old := c.timeouts[m.View][from]; old != nil && !c.cfg.Relay {
 		return nil
 	}
-	if err := c.validTimeoutLocked(from, m); err != nil {
+	signer, err := c.validTimeoutLocked(from, m)
+	if err != nil {
 		c.logger.Debug("A timeout which is not valid", "err", err)
 		return err
+	}
+	c.passOnLocked(signer, msgTimeout, m.View)
+	if old := c.timeouts[m.View][signer]; old != nil {
+		return nil // with a relay the signer is known only now
 	}
 	// The certificates prove themselves, however far ahead they are: a validator which was away follows them. Only what is
 	// kept for a certificate of our own is bounded: else one which is more than maxAhead behind would drop the very messages
@@ -1373,7 +1408,7 @@ func (c *Core) onTimeoutMsgLocked(from common.Address, m *timeoutMsg) error {
 	if c.timeouts[m.View] == nil {
 		c.timeouts[m.View] = map[common.Address]*timeoutMsg{}
 	}
-	c.timeouts[m.View][from] = m
+	c.timeouts[m.View][signer] = m
 	// f+1 validators which timed out in a view of this one or above make this one time out
 	if c.timedOut < c.view {
 		seen := map[common.Address]bool{}
@@ -1455,6 +1490,7 @@ func (c *Core) onTCLocked(from common.Address, tc *types.MonadTC) error {
 	if err := c.verifyTC(tc); err != nil {
 		return fmt.Errorf("monadbft: a TC which does not hold: %w", err)
 	}
+	c.passOnLocked(common.Address{}, msgTC, tc.View) // a certificate proves itself: it has no signer
 	if c.timedOut < tc.View && c.timeouts[tc.View][c.addr] == nil {
 		c.broadcastLocked(msgTC, tc)
 	}

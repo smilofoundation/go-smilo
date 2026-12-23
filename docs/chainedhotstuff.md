@@ -29,8 +29,9 @@
 - `block-period`: the least number of seconds between two blocks (default 1).
 - `round-timeout`: how long a round may take on top of the block period, in milliseconds (default 2000). Each round in a row without a QC doubles the wait, up to 60 seconds.
 - The timer of a round also doubles for each time four rounds per validator pass without a commit (up to the same 60 seconds): a round which needs a little more than the timer would else time out every other time, and no rounds in a row would be certified.
+- `relay` (optional, default false): the validators pass messages on, for a network which is not a full mesh.
 - `mixHash` must be the digest above. `extraData` is 32 bytes of vanity.
-- Every validator starts with `--mine` and its key as the node key. **Run every validator with `--gcmode archive`** (see "Crash and restart"). The validators have to be peers of each other (static or trusted peers): the votes go to one validator, and the timeouts to all.
+- Every validator starts with `--mine` and its key as the node key. **Run every validator with `--gcmode archive`** (see "Crash and restart"). The validators have to be peers of each other (static or trusted peers): the votes go to one validator, and the timeouts to all. With `"relay": true` they need only be connected through each other (see "A partial mesh of validators").
 - The messages go over the capability `chainedhotstuff/1`. The safety data is the file `chainedhotstuff-safety` in the data directory: do not delete it.
 
 ## How it works
@@ -62,14 +63,26 @@ A validator which was away gets the blocks it missed from the sync of the node (
 
 The node writes the state of its chain to disk now and then: **use `--gcmode archive`**, else a crash can bring the head back (see [Jolteon](jolteon.md), "Crash and restart").
 
+## A partial mesh of validators
+
+**TLDR:** by default every validator has to be a peer of every other one. With `"relay": true` in the `chainedhotstuff` section of the genesis the validators need only be connected through each other (a line, a ring, a star), as with the basic [HotStuff](hotstuff.md) engine, and it costs more messages. The key is in the genesis, so every validator of the chain has it.
+
+- **Without the key** nothing is passed on: a vote goes to the leader of the next round, and a proposal and a timeout to every validator. A validator which is not a peer of the one a message is for never gets it.
+- **With the key** a validator passes on what it has checked. The signature of the sender is in the message (a vote and a timeout are signed, a proposal is sealed by its leader, a certificate proves itself), so passing on cannot forge it, and a message counts for the validator which signed it, not for the peer which delivered it. A signature of a key which is not a validator counts for nothing, whoever delivers it.
+  - A proposal and a timeout which were checked are sent on to the peers, except the one they came from and the validator which signed them. Once for each message: the same one again only after a round timeout (a validator sends its timeout again when a link was down). Only for rounds from the one before the current to eight ahead, at most 64 different messages of one kind of one validator in a round, and at most 32 MiB of them: the count and the bytes are kept for each validator and kind, so a faulty leader with many big proposals cannot stop the votes and timeouts of its round from being passed on. A message which no validator signed (a certificate, an answer) is bounded by its bytes only.
+  - A vote whose leader (of the next round) is not a peer is sent to all the peers; the one which gets it sends it to the leader when it is a peer, else on to its peers.
+  - A proposal of the leader which another validator delivers is taken: the seal says who made the block. A request for a block goes to all the peers, as the validator which passed the message on may not have the block.
+- **The cost.** In a full mesh the key adds up to `(N-1)(N-2)` copies of every proposal, with its block, and of the timeouts: use it when the mesh is not full. Each hop adds a delay. The validators must be static or trusted peers of the ones they pass messages to (the peer dropper), and a message goes to validators only: a sentry node in between does not pass it on.
+- **Do not switch it on or off on a running chain** by changing the config of a node: validators with and without the key do not agree on who may send a message (one refuses what the other passes on; in MonadBFT a node without the key answers a message of code 11 or a vote of a peer which is not the signer with an error, which drops the peer). Start the chain with it, on every validator.
+- The check of the signer is why the key is in the genesis: a node without it keeps the old rules, which refuse a message whose signer is not the peer.
+
 ## What is not done
 
-The first four are open for the whole chained family, with [Jolteon](jolteon.md) (issue #218).
+The first three are open for the whole chained family, with [Jolteon](jolteon.md) (issue #218).
 
 - **BLS aggregate QCs.** A QC is the list of the signatures, as large as the quorum. The basic [HotStuff](hotstuff.md) engine has BLS certificates, this one does not.
 - **No change of the validators.** The validators of the genesis are the network for good.
 - **Accountability.** Nothing checks for a validator which signed two blocks in a round.
-- **A partial mesh of validators.** The engine passes no message on (the basic [HotStuff](hotstuff.md) engine does): every validator has to be a peer of every other one.
 - A block holds at most 7 MiB of transactions (the miner's rule, as in go-ethereum; a proposal is one message of at most 10 MiB). A validator does not vote for a block whose time is more than ten rounds ahead of its clock.
 - Not tested with a power loss during a write of the safety file. No external review.
 
@@ -77,6 +90,7 @@ The first four are open for the whole chained family, with [Jolteon](jolteon.md)
 
 - `consensus/chainedhotstuff`: the tests of Jolteon's core on these rules (networks of 1, 4, 5 and 7 validators, stopped validators, restarts, the timeouts, the votes, the header rules, a real blockchain), and the rules of HotStuff one at a time: the lock (a fork below it, a child of the locked block, another block of the round of the lock, the lock taken from an older certificate and kept over a restart and written with the vote), the 3-chain with gaps in the rounds, commits with one of four validators stopped.
 - `consensus/e2e` (`make test-e2e`): four `geth` processes with a private transaction manager: blocks, public and private transactions, the leader of every round, the QC of every block, a `finalized` block, one validator down (blocks are still committed), two down (the chain stops).
+- **The relay** (`relay_test.go`, `backend_relay_test.go`, `consensus/relay`): lines, stars and rings of 4 and 7 validators decide with the key and a line of 4 does not without it; a ring of 7 with a validator cut off goes on through the timeouts and the TC; a proposal is passed on once, only after it was checked, and only the leader's is taken from another peer; a vote goes to the leader or through the peers, once; a vote of a key which is not a validator never makes a QC; a timeout which a peer sends back as this validator's own with another QC is checked; the bounds of the gate (rounds, count, bytes, table). On real processes: `TestChainedFamilyPartialMesh` (`make test-e2e`), four validators in a line with the key.
 - **The test plan of #216**, in `consensus/chainedhotstuff` unless said (the same as for [HotStuff](hotstuff.md#tests)):
   - *Golden vectors* (`golden_test.go`, `core/types/hotstuff_golden_test.go`): the bytes of every message and of the safety record, the QC, the TC, the header and its hash of fixed keys, made on `v1.17.11.24` and unchanged since.
   - *Fuzz tests* (`fuzz_test.go`): `FuzzMessages` gives the core sequences of messages of all five codes from any validator (the seeds include a leader which signs two blocks in one round); the round never goes back, a validator votes once in a round and never in a round of its last timeout. 2 minutes (430,000 runs) with no finding; removing the check "one vote per round" is found by the seed of the equivocating leader. `FuzzMessageEncoding`, and for the types `FuzzJolteonExtra`, `FuzzJolteonCertificates`, `FuzzJolteonRecover`.

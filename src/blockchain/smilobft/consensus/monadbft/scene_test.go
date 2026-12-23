@@ -45,6 +45,46 @@ type recorder struct {
 	*fakeHost
 	mu2  sync.Mutex
 	sent []sent
+	// the relay: the validators which are peers, and what was passed on
+	peers map[common.Address]bool
+	fwd   []forwarded
+}
+
+type forwarded struct {
+	code   uint8
+	except []common.Address
+	raw    []byte
+}
+
+func (r *recorder) IsPeer(to common.Address) bool {
+	r.mu2.Lock()
+	defer r.mu2.Unlock()
+	return r.peers[to]
+}
+
+func (r *recorder) Forward(payload []byte, except ...common.Address) error {
+	var env envelope
+	_ = rlp.DecodeBytes(payload, &env)
+	r.mu2.Lock()
+	r.fwd = append(r.fwd, forwarded{env.Code, except, payload})
+	r.mu2.Unlock()
+	return nil
+}
+
+// passedOn is what was passed on, of the code, and forgets it.
+func (r *recorder) passedOn(code uint8) []forwarded {
+	r.mu2.Lock()
+	defer r.mu2.Unlock()
+	var out, rest []forwarded
+	for _, f := range r.fwd {
+		if f.code == code {
+			out = append(out, f)
+		} else {
+			rest = append(rest, f)
+		}
+	}
+	r.fwd = rest
+	return out
 }
 
 func (r *recorder) Send(to common.Address, payload []byte) error {

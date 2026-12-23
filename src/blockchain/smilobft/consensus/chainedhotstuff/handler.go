@@ -56,6 +56,9 @@ func (b *Backend) SetBroadcaster(broadcaster consensus.Broadcaster) {
 	b.mu.Lock()
 	b.broadcaster = broadcaster
 	b.mu.Unlock()
+	b.bmu.Lock()
+	b.peerFinder = broadcaster
+	b.bmu.Unlock()
 }
 
 // SetEnqueuer implements consensus.Handler: the engine puts the blocks in the chain itself.

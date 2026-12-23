@@ -32,6 +32,7 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
 
+	"go-smilo/src/blockchain/smilobft/consensus/relay"
 	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
@@ -79,6 +80,10 @@ type Host interface {
 	// Send sends a payload to one validator; Broadcast to all the others. They must not block for long.
 	Send(to common.Address, payload []byte) error
 	Broadcast(payload []byte) error
+	// IsPeer tells whether a validator is a peer of this node, and Forward sends a payload to the validators which are,
+	// except the ones named: both are for a network in which the validators are not all peers of each other (Config.Relay).
+	IsPeer(to common.Address) bool
+	Forward(payload []byte, except ...common.Address) error
 	// GetBlock returns a block the node has, in the chain or not. StoreBlock checks the block (the header rules, the
 	// execution) and keeps it without making it the head; it is idempotent.
 	GetBlock(hash common.Hash) *types.Block
@@ -101,6 +106,9 @@ type Config struct {
 	MaxDrift time.Duration
 	// Now is the clock (nil: time.Now), for the tests.
 	Now func() time.Time
+	// Relay makes the validator pass on what it has checked of the others and send a vote which cannot go to the leader
+	// directly through its peers: for a network whose validators are not all peers of each other (relay.go).
+	Relay bool
 }
 
 // safety is what is written to disk: what the validator promised.
@@ -184,6 +192,8 @@ type Core struct {
 	wanted   map[common.Hash]struct{}     // the blocks which were asked for, and are taken when they come
 	asked    map[common.Hash]time.Time
 	verified map[common.Hash]struct{}
+	gate     *relay.Gate // what was passed on (Config.Relay)
+	in       *inbound    // the message which is being handled, for the relay
 	timer    *time.Timer
 	roundCh  chan struct{}
 }
@@ -196,7 +206,7 @@ func NewCore(be Host, cfg Config) *Core {
 		logger: log.New("engine", "fasthotstuff", "validator", be.Address()),
 		votes:  map[voteKey]map[common.Address][]byte{}, voted: map[uint64]map[common.Address]struct{}{}, served: map[servedKey]time.Time{}, timeouts: map[uint64]map[common.Address]*timeoutMsg{},
 		wanted: map[common.Hash]struct{}{}, seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*types.Block{}, asked: map[common.Hash]time.Time{},
-		verified: map[common.Hash]struct{}{}, roundCh: make(chan struct{}),
+		verified: map[common.Hash]struct{}{}, gate: relay.New(relayAgain(cfg)), roundCh: make(chan struct{}),
 	}
 }
 
@@ -429,6 +439,8 @@ func (c *Core) HandleMessage(from common.Address, payload []byte) error {
 	if !c.isValidator(from) {
 		return errNotMember
 	}
+	c.in = &inbound{from: from, payload: payload}
+	defer func() { c.in = nil }()
 	switch env.Code {
 	case msgProposal:
 		var b types.Block
@@ -497,6 +509,13 @@ func (c *Core) sendLocked(to common.Address, code uint8, v interface{}) {
 		go func() { _ = c.HandleMessage(c.addr, data) }()
 		return
 	}
+	if c.cfg.Relay && (code == msgVote || code == msgTimeout) && !c.be.IsPeer(to) {
+		// not a peer: the peers pass it on towards the validator (relay.go)
+		if err := c.be.Forward(data); err != nil {
+			c.logger.Trace("Message not passed on", "to", to, "err", err)
+		}
+		return
+	}
 	if err := c.be.Send(to, data); err != nil {
 		c.logger.Trace("Message not sent", "to", to, "err", err)
 	}
@@ -525,7 +544,7 @@ func (c *Core) requestLocked(from common.Address, hash common.Hash) {
 		c.asked = map[common.Hash]time.Time{}
 	}
 	c.asked[hash] = time.Now()
-	if from == c.addr || !c.isValidator(from) {
+	if from == c.addr || !c.isValidator(from) || c.cfg.Relay { // with a relay the validator which passed the message on may not have the block
 		c.broadcastLocked(msgGetBlock, hash)
 		return
 	}
@@ -699,7 +718,7 @@ func (c *Core) onProposalLocked(from common.Address, b *types.Block) {
 		return
 	}
 	leader := c.leader(e.Round)
-	if from != leader || b.Coinbase() != leader {
+	if (!c.cfg.Relay && from != leader) || b.Coinbase() != leader {
 		return
 	}
 	if signer, err := types.FastHotStuffSigner(b.Header()); err != nil || signer != leader {
@@ -715,6 +734,7 @@ func (c *Core) onProposalLocked(from common.Address, b *types.Block) {
 		c.seen = map[common.Hash]struct{}{}
 	}
 	c.seen[hash] = struct{}{}
+	c.passOnLocked(leader, msgProposal, e.Round)
 
 	if c.be.GetBlock(b.ParentHash()) == nil {
 		if len(c.pending) < maxPending {
@@ -829,28 +849,32 @@ func (c *Core) retryLocked(from common.Address) {
 // Votes and timeouts.
 
 func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
-	if c.leader(v.Round+1) != c.addr || v.Round+1 < c.round || v.Round > c.round+maxAhead || v.Round <= c.qcHigh.Round {
+	if c.leader(v.Round+1) != c.addr {
+		c.passVoteLocked(v)
+		return
+	}
+	if v.Round+1 < c.round || v.Round > c.round+maxAhead || v.Round <= c.qcHigh.Round {
 		return
 	}
 	signer, err := types.FastHotStuffRecover(types.FastHotStuffVoteHash(v.Round, v.Hash), v.Sig)
-	if err != nil || signer != from {
+	if err != nil || !c.isAuthor(signer, from) {
 		return
 	}
 	// one vote of a validator in a round counts, whatever the block: more would let one validator fill the table
-	if _, dup := c.voted[v.Round][from]; dup {
+	if _, dup := c.voted[v.Round][signer]; dup {
 		return
 	}
 	if c.voted[v.Round] == nil {
 		c.voted[v.Round] = map[common.Address]struct{}{}
 	}
-	c.voted[v.Round][from] = struct{}{}
+	c.voted[v.Round][signer] = struct{}{}
 	key := voteKey{v.Round, v.Hash}
 	set := c.votes[key]
 	if set == nil {
 		set = map[common.Address][]byte{}
 		c.votes[key] = set
 	}
-	set[from] = v.Sig
+	set[signer] = v.Sig
 	if len(set) < c.q {
 		return
 	}
@@ -930,11 +954,18 @@ func (c *Core) onTimeoutLocked(from common.Address, t *timeoutMsg) {
 	if t.Round < c.round || t.HighQC == nil || t.HighQC.Round >= t.Round {
 		return
 	}
-	if signer, err := types.FastHotStuffRecover(types.FastHotStuffTimeoutHash(c.genesis, t.Round, t.HighQC.Round), t.Sig); err != nil || signer != from {
+	signer, err := types.FastHotStuffRecover(types.FastHotStuffTimeoutHash(c.genesis, t.Round, t.HighQC.Round), t.Sig)
+	if err != nil || !c.isAuthor(signer, from) {
 		return
 	}
+	// from is the peer: only a call of this validator itself (from == c.addr) is not checked, never a message of a peer
+	// which has the signature of this validator
 	if from != c.addr && c.verifyQC(t.HighQC) != nil {
 		return
+	}
+	// the TC which the timeout carries is not signed by its validator: it is checked before the timeout is passed on
+	if t.TC == nil || c.verifyTC(t.TC) == nil {
+		c.passOnLocked(signer, msgTimeout, t.Round)
 	}
 	// The certificates prove themselves, however far ahead they are: a validator which was away follows them. Only what is
 	// kept for a certificate of our own is bounded: else one which is more than maxAhead behind would drop the very messages
@@ -953,10 +984,10 @@ func (c *Core) onTimeoutLocked(from common.Address, t *timeoutMsg) {
 		set = map[common.Address]*timeoutMsg{}
 		c.timeouts[t.Round] = set
 	}
-	if old, ok := set[from]; ok && old.HighQC.Round >= t.HighQC.Round {
+	if old, ok := set[signer]; ok && old.HighQC.Round >= t.HighQC.Round {
 		return
 	}
-	set[from] = t
+	set[signer] = t
 	// f+1 validators which timed out in a round of this one or above make this one time out
 	if c.lastTimeout < c.round {
 		count := 0
