@@ -17,6 +17,7 @@
 package chainedhotstuff
 
 import (
+	"crypto/ecdsa"
 	"math/big"
 	"sync"
 	"testing"
@@ -81,7 +82,7 @@ func (r *recorder) take(code uint8) []sent {
 
 // scene is a network of n validators which the test plays: validator 0 is the core under test.
 type scene struct {
-	t   *testing.T
+	t   testing.TB
 	h   *hub
 	rec *recorder
 	c   *Core
@@ -89,8 +90,13 @@ type scene struct {
 	byRound map[uint64]*types.Block
 }
 
-func newScene(t *testing.T, n int) *scene {
-	h := newNetwork(t, n)
+func newScene(t testing.TB, n int) *scene {
+	return newSceneKeys(t, n, nil)
+}
+
+// newSceneKeys is a scene with the keys of keyOf (see newNetworkKeys).
+func newSceneKeys(t testing.TB, n int, keyOf func(i int) *ecdsa.PrivateKey) *scene {
+	h := newNetworkKeys(t, n, keyOf)
 	rec := &recorder{fakeHost: h.hosts[0]}
 	c := NewCore(rec, Config{BlockPeriod: 0, RoundTimeout: time.Hour})
 	require.NoError(t, c.Start(h.genesis))

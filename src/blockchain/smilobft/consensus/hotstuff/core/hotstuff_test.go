@@ -18,6 +18,7 @@ package core
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"errors"
 	"math/big"
 	"sort"
@@ -239,14 +240,19 @@ func TestProposalWhichDoesNotVerifyCostsOneView(t *testing.T) {
 // the rules one by one, on a core which is not running
 
 type fixture struct {
-	t   *testing.T
+	t   testing.TB
 	sys *testSystem
 	c   *core // validator 0, at height 1
 }
 
 // newFixture is a core at height 1 in the view v, its validator set made, nothing voted.
-func newFixture(t *testing.T, n int, v int64) *fixture {
-	sys := newTestSystem(n, 60000)
+func newFixture(t testing.TB, n int, v int64) *fixture {
+	return newFixtureKeys(t, n, v, nil)
+}
+
+// newFixtureKeys is a fixture with the keys of keyOf (see newTestSystemKeys).
+func newFixtureKeys(t testing.TB, n int, v int64, keyOf func(i int) *ecdsa.PrivateKey) *fixture {
+	sys := newTestSystemKeys(n, 60000, keyOf)
 	sys.setDrop(func(from, to int, msg *message) bool { return true }) // nothing is delivered: the test drives the core
 	c := sys.backends[0].engine
 	c.valSet = sys.backends[0].vset
