@@ -55,9 +55,10 @@ type fakeHost struct {
 	blocks    map[common.Hash]*types.Block
 	head      *types.Block
 	finalized uint64
-	heads     int  // the number of times the head was set
-	stores    int  // the number of times StoreBlock was called
-	noVerify  bool // StoreBlock does not check the header rules: the core is tested on its own
+	heads     int    // the number of times the head was set
+	stores    int    // the number of times StoreBlock was called
+	noVerify  bool   // StoreBlock does not check the header rules: the core is tested on its own
+	skew      uint64 // seconds added to the time of the blocks this host builds: a twin builds another block than the validator it copies
 	state     []byte
 	stateErr  error
 
@@ -117,6 +118,10 @@ func (f *fakeHost) StoreBlock(b *types.Block) error {
 	f.mu.Unlock()
 	if parent == nil {
 		return consensus.ErrUnknownAncestor
+	}
+	// the blocks of the tests have no state: a state root which is not the parent's is a block which does not execute to its root
+	if b.Root() != parent.Root() {
+		return errors.New("state root mismatch")
 	}
 	if !f.noVerify {
 		if err := f.b.verifyHeader(stubChain{h: f}, b.Header(), nil); err != nil {
@@ -186,26 +191,53 @@ type hub struct {
 	genesis  *types.Block
 	isolated map[int]bool
 	drop     func(from, to int, payload []byte) bool
+	// delay, when set, is how long a message takes from one validator to another (delivered in the order of the clocks, not of sending)
+	delay func(from, to int) time.Duration
+	cfg   *params.ChainedHotStuffConfig
+	keys  []*ecdsa.PrivateKey
 }
 
 func (h *hub) deliver(from int, to common.Address, payload []byte) error {
 	h.mu.Lock()
-	var dst *fakeHost
+	// a twin has the address of another validator: a message for the address goes to both
+	var dsts []*fakeHost
 	for _, x := range h.hosts {
 		if x.addr == to {
-			dst = x
+			dsts = append(dsts, x)
 		}
 	}
-	cut := h.isolated[from] || (dst != nil && h.isolated[dst.idx])
-	drop := h.drop
-	h.mu.Unlock()
-	if dst == nil || cut || (drop != nil && drop(from, dst.idx, payload)) {
-		return errors.New("not delivered")
+	isolated := map[int]bool{}
+	for i, v := range h.isolated {
+		isolated[i] = v
 	}
-	select {
-	case dst.inbox <- append([]byte{}, payload...):
-		dst.from <- h.hosts[from].addr
-	default:
+	drop, delay := h.drop, h.delay
+	h.mu.Unlock()
+	delivered := false
+	for _, dst := range dsts {
+		if isolated[from] || isolated[dst.idx] || (drop != nil && drop(from, dst.idx, payload)) {
+			continue
+		}
+		push := func(dst *fakeHost, data []byte, sender common.Address) {
+			select {
+			case dst.inbox <- data:
+				dst.from <- sender
+			default:
+			}
+		}
+		data, sender := append([]byte{}, payload...), h.hosts[from].addr
+		if delay != nil {
+			if d := delay(from, dst.idx); d > 0 {
+				dst := dst
+				time.AfterFunc(d, func() { push(dst, data, sender) })
+				delivered = true
+				continue
+			}
+		}
+		push(dst, data, sender)
+		delivered = true
+	}
+	if !delivered {
+		return errors.New("not delivered")
 	}
 	return nil
 }
@@ -217,17 +249,30 @@ func (h *hub) isolate(i int, on bool) {
 }
 
 // newNetwork makes n validators with short timeouts and no block period.
-func newNetwork(t *testing.T, n int) *hub {
+func newNetwork(t testing.TB, n int) *hub {
+	return newNetworkKeys(t, n, nil)
+}
+
+// newNetworkKeys is a network whose validator i has the key keyOf(i), a random one when keyOf is nil: a fuzz test needs the
+// same keys in every process, or the signatures of its seeds mean nothing to the next.
+func newNetworkKeys(t testing.TB, n int, keyOf func(i int) *ecdsa.PrivateKey) *hub {
 	t.Helper()
 	h := &hub{isolated: map[int]bool{}, genesis: newGenesis()}
 	var keys []*ecdsa.PrivateKey
 	for i := 0; i < n; i++ {
-		k, err := crypto.GenerateKey()
+		var k *ecdsa.PrivateKey
+		var err error
+		if keyOf != nil {
+			k = keyOf(i)
+		} else {
+			k, err = crypto.GenerateKey()
+		}
 		require.NoError(t, err)
 		keys = append(keys, k)
 		h.addrs = append(h.addrs, crypto.PubkeyToAddress(k.PublicKey))
 	}
 	cfg := &params.ChainedHotStuffConfig{Validators: h.addrs, RoundTimeout: 150}
+	h.cfg, h.keys = cfg, keys
 	for i := 0; i < n; i++ {
 		b, err := New(cfg, keys[i], nil, "")
 		require.NoError(t, err)
@@ -302,6 +347,7 @@ func (f *fakeHost) mine(quit chan struct{}) {
 			time.Sleep(5 * time.Millisecond)
 			continue
 		}
+		header.Time += f.skew
 		header.UncleHash = nilUncleHash
 		header.TxHash = types.EmptyTxsHash
 		block := types.NewBlockWithHeader(header)
@@ -406,4 +452,19 @@ func all(n int) []int {
 		out[i] = i
 	}
 	return out
+}
+
+// addTwin adds a second node with the key, and so the address, of validator of (a Twins scenario): it is not one of the
+// validators of the set, and the messages for the address of the validator go to both. It returns its index.
+func (h *hub) addTwin(t testing.TB, of int) int {
+	t.Helper()
+	b, err := New(h.cfg, h.keys[of], nil, "")
+	require.NoError(t, err)
+	b.period = 0
+	f := &fakeHost{h: h, idx: len(h.hosts), addr: h.addrs[of], key: h.keys[of], b: b, blocks: map[common.Hash]*types.Block{h.genesis.Hash(): h.genesis},
+		head: h.genesis, inbox: make(chan []byte, 4096), from: make(chan common.Address, 4096), quit: make(chan struct{})}
+	f.skew = 1
+	h.hosts = append(h.hosts, f)
+	t.Cleanup(f.halt)
+	return f.idx
 }

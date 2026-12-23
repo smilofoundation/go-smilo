@@ -77,6 +77,10 @@ type testBackend struct {
 	loadFrom []byte // what a restarted validator finds on disk
 
 	seen map[common.Hash]bool // in a partial mesh: what this validator has sent or been given
+
+	// byzantine: the block which this validator commits is not given to the others (a node which is not honest does not
+	// speak for the network)
+	byzantine bool
 }
 
 type committedBlock struct {
@@ -177,17 +181,22 @@ func (b *testBackend) Verify(p istanbul.Proposal) (time.Duration, error) {
 	if b.badHash != (common.Hash{}) && p.Hash() == b.badHash {
 		return 0, errors.New("bad block")
 	}
+	// the blocks of the tests have no state: a state root is a block which does not execute to its root
+	if blk, ok := p.(*types.Block); ok && blk.Root() != (common.Hash{}) {
+		return 0, errors.New("state root mismatch")
+	}
 	return 0, nil
 }
 
 func (b *testBackend) Commit(p istanbul.Proposal, seals [][]byte, round *big.Int) error {
+	b.sys.noteCommit(b.id, p.Number().Uint64(), p.Hash())
 	if !b.adopt(committedBlock{p, seals, round.Uint64()}) {
 		return nil
 	}
 	// A validator which was not in the round of the quorum learns the block as a node does: from the block which is
 	// propagated (the fetcher and the sync of the eth protocol), not from the consensus messages.
 	for _, other := range b.sys.backends {
-		if other != b {
+		if other != b && !b.byzantine {
 			other := other
 			time.AfterFunc(100*time.Millisecond, func() { other.adopt(committedBlock{p, seals, round.Uint64()}) })
 		}
@@ -230,6 +239,8 @@ type testSystem struct {
 	mu sync.Mutex
 	// drop decides which messages the network loses: from is the sender, to the receiver.
 	drop func(from, to int, msg *message) bool
+	// delay is nil or how long a message takes from one validator to another
+	delay func(from, to int) time.Duration
 	// links is nil in a full mesh; else the pairs of validators which are peers of each other
 	links func(a, b int) bool
 	// setOf is nil when the validators never change; else the set of each height
@@ -237,12 +248,51 @@ type testSystem struct {
 	// certOf is nil when the certificates are lists of signatures; else the BLS keys for node id at the height
 	certOf func(id int, number uint64) (*blscert.Committee, error)
 	quit   chan struct{}
+
+	// every call of Commit: what each validator decided, also when it had decided the height before
+	commitMu  sync.Mutex
+	commitLog []commitRecord
+	addrs     []common.Address
+}
+
+type commitRecord struct {
+	from   int
+	number uint64
+	hash   common.Hash
+}
+
+func (s *testSystem) noteCommit(from int, number uint64, hash common.Hash) {
+	s.commitMu.Lock()
+	s.commitLog = append(s.commitLog, commitRecord{from, number, hash})
+	s.commitMu.Unlock()
+}
+
+// addTwin adds a validator with the key, and so the address, of validator of (a Twins scenario): the messages for the address
+// go to both, and the set of validators has the address once.
+func (s *testSystem) addTwin(of int, requestTimeout uint64) int {
+	src := s.backends[of]
+	b := &testBackend{id: len(s.backends), sys: s, key: src.key, address: src.address, events: new(cmn.TypeMux),
+		vset: validator.NewSet(s.addrs, istanbul.RoundRobin), byzantine: true}
+	cfg := &istanbul.Config{RequestTimeout: requestTimeout, MaxTimeout: 5, BlockPeriod: 1}
+	b.engine = New(b, cfg).(*core)
+	s.backends = append(s.backends, b)
+	return b.id
 }
 
 // newTestSystem makes n validators with the given timeout of a round.
 func newTestSystem(n int, requestTimeout uint64) *testSystem {
-	if os.Getenv("HOTSTUFF_TEST_LOG") != "" { // the log of the core, for a run which fails
-		elog.SetDefault(elog.NewLogger(elog.NewTerminalHandlerWithLevel(os.Stderr, elog.LevelDebug, false)))
+	return newTestSystemKeys(n, requestTimeout, nil)
+}
+
+// newTestSystemKeys is a system whose validator i has the key keyOf(i), a random one when keyOf is nil: a fuzz test needs the
+// same keys in every process, or the signatures of its seeds mean nothing to the next.
+func newTestSystemKeys(n int, requestTimeout uint64, keyOf func(i int) *ecdsa.PrivateKey) *testSystem {
+	if v := os.Getenv("HOTSTUFF_TEST_LOG"); v != "" { // the log of the core, for a run which fails ("trace": all of it)
+		level := elog.LevelDebug
+		if v == "trace" {
+			level = elog.LevelTrace
+		}
+		elog.SetDefault(elog.NewLogger(elog.NewTerminalHandlerWithLevel(os.Stderr, level, false)))
 	} else {
 		elog.SetDefault(elog.NewLogger(elog.DiscardHandler()))
 	}
@@ -250,9 +300,14 @@ func newTestSystem(n int, requestTimeout uint64) *testSystem {
 	keys := make([]*ecdsa.PrivateKey, n)
 	addrs := make([]common.Address, n)
 	for i := range keys {
-		keys[i], _ = crypto.GenerateKey()
+		if keyOf != nil {
+			keys[i] = keyOf(i)
+		} else {
+			keys[i], _ = crypto.GenerateKey()
+		}
 		addrs[i] = crypto.PubkeyToAddress(keys[i].PublicKey)
 	}
+	sys.addrs = addrs
 	for i := 0; i < n; i++ {
 		b := &testBackend{id: i, sys: sys, key: keys[i], address: addrs[i], events: new(cmn.TypeMux),
 			vset: validator.NewSet(addrs, istanbul.RoundRobin)}
@@ -369,7 +424,7 @@ func allIDs(n int) []int {
 }
 
 // signedBy signs the message as validator i, the way the core does.
-func (s *testSystem) signedBy(t *testing.T, i int, code uint64, payload interface{}, seal []byte) []byte {
+func (s *testSystem) signedBy(t testing.TB, i int, code uint64, payload interface{}, seal []byte) []byte {
 	t.Helper()
 	enc, err := Encode(payload)
 	if err != nil {
@@ -419,6 +474,15 @@ func newTestValidatorSet(n int) istanbul.ValidatorSet {
 func (s *testSystem) hand(from, to int, b *testBackend, payload []byte) {
 	if s.links != nil && from != to && b.see(payload) {
 		return
+	}
+	s.mu.Lock()
+	delay := s.delay
+	s.mu.Unlock()
+	if delay != nil {
+		if d := delay(from, to); d > 0 {
+			time.AfterFunc(d, func() { _ = b.events.Post(istanbul.MessageEvent{Payload: payload}) })
+			return
+		}
 	}
 	go func() { _ = b.events.Post(istanbul.MessageEvent{Payload: payload}) }()
 }

@@ -164,6 +164,8 @@ type Core struct {
 	n, q    int
 	genesis common.Hash
 	logger  log.Logger
+	// faults make the validator faulty in a build with the tag faulty (fault_on.go); in a release build it is empty
+	faults faultKit
 
 	mu          sync.Mutex
 	started     bool
@@ -201,7 +203,7 @@ func NewCore(be Host, cfg Config) *Core {
 		logger: log.New("engine", "chainedhotstuff", "validator", be.Address()),
 		votes:  map[voteKey]map[common.Address][]byte{}, voted: map[uint64]map[common.Address]struct{}{}, served: map[servedKey]time.Time{}, timeouts: map[uint64]map[common.Address]*timeoutMsg{},
 		wanted: map[common.Hash]struct{}{}, seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*types.Block{}, asked: map[common.Hash]time.Time{},
-		verified: map[common.Hash]struct{}{}, roundCh: make(chan struct{}),
+		verified: map[common.Hash]struct{}{}, roundCh: make(chan struct{}), faults: newFaultKit(),
 	}
 }
 
@@ -498,6 +500,10 @@ func encode(code uint8, v interface{}) []byte {
 }
 
 func (c *Core) sendLocked(to common.Address, code uint8, v interface{}) {
+	var ok bool
+	if v, ok = c.outgoing(code, v); !ok {
+		return
+	}
 	var data []byte
 	switch x := v.(type) {
 	case []byte:
@@ -515,6 +521,10 @@ func (c *Core) sendLocked(to common.Address, code uint8, v interface{}) {
 }
 
 func (c *Core) broadcastLocked(code uint8, v interface{}) {
+	var ok bool
+	if v, ok = c.outgoing(code, v); !ok {
+		return
+	}
 	if err := c.be.Broadcast(encode(code, v)); err != nil {
 		c.logger.Trace("Broadcast failed", "err", err)
 	}

@@ -101,6 +101,7 @@ func New(backend Backend, config *istanbul.Config) Engine {
 		newViews:           newSenderViews(),
 		timeouts:           newSenderViews(),
 		verified:           make(map[common.Hash]struct{}),
+		faults:             newFaultKit(),
 	}
 	c.validateFn = c.checkValidatorSignature
 	return c
@@ -159,6 +160,9 @@ type core struct {
 
 	// early are messages of the next height from senders who are not validators yet
 	early valvote.Early
+
+	// faults make the validator faulty in a build with the tag faulty (fault_on.go); in a release build it is empty
+	faults faultKit
 
 	// forwarded are the messages of this height which were passed on (forward.go)
 	forwarded map[forwardKey]struct{}
@@ -278,6 +282,10 @@ func (c *core) toAll(msg *message, voteSig []byte) {
 	if !c.isValidator() {
 		return
 	}
+	var ok bool
+	if msg, voteSig, ok = c.outgoing(msg, voteSig); !ok {
+		return
+	}
 	payload, err := c.finalizeMessage(msg, voteSig)
 	if err != nil {
 		c.logger.Error("Failed to finalize message", "msg", msg, "err", err)
@@ -291,6 +299,10 @@ func (c *core) toAll(msg *message, voteSig []byte) {
 // toLeader sends a message to the leader of the view (this validator, when it is).
 func (c *core) toLeader(leader common.Address, msg *message, voteSig []byte) {
 	if !c.isValidator() {
+		return
+	}
+	var ok bool
+	if msg, voteSig, ok = c.outgoing(msg, voteSig); !ok {
 		return
 	}
 	payload, err := c.finalizeMessage(msg, voteSig)
