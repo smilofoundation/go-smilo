@@ -178,6 +178,36 @@ func (f *fakeHost) Broadcast(payload []byte) error {
 	return nil
 }
 
+// IsPeer and Forward are the relay of the host (Config.Relay): the peers are the validators which the links join.
+func (f *fakeHost) IsPeer(to common.Address) bool {
+	for i, a := range f.h.addrs {
+		if a == to && i != f.idx && f.h.linked(f.idx, i) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeHost) Forward(payload []byte, except ...common.Address) error {
+	skip := map[common.Address]bool{f.addr: true}
+	for _, a := range except {
+		skip[a] = true
+	}
+	for _, a := range f.h.addrs {
+		if !skip[a] && f.IsPeer(a) {
+			_ = f.h.deliver(f.idx, a, payload)
+		}
+	}
+	return nil
+}
+
+func (h *hub) linked(a, b int) bool {
+	h.mu.Lock()
+	links := h.links
+	h.mu.Unlock()
+	return links == nil || links(a, b)
+}
+
 func (f *fakeHost) headBlock() *types.Block {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -195,6 +225,8 @@ type hub struct {
 	delay func(from, to int) time.Duration
 	cfg   *params.ChainedHotStuffConfig
 	keys  []*ecdsa.PrivateKey
+	// links, when set, says which validators are peers of each other: a message goes to a validator which is one only
+	links func(a, b int) bool
 }
 
 func (h *hub) deliver(from int, to common.Address, payload []byte) error {
@@ -214,7 +246,7 @@ func (h *hub) deliver(from int, to common.Address, payload []byte) error {
 	h.mu.Unlock()
 	delivered := false
 	for _, dst := range dsts {
-		if isolated[from] || isolated[dst.idx] || (drop != nil && drop(from, dst.idx, payload)) {
+		if isolated[from] || isolated[dst.idx] || (drop != nil && drop(from, dst.idx, payload)) || !h.linked(from, dst.idx) {
 			continue
 		}
 		push := func(dst *fakeHost, data []byte, sender common.Address) {

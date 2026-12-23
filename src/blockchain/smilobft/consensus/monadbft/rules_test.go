@@ -107,7 +107,8 @@ func TestTimeoutMessage(t *testing.T) {
 func (c *Core) validTimeoutLockedForTest(from common.Address, m *timeoutMsg) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.validTimeoutLocked(from, m)
+	_, err := c.validTimeoutLocked(from, m)
+	return err
 }
 
 // timeoutsOf are the timeout messages of the validators for the view, each with the tip.

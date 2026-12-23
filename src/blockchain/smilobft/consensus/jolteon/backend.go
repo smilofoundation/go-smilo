@@ -100,6 +100,9 @@ type Backend struct {
 	started     bool
 	chain       *core.BlockChain
 	broadcaster consensus.Broadcaster
+	// bmu guards peerFinder, the same broadcaster for the core, which asks for the peers with its lock held while Start holds mu
+	bmu        sync.RWMutex
+	peerFinder consensus.Broadcaster
 	// qmu guards done and queues. The core sends while Start holds mu (it asks for the block of its high QC when the chain is behind
 	// what the validator signed), so enqueue cannot take mu.
 	qmu      sync.Mutex
@@ -504,7 +507,7 @@ func (b *Backend) startWith(head *types.Block, host Host) error {
 	b.done = make(chan struct{})
 	b.queues = map[common.Address]chan []byte{}
 	b.qmu.Unlock()
-	c := NewCore(host, Config{BlockPeriod: time.Duration(b.period) * time.Second, RoundTimeout: b.timeout})
+	c := NewCore(host, Config{BlockPeriod: time.Duration(b.period) * time.Second, RoundTimeout: b.timeout, Relay: b.config.Relay})
 	if err := c.Start(head); err != nil {
 		// not an error of Start: the miner panics on one. The validator does not take part, and says so.
 		b.logger.Error("Jolteon: the core cannot start, this validator does not take part", "err", err)
@@ -627,6 +630,40 @@ func (c *chainBackend) Broadcast(payload []byte) error {
 		}
 	}
 	return nil
+}
+
+// IsPeer implements Host: the validator is a peer of this node (it runs the capability of the engine).
+func (c *chainBackend) IsPeer(to common.Address) bool {
+	return len(c.b.findPeers([]common.Address{to})) > 0
+}
+
+// Forward implements Host: the payload goes to the validators which are peers, except the ones named.
+func (c *chainBackend) Forward(payload []byte, except ...common.Address) error {
+	skip := map[common.Address]bool{c.b.address: true}
+	for _, a := range except {
+		skip[a] = true
+	}
+	var targets []common.Address
+	for _, v := range c.b.config.Validators {
+		if !skip[v] {
+			targets = append(targets, v)
+		}
+	}
+	for to := range c.b.findPeers(targets) {
+		_ = c.b.enqueue(to, payload)
+	}
+	return nil
+}
+
+// findPeers are the peers among the validators, without the lock of Start.
+func (b *Backend) findPeers(targets []common.Address) map[common.Address]consensus.Peer {
+	b.bmu.RLock()
+	bc := b.peerFinder
+	b.bmu.RUnlock()
+	if bc == nil || len(targets) == 0 {
+		return nil
+	}
+	return bc.FindPeers(targets)
 }
 
 func (b *Backend) enqueue(to common.Address, payload []byte) error {

@@ -935,9 +935,10 @@ func (c *RaftConfig) String() string {
 // JolteonConfig is the consensus engine config for Jolteon (consensus/jolteon). The quorum is ceil(2N/3). The validators are
 // fixed by the genesis; the leader of the round r is the validator r mod N.
 type JolteonConfig struct {
-	Validators   []common.Address `json:"validators"`    // the addresses of the node keys of the validators, at least 4 (or exactly 1)
-	BlockPeriod  uint64           `json:"block-period"`  // The minimum time between two blocks, in seconds
-	RoundTimeout uint64           `json:"round-timeout"` // The time a round may take on top of the block period, in milliseconds (default 2000)
+	Validators   []common.Address `json:"validators"`      // the addresses of the node keys of the validators, at least 4 (or exactly 1)
+	BlockPeriod  uint64           `json:"block-period"`    // The minimum time between two blocks, in seconds
+	RoundTimeout uint64           `json:"round-timeout"`   // The time a round may take on top of the block period, in milliseconds (default 2000)
+	Relay        bool             `json:"relay,omitempty"` // The validators pass on what they have checked: for a network whose validators are not all peers of each other
 }
 
 // Check refuses a config which cannot tolerate a fault (two or three validators) or lists an address twice.
@@ -966,9 +967,10 @@ func (c *JolteonConfig) String() string {
 // ChainedHotStuffConfig is the consensus engine config for chained HotStuff (consensus/chainedhotstuff). The quorum is
 // ceil(2N/3). The validators are fixed by the genesis; the leader of the round r is the validator (r/2) mod N.
 type ChainedHotStuffConfig struct {
-	Validators   []common.Address `json:"validators"`    // the addresses of the node keys of the validators, at least 4 (or exactly 1)
-	BlockPeriod  uint64           `json:"block-period"`  // The minimum time between two blocks, in seconds
-	RoundTimeout uint64           `json:"round-timeout"` // The time a round may take on top of the block period, in milliseconds (default 2000)
+	Validators   []common.Address `json:"validators"`      // the addresses of the node keys of the validators, at least 4 (or exactly 1)
+	BlockPeriod  uint64           `json:"block-period"`    // The minimum time between two blocks, in seconds
+	RoundTimeout uint64           `json:"round-timeout"`   // The time a round may take on top of the block period, in milliseconds (default 2000)
+	Relay        bool             `json:"relay,omitempty"` // The validators pass on what they have checked: for a network whose validators are not all peers of each other
 }
 
 // Check refuses a config which cannot tolerate a fault (two or three validators) or lists an address twice.
@@ -997,9 +999,10 @@ func (c *ChainedHotStuffConfig) String() string {
 // FastHotStuffConfig is the consensus engine config for FastHotStuff (consensus/fasthotstuff). The quorum is ceil(2N/3). The validators are
 // fixed by the genesis; the leader of the round r is the validator r mod N.
 type FastHotStuffConfig struct {
-	Validators   []common.Address `json:"validators"`    // the addresses of the node keys of the validators, at least 4 (or exactly 1)
-	BlockPeriod  uint64           `json:"block-period"`  // The minimum time between two blocks, in seconds
-	RoundTimeout uint64           `json:"round-timeout"` // The time a round may take on top of the block period, in milliseconds (default 2000)
+	Validators   []common.Address `json:"validators"`      // the addresses of the node keys of the validators, at least 4 (or exactly 1)
+	BlockPeriod  uint64           `json:"block-period"`    // The minimum time between two blocks, in seconds
+	RoundTimeout uint64           `json:"round-timeout"`   // The time a round may take on top of the block period, in milliseconds (default 2000)
+	Relay        bool             `json:"relay,omitempty"` // The validators pass on what they have checked: for a network whose validators are not all peers of each other
 }
 
 // Check refuses a config which cannot tolerate a fault (two or three validators) or lists an address twice.
@@ -1095,9 +1098,10 @@ func (c *ChainConfig) CheckPoW() error {
 // MonadBFTConfig is the consensus engine config for MonadBFT (consensus/monadbft). The quorum is ceil(2N/3); the leader of the
 // view v is the validator v mod N; at least four validators (two consecutive views have different leaders).
 type MonadBFTConfig struct {
-	Validators   []common.Address `json:"validators"`    // the addresses of the node keys of the validators
-	BlockPeriod  uint64           `json:"block-period"`  // The minimum time between two blocks, in seconds
-	RoundTimeout uint64           `json:"round-timeout"` // The time a view may take on top of the block period, in milliseconds (default 2000)
+	Validators   []common.Address `json:"validators"`      // the addresses of the node keys of the validators
+	BlockPeriod  uint64           `json:"block-period"`    // The minimum time between two blocks, in seconds
+	RoundTimeout uint64           `json:"round-timeout"`   // The time a view may take on top of the block period, in milliseconds (default 2000)
+	Relay        bool             `json:"relay,omitempty"` // The validators pass on what they have checked: for a network whose validators are not all peers of each other
 }
 
 // Check refuses a config which cannot tolerate a fault or lists an address twice.

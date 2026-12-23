@@ -190,6 +190,36 @@ func (f *fakeHost) Broadcast(payload []byte) error {
 	return nil
 }
 
+// IsPeer and Forward are the relay of the host (Config.Relay): the peers are the validators which the links join.
+func (f *fakeHost) IsPeer(to common.Address) bool {
+	for i, a := range f.h.addrs {
+		if a == to && i != f.idx && f.h.linked(f.idx, i) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeHost) Forward(payload []byte, except ...common.Address) error {
+	skip := map[common.Address]bool{f.addr: true}
+	for _, a := range except {
+		skip[a] = true
+	}
+	for _, a := range f.h.addrs {
+		if !skip[a] && f.IsPeer(a) {
+			_ = f.h.deliver(f.idx, a, payload)
+		}
+	}
+	return nil
+}
+
+func (h *hub) linked(a, b int) bool {
+	h.mu.Lock()
+	links := h.links
+	h.mu.Unlock()
+	return links == nil || links(a, b)
+}
+
 func (f *fakeHost) headBlock() *types.Block {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -203,6 +233,9 @@ type hub struct {
 	genesis  *types.Block
 	isolated map[int]bool
 	drop     func(from, to int, payload []byte) bool
+	cfg      *params.MonadBFTConfig
+	// links, when set, says which validators are peers of each other: a message goes to a validator which is one only
+	links func(a, b int) bool
 	// lagCap, when set, stops a host from making a block more than lagCap blocks above the slowest host. The test network has no
 	// block period (blocks come as fast as the CPU allows) and no downloader, and a quorum is enough: next to a loaded CPU one host
 	// fell tens of blocks behind and the core, which is made to close a gap of a few blocks (SyncSlack is 3: it walks the parents
@@ -223,7 +256,7 @@ func (h *hub) deliver(from int, to common.Address, payload []byte) error {
 	cut := h.isolated[from] || (dst != nil && h.isolated[dst.idx])
 	drop := h.drop
 	h.mu.Unlock()
-	if dst == nil || cut || (drop != nil && drop(from, dst.idx, payload)) {
+	if dst == nil || cut || (drop != nil && drop(from, dst.idx, payload)) || !h.linked(from, dst.idx) {
 		return errors.New("not delivered")
 	}
 	select {
@@ -252,6 +285,7 @@ func newNetwork(t *testing.T, n int) *hub {
 		h.addrs = append(h.addrs, crypto.PubkeyToAddress(k.PublicKey))
 	}
 	cfg := &params.MonadBFTConfig{Validators: h.addrs, RoundTimeout: 150}
+	h.cfg = cfg
 	for i := 0; i < n; i++ {
 		b, err := New(cfg, keys[i], nil, "")
 		require.NoError(t, err)
