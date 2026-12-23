@@ -20,9 +20,9 @@
 package jolteon
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
-	"sort"
 	"sync"
 	"time"
 
@@ -30,6 +30,7 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
 
+	"go-smilo/src/blockchain/smilobft/consensus/jcert"
 	"go-smilo/src/blockchain/smilobft/consensus/relay"
 	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -107,6 +108,8 @@ type Config struct {
 	// Relay makes the validator pass on what it has checked of the others and send a vote which cannot go to the leader
 	// directly through its peers: for a network whose validators are not all peers of each other (relay.go).
 	Relay bool
+	// Certs makes and checks the certificates (consensus/jcert): signatures, or BLS aggregates when the genesis has keys. Nil: signatures.
+	Certs *jcert.Certifier
 }
 
 // safety is what is written to disk: what the validator promised.
@@ -126,12 +129,16 @@ type timeoutMsg struct {
 	HighQC *types.JolteonQC
 	TC     *types.JolteonTC `rlp:"nil"`
 	Sig    []byte
+	// Signer names the validator in a chain with BLS keys: a BLS signature cannot be recovered to an address. Zero otherwise.
+	Signer common.Address `rlp:"optional"`
 }
 
 type voteMsg struct {
 	Round uint64
 	Hash  common.Hash
 	Sig   []byte
+	// Signer names the validator in a chain with BLS keys, as in timeoutMsg.
+	Signer common.Address `rlp:"optional"`
 }
 
 type envelope struct {
@@ -160,6 +167,7 @@ type Snapshot struct {
 
 // Core is the protocol of one validator.
 type Core struct {
+	certs   *jcert.Certifier
 	be      Host
 	cfg     Config
 	addr    common.Address
@@ -199,7 +207,10 @@ type Core struct {
 // NewCore makes the core of a validator.
 func NewCore(be Host, cfg Config) *Core {
 	vals := be.Validators()
-	return &Core{
+	if cfg.Certs == nil {
+		cfg.Certs, _ = jcert.New(vals, be.Genesis(), "jolteon", nil, nil, common.Address{}, nil)
+	}
+	return &Core{certs: cfg.Certs,
 		be: be, cfg: cfg, addr: be.Address(), vals: vals, n: len(vals), q: types.JolteonQuorum(len(vals)), genesis: be.Genesis(),
 		logger: log.New("engine", "jolteon", "validator", be.Address()),
 		votes:  map[voteKey]map[common.Address][]byte{}, voted: map[uint64]map[common.Address]struct{}{}, served: map[servedKey]time.Time{}, timeouts: map[uint64]map[common.Address]*timeoutMsg{},
@@ -242,8 +253,21 @@ func (c *Core) Start(head *types.Block) error {
 			return fmt.Errorf("the safety data is not readable: %w", err)
 		}
 		c.round, c.lastVote, c.lastTimeout, c.proposed = s.Round, s.LastVote, s.LastTimeout, s.Proposed
+		// what the file holds is checked as a message would be: a file of the other form of certificates, or of other keys, is refused
 		if s.QCHigh != nil {
+			if s.QCHigh.Round > 0 {
+				if err := c.certs.VerifyQC(s.QCHigh); err != nil {
+					return fmt.Errorf("the safety data has a QC which does not hold: %w", err)
+				}
+			} else if !s.QCHigh.IsGenesis(c.genesis) {
+				return fmt.Errorf("the safety data has a QC of the round 0 which is not the genesis one")
+			}
 			c.qcHigh = s.QCHigh
+		}
+		if s.TC != nil {
+			if err := c.certs.VerifyTC(s.TC); err != nil {
+				return fmt.Errorf("the safety data has a TC which does not hold: %w", err)
+			}
 		}
 		c.tcLast = s.TC
 	}
@@ -389,7 +413,7 @@ func (c *Core) verifyQC(qc *types.JolteonQC) error {
 	if _, ok := c.verified[hash]; ok {
 		return nil
 	}
-	if err := qc.Verify(c.vals); err != nil {
+	if err := c.certs.VerifyQC(qc); err != nil {
 		return err
 	}
 	c.remember(hash)
@@ -401,7 +425,7 @@ func (c *Core) verifyTC(tc *types.JolteonTC) error {
 	if _, ok := c.verified[hash]; ok {
 		return nil
 	}
-	if err := tc.Verify(c.vals, c.genesis); err != nil {
+	if err := c.certs.VerifyTC(tc); err != nil {
 		return err
 	}
 	if tc.HighQC.Round > 0 {
@@ -448,13 +472,13 @@ func (c *Core) HandleMessage(from common.Address, payload []byte) error {
 		c.onProposalLocked(from, &b)
 	case msgVote:
 		var v voteMsg
-		if err := rlp.DecodeBytes(env.Data, &v); err != nil {
+		if err := rlp.DecodeBytes(env.Data, &v); err != nil || !canonicalSigner(env.Data, v.Signer, &v) {
 			return errBadMessage
 		}
 		c.onVoteLocked(from, &v)
 	case msgTimeout:
 		var t timeoutMsg
-		if err := rlp.DecodeBytes(env.Data, &t); err != nil {
+		if err := rlp.DecodeBytes(env.Data, &t); err != nil || !canonicalSigner(env.Data, t.Signer, &t) {
 			return errBadMessage
 		}
 		c.onTimeoutLocked(from, &t)
@@ -771,7 +795,7 @@ func (c *Core) handleProposalLocked(from common.Address, b *types.Block, e *type
 		c.logger.Warn("A proposal which does not pass", "round", e.Round, "hash", b.Hash(), "err", err)
 		return
 	}
-	sig, err := c.be.Sign(types.JolteonVoteHash(r, b.Hash()))
+	sig, signer, err := c.signVote(r, b.Hash())
 	if err != nil {
 		c.logger.Error("A vote could not be signed", "err", err)
 		return
@@ -781,7 +805,7 @@ func (c *Core) handleProposalLocked(from common.Address, b *types.Block, e *type
 		c.logger.Error("Safety data not saved, no vote", "err", err)
 		return
 	}
-	c.sendLocked(c.leader(r+1), msgVote, &voteMsg{Round: r, Hash: b.Hash(), Sig: sig})
+	c.sendLocked(c.leader(r+1), msgVote, &voteMsg{Round: r, Hash: b.Hash(), Sig: sig, Signer: signer})
 }
 
 // onBlockLocked takes a block which was asked for.
@@ -848,7 +872,16 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
 	if v.Round+1 < c.round || v.Round > c.round+maxAhead || v.Round <= c.qcHigh.Round {
 		return
 	}
-	signer, err := types.JolteonRecover(types.JolteonVoteHash(v.Round, v.Hash), v.Sig)
+	// a validator which has voted in the round is not checked again: with BLS keys a check is a pairing
+	if c.certs.BLS() {
+		if _, dup := c.voted[v.Round][v.Signer]; dup {
+			return
+		}
+	}
+	if !c.mayBeAuthor(v.Signer, from) {
+		return
+	}
+	signer, err := c.certs.VoteSigner(v.Round, v.Hash, v.Sig, v.Signer)
 	if err != nil || !c.isAuthor(signer, from) {
 		return
 	}
@@ -870,14 +903,10 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
 	if len(set) < c.q {
 		return
 	}
-	qc := &types.JolteonQC{Round: v.Round, Hash: v.Hash}
-	signers := make([]common.Address, 0, len(set))
-	for a := range set {
-		signers = append(signers, a)
-	}
-	sort.Slice(signers, func(i, j int) bool { return string(signers[i][:]) < string(signers[j][:]) })
-	for _, a := range signers {
-		qc.Sigs = append(qc.Sigs, set[a])
+	qc, err := c.certs.BuildQC(v.Round, v.Hash, set)
+	if err != nil {
+		c.logger.Error("A QC could not be made", "round", v.Round, "err", err)
+		return
 	}
 	delete(c.votes, key)
 	c.remember(rlpHash(qc))
@@ -916,11 +945,12 @@ func (c *Core) timeoutLocked() {
 	} else {
 		c.resends++
 	}
-	sig, err := c.be.Sign(types.JolteonTimeoutHash(c.genesis, r, c.qcHigh.Round))
+	sig, signer, err := c.signTimeout(r, c.qcHigh.Round)
 	if err != nil {
+		c.logger.Error("A timeout could not be signed", "err", err)
 		return
 	}
-	t := &timeoutMsg{Round: r, HighQC: c.qcHigh, Sig: sig}
+	t := &timeoutMsg{Round: r, HighQC: c.qcHigh, Sig: sig, Signer: signer}
 	if c.tcLast != nil && c.tcLast.Round+1 == r && c.qcHigh.Round != r-1 {
 		t.TC = c.tcLast
 	}
@@ -934,7 +964,10 @@ func (c *Core) onTimeoutLocked(from common.Address, t *timeoutMsg) {
 	if t.Round < c.round || t.HighQC == nil || t.HighQC.Round >= t.Round {
 		return
 	}
-	signer, err := types.JolteonRecover(types.JolteonTimeoutHash(c.genesis, t.Round, t.HighQC.Round), t.Sig)
+	if !c.mayBeAuthor(t.Signer, from) {
+		return
+	}
+	signer, err := c.certs.TimeoutSigner(t.Round, t.HighQC.Round, t.Sig, t.Signer)
 	if err != nil || !c.isAuthor(signer, from) {
 		return
 	}
@@ -992,24 +1025,60 @@ func (c *Core) onTimeoutLocked(from common.Address, t *timeoutMsg) {
 }
 
 func (c *Core) formTCLocked(round uint64, set map[common.Address]*timeoutMsg, hint common.Address) {
-	tc := &types.JolteonTC{Round: round}
-	var addrs []common.Address
-	for a := range set {
-		addrs = append(addrs, a)
-	}
-	sort.Slice(addrs, func(i, j int) bool { return string(addrs[i][:]) < string(addrs[j][:]) })
+	var timeouts []jcert.Timeout
 	var high *types.JolteonQC
-	for _, a := range addrs {
-		m := set[a]
-		tc.Entries = append(tc.Entries, types.JolteonTimeout{HighQCRound: m.HighQC.Round, Sig: m.Sig})
+	for a, m := range set {
+		timeouts = append(timeouts, jcert.Timeout{Signer: a, HighQCRound: m.HighQC.Round, Sig: m.Sig})
 		if high == nil || m.HighQC.Round > high.Round {
 			high = m.HighQC
 		}
 	}
-	tc.HighQC = high
+	tc, err := c.certs.BuildTC(round, timeouts, high)
+	if err != nil {
+		c.logger.Error("A TC could not be made", "round", round, "err", err)
+		return
+	}
 	c.remember(rlpHash(tc))
 	if high.Round > 0 {
 		c.remember(rlpHash(high))
 	}
 	c.processTCLocked(tc, hint)
+}
+
+// signVote signs a vote: with the key of the node in the form with signatures, with the BLS key in a chain which has them (and
+// then the vote names its signer).
+func (c *Core) signVote(round uint64, hash common.Hash) ([]byte, common.Address, error) {
+	if !c.certs.BLS() {
+		sig, err := c.be.Sign(types.JolteonVoteHash(round, hash))
+		return sig, common.Address{}, err
+	}
+	sig := c.certs.SignVote(round, hash)
+	if sig == nil {
+		return nil, common.Address{}, errNoBLSKey
+	}
+	return sig, c.addr, nil
+}
+
+// signTimeout is signVote for a timeout.
+func (c *Core) signTimeout(round, highQCRound uint64) ([]byte, common.Address, error) {
+	if !c.certs.BLS() {
+		sig, err := c.be.Sign(types.JolteonTimeoutHash(c.genesis, round, highQCRound))
+		return sig, common.Address{}, err
+	}
+	sig := c.certs.SignTimeout(round, highQCRound)
+	if sig == nil {
+		return nil, common.Address{}, errNoBLSKey
+	}
+	return sig, c.addr, nil
+}
+
+// canonicalSigner tells whether the encoding of a vote or timeout is the one its fields give. The optional trailing Signer can be
+// written as the zero address, which decodes to the same message and is 21 bytes longer: a peer could make a second payload of
+// any message that way, which the relay would count as another one. Only a zero Signer can be written that way.
+func canonicalSigner(data []byte, signer common.Address, v interface{}) bool {
+	if signer != (common.Address{}) {
+		return true
+	}
+	again, err := rlp.EncodeToBytes(v)
+	return err == nil && bytes.Equal(again, data)
 }

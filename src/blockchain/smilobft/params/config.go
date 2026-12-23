@@ -18,9 +18,11 @@
 package params
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"sync"
 
@@ -939,9 +941,13 @@ type JolteonConfig struct {
 	BlockPeriod  uint64           `json:"block-period"`    // The minimum time between two blocks, in seconds
 	RoundTimeout uint64           `json:"round-timeout"`   // The time a round may take on top of the block period, in milliseconds (default 2000)
 	Relay        bool             `json:"relay,omitempty"` // The validators pass on what they have checked: for a network whose validators are not all peers of each other
+	// BLSKeys are the BLS keys of the validators (consensus/jcert): with them, from the genesis on, the certificates of the chain
+	// are BLS aggregates and not lists of signatures. A key and its proof for each validator, and no other. Nil: signatures.
+	BLSKeys map[common.Address]BLSKey `json:"bls-keys,omitempty"`
 }
 
-// Check refuses a config which cannot tolerate a fault (two or three validators) or lists an address twice.
+// Check refuses a config which cannot tolerate a fault (two or three validators) or lists an address twice, and keys of the
+// BLS certificates which are not one for each validator.
 func (c *JolteonConfig) Check() error {
 	if n := len(c.Validators); n != 1 && n < 4 {
 		return fmt.Errorf("jolteon: the network needs one validator or at least four, the genesis has %d", n)
@@ -956,7 +962,7 @@ func (c *JolteonConfig) Check() error {
 		}
 		seen[v] = true
 	}
-	return nil
+	return checkBLSKeys("jolteon", c.Validators, c.BLSKeys)
 }
 
 // String implements the stringer interface, returning the consensus engine details.
@@ -971,9 +977,13 @@ type ChainedHotStuffConfig struct {
 	BlockPeriod  uint64           `json:"block-period"`    // The minimum time between two blocks, in seconds
 	RoundTimeout uint64           `json:"round-timeout"`   // The time a round may take on top of the block period, in milliseconds (default 2000)
 	Relay        bool             `json:"relay,omitempty"` // The validators pass on what they have checked: for a network whose validators are not all peers of each other
+	// BLSKeys are the BLS keys of the validators (consensus/jcert): with them, from the genesis on, the certificates of the chain
+	// are BLS aggregates and not lists of signatures. A key and its proof for each validator, and no other. Nil: signatures.
+	BLSKeys map[common.Address]BLSKey `json:"bls-keys,omitempty"`
 }
 
-// Check refuses a config which cannot tolerate a fault (two or three validators) or lists an address twice.
+// Check refuses a config which cannot tolerate a fault (two or three validators) or lists an address twice, and keys of the
+// BLS certificates which are not one for each validator.
 func (c *ChainedHotStuffConfig) Check() error {
 	if n := len(c.Validators); n != 1 && n < 4 {
 		return fmt.Errorf("chained hotstuff: the network needs one validator or at least four, the genesis has %d", n)
@@ -988,7 +998,7 @@ func (c *ChainedHotStuffConfig) Check() error {
 		}
 		seen[v] = true
 	}
-	return nil
+	return checkBLSKeys("chained hotstuff", c.Validators, c.BLSKeys)
 }
 
 // String implements the stringer interface, returning the consensus engine details.
@@ -2058,6 +2068,60 @@ func (c *ChainConfig) CheckConfigForkOrder() error {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// checkBLSKeys is the check of the keys of the certificates of a chained engine which needs no chain id: one entry with a key
+// and a proof for each validator and for no other, and no key for two. The proofs are checked where the chain id is known.
+func checkBLSKeys(engine string, validators []common.Address, keys map[common.Address]BLSKey) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	if len(keys) != len(validators) {
+		return fmt.Errorf("%s: bls-keys has %d entries for %d validators", engine, len(keys), len(validators))
+	}
+	used := make(map[string]common.Address, len(keys))
+	for _, v := range validators {
+		k, ok := keys[v]
+		if !ok {
+			return fmt.Errorf("%s: bls-keys has no entry for the validator %s", engine, v.Hex())
+		}
+		if len(k.Key) != 48 || len(k.Proof) != 96 {
+			return fmt.Errorf("%s: bls-keys, the entry of %s has a key of %d bytes and a proof of %d (48 and 96 are needed)", engine, v.Hex(), len(k.Key), len(k.Proof))
+		}
+		if other, dup := used[string(k.Key)]; dup {
+			return fmt.Errorf("%s: bls-keys, %s and %s have one key", engine, v.Hex(), other.Hex())
+		}
+		used[string(k.Key)] = v
+	}
+	return nil
+}
+
+// CheckChainedBLSChange refuses a change of the BLS keys of Jolteon or chained HotStuff once the chain has blocks: they are of the
+// genesis, and a header made for one set does not verify with another (a chain cannot switch the form of its certificates). It is
+// a plain error and not a ConfigCompatError: the node does not start, as a rewind of the chain would not mend it (a compat error
+// with a rewind to block 0 is not even returned by the setup of the genesis, which writes the new config).
+func (c *ChainConfig) CheckChainedBLSChange(newcfg *ChainConfig) error {
+	same := func(a, b map[common.Address]BLSKey) bool {
+		return maps.EqualFunc(a, b, func(x, y BLSKey) bool { return bytes.Equal(x.Key, y.Key) && bytes.Equal(x.Proof, y.Proof) })
+	}
+	keysOf := func(j *JolteonConfig, h *ChainedHotStuffConfig) (jk, hk map[common.Address]BLSKey) {
+		if j != nil {
+			jk = j.BLSKeys
+		}
+		if h != nil {
+			hk = h.BLSKeys
+		}
+		return
+	}
+	oj, oh := keysOf(c.Jolteon, c.ChainedHotStuff)
+	nj, nh := keysOf(newcfg.Jolteon, newcfg.ChainedHotStuff)
+	if !same(oj, nj) {
+		return fmt.Errorf("the bls-keys of jolteon cannot change on a chain which has blocks (the certificates of its blocks are of the keys of its genesis)")
+	}
+	if !same(oh, nh) {
+		return fmt.Errorf("the bls-keys of chainedhotstuff cannot change on a chain which has blocks (the certificates of its blocks are of the keys of its genesis)")
 	}
 	return nil
 }

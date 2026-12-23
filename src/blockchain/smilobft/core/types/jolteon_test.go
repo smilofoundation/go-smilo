@@ -17,13 +17,16 @@
 package types
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"errors"
 	"math/big"
+	"reflect"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/rlp"
 )
 
 type jolteonSet struct {
@@ -203,5 +206,84 @@ func TestJolteonSealHash(t *testing.T) {
 	}
 	if _, err := JolteonSigner(&Header{Number: big.NewInt(1)}); err == nil {
 		t.Error("a header with no extra has a signer")
+	}
+}
+
+// The BLS form is optional trailing fields: a certificate without them encodes as before (the golden vectors hold), the
+// form with them round-trips, and an empty slice is not the same as none (it encodes one byte more), which is why the
+// form with signatures requires them to be nil.
+func TestJolteonBLSFieldsEncoding(t *testing.T) {
+	plain := &JolteonQC{Round: 3, Hash: common.HexToHash("0x01"), Sigs: [][]byte{{1, 2, 3}}}
+	enc, err := rlp.EncodeToBytes(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := rlp.EncodeToBytes(&struct {
+		Round uint64
+		Hash  common.Hash
+		Sigs  [][]byte
+	}{3, common.HexToHash("0x01"), [][]byte{{1, 2, 3}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(enc, old) {
+		t.Fatal("a QC without the BLS fields does not encode as the QC of the release before")
+	}
+	var back JolteonQC
+	if err := rlp.DecodeBytes(old, &back); err != nil || back.Agg != nil || back.Signers != nil {
+		t.Fatalf("the old encoding does not decode to nil fields: %v", err)
+	}
+	// the form with an aggregate
+	agg := &JolteonQC{Round: 3, Hash: common.HexToHash("0x01"), Agg: bytes.Repeat([]byte{7}, 96), Signers: []byte{0x0b}}
+	enc, err = rlp.EncodeToBytes(agg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var again JolteonQC
+	if err := rlp.DecodeBytes(enc, &again); err != nil || !reflect.DeepEqual(agg.Agg, again.Agg) || !reflect.DeepEqual(agg.Signers, again.Signers) || !again.HasBLS() {
+		t.Fatalf("the form with an aggregate does not round-trip: %v", err)
+	}
+	if again.Verify([]common.Address{{1}, {2}, {3}, {4}}) == nil {
+		t.Fatal("the check of signatures accepts an aggregate")
+	}
+	// an empty slice is a second encoding of the form with signatures: it decodes non-nil, and the check refuses it
+	empty := &JolteonQC{Round: 3, Hash: common.HexToHash("0x01"), Sigs: [][]byte{{1, 2, 3}}, Agg: []byte{}, Signers: []byte{}}
+	enc2, err := rlp.EncodeToBytes(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(enc2, old) {
+		t.Fatal("an empty slice encodes as none")
+	}
+	var dec JolteonQC
+	if err := rlp.DecodeBytes(enc2, &dec); err != nil {
+		t.Fatal(err)
+	}
+	if dec.Agg == nil || dec.Signers == nil {
+		t.Fatal("an empty slice decodes to nil: the second encoding would be accepted")
+	}
+	if dec.Verify([]common.Address{{1}, {2}, {3}, {4}}) == nil {
+		t.Fatal("the check of signatures accepts the second encoding of a QC")
+	}
+	// a TC
+	tc := &JolteonTC{Round: 9, HighQC: agg, Groups: []JolteonTimeoutGroup{{HighQCRound: 3, Agg: []byte{1}, Signers: []byte{3}}, {HighQCRound: 5, Agg: []byte{2}, Signers: []byte{4}}}}
+	if tc.MaxHighQCRound() != 5 {
+		t.Fatalf("the highest QC round of the groups is %d, not 5", tc.MaxHighQCRound())
+	}
+	enc, err = rlp.EncodeToBytes(tc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tcBack JolteonTC
+	if err := rlp.DecodeBytes(enc, &tcBack); err != nil || !reflect.DeepEqual(tc.Groups, tcBack.Groups) {
+		t.Fatalf("a TC with groups does not round-trip: %v", err)
+	}
+	if tcBack.Verify([]common.Address{{1}, {2}, {3}, {4}}, common.Hash{}) == nil {
+		t.Fatal("the check of signatures accepts groups")
+	}
+	// the genesis QC is not one with junk
+	g := &JolteonQC{Hash: common.HexToHash("0x02"), Agg: []byte{1}}
+	if g.IsGenesis(common.HexToHash("0x02")) {
+		t.Fatal("a genesis QC with an aggregate is the genesis QC")
 	}
 }

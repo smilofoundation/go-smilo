@@ -5,8 +5,6 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
-
-	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
 // The validators of a network need not all be peers of each other (Config.Relay, the key "relay" of the genesis). A validator
@@ -39,6 +37,12 @@ func (c *Core) isAuthor(signer, from common.Address) bool {
 	return c.cfg.Relay || signer == from
 }
 
+// mayBeAuthor is the check of isAuthor which needs no signature, for the claim of a message of the BLS form (a pairing is paid
+// only for a message which can be accepted): without a relay a message which names another validator than its peer is refused.
+func (c *Core) mayBeAuthor(claimed, from common.Address) bool {
+	return !c.certs.BLS() || c.cfg.Relay || claimed == from
+}
+
 // passOnLocked passes the message which is being handled on to the peers, except the one it came from and the validator which
 // signed it. It is called for a message which was checked.
 func (c *Core) passOnLocked(signer common.Address, code uint8, round uint64) {
@@ -60,7 +64,11 @@ func (c *Core) passVoteLocked(v *voteMsg) {
 	if !c.cfg.Relay || in == nil || in.from == c.addr {
 		return
 	}
-	signer, err := types.JolteonRecover(types.JolteonVoteHash(v.Round, v.Hash), v.Sig)
+	// the cheap checks first: with BLS keys the check of the signature is a pairing
+	if !c.gate.InWindow(v.Round, c.round) || !c.isValidator(v.Signer) && c.certs.BLS() {
+		return
+	}
+	signer, err := c.certs.VoteSigner(v.Round, v.Hash, v.Sig, v.Signer)
 	if err != nil || !c.isValidator(signer) || signer == c.addr {
 		return
 	}

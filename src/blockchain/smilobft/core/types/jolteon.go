@@ -56,6 +56,12 @@ type JolteonQC struct {
 	Round uint64
 	Hash  common.Hash
 	Sigs  [][]byte
+	// Agg and Signers are the certificate of a chain with BLS keys (consensus/jcert): one aggregate signature and a bitmap
+	// with a bit for each validator of the genesis, in its order. They are trailing and optional, so a QC of a chain without
+	// BLS keys encodes as before; a QC has the one form or the other (Sigs empty in the BLS form), and in the form with
+	// signatures they are nil (not only empty: an empty slice which is not nil encodes as one more byte).
+	Agg     []byte `rlp:"optional"`
+	Signers []byte `rlp:"optional"`
 }
 
 // ChainedHotStuffLeader is the leader of a round of chained HotStuff: each validator leads two rounds in a row. The votes
@@ -77,6 +83,18 @@ type JolteonTC struct {
 	Round   uint64
 	Entries []JolteonTimeout
 	HighQC  *JolteonQC `rlp:"nil"`
+	// Groups are the timeouts of a chain with BLS keys: the validators which named the same highest QC round signed the same
+	// message, so each group is one aggregate and a bitmap. The groups are in the order of their rounds, which are all
+	// different. Entries is empty then, and Groups is nil in the form with signatures.
+	Groups []JolteonTimeoutGroup `rlp:"optional"`
+}
+
+// JolteonTimeoutGroup is the timeouts of the validators of Signers (a bitmap over the validators of the genesis) which had the
+// QC of the round HighQCRound as their highest, as one BLS aggregate.
+type JolteonTimeoutGroup struct {
+	HighQCRound uint64
+	Agg         []byte
+	Signers     []byte
 }
 
 // JolteonExtra is what the extra data of a Jolteon header holds behind its vanity.
@@ -199,7 +217,7 @@ func signers(set []common.Address, hash common.Hash, sigs [][]byte) error {
 
 // Verify checks the QC against the validators. The QC of the genesis (round 0, no signatures) is for the caller to accept.
 func (qc *JolteonQC) Verify(set []common.Address) error {
-	if qc == nil || qc.Round == 0 {
+	if qc == nil || qc.Round == 0 || qc.Agg != nil || qc.Signers != nil {
 		return ErrInvalidQC
 	}
 	if err := signers(set, JolteonVoteHash(qc.Round, qc.Hash), qc.Sigs); err != nil {
@@ -210,8 +228,11 @@ func (qc *JolteonQC) Verify(set []common.Address) error {
 
 // IsGenesis tells whether this is the empty certificate of the genesis block.
 func (qc *JolteonQC) IsGenesis(genesis common.Hash) bool {
-	return qc != nil && qc.Round == 0 && len(qc.Sigs) == 0 && qc.Hash == genesis
+	return qc != nil && qc.Round == 0 && len(qc.Sigs) == 0 && qc.Agg == nil && qc.Signers == nil && qc.Hash == genesis
 }
+
+// HasBLS tells whether the QC has the form of a chain with BLS keys.
+func (qc *JolteonQC) HasBLS() bool { return qc != nil && (qc.Agg != nil || qc.Signers != nil) }
 
 // MaxHighQCRound is the highest QC round which the timeouts of the TC name.
 func (tc *JolteonTC) MaxHighQCRound() uint64 {
@@ -221,13 +242,18 @@ func (tc *JolteonTC) MaxHighQCRound() uint64 {
 			max = e.HighQCRound
 		}
 	}
+	for _, g := range tc.Groups {
+		if g.HighQCRound > max {
+			max = g.HighQCRound
+		}
+	}
 	return max
 }
 
 // Verify checks the TC: a quorum of distinct validators signed a timeout of the round, each with the round of its highest
 // QC below the round, and the QC the TC holds is the highest of those (a QC of the round 0 is the genesis one).
 func (tc *JolteonTC) Verify(set []common.Address, genesis common.Hash) error {
-	if tc == nil || tc.Round == 0 {
+	if tc == nil || tc.Round == 0 || tc.Groups != nil {
 		return ErrInvalidTC
 	}
 	if len(tc.Entries) < JolteonQuorum(len(set)) || len(tc.Entries) > len(set) {

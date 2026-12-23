@@ -76,12 +76,12 @@ func (c *Core) outgoing(code uint8, v interface{}) (interface{}, bool) {
 		if code != msgTimeout || !ok {
 			break
 		}
-		sig, err := c.be.Sign(types.JolteonTimeoutHash(c.genesis, t.Round, 0))
+		sig, signer, err := c.signTimeout(t.Round, 0)
 		if err != nil {
 			break
 		}
 		c.logger.Error("Chained HotStuff: fault, stale certificate", "round", t.Round)
-		return &timeoutMsg{Round: t.Round, HighQC: &types.JolteonQC{Hash: c.genesis}, Sig: sig}, true
+		return &timeoutMsg{Round: t.Round, HighQC: &types.JolteonQC{Hash: c.genesis}, Sig: sig, Signer: signer}, true
 	}
 	return v, true
 }

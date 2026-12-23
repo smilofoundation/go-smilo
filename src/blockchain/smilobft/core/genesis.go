@@ -392,6 +392,12 @@ func SetupGenesisBlockWithOverride(db ethdb.Database, triedb *triedb.Database, g
 			return newcfg, stored, err
 		}
 	}
+	if height != 0 {
+		// the BLS keys of Jolteon and chained HotStuff are of the genesis: a node which is given others does not start
+		if err := storedcfg.CheckChainedBLSChange(newcfg); err != nil {
+			return newcfg, stored, err
+		}
+	}
 	compatErr := storedcfg.CheckCompatible(newcfg, height, head.Time, GetIsSmiloEIP155Activated(db))
 	if compatErr != nil && ((height != 0 && compatErr.RewindToBlock != 0) || (head.Time != 0 && compatErr.RewindToTime != 0)) {
 		return newcfg, stored, compatErr

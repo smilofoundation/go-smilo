@@ -670,7 +670,12 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 		if dir == "" {
 			log.Warn("Jolteon: the node has no data directory, so the safety data of the validator (what it voted) is kept in memory only: a restart can make it vote twice")
 		}
-		return jolteonBackend.New(chainConfig.Jolteon, stack.GetNodeKey(), db, dir)
+		var options []jolteonBackend.Option
+		if len(chainConfig.Jolteon.BLSKeys) > 0 {
+			_, blsKey := stack.Config().AutonityKeys()
+			options = append(options, jolteonBackend.WithBLS(chainConfig.ChainID, blsKey))
+		}
+		return jolteonBackend.New(chainConfig.Jolteon, stack.GetNodeKey(), db, dir, options...)
 	}
 	if chainConfig.ChainedHotStuff != nil {
 		log.Warn("Chained HotStuff Consensus activated, will set it up", "chainConfig.ChainedHotStuff", chainConfig.ChainedHotStuff)
@@ -678,7 +683,12 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 		if dir == "" {
 			log.Warn("Chained HotStuff: the node has no data directory, so the safety data of the validator (what it voted) is kept in memory only: a restart can make it vote twice")
 		}
-		return chainedHSBackend.New(chainConfig.ChainedHotStuff, stack.GetNodeKey(), db, dir)
+		var options []chainedHSBackend.Option
+		if len(chainConfig.ChainedHotStuff.BLSKeys) > 0 {
+			_, blsKey := stack.Config().AutonityKeys()
+			options = append(options, chainedHSBackend.WithBLS(chainConfig.ChainID, blsKey))
+		}
+		return chainedHSBackend.New(chainConfig.ChainedHotStuff, stack.GetNodeKey(), db, dir, options...)
 	}
 	if chainConfig.Raft != nil {
 		log.Warn("Raft Consensus activated, will set it up. "+raftBackend.Warning, "chainConfig.Raft", chainConfig.Raft)
