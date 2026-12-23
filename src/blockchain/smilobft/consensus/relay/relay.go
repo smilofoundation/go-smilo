@@ -55,6 +55,12 @@ func New(again time.Duration) *Gate {
 	return &Gate{Again: again, passed: map[common.Hash]entry{}, signers: map[signerKey]int{}, bytes: map[signerKey]int{}}
 }
 
+// InWindow tells whether a message of the round is of use to a validator in the current round: the one before it, and a few ahead.
+// It is the first check of Allow, for the callers which have an expensive check of their own to do before it.
+func (g *Gate) InWindow(round, current uint64) bool {
+	return round+1 >= current && round <= current+Window
+}
+
 // Allow tells whether a message of the signer, of this kind, of this round, of this size, with this hash, is passed on by a validator which
 // is in the round current at time now; it notes it when it is.
 func (g *Gate) Allow(signer common.Address, code uint8, round, current uint64, size int, hash common.Hash, now time.Time) bool {

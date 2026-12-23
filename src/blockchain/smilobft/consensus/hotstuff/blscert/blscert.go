@@ -26,6 +26,12 @@ func Domain(chainID *big.Int, genesis common.Hash) common.Hash {
 	return crypto.Keccak256Hash([]byte("go-smilo HotStuff BLS"), common.BigToHash(chainID).Bytes(), genesis.Bytes())
 }
 
+// DomainFor is the domain of another engine which uses the certificates of this package (the chained engines, consensus/jcert):
+// what is signed for one engine of a chain is not a signature of another engine, or of HotStuff.
+func DomainFor(label string, chainID *big.Int, genesis common.Hash) common.Hash {
+	return crypto.Keccak256Hash([]byte("go-smilo BLS "+label), common.BigToHash(chainID).Bytes(), genesis.Bytes())
+}
+
 // Message is what a validator signs for data of the chain of the domain.
 func Message(domain common.Hash, data []byte) []byte {
 	return crypto.Keccak256(domain.Bytes(), data)

@@ -29,7 +29,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
@@ -217,6 +219,7 @@ type hub struct {
 	isolated map[int]bool
 	drop     func(from, to int, payload []byte) bool
 	cfg      *params.JolteonConfig
+	keys     []*ecdsa.PrivateKey
 	// links, when set, says which validators are peers of each other: a message goes to a validator which is one only
 	links func(a, b int) bool
 }
@@ -251,6 +254,17 @@ func (h *hub) isolate(i int, on bool) {
 
 // newNetwork makes n validators with short timeouts and no block period.
 func newNetwork(t testing.TB, n int) *hub {
+	return newNetworkOpts(t, n, false)
+}
+
+// newNetworkBLS is a network whose genesis has the BLS keys of the validators: the certificates are aggregates.
+func newNetworkBLS(t testing.TB, n int) *hub {
+	return newNetworkOpts(t, n, true)
+}
+
+var testChainID = big.NewInt(2017)
+
+func newNetworkOpts(t testing.TB, n int, bls bool) *hub {
 	t.Helper()
 	h := &hub{isolated: map[int]bool{}, genesis: newGenesis()}
 	var keys []*ecdsa.PrivateKey
@@ -261,9 +275,24 @@ func newNetwork(t testing.TB, n int) *hub {
 		h.addrs = append(h.addrs, crypto.PubkeyToAddress(k.PublicKey))
 	}
 	cfg := &params.JolteonConfig{Validators: h.addrs, RoundTimeout: 150}
-	h.cfg = cfg
+	var secrets []blst.SecretKey
+	if bls {
+		cfg.BLSKeys = map[common.Address]params.BLSKey{}
+		for i := 0; i < n; i++ {
+			secret, err := blst.RandKey()
+			require.NoError(t, err)
+			key, proof := blscert.Prove(testChainID, h.addrs[i], secret)
+			cfg.BLSKeys[h.addrs[i]] = params.BLSKey{Key: key, Proof: proof}
+			secrets = append(secrets, secret)
+		}
+	}
+	h.cfg, h.keys = cfg, keys
 	for i := 0; i < n; i++ {
-		b, err := New(cfg, keys[i], nil, "")
+		var options []Option
+		if bls {
+			options = append(options, WithBLS(testChainID, secrets[i]))
+		}
+		b, err := New(cfg, keys[i], nil, "", options...)
 		require.NoError(t, err)
 		b.period = 0
 		f := &fakeHost{h: h, idx: i, addr: h.addrs[i], key: keys[i], b: b, blocks: map[common.Hash]*types.Block{h.genesis.Hash(): h.genesis},

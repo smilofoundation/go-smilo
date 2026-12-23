@@ -16,7 +16,14 @@
 
 package jolteon
 
-import "github.com/ethereum/go-ethereum/common"
+import (
+	"errors"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+
+	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
+)
 
 // API is the RPC API of the engine (namespace jolteon).
 type API struct{ b *Backend }
@@ -46,6 +53,17 @@ func (api *API) Status() Status {
 	s.Running, s.Round, s.Leader, s.HighQCRound, s.HighQCHash = true, snap.Round, snap.Leader, snap.QCHigh.Round, snap.QCHigh.Hash
 	s.Committed = c.Committed()
 	return s
+}
+
+// BLSKey is the BLS key of this node and the proof for its address on this chain, which go into the "bls-keys" of a genesis: the
+// same as "geth hotstuffblskey" prints.
+func (api *API) BlsKey() (map[string]interface{}, error) {
+	b := api.b
+	if b.chainID == nil || b.blsKey == nil {
+		return nil, errors.New("jolteon: this node has no BLS key set up (it is not started with the chain id)")
+	}
+	key, proof := blscert.Prove(b.chainID, b.address, b.blsKey)
+	return map[string]interface{}{"address": b.address, "key": hexutil.Bytes(key), "proof": hexutil.Bytes(proof)}, nil
 }
 
 // Validators are the validators of the network.
