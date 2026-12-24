@@ -103,6 +103,40 @@ type JolteonExtra struct {
 	QC    *JolteonQC `rlp:"nil"`
 	TC    *JolteonTC `rlp:"nil"`
 	Seal  []byte
+	// The fields below are the validator votes of the chain (consensus/jvals): trailing and optional, so a header of a chain
+	// without votes encodes as before. They are nil when there is nothing to say: an empty slice which is not nil encodes
+	// as one more byte, and the header would not be canonical (CanonicalJolteonExtra).
+	//
+	// Vote is the vote of the proposer to add or to drop a validator, with the BLS key and its proof of a validator to add
+	// on a chain with BLS certificates. Validators (and Keys, with BLS) is the whole list, which a checkpoint header carries.
+	Vote       *ValidatorVote   `rlp:"nil,optional"`
+	Key        []byte           `rlp:"optional"`
+	Proof      []byte           `rlp:"optional"`
+	Validators []common.Address `rlp:"optional"`
+	Keys       [][]byte         `rlp:"optional"`
+}
+
+// HasVoteFields tells whether the extra says anything about validator votes.
+func (e *JolteonExtra) HasVoteFields() bool {
+	return e.Vote != nil || len(e.Key) != 0 || len(e.Proof) != 0 || len(e.Validators) != 0 || len(e.Keys) != 0
+}
+
+// CanonicalJolteonExtra decodes the extra data of the header and checks that it is the one encoding of what it says: the
+// seal hash is made from the decoded fields, so a trailing byte which decodes to nothing (an empty string, an empty list)
+// would give a second header hash for the same signature.
+func CanonicalJolteonExtra(h *Header) (*JolteonExtra, error) {
+	extra, err := ExtractJolteonExtra(h)
+	if err != nil {
+		return nil, err
+	}
+	again, err := rlp.EncodeToBytes(extra)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(again, h.Extra[BFTExtraVanity:]) {
+		return nil, ErrInvalidJolteonExtra
+	}
+	return extra, nil
 }
 
 // ExtractJolteonExtra decodes the JolteonExtra of a header.
