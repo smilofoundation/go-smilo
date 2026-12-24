@@ -108,17 +108,33 @@ type JolteonExtra struct {
 	// as one more byte, and the header would not be canonical (CanonicalJolteonExtra).
 	//
 	// Vote is the vote of the proposer to add or to drop a validator, with the BLS key and its proof of a validator to add
-	// on a chain with BLS certificates. Validators (and Keys, with BLS) is the whole list, which a checkpoint header carries.
-	Vote       *ValidatorVote   `rlp:"nil,optional"`
-	Key        []byte           `rlp:"optional"`
-	Proof      []byte           `rlp:"optional"`
-	Validators []common.Address `rlp:"optional"`
-	Keys       [][]byte         `rlp:"optional"`
+	// on a chain with BLS certificates. Checkpoint is what the header of a checkpoint block says about the validators.
+	Vote       *ValidatorVote     `rlp:"nil,optional"`
+	Key        []byte             `rlp:"optional"`
+	Proof      []byte             `rlp:"optional"`
+	Checkpoint *JolteonCheckpoint `rlp:"nil,optional"`
+}
+
+// JolteonCheckpoint is the header of a checkpoint block (a multiple of the epoch) saying the validators: the list which the
+// votes of the epoch before made, and what a node needs to go on from this block without reading the ones before it. A
+// node which imports the header has checked it against the chain, so the fold of the validators never goes back past it.
+type JolteonCheckpoint struct {
+	// Validators is the list of this checkpoint, and Keys its BLS keys (empty without BLS certificates).
+	Validators []common.Address
+	Keys       [][]byte
+	// Effective is the list in effect at this block when it is another one (the checkpoint before is not committed yet), with
+	// its keys, and PendAt is the number of the checkpoint which brought Validators in: both empty or zero when Validators is in
+	// effect.
+	Effective     []common.Address
+	EffectiveKeys [][]byte
+	PendAt        uint64
+	// Committed is the number of the highest block which this block's chain commits as it says (consensus/jvals: C).
+	Committed uint64
 }
 
 // HasVoteFields tells whether the extra says anything about validator votes.
 func (e *JolteonExtra) HasVoteFields() bool {
-	return e.Vote != nil || len(e.Key) != 0 || len(e.Proof) != 0 || len(e.Validators) != 0 || len(e.Keys) != 0
+	return e.Vote != nil || len(e.Key) != 0 || len(e.Proof) != 0 || e.Checkpoint != nil
 }
 
 // CanonicalJolteonExtra decodes the extra data of the header and checks that it is the one encoding of what it says: the

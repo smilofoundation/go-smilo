@@ -49,11 +49,12 @@ func TestJolteonExtraWithoutVotesEncodesAsBefore(t *testing.T) {
 func TestJolteonExtraVoteFieldsRoundTrip(t *testing.T) {
 	a, b := common.Address{1}, common.Address{2}
 	cases := map[string]*JolteonExtra{
-		"vote":              {Round: 2, Seal: []byte{1}, Vote: &ValidatorVote{RecipientAddress: a, VoteType: QBFTAuthVote}},
-		"vote with a key":   {Round: 2, Seal: []byte{1}, Vote: &ValidatorVote{RecipientAddress: a, VoteType: QBFTAuthVote}, Key: bytes.Repeat([]byte{4}, 48), Proof: bytes.Repeat([]byte{5}, 96)},
-		"drop":              {Round: 2, Seal: []byte{1}, Vote: &ValidatorVote{RecipientAddress: b, VoteType: QBFTDropVote}},
-		"checkpoint":        {Round: 2, Seal: []byte{1}, Validators: []common.Address{a, b}},
-		"checkpoint, keyed": {Round: 2, Seal: []byte{1}, Validators: []common.Address{a, b}, Keys: [][]byte{{1}, {2}}},
+		"vote":                {Round: 2, Seal: []byte{1}, Vote: &ValidatorVote{RecipientAddress: a, VoteType: QBFTAuthVote}},
+		"vote with a key":     {Round: 2, Seal: []byte{1}, Vote: &ValidatorVote{RecipientAddress: a, VoteType: QBFTAuthVote}, Key: bytes.Repeat([]byte{4}, 48), Proof: bytes.Repeat([]byte{5}, 96)},
+		"drop":                {Round: 2, Seal: []byte{1}, Vote: &ValidatorVote{RecipientAddress: b, VoteType: QBFTDropVote}},
+		"checkpoint":          {Round: 2, Seal: []byte{1}, Checkpoint: &JolteonCheckpoint{Validators: []common.Address{a, b}}},
+		"checkpoint, keyed":   {Round: 2, Seal: []byte{1}, Checkpoint: &JolteonCheckpoint{Validators: []common.Address{a, b}, Keys: [][]byte{{1}, {2}}, Committed: 9}},
+		"checkpoint, pending": {Round: 2, Seal: []byte{1}, Checkpoint: &JolteonCheckpoint{Validators: []common.Address{a, b}, Effective: []common.Address{a}, PendAt: 16, Committed: 15}},
 	}
 	for name, e := range cases {
 		h := voteHeader(t, e)
@@ -67,8 +68,14 @@ func TestJolteonExtraVoteFieldsRoundTrip(t *testing.T) {
 		if e.Vote != nil && *got.Vote != *e.Vote {
 			t.Fatalf("%s: vote %+v", name, got.Vote)
 		}
-		if len(got.Validators) != len(e.Validators) || len(got.Keys) != len(e.Keys) || !bytes.Equal(got.Key, e.Key) || !bytes.Equal(got.Proof, e.Proof) {
+		if !bytes.Equal(got.Key, e.Key) || !bytes.Equal(got.Proof, e.Proof) || (got.Checkpoint == nil) != (e.Checkpoint == nil) {
 			t.Fatalf("%s: fields changed: %+v", name, got)
+		}
+		if e.Checkpoint != nil {
+			g, w := got.Checkpoint, e.Checkpoint
+			if len(g.Validators) != len(w.Validators) || len(g.Keys) != len(w.Keys) || len(g.Effective) != len(w.Effective) || g.PendAt != w.PendAt || g.Committed != w.Committed {
+				t.Fatalf("%s: the checkpoint changed: %+v", name, g)
+			}
 		}
 		if !got.HasVoteFields() {
 			t.Fatalf("%s: HasVoteFields is false", name)
