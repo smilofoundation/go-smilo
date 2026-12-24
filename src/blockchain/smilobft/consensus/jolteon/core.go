@@ -32,6 +32,7 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 
 	"go-smilo/src/blockchain/smilobft/consensus/jcert"
+	"go-smilo/src/blockchain/smilobft/consensus/jevid"
 	"go-smilo/src/blockchain/smilobft/consensus/relay"
 	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -114,6 +115,8 @@ type Config struct {
 	Relay bool
 	// Certs makes and checks the certificates (consensus/jcert): signatures, or BLS aggregates when the genesis has keys. Nil: signatures.
 	Certs *jcert.Certifier
+	// Evidence keeps what the core finds of validators which signed two things where one is allowed (consensus/jevid). Nil: none.
+	Evidence *jevid.Store
 }
 
 // safety is what is written to disk: what the validator promised.
@@ -200,7 +203,7 @@ type Core struct {
 	resends     uint
 
 	votes    map[voteKey]map[common.Address][]byte
-	voted    map[uint64]map[common.Address]struct{} // who voted in which round, once each
+	voted    map[uint64]map[common.Address]*ballot // who voted in which round, once each
 	timeouts map[uint64]map[common.Address]*timeoutMsg
 	seen     map[common.Hash]struct{}
 	served   map[servedKey]time.Time
@@ -217,6 +220,14 @@ type Core struct {
 	in        *inbound    // the message which is being handled, for the relay
 	timer     *time.Timer
 	roundCh   chan struct{}
+
+	// evidence (evidence.go): the first proposal of each leader in a round, the first verified QC of a round, and what is already
+	// compared
+	props     map[propKey]*sealedProp
+	qcs       map[uint64]*types.JolteonQC
+	certDone  map[uint64]struct{}
+	altChecks map[uint64]int
+	sawHash   map[common.Hash]struct{}
 }
 
 // NewCore makes the core of a validator.
@@ -228,7 +239,8 @@ func NewCore(be Host, cfg Config) *Core {
 	c := &Core{certs: cfg.Certs,
 		be: be, cfg: cfg, addr: be.Address(), vals: vals, n: len(vals), q: types.JolteonQuorum(len(vals)), genesis: be.Genesis(),
 		logger: log.New("engine", "jolteon", "validator", be.Address()),
-		votes:  map[voteKey]map[common.Address][]byte{}, voted: map[uint64]map[common.Address]struct{}{}, served: map[servedKey]time.Time{}, timeouts: map[uint64]map[common.Address]*timeoutMsg{},
+		votes:  map[voteKey]map[common.Address][]byte{}, voted: map[uint64]map[common.Address]*ballot{}, props: map[propKey]*sealedProp{}, qcs: map[uint64]*types.JolteonQC{},
+		certDone: map[uint64]struct{}{}, altChecks: map[uint64]int{}, sawHash: map[common.Hash]struct{}{}, served: map[servedKey]time.Time{}, timeouts: map[uint64]map[common.Address]*timeoutMsg{},
 		wanted: map[common.Hash]time.Time{}, seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*types.Block{}, asked: map[common.Hash]time.Time{},
 		verified: map[common.Hash]struct{}{}, gate: relay.New(relayAgain(cfg)), roundCh: make(chan struct{}),
 		early: map[common.Hash][]*earlyVote{}, unchecked: map[common.Hash]*types.Block{},
@@ -740,6 +752,7 @@ func (c *Core) advanceLocked(round uint64, tc *types.JolteonTC) {
 			delete(c.voted, r)
 		}
 	}
+	c.pruneEvidenceLocked(round)
 	c.armTimerLocked()
 	c.notifyLocked()
 }
@@ -747,6 +760,7 @@ func (c *Core) advanceLocked(round uint64, tc *types.JolteonTC) {
 // processQCLocked takes a QC which has been verified: it moves qc_high, the head and the commit, and the round.
 // It returns false when the block of the QC is not there (it is asked for, and the QC is kept to be taken again).
 func (c *Core) processQCLocked(qc *types.JolteonQC, hint common.Address) bool {
+	c.sawQCLocked(qc) // the QC was checked by the caller
 	if qc.Round <= c.qcHigh.Round {
 		return true
 	}
@@ -879,7 +893,11 @@ func (c *Core) onProposalLocked(from common.Address, b *types.Block) {
 	if _, ok := c.seen[hash]; ok {
 		return
 	}
-	if e.Round < c.round || e.Round > c.round+maxAhead {
+	if e.Round < c.round {
+		c.sawProposalLocked(b) // too old to vote for: still a second proposal of a leader is evidence
+		return
+	}
+	if e.Round > c.round+maxAhead {
 		return
 	}
 	if signer, err := types.JolteonSigner(b.Header()); err != nil || signer != b.Coinbase() {
@@ -899,6 +917,7 @@ func (c *Core) onProposalLocked(from common.Address, b *types.Block) {
 	if (!c.cfg.Relay && from != leader) || b.Coinbase() != leader {
 		return
 	}
+	c.sawProposalLocked(b)
 	if c.verifyQC(e.QC) != nil {
 		return
 	}
@@ -1006,6 +1025,7 @@ func (c *Core) onBlockLocked(from common.Address, b *types.Block) {
 			return
 		}
 		delete(c.wanted, hash)
+		c.sawProposalLocked(b) // a block which was asked for: the sibling of a block the leader sealed twice
 		c.storedLocked(hash)
 	}
 	c.retryLocked(from)
@@ -1113,6 +1133,7 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
 		c.passVoteLocked(v, w)
 		return
 	}
+	c.sawVoteLocked(from, v, w)
 	if v.Round+1 < c.round || v.Round > c.round+maxAhead || v.Round <= c.qcHigh.Round {
 		return
 	}
@@ -1134,9 +1155,9 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
 		return
 	}
 	if c.voted[v.Round] == nil {
-		c.voted[v.Round] = map[common.Address]struct{}{}
+		c.voted[v.Round] = map[common.Address]*ballot{}
 	}
-	c.voted[v.Round][signer] = struct{}{}
+	c.voted[v.Round][signer] = &ballot{hash: v.Hash, sig: common.CopyBytes(v.Sig)}
 	key := voteKey{v.Round, v.Hash}
 	set := c.votes[key]
 	if set == nil {
