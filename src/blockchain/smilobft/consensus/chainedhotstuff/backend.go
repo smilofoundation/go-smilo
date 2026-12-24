@@ -389,7 +389,7 @@ func (b *Backend) VerifyHeaders(headerChain consensus.ChainHeaderReader, headers
 			if err == nil {
 				err = b.verifyHeader(chain, header, headers[:i])
 				if err != nil {
-					failed = errEarlierHeader
+					failed = fmt.Errorf("%w: %w", errEarlierHeader, err)
 				}
 			}
 			select {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -402,4 +403,53 @@ func keyOfAddr(s *scene, a common.Address) *ecdsa.PrivateKey {
 	}
 	s.t.Fatalf("no validator %s", a)
 	return nil
+}
+
+// A peer which names the same made up hashes again and again does not keep the table of blocks asked for full: an entry has the time
+// of the first want.
+func TestWindowJunkResentIsNotRefreshed(t *testing.T) {
+	s, stub := newWinScene(t, 0, func(s *scene) *Win { return winOf(t, s, oldList) })
+	send := func() {
+		for i := 0; i < 200; i++ {
+			var h common.Hash
+			h[0], h[1], h[2] = byte(i), byte(i>>8), 0xAA
+			s.feed(1, msgTimeout, s.timeoutOf(1, 1, &types.JolteonQC{Round: 0, Hash: h}))
+		}
+	}
+	send()
+	stub.advance(40 * time.Second)
+	send()
+	stub.advance(40 * time.Second)
+	real := common.Hash{0xCC}
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	s.c.wantLocked(s.h.addrs[1], real)
+	_, taken := s.c.wanted[real]
+	assert.True(t, taken, "80 seconds after the first want the junk is old, though it was sent again")
+}
+
+// A TC of the round 0 has the genesis QC: a made up hash is an invalid TC, and no block is looked for.
+func TestWindowTCOfRoundZeroWithAMadeUpHash(t *testing.T) {
+	s, _ := newWinScene(t, 0, func(s *scene) *Win { return winOf(t, s, oldList) })
+	tc := s.tc(3, &types.JolteonQC{Round: 0, Hash: common.Hash{7}}, map[int]uint64{1: 0, 2: 0, 3: 0})
+	err := s.c.verifyTC(tc)
+	require.Error(t, err)
+	assert.False(t, errors.Is(err, errBlockUnknown), "an unknown block is no verdict, a made up hash is: %v", err)
+}
+
+// In relay mode a proposal which waited for its parent is passed on when it is taken again, as the leader sent it.
+func TestWindowReplayedProposalIsRelayed(t *testing.T) {
+	s, _ := newWinScene(t, 0, func(s *scene) *Win { return winOf(t, s, oldList) }, func(c *Config) { c.Relay = true })
+	b1 := s.block(s.h.genesis, 1, s.qc(s.h.genesis, 0), nil)
+	b2 := s.block(b1, 2, s.qc(b1, 1, 1, 2, 3), nil)
+	s.propose(b2) // its parent is not known
+	assert.Empty(t, s.rec.passedOn(msgProposal))
+	s.feed(1, msgBlock, b1)
+	got := s.rec.passedOn(msgProposal)
+	require.Len(t, got, 1, "the proposal is passed on when it is taken again")
+	var env envelope
+	require.NoError(t, rlp.DecodeBytes(got[0].raw, &env))
+	var b types.Block
+	require.NoError(t, rlp.DecodeBytes(env.Data, &b))
+	assert.Equal(t, b2.Hash(), b.Hash())
 }

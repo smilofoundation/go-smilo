@@ -443,7 +443,33 @@ func TestVotesTCInTheHeader(t *testing.T) {
 	err := n.insert(withTC(unknown))
 	require.Error(t, err, "a TC whose highest QC is of a block this node does not have")
 	require.True(t, errors.Is(err, consensus.ErrUnknownAncestor), "unknown ancestor and not a verdict: %v", err)
+	// a TC of the round 0 with a hash which is not the genesis: invalid, and no block to wait for
+	zero := n.tcOf(n.genesis, 0, 3, n.vals)
+	zero.HighQC.Hash = common.Hash{7}
+	err = n.insert(withTC(zero))
+	require.Error(t, err)
+	require.False(t, errors.Is(err, consensus.ErrUnknownAncestor), "a made up hash is a verdict: %v", err)
 	require.NoError(t, n.insert(withTC(n.tcOf(b2, 2, 3, n.vals))), "a TC with every validator")
+}
+
+// The headers after one which does not pass get its error: a first header with an unknown parent is still an unknown ancestor for the
+// rest of the batch (the chain keeps such blocks for later).
+func TestVotesBatchKeepsTheFirstError(t *testing.T) {
+	n := newVoteNet(t, true)
+	b1 := n.block(n.genesis, 0, 1, nil, nil)
+	require.NoError(t, n.insert(b1))
+	b2 := n.block(b1, 1, 2, nil, nil)
+	require.NoError(t, n.insert(b2))
+	f := n.follower()
+	_, results := f.b.VerifyHeaders(f.chain, []*types.Header{b2.Header(), b1.Header()}, []bool{true, true})
+	for i := 0; i < 2; i++ {
+		select {
+		case err := <-results:
+			require.True(t, errors.Is(err, consensus.ErrUnknownAncestor), "header %d: %v", i, err)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("no result for header %d", i)
+		}
+	}
 }
 
 // The same chain with the BLS keys of the validators in the genesis: the vote of the joiner carries its key and the proof, the QCs are

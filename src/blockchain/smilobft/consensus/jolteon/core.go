@@ -485,6 +485,9 @@ func (c *Core) verifyTC(tc *types.JolteonTC) error {
 	if tc == nil || tc.HighQC == nil {
 		return types.ErrInvalidTC
 	}
+	if tc.MaxHighQCRound() == 0 && !tc.HighQC.IsGenesis(c.genesis) {
+		return types.ErrInvalidTC // no block to look for: a made up hash
+	}
 	w, ok := c.wins.After(tc.HighQC.Hash)
 	if !ok {
 		return errBlockUnknown
@@ -621,10 +624,15 @@ func (c *Core) broadcastLocked(code uint8, v interface{}) {
 
 // wantLocked asks for a block and takes it when it comes.
 func (c *Core) wantLocked(from common.Address, hash common.Hash) {
-	if _, ok := c.wanted[hash]; ok || len(c.wanted) < 4*maxPending {
-		c.wanted[hash] = c.now()
-	} else if c.purgeLocked(); len(c.wanted) < 4*maxPending {
-		c.wanted[hash] = c.now()
+	// the time is the one of the first want: asking again does not keep an entry for ever (a peer which names made up hashes again and
+	// again would keep the table full)
+	if _, ok := c.wanted[hash]; !ok {
+		if len(c.wanted) >= 4*maxPending {
+			c.purgeLocked()
+		}
+		if len(c.wanted) < 4*maxPending {
+			c.wanted[hash] = c.now()
+		}
 	}
 	c.requestLocked(from, hash)
 }
@@ -1042,7 +1050,17 @@ func (c *Core) retryLocked(from common.Address) {
 			}
 		}
 		delete(c.unchecked, ph)
-		c.onProposalLocked(c.leaderAfter(p.ParentHash(), e.Round), p)
+		leader := c.leaderAfter(p.ParentHash(), e.Round)
+		if c.cfg.Relay {
+			// the proposal is passed on as the leader sent it, the message which is being handled is another one
+			if data, err := rlp.EncodeToBytes(p); err == nil {
+				if payload, err := rlp.EncodeToBytes(&envelope{Code: msgProposal, Data: data}); err == nil {
+					c.in = &inbound{from: leader, payload: payload}
+				}
+			}
+		}
+		c.onProposalLocked(leader, p)
+		c.in = nil
 	}
 	c.replayEarlyLocked()
 }

@@ -299,6 +299,9 @@ func (b *Backend) verifyVotes(chain consensus.ChainReader, header, parent *types
 		if hq == nil {
 			return types.ErrInvalidTC
 		}
+		if extra.TC.MaxHighQCRound() == 0 && !hq.IsGenesis(genesis) {
+			return types.ErrInvalidTC // no block to look for: a made up hash
+		}
 		// the block of the QC is in the chain or among the headers of the batch which is checked before this one
 		of, after, err := b.windowsOfHash(chain, genesis, hq.Hash, parents)
 		if err != nil {
