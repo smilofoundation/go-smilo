@@ -393,3 +393,31 @@ func TestUnkeyed(t *testing.T) {
 		t.Fatalf("without a key: %x", got)
 	}
 }
+
+// A chain which wants at least min validators to stay does not drop below it (the chained engines: four).
+func TestNextMinKeepsTheMinimum(t *testing.T) {
+	vals := []common.Address{{1}, {2}, {3}, {4}, {5}}
+	drop := &types.ValidatorVote{RecipientAddress: vals[4], VoteType: types.QBFTDropVote}
+	s := State{Validators: vals}
+	for _, v := range vals[:3] {
+		s = s.NextMin(v, drop, nil, 4)
+	}
+	if len(s.Validators) != 4 || s.IsValidator(vals[4]) {
+		t.Fatalf("a drop to four did not pass: %v", s.Validators)
+	}
+	drop = &types.ValidatorVote{RecipientAddress: vals[3], VoteType: types.QBFTDropVote}
+	for _, v := range vals[:3] {
+		s = s.NextMin(v, drop, nil, 4)
+	}
+	if len(s.Validators) != 4 {
+		t.Fatalf("a drop below four passed: %v", s.Validators)
+	}
+	// with the minimum of 1 the same votes pass, as they did before
+	s = State{Validators: vals[:4]}
+	for _, v := range vals[:3] {
+		s = s.Next(v, drop, nil)
+	}
+	if len(s.Validators) != 3 {
+		t.Fatalf("Next changed: %v", s.Validators)
+	}
+}

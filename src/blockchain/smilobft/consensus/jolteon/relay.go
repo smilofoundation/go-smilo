@@ -27,16 +27,6 @@ func relayAgain(cfg Config) time.Duration {
 	return cfg.RoundTimeout
 }
 
-// isAuthor tells whether the signer of a message is the validator it speaks for. Without a relay the signer is the peer. With
-// one it is any validator: the peer has to be one too (HandleMessage), but the signer may be a validator behind it. A signer
-// which is not a validator counts for nothing: it must never make a quorum of votes.
-func (c *Core) isAuthor(signer, from common.Address) bool {
-	if !c.isValidator(signer) {
-		return false
-	}
-	return c.cfg.Relay || signer == from
-}
-
 // mayBeAuthor is the check of isAuthor which needs no signature, for the claim of a message of the BLS form (a pairing is paid
 // only for a message which can be accepted): without a relay a message which names another validator than its peer is refused.
 func (c *Core) mayBeAuthor(claimed, from common.Address) bool {
@@ -59,23 +49,24 @@ func (c *Core) passOnLocked(signer common.Address, code uint8, round uint64) {
 }
 
 // passVoteLocked passes a vote on towards the leader of the round after it: to the leader when it is a peer, else to the peers.
-func (c *Core) passVoteLocked(v *voteMsg) {
+// w is the validators of the block the vote is for.
+func (c *Core) passVoteLocked(v *voteMsg, w *Win) {
 	in := c.in
 	if !c.cfg.Relay || in == nil || in.from == c.addr {
 		return
 	}
 	// the cheap checks first: with BLS keys the check of the signature is a pairing
-	if !c.gate.InWindow(v.Round, c.round) || !c.isValidator(v.Signer) && c.certs.BLS() {
+	if !c.gate.InWindow(v.Round, c.round) || !w.Has(v.Signer) && c.certs.BLS() {
 		return
 	}
-	signer, err := c.certs.VoteSigner(v.Round, v.Hash, v.Sig, v.Signer)
-	if err != nil || !c.isValidator(signer) || signer == c.addr {
+	signer, err := w.Certs.VoteSigner(v.Round, v.Hash, v.Sig, v.Signer)
+	if err != nil || !w.Has(signer) || signer == c.addr {
 		return
 	}
 	if !c.gate.Allow(signer, msgVote, v.Round, c.round, len(in.payload), common.BytesToHash(crypto.Keccak256(in.payload)), c.now()) {
 		return
 	}
-	if leader := c.leader(v.Round + 1); c.be.IsPeer(leader) {
+	if leader := c.leaderAfter(v.Hash, v.Round+1); c.be.IsPeer(leader) {
 		if err := c.be.Send(leader, in.payload); err != nil {
 			c.logger.Trace("Vote not passed on", "err", err)
 		}

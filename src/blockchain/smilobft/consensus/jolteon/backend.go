@@ -34,6 +34,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/jcert"
+	"go-smilo/src/blockchain/smilobft/consensus/jvals"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	"go-smilo/src/blockchain/smilobft/consensus/safetyfile"
@@ -98,15 +99,20 @@ type Backend struct {
 	chainID *big.Int
 	blsKey  blst.SecretKey
 	cmu     sync.Mutex
+	// sets is the validator voting of the chain (consensus/jvals), nil when the validators are the ones of the genesis for good
+	sets    *jvals.Sets
+	wins    *winCache
 	certs   *jcert.Certifier
 	certsOf common.Hash
 	db      ethdb.Database
 	dir     string // the directory of the safety file, "" keeps the data in memory
 	logger  log.Logger
 
-	mu          sync.RWMutex
-	core        *Core
-	started     bool
+	mu      sync.RWMutex
+	core    *Core
+	started bool
+	host    Host // the host of the core, kept for a node which becomes a validator later
+
 	chain       *core.BlockChain
 	broadcaster consensus.Broadcaster
 	// bmu guards peerFinder, the same broadcaster for the core, which asks for the peers with its lock held while Start holds mu
@@ -144,6 +150,8 @@ func New(config *params.JolteonConfig, key *ecdsa.PrivateKey, db ethdb.Database,
 	if len(config.BLSKeys) > 0 && b.chainID == nil {
 		return nil, errors.New("jolteon: a chain with bls-keys needs the chain id and the BLS key of the node")
 	}
+	b.wins = newWinCache()
+	b.sets = newSets(config, b.chainID)
 	for i, v := range config.Validators {
 		if v == b.address {
 			b.index = i
@@ -269,7 +277,14 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	if number == 0 {
 		return nil
 	}
-	extra, err := types.ExtractJolteonExtra(header)
+	var extra *types.JolteonExtra
+	var err error
+	// the seal hash is made from the decoded fields: a second encoding of one extra would be a second header (a second hash) for one
+	// signature, and the votes for the block would split
+	extra, err = types.CanonicalJolteonExtra(header)
+	if err == nil && b.sets == nil && extra.HasVoteFields() {
+		err = errInvalidExtra // a chain without validator votes has none of their fields
+	}
 	if err != nil || extra.QC == nil {
 		return errInvalidExtra
 	}
@@ -316,8 +331,10 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 		if !qc.IsGenesis(parent.Hash()) {
 			return fmt.Errorf("%w: the first block needs the genesis QC", types.ErrInvalidQC)
 		}
-	} else if err := certs.VerifyQC(qc); err != nil {
-		return err
+	} else if b.sets == nil {
+		if err := certs.VerifyQC(qc); err != nil {
+			return err
+		}
 	}
 	// the round: the one after the QC, or the one after the TC, with a QC as high as the ones the TC has seen
 	if extra.TC == nil {
@@ -325,8 +342,10 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 			return fmt.Errorf("%w: round %d after the QC of round %d, and no TC", errInvalidRound, extra.Round, qc.Round)
 		}
 	} else {
-		if err := certs.VerifyTC(extra.TC); err != nil {
-			return err
+		if b.sets == nil {
+			if err := certs.VerifyTC(extra.TC); err != nil {
+				return err
+			}
 		}
 		if extra.Round != extra.TC.Round+1 || qc.Round < extra.TC.MaxHighQCRound() {
 			return fmt.Errorf("%w: round %d with the TC of round %d and the QC of round %d", errInvalidRound, extra.Round, extra.TC.Round, qc.Round)
@@ -335,9 +354,14 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	if header.Difficulty == nil || header.Difficulty.Cmp(defaultDifficulty) != 0 {
 		return errInvalidDiff
 	}
-	leader := vals[extra.Round%uint64(len(vals))]
-	if header.Coinbase != leader {
-		return errInvalidLeader
+	leader := header.Coinbase
+	if b.sets == nil {
+		leader = vals[extra.Round%uint64(len(vals))]
+		if header.Coinbase != leader {
+			return errInvalidLeader
+		}
+	} else if err := b.verifyVotes(chain, header, parent, parents, genesisHeader.Hash(), extra, pr); err != nil {
+		return err
 	}
 	signer, err := types.JolteonSigner(header)
 	if err != nil {
@@ -349,14 +373,24 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	return nil
 }
 
+var errEarlierHeader = errors.New("an earlier header of the batch does not pass")
+
 // VerifyHeaders verifies a batch of headers.
 func (b *Backend) VerifyHeaders(headerChain consensus.ChainHeaderReader, headers []*types.Header, seals []bool) (chan<- struct{}, <-chan error) {
 	chain := consensus.ToChainReader(headerChain)
 	abort := make(chan struct{})
 	results := make(chan error, len(headers))
 	go func() {
+		var failed error
 		for i, header := range headers {
-			err := b.verifyHeader(chain, header, headers[:i])
+			// the headers after one which does not pass are not checked: they would be checked on the state which that header says
+			err := failed
+			if err == nil {
+				err = b.verifyHeader(chain, header, headers[:i])
+				if err != nil {
+					failed = fmt.Errorf("%w: %w", errEarlierHeader, err)
+				}
+			}
 			select {
 			case <-abort:
 				return
@@ -482,7 +516,9 @@ func (b *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-c
 // proposal puts the round, the QC, the TC and the seal into the header of the block.
 func (b *Backend) proposal(block *types.Block, snap Snapshot) (*types.Block, error) {
 	header := block.Header()
-	if err := types.SetJolteonExtra(header, &types.JolteonExtra{Round: snap.Round, QC: snap.QCHigh, TC: snap.TC}); err != nil {
+	extra := &types.JolteonExtra{Round: snap.Round, QC: snap.QCHigh, TC: snap.TC}
+	extra.Vote, extra.Key, extra.Proof, extra.Checkpoint = b.votesOf(block.ParentHash(), snap.Round)
+	if err := types.SetJolteonExtra(header, extra); err != nil {
 		return nil, err
 	}
 	hash, err := types.JolteonSealHash(header)
@@ -493,7 +529,7 @@ func (b *Backend) proposal(block *types.Block, snap Snapshot) (*types.Block, err
 	if err != nil {
 		return nil, err
 	}
-	extra, _ := types.ExtractJolteonExtra(header)
+	extra, _ = types.ExtractJolteonExtra(header)
 	extra.Seal = sig
 	if err := types.SetJolteonExtra(header, extra); err != nil {
 		return nil, err
@@ -516,7 +552,19 @@ func (b *Backend) SyncSlack() uint64 { return 3 }
 
 // CertifiedByChild implements consensus.CertifiedByChild: a node which is not a validator of the network takes a block as its head
 // when the header of a child certifies it, not before (#302).
-func (b *Backend) CertifiedByChild() bool { return b.index < 0 }
+func (b *Backend) CertifiedByChild() bool {
+	if b.sets == nil {
+		return b.index < 0
+	}
+	b.mu.RLock()
+	bc := b.chain
+	b.mu.RUnlock()
+	if bc == nil {
+		return true
+	}
+	head := bc.CurrentBlock()
+	return head == nil || !b.memberOf(head.Hash())
+}
 
 // Close implements consensus.Engine.
 func (b *Backend) Close() error { return b.Stop() }
@@ -536,21 +584,38 @@ func (b *Backend) Start(_ context.Context, chain consensus.ChainReader, currentB
 		return errors.New("the jolteon engine is already started")
 	}
 	b.chain = bc
-	return b.startWith(currentBlock(), &chainBackend{b})
+	var host Host = &chainBackend{b}
+	if b.sets != nil {
+		host = &dynChain{chainBackend{b}, dynWindows{b}}
+	}
+	return b.startWith(currentBlock(), host)
 }
 
 // startWith starts the core with the head of the chain and the host it runs on. Call with the lock.
 func (b *Backend) startWith(head *types.Block, host Host) error {
 	b.started = true
-	if b.index < 0 {
-		b.logger.Warn("This node is not a validator of the Jolteon network of the genesis: it follows the chain, and does not take part")
+	b.host = host
+	return b.begin(head, host)
+}
+
+// begin starts the core when this node is a validator of the chain at the head. A node which is not one follows the chain, and
+// begins when a list which has it is the head's (tryJoin). Call with the lock.
+func (b *Backend) begin(head *types.Block, host Host) error {
+	if !b.memberAt(head) {
+		b.logger.Warn("This node is not a validator of the Jolteon network: it follows the chain, and does not take part")
 		return nil
 	}
 	b.qmu.Lock()
 	b.done = make(chan struct{})
 	b.queues = map[common.Address]chan []byte{}
 	b.qmu.Unlock()
-	certs, err := b.certifier(host.Genesis())
+	var certs *jcert.Certifier
+	var err error
+	if b.sets != nil {
+		certs = dynWindows{b}.Head().Certs
+	} else {
+		certs, err = b.certifier(host.Genesis())
+	}
 	if err != nil {
 		// not an error of Start (the miner panics on one): the validator does not take part, and says so
 		b.logger.Error("Jolteon: the certificates cannot be set up, this validator does not take part", "err", err)
@@ -603,7 +668,7 @@ func (b *Backend) Stop() error {
 type chainBackend struct{ b *Backend }
 
 func (c *chainBackend) Address() common.Address      { return c.b.address }
-func (c *chainBackend) Validators() []common.Address { return c.b.config.Validators }
+func (c *chainBackend) Validators() []common.Address { return c.b.targets() }
 func (c *chainBackend) Genesis() common.Hash         { return c.b.chain.Genesis().Hash() }
 func (c *chainBackend) Sign(hash common.Hash) ([]byte, error) {
 	return crypto.Sign(hash.Bytes(), c.b.key)
@@ -680,7 +745,7 @@ func (c *chainBackend) Send(to common.Address, payload []byte) error {
 }
 
 func (c *chainBackend) Broadcast(payload []byte) error {
-	for _, v := range c.b.config.Validators {
+	for _, v := range c.b.targets() {
 		if v != c.b.address {
 			_ = c.b.enqueue(v, payload)
 		}
@@ -700,7 +765,7 @@ func (c *chainBackend) Forward(payload []byte, except ...common.Address) error {
 		skip[a] = true
 	}
 	var targets []common.Address
-	for _, v := range c.b.config.Validators {
+	for _, v := range c.b.targets() {
 		if !skip[v] {
 			targets = append(targets, v)
 		}

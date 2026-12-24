@@ -103,6 +103,56 @@ type JolteonExtra struct {
 	QC    *JolteonQC `rlp:"nil"`
 	TC    *JolteonTC `rlp:"nil"`
 	Seal  []byte
+	// The fields below are the validator votes of the chain (consensus/jvals): trailing and optional, so a header of a chain
+	// without votes encodes as before. They are nil when there is nothing to say: an empty slice which is not nil encodes
+	// as one more byte, and the header would not be canonical (CanonicalJolteonExtra).
+	//
+	// Vote is the vote of the proposer to add or to drop a validator, with the BLS key and its proof of a validator to add
+	// on a chain with BLS certificates. Checkpoint is what the header of a checkpoint block says about the validators.
+	Vote       *ValidatorVote     `rlp:"nil,optional"`
+	Key        []byte             `rlp:"optional"`
+	Proof      []byte             `rlp:"optional"`
+	Checkpoint *JolteonCheckpoint `rlp:"nil,optional"`
+}
+
+// JolteonCheckpoint is the header of a checkpoint block (a multiple of the epoch) saying the validators: the list which the
+// votes of the epoch before made, and what a node needs to go on from this block without reading the ones before it. A
+// node which imports the header has checked it against the chain, so the fold of the validators never goes back past it.
+type JolteonCheckpoint struct {
+	// Validators is the list of this checkpoint, and Keys its BLS keys (empty without BLS certificates).
+	Validators []common.Address
+	Keys       [][]byte
+	// Effective is the list in effect at this block when it is another one (the checkpoint before is not committed yet), with
+	// its keys, and PendAt is the number of the checkpoint which brought Validators in: both empty or zero when Validators is in
+	// effect.
+	Effective     []common.Address
+	EffectiveKeys [][]byte
+	PendAt        uint64
+	// Committed is the number of the highest block which this block's chain commits as it says (consensus/jvals: C).
+	Committed uint64
+}
+
+// HasVoteFields tells whether the extra says anything about validator votes.
+func (e *JolteonExtra) HasVoteFields() bool {
+	return e.Vote != nil || len(e.Key) != 0 || len(e.Proof) != 0 || e.Checkpoint != nil
+}
+
+// CanonicalJolteonExtra decodes the extra data of the header and checks that it is the one encoding of what it says: the
+// seal hash is made from the decoded fields, so a trailing byte which decodes to nothing (an empty string, an empty list)
+// would give a second header hash for the same signature.
+func CanonicalJolteonExtra(h *Header) (*JolteonExtra, error) {
+	extra, err := ExtractJolteonExtra(h)
+	if err != nil {
+		return nil, err
+	}
+	again, err := rlp.EncodeToBytes(extra)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(again, h.Extra[BFTExtraVanity:]) {
+		return nil, ErrInvalidJolteonExtra
+	}
+	return extra, nil
 }
 
 // ExtractJolteonExtra decodes the JolteonExtra of a header.
@@ -196,9 +246,26 @@ func inSet(set []common.Address, a common.Address) bool {
 	return false
 }
 
-// signers checks a list of signatures over one hash: each from a distinct member of the set, at least the quorum.
 func signers(set []common.Address, hash common.Hash, sigs [][]byte) error {
-	if len(sigs) < JolteonQuorum(len(set)) || len(sigs) > len(set) {
+	if len(sigs) < JolteonQuorum(len(set)) {
+		return fmt.Errorf("%d signatures for %d validators", len(sigs), len(set))
+	}
+	return signersHold(set, hash, sigs, JolteonQuorum(len(set)), QuorumOf(set))
+}
+
+// Holder tells whether a set of signers is enough for a certificate: a quorum of the validators, or, when the validators are
+// changing (consensus/jvals), a quorum in every list of the window.
+type Holder func(signed map[common.Address]bool) bool
+
+// QuorumOf is the Holder of one list of validators.
+func QuorumOf(set []common.Address) Holder {
+	q := JolteonQuorum(len(set))
+	return func(signed map[common.Address]bool) bool { return len(signed) >= q }
+}
+
+// signers checks a list of signatures over one hash: each from a distinct member of the set, and enough of them.
+func signersHold(set []common.Address, hash common.Hash, sigs [][]byte, min int, holds Holder) error {
+	if len(sigs) < min || len(sigs) > len(set) {
 		return fmt.Errorf("%d signatures for %d validators", len(sigs), len(set))
 	}
 	seen := make(map[common.Address]bool, len(sigs))
@@ -212,15 +279,24 @@ func signers(set []common.Address, hash common.Hash, sigs [][]byte) error {
 		}
 		seen[a] = true
 	}
+	if !holds(seen) {
+		return fmt.Errorf("%d signatures are not enough for %d validators", len(sigs), len(set))
+	}
 	return nil
 }
 
 // Verify checks the QC against the validators. The QC of the genesis (round 0, no signatures) is for the caller to accept.
 func (qc *JolteonQC) Verify(set []common.Address) error {
+	return qc.VerifyJoint(set, JolteonQuorum(len(set)), QuorumOf(set))
+}
+
+// VerifyJoint is Verify for a set which is the union of the lists of a window, with the Holder of the window; min is the
+// number of signatures which every window needs at least (the smallest quorum), to refuse a short one before any recovery.
+func (qc *JolteonQC) VerifyJoint(set []common.Address, min int, holds Holder) error {
 	if qc == nil || qc.Round == 0 || qc.Agg != nil || qc.Signers != nil {
 		return ErrInvalidQC
 	}
-	if err := signers(set, JolteonVoteHash(qc.Round, qc.Hash), qc.Sigs); err != nil {
+	if err := signersHold(set, JolteonVoteHash(qc.Round, qc.Hash), qc.Sigs, min, holds); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidQC, err)
 	}
 	return nil
@@ -253,10 +329,22 @@ func (tc *JolteonTC) MaxHighQCRound() uint64 {
 // Verify checks the TC: a quorum of distinct validators signed a timeout of the round, each with the round of its highest
 // QC below the round, and the QC the TC holds is the highest of those (a QC of the round 0 is the genesis one).
 func (tc *JolteonTC) Verify(set []common.Address, genesis common.Hash) error {
+	if err := tc.VerifyJoint(set, JolteonQuorum(len(set)), genesis, QuorumOf(set)); err != nil {
+		return err
+	}
+	if tc.MaxHighQCRound() == 0 {
+		return nil
+	}
+	return tc.HighQC.Verify(set)
+}
+
+// VerifyJoint is Verify for a set which is the union of the lists of a window, with the Holder of the window. It does not
+// check the QC which the TC holds (a QC of a block has the window of its block): see consensus/jcert.
+func (tc *JolteonTC) VerifyJoint(set []common.Address, min int, genesis common.Hash, holds Holder) error {
 	if tc == nil || tc.Round == 0 || tc.Groups != nil {
 		return ErrInvalidTC
 	}
-	if len(tc.Entries) < JolteonQuorum(len(set)) || len(tc.Entries) > len(set) {
+	if len(tc.Entries) < min || len(tc.Entries) > len(set) {
 		return fmt.Errorf("%w: %d timeouts for %d validators", ErrInvalidTC, len(tc.Entries), len(set))
 	}
 	seen := make(map[common.Address]bool, len(tc.Entries))
@@ -273,6 +361,9 @@ func (tc *JolteonTC) Verify(set []common.Address, genesis common.Hash) error {
 		}
 		seen[a] = true
 	}
+	if !holds(seen) {
+		return fmt.Errorf("%w: %d timeouts are not enough for %d validators", ErrInvalidTC, len(tc.Entries), len(set))
+	}
 	max := tc.MaxHighQCRound()
 	if tc.HighQC == nil || tc.HighQC.Round != max {
 		return fmt.Errorf("%w: the QC of the TC is not the highest of the timeouts (%d)", ErrInvalidTC, max)
@@ -283,5 +374,5 @@ func (tc *JolteonTC) Verify(set []common.Address, genesis common.Hash) error {
 		}
 		return nil
 	}
-	return tc.HighQC.Verify(set)
+	return nil
 }

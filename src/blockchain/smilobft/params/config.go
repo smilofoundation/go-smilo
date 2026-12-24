@@ -944,6 +944,11 @@ type JolteonConfig struct {
 	// BLSKeys are the BLS keys of the validators (consensus/jcert): with them, from the genesis on, the certificates of the chain
 	// are BLS aggregates and not lists of signatures. A key and its proof for each validator, and no other. Nil: signatures.
 	BLSKeys map[common.Address]BLSKey `json:"bls-keys,omitempty"`
+	// ValidatorVoteBlock is the first block whose header may carry a validator vote (consensus/jvals), nil: never. With it the
+	// validators change by votes, at the checkpoint of every Epoch blocks, once the checkpoint is committed. Epoch is 0 for the
+	// default (30000), else at least 8.
+	ValidatorVoteBlock *big.Int `json:"validator-vote-block,omitempty"`
+	Epoch              uint64   `json:"epoch,omitempty"`
 }
 
 // Check refuses a config which cannot tolerate a fault (two or three validators) or lists an address twice, and keys of the
@@ -961,6 +966,9 @@ func (c *JolteonConfig) Check() error {
 			return fmt.Errorf("jolteon: the validator %s is listed twice", v.Hex())
 		}
 		seen[v] = true
+	}
+	if err := checkChainedVoting("jolteon", len(c.Validators), c.ValidatorVoteBlock, c.Epoch); err != nil {
+		return err
 	}
 	return checkBLSKeys("jolteon", c.Validators, c.BLSKeys)
 }
@@ -980,6 +988,11 @@ type ChainedHotStuffConfig struct {
 	// BLSKeys are the BLS keys of the validators (consensus/jcert): with them, from the genesis on, the certificates of the chain
 	// are BLS aggregates and not lists of signatures. A key and its proof for each validator, and no other. Nil: signatures.
 	BLSKeys map[common.Address]BLSKey `json:"bls-keys,omitempty"`
+	// ValidatorVoteBlock is the first block whose header may carry a validator vote (consensus/jvals), nil: never. With it the
+	// validators change by votes, at the checkpoint of every Epoch blocks, once the checkpoint is committed. Epoch is 0 for the
+	// default (30000), else at least 8.
+	ValidatorVoteBlock *big.Int `json:"validator-vote-block,omitempty"`
+	Epoch              uint64   `json:"epoch,omitempty"`
 }
 
 // Check refuses a config which cannot tolerate a fault (two or three validators) or lists an address twice, and keys of the
@@ -997,6 +1010,9 @@ func (c *ChainedHotStuffConfig) Check() error {
 			return fmt.Errorf("chained hotstuff: the validator %s is listed twice", v.Hex())
 		}
 		seen[v] = true
+	}
+	if err := checkChainedVoting("chained hotstuff", len(c.Validators), c.ValidatorVoteBlock, c.Epoch); err != nil {
+		return err
 	}
 	return checkBLSKeys("chained hotstuff", c.Validators, c.BLSKeys)
 }
@@ -2122,6 +2138,58 @@ func (c *ChainConfig) CheckChainedBLSChange(newcfg *ChainConfig) error {
 	}
 	if !same(oh, nh) {
 		return fmt.Errorf("the bls-keys of chainedhotstuff cannot change on a chain which has blocks (the certificates of its blocks are of the keys of its genesis)")
+	}
+	return nil
+}
+
+// MinChainedEpoch is the shortest epoch of the validator votes of a chained engine: a checkpoint has to be committed before the
+// next one may change the list, which takes a few blocks.
+const MinChainedEpoch = 8
+
+func checkChainedVoting(engine string, validators int, block *big.Int, epoch uint64) error {
+	if block == nil {
+		if epoch != 0 {
+			return fmt.Errorf("%s: epoch is set and validator-vote-block is not", engine)
+		}
+		return nil
+	}
+	if block.Sign() <= 0 || !block.IsUint64() {
+		return fmt.Errorf("%s: validator-vote-block must be a block above 0", engine)
+	}
+	if validators < 4 {
+		return fmt.Errorf("%s: validator votes need at least four validators in the genesis, it has %d", engine, validators)
+	}
+	if epoch != 0 && epoch < MinChainedEpoch {
+		return fmt.Errorf("%s: the epoch of the validator votes is at least %d blocks", engine, MinChainedEpoch)
+	}
+	// the number of the first checkpoint is computed in 64 bits: a block or an epoch which is not of this world would wrap it
+	const far = 1 << 62
+	if block.Cmp(new(big.Int).SetUint64(far)) >= 0 || epoch >= far {
+		return fmt.Errorf("%s: validator-vote-block and epoch must be below 2^62", engine)
+	}
+	return nil
+}
+
+// ChainedVoting is the validator voting of a Jolteon or chained HotStuff chain: the first block which may carry a vote (nil:
+// never) and the epoch (0: the default). It is not ValidatorVoting: the rules of a sealed chain (core/sealed_chain.go) are for
+// engines whose head is final, and the head of a chained engine can move to a sibling block.
+func (c *ChainConfig) ChainedVoting() (block *big.Int, epoch uint64, ok bool) {
+	switch {
+	case c.Jolteon != nil:
+		return c.Jolteon.ValidatorVoteBlock, c.Jolteon.Epoch, true
+	case c.ChainedHotStuff != nil:
+		return c.ChainedHotStuff.ValidatorVoteBlock, c.ChainedHotStuff.Epoch, true
+	}
+	return nil, 0, false
+}
+
+// CheckChainedVotingChange refuses a change of the validator voting of Jolteon or chained HotStuff once the chain has blocks: the
+// lists of the checkpoints come from it. Like the BLS keys it is a plain error: the node does not start.
+func (c *ChainConfig) CheckChainedVotingChange(newcfg *ChainConfig) error {
+	ob, oe, _ := c.ChainedVoting()
+	nb, ne, _ := newcfg.ChainedVoting()
+	if (ob == nil) != (nb == nil) || ob != nil && ob.Cmp(nb) != 0 || epochOrDefault(oe) != epochOrDefault(ne) {
+		return fmt.Errorf("the validator-vote-block and the epoch of the validator votes cannot change on a chain which has blocks")
 	}
 	return nil
 }

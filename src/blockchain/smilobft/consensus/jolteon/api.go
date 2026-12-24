@@ -23,6 +23,8 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 
 	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
+	"go-smilo/src/blockchain/smilobft/consensus/valvote"
+	"go-smilo/src/blockchain/smilobft/rpc"
 )
 
 // API is the RPC API of the engine (namespace jolteon).
@@ -37,6 +39,9 @@ type Status struct {
 	HighQCHash  common.Hash      `json:"highQCHash"`
 	Committed   uint64           `json:"committed"`
 	Running     bool             `json:"running"`
+	// Pending is the list of the last checkpoint when it is not committed yet (a chain with validator votes): a certificate
+	// needs a quorum of it too.
+	Pending []common.Address `json:"pending,omitempty"`
 }
 
 // Status describes the core as this node sees it.
@@ -44,8 +49,11 @@ func (api *API) Status() Status {
 	b := api.b
 	s := Status{Validators: b.config.Validators}
 	b.mu.RLock()
-	c := b.core
+	c, bc := b.core, b.chain
 	b.mu.RUnlock()
+	if b.sets != nil && bc != nil {
+		s.Validators, s.Pending = b.listsAfter(bc.CurrentBlock().Hash())
+	}
 	if c == nil {
 		return s
 	}
@@ -66,5 +74,91 @@ func (api *API) BlsKey() (map[string]interface{}, error) {
 	return map[string]interface{}{"address": b.address, "key": hexutil.Bytes(key), "proof": hexutil.Bytes(proof)}, nil
 }
 
-// Validators are the validators of the network.
-func (api *API) Validators() []common.Address { return api.b.config.Validators }
+// Validators are the validators of the network: at the head when they change by votes.
+func (api *API) Validators() []common.Address {
+	b := api.b
+	b.mu.RLock()
+	bc := b.chain
+	b.mu.RUnlock()
+	if b.sets == nil || bc == nil {
+		return b.config.Validators
+	}
+	eff, _ := b.listsAfter(bc.CurrentBlock().Hash())
+	return eff
+}
+
+// GetValidators are the validators in effect for the block with this number (latest: the next one), on a chain whose validators
+// change by votes the same as the genesis' on one which has none.
+func (api *API) GetValidators(number *rpc.BlockNumber) ([]common.Address, error) {
+	b := api.b
+	if b.sets == nil {
+		return b.config.Validators, nil
+	}
+	hash, err := b.parentOf(number)
+	if err != nil {
+		return nil, err
+	}
+	eff, _ := b.listsAfter(hash)
+	return eff, nil
+}
+
+// Propose makes this node vote to add (or drop) the validator in the blocks it proposes. On a chain with BLS certificates a vote to
+// add needs the key and the proof which blsKey gives on the new validator.
+func (api *API) Propose(address common.Address, add bool, key, proof *hexutil.Bytes) error {
+	b := api.b
+	if b.sets == nil {
+		return errors.New("jolteon: the validators of this chain do not change by votes (validator-vote-block)")
+	}
+	var k, p []byte
+	if key != nil {
+		k = *key
+	}
+	if proof != nil {
+		p = *proof
+	}
+	if add && len(k) == 0 && b.sets.Keyed() {
+		return errors.New("jolteon: this chain has BLS certificates: propose(address, true, key, proof), with what blsKey gives on the new validator")
+	}
+	return b.sets.Propose(address, add, k, p)
+}
+
+// Discard stops this node from voting about the address.
+func (api *API) Discard(address common.Address) {
+	if api.b.sets != nil {
+		api.b.sets.Discard(address)
+	}
+}
+
+// Proposals are what this node votes for: true to add, false to drop.
+func (api *API) Proposals() map[common.Address]bool {
+	if api.b.sets == nil {
+		return map[common.Address]bool{}
+	}
+	return api.b.sets.Candidates()
+}
+
+// GetVotes is the tally of the votes after the block (latest: the head).
+func (api *API) GetVotes(number *rpc.BlockNumber) (valvote.State, error) {
+	b := api.b
+	if b.sets == nil {
+		return valvote.State{}, errors.New("jolteon: the validators of this chain do not change by votes (validator-vote-block)")
+	}
+	b.mu.RLock()
+	bc := b.chain
+	b.mu.RUnlock()
+	if bc == nil {
+		return valvote.State{}, errUnknownBlock
+	}
+	h := bc.CurrentHeader()
+	if number != nil && *number >= 0 {
+		h = bc.GetHeaderByNumber(uint64(*number))
+	}
+	if h == nil {
+		return valvote.State{}, errUnknownBlock
+	}
+	st, err := b.stateOf(h.Hash())
+	if err != nil {
+		return valvote.State{}, err
+	}
+	return st.Tally, nil
+}

@@ -79,11 +79,23 @@ func castKey(add bool, key []byte) string {
 }
 
 // changes tells whether a vote to add or to drop the target with this key would change the validators if it passed.
-func (s State) changes(target common.Address, add bool, key []byte) bool {
+func (s State) changes(target common.Address, add bool, key []byte, min int) bool {
 	if add {
 		return !s.IsValidator(target) && (s.Keys == nil || len(key) > 0 && !s.hasKey(key))
 	}
-	return s.IsValidator(target) && len(s.Validators) > 1
+	return s.IsValidator(target) && len(s.Validators) > min
+}
+
+// Changes tells whether a vote to add or to drop the target with this key would change the validators if it passed, with at
+// least min validators staying; HasCast tells whether the voter has this vote open. Both are for the engines which choose
+// their votes themselves (consensus/jvals).
+func (s State) Changes(target common.Address, add bool, key []byte, min int) bool {
+	return s.changes(target, add, key, min)
+}
+
+// HasCast tells whether the voter has an open vote of this kind about the target.
+func (s State) HasCast(voter, target common.Address, add bool, key []byte) bool {
+	return s.hasCast(voter, target, add, key)
 }
 
 // maxOpenPerVoter is how many open votes one validator has at most; the oldest goes for a new one.
@@ -96,6 +108,13 @@ const maxOpenPerVoter = 64
 // target and the key; only the target of this vote is looked at. A vote which would change nothing counts for nothing (it
 // still replaces the open one): to add a validator or a key which is one already, to drop a stranger, or the last one.
 func (s State) Next(voter common.Address, vote *types.ValidatorVote, key []byte) State {
+	return s.NextMin(voter, vote, key, 1)
+}
+
+// NextMin is Next for a chain which wants at least min validators to stay: a drop which would leave fewer counts for
+// nothing (min is 1 for QBFT and HotStuff, where only the last validator stays; 4 for the chained engines, which have no
+// tolerance of a fault with fewer).
+func (s State) NextMin(voter common.Address, vote *types.ValidatorVote, key []byte, min int) State {
 	if vote == nil || !s.IsValidator(voter) {
 		return s
 	}
@@ -106,7 +125,7 @@ func (s State) Next(voter common.Address, vote *types.ValidatorVote, key []byte)
 			votes = append(votes, c)
 		}
 	}
-	if !s.changes(target, add, key) {
+	if !s.changes(target, add, key, min) {
 		return State{Validators: s.Validators, Keys: s.Keys, Votes: votes}
 	}
 	// a validator has a limited number of open votes, so a Byzantine one cannot make the tally grow without end
@@ -438,7 +457,7 @@ func (v *Voting) choose(state State, voter common.Address, keyed bool) (*types.V
 		if !keyed || !c.add {
 			key, proof = nil, nil
 		}
-		if !state.changes(a, c.add, key) {
+		if !state.changes(a, c.add, key, 1) {
 			continue
 		}
 		vote := &types.ValidatorVote{RecipientAddress: a, VoteType: types.QBFTDropVote}
