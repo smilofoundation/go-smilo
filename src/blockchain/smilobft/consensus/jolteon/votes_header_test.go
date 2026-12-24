@@ -176,11 +176,12 @@ func TestVotesAddAValidatorOnARealChain(t *testing.T) {
 		return b
 	}
 	next(nil)
-	// the leaders of rounds 2, 3 and 4 are three different validators of the four
-	for i := 0; i < 3; i++ {
+	// every leader votes in its block (the votes are the leaders', one each): three of the four pass it, before the checkpoint at 8
+	for i := 0; i < 6 && n.stateOf(parent).Delta == nil; i++ {
 		next(addVote(n.joiner))
 	}
 	require.NotNil(t, n.stateOf(parent).Delta, "three of four pass the vote")
+	require.Less(t, parent.NumberU64(), uint64(8))
 	joined := false
 	for i := 0; i < 40 && !joined; i++ {
 		next(nil)
