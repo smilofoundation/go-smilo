@@ -42,7 +42,7 @@ jobs:
       - name: Shared genesis config (the race of SetDefaults is seen by the race detector only)
         run: go test -race -count=1 -run 'SharedConfigIsSafe|SharedAutonityGenesisIsSafe' ./src/blockchain/smilobft/params/
       - name: Byzantine validators (the faulty test build)
-        run: go test -tags faulty -timeout 10m ./src/blockchain/smilobft/consensus/sport/smilobftcore/ ./src/blockchain/smilobft/consensus/zbft/core/ ./src/blockchain/smilobft/consensus/hotstuff/core/ ./src/blockchain/smilobft/consensus/chainedhotstuff/
+        run: go test -tags faulty -timeout 10m ./src/blockchain/smilobft/consensus/sport/smilobftcore/ ./src/blockchain/smilobft/consensus/zbft/core/ ./src/blockchain/smilobft/consensus/hotstuff/core/ ./src/blockchain/smilobft/consensus/chainedhotstuff/ ./src/blockchain/smilobft/consensus/jolteon/
       - name: Private transactions with blackbox
         run: |
           TEST_MODE=blackbox go test -count=1 -race -run TestPrivateTransactionBlackbox ./src/blockchain/smilobft/core
