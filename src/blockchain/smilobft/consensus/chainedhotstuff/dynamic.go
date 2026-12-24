@@ -279,20 +279,28 @@ func (b *Backend) verifyVotes(chain consensus.ChainReader, header, parent *types
 		return err
 	}
 	if extra.TC != nil {
-		if err := cw.Certs.VerifyTCOnly(extra.TC); err != nil {
+		// the same windows as the core: the timeouts are checked against the window after the block of the TC's highest QC, and that QC
+		// against the window of its own block. A node which does not have that block cannot decide: it is an unknown ancestor, and the
+		// proposal comes again (documented limit).
+		hq := extra.TC.HighQC
+		if hq == nil {
+			return types.ErrInvalidTC
+		}
+		dw := dynWindows{b}
+		tw, ok := dw.After(hq.Hash)
+		if !ok {
+			return consensus.ErrUnknownAncestor
+		}
+		if err := tw.Certs.VerifyTCOnly(extra.TC); err != nil {
 			return err
 		}
-		// the QC which the TC holds is checked against the window of its block when this node has the block: it is for the
-		// leader of the next round to learn of it, and what the rounds need is signed in the timeouts
-		if hq := extra.TC.HighQC; hq != nil && hq.Round > 0 {
-			if h := chain.GetHeaderByHash(hq.Hash); h != nil {
-				hw, err := b.windowOfHeader(chain, genesis, h)
-				if err != nil {
-					return err
-				}
-				if err := hw.Certs.VerifyQC(hq); err != nil {
-					return err
-				}
+		if extra.TC.MaxHighQCRound() > 0 {
+			hw, ok := dw.Of(hq.Hash)
+			if !ok {
+				return consensus.ErrUnknownAncestor
+			}
+			if err := hw.Certs.VerifyQC(hq); err != nil {
+				return err
 			}
 		}
 	}
@@ -300,14 +308,6 @@ func (b *Backend) verifyVotes(chain consensus.ChainReader, header, parent *types
 		return errInvalidLeader
 	}
 	return nil
-}
-
-func (b *Backend) windowOfHeader(chain consensus.ChainReader, genesis common.Hash, h *types.Header) (*Win, error) {
-	st, err := b.sets.At(chain, h, nil)
-	if err != nil {
-		return nil, err
-	}
-	return b.window(genesis, st.Window())
 }
 
 // votesOf is the vote and the checkpoint which the header of a block after the parent carries.

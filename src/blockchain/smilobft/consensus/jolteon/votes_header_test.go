@@ -2,6 +2,7 @@ package jolteon
 
 import (
 	"crypto/ecdsa"
+	"errors"
 	"math/big"
 	"testing"
 
@@ -9,6 +10,8 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 
+	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/jcert"
 	"go-smilo/src/blockchain/smilobft/consensus/jvals"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -278,4 +281,41 @@ func growList(enc []byte) []byte {
 		out = []byte{0xf9, byte(len(payload) >> 8), byte(len(payload))}
 	}
 	return append(out, payload...)
+}
+
+// tcOf is the TC of the round on the QC of the parent, signed by the validators of the list: the timeouts are checked against the
+// window after the block of the QC.
+func (n *voteNet) tcOf(parent *types.Block, parentRound, round uint64, signers []common.Address) *types.JolteonTC {
+	w, err := n.b.window(n.genesis.Hash(), n.stateOf(parent).Window())
+	require.NoError(n.t, err)
+	var ts []jcert.Timeout
+	for _, a := range signers {
+		sig, err := crypto.Sign(types.JolteonTimeoutHash(n.genesis.Hash(), round, parentRound).Bytes(), n.keys[a])
+		require.NoError(n.t, err)
+		ts = append(ts, jcert.Timeout{Signer: a, HighQCRound: parentRound, Sig: sig})
+	}
+	tc, err := w.Certs.BuildTC(round, ts, n.qc(parent, parentRound))
+	require.NoError(n.t, err)
+	return tc
+}
+
+// A TC in a header is checked against the window after the block of its highest QC, as the core does, and a node which does not
+// have that block answers with an unknown ancestor and not with a verdict.
+func TestVotesTCInTheHeader(t *testing.T) {
+	n := newVoteNet(t, true)
+	b1 := n.block(n.genesis, 0, 1, nil, nil)
+	require.NoError(t, n.insert(b1))
+	b2 := n.block(b1, 1, 2, nil, nil)
+	require.NoError(t, n.insert(b2))
+
+	withTC := func(tc *types.JolteonTC) *types.Block {
+		return n.block(b2, 2, 4, nil, func(e *types.JolteonExtra) { e.TC = tc })
+	}
+	require.Error(t, n.insert(withTC(n.tcOf(b2, 2, 3, n.vals[:2]))), "a TC of two of four validators")
+	unknown := n.tcOf(b2, 2, 3, n.vals)
+	unknown.HighQC.Hash = common.Hash{9}
+	err := n.insert(withTC(unknown))
+	require.Error(t, err, "a TC whose highest QC is of a block this node does not have")
+	require.True(t, errors.Is(err, consensus.ErrUnknownAncestor), "unknown ancestor and not a verdict: %v", err)
+	require.NoError(t, n.insert(withTC(n.tcOf(b2, 2, 3, n.vals))), "a TC with every validator")
 }
