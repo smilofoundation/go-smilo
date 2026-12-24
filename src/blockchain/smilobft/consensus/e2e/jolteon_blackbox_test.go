@@ -79,6 +79,7 @@ func TestJolteonLivenessAndSafety(t *testing.T) {
 	head, err := blockNumber(alive[0].client)
 	require.NoError(t, err)
 	waitForBlock(t, alive, head+5)
+	requireNoEvidence(t, "jolteon", alive) // the rounds of the stopped validator timed out: nobody signed two things
 
 	stopNode(1)
 	alive = nodes[2:]

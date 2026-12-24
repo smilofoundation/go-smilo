@@ -19,6 +19,9 @@ const (
 	// flushEvery is how soon after an Add the list is written: Add never waits for the disk (it is called with the lock of the
 	// core), and many Adds are one write.
 	flushEvery = time.Second
+	// MaxEntryBytes is the size of the headers, signatures and certificates of one entry which is kept: a header may carry up to
+	// about 100 KiB of extra data, and 256 entries of that would be a database value of many MiB written every second.
+	MaxEntryBytes = 256 << 10
 )
 
 // Store keeps the evidence of a node: in memory, newest last, and in the chain database under a key.
@@ -30,6 +33,16 @@ type Store struct {
 	mu    sync.RWMutex
 	all   []*Evidence
 	timer *time.Timer
+
+	// writing makes a write of the list wait for the one before it: the older list never ends up over the newer one
+	writing sync.Mutex
+}
+
+func (e *Evidence) size() (n int) {
+	for i := 0; i < 2; i++ {
+		n += len(e.Headers[i]) + len(e.Sigs[i]) + len(e.QCs[i])
+	}
+	return n
 }
 
 // NewStore reads what the database has under the key; what cannot be read is started again.
@@ -80,6 +93,9 @@ func (s *Store) Wanted(kind string, round uint64, validators []common.Address) b
 
 // Add keeps the evidence (which the caller checked). False when the store has it, or its validators are all at their share.
 func (s *Store) Add(e *Evidence) bool {
+	if e.size() > MaxEntryBytes {
+		return false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if slices.ContainsFunc(s.all, func(o *Evidence) bool { return same(o, e) }) {
@@ -97,10 +113,16 @@ func (s *Store) Add(e *Evidence) bool {
 	s.all = append(s.all, e)
 	if len(s.all) > MaxEvidence {
 		// the oldest of the validator with most entries goes
+		counts := map[common.Address]int{}
+		for _, o := range s.all {
+			for _, v := range o.Validators {
+				counts[v]++
+			}
+		}
 		worst, most := -1, 0
 		for i := range s.all[:len(s.all)-1] {
 			for _, v := range s.all[i].Validators {
-				if n := s.count(v); n > most {
+				if n := counts[v]; n > most {
 					worst, most = i, n
 				}
 			}
@@ -124,10 +146,14 @@ func (s *Store) All() []*Evidence {
 }
 
 func (s *Store) flush() {
+	// one write at a time, each of the list as it is when the write starts
+	s.writing.Lock()
+	defer s.writing.Unlock()
 	s.mu.Lock()
 	s.timer = nil
-	data, err := json.Marshal(s.all)
+	list := slices.Clone(s.all) // the entries are never changed after Add
 	s.mu.Unlock()
+	data, err := json.Marshal(list)
 	if err == nil {
 		err = s.db.Put(s.key, data)
 	}

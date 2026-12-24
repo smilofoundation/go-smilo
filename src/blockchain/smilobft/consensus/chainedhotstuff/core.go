@@ -236,7 +236,10 @@ type Core struct {
 	qcs       map[uint64]*types.JolteonQC
 	certDone  map[uint64]struct{}
 	altChecks map[uint64]int
-	sawHash   map[common.Hash]struct{}
+	// lateChecks counts the checks of the votes which come after the QC of the round, which have a budget of their own: the votes of the
+	// validators outside the quorum are all late
+	lateChecks map[uint64]int
+	sawHash    map[common.Hash]struct{}
 }
 
 // NewCore makes the core of a validator.
@@ -249,7 +252,7 @@ func NewCore(be Host, cfg Config) *Core {
 		be: be, cfg: cfg, addr: be.Address(), vals: vals, n: len(vals), q: types.JolteonQuorum(len(vals)), genesis: be.Genesis(),
 		logger: log.New("engine", "chainedhotstuff", "validator", be.Address()),
 		votes:  map[voteKey]map[common.Address][]byte{}, voted: map[uint64]map[common.Address]*ballot{}, props: map[propKey]*sealedProp{}, qcs: map[uint64]*types.JolteonQC{},
-		certDone: map[uint64]struct{}{}, altChecks: map[uint64]int{}, sawHash: map[common.Hash]struct{}{}, served: map[servedKey]time.Time{}, timeouts: map[uint64]map[common.Address]*timeoutMsg{},
+		certDone: map[uint64]struct{}{}, altChecks: map[uint64]int{}, lateChecks: map[uint64]int{}, sawHash: map[common.Hash]struct{}{}, served: map[servedKey]time.Time{}, timeouts: map[uint64]map[common.Address]*timeoutMsg{},
 		wanted: map[common.Hash]time.Time{}, seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*types.Block{}, asked: map[common.Hash]time.Time{},
 		verified: map[common.Hash]struct{}{}, roundCh: make(chan struct{}), faults: newFaultKit(),
 		gate:  relay.New(relayAgain(cfg)),

@@ -95,12 +95,13 @@ func (c *Core) sawProposalLocked(b *types.Block) {
 	if _, ok := c.sawHash[hash]; ok {
 		return
 	}
-	round, signer, seal, err := jevid.Sealed(h)
-	if err != nil {
+	// the leader of the round is the coinbase, before the seal is recovered (that is a signature check)
+	w, ok := c.wins.After(h.ParentHash)
+	if !ok || w.Leader(e.Round) != h.Coinbase {
 		return
 	}
-	w, ok := c.wins.After(h.ParentHash)
-	if !ok || w.Leader(round) != signer {
+	round, signer, seal, err := jevid.Sealed(h)
+	if err != nil || signer != h.Coinbase {
 		return
 	}
 	if len(c.sawHash) >= maxSealed {
@@ -184,7 +185,7 @@ func (c *Core) sawVoteLocked(from common.Address, v *voteMsg, w *Win) {
 // made by a quorum, and the vote of a validator which is not in it (the faulty one) comes after. Only the ballot is kept, for the
 // comparison with a second vote of the validator; the vote is checked as a counted one is, within the budget of the round.
 func (c *Core) noteLateVoteLocked(from common.Address, v *voteMsg, w *Win) {
-	if !c.evidenceOn() || v.Round == 0 || c.altChecks[v.Round] >= altBudget || !c.mayBeAuthor(v.Signer, from) {
+	if !c.evidenceOn() || v.Round == 0 || c.lateChecks[v.Round] >= altBudget+c.n || !c.mayBeAuthor(v.Signer, from) {
 		return
 	}
 	if c.certs.BLS() {
@@ -192,7 +193,7 @@ func (c *Core) noteLateVoteLocked(from common.Address, v *voteMsg, w *Win) {
 			return
 		}
 	}
-	c.altChecks[v.Round]++
+	c.lateChecks[v.Round]++
 	signer, err := w.Certs.VoteSigner(v.Round, v.Hash, v.Sig, v.Signer)
 	if err != nil || !c.isAuthorIn(w, signer, from) {
 		return
@@ -269,6 +270,11 @@ func (c *Core) pruneEvidenceLocked(round uint64) {
 	for r := range c.altChecks {
 		if r+1 < round {
 			delete(c.altChecks, r)
+		}
+	}
+	for r := range c.lateChecks {
+		if r+1 < round {
+			delete(c.lateChecks, r)
 		}
 	}
 }

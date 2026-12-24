@@ -4,7 +4,9 @@ import (
 	"crypto/ecdsa"
 	"encoding/json"
 	"math/big"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -337,4 +339,140 @@ func TestStoreGlobalBound(t *testing.T) {
 		}
 	}
 	assert.Less(t, n, MaxEvidencePerValidator, "the validator with most entries lost the oldest ones first")
+}
+
+// What Check refuses: more than one validator named on a vote, round 0, the genesis, a seal which is not the coinbase's.
+func TestEvidenceRefuses(t *testing.T) {
+	g := newNet(t, 4)
+	r := g.resolver(t, false)
+
+	v := g.vote(t, 1, 5, false)
+	require.NoError(t, v.Check(r))
+	two := *v
+	two.Validators = []common.Address{g.vals[1], g.vals[2]}
+	assert.Error(t, two.Check(r), "a vote names the one validator which signed both")
+
+	zero := *g.vote(t, 1, 0, false) // signed for round 0
+	assert.Error(t, zero.Check(r), "round 0")
+
+	// a header of validator 2 which names validator 1 as the coinbase: the seal is not the coinbase's
+	h := g.header(t, 1, 5, 1)
+	h.Coinbase = g.vals[2]
+	_, _, _, err := Sealed(h)
+	assert.Error(t, err)
+	// the genesis
+	genesis := g.header(t, 1, 5, 1)
+	genesis.Number = big.NewInt(0)
+	_, _, _, err = Sealed(genesis)
+	assert.Error(t, err)
+	_, _, _, err = Sealed(nil)
+	assert.Error(t, err)
+}
+
+// The windows of the two blocks are not the same one: each block is checked against its own. A validator which is not in the window
+// of one of the blocks is not accused, and a proposal is checked against the window after its parent.
+func TestEvidenceUsesTheWindowOfEachBlock(t *testing.T) {
+	g := newNet(t, 6)
+	build := func(list []common.Address) Window {
+		c, err := jcert.New(list, g.genesis, "test", chainID, nil, list[0], nil)
+		require.NoError(t, err)
+		return Window{Certs: c, Has: func(a common.Address) bool { return slicesContains(list, a) },
+			Leader: func(r uint64) common.Address { return list[r%uint64(len(list))] }}
+	}
+	a, b := build(g.vals[0:4]), build(g.vals[2:6])
+	h := [2]common.Hash{{1}, {2}}
+	resolve := func(of0, of1 Window) Resolver {
+		return Resolver{Of: func(x common.Hash) (Window, bool) {
+			if x == h[0] {
+				return of0, true
+			}
+			return of1, true
+		}, After: func(common.Hash) (Window, bool) { return of0, true }}
+	}
+	qc := func(w Window, hash common.Hash, who ...int) *types.JolteonQC {
+		votes := map[common.Address][]byte{}
+		for _, i := range who {
+			votes[g.vals[i]] = g.signVote(t, i, 7, hash, false)
+		}
+		q, err := w.Certs.BuildQC(7, hash, votes)
+		require.NoError(t, err)
+		return q
+	}
+	q := [2]*types.JolteonQC{qc(a, h[0], 1, 2, 3), qc(b, h[1], 2, 3, 4)}
+	sa, err := a.Certs.QCSigners(q[0])
+	require.NoError(t, err)
+	sb, err := b.Certs.QCSigners(q[1])
+	require.NoError(t, err)
+	both := Both(sa, sb)
+	require.Equal(t, Both([]common.Address{g.vals[2], g.vals[3]}, []common.Address{g.vals[2], g.vals[3]}), both)
+	e := &Evidence{Kind: KindCertificate, Round: 7, Validators: both, Hashes: h, QCs: [2]hexutil.Bytes{enc(t, q[0]), enc(t, q[1])}}
+	assert.NoError(t, e.Check(resolve(a, b)), "each QC against the window of its block")
+	assert.Error(t, e.Check(resolve(a, a)), "the QC of the second block is not one of the first window")
+	assert.Error(t, e.Check(resolve(b, b)), "the QC of the first block is not one of the second window")
+
+	// a vote of validator 4, which is in the window of the second block only: not evidence
+	vote := &Evidence{Kind: KindVote, Round: 7, Validators: []common.Address{g.vals[4]}, Hashes: h,
+		Sigs: [2]hexutil.Bytes{g.signVote(t, 4, 7, h[0], false), g.signVote(t, 4, 7, h[1], false)}}
+	assert.Error(t, vote.Check(resolve(a, b)), "validator 4 was not a validator of the first block")
+	assert.NoError(t, vote.Check(resolve(b, b)))
+
+	// the proposal: the leader of round 5 among the validators after the parent; the window of the block itself says another one
+	prop := g.proposal(t, 1, 5) // validator 1 leads round 5 of the six: 5%6 is 5, so build with a window of four where 5%4 == 1
+	after := build(g.vals[0:4])
+	other := build(g.vals[2:6]) // there 5%4 == 1 is vals[3]
+	assert.NoError(t, prop.Check(Resolver{Of: func(common.Hash) (Window, bool) { return other, true }, After: func(common.Hash) (Window, bool) { return after, true }}))
+	assert.Error(t, prop.Check(Resolver{Of: func(common.Hash) (Window, bool) { return after, true }, After: func(common.Hash) (Window, bool) { return other, true }}),
+		"the window after the parent decides who leads")
+}
+
+// slowDB blocks the first Put until it is let go.
+type slowDB struct {
+	*memorydb.Database
+	mu      sync.Mutex
+	puts    int
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (d *slowDB) Put(key, value []byte) error {
+	d.mu.Lock()
+	d.puts++
+	first := d.puts == 1
+	d.mu.Unlock()
+	if first {
+		close(d.entered)
+		<-d.release
+	}
+	return d.Database.Put(key, value)
+}
+
+// A write which is slow does not end up over the one which came after it: the last list is the one on disk.
+func TestStoreWritesInOrder(t *testing.T) {
+	db := &slowDB{Database: memorydb.New(), entered: make(chan struct{}), release: make(chan struct{})}
+	s := NewStore(db, []byte("k"), log.New())
+	a := common.Address{1}
+	mk := func(r uint64) *Evidence { return &Evidence{Kind: KindVote, Round: r, Validators: []common.Address{a}} }
+	require.True(t, s.Add(mk(1)))
+	go s.flush() // the write of the timer, which waits in the database
+	<-db.entered
+	require.True(t, s.Add(mk(2)))
+	done := make(chan struct{})
+	go func() { s.Close(); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("the last write did not wait for the one in the database")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(db.release)
+	<-done
+	assert.Len(t, NewStore(db.Database, []byte("k"), log.New()).All(), 2, "the list of two is the one on disk")
+}
+
+// An entry with huge headers is not kept: 256 of them are not one database value which is written every second.
+func TestStoreEntrySize(t *testing.T) {
+	s := NewStore(memorydb.New(), []byte("k"), log.New())
+	big := &Evidence{Kind: KindProposal, Round: 1, Validators: []common.Address{{1}}, Headers: [2]hexutil.Bytes{make([]byte, MaxEntryBytes), make([]byte, 1)}}
+	assert.False(t, s.Add(big))
+	big.Headers[0] = make([]byte, MaxEntryBytes-1)
+	assert.True(t, s.Add(big))
 }

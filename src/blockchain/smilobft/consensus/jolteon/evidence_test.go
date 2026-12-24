@@ -2,6 +2,7 @@ package jolteon
 
 import (
 	"bytes"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -308,8 +309,38 @@ func TestEvidenceLateVotesHaveABudget(t *testing.T) {
 			s.feed(5, msgVote, junk)
 		}
 		s.c.mu.Lock()
+		spent, other := s.c.lateChecks[r], s.c.altChecks[r]
+		s.c.mu.Unlock()
+		assert.LessOrEqual(t, spent, altBudget+s.c.n, "bls=%v", bls)
+		assert.Greater(t, spent, 0, "bls=%v: the junk was looked at", bls)
+		assert.Zero(t, other, "bls=%v: late votes do not use the budget of the second votes", bls)
+		assert.Empty(t, store.All())
+	}
+}
+
+// A peer which sends many second votes with signatures which do not hold is stopped by the budget of the round.
+func TestEvidenceSecondVotesHaveABudget(t *testing.T) {
+	for _, bls := range []bool{false, true} {
+		s, store := newEvScene(t, 4, bls, func(c *Config) { c.Relay = true }) // a peer may send the vote of another validator
+		r := s.roundBeforeMine()
+		blocks := s.upTo(r)
+		b := blocks[r-1]
+		bx := s.reblock(b, b.Time()+1)
+		require.NoError(t, s.rec.StoreBlock(bx))
+		s.vote(1, r, b)
+		for k := 0; k < 3*altBudget; k++ {
+			junk := &voteMsg{Round: r, Hash: bx.Hash(), Sig: bytes.Repeat([]byte{byte(k + 1)}, 65)}
+			if bls {
+				junk = s.voteBLS(1, r, bx.Hash())
+				junk.Sig = append([]byte{}, junk.Sig...)
+				junk.Sig[len(junk.Sig)-1] ^= byte(k + 1)
+			}
+			s.feed(2, msgVote, junk)
+		}
+		s.c.mu.Lock()
 		spent := s.c.altChecks[r]
 		s.c.mu.Unlock()
+		assert.Greater(t, spent, 0, "bls=%v: the junk was looked at", bls)
 		assert.LessOrEqual(t, spent, altBudget, "bls=%v", bls)
 		assert.Empty(t, store.All())
 	}
@@ -383,4 +414,34 @@ func signWith(t *testing.T, s *scene, i int, hash common.Hash) []byte {
 	sig, err := crypto.Sign(hash.Bytes(), s.h.hosts[i].key)
 	require.NoError(t, err)
 	return sig
+}
+
+// The RPC shows what the store has: [] when there is nothing, the entries as JSON otherwise.
+func TestEvidenceRPC(t *testing.T) {
+	s, store := newEvScene(t, 4, false)
+	b := s.h.hosts[0].b
+	api := &API{b: b}
+	b.evidence = nil
+	got := api.GetEvidence()
+	require.NotNil(t, got)
+	assert.Empty(t, got)
+	b.evidence = store
+	got = api.GetEvidence()
+	require.NotNil(t, got, "an empty list is [] on the wire, not null")
+	assert.Empty(t, got)
+	data, err := json.Marshal(got)
+	require.NoError(t, err)
+	assert.Equal(t, "[]", string(data))
+
+	b1 := s.block(s.h.genesis, 1, s.qc(s.h.genesis, 0), nil)
+	s.propose(b1)
+	s.propose(s.reblock(b1, b1.Time()+1))
+	assert.Len(t, api.GetEvidence(), 1)
+	data, err = json.Marshal(api.GetEvidence())
+	require.NoError(t, err)
+	var back []*jevid.Evidence
+	require.NoError(t, json.Unmarshal(data, &back))
+	require.Len(t, back, 1)
+	assert.NoError(t, back[0].Check(s.c.resolver()))
+	assert.Equal(t, jevid.KindProposal, back[0].Kind)
 }
