@@ -11,12 +11,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
 	"go-smilo/src/blockchain/smilobft/consensus/jcert"
 	"go-smilo/src/blockchain/smilobft/consensus/jvals"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/triedb"
 )
@@ -33,10 +35,14 @@ type voteNet struct {
 	b       *Backend
 	chain   *core.BlockChain
 	gen     func(parent *types.Block, header func(*types.Header)) *types.Block
+	secrets map[common.Address]blst.SecretKey // the BLS keys, for a chain with bls-keys
 }
 
-func newVoteNet(t *testing.T, voting bool) *voteNet {
-	n := &voteNet{t: t, keys: map[common.Address]*ecdsa.PrivateKey{}}
+func newVoteNet(t *testing.T, voting bool) *voteNet { return newVoteNetOpts(t, voting, false) }
+
+// newVoteNetOpts is newVoteNet for a chain with the BLS keys of the four validators in its genesis, and the key of the fifth to be put in a vote.
+func newVoteNetOpts(t *testing.T, voting, bls bool) *voteNet {
+	n := &voteNet{t: t, keys: map[common.Address]*ecdsa.PrivateKey{}, secrets: map[common.Address]blst.SecretKey{}}
 	for i := 0; i < 5; i++ {
 		key, _ := crypto.GenerateKey()
 		a := crypto.PubkeyToAddress(key.PublicKey)
@@ -51,13 +57,31 @@ func newVoteNet(t *testing.T, voting bool) *voteNet {
 	if voting {
 		jc.ValidatorVoteBlock, jc.Epoch = big.NewInt(1), 8
 	}
+	if bls {
+		jc.BLSKeys = map[common.Address]params.BLSKey{}
+		for a := range n.keys {
+			secret, err := blst.RandKey()
+			require.NoError(t, err)
+			n.secrets[a] = secret
+			if a != n.joiner {
+				key, proof := blscert.Prove(big.NewInt(1337), a, secret)
+				jc.BLSKeys[a] = params.BLSKey{Key: key, Proof: proof}
+			}
+		}
+	}
 	n.cfg = &params.ChainConfig{ChainID: big.NewInt(1337), NoSmiloPay: true, ChainedHotStuff: jc}
 	gspec := core.Genesis{Config: n.cfg, GasLimit: 30_000_000, Difficulty: big.NewInt(1), Mixhash: types.ChainedHotStuffDigest, ExtraData: make([]byte, types.BFTExtraVanity), Timestamp: 1}
 	db, db2 := rawdb.NewMemoryDatabase(), rawdb.NewMemoryDatabase()
 	n.genesis = gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
 	gspec.MustCommit(db2, triedb.NewDatabase(db2, triedb.HashDefaults))
 	other, _ := crypto.GenerateKey() // a node which is not a validator
-	b, err := New(jc, other, db, "")
+	var opts []Option
+	if bls {
+		observer, err := blst.RandKey() // not the key of any validator
+		require.NoError(t, err)
+		opts = append(opts, WithBLS(big.NewInt(1337), observer))
+	}
+	b, err := New(jc, other, db, "", opts...)
 	require.NoError(t, err)
 	b.period = 0
 	n.b = b
@@ -102,6 +126,10 @@ func (n *voteNet) qc(parent *types.Block, round uint64) *types.JolteonQC {
 	set := map[common.Address][]byte{}
 	vote := types.JolteonVoteHash(round, parent.Hash())
 	for _, a := range jvals.Union(n.stateOf(parent).Window()) {
+		if n.secrets != nil && len(n.secrets) > 0 && w.Certs.BLS() {
+			set[a] = n.certsOf(a, parent).SignVote(round, parent.Hash())
+			continue
+		}
 		sig, err := crypto.Sign(vote.Bytes(), n.keys[a])
 		require.NoError(n.t, err)
 		set[a] = sig
@@ -109,6 +137,22 @@ func (n *voteNet) qc(parent *types.Block, round uint64) *types.JolteonQC {
 	qc, err = w.Certs.BuildQC(round, parent.Hash(), set)
 	require.NoError(n.t, err)
 	return qc
+}
+
+// certsOf is the certifier of the window of the children of the parent as validator a has it, with its BLS key.
+func (n *voteNet) certsOf(a common.Address, parent *types.Block) *jcert.Certifier {
+	lists := n.stateOf(parent).Window()
+	plain := make([][]common.Address, len(lists))
+	keys := map[common.Address][]byte{}
+	for i, l := range lists {
+		plain[i] = l.Addrs
+		for j, k := range l.Keys {
+			keys[l.Addrs[j]] = k
+		}
+	}
+	c, err := jcert.NewWindow(plain, func(x common.Address) []byte { return keys[x] }, n.genesis.Hash(), "chainedhotstuff", big.NewInt(1337), a, n.secrets[a])
+	require.NoError(n.t, err)
+	return c
 }
 
 // leader is the leader of the round after the parent: from the list in effect.
@@ -144,6 +188,9 @@ func (n *voteNet) block(parent *types.Block, parentRound, round uint64, vote *ty
 		}
 		if vote != nil && extra.Checkpoint == nil {
 			extra.Vote, extra.Key, extra.Proof = vote, nil, nil
+			if n.secrets != nil && len(n.secrets) > 0 && vote.VoteType == types.QBFTAuthVote {
+				extra.Key, extra.Proof = blscert.Prove(big.NewInt(1337), vote.RecipientAddress, n.secrets[vote.RecipientAddress])
+			}
 		}
 		if mutate != nil {
 			mutate(extra)
@@ -318,4 +365,49 @@ func TestVotesTCInTheHeader(t *testing.T) {
 	require.Error(t, err, "a TC whose highest QC is of a block this node does not have")
 	require.True(t, errors.Is(err, consensus.ErrUnknownAncestor), "unknown ancestor and not a verdict: %v", err)
 	require.NoError(t, n.insert(withTC(n.tcOf(b2, 2, 3, n.vals))), "a TC with every validator")
+}
+
+// The same chain with the BLS keys of the validators in the genesis: the vote of the joiner carries its key and the proof, the QCs are
+// aggregates, and after the checkpoint the QC of a block needs a quorum in the two lists (the aggregate over the five).
+func TestVotesAddAValidatorOnARealChainWithBLSKeys(t *testing.T) {
+	n := newVoteNetOpts(t, true, true)
+	parent, round := n.genesis, uint64(0)
+	next := func(vote *types.ValidatorVote) *types.Block {
+		b := n.block(parent, round, round+1, vote, nil)
+		require.NoError(t, n.insert(b), "block %d", b.NumberU64())
+		parent, round = b, round+1
+		return b
+	}
+	next(nil)
+	for i := 0; i < 6 && n.stateOf(parent).Delta == nil; i++ {
+		next(addVote(n.joiner))
+	}
+	require.NotNil(t, n.stateOf(parent).Delta, "three of four pass the vote")
+	joined := false
+	for i := 0; i < 40 && !joined; i++ {
+		next(nil)
+		joined = n.stateOf(parent).Latest().Has(n.joiner)
+	}
+	require.True(t, joined, "the list of a checkpoint has the new validator")
+	led := false
+	for i := 0; i < 20; i++ {
+		b := next(nil)
+		led = led || b.Coinbase() == n.joiner
+		extra, err := types.ExtractJolteonExtra(b.Header())
+		require.NoError(t, err)
+		if b.NumberU64() > 1 {
+			require.Empty(t, extra.QC.Sigs, "an aggregate and a bitmap")
+			require.NotEmpty(t, extra.QC.Agg)
+		}
+	}
+	require.True(t, led, "the validator which joined proposed a block, signed with its BLS key")
+
+	// a vote to add a validator without the key, or with the key of another, is refused
+	m := newVoteNetOpts(t, true, true)
+	bad := m.block(m.genesis, 0, 1, addVote(m.joiner), func(e *types.JolteonExtra) { e.Key, e.Proof = nil, nil })
+	require.Error(t, m.insert(bad), "a vote to add without a key")
+	other := m.vals[0]
+	bad = m.block(m.genesis, 0, 1, addVote(m.joiner), func(e *types.JolteonExtra) { e.Key, e.Proof = blscert.Prove(big.NewInt(1337), other, m.secrets[other]) })
+	require.Error(t, m.insert(bad), "a vote to add with the key of another validator")
+	require.NoError(t, m.insert(m.block(m.genesis, 0, 1, addVote(m.joiner), nil)), "the same vote with its own key and proof")
 }
