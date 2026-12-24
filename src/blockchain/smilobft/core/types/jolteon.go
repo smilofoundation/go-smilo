@@ -246,9 +246,26 @@ func inSet(set []common.Address, a common.Address) bool {
 	return false
 }
 
-// signers checks a list of signatures over one hash: each from a distinct member of the set, at least the quorum.
 func signers(set []common.Address, hash common.Hash, sigs [][]byte) error {
-	if len(sigs) < JolteonQuorum(len(set)) || len(sigs) > len(set) {
+	if len(sigs) < JolteonQuorum(len(set)) {
+		return fmt.Errorf("%d signatures for %d validators", len(sigs), len(set))
+	}
+	return signersHold(set, hash, sigs, JolteonQuorum(len(set)), QuorumOf(set))
+}
+
+// Holder tells whether a set of signers is enough for a certificate: a quorum of the validators, or, when the validators are
+// changing (consensus/jvals), a quorum in every list of the window.
+type Holder func(signed map[common.Address]bool) bool
+
+// QuorumOf is the Holder of one list of validators.
+func QuorumOf(set []common.Address) Holder {
+	q := JolteonQuorum(len(set))
+	return func(signed map[common.Address]bool) bool { return len(signed) >= q }
+}
+
+// signers checks a list of signatures over one hash: each from a distinct member of the set, and enough of them.
+func signersHold(set []common.Address, hash common.Hash, sigs [][]byte, min int, holds Holder) error {
+	if len(sigs) < min || len(sigs) > len(set) {
 		return fmt.Errorf("%d signatures for %d validators", len(sigs), len(set))
 	}
 	seen := make(map[common.Address]bool, len(sigs))
@@ -262,15 +279,24 @@ func signers(set []common.Address, hash common.Hash, sigs [][]byte) error {
 		}
 		seen[a] = true
 	}
+	if !holds(seen) {
+		return fmt.Errorf("%d signatures are not enough for %d validators", len(sigs), len(set))
+	}
 	return nil
 }
 
 // Verify checks the QC against the validators. The QC of the genesis (round 0, no signatures) is for the caller to accept.
 func (qc *JolteonQC) Verify(set []common.Address) error {
+	return qc.VerifyJoint(set, JolteonQuorum(len(set)), QuorumOf(set))
+}
+
+// VerifyJoint is Verify for a set which is the union of the lists of a window, with the Holder of the window; min is the
+// number of signatures which every window needs at least (the smallest quorum), to refuse a short one before any recovery.
+func (qc *JolteonQC) VerifyJoint(set []common.Address, min int, holds Holder) error {
 	if qc == nil || qc.Round == 0 || qc.Agg != nil || qc.Signers != nil {
 		return ErrInvalidQC
 	}
-	if err := signers(set, JolteonVoteHash(qc.Round, qc.Hash), qc.Sigs); err != nil {
+	if err := signersHold(set, JolteonVoteHash(qc.Round, qc.Hash), qc.Sigs, min, holds); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidQC, err)
 	}
 	return nil
@@ -303,10 +329,22 @@ func (tc *JolteonTC) MaxHighQCRound() uint64 {
 // Verify checks the TC: a quorum of distinct validators signed a timeout of the round, each with the round of its highest
 // QC below the round, and the QC the TC holds is the highest of those (a QC of the round 0 is the genesis one).
 func (tc *JolteonTC) Verify(set []common.Address, genesis common.Hash) error {
+	if err := tc.VerifyJoint(set, JolteonQuorum(len(set)), genesis, QuorumOf(set)); err != nil {
+		return err
+	}
+	if tc.MaxHighQCRound() == 0 {
+		return nil
+	}
+	return tc.HighQC.Verify(set)
+}
+
+// VerifyJoint is Verify for a set which is the union of the lists of a window, with the Holder of the window. It does not
+// check the QC which the TC holds (a QC of a block has the window of its block): see consensus/jcert.
+func (tc *JolteonTC) VerifyJoint(set []common.Address, min int, genesis common.Hash, holds Holder) error {
 	if tc == nil || tc.Round == 0 || tc.Groups != nil {
 		return ErrInvalidTC
 	}
-	if len(tc.Entries) < JolteonQuorum(len(set)) || len(tc.Entries) > len(set) {
+	if len(tc.Entries) < min || len(tc.Entries) > len(set) {
 		return fmt.Errorf("%w: %d timeouts for %d validators", ErrInvalidTC, len(tc.Entries), len(set))
 	}
 	seen := make(map[common.Address]bool, len(tc.Entries))
@@ -323,6 +361,9 @@ func (tc *JolteonTC) Verify(set []common.Address, genesis common.Hash) error {
 		}
 		seen[a] = true
 	}
+	if !holds(seen) {
+		return fmt.Errorf("%w: %d timeouts are not enough for %d validators", ErrInvalidTC, len(tc.Entries), len(set))
+	}
 	max := tc.MaxHighQCRound()
 	if tc.HighQC == nil || tc.HighQC.Round != max {
 		return fmt.Errorf("%w: the QC of the TC is not the highest of the timeouts (%d)", ErrInvalidTC, max)
@@ -333,5 +374,5 @@ func (tc *JolteonTC) Verify(set []common.Address, genesis common.Hash) error {
 		}
 		return nil
 	}
-	return tc.HighQC.Verify(set)
+	return nil
 }
