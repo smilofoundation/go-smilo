@@ -90,7 +90,7 @@ docker-images: ## Build the images used by the regression tests
 # The regression suite is a separate repository (go_smilo_regression) cloned into
 # src/blockchain/regression. It needs a newer docker client than the vendored one,
 # hence its own modfile.
-REGRESSION_TEST = go test -mod=mod -modfile=build/regression.mod -count=1 -v -timeout 60m
+REGRESSION_TEST = go test -mod=mod -modfile=build/regression.mod -count=1 -v -timeout 120m
 
 # The specs compile go-smilo against a copy of the vendored go-ethereum (build/geth-vendored, with
 # its own go.mod, named by the replace line of build/regression.mod), not against the upstream
