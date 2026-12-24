@@ -1,6 +1,7 @@
 package jcert
 
 import (
+	"crypto/ecdsa"
 	"errors"
 	"math/big"
 	"testing"
@@ -20,6 +21,7 @@ import (
 var chainID = big.NewInt(2017)
 
 type net struct {
+	keys    []*ecdsa.PrivateKey
 	vals    []common.Address
 	secrets []blst.SecretKey
 	bls     map[common.Address]params.BLSKey
@@ -35,6 +37,7 @@ func newNet(t testing.TB, n int) *net {
 		s, err := blst.RandKey()
 		require.NoError(t, err)
 		key, proof := blscert.Prove(chainID, a, s)
+		g.keys = append(g.keys, k)
 		g.vals = append(g.vals, a)
 		g.secrets = append(g.secrets, s)
 		g.bls[a] = params.BLSKey{Key: key, Proof: proof}
@@ -348,3 +351,5 @@ func TestQCCostAndSize(t *testing.T) {
 	require.NoError(t, err)
 	assert.Less(t, len(enc), 200, "a QC of 100 validators is one aggregate and a bitmap")
 }
+
+func (g *net) key(t testing.TB, i int) *ecdsa.PrivateKey { return g.keys[i] }

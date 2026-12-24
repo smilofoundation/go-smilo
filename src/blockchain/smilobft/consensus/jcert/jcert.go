@@ -32,10 +32,13 @@ var (
 
 // Certifier makes and checks certificates for the validators of one chain.
 type Certifier struct {
-	vals    []common.Address
+	vals    []common.Address // the index space of the bitmaps: the union of the lists of the window
 	index   map[common.Address]int
 	genesis common.Hash
 	quorum  int
+	// lists are the lists of the window: a certificate needs a quorum in each (consensus/jvals). One list, vals, for a chain
+	// whose validators do not change.
+	lists [][]common.Address
 
 	// the BLS form: nil keys is the form with signatures
 	keys   []blst.PublicKey
@@ -46,7 +49,8 @@ type Certifier struct {
 // New is the certifier of the validators of the genesis. A nil bls is the form with ECDSA signatures; a bls with a key for
 // every validator (and for no other) is the BLS form. chainID is needed for the keys.
 func New(vals []common.Address, genesis common.Hash, label string, chainID *big.Int, bls map[common.Address]params.BLSKey, self common.Address, own blst.SecretKey) (*Certifier, error) {
-	c := &Certifier{vals: vals, index: make(map[common.Address]int, len(vals)), genesis: genesis, quorum: types.JolteonQuorum(len(vals))}
+	c := &Certifier{vals: vals, index: make(map[common.Address]int, len(vals)), genesis: genesis, quorum: types.JolteonQuorum(len(vals)),
+		lists: [][]common.Address{vals}}
 	for i, v := range vals {
 		c.index[v] = i
 	}
@@ -83,6 +87,83 @@ func New(vals []common.Address, genesis common.Hash, label string, chainID *big.
 		c.secret = own
 	}
 	return c, nil
+}
+
+// NewWindow is the certifier of a window of lists of validators (consensus/jvals): the QC or the TC needs a quorum in every list,
+// and the bitmaps are over the union, the first list in its order and then the others' own members. keyOf gives the BLS key of a
+// validator (nil for none: the form with signatures when no validator has one); the keys are already checked (the config, or the
+// vote which put the validator in), so nothing is proved again. A key which is missing in the BLS form is an error.
+func NewWindow(lists [][]common.Address, keyOf func(common.Address) []byte, genesis common.Hash, label string, chainID *big.Int, self common.Address, own blst.SecretKey) (*Certifier, error) {
+	var vals []common.Address
+	index := map[common.Address]int{}
+	for _, l := range lists {
+		for _, a := range l {
+			if _, ok := index[a]; !ok {
+				index[a] = len(vals)
+				vals = append(vals, a)
+			}
+		}
+	}
+	c := &Certifier{vals: vals, index: index, genesis: genesis, quorum: types.JolteonQuorum(len(lists[0])), lists: lists}
+	if keyOf == nil {
+		return c, nil
+	}
+	if chainID == nil {
+		return nil, errors.New("bls-keys need the chain id")
+	}
+	c.domain = blscert.DomainFor(label, chainID, genesis)
+	c.keys = make([]blst.PublicKey, len(vals))
+	for i, v := range vals {
+		k := keyOf(v)
+		if len(k) == 0 {
+			return nil, fmt.Errorf("no BLS key for the validator %s", v)
+		}
+		public, err := blst.PublicKeyFromBytes(k)
+		if err != nil {
+			return nil, fmt.Errorf("the BLS key of %s: %w", v, err)
+		}
+		c.keys[i] = public
+	}
+	if k := keyOf(self); k != nil && own != nil && bytes.Equal(own.PublicKey().Marshal(), k) {
+		c.secret = own
+	}
+	return c, nil
+}
+
+// Lists are the lists of the window.
+func (c *Certifier) Lists() [][]common.Address { return c.lists }
+
+// minQuorum is the fewest signers a certificate has: the smallest quorum of the lists.
+func (c *Certifier) minQuorum() int {
+	min := types.JolteonQuorum(len(c.lists[0]))
+	for _, l := range c.lists[1:] {
+		if q := types.JolteonQuorum(len(l)); q < min {
+			min = q
+		}
+	}
+	return min
+}
+
+// Union are the validators of all the lists of the window, in the order of the bitmaps of the BLS form.
+func (c *Certifier) Union() []common.Address { return c.vals }
+
+// Holds tells whether the signers hold a quorum in every list of the window.
+func (c *Certifier) Holds(signed map[common.Address]bool) bool { return c.holds(signed) }
+
+// holds tells whether the signers hold a quorum in every list of the window.
+func (c *Certifier) holds(signed map[common.Address]bool) bool {
+	for _, l := range c.lists {
+		n := 0
+		for _, a := range l {
+			if signed[a] {
+				n++
+			}
+		}
+		if n < types.JolteonQuorum(len(l)) {
+			return false
+		}
+	}
+	return true
 }
 
 // BLS tells whether the certificates are of the BLS form.
@@ -159,21 +240,46 @@ func (c *Certifier) IsValidator(a common.Address) bool { _, ok := c.index[a]; re
 // VerifyQC checks a QC of a round above 0, in the form of the chain.
 func (c *Certifier) VerifyQC(qc *types.JolteonQC) error {
 	if !c.BLS() {
-		return qc.Verify(c.vals)
+		return qc.VerifyJoint(c.vals, c.minQuorum(), c.holds)
 	}
 	if qc == nil || qc.Round == 0 || len(qc.Sigs) != 0 || qc.Agg == nil || qc.Signers == nil {
 		return fmt.Errorf("%w: %v", types.ErrInvalidQC, ErrForm)
 	}
-	if _, err := blscert.VerifyAggregate(c.keys, c.voteMessage(qc.Round, qc.Hash), qc.Agg, qc.Signers, c.quorum); err != nil {
+	signers, err := blscert.VerifyAggregate(c.keys, c.voteMessage(qc.Round, qc.Hash), qc.Agg, qc.Signers, c.minQuorum())
+	if err != nil {
 		return fmt.Errorf("%w: %v", types.ErrInvalidQC, err)
+	}
+	if !c.holds(c.signed(signers)) {
+		return fmt.Errorf("%w: the signers do not hold a quorum of every list of the window", types.ErrInvalidQC)
 	}
 	return nil
 }
 
-// VerifyTC checks a TC in the form of the chain: the same rules as the TC of signatures, with the timeouts as groups.
+func (c *Certifier) signed(idx []int) map[common.Address]bool {
+	out := make(map[common.Address]bool, len(idx))
+	for _, i := range idx {
+		out[c.vals[i]] = true
+	}
+	return out
+}
+
+// VerifyTC checks a TC in the form of the chain: the same rules as the TC of signatures, with the timeouts as groups. The QC
+// which it holds is checked against the same window: for a chain whose validators change, the QC has the window of its block
+// and the engine checks it itself (VerifyTCOnly).
 func (c *Certifier) VerifyTC(tc *types.JolteonTC) error {
+	if err := c.VerifyTCOnly(tc); err != nil {
+		return err
+	}
+	if tc.MaxHighQCRound() == 0 {
+		return nil
+	}
+	return c.VerifyQC(tc.HighQC)
+}
+
+// VerifyTCOnly is VerifyTC without the check of the QC which the TC holds.
+func (c *Certifier) VerifyTCOnly(tc *types.JolteonTC) error {
 	if !c.BLS() {
-		return tc.Verify(c.vals, c.genesis)
+		return tc.VerifyJoint(c.vals, c.minQuorum(), c.genesis, c.holds)
 	}
 	if tc == nil || tc.Round == 0 {
 		return types.ErrInvalidTC
@@ -202,8 +308,15 @@ func (c *Certifier) VerifyTC(tc *types.JolteonTC) error {
 			seen[s] = true
 		}
 	}
-	if len(seen) < c.quorum {
+	if len(seen) < c.minQuorum() {
 		return fmt.Errorf("%w: %d timeouts for %d validators", types.ErrInvalidTC, len(seen), len(c.vals))
+	}
+	signed := make(map[common.Address]bool, len(seen))
+	for i := range seen {
+		signed[c.vals[i]] = true
+	}
+	if !c.holds(signed) {
+		return fmt.Errorf("%w: the timeouts do not hold a quorum of every list of the window", types.ErrInvalidTC)
 	}
 	max := tc.MaxHighQCRound()
 	if tc.HighQC == nil || tc.HighQC.Round != max {
@@ -217,10 +330,7 @@ func (c *Certifier) VerifyTC(tc *types.JolteonTC) error {
 			return fmt.Errorf("%w: %v", types.ErrInvalidTC, err)
 		}
 	}
-	if max == 0 {
-		return nil
-	}
-	return c.VerifyQC(tc.HighQC)
+	return nil
 }
 
 // BuildQC is the QC of the votes (the signature of each validator which voted, each already checked): in the order of the

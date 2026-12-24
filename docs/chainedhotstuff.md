@@ -115,7 +115,7 @@ The node writes the state of its chain to disk now and then: **use `--gcmode arc
 **Limits:**
 
 - **A running chain is not switched.** The mode is read from the genesis and has no digest of its own: a chain started without `bls-keys` and a node which is given the key would not agree on the blocks. A change of `bls-keys` on a chain with blocks makes the node refuse to start (it does not rewrite its config or rewind its chain). To move a chain, start a new one. This is a limit of the design, with no height at which the certificates change (the basic HotStuff engine has one, `bls-block`, and a header digest to tell the two forms; these engines do not).
-- **The validators are fixed**, as before (see "What is not done"): a key cannot be changed or added.
+- **The validators are fixed unless the genesis has `validator-vote-block`** (see [Changing the validators by vote](validator-voting.md#jolteon-and-chained-hotstuff)): then they change by votes at checkpoints, and a chain which has blocks cannot get or lose the key. With BLS certificates a validator is added with its key and proof.
 - A chain of aggregates has the cost in time which the numbers above show; `relay` works with it: a relayed vote names its signer, each validator which passes it on checks it first (and only for the rounds the gate takes, before the pairing).
 - The BLS signatures are those of the basic HotStuff engine (`blscert`, the vendored `blst`); **no cryptographer has read this construction** (the domain, the proof, the groups of a TC).
 
@@ -124,7 +124,7 @@ The node writes the state of its chain to disk now and then: **use `--gcmode arc
 The first two are open for the whole chained family, with [Jolteon](jolteon.md) (issue #218); the BLS certificates are for these two engines; Fast-HotStuff and MonadBFT have certificates of other types and their own issues (#212, #221).
 
 - **BLS aggregate certificates for a running chain.** A chain has them from its genesis (see above) or never; the basic [HotStuff](hotstuff.md) engine can switch at a block.
-- **No change of the validators.** The validators of the genesis are the network for good.
+- **No change of the validators of a running chain by a contract, no weights, no automatic removal of a validator which is down.** The validators change only by the votes of [validator voting](validator-voting.md#jolteon-and-chained-hotstuff), from a genesis which has `validator-vote-block`; a chain without it keeps the validators of its genesis for good.
 - **Accountability.** Nothing checks for a validator which signed two blocks in a round.
 - A block holds at most 7 MiB of transactions (the miner's rule, as in go-ethereum; a proposal is one message of at most 10 MiB). A validator does not vote for a block whose time is more than ten rounds ahead of its clock.
 - Not tested with a power loss during a write of the safety file. No external review.

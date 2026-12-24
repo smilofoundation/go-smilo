@@ -116,14 +116,14 @@ A validator which has blocks and no safety file does not start: it could vote ag
 **Limits:**
 
 - **A running chain is not switched.** The mode is read from the genesis and has no digest of its own: a chain started without `bls-keys` and a node which is given the key would not agree on the blocks. A change of `bls-keys` on a chain with blocks makes the node refuse to start (it does not rewrite its config or rewind its chain). To move a chain, start a new one. This is a limit of the design, with no height at which the certificates change (the basic HotStuff engine has one, `bls-block`, and a header digest to tell the two forms; these engines do not).
-- **The validators are fixed**, as before (see "What is not done"): a key cannot be changed or added.
+- **The validators are fixed unless the genesis has `validator-vote-block`** (see [Changing the validators by vote](validator-voting.md#jolteon-and-chained-hotstuff)): then they change by votes at checkpoints, and a chain which has blocks cannot get or lose the key. With BLS certificates a validator is added with its key and proof.
 - A chain of aggregates has the cost in time which the numbers above show; `relay` works with it: a relayed vote names its signer, each validator which passes it on checks it first (and only for the rounds the gate takes, before the pairing).
 - The BLS signatures are those of the basic HotStuff engine (`blscert`, the vendored `blst`); **no cryptographer has read this construction** (the domain, the proof, the groups of a TC).
 
 ## What is not done
 
 - **Ditto**, the asynchronous fallback of the paper. Jolteon has no liveness guarantee while the network is asynchronous, or when the leaders can be attacked.
-- **No change of the validators.** The validators of the genesis are the network for good. No validator votes, no contract selection.
+- **No change of the validators of a running chain by a contract, no weights, no automatic removal of a validator which is down.** The validators change only by the votes of [validator voting](validator-voting.md#jolteon-and-chained-hotstuff), from a genesis which has `validator-vote-block`; a chain without it keeps the validators of its genesis for good.
 - **BLS aggregate certificates for a running chain.** A chain has them from its genesis (see above) or never; the basic [HotStuff](hotstuff.md) engine can switch at a block.
 - **A node which is not a validator** follows the chain by the normal sync and has no `finalized` from the engine. Its head is the block which the header of a child certifies: when it imports a block it makes the parent of that block its head (the QC of the parent is in the header and is checked against the validators), and keeps the block itself, which has no certificate of its own yet, as a block which is not the head (`consensus.CertifiedByChild`, from `v1.17.11.37`). So its `latest` is a block behind the newest block it has, a block which only a faulty leader signed is never its head, and the head goes forward when the chain of the validators goes on (a block with a child which holds a quorum). Its receipts and the lookups of its transactions follow its head, so they are a block behind too. A validator keeps its head with the certificates it sees.
 - **Accountability.** The votes are signed and can be kept, nothing checks for a validator which signed two blocks in a round.

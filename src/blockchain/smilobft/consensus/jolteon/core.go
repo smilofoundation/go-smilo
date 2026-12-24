@@ -23,6 +23,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -57,6 +58,9 @@ const (
 	maxTimer      = 60 * time.Second
 	// getBlockEvery is the least time between two requests for one block.
 	getBlockEvery = 500 * time.Millisecond
+	// maxRoundJump is how far ahead of its round a TC takes a validator: a certificate proves itself, but one of a round which
+	// is far off is more likely a fault than a validator which was away for a million rounds.
+	maxRoundJump = 1 << 20
 	// verifiedMax is the size of the caches of what was verified.
 	verifiedMax = 4096
 )
@@ -151,6 +155,13 @@ type servedKey struct {
 	hash common.Hash
 }
 
+// earlyVote is a vote which waits for its block: the validators which certify a block are the ones of the block.
+type earlyVote struct {
+	from    common.Address
+	payload []byte
+	v       *voteMsg
+}
+
 type voteKey struct {
 	round uint64
 	hash  common.Hash
@@ -195,13 +206,17 @@ type Core struct {
 	served   map[servedKey]time.Time
 	pending  map[common.Hash]*types.Block // proposals which wait for their parent, by their own hash
 	wantQC   *types.JolteonQC             // a QC of which the block is not known yet
-	wanted   map[common.Hash]struct{}     // the blocks which were asked for, and are taken when they come
+	wanted   map[common.Hash]time.Time    // the blocks which were asked for (when), and are taken when they come
 	asked    map[common.Hash]time.Time
 	verified map[common.Hash]struct{}
-	gate     *relay.Gate // what was passed on (Config.Relay)
-	in       *inbound    // the message which is being handled, for the relay
-	timer    *time.Timer
-	roundCh  chan struct{}
+	wins     Windows                      // the validators of a block (fixed: those of the genesis)
+	early    map[common.Hash][]*earlyVote // votes for a block which is not known yet, by the hash of the block
+	// unchecked are the proposals whose parent is not known: their leader and their certificates are checked when it is
+	unchecked map[common.Hash]*types.Block
+	gate      *relay.Gate // what was passed on (Config.Relay)
+	in        *inbound    // the message which is being handled, for the relay
+	timer     *time.Timer
+	roundCh   chan struct{}
 }
 
 // NewCore makes the core of a validator.
@@ -210,29 +225,68 @@ func NewCore(be Host, cfg Config) *Core {
 	if cfg.Certs == nil {
 		cfg.Certs, _ = jcert.New(vals, be.Genesis(), "jolteon", nil, nil, common.Address{}, nil)
 	}
-	return &Core{certs: cfg.Certs,
+	c := &Core{certs: cfg.Certs,
 		be: be, cfg: cfg, addr: be.Address(), vals: vals, n: len(vals), q: types.JolteonQuorum(len(vals)), genesis: be.Genesis(),
 		logger: log.New("engine", "jolteon", "validator", be.Address()),
 		votes:  map[voteKey]map[common.Address][]byte{}, voted: map[uint64]map[common.Address]struct{}{}, served: map[servedKey]time.Time{}, timeouts: map[uint64]map[common.Address]*timeoutMsg{},
-		wanted: map[common.Hash]struct{}{}, seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*types.Block{}, asked: map[common.Hash]time.Time{},
+		wanted: map[common.Hash]time.Time{}, seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*types.Block{}, asked: map[common.Hash]time.Time{},
 		verified: map[common.Hash]struct{}{}, gate: relay.New(relayAgain(cfg)), roundCh: make(chan struct{}),
+		early: map[common.Hash][]*earlyVote{}, unchecked: map[common.Hash]*types.Block{},
 	}
+	if w, ok := be.(Windows); ok {
+		c.wins = w
+	} else {
+		c.wins = fixedWindows{&Win{Certs: cfg.Certs, Eff: vals}}
+	}
+	return c
 }
 
-// leader is the leader of the round.
-func (c *Core) leader(round uint64) common.Address { return c.vals[round%uint64(c.n)] }
-
-func (c *Core) isValidator(a common.Address) bool {
-	for _, v := range c.vals {
-		if v == a {
-			return true
-		}
+// leader is the leader of the round: of the block which proposals extend now, the one of qc_high.
+func (c *Core) leader(round uint64) common.Address {
+	if c.qcHigh == nil {
+		return c.leaderAfter(c.genesis, round)
 	}
-	return false
+	return c.leaderAfter(c.qcHigh.Hash, round)
 }
+
+// leaderAfter is the leader of the round for a block which extends the block with this hash: it comes from the validators in
+// effect after that block. The zero address when the block is not known: nobody leads.
+func (c *Core) leaderAfter(parent common.Hash, round uint64) common.Address {
+	if w, ok := c.wins.After(parent); ok {
+		return w.Leader(round)
+	}
+	return common.Address{}
+}
+
+// isValidator tells whether the validator is one this node talks to: of the lists in effect or pending at its head.
+func (c *Core) isValidator(a common.Address) bool { return c.wins.Head().Has(a) }
 
 // f is the number of faults the validators tolerate.
-func (c *Core) f() int { return (c.n - 1) / 3 }
+func (c *Core) f() int {
+	if c.wins == nil {
+		return (c.n - 1) / 3
+	}
+	return c.wins.Head().F()
+}
+
+// size is the number of validators this node talks to.
+func (c *Core) size() int {
+	if c.wins == nil {
+		return c.n
+	}
+	return len(c.wins.Head().Certs.Union())
+}
+
+// isAuthorIn is isAuthor for a window: the signer has to be a validator of it.
+func (c *Core) isAuthorIn(w *Win, signer, from common.Address) bool {
+	return w.Has(signer) && (c.cfg.Relay || signer == from)
+}
+
+// vkey is what the cache of verified certificates is keyed by: the certificate and the window it was checked against (the same
+// certificate is checked again against another window).
+func vkey(cert common.Hash, w *Win) common.Hash {
+	return types.RLPHash(append(append([]byte{}, cert[:]...), w.ID[:]...))
+}
 
 // Start loads what the validator promised, and enters the round. head is the block of the head of the chain: with no
 // safety data the core starts from the genesis certificate, or from the QC the head says is its parent's.
@@ -256,7 +310,8 @@ func (c *Core) Start(head *types.Block) error {
 		// what the file holds is checked as a message would be: a file of the other form of certificates, or of other keys, is refused
 		if s.QCHigh != nil {
 			if s.QCHigh.Round > 0 {
-				if err := c.certs.VerifyQC(s.QCHigh); err != nil {
+				// a QC whose block is not here is the safety data of this validator: it was checked before it was written
+				if err := c.verifyQC(s.QCHigh); err != nil && !errors.Is(err, errBlockUnknown) {
 					return fmt.Errorf("the safety data has a QC which does not hold: %w", err)
 				}
 			} else if !s.QCHigh.IsGenesis(c.genesis) {
@@ -265,7 +320,7 @@ func (c *Core) Start(head *types.Block) error {
 			c.qcHigh = s.QCHigh
 		}
 		if s.TC != nil {
-			if err := c.certs.VerifyTC(s.TC); err != nil {
+			if err := c.verifyTC(s.TC); err != nil && !errors.Is(err, errBlockUnknown) {
 				return fmt.Errorf("the safety data has a TC which does not hold: %w", err)
 			}
 		}
@@ -348,7 +403,7 @@ func (c *Core) timerLocked() time.Duration {
 	// A round which needs a little more than the timer would else time out every other time, while certificates are made and
 	// no rounds in a row are certified: so the timer also grows while nothing is committed.
 	if c.round > c.commitRound {
-		shift += uint((c.round - c.commitRound) / uint64(commitStall*c.n))
+		shift += uint((c.round - c.commitRound) / uint64(commitStall*c.size()))
 	}
 	if shift > maxTimerShift {
 		shift = maxTimerShift
@@ -398,7 +453,8 @@ func (c *Core) maxDrift() time.Duration {
 	return d
 }
 
-// verifyQC checks a QC, with a cache.
+// verifyQC checks a QC against the validators of its block, with a cache. errBlockUnknown when the block is not known: the
+// validators which certify it are not either.
 func (c *Core) verifyQC(qc *types.JolteonQC) error {
 	if qc == nil {
 		return types.ErrInvalidQC
@@ -409,29 +465,46 @@ func (c *Core) verifyQC(qc *types.JolteonQC) error {
 		}
 		return nil
 	}
-	hash := rlpHash(qc)
-	if _, ok := c.verified[hash]; ok {
+	w, ok := c.wins.Of(qc.Hash)
+	if !ok {
+		return errBlockUnknown
+	}
+	key := vkey(rlpHash(qc), w)
+	if _, ok := c.verified[key]; ok {
 		return nil
 	}
-	if err := c.certs.VerifyQC(qc); err != nil {
+	if err := w.Certs.VerifyQC(qc); err != nil {
 		return err
 	}
-	c.remember(hash)
+	c.remember(key)
 	return nil
 }
 
+// verifyTC checks a TC against the validators after the block of its highest QC (its timeouts), and the QC against its own block.
 func (c *Core) verifyTC(tc *types.JolteonTC) error {
-	hash := rlpHash(tc)
-	if _, ok := c.verified[hash]; ok {
+	if tc == nil || tc.HighQC == nil {
+		return types.ErrInvalidTC
+	}
+	if tc.MaxHighQCRound() == 0 && !tc.HighQC.IsGenesis(c.genesis) {
+		return types.ErrInvalidTC // no block to look for: a made up hash
+	}
+	w, ok := c.wins.After(tc.HighQC.Hash)
+	if !ok {
+		return errBlockUnknown
+	}
+	key := vkey(rlpHash(tc), w)
+	if _, ok := c.verified[key]; ok {
 		return nil
 	}
-	if err := c.certs.VerifyTC(tc); err != nil {
+	if err := w.Certs.VerifyTCOnly(tc); err != nil {
 		return err
 	}
-	if tc.HighQC.Round > 0 {
-		c.remember(rlpHash(tc.HighQC))
+	if tc.MaxHighQCRound() > 0 {
+		if err := c.verifyQC(tc.HighQC); err != nil {
+			return err
+		}
 	}
-	c.remember(hash)
+	c.remember(key)
 	return nil
 }
 
@@ -551,10 +624,75 @@ func (c *Core) broadcastLocked(code uint8, v interface{}) {
 
 // wantLocked asks for a block and takes it when it comes.
 func (c *Core) wantLocked(from common.Address, hash common.Hash) {
-	if len(c.wanted) < 4*maxPending {
-		c.wanted[hash] = struct{}{}
+	// the time is the one of the first want: asking again does not keep an entry for ever (a peer which names made up hashes again and
+	// again would keep the table full)
+	if _, ok := c.wanted[hash]; !ok {
+		if len(c.wanted) >= 4*maxPending {
+			c.purgeLocked()
+		}
+		if len(c.wanted) < 4*maxPending {
+			c.wanted[hash] = c.now()
+		}
 	}
 	c.requestLocked(from, hash)
+}
+
+// wantedFor is how long a block which was asked for is kept in the table: an entry of a block which never comes (a hash a peer made
+// up) does not fill the table for good.
+const wantedFor = time.Minute
+
+// purgeLocked drops what can no longer be of use from the tables which a peer can fill: the blocks asked for long ago, the votes of
+// rounds which are gone, and the proposals of rounds which are gone.
+func (c *Core) purgeLocked() {
+	now := c.now()
+	for h, t := range c.wanted {
+		if now.Sub(t) > wantedFor {
+			delete(c.wanted, h)
+		}
+	}
+	for h, list := range c.early {
+		stale := true
+		for _, e := range list {
+			if e.v.Round+1 >= c.round {
+				stale = false
+			}
+		}
+		if stale {
+			delete(c.early, h)
+		}
+	}
+	for h, b := range c.unchecked {
+		if e, err := types.ExtractJolteonExtra(b.Header()); err != nil || e.Round < c.round {
+			delete(c.unchecked, h)
+		}
+	}
+}
+
+// parkUncheckedLocked keeps a block which cannot be checked yet: the validators which certify it are the ones after a block which
+// this node does not have, or its TC is of such a block. It is checked as a proposal when they are known.
+func (c *Core) parkUncheckedLocked(b *types.Block) {
+	if len(c.unchecked) >= maxPending {
+		c.purgeLocked()
+	}
+	if len(c.unchecked) < maxPending {
+		c.unchecked[b.Hash()] = b
+	}
+}
+
+// replayEarlyLocked counts the votes which waited for a block, for the blocks which are known now (stored by the sync, or by a QC).
+func (c *Core) replayEarlyLocked() {
+	if len(c.early) == 0 {
+		return
+	}
+	var ready []common.Hash
+	for h := range c.early {
+		if _, ok := c.wins.Of(h); ok {
+			ready = append(ready, h)
+		}
+	}
+	for _, h := range ready {
+		c.storedLocked(h)
+	}
 }
 
 // requestLocked asks the validator (or all of them) for a block, at most once in a while.
@@ -624,11 +762,16 @@ func (c *Core) processQCLocked(qc *types.JolteonQC, hint common.Address) bool {
 		c.logger.Warn("A QC for a block of another round", "qc", qc.Round, "block", r)
 		return true
 	}
+	if !c.wins.Descends(qc.Hash) {
+		c.logger.Warn("A QC for a block of a branch which the final block is not on", "qc", qc.Round)
+		return true
+	}
 	if err := c.be.StoreBlock(b); err != nil {
 		c.logger.Warn("The block of a QC does not pass", "hash", qc.Hash, "err", err)
 		return true
 	}
 	c.qcHigh = qc
+	c.storedLocked(qc.Hash)
 	if c.wantQC != nil && c.wantQC.Round <= qc.Round {
 		c.wantQC = nil
 	}
@@ -651,10 +794,13 @@ func (c *Core) processQCLocked(qc *types.JolteonQC, hint common.Address) bool {
 }
 
 func (c *Core) processTCLocked(tc *types.JolteonTC, hint common.Address) {
-	if tc.Round+1 <= c.round {
+	if tc.Round+1 <= c.round || tc.Round > c.round+maxRoundJump {
 		return
 	}
 	if err := c.verifyTC(tc); err != nil {
+		if errors.Is(err, errBlockUnknown) && tc.HighQC != nil {
+			c.wantLocked(hint, tc.HighQC.Hash)
+		}
 		c.logger.Debug("A TC which does not hold", "err", err)
 		return
 	}
@@ -736,18 +882,35 @@ func (c *Core) onProposalLocked(from common.Address, b *types.Block) {
 	if e.Round < c.round || e.Round > c.round+maxAhead {
 		return
 	}
-	leader := c.leader(e.Round)
+	if signer, err := types.JolteonSigner(b.Header()); err != nil || signer != b.Coinbase() {
+		return
+	}
+	if e.QC.Hash != b.ParentHash() {
+		return
+	}
+	w, ok := c.wins.After(b.ParentHash())
+	if !ok {
+		// the validators of the block are the ones after its parent: they are known when the parent is
+		c.parkUncheckedLocked(b)
+		c.wantLocked(from, b.ParentHash())
+		return
+	}
+	leader := w.Leader(e.Round)
 	if (!c.cfg.Relay && from != leader) || b.Coinbase() != leader {
 		return
 	}
-	if signer, err := types.JolteonSigner(b.Header()); err != nil || signer != leader {
+	if c.verifyQC(e.QC) != nil {
 		return
 	}
-	if e.QC.Hash != b.ParentHash() || c.verifyQC(e.QC) != nil {
-		return
-	}
-	if e.TC != nil && c.verifyTC(e.TC) != nil {
-		return
+	if e.TC != nil {
+		if err := c.verifyTC(e.TC); err != nil {
+			if errors.Is(err, errBlockUnknown) {
+				// the leader proposes once in its round: the proposal waits for the block of the TC
+				c.parkUncheckedLocked(b)
+				c.wantLocked(from, e.TC.HighQC.Hash)
+			}
+			return
+		}
 	}
 	if len(c.seen) > 4*verifiedMax {
 		c.seen = map[common.Hash]struct{}{}
@@ -787,6 +950,9 @@ func (c *Core) handleProposalLocked(from common.Address, b *types.Block, e *type
 	}
 	// the time of a block is not in the rules of the header (every node must say the same of a block whenever it looks
 	// at it), but a validator does not vote for a block which is far ahead of its clock: it would stop the chain until then
+	if !c.wins.Descends(b.ParentHash()) {
+		return // a branch which the final block is not on
+	}
 	if drift := c.maxDrift(); b.Time() > uint64(c.now().Add(drift).Unix()) {
 		c.logger.Warn("A proposal from the future, not voted for", "round", r, "time", b.Time(), "now", c.now().Unix())
 		return
@@ -795,6 +961,7 @@ func (c *Core) handleProposalLocked(from common.Address, b *types.Block, e *type
 		c.logger.Warn("A proposal which does not pass", "round", e.Round, "hash", b.Hash(), "err", err)
 		return
 	}
+	c.storedLocked(b.Hash())
 	sig, signer, err := c.signVote(r, b.Hash())
 	if err != nil {
 		c.logger.Error("A vote could not be signed", "err", err)
@@ -805,7 +972,7 @@ func (c *Core) handleProposalLocked(from common.Address, b *types.Block, e *type
 		c.logger.Error("Safety data not saved, no vote", "err", err)
 		return
 	}
-	c.sendLocked(c.leader(r+1), msgVote, &voteMsg{Round: r, Hash: b.Hash(), Sig: sig, Signer: signer})
+	c.sendLocked(c.leaderAfter(b.Hash(), r+1), msgVote, &voteMsg{Round: r, Hash: b.Hash(), Sig: sig, Signer: signer})
 }
 
 // onBlockLocked takes a block which was asked for.
@@ -820,14 +987,18 @@ func (c *Core) onBlockLocked(from common.Address, b *types.Block) {
 				parentOf = true
 			}
 		}
+		for _, p := range c.unchecked {
+			if p.ParentHash() == hash {
+				parentOf = true
+			}
+		}
 		if !wanted && !parentOf {
 			return
 		}
 		if c.be.GetBlock(b.ParentHash()) == nil {
+			// a block which was sent as an answer is no proposal which was checked: it is checked as one when its parent is known
 			c.wantLocked(from, b.ParentHash())
-			if len(c.pending) < maxPending {
-				c.pending[hash] = b
-			}
+			c.parkUncheckedLocked(b)
 			return
 		}
 		if err := c.be.StoreBlock(b); err != nil {
@@ -835,6 +1006,7 @@ func (c *Core) onBlockLocked(from common.Address, b *types.Block) {
 			return
 		}
 		delete(c.wanted, hash)
+		c.storedLocked(hash)
 	}
 	c.retryLocked(from)
 }
@@ -851,22 +1023,94 @@ func (c *Core) retryLocked(from common.Address) {
 			c.logger.Debug("The head could not be set on the block of qc_high", "err", err)
 		}
 	}
+	// what is taken again is not the message which is being handled: it is not passed on as if it were
+	saved := c.in
+	c.in = nil
+	defer func() { c.in = saved }()
 	for ph, p := range c.pending {
 		if c.be.GetBlock(p.ParentHash()) != nil {
 			delete(c.pending, ph)
 			if e, err := types.ExtractJolteonExtra(p.Header()); err == nil {
-				c.handleProposalLocked(c.leader(e.Round), p, e)
+				c.handleProposalLocked(c.leaderAfter(p.ParentHash(), e.Round), p, e)
 			}
 		}
 	}
+	for ph, p := range c.unchecked {
+		if _, ok := c.wins.After(p.ParentHash()); !ok {
+			continue
+		}
+		e, err := types.ExtractJolteonExtra(p.Header())
+		if err != nil {
+			delete(c.unchecked, ph)
+			continue
+		}
+		if e.TC != nil && e.TC.HighQC != nil {
+			if _, ok := c.wins.After(e.TC.HighQC.Hash); !ok {
+				continue
+			}
+		}
+		delete(c.unchecked, ph)
+		leader := c.leaderAfter(p.ParentHash(), e.Round)
+		if c.cfg.Relay {
+			// the proposal is passed on as the leader sent it, the message which is being handled is another one
+			if data, err := rlp.EncodeToBytes(p); err == nil {
+				if payload, err := rlp.EncodeToBytes(&envelope{Code: msgProposal, Data: data}); err == nil {
+					c.in = &inbound{from: leader, payload: payload}
+				}
+			}
+		}
+		c.onProposalLocked(leader, p)
+		c.in = nil
+	}
+	c.replayEarlyLocked()
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Votes and timeouts.
 
+// storedLocked tells the core that the block is stored: the votes which waited for its validators are taken.
+func (c *Core) storedLocked(hash common.Hash) {
+	list := c.early[hash]
+	if list == nil {
+		return
+	}
+	delete(c.early, hash)
+	saved := c.in
+	defer func() { c.in = saved }()
+	for _, e := range list {
+		c.in = &inbound{from: e.from, payload: e.payload}
+		c.onVoteLocked(e.from, e.v)
+	}
+}
+
+// parkVoteLocked keeps a vote for a block which is not known: the validators which certify it are the ones of the block. What is
+// kept is bounded.
+func (c *Core) parkVoteLocked(from common.Address, v *voteMsg) {
+	if v.Round+1 < c.round || v.Round > c.round+maxAhead || c.in == nil {
+		return
+	}
+	list := c.early[v.Hash]
+	if list == nil && len(c.early) >= maxPending {
+		c.purgeLocked()
+	}
+	if list == nil && len(c.early) >= maxPending || len(list) >= 4*c.size() {
+		return
+	}
+	c.early[v.Hash] = append(list, &earlyVote{from: from, payload: c.in.payload, v: v})
+	c.wantLocked(from, v.Hash) // the block comes from whoever has it: with it the votes are counted
+}
+
 func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
-	if c.leader(v.Round+1) != c.addr {
-		c.passVoteLocked(v)
+	if v.Round+1 < c.round || v.Round > c.round+maxAhead {
+		return // before the window of the block is looked up: it is a fold of the chain
+	}
+	w, ok := c.wins.Of(v.Hash)
+	if !ok {
+		c.parkVoteLocked(from, v)
+		return
+	}
+	if c.leaderAfter(v.Hash, v.Round+1) != c.addr {
+		c.passVoteLocked(v, w)
 		return
 	}
 	if v.Round+1 < c.round || v.Round > c.round+maxAhead || v.Round <= c.qcHigh.Round {
@@ -881,8 +1125,8 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
 	if !c.mayBeAuthor(v.Signer, from) {
 		return
 	}
-	signer, err := c.certs.VoteSigner(v.Round, v.Hash, v.Sig, v.Signer)
-	if err != nil || !c.isAuthor(signer, from) {
+	signer, err := w.Certs.VoteSigner(v.Round, v.Hash, v.Sig, v.Signer)
+	if err != nil || !c.isAuthorIn(w, signer, from) {
 		return
 	}
 	// one vote of a validator in a round counts, whatever the block: more would let one validator fill the table
@@ -900,16 +1144,20 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
 		c.votes[key] = set
 	}
 	set[signer] = v.Sig
-	if len(set) < c.q {
+	signed := make(map[common.Address]bool, len(set))
+	for a := range set {
+		signed[a] = true
+	}
+	if !w.Certs.Holds(signed) {
 		return
 	}
-	qc, err := c.certs.BuildQC(v.Round, v.Hash, set)
+	qc, err := w.Certs.BuildQC(v.Round, v.Hash, set)
 	if err != nil {
 		c.logger.Error("A QC could not be made", "round", v.Round, "err", err)
 		return
 	}
 	delete(c.votes, key)
-	c.remember(rlpHash(qc))
+	c.remember(vkey(rlpHash(qc), w))
 	c.processQCLocked(qc, c.addr)
 }
 
@@ -964,11 +1212,18 @@ func (c *Core) onTimeoutLocked(from common.Address, t *timeoutMsg) {
 	if t.Round < c.round || t.HighQC == nil || t.HighQC.Round >= t.Round {
 		return
 	}
-	if !c.mayBeAuthor(t.Signer, from) {
+	if !c.mayBeAuthor(t.Signer, from) || t.HighQC.Round+4*maxAhead < c.qcHigh.Round {
+		return // not signed by its sender, or of a QC so old that it counts for nothing (and its window is a long fold of the chain)
+	}
+	// the validators which a timeout counts for are the ones after the block of its highest QC (they make the TC with it)
+	w, ok := c.wins.After(t.HighQC.Hash)
+	if !ok {
+		// the block is asked for, and the timeout comes again (the validators send it again, with the timer doubled)
+		c.wantLocked(from, t.HighQC.Hash)
 		return
 	}
-	signer, err := c.certs.TimeoutSigner(t.Round, t.HighQC.Round, t.Sig, t.Signer)
-	if err != nil || !c.isAuthor(signer, from) {
+	signer, err := w.Certs.TimeoutSigner(t.Round, t.HighQC.Round, t.Sig, t.Signer)
+	if err != nil || !c.isAuthorIn(w, signer, from) {
 		return
 	}
 	// from is the peer: only a call of this validator itself (from == c.addr) is not checked, never a message of a peer
@@ -1008,7 +1263,7 @@ func (c *Core) onTimeoutLocked(from common.Address, t *timeoutMsg) {
 		for r, s := range c.timeouts {
 			if r >= c.round {
 				for a := range s {
-					if !seen[a] {
+					if !seen[a] && c.isValidator(a) { // a validator which was dropped does not make this one time out
 						seen[a] = true
 						count++
 					}
@@ -1019,30 +1274,56 @@ func (c *Core) onTimeoutLocked(from common.Address, t *timeoutMsg) {
 			c.timeoutLocked()
 		}
 	}
-	if len(set) >= c.q && t.Round >= c.round {
+	if t.Round >= c.round {
 		c.formTCLocked(t.Round, set, from)
 	}
 }
 
+// formTCLocked makes the TC of the round from its timeouts when a quorum holds: the TC has the highest QC of the timeouts it
+// counts, and its quorums are the ones of the validators after the block of that QC. When the highest does not make a quorum
+// there, the next one down is tried (the timeouts of a lower QC are counted by every higher one).
 func (c *Core) formTCLocked(round uint64, set map[common.Address]*timeoutMsg, hint common.Address) {
-	var timeouts []jcert.Timeout
-	var high *types.JolteonQC
-	for a, m := range set {
-		timeouts = append(timeouts, jcert.Timeout{Signer: a, HighQCRound: m.HighQC.Round, Sig: m.Sig})
-		if high == nil || m.HighQC.Round > high.Round {
-			high = m.HighQC
-		}
+	msgs := make([]*timeoutMsg, 0, len(set))
+	for _, m := range set {
+		msgs = append(msgs, m)
 	}
-	tc, err := c.certs.BuildTC(round, timeouts, high)
-	if err != nil {
-		c.logger.Error("A TC could not be made", "round", round, "err", err)
+	sort.Slice(msgs, func(i, j int) bool { return msgs[i].HighQC.Round > msgs[j].HighQC.Round })
+	var last uint64 = ^uint64(0)
+	for _, m := range msgs {
+		high := m.HighQC
+		if high.Round == last {
+			continue
+		}
+		last = high.Round
+		w, ok := c.wins.After(high.Hash)
+		if !ok {
+			continue
+		}
+		signed := map[common.Address]bool{}
+		var timeouts []jcert.Timeout
+		for a, x := range set {
+			if x.HighQC.Round <= high.Round && w.Has(a) {
+				signed[a] = true
+				timeouts = append(timeouts, jcert.Timeout{Signer: a, HighQCRound: x.HighQC.Round, Sig: x.Sig})
+			}
+		}
+		if !w.Certs.Holds(signed) {
+			continue
+		}
+		tc, err := w.Certs.BuildTC(round, timeouts, high)
+		if err != nil {
+			c.logger.Error("A TC could not be made", "round", round, "err", err)
+			return
+		}
+		c.remember(vkey(rlpHash(tc), w))
+		if high.Round > 0 {
+			if qw, ok := c.wins.Of(high.Hash); ok {
+				c.remember(vkey(rlpHash(high), qw))
+			}
+		}
+		c.processTCLocked(tc, hint)
 		return
 	}
-	c.remember(rlpHash(tc))
-	if high.Round > 0 {
-		c.remember(rlpHash(high))
-	}
-	c.processTCLocked(tc, hint)
 }
 
 // signVote signs a vote: with the key of the node in the form with signatures, with the BLS key in a chain which has them (and
@@ -1052,7 +1333,7 @@ func (c *Core) signVote(round uint64, hash common.Hash) ([]byte, common.Address,
 		sig, err := c.be.Sign(types.JolteonVoteHash(round, hash))
 		return sig, common.Address{}, err
 	}
-	sig := c.certs.SignVote(round, hash)
+	sig := c.wins.Head().Certs.SignVote(round, hash)
 	if sig == nil {
 		return nil, common.Address{}, errNoBLSKey
 	}
@@ -1065,7 +1346,7 @@ func (c *Core) signTimeout(round, highQCRound uint64) ([]byte, common.Address, e
 		sig, err := c.be.Sign(types.JolteonTimeoutHash(c.genesis, round, highQCRound))
 		return sig, common.Address{}, err
 	}
-	sig := c.certs.SignTimeout(round, highQCRound)
+	sig := c.wins.Head().Certs.SignTimeout(round, highQCRound)
 	if sig == nil {
 		return nil, common.Address{}, errNoBLSKey
 	}
