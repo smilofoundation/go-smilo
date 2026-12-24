@@ -344,6 +344,47 @@ func TestEvidenceSecondVotesHaveABudget(t *testing.T) {
 	}
 }
 
+// A vote which names a validator which is not the peer it came from is not looked at without the relay: no check is spent on it.
+func TestEvidenceVoteOfAnotherPeerIsNotChecked(t *testing.T) {
+	s, store := newEvScene(t, 4, true)
+	r := s.roundBeforeMine()
+	b := s.upTo(r)[r-1]
+	bx := s.reblock(b, b.Time()+1)
+	require.NoError(t, s.rec.StoreBlock(bx))
+	s.vote(1, r, b)
+	for k := 0; k < 10; k++ {
+		junk := s.voteBLS(1, r, bx.Hash()) // the real second vote of validator 1, but sent by validator 2
+		s.feed(2, msgVote, junk)
+	}
+	s.c.mu.Lock()
+	spent := s.c.altChecks[r]
+	s.c.mu.Unlock()
+	assert.Zero(t, spent, "the peer is not the validator which signed")
+	assert.Empty(t, store.All())
+	s.vote(1, r, bx) // from the validator itself
+	assert.Len(t, s.kept(store), 1)
+}
+
+// Proposals of rounds which are no longer compared leave nothing in the tables, and the counters of the budgets go with the rounds.
+func TestEvidenceOldRoundsLeaveNothing(t *testing.T) {
+	s, _ := newEvScene(t, 4, false)
+	s.c.mu.Lock()
+	s.c.altChecks[1], s.c.lateChecks[1] = 5, 5
+	s.c.mu.Unlock()
+	blocks := s.upTo(9)
+	s.c.mu.Lock()
+	s.c.props = map[propKey]*sealedProp{} // only what the old proposal below adds is looked at
+	s.c.mu.Unlock()
+	s.propose(s.reblock(blocks[0], blocks[0].Time()+1)) // round 1 of a core in round 9
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	for k := range s.c.props {
+		assert.GreaterOrEqual(t, k.round+evidenceRounds, s.c.round, "a proposal of round %d is kept in round %d", k.round, s.c.round)
+	}
+	assert.Empty(t, s.c.altChecks[1])
+	assert.Empty(t, s.c.lateChecks[1])
+}
+
 func TestEvidenceTwoQCsOfARound(t *testing.T) {
 	for _, bls := range []bool{false, true} {
 		s, store := newEvScene(t, 4, bls)
