@@ -84,6 +84,9 @@ func (b *Backend) window(genesis common.Hash, lists []jvals.List) (*Win, error) 
 	plain := make([][]common.Address, len(lists))
 	keys := map[common.Address][]byte{}
 	for i, l := range lists {
+		if len(l.Keys) != 0 && len(l.Keys) != len(l.Addrs) {
+			return nil, fmt.Errorf("chainedhotstuff: a list of validators with %d keys for %d", len(l.Keys), len(l.Addrs))
+		}
 		plain[i] = l.Addrs
 		for j, k := range l.Keys {
 			keys[l.Addrs[j]] = k

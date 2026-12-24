@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -272,6 +273,12 @@ func TestVotesFieldsRefusedWithoutVoting(t *testing.T) {
 	b = n.block(n.genesis, 0, 1, nil, func(e *types.JolteonExtra) { e.Key = []byte{1} })
 	require.Error(t, n.insert(b))
 	require.NoError(t, n.insert(n.block(n.genesis, 0, 1, nil, nil)))
+
+	// a second encoding of the same extra is another hash for one signature: the votes for the block would split
+	b = n.block(n.genesis, 0, 1, nil, nil)
+	h := b.Header()
+	h.Extra = append(append([]byte{}, h.Extra[:types.BFTExtraVanity]...), growListWith(h.Extra[types.BFTExtraVanity:], 0xc0)...)
+	require.Error(t, n.insert(b.WithSeal(h)), "a trailing empty vote on a chain without votes")
 }
 
 // A header of a chain with votes is refused when its extra data is a second encoding of the same fields, or when it carries a vote
@@ -289,6 +296,9 @@ func TestVotesHeaderRules(t *testing.T) {
 	grown := append(append([]byte{}, h.Extra[:types.BFTExtraVanity]...), growList(enc)...)
 	h.Extra = grown
 	require.Error(t, n.insert(b.WithSeal(h)), "a second encoding of the same extra is another header for a signature")
+	h2 := b.Header()
+	h2.Extra = append(append([]byte{}, h2.Extra[:types.BFTExtraVanity]...), growListWith(enc, 0xc0)...)
+	require.Error(t, n.insert(b.WithSeal(h2)), "a trailing empty vote")
 
 	// a vote which changes nothing (an Auth for a member) is no fault of the header, as in QBFT: the tally ignores it
 	idle := n.block(n.genesis, 0, 1, addVote(n.vals[1]), nil)
@@ -324,7 +334,10 @@ func TestVotesHeaderRules(t *testing.T) {
 }
 
 // growList appends one empty string to the RLP list in enc: the same fields in another encoding.
-func growList(enc []byte) []byte {
+func growList(enc []byte) []byte { return growListWith(enc, 0x80) }
+
+// growListWith appends the byte (an empty string, 0x80, or an empty list, 0xc0) to the payload of the RLP list in enc.
+func growListWith(enc []byte, tail byte) []byte {
 	// the list header is either 0xc0+len or 0xf8+len bytes; both are rebuilt around the grown payload
 	var payload []byte
 	switch {
@@ -334,7 +347,7 @@ func growList(enc []byte) []byte {
 	default:
 		payload = enc[1:]
 	}
-	payload = append(append([]byte{}, payload...), 0x80)
+	payload = append(append([]byte{}, payload...), tail)
 	if len(payload) < 56 {
 		return append([]byte{0xc0 + byte(len(payload))}, payload...)
 	}
@@ -476,4 +489,60 @@ func TestVotesAddAValidatorOnARealChainWithBLSKeys(t *testing.T) {
 	bad = m.block(m.genesis, 0, 1, addVote(m.joiner), func(e *types.JolteonExtra) { e.Key, e.Proof = blscert.Prove(big.NewInt(1337), other, m.secrets[other]) })
 	require.Error(t, m.insert(bad), "a vote to add with the key of another validator")
 	require.NoError(t, m.insert(m.block(m.genesis, 0, 1, addVote(m.joiner), nil)), "the same vote with its own key and proof")
+}
+
+// A batch of headers whose first is a checkpoint with lists which are not well made, and a second which is its child: the lists are not
+// taken as they are said (the process would stop), and the headers after one which does not pass are not checked.
+func TestVotesBadCheckpointInABatch(t *testing.T) {
+	n := newVoteNet(t, true)
+	parent, round := n.genesis, uint64(0)
+	var chain []*types.Block
+	for parent.NumberU64() < 7 {
+		b := n.block(parent, round, round+1, nil, nil)
+		require.NoError(t, n.insert(b))
+		chain = append(chain, b)
+		parent, round = b, round+1
+	}
+	good := n.block(parent, round, round+1, nil, nil) // the checkpoint at block 8
+	next := n.block(parent, round, round+1, nil, nil)
+	require.NoError(t, n.insert(good))
+
+	f := n.follower()
+	require.NoError(t, f.insert(chain...))
+	for name, bad := range map[string]func(*types.JolteonCheckpoint){
+		"more keys than validators": func(c *types.JolteonCheckpoint) { c.Keys = make([][]byte, len(c.Validators)+1) },
+		"no validators":             func(c *types.JolteonCheckpoint) { c.Validators = nil },
+		"a validator twice":         func(c *types.JolteonCheckpoint) { c.Validators = append(c.Validators, c.Validators[0]) },
+		"an effective list with keys": func(c *types.JolteonCheckpoint) {
+			c.PendAt, c.Effective, c.EffectiveKeys = 8, c.Validators, make([][]byte, 9)
+		},
+	} {
+		h := good.Header()
+		extra, err := types.ExtractJolteonExtra(h)
+		require.NoError(t, err)
+		bad(extra.Checkpoint)
+		require.NoError(t, types.SetJolteonExtra(h, extra))
+		first := types.NewBlockWithHeader(h)
+		// the child of it, with a QC of it
+		ch := next.Header()
+		cx, err := types.ExtractJolteonExtra(ch)
+		require.NoError(t, err)
+		cx.QC, cx.Checkpoint = &types.JolteonQC{Round: extra.Round, Hash: first.Hash()}, nil
+		ch.ParentHash = first.Hash()
+		ch.Number = new(big.Int).Add(first.Number(), big.NewInt(1))
+		cx.Round = extra.Round + 1
+		require.NoError(t, types.SetJolteonExtra(ch, cx))
+		second := types.NewBlockWithHeader(ch)
+
+		_, results := f.b.VerifyHeaders(f.chain, []*types.Header{first.Header(), second.Header()}, []bool{true, true})
+		for i := 0; i < 2; i++ {
+			select {
+			case err := <-results:
+				t.Logf("%s: header %d: %v", name, i, err)
+				require.Error(t, err, "%s: header %d", name, i)
+			case <-time.After(10 * time.Second):
+				t.Fatalf("%s: no result for header %d", name, i)
+			}
+		}
+	}
 }

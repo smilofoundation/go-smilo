@@ -39,6 +39,12 @@ func TestChainedVotingCheck(t *testing.T) {
 		assert.Error(t, chainedCheck(chainedWith(engine, four, big.NewInt(0), 0)), "%s: block 0", engine)
 		assert.Error(t, chainedCheck(chainedWith(engine, four, nil, 30)), "%s: an epoch without a vote block", engine)
 		assert.Error(t, chainedCheck(chainedWith(engine, four[:1], big.NewInt(1), 0)), "%s: votes of one validator", engine)
+		// the number of the first checkpoint is computed in 64 bits: block + epoch must not wrap
+		far := new(big.Int).Lsh(big.NewInt(1), 63)
+		assert.Error(t, chainedCheck(chainedWith(engine, four, new(big.Int).Add(far, big.NewInt(8)), 1<<63)), "%s: a block and an epoch which wrap", engine)
+		assert.Error(t, chainedCheck(chainedWith(engine, four, far, 0)), "%s: a block of 2^63", engine)
+		assert.Error(t, chainedCheck(chainedWith(engine, four, big.NewInt(1), 1<<62)), "%s: an epoch of 2^62", engine)
+		assert.NoError(t, chainedCheck(chainedWith(engine, four, big.NewInt(1<<40), 1<<40)), "%s: large and sane", engine)
 	}
 }
 

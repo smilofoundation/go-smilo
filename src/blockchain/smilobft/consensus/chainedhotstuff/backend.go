@@ -279,10 +279,10 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	}
 	var extra *types.JolteonExtra
 	var err error
-	if b.sets != nil {
-		// the seal hash is made from the decoded fields: a second encoding of one extra would be a second header for a signature
-		extra, err = types.CanonicalJolteonExtra(header)
-	} else if extra, err = types.ExtractJolteonExtra(header); err == nil && extra.HasVoteFields() {
+	// the seal hash is made from the decoded fields: a second encoding of one extra would be a second header (a second hash) for one
+	// signature, and the votes for the block would split
+	extra, err = types.CanonicalJolteonExtra(header)
+	if err == nil && b.sets == nil && extra.HasVoteFields() {
 		err = errInvalidExtra // a chain without validator votes has none of their fields
 	}
 	if err != nil || extra.QC == nil {
@@ -374,14 +374,24 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	return nil
 }
 
+var errEarlierHeader = errors.New("an earlier header of the batch does not pass")
+
 // VerifyHeaders verifies a batch of headers.
 func (b *Backend) VerifyHeaders(headerChain consensus.ChainHeaderReader, headers []*types.Header, seals []bool) (chan<- struct{}, <-chan error) {
 	chain := consensus.ToChainReader(headerChain)
 	abort := make(chan struct{})
 	results := make(chan error, len(headers))
 	go func() {
+		var failed error
 		for i, header := range headers {
-			err := b.verifyHeader(chain, header, headers[:i])
+			// the headers after one which does not pass are not checked: they would be checked on the state which that header says
+			err := failed
+			if err == nil {
+				err = b.verifyHeader(chain, header, headers[:i])
+				if err != nil {
+					failed = errEarlierHeader
+				}
+			}
 			select {
 			case <-abort:
 				return

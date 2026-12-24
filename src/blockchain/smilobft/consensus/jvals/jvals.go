@@ -296,6 +296,28 @@ func (s *Sets) roundsOf(r Reader, h *types.Header, parents []*types.Header) ([3]
 	return out, nil
 }
 
+// checkpointFormed tells whether the lists of a checkpoint are well made: the state is built from them as they are said, before they are
+// compared with what the chain says (a header of a batch which is not checked yet can be the parent of the next one).
+func checkpointFormed(cp *types.JolteonCheckpoint) bool {
+	listOK := func(addrs []common.Address, keys []hexutil.Bytes) bool {
+		if len(addrs) == 0 || len(keys) != 0 && len(keys) != len(addrs) {
+			return false
+		}
+		seen := make(map[common.Address]struct{}, len(addrs))
+		for _, a := range addrs {
+			if _, dup := seen[a]; dup {
+				return false
+			}
+			seen[a] = struct{}{}
+		}
+		return true
+	}
+	if !listOK(cp.Validators, hexKeys(cp.Keys)) {
+		return false
+	}
+	return cp.PendAt == 0 || listOK(cp.Effective, hexKeys(cp.EffectiveKeys))
+}
+
 // anchorState is the state of a block which says it by itself: a checkpoint, or a block before the first one.
 func (s *Sets) anchorState(r Reader, h *types.Header, parents []*types.Header) (*State, bool, error) {
 	number := h.Number.Uint64()
@@ -306,7 +328,7 @@ func (s *Sets) anchorState(r Reader, h *types.Header, parents []*types.Header) (
 			return nil, false, err
 		}
 		cp := e.Checkpoint
-		if cp == nil {
+		if cp == nil || !checkpointFormed(cp) {
 			return nil, false, ErrCheckpoint
 		}
 		rounds, err := s.roundsOf(r, h, parents)

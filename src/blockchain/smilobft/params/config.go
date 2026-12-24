@@ -2162,6 +2162,11 @@ func checkChainedVoting(engine string, validators int, block *big.Int, epoch uin
 	if epoch != 0 && epoch < MinChainedEpoch {
 		return fmt.Errorf("%s: the epoch of the validator votes is at least %d blocks", engine, MinChainedEpoch)
 	}
+	// the number of the first checkpoint is computed in 64 bits: a block or an epoch which is not of this world would wrap it
+	const far = 1 << 62
+	if block.Cmp(new(big.Int).SetUint64(far)) >= 0 || epoch >= far {
+		return fmt.Errorf("%s: validator-vote-block and epoch must be below 2^62", engine)
+	}
 	return nil
 }
 
