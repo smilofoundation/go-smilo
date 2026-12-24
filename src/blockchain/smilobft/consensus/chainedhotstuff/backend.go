@@ -34,6 +34,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/jcert"
+	"go-smilo/src/blockchain/smilobft/consensus/jvals"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	"go-smilo/src/blockchain/smilobft/consensus/safetyfile"
@@ -98,6 +99,9 @@ type Backend struct {
 	chainID *big.Int
 	blsKey  blst.SecretKey
 	cmu     sync.Mutex
+	// sets is the validator voting of the chain (consensus/jvals), nil when the validators are the ones of the genesis for good
+	sets    *jvals.Sets
+	wins    *winCache
 	certs   *jcert.Certifier
 	certsOf common.Hash
 	db      ethdb.Database
@@ -144,6 +148,8 @@ func New(config *params.ChainedHotStuffConfig, key *ecdsa.PrivateKey, db ethdb.D
 	if len(config.BLSKeys) > 0 && b.chainID == nil {
 		return nil, errors.New("chained hotstuff: a chain with bls-keys needs the chain id and the BLS key of the node")
 	}
+	b.wins = newWinCache()
+	b.sets = newSets(config, b.chainID)
 	for i, v := range config.Validators {
 		if v == b.address {
 			b.index = i
@@ -269,7 +275,14 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	if number == 0 {
 		return nil
 	}
-	extra, err := types.ExtractJolteonExtra(header)
+	var extra *types.JolteonExtra
+	var err error
+	if b.sets != nil {
+		// the seal hash is made from the decoded fields: a second encoding of one extra would be a second header for a signature
+		extra, err = types.CanonicalJolteonExtra(header)
+	} else if extra, err = types.ExtractJolteonExtra(header); err == nil && extra.HasVoteFields() {
+		err = errInvalidExtra // a chain without validator votes has none of their fields
+	}
 	if err != nil || extra.QC == nil {
 		return errInvalidExtra
 	}
@@ -316,8 +329,10 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 		if !qc.IsGenesis(parent.Hash()) {
 			return fmt.Errorf("%w: the first block needs the genesis QC", types.ErrInvalidQC)
 		}
-	} else if err := certs.VerifyQC(qc); err != nil {
-		return err
+	} else if b.sets == nil {
+		if err := certs.VerifyQC(qc); err != nil {
+			return err
+		}
 	}
 	// the round: the one after the QC, or the one after the TC, with a QC as high as the ones the TC has seen. The last
 	// is not needed for safety, which is the lock's; without it a faulty leader could drop certified blocks
@@ -326,8 +341,10 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 			return fmt.Errorf("%w: round %d after the QC of round %d, and no TC", errInvalidRound, extra.Round, qc.Round)
 		}
 	} else {
-		if err := certs.VerifyTC(extra.TC); err != nil {
-			return err
+		if b.sets == nil {
+			if err := certs.VerifyTC(extra.TC); err != nil {
+				return err
+			}
 		}
 		if extra.Round != extra.TC.Round+1 || qc.Round < extra.TC.MaxHighQCRound() {
 			return fmt.Errorf("%w: round %d with the TC of round %d and the QC of round %d", errInvalidRound, extra.Round, extra.TC.Round, qc.Round)
@@ -336,9 +353,14 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	if header.Difficulty == nil || header.Difficulty.Cmp(defaultDifficulty) != 0 {
 		return errInvalidDiff
 	}
-	leader := types.ChainedHotStuffLeader(vals, extra.Round)
-	if header.Coinbase != leader {
-		return errInvalidLeader
+	leader := header.Coinbase
+	if b.sets == nil {
+		leader = types.ChainedHotStuffLeader(vals, extra.Round)
+		if header.Coinbase != leader {
+			return errInvalidLeader
+		}
+	} else if err := b.verifyVotes(chain, header, parent, parents, genesisHeader.Hash(), extra, pr); err != nil {
+		return err
 	}
 	signer, err := types.JolteonSigner(header)
 	if err != nil {
@@ -483,7 +505,9 @@ func (b *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-c
 // proposal puts the round, the QC, the TC and the seal into the header of the block.
 func (b *Backend) proposal(block *types.Block, snap Snapshot) (*types.Block, error) {
 	header := block.Header()
-	if err := types.SetJolteonExtra(header, &types.JolteonExtra{Round: snap.Round, QC: snap.QCHigh, TC: snap.TC}); err != nil {
+	extra := &types.JolteonExtra{Round: snap.Round, QC: snap.QCHigh, TC: snap.TC}
+	extra.Vote, extra.Key, extra.Proof, extra.Checkpoint = b.votesOf(block.ParentHash(), snap.Round)
+	if err := types.SetJolteonExtra(header, extra); err != nil {
 		return nil, err
 	}
 	hash, err := types.JolteonSealHash(header)
@@ -494,7 +518,7 @@ func (b *Backend) proposal(block *types.Block, snap Snapshot) (*types.Block, err
 	if err != nil {
 		return nil, err
 	}
-	extra, _ := types.ExtractJolteonExtra(header)
+	extra, _ = types.ExtractJolteonExtra(header)
 	extra.Seal = sig
 	if err := types.SetJolteonExtra(header, extra); err != nil {
 		return nil, err
