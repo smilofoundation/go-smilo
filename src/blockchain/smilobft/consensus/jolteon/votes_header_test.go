@@ -361,6 +361,57 @@ func (n *voteNet) tcOf(parent *types.Block, parentRound, round uint64, signers [
 	return tc
 }
 
+// follower is a second node on the same genesis with an empty chain: it takes the blocks of this one in whatever batches.
+func (n *voteNet) follower() *voteNet {
+	f := &voteNet{t: n.t, cfg: n.cfg, keys: n.keys, vals: n.vals, joiner: n.joiner, secrets: n.secrets}
+	gspec := core.Genesis{Config: n.cfg, GasLimit: 30_000_000, Difficulty: big.NewInt(1), Mixhash: types.JolteonDigest, ExtraData: make([]byte, types.BFTExtraVanity), Timestamp: 1}
+	db := rawdb.NewMemoryDatabase()
+	f.genesis = gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
+	require.Equal(n.t, n.genesis.Hash(), f.genesis.Hash())
+	other, _ := crypto.GenerateKey()
+	var opts []Option
+	if len(n.secrets) > 0 {
+		observer, err := blst.RandKey()
+		require.NoError(n.t, err)
+		opts = append(opts, WithBLS(big.NewInt(1337), observer))
+	}
+	b, err := New(n.b.config, other, db, "", opts...)
+	require.NoError(n.t, err)
+	b.period = 0
+	f.b = b
+	f.chain, err = core.NewBlockChain(db, nil, n.cfg, b, vm.Config{}, nil, nil, nil, nil)
+	require.NoError(n.t, err)
+	b.chain = f.chain
+	n.t.Cleanup(f.chain.Stop)
+	return f
+}
+
+// A batch of headers with a TC in it: the block of the QC of the TC is in the batch and not in the chain yet. The headers are valid in
+// the batch as they are one at a time (a node which syncs gets batches of any cut).
+func TestVotesTCInABatch(t *testing.T) {
+	n := newVoteNet(t, true)
+	b1 := n.block(n.genesis, 0, 1, nil, nil)
+	require.NoError(t, n.insert(b1))
+	b2 := n.block(b1, 1, 2, nil, nil)
+	require.NoError(t, n.insert(b2))
+	b3 := n.block(b2, 2, 4, nil, func(e *types.JolteonExtra) { e.TC = n.tcOf(b2, 2, 3, n.vals) })
+	require.NoError(t, n.insert(b3))
+	b4 := n.block(b3, 4, 5, nil, nil)
+	require.NoError(t, n.insert(b4))
+
+	f := n.follower()
+	require.NoError(t, f.insert(b1, b2, b3, b4), "the whole chain in one batch")
+	g := n.follower()
+	require.NoError(t, g.insert(b1, b2))
+	require.NoError(t, g.insert(b3, b4), "the TC on a block of the chain")
+	h := n.follower()
+	require.NoError(t, h.insert(b1))
+	require.NoError(t, h.insert(b2, b3), "the TC on the first block of the batch")
+	// a TC of a block which is neither in the batch nor in the chain is an unknown ancestor and no verdict
+	k := n.follower()
+	require.Error(t, k.insert(b3))
+}
+
 // A TC in a header is checked against the window after the block of its highest QC, as the core does, and a node which does not
 // have that block answers with an unknown ancestor and not with a verdict.
 func TestVotesTCInTheHeader(t *testing.T) {

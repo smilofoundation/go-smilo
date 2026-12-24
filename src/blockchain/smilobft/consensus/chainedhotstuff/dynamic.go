@@ -55,13 +55,15 @@ type winCache struct {
 	wins  *lru.Cache // the id of the lists -> *Win
 	of    *lru.Cache // block hash -> the window of the block
 	after *lru.Cache // block hash -> the window of a child of the block
+	desc  *lru.Cache // block hash -> the hash of the final block it descends from
 }
 
 func newWinCache() *winCache {
 	w, _ := lru.New(64)
 	o, _ := lru.New(512)
 	a, _ := lru.New(512)
-	return &winCache{wins: w, of: o, after: a}
+	d, _ := lru.New(512)
+	return &winCache{wins: w, of: o, after: a, desc: d}
 }
 
 func windowID(lists []jvals.List) common.Hash {
@@ -178,6 +180,10 @@ func (w dynWindows) Descends(hash common.Hash) bool {
 	if fin == nil {
 		return true
 	}
+	// the walk back to the final block is long after a sync: what was found is kept, by the final block it was found for
+	if v, ok := w.b.wins.desc.Get(hash); ok && v.(common.Hash) == fin.Hash() {
+		return true
+	}
 	h := chain.GetHeaderByHash(hash)
 	if h == nil {
 		return false
@@ -188,7 +194,11 @@ func (w dynWindows) Descends(hash common.Hash) bool {
 			return false
 		}
 	}
-	return h.Number.Uint64() == n && h.Hash() == fin.Hash()
+	if h.Number.Uint64() == n && h.Hash() == fin.Hash() {
+		w.b.wins.desc.Add(hash, fin.Hash())
+		return true
+	}
+	return false
 }
 
 // dynChain is the host of a chain whose validators change: the node, and the windows of its blocks.
@@ -286,20 +296,16 @@ func (b *Backend) verifyVotes(chain consensus.ChainReader, header, parent *types
 		if hq == nil {
 			return types.ErrInvalidTC
 		}
-		dw := dynWindows{b}
-		tw, ok := dw.After(hq.Hash)
-		if !ok {
-			return consensus.ErrUnknownAncestor
+		// the block of the QC is in the chain or among the headers of the batch which is checked before this one
+		of, after, err := b.windowsOfHash(chain, genesis, hq.Hash, parents)
+		if err != nil {
+			return err
 		}
-		if err := tw.Certs.VerifyTCOnly(extra.TC); err != nil {
+		if err := after.Certs.VerifyTCOnly(extra.TC); err != nil {
 			return err
 		}
 		if extra.TC.MaxHighQCRound() > 0 {
-			hw, ok := dw.Of(hq.Hash)
-			if !ok {
-				return consensus.ErrUnknownAncestor
-			}
-			if err := hw.Certs.VerifyQC(hq); err != nil {
+			if err := of.Certs.VerifyQC(hq); err != nil {
 				return err
 			}
 		}
@@ -308,6 +314,40 @@ func (b *Backend) verifyVotes(chain consensus.ChainReader, header, parent *types
 		return errInvalidLeader
 	}
 	return nil
+}
+
+// windowsOfHash are the window of the block with this hash (the one which certifies it) and the one after it (for its children). The block
+// is one of the headers before the one which is checked (a batch of headers which are not in the chain yet) or is in the chain; a block
+// which is neither is an unknown ancestor: it is no verdict on the header, the header is taken again when the block is there.
+func (b *Backend) windowsOfHash(chain consensus.ChainReader, genesis, hash common.Hash, batch []*types.Header) (of, after *Win, err error) {
+	var st *jvals.State
+	switch {
+	case hash == genesis:
+		st = b.sets.Genesis()
+	default:
+		var h *types.Header
+		var before []*types.Header
+		for i, x := range batch {
+			if x.Hash() == hash {
+				h, before = x, batch[:i]
+			}
+		}
+		if h == nil {
+			if h = chain.GetHeaderByHash(hash); h == nil {
+				return nil, nil, consensus.ErrUnknownAncestor
+			}
+		}
+		if st, err = b.sets.At(chain, h, before); err != nil {
+			return nil, nil, err
+		}
+	}
+	if of, err = b.window(genesis, st.Window()); err != nil {
+		return nil, nil, err
+	}
+	if after, err = b.window(genesis, b.sets.Preview(st, st.Rounds[0]+1).Window()); err != nil {
+		return nil, nil, err
+	}
+	return of, after, nil
 }
 
 // votesOf is the vote and the checkpoint which the header of a block after the parent carries.

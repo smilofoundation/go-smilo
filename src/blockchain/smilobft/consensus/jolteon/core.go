@@ -206,7 +206,7 @@ type Core struct {
 	served   map[servedKey]time.Time
 	pending  map[common.Hash]*types.Block // proposals which wait for their parent, by their own hash
 	wantQC   *types.JolteonQC             // a QC of which the block is not known yet
-	wanted   map[common.Hash]struct{}     // the blocks which were asked for, and are taken when they come
+	wanted   map[common.Hash]time.Time    // the blocks which were asked for (when), and are taken when they come
 	asked    map[common.Hash]time.Time
 	verified map[common.Hash]struct{}
 	wins     Windows                      // the validators of a block (fixed: those of the genesis)
@@ -229,7 +229,7 @@ func NewCore(be Host, cfg Config) *Core {
 		be: be, cfg: cfg, addr: be.Address(), vals: vals, n: len(vals), q: types.JolteonQuorum(len(vals)), genesis: be.Genesis(),
 		logger: log.New("engine", "jolteon", "validator", be.Address()),
 		votes:  map[voteKey]map[common.Address][]byte{}, voted: map[uint64]map[common.Address]struct{}{}, served: map[servedKey]time.Time{}, timeouts: map[uint64]map[common.Address]*timeoutMsg{},
-		wanted: map[common.Hash]struct{}{}, seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*types.Block{}, asked: map[common.Hash]time.Time{},
+		wanted: map[common.Hash]time.Time{}, seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*types.Block{}, asked: map[common.Hash]time.Time{},
 		verified: map[common.Hash]struct{}{}, gate: relay.New(relayAgain(cfg)), roundCh: make(chan struct{}),
 		early: map[common.Hash][]*earlyVote{}, unchecked: map[common.Hash]*types.Block{},
 	}
@@ -621,10 +621,70 @@ func (c *Core) broadcastLocked(code uint8, v interface{}) {
 
 // wantLocked asks for a block and takes it when it comes.
 func (c *Core) wantLocked(from common.Address, hash common.Hash) {
-	if len(c.wanted) < 4*maxPending {
-		c.wanted[hash] = struct{}{}
+	if _, ok := c.wanted[hash]; ok || len(c.wanted) < 4*maxPending {
+		c.wanted[hash] = c.now()
+	} else if c.purgeLocked(); len(c.wanted) < 4*maxPending {
+		c.wanted[hash] = c.now()
 	}
 	c.requestLocked(from, hash)
+}
+
+// wantedFor is how long a block which was asked for is kept in the table: an entry of a block which never comes (a hash a peer made
+// up) does not fill the table for good.
+const wantedFor = time.Minute
+
+// purgeLocked drops what can no longer be of use from the tables which a peer can fill: the blocks asked for long ago, the votes of
+// rounds which are gone, and the proposals of rounds which are gone.
+func (c *Core) purgeLocked() {
+	now := c.now()
+	for h, t := range c.wanted {
+		if now.Sub(t) > wantedFor {
+			delete(c.wanted, h)
+		}
+	}
+	for h, list := range c.early {
+		stale := true
+		for _, e := range list {
+			if e.v.Round+1 >= c.round {
+				stale = false
+			}
+		}
+		if stale {
+			delete(c.early, h)
+		}
+	}
+	for h, b := range c.unchecked {
+		if e, err := types.ExtractJolteonExtra(b.Header()); err != nil || e.Round < c.round {
+			delete(c.unchecked, h)
+		}
+	}
+}
+
+// parkUncheckedLocked keeps a block which cannot be checked yet: the validators which certify it are the ones after a block which
+// this node does not have, or its TC is of such a block. It is checked as a proposal when they are known.
+func (c *Core) parkUncheckedLocked(b *types.Block) {
+	if len(c.unchecked) >= maxPending {
+		c.purgeLocked()
+	}
+	if len(c.unchecked) < maxPending {
+		c.unchecked[b.Hash()] = b
+	}
+}
+
+// replayEarlyLocked counts the votes which waited for a block, for the blocks which are known now (stored by the sync, or by a QC).
+func (c *Core) replayEarlyLocked() {
+	if len(c.early) == 0 {
+		return
+	}
+	var ready []common.Hash
+	for h := range c.early {
+		if _, ok := c.wins.Of(h); ok {
+			ready = append(ready, h)
+		}
+	}
+	for _, h := range ready {
+		c.storedLocked(h)
+	}
 }
 
 // requestLocked asks the validator (or all of them) for a block, at most once in a while.
@@ -703,6 +763,7 @@ func (c *Core) processQCLocked(qc *types.JolteonQC, hint common.Address) bool {
 		return true
 	}
 	c.qcHigh = qc
+	c.storedLocked(qc.Hash)
 	if c.wantQC != nil && c.wantQC.Round <= qc.Round {
 		c.wantQC = nil
 	}
@@ -822,9 +883,7 @@ func (c *Core) onProposalLocked(from common.Address, b *types.Block) {
 	w, ok := c.wins.After(b.ParentHash())
 	if !ok {
 		// the validators of the block are the ones after its parent: they are known when the parent is
-		if len(c.unchecked) < maxPending {
-			c.unchecked[hash] = b
-		}
+		c.parkUncheckedLocked(b)
 		c.wantLocked(from, b.ParentHash())
 		return
 	}
@@ -838,6 +897,8 @@ func (c *Core) onProposalLocked(from common.Address, b *types.Block) {
 	if e.TC != nil {
 		if err := c.verifyTC(e.TC); err != nil {
 			if errors.Is(err, errBlockUnknown) {
+				// the leader proposes once in its round: the proposal waits for the block of the TC
+				c.parkUncheckedLocked(b)
 				c.wantLocked(from, e.TC.HighQC.Hash)
 			}
 			return
@@ -918,14 +979,18 @@ func (c *Core) onBlockLocked(from common.Address, b *types.Block) {
 				parentOf = true
 			}
 		}
+		for _, p := range c.unchecked {
+			if p.ParentHash() == hash {
+				parentOf = true
+			}
+		}
 		if !wanted && !parentOf {
 			return
 		}
 		if c.be.GetBlock(b.ParentHash()) == nil {
+			// a block which was sent as an answer is no proposal which was checked: it is checked as one when its parent is known
 			c.wantLocked(from, b.ParentHash())
-			if len(c.pending) < maxPending {
-				c.pending[hash] = b
-			}
+			c.parkUncheckedLocked(b)
 			return
 		}
 		if err := c.be.StoreBlock(b); err != nil {
@@ -950,6 +1015,10 @@ func (c *Core) retryLocked(from common.Address) {
 			c.logger.Debug("The head could not be set on the block of qc_high", "err", err)
 		}
 	}
+	// what is taken again is not the message which is being handled: it is not passed on as if it were
+	saved := c.in
+	c.in = nil
+	defer func() { c.in = saved }()
 	for ph, p := range c.pending {
 		if c.be.GetBlock(p.ParentHash()) != nil {
 			delete(c.pending, ph)
@@ -959,13 +1028,23 @@ func (c *Core) retryLocked(from common.Address) {
 		}
 	}
 	for ph, p := range c.unchecked {
-		if _, ok := c.wins.After(p.ParentHash()); ok {
+		if _, ok := c.wins.After(p.ParentHash()); !ok {
+			continue
+		}
+		e, err := types.ExtractJolteonExtra(p.Header())
+		if err != nil {
 			delete(c.unchecked, ph)
-			if e, err := types.ExtractJolteonExtra(p.Header()); err == nil {
-				c.onProposalLocked(c.leaderAfter(p.ParentHash(), e.Round), p)
+			continue
+		}
+		if e.TC != nil && e.TC.HighQC != nil {
+			if _, ok := c.wins.After(e.TC.HighQC.Hash); !ok {
+				continue
 			}
 		}
+		delete(c.unchecked, ph)
+		c.onProposalLocked(c.leaderAfter(p.ParentHash(), e.Round), p)
 	}
+	c.replayEarlyLocked()
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -993,13 +1072,20 @@ func (c *Core) parkVoteLocked(from common.Address, v *voteMsg) {
 		return
 	}
 	list := c.early[v.Hash]
+	if list == nil && len(c.early) >= maxPending {
+		c.purgeLocked()
+	}
 	if list == nil && len(c.early) >= maxPending || len(list) >= 4*c.size() {
 		return
 	}
 	c.early[v.Hash] = append(list, &earlyVote{from: from, payload: c.in.payload, v: v})
+	c.wantLocked(from, v.Hash) // the block comes from whoever has it: with it the votes are counted
 }
 
 func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
+	if v.Round+1 < c.round || v.Round > c.round+maxAhead {
+		return // before the window of the block is looked up: it is a fold of the chain
+	}
 	w, ok := c.wins.Of(v.Hash)
 	if !ok {
 		c.parkVoteLocked(from, v)
@@ -1108,8 +1194,8 @@ func (c *Core) onTimeoutLocked(from common.Address, t *timeoutMsg) {
 	if t.Round < c.round || t.HighQC == nil || t.HighQC.Round >= t.Round {
 		return
 	}
-	if !c.mayBeAuthor(t.Signer, from) {
-		return
+	if !c.mayBeAuthor(t.Signer, from) || t.HighQC.Round+4*maxAhead < c.qcHigh.Round {
+		return // not signed by its sender, or of a QC so old that it counts for nothing (and its window is a long fold of the chain)
 	}
 	// the validators which a timeout counts for are the ones after the block of its highest QC (they make the TC with it)
 	w, ok := c.wins.After(t.HighQC.Hash)
@@ -1159,7 +1245,7 @@ func (c *Core) onTimeoutLocked(from common.Address, t *timeoutMsg) {
 		for r, s := range c.timeouts {
 			if r >= c.round {
 				for a := range s {
-					if !seen[a] {
+					if !seen[a] && c.isValidator(a) { // a validator which was dropped does not make this one time out
 						seen[a] = true
 						count++
 					}
