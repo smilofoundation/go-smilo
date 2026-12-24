@@ -1,6 +1,6 @@
-# Changing the validators by vote (QBFT and HotStuff)
+# Changing the validators by vote (QBFT, HotStuff, Jolteon and chained HotStuff)
 
-**TLDR:** from the block `validator-vote-block` on, the validators of a `qbft` or `hotstuff` chain add and drop validators by votes in the block headers. More than half of the current validators are needed. Without that key the validators are the ones of the genesis, for ever.
+**TLDR:** from the block `validator-vote-block` on, the validators of a `qbft`, `hotstuff`, `jolteon` or `chainedhotstuff` chain add and drop validators by votes in the block headers. More than half of the current validators are needed. Without that key the validators are the ones of the genesis, for ever. [Jolteon and chained HotStuff](#jolteon-and-chained-hotstuff) do it differently (checkpoints, one change an epoch, certificates which need two lists for a while): read that section for them, the rest of this page is for QBFT and HotStuff.
 
 ## Switch it on
 
@@ -58,3 +58,52 @@ From `validator-vote-block` on, a node never drops a block of its chain for a lo
 - No vote from a contract, no weights: one validator, one vote.
 - No automatic removal of a validator which is down or misbehaves.
 - The new validator's messages of its first height can reach a node before the block which adds it. A node keeps them if there is an open vote to add that address and the message is signed by it (at most 64 messages, 16 MiB). If they are lost, the view changes once.
+
+## Jolteon and chained HotStuff
+
+**TLDR:** the same votes and the same RPC (`jolteon.propose`, `chainedhotstuff.propose`, ...), but the list of validators changes at a **checkpoint** header every `epoch` blocks, by at most one validator, and the change counts only once the checkpoint is committed. Until then a certificate needs a quorum of the old list **and** of the new one. It is a rule of the chain: every node of the network has to run a release which has it, and the keys are in the genesis from block 0.
+
+### Switch it on
+
+In the `jolteon` or `chainedhotstuff` section of the genesis of a **new** chain:
+
+```
+"jolteon": { "validators": [...], "block-period": 1, "round-timeout": 2000, "validator-vote-block": 1, "epoch": 30000 }
+```
+
+- `validator-vote-block` is the first block which may carry a vote (at least 1). `epoch` is the number of blocks between two checkpoints (0 or no key: 30000; at least 8). The first checkpoint is the first multiple of `epoch` at or after `validator-vote-block`.
+- The genesis has at least four validators (a chain of fewer could not drop one and keep the quorum arithmetic below).
+- **A chain which has blocks cannot get, lose or change the two keys**: the node refuses to start (the lists of the checkpoints come from them). A chain which has none of them is byte for byte what it was before: the headers, the hashes and the state roots do not change.
+- A chain with `bls-keys` can vote too: a vote to add a validator carries its BLS key and the proof (`jolteon.propose("0x<address>", true, key, proof)`, with what `jolteon.blsKey` shows on the new node).
+
+### Voting
+
+```
+jolteon.propose("0x<address>", true)     // add; false: drop
+jolteon.proposals                        // what this node votes for
+jolteon.discard("0x<address>")           // stop voting
+jolteon.getVotes("latest")               // the open votes since the last checkpoint
+jolteon.getValidators("latest")          // the list in effect for the next block
+jolteon.status                           // validators (in effect), and pending: the list of an uncommitted checkpoint
+```
+
+- A validator puts one vote in the header of a block **it proposes**; `propose` is kept in memory, a restart forgets it.
+- A vote counts from the last checkpoint (the votes are dropped at the checkpoint, and a validator casts them again). The first vote which makes **more than half of the list** (3 of 4, 3 of 5) is the change of the epoch; a later one waits for the next epoch. A change which would leave fewer than four validators is not made.
+- **The votes go with the blocks which are certified.** The votes for a block go to the leader of the next round: the block of the validator before a stopped one is never certified, and a vote in it is lost. With one validator down, a vote of its predecessor in the list is never counted.
+
+### The checkpoint, and the two lists
+
+- The header of the checkpoint carries the list of the epoch. It is the list before, with the change which passed in the epoch, **if the checkpoint before is committed** (in the chain of that header): if not, the list does not change.
+- The new list is *pending* until its checkpoint is committed (two blocks of consecutive rounds above it in Jolteon, three in chained HotStuff). While it is pending, the **QC and the TC** need a quorum in the old list **and** in the new one, and the leaders come from the old one. Then the new list is in effect.
+- Why two lists: two different changes of one list (drop A, drop B) have no honest validator in common in general, so a quorum of one could not stop a quorum of the other. A quorum of both can.
+- A node which is **voted in** starts its core when a checkpoint with it is the head of its chain, before the commit, and signs and counts from then on. Start it first: synced, mining, connected to the validators, and **static or trusted** (the peer dropper of the node may drop a peer which is neither). A joiner which was never a validator of the genesis has no safety file to lose: the check which refuses a validator without its safety data is for the validators of the genesis.
+- A validator which is voted out stops counting when the checkpoint is committed. It follows the chain as a node which is not a validator.
+
+### Limits
+
+- One change an epoch. A vote which passes becomes pending at the next checkpoint (up to one `epoch` of blocks away) and is in effect when that checkpoint is committed, a few blocks later; with the default of 30000 blocks that is hours or days. Choose `epoch` for how often you want to change the validators.
+- A checkpoint changes the list only if the checkpoint before it is committed: a chain which could not commit for a whole epoch (no quorum) changes nothing at its next checkpoint, and the votes are cast again.
+- A certificate which this node cannot place (its block is not known: a TC whose highest QC is a block of a branch this node did not see) is not taken until the node has the block, which it asks for.
+- **A node which was off for long** has no way to know which keys were dropped since: give it a recent block with `--eth.requiredblocks <number>=<hash>` from a source you trust. The `sealed block stays` rule of QBFT and HotStuff does not apply: the head of a chained engine can move to a sibling block.
+- Votes are not weighted, and nothing drops a validator which is down. [Fast-HotStuff](fasthotstuff.md) and [MonadBFT](monadbft.md) have no votes yet.
+- **No cryptographer has read** the construction of the two lists (the rules are in `consensus/jvals` and `consensus/jcert`, the argument is in the tests: `TestQuorumOverlapOfNeighboursAndSiblings`).
