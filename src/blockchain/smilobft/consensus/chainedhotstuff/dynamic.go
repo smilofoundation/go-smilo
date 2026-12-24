@@ -190,11 +190,51 @@ func (w dynWindows) Descends(hash common.Hash) bool {
 	return h.Number.Uint64() == n && h.Hash() == fin.Hash()
 }
 
-// memberAt tells whether this node is a validator of the window of the children of the block.
-func (b *Backend) memberAt(hash common.Hash) bool {
-	if b.sets == nil {
+// dynChain is the host of a chain whose validators change: the node, and the windows of its blocks.
+type dynChain struct {
+	chainBackend
+	dynWindows
+}
+
+// targets are the validators this node talks to: the lists in effect and pending after the head of the chain.
+func (b *Backend) targets() []common.Address {
+	if b.sets == nil || b.chain == nil {
+		return b.config.Validators
+	}
+	return dynWindows{b}.Head().Certs.Union()
+}
+
+// memberAt tells whether this node is a validator of the chain at the head.
+func (b *Backend) memberAt(head *types.Block) bool {
+	if b.sets == nil || head == nil {
 		return b.index >= 0
 	}
+	return b.memberOf(head.Hash())
+}
+
+// tryJoin starts the core of a node which became a validator: a list which has it is the head's.
+func (b *Backend) tryJoin() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.core != nil || !b.started || b.host == nil || b.chain == nil {
+		return
+	}
+	head := b.chain.CurrentBlock()
+	if head == nil {
+		return
+	}
+	blk := b.chain.GetBlock(head.Hash(), head.Number.Uint64())
+	if blk == nil || !b.memberOf(blk.Hash()) {
+		return
+	}
+	b.logger.Info("This node is a validator of the chain now: it takes part", "block", blk.NumberU64())
+	if err := b.begin(blk, b.host); err != nil {
+		b.logger.Error("The core could not be started", "err", err)
+	}
+}
+
+// memberOf tells whether this node is in a list of the window of the children of the block.
+func (b *Backend) memberOf(hash common.Hash) bool {
 	st, err := b.stateOf(hash)
 	if err != nil {
 		return false
