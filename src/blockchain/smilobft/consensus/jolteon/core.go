@@ -189,6 +189,8 @@ type Core struct {
 	n, q    int
 	genesis common.Hash
 	logger  log.Logger
+	// faults make the validator faulty in a build with the tag faulty (fault_on.go); in a release build it is empty
+	faults faultKit
 
 	mu          sync.Mutex
 	started     bool
@@ -240,7 +242,7 @@ func NewCore(be Host, cfg Config) *Core {
 		be: be, cfg: cfg, addr: be.Address(), vals: vals, n: len(vals), q: types.JolteonQuorum(len(vals)), genesis: be.Genesis(),
 		logger: log.New("engine", "jolteon", "validator", be.Address()),
 		votes:  map[voteKey]map[common.Address][]byte{}, voted: map[uint64]map[common.Address]*ballot{}, props: map[propKey]*sealedProp{}, qcs: map[uint64]*types.JolteonQC{},
-		certDone: map[uint64]struct{}{}, altChecks: map[uint64]int{}, sawHash: map[common.Hash]struct{}{}, served: map[servedKey]time.Time{}, timeouts: map[uint64]map[common.Address]*timeoutMsg{},
+		faults: newFaultKit(), certDone: map[uint64]struct{}{}, altChecks: map[uint64]int{}, sawHash: map[common.Hash]struct{}{}, served: map[servedKey]time.Time{}, timeouts: map[uint64]map[common.Address]*timeoutMsg{},
 		wanted: map[common.Hash]time.Time{}, seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*types.Block{}, asked: map[common.Hash]time.Time{},
 		verified: map[common.Hash]struct{}{}, gate: relay.New(relayAgain(cfg)), roundCh: make(chan struct{}),
 		early: map[common.Hash][]*earlyVote{}, unchecked: map[common.Hash]*types.Block{},
@@ -605,6 +607,10 @@ func encode(code uint8, v interface{}) []byte {
 }
 
 func (c *Core) sendLocked(to common.Address, code uint8, v interface{}) {
+	var ok bool
+	if v, ok = c.outgoing(code, v); !ok {
+		return
+	}
 	var data []byte
 	switch x := v.(type) {
 	case []byte:
@@ -629,6 +635,10 @@ func (c *Core) sendLocked(to common.Address, code uint8, v interface{}) {
 }
 
 func (c *Core) broadcastLocked(code uint8, v interface{}) {
+	var ok bool
+	if v, ok = c.outgoing(code, v); !ok {
+		return
+	}
 	if err := c.be.Broadcast(encode(code, v)); err != nil {
 		c.logger.Trace("Broadcast failed", "err", err)
 	}
@@ -1134,7 +1144,11 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
 		return
 	}
 	c.sawVoteLocked(from, v, w)
-	if v.Round+1 < c.round || v.Round > c.round+maxAhead || v.Round <= c.qcHigh.Round {
+	if v.Round+1 < c.round || v.Round > c.round+maxAhead {
+		return
+	}
+	if v.Round <= c.qcHigh.Round {
+		c.noteLateVoteLocked(from, v, w) // the round has its QC: the vote is not counted
 		return
 	}
 	// a validator which has voted in the round is not checked again: with BLS keys a check is a pairing

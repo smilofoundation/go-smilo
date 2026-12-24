@@ -1204,7 +1204,11 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
 		return
 	}
 	c.sawVoteLocked(from, v, w)
-	if v.Round+1 < c.round || v.Round > c.round+maxAhead || v.Round <= c.qcHigh.Round {
+	if v.Round+1 < c.round || v.Round > c.round+maxAhead {
+		return
+	}
+	if v.Round <= c.qcHigh.Round {
+		c.noteLateVoteLocked(from, v, w) // the round has its QC: the vote is not counted
 		return
 	}
 	// a validator which has voted in the round is not checked again: with BLS keys a check is a pairing

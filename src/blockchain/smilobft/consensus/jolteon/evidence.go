@@ -145,14 +145,6 @@ func (c *Core) sawVoteLocked(from common.Address, v *voteMsg, w *Win) {
 	if !other {
 		return
 	}
-	// the block is one this node has, of the round the vote says
-	b := c.be.GetBlock(v.Hash)
-	if b == nil {
-		return
-	}
-	if r, ok := blockRound(b); !ok || r != v.Round {
-		return
-	}
 	if !c.mayBeAuthor(v.Signer, from) {
 		return
 	}
@@ -161,6 +153,16 @@ func (c *Core) sawVoteLocked(from common.Address, v *voteMsg, w *Win) {
 		if prev := c.voted[v.Round][v.Signer]; prev == nil || prev.hash == v.Hash || !c.cfg.Evidence.Wanted(jevid.KindVote, v.Round, []common.Address{v.Signer}) {
 			return
 		}
+	}
+	// the block is one this node has, of the round the vote says
+	b := c.be.GetBlock(v.Hash)
+	if b == nil {
+		// the sibling of a block which was voted for is not stored: it is asked for, and the vote is looked at again when it comes
+		c.parkVoteLocked(from, v)
+		return
+	}
+	if r, ok := blockRound(b); !ok || r != v.Round {
+		return
 	}
 	if c.altChecks[v.Round] >= altBudget {
 		return
@@ -176,6 +178,32 @@ func (c *Core) sawVoteLocked(from common.Address, v *voteMsg, w *Win) {
 	}
 	c.reportLocked(&jevid.Evidence{Kind: jevid.KindVote, Round: v.Round, Validators: []common.Address{signer},
 		Hashes: [2]common.Hash{prev.hash, v.Hash}, Sigs: [2]hexutil.Bytes{common.CopyBytes(prev.sig), common.CopyBytes(v.Sig)}})
+}
+
+// noteLateVoteLocked keeps the first vote of a validator in a round whose QC exists, which is no longer counted: the QC is
+// made by a quorum, and the vote of a validator which is not in it (the faulty one) comes after. Only the ballot is kept, for the
+// comparison with a second vote of the validator; the vote is checked as a counted one is, within the budget of the round.
+func (c *Core) noteLateVoteLocked(from common.Address, v *voteMsg, w *Win) {
+	if !c.evidenceOn() || v.Round == 0 || c.altChecks[v.Round] >= altBudget || !c.mayBeAuthor(v.Signer, from) {
+		return
+	}
+	if c.certs.BLS() {
+		if _, dup := c.voted[v.Round][v.Signer]; dup {
+			return
+		}
+	}
+	c.altChecks[v.Round]++
+	signer, err := w.Certs.VoteSigner(v.Round, v.Hash, v.Sig, v.Signer)
+	if err != nil || !c.isAuthorIn(w, signer, from) {
+		return
+	}
+	if _, dup := c.voted[v.Round][signer]; dup {
+		return
+	}
+	if c.voted[v.Round] == nil {
+		c.voted[v.Round] = map[common.Address]*ballot{}
+	}
+	c.voted[v.Round][signer] = &ballot{hash: v.Hash, sig: common.CopyBytes(v.Sig)}
 }
 
 // sawQCLocked compares a QC which was checked with the first one of its round: two QCs of one round for two blocks mean that

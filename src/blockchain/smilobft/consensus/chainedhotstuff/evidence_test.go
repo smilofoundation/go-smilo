@@ -1,6 +1,7 @@
 package chainedhotstuff
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -230,6 +231,86 @@ func TestEvidenceVoteFilters(t *testing.T) {
 	assert.Empty(t, store.All())
 	s.vote(1, 7, b3x)
 	require.Len(t, s.kept(store), 1, "the junk did not use the check of validator 1")
+}
+
+// The vote of a validator which is not in the quorum comes after the QC of the round exists: it is not counted, and still it is
+// the first vote of the validator, which a second one is compared with (the faulty validator is the one which votes last).
+func TestEvidenceVotesAfterTheQC(t *testing.T) {
+	for _, bls := range []bool{false, true} {
+		s, store := newEvScene(t, 7, bls)
+		r := s.roundBeforeMine()
+		blocks := s.upTo(r)
+		b := blocks[r-1]
+		bx := s.reblock(b, b.Time()+1)
+		require.NoError(t, s.rec.StoreBlock(bx))
+		for i := 1; i <= 5; i++ {
+			s.vote(i, r, b)
+		}
+		require.Equal(t, r, s.c.Snapshot().QCHigh.Round, "bls=%v: the five votes made the QC", bls)
+		s.vote(6, r, b) // late: not counted
+		assert.Empty(t, store.All())
+		s.vote(6, r, bx)
+		all := s.kept(store)
+		require.Len(t, all, 1, "bls=%v", bls)
+		assert.Equal(t, jevid.KindVote, all[0].Kind)
+		assert.Equal(t, []common.Address{s.h.addrs[6]}, all[0].Validators)
+	}
+}
+
+// The second block of a vote is not stored (the node did not vote for it): the vote is parked, the block asked for, and the
+// evidence is made when it comes.
+func TestEvidenceSecondBlockOfAVoteIsAskedFor(t *testing.T) {
+	for _, bls := range []bool{false, true} {
+		s, store := newEvScene(t, 4, bls)
+		r := s.roundBeforeMine()
+		blocks := s.upTo(r)
+		b := blocks[r-1]
+		bx := s.reblock(b, b.Time()+1)
+		s.vote(1, r, b)
+		s.rec.take(msgGetBlock)
+		s.vote(1, r, bx)
+		assert.Empty(t, store.All(), "bls=%v: the block is not here", bls)
+		assert.NotEmpty(t, s.rec.take(msgGetBlock), "bls=%v: the block was asked for", bls)
+		s.c.mu.Lock()
+		s.c.wanted[bx.Hash()] = s.c.now()
+		s.c.mu.Unlock()
+		s.feed(1, msgBlock, bx)
+		// the block is also the second block of its leader: the proposal evidence comes with the vote evidence
+		kinds := map[string][]common.Address{}
+		for _, e := range s.kept(store) {
+			kinds[e.Kind] = e.Validators
+		}
+		assert.Equal(t, []common.Address{s.h.addrs[1]}, kinds[jevid.KindVote], "bls=%v", bls)
+		assert.Len(t, kinds, 2, "bls=%v: a proposal and a vote", bls)
+	}
+}
+
+// Votes after the QC cost a check each: a peer which sends many with signatures which do not hold is stopped by the budget of
+// the round, and the vote of the validator which did sign is not lost for the budget (it is the first one).
+func TestEvidenceLateVotesHaveABudget(t *testing.T) {
+	for _, bls := range []bool{false, true} {
+		s, store := newEvScene(t, 7, bls)
+		r := s.roundBeforeMine()
+		b := s.upTo(r)[r-1]
+		for i := 1; i <= 5; i++ {
+			s.vote(i, r, b)
+		}
+		require.Equal(t, r, s.c.Snapshot().QCHigh.Round)
+		for k := 0; k < 3*altBudget; k++ {
+			junk := &voteMsg{Round: r, Hash: b.Hash(), Sig: bytes.Repeat([]byte{byte(k + 1)}, 65)}
+			if bls {
+				junk = s.voteBLS(6, r, b.Hash())
+				junk.Sig = append([]byte{}, junk.Sig...)
+				junk.Sig[len(junk.Sig)-1] ^= byte(k + 1)
+			}
+			s.feed(5, msgVote, junk)
+		}
+		s.c.mu.Lock()
+		spent := s.c.altChecks[r]
+		s.c.mu.Unlock()
+		assert.LessOrEqual(t, spent, altBudget, "bls=%v", bls)
+		assert.Empty(t, store.All())
+	}
 }
 
 func TestEvidenceTwoQCsOfARound(t *testing.T) {
