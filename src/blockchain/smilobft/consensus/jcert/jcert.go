@@ -144,6 +144,12 @@ func (c *Certifier) minQuorum() int {
 	return min
 }
 
+// Union are the validators of all the lists of the window, in the order of the bitmaps of the BLS form.
+func (c *Certifier) Union() []common.Address { return c.vals }
+
+// Holds tells whether the signers hold a quorum in every list of the window.
+func (c *Certifier) Holds(signed map[common.Address]bool) bool { return c.holds(signed) }
+
 // holds tells whether the signers hold a quorum in every list of the window.
 func (c *Certifier) holds(signed map[common.Address]bool) bool {
 	for _, l := range c.lists {

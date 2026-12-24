@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
-	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/rlp"
@@ -20,28 +19,6 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/params"
 )
-
-// Win is the validators which certify a block: the window of the lists (a certificate needs a quorum in each), the list in effect
-// (the leaders of the rounds come from it), and the certifier of the window.
-type Win struct {
-	Certs *jcert.Certifier
-	Eff   []common.Address
-	ID    common.Hash // of the lists and their keys: what a cache of verified certificates is keyed by
-}
-
-// Leader is the leader of the round among the validators in effect.
-func (w *Win) Leader(round uint64) common.Address { return w.Eff[round%uint64(len(w.Eff))] }
-
-// Windows is what the core needs of a chain whose validators change. A host which does not have it has the validators of the genesis.
-type Windows interface {
-	// Of is the window of the block with this hash (the one whose quorums certify it), false if the block is not known.
-	Of(hash common.Hash) (*Win, bool)
-	// After is the window of a block which extends the block with this hash, false if the parent is not known.
-	After(parent common.Hash) (*Win, bool)
-	// Reach are the validators which this node talks to: the lists in effect and pending at its head. A message of one of them
-	// is read; the others are not.
-	Reach() (list []common.Address, set map[common.Address]struct{})
-}
 
 var errNoWindow = errors.New("jolteon: the validators of the block are not known")
 
@@ -74,20 +51,16 @@ type dynWindows struct{ b *Backend }
 
 // winCache keeps the certifiers of the windows by the id of their lists.
 type winCache struct {
-	mu    sync.Mutex
-	wins  *lru.Cache
-	reach *lru.Cache // head hash -> *reach
-}
-
-type reach struct {
-	list []common.Address
-	set  map[common.Address]struct{}
+	wins  *lru.Cache // the id of the lists -> *Win
+	of    *lru.Cache // block hash -> the window of the block
+	after *lru.Cache // block hash -> the window of a child of the block
 }
 
 func newWinCache() *winCache {
 	w, _ := lru.New(64)
-	r, _ := lru.New(16)
-	return &winCache{wins: w, reach: r}
+	o, _ := lru.New(512)
+	a, _ := lru.New(512)
+	return &winCache{wins: w, of: o, after: a}
 }
 
 func windowID(lists []jvals.List) common.Hash {
@@ -144,6 +117,9 @@ func (b *Backend) stateOf(hash common.Hash) (*jvals.State, error) {
 
 // Of implements Windows.
 func (w dynWindows) Of(hash common.Hash) (*Win, bool) {
+	if v, ok := w.b.wins.of.Get(hash); ok {
+		return v.(*Win), true
+	}
 	st, err := w.b.stateOf(hash)
 	if err != nil {
 		return nil, false
@@ -152,11 +128,15 @@ func (w dynWindows) Of(hash common.Hash) (*Win, bool) {
 	if err != nil {
 		return nil, false
 	}
+	w.b.wins.of.Add(hash, win)
 	return win, true
 }
 
 // After implements Windows.
 func (w dynWindows) After(parent common.Hash) (*Win, bool) {
+	if v, ok := w.b.wins.after.Get(parent); ok {
+		return v.(*Win), true
+	}
 	st, err := w.b.stateOf(parent)
 	if err != nil {
 		return nil, false
@@ -166,32 +146,48 @@ func (w dynWindows) After(parent common.Hash) (*Win, bool) {
 	if err != nil {
 		return nil, false
 	}
+	w.b.wins.after.Add(parent, win)
 	return win, true
 }
 
-// Reach implements Windows.
-func (w dynWindows) Reach() ([]common.Address, map[common.Address]struct{}) {
+// Head implements Windows: the window of a child of the head of the chain, the validators this node talks to.
+func (w dynWindows) Head() *Win {
 	b := w.b
 	head := b.chain.CurrentBlock()
 	if head == nil {
-		return b.config.Validators, nil
+		return w.fallback()
 	}
-	if v, ok := b.wins.reach.Get(head.Hash()); ok {
-		r := v.(*reach)
-		return r.list, r.set
+	if win, ok := w.After(head.Hash()); ok {
+		return win
 	}
-	st, err := b.stateOf(head.Hash())
-	if err != nil {
-		return b.config.Validators, nil
+	return w.fallback()
+}
+
+// fallback is the window of the genesis.
+func (w dynWindows) fallback() *Win {
+	g := w.b.chain.Genesis().Hash()
+	win, _ := w.After(g)
+	return win
+}
+
+// Descends implements Windows: the block is the final block or one of its descendants.
+func (w dynWindows) Descends(hash common.Hash) bool {
+	chain := w.b.chain
+	fin := chain.CurrentFinalBlock()
+	if fin == nil {
+		return true
 	}
-	child := b.sets.Preview(st, st.Rounds[0]+1)
-	list := jvals.Union(child.Window())
-	r := &reach{list: list, set: make(map[common.Address]struct{}, len(list))}
-	for _, a := range list {
-		r.set[a] = struct{}{}
+	h := chain.GetHeaderByHash(hash)
+	if h == nil {
+		return false
 	}
-	b.wins.reach.Add(head.Hash(), r)
-	return r.list, r.set
+	n := fin.Number.Uint64()
+	for h.Number.Uint64() > n {
+		if h = chain.GetHeader(h.ParentHash, h.Number.Uint64()-1); h == nil {
+			return false
+		}
+	}
+	return h.Number.Uint64() == n && h.Hash() == fin.Hash()
 }
 
 // memberAt tells whether this node is a validator of the window of the children of the block.
