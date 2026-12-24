@@ -46,9 +46,9 @@ const DefaultEpoch = 30000
 const statesKept = 512
 
 var (
-	ErrNotActive   = errors.New("jvals: validator votes are not active at this block")
-	ErrInvalidVote = errors.New("jvals: invalid validator vote")
-	ErrCheckpoint  = errors.New("jvals: the checkpoint does not say what the chain says")
+	ErrNotActive    = errors.New("jvals: validator votes are not active at this block")
+	ErrInvalidVote  = errors.New("jvals: invalid validator vote")
+	ErrCheckpoint   = errors.New("jvals: the checkpoint does not say what the chain says")
 	ErrNoCheckpoint = errors.New("jvals: a block which is not a checkpoint carries a checkpoint")
 )
 
