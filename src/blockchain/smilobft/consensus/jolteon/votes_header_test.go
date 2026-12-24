@@ -1,0 +1,280 @@
+package jolteon
+
+import (
+	"crypto/ecdsa"
+	"math/big"
+	"testing"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/stretchr/testify/require"
+
+	"go-smilo/src/blockchain/smilobft/consensus/jvals"
+	"go-smilo/src/blockchain/smilobft/core"
+	"go-smilo/src/blockchain/smilobft/core/rawdb"
+	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/core/vm"
+	"go-smilo/src/blockchain/smilobft/params"
+	"go-smilo/src/blockchain/smilobft/triedb"
+)
+
+// voteNet is a real chain of a node which is not a validator, fed with blocks which the test makes for a chain whose validators
+// change by votes: every header is checked by the rules of the engine (verifyHeader), the QCs against the window of the parent.
+type voteNet struct {
+	t       *testing.T
+	cfg     *params.ChainConfig
+	keys    map[common.Address]*ecdsa.PrivateKey
+	vals    []common.Address // the genesis validators
+	joiner  common.Address
+	genesis *types.Block
+	b       *Backend
+	chain   *core.BlockChain
+	gen     func(parent *types.Block, header func(*types.Header)) *types.Block
+}
+
+func newVoteNet(t *testing.T, voting bool) *voteNet {
+	n := &voteNet{t: t, keys: map[common.Address]*ecdsa.PrivateKey{}}
+	for i := 0; i < 5; i++ {
+		key, _ := crypto.GenerateKey()
+		a := crypto.PubkeyToAddress(key.PublicKey)
+		n.keys[a] = key
+		if i < 4 {
+			n.vals = append(n.vals, a)
+		} else {
+			n.joiner = a
+		}
+	}
+	jc := &params.JolteonConfig{Validators: n.vals, RoundTimeout: 500}
+	if voting {
+		jc.ValidatorVoteBlock, jc.Epoch = big.NewInt(1), 8
+	}
+	n.cfg = &params.ChainConfig{ChainID: big.NewInt(1337), NoSmiloPay: true, Jolteon: jc}
+	gspec := core.Genesis{Config: n.cfg, GasLimit: 30_000_000, Difficulty: big.NewInt(1), Mixhash: types.JolteonDigest, ExtraData: make([]byte, types.BFTExtraVanity), Timestamp: 1}
+	db, db2 := rawdb.NewMemoryDatabase(), rawdb.NewMemoryDatabase()
+	n.genesis = gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
+	gspec.MustCommit(db2, triedb.NewDatabase(db2, triedb.HashDefaults))
+	other, _ := crypto.GenerateKey() // a node which is not a validator
+	b, err := New(jc, other, db, "")
+	require.NoError(t, err)
+	b.period = 0
+	n.b = b
+	n.chain, err = core.NewBlockChain(db, nil, n.cfg, b, vm.Config{}, nil, nil, nil, nil)
+	require.NoError(t, err)
+	b.chain = n.chain
+	t.Cleanup(n.chain.Stop)
+	n.gen = func(parent *types.Block, header func(*types.Header)) *types.Block {
+		blocks, _ := core.GenerateChain(n.cfg, parent, b, db2, 1, func(_ int, g *core.BlockGen) {})
+		h := blocks[0].Header()
+		h.MixDigest, h.Extra, h.Difficulty = types.JolteonDigest, make([]byte, types.BFTExtraVanity), big.NewInt(1)
+		header(h)
+		return blocks[0].WithSeal(h)
+	}
+	return n
+}
+
+// stateOf is the validators after the block.
+func (n *voteNet) stateOf(blk *types.Block) *jvals.State {
+	st, err := n.b.stateOf(blk.Hash())
+	require.NoError(n.t, err)
+	return st
+}
+
+// qc is the QC of the block of the round: signed by every validator of the window which has a key here.
+func (n *voteNet) qc(parent *types.Block, round uint64) *types.JolteonQC {
+	qc := &types.JolteonQC{Round: round, Hash: parent.Hash()}
+	if parent.NumberU64() == 0 {
+		return qc
+	}
+	if n.b.sets == nil {
+		vote := types.JolteonVoteHash(round, parent.Hash())
+		for i := 0; i < types.JolteonQuorum(len(n.vals)); i++ {
+			sig, err := crypto.Sign(vote.Bytes(), n.keys[n.vals[i]])
+			require.NoError(n.t, err)
+			qc.Sigs = append(qc.Sigs, sig)
+		}
+		return qc
+	}
+	w, err := n.b.window(n.genesis.Hash(), n.stateOf(parent).Window())
+	require.NoError(n.t, err)
+	set := map[common.Address][]byte{}
+	vote := types.JolteonVoteHash(round, parent.Hash())
+	for _, a := range jvals.Union(n.stateOf(parent).Window()) {
+		sig, err := crypto.Sign(vote.Bytes(), n.keys[a])
+		require.NoError(n.t, err)
+		set[a] = sig
+	}
+	qc, err = w.Certs.BuildQC(round, parent.Hash(), set)
+	require.NoError(n.t, err)
+	return qc
+}
+
+// leader is the leader of the round after the parent: from the list in effect.
+func (n *voteNet) leader(parent *types.Block, round uint64) common.Address {
+	if n.b.sets == nil {
+		return n.vals[round%uint64(len(n.vals))]
+	}
+	var st *jvals.State
+	if parent.NumberU64() == 0 {
+		st = n.b.sets.Genesis()
+	} else {
+		st = n.stateOf(parent)
+	}
+	eff := n.b.sets.Preview(st, round).Eff
+	return eff.Addrs[round%uint64(len(eff.Addrs))]
+}
+
+// block makes the block of the round on the parent, signed by its leader. vote, when it is not nil, is the vote the header carries
+// (when it is allowed: not at a checkpoint); mutate changes the extra before it is signed.
+func (n *voteNet) block(parent *types.Block, parentRound, round uint64, vote *types.ValidatorVote, mutate func(*types.JolteonExtra)) *types.Block {
+	leader := n.leader(parent, round)
+	return n.gen(parent, func(h *types.Header) {
+		h.Coinbase = leader
+		extra := &types.JolteonExtra{Round: round, QC: n.qc(parent, parentRound)}
+		if n.b.sets != nil {
+			var st *jvals.State
+			if parent.NumberU64() == 0 {
+				st = n.b.sets.Genesis()
+			} else {
+				st = n.stateOf(parent)
+			}
+			extra.Vote, extra.Key, extra.Proof, extra.Checkpoint = n.b.sets.Prepare(st, round, leader)
+		}
+		if vote != nil && extra.Checkpoint == nil {
+			extra.Vote, extra.Key, extra.Proof = vote, nil, nil
+		}
+		if mutate != nil {
+			mutate(extra)
+		}
+		require.NoError(n.t, types.SetJolteonExtra(h, extra))
+		hash, err := types.JolteonSealHash(h)
+		require.NoError(n.t, err)
+		extra.Seal, err = crypto.Sign(hash.Bytes(), n.keys[leader])
+		require.NoError(n.t, err)
+		require.NoError(n.t, types.SetJolteonExtra(h, extra))
+	})
+}
+
+func (n *voteNet) insert(blocks ...*types.Block) error {
+	_, err := n.chain.InsertChain(blocks)
+	return err
+}
+
+func addVote(a common.Address) *types.ValidatorVote {
+	return &types.ValidatorVote{RecipientAddress: a, VoteType: types.QBFTAuthVote}
+}
+
+// A fifth validator is voted in by three of the four, the list changes at the checkpoint, and the blocks are checked by the rules of
+// the engine all along: the QC against the window of the parent (the four, then the four and the five at the same time), the leader
+// from the list in effect.
+func TestVotesAddAValidatorOnARealChain(t *testing.T) {
+	n := newVoteNet(t, true)
+	parent, round := n.genesis, uint64(0)
+	next := func(vote *types.ValidatorVote) *types.Block {
+		b := n.block(parent, round, round+1, vote, nil)
+		require.NoError(t, n.insert(b), "block %d", b.NumberU64())
+		parent, round = b, round+1
+		return b
+	}
+	next(nil)
+	// the leaders of rounds 2, 3 and 4 are three different validators of the four
+	for i := 0; i < 3; i++ {
+		next(addVote(n.joiner))
+	}
+	require.NotNil(t, n.stateOf(parent).Delta, "three of four pass the vote")
+	joined := false
+	for i := 0; i < 40 && !joined; i++ {
+		next(nil)
+		joined = n.stateOf(parent).Latest().Has(n.joiner)
+	}
+	require.True(t, joined, "the list of a checkpoint has the new validator")
+	// the new validator leads rounds too, and certifies: blocks keep being accepted
+	led := false
+	for i := 0; i < 20; i++ {
+		b := next(nil)
+		if b.Coinbase() == n.joiner {
+			led = true
+		}
+	}
+	require.True(t, led, "the validator which joined proposed a block, accepted by the rules of the others")
+}
+
+// A chain whose validators are fixed has none of the fields of the votes.
+func TestVotesFieldsRefusedWithoutVoting(t *testing.T) {
+	n := newVoteNet(t, false)
+	b := n.block(n.genesis, 0, 1, nil, func(e *types.JolteonExtra) { e.Vote = addVote(n.joiner) })
+	require.Error(t, n.insert(b))
+	b = n.block(n.genesis, 0, 1, nil, func(e *types.JolteonExtra) { e.Key = []byte{1} })
+	require.Error(t, n.insert(b))
+	require.NoError(t, n.insert(n.block(n.genesis, 0, 1, nil, nil)))
+}
+
+// A header of a chain with votes is refused when its extra data is a second encoding of the same fields, or when it carries a vote
+// at a checkpoint, a vote of a validator which is not the proposer's, or a vote which changes nothing.
+func TestVotesHeaderRules(t *testing.T) {
+	n := newVoteNet(t, true)
+	// the encoding with a trailing empty field
+	b := n.block(n.genesis, 0, 1, nil, nil)
+	h := b.Header()
+	extra, err := types.ExtractJolteonExtra(h)
+	require.NoError(t, err)
+	enc := append([]byte{}, h.Extra[types.BFTExtraVanity:]...)
+	_ = extra
+	// an extra with the list header grown by one byte: 0x80 (the empty string) appended
+	grown := append(append([]byte{}, h.Extra[:types.BFTExtraVanity]...), growList(enc)...)
+	h.Extra = grown
+	require.Error(t, n.insert(b.WithSeal(h)), "a second encoding of the same extra is another header for a signature")
+
+	// a vote which changes nothing (an Auth for a member) is no fault of the header, as in QBFT: the tally ignores it
+	idle := n.block(n.genesis, 0, 1, addVote(n.vals[1]), nil)
+	require.NoError(t, n.insert(idle))
+	require.Nil(t, n.stateOf(idle).Delta)
+	require.Equal(t, n.vals, n.stateOf(idle).Latest().Addrs)
+	// a vote with a type which is none, and one for the zero address
+	for _, v := range []*types.ValidatorVote{{RecipientAddress: n.joiner, VoteType: 7}, {VoteType: types.QBFTAuthVote}} {
+		require.Error(t, n.insert(n.block(n.genesis, 0, 1, v, nil)), "a vote which is not well formed")
+	}
+
+	// a QC of the parent which has fewer signatures than a quorum of the window
+	short := n.block(idle, 1, 2, nil, func(e *types.JolteonExtra) { e.QC.Sigs = e.QC.Sigs[:1] })
+	require.Error(t, n.insert(short), "a QC without a quorum")
+
+	// a good chain to the first checkpoint, then a vote at it
+	parent, round := idle, uint64(1)
+	for i := 0; i < 6; i++ {
+		blk := n.block(parent, round, round+1, nil, nil)
+		require.NoError(t, n.insert(blk))
+		parent, round = blk, round+1
+	}
+	cp := n.block(parent, round, round+1, nil, func(e *types.JolteonExtra) {
+		require.NotNil(t, e.Checkpoint, "block 8 is a checkpoint")
+		e.Checkpoint = nil
+	})
+	require.Error(t, n.insert(cp), "a checkpoint header without its checkpoint")
+	cp = n.block(parent, round, round+1, nil, func(e *types.JolteonExtra) { e.Vote = addVote(n.joiner) })
+	require.Error(t, n.insert(cp), "a vote at a checkpoint")
+	cp = n.block(parent, round, round+1, nil, func(e *types.JolteonExtra) { e.Checkpoint.Validators = append(e.Checkpoint.Validators, n.joiner) })
+	require.Error(t, n.insert(cp), "a checkpoint which is not the list the rules give")
+	require.NoError(t, n.insert(n.block(parent, round, round+1, nil, nil)))
+}
+
+// growList appends one empty string to the RLP list in enc: the same fields in another encoding.
+func growList(enc []byte) []byte {
+	// the list header is either 0xc0+len or 0xf8+len bytes; both are rebuilt around the grown payload
+	var payload []byte
+	switch {
+	case enc[0] >= 0xf8:
+		l := int(enc[0] - 0xf7)
+		payload = enc[1+l:]
+	default:
+		payload = enc[1:]
+	}
+	payload = append(append([]byte{}, payload...), 0x80)
+	if len(payload) < 56 {
+		return append([]byte{0xc0 + byte(len(payload))}, payload...)
+	}
+	out := []byte{0xf8, byte(len(payload))}
+	if len(payload) > 255 {
+		out = []byte{0xf9, byte(len(payload) >> 8), byte(len(payload))}
+	}
+	return append(out, payload...)
+}
