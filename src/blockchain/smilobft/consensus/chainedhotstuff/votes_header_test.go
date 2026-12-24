@@ -247,6 +247,21 @@ func TestVotesAddAValidatorOnARealChain(t *testing.T) {
 		}
 	}
 	require.True(t, led, "the validator which joined proposed a block, accepted by the rules of the others")
+
+	// a node which starts cold (no cache, as after a restart) computes the same windows for every block of the chain
+	other, _ := crypto.GenerateKey()
+	cold, err := New(n.b.config, other, n.b.db, "")
+	require.NoError(t, err)
+	cold.chain = n.chain
+	for h := parent.Header(); h != nil && h.Number.Sign() > 0; h = n.chain.GetHeaderByHash(h.ParentHash) {
+		number := h.Number.Uint64()
+		warm, err := n.b.stateOf(h.Hash())
+		require.NoError(t, err)
+		fresh, err := cold.stateOf(h.Hash())
+		require.NoError(t, err)
+		require.Equal(t, warm.Window(), fresh.Window(), "the lists after block %d", number)
+		require.Equal(t, warm.Rounds, fresh.Rounds, "block %d", number)
+	}
 }
 
 // A chain whose validators are fixed has none of the fields of the votes.
