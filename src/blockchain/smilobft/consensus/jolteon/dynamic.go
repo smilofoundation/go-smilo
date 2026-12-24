@@ -18,6 +18,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/jvals"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/params"
+	"go-smilo/src/blockchain/smilobft/rpc"
 )
 
 var errNoWindow = errors.New("jolteon: the validators of the block are not known")
@@ -319,4 +320,42 @@ func (b *Backend) votesOf(parent common.Hash, round uint64) (*types.ValidatorVot
 		return nil, nil, nil, nil
 	}
 	return b.sets.Prepare(st, round, b.address)
+}
+
+// listsAfter are the list in effect for the children of the block and, when the last checkpoint is not committed yet, the one which is
+// pending.
+func (b *Backend) listsAfter(hash common.Hash) (eff, pending []common.Address) {
+	st, err := b.stateOf(hash)
+	if err != nil {
+		return b.config.Validators, nil
+	}
+	child := b.sets.Preview(st, st.Rounds[0]+1)
+	w := child.Window()
+	eff = w[0].Addrs
+	if len(w) > 1 {
+		pending = w[1].Addrs
+	}
+	return eff, pending
+}
+
+// parentOf is the hash of the block before the one with this number: the one whose children the validators in effect are for
+// (latest: the head, for the next block).
+func (b *Backend) parentOf(number *rpc.BlockNumber) (common.Hash, error) {
+	b.mu.RLock()
+	bc := b.chain
+	b.mu.RUnlock()
+	if bc == nil {
+		return common.Hash{}, errUnknownBlock
+	}
+	if number == nil || *number == rpc.LatestBlockNumber {
+		return bc.CurrentBlock().Hash(), nil
+	}
+	if *number <= 0 {
+		return bc.Genesis().Hash(), nil
+	}
+	h := bc.GetHeaderByNumber(uint64(*number) - 1)
+	if h == nil {
+		return common.Hash{}, errUnknownBlock
+	}
+	return h.Hash(), nil
 }
