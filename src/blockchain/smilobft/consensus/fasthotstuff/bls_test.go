@@ -221,6 +221,12 @@ func (s *scene) tcBLS(round uint64, high *types.FastHotStuffQC, rounds map[int]u
 	return out
 }
 
+func (s *scene) lastVote() uint64 {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	return s.c.lastVote
+}
+
 func (s *scene) votedIn(round uint64) int {
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
@@ -377,15 +383,66 @@ func TestBLSAggQCRules(t *testing.T) {
 	assert.Error(t, verifyQC(nil, vals, qc1), "an aggregate on a chain of signatures")
 	assert.Error(t, verifyTC(nil, vals, genesis, good), "groups on a chain of signatures")
 
-	// a block which carries the TC of the low QC is not voted for (the header rule), and neither is one with the QC of the wrong form
-	c := s.certsOf(0)
-	_ = c
-	r := uint64(3)
-	bad := s.block(b1, r, qc1, low)
-	s.propose(s.block(s.h.genesis, 1, g, nil))
-	s.votes()
-	s.propose(bad)
-	assert.Empty(t, s.votes())
+	// the QC which the TC holds is checked too: the aggregate of the groups holds, the QC of the highest group does not
+	forgedQC := s.qcBLS(b1, 1, 1, 2, 3)
+	forgedQC.Agg = s.qcBLS(b1, 1, 0, 1, 2).Agg // an aggregate of other signers than the bitmap says
+	forged := s.tcBLS(2, forgedQC, map[int]uint64{1: 1, 2: 0, 3: 0})
+	err = verifyTC(certs, vals, genesis, forged)
+	require.Error(t, err, "a TC whose QC does not hold")
+	assert.True(t, errors.Is(err, types.ErrInvalidFastHotStuffTC))
+}
+
+// A block which carries a TC which does not hold is not voted for, and the same block with a good TC is: so the first refusal is the
+// TC's and not something else in the block.
+func TestBLSProposalWithATC(t *testing.T) {
+	s := newSceneBLS(t, 4, false)
+	g := s.qcBLS(s.h.genesis, 0)
+	b1 := s.block(s.h.genesis, 1, g, nil)
+	s.propose(b1)
+	require.Len(t, s.votes(), 1)
+	qc1 := s.qcBLS(b1, 1, 1, 2, 3)
+	// round 3 after a TC of round 2 whose groups name round 1 as the highest QC
+	low := s.tcBLS(2, g, map[int]uint64{1: 1, 2: 0, 3: 0}) // the QC of the TC is below its groups
+	good := s.tcBLS(2, qc1, map[int]uint64{1: 1, 2: 0, 3: 0})
+	// the core enters round 3 by the TC (a timeout of a validator carries it)
+	tm := s.timeoutBLS(1, 3, qc1)
+	tm.TC = good
+	s.feed(1, msgTimeout, tm)
+	require.Equal(t, uint64(3), s.round())
+	s.propose(s.block(b1, 3, qc1, low))
+	assert.Equal(t, uint64(1), s.lastVote(), "a TC whose QC is below its groups")
+	s.propose(s.block(b1, 3, qc1, good))
+	assert.Equal(t, uint64(3), s.lastVote(), "the same block with a TC which holds") // (the vote goes to this core itself: it leads round 4)
+}
+
+// The safety data is checked at the start with the certificates of the chain: its TC too, and a TC without a QC is no file this
+// engine writes.
+func TestBLSSafetyFileTCAndQC(t *testing.T) {
+	h := newNetworkBLS(t, 4)
+	sc := &scene{t: t, h: h, byRound: map[uint64]*types.Block{0: h.genesis}}
+	gq := sc.qcBLS(h.genesis, 0)
+	fb1 := sc.block(h.genesis, 1, gq, nil)
+	fqc1 := sc.qcBLS(fb1, 1, 1, 2, 3)
+	rec := &recorder{fakeHost: h.hosts[0]}
+	certs, err := h.hosts[0].b.certifier(h.genesis.Hash())
+	require.NoError(t, err)
+	run := func(data safety) error {
+		raw, err := rlp.EncodeToBytes(&data)
+		require.NoError(t, err)
+		rec.state = raw
+		c := NewCore(rec, Config{BlockPeriod: 0, RoundTimeout: time.Hour, Certs: certs})
+		defer c.Stop()
+		return c.Start(h.genesis)
+	}
+	require.NoError(t, run(safety{Round: 2, QCHigh: fqc1}), "a file with a QC which holds")
+	good := sc.tcBLS(2, fqc1, map[int]uint64{1: 1, 2: 0, 3: 0})
+	require.NoError(t, run(safety{Round: 3, QCHigh: fqc1, TC: good}), "and a TC which holds")
+	low := sc.tcBLS(2, gq, map[int]uint64{1: 1, 2: 0, 3: 0})
+	err = run(safety{Round: 3, QCHigh: fqc1, TC: low})
+	require.Error(t, err, "a TC which does not hold")
+	assert.Contains(t, err.Error(), "TC of the safety data")
+	err = run(safety{Round: 3, TC: good})
+	require.Error(t, err, "a file without a QC holds the empty one, which is no QC of this chain")
 }
 
 // A proposal whose QC is not of the form of the chain is not voted for; one which is, is, with a vote which names its signer.

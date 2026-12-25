@@ -146,7 +146,7 @@ What it does not catch (limits of what a node can see, not unfinished work):
 
 ## What is not done
 
-Fast-HotStuff and MonadBFT have certificates of other types and their own issues (#212, #221); they have none of the BLS certificates, the validator votes or the evidence of these two engines.
+Fast-HotStuff and MonadBFT have certificates of other types and their own issues (#212, #221). Fast-HotStuff has the BLS certificates of this engine (`v1.17.11.44`, [Fast-HotStuff](fasthotstuff.md#bls-aggregate-certificates)); neither has the validator votes or the evidence of these two engines, and MonadBFT has no BLS certificates yet.
 
 - **BLS aggregate certificates for a running chain.** A chain has them from its genesis (see above) or never; the basic [HotStuff](hotstuff.md) engine can switch at a block.
 - **No change of the validators of a running chain by a contract, no weights, no automatic removal of a validator which is down.** The validators change only by the votes of [validator voting](validator-voting.md#jolteon-and-chained-hotstuff), from a genesis which has `validator-vote-block`; a chain without it keeps the validators of its genesis for good.

@@ -272,8 +272,6 @@ func (c *Core) Start(head *types.Block) error {
 				}
 			}
 			c.qcHigh = s.QCHigh
-		} else if s.TC != nil {
-			return errors.New("the safety data has a TC and no QC")
 		}
 		c.tcLast = s.TC
 	}

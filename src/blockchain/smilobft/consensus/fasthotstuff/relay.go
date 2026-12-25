@@ -27,15 +27,15 @@ func relayAgain(cfg Config) time.Duration {
 	return cfg.RoundTimeout
 }
 
-// isAuthor tells whether the signer of a message is the validator it speaks for. Without a relay the signer is the peer. With
-// one it is any validator: the peer has to be one too (HandleMessage), but the signer may be a validator behind it. A signer
-// which is not a validator counts for nothing: it must never make a quorum of votes.
 // mayBeAuthor is the check of isAuthor which needs no signature, for the claim of a message of the BLS form (a pairing is paid
 // only for a message which can be accepted): without a relay a message which names another validator than its peer is refused.
 func (c *Core) mayBeAuthor(claimed, from common.Address) bool {
 	return c.certs == nil || c.cfg.Relay || claimed == from
 }
 
+// isAuthor tells whether the signer of a message is the validator it speaks for. Without a relay the signer is the peer. With
+// one it is any validator: the peer has to be one too (HandleMessage), but the signer may be a validator behind it. A signer
+// which is not a validator counts for nothing: it must never make a quorum of votes.
 func (c *Core) isAuthor(signer, from common.Address) bool {
 	if !c.isValidator(signer) {
 		return false
