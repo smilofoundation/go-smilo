@@ -153,6 +153,7 @@ func TestChainedBLSNetwork(t *testing.T) {
 			waitForBlock(t, alive, head+12)
 			withTC := checkChainedBLSChain(t, e, nodes, alive, bls, int64(head)+1, int64(head)+12)
 			require.Greater(t, withTC, 0, "the rounds of the validator which is down went by a TC")
+			requireNoEvidence(t, e.name, alive)
 
 			stopNode(1)
 			alive = nodes[2:]

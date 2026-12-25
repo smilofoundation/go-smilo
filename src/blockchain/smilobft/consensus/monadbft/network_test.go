@@ -57,10 +57,16 @@ func TestHappyPath(t *testing.T) {
 				last = e.BlockView
 			}
 			for _, f := range h.hosts {
+				f := f
+				// a timeout in the last rounds delays the commit: the chain goes on and the commit follows, so it is waited for
+				waitFor(t, "the 2-chain rule commits the chain but its last blocks", 30*time.Second, func() bool {
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					return f.finalized >= upto-3
+				})
 				f.mu.Lock()
 				fin, safe := f.finalized, f.safe
 				f.mu.Unlock()
-				assert.GreaterOrEqual(t, fin, upto-3, "the 2-chain rule commits the chain but its last blocks")
 				assert.GreaterOrEqual(t, safe, fin, "the speculative commit is not behind the commit")
 			}
 		})

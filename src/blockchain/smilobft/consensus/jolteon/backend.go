@@ -34,6 +34,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/jcert"
+	"go-smilo/src/blockchain/smilobft/consensus/jevid"
 	"go-smilo/src/blockchain/smilobft/consensus/jvals"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
@@ -104,9 +105,11 @@ type Backend struct {
 	wins    *winCache
 	certs   *jcert.Certifier
 	certsOf common.Hash
-	db      ethdb.Database
-	dir     string // the directory of the safety file, "" keeps the data in memory
-	logger  log.Logger
+	// evidence is what the core found of validators which signed two things where one is allowed, nil without a database
+	evidence *jevid.Store
+	db       ethdb.Database
+	dir      string // the directory of the safety file, "" keeps the data in memory
+	logger   log.Logger
 
 	mu      sync.RWMutex
 	core    *Core
@@ -151,6 +154,9 @@ func New(config *params.JolteonConfig, key *ecdsa.PrivateKey, db ethdb.Database,
 		return nil, errors.New("jolteon: a chain with bls-keys needs the chain id and the BLS key of the node")
 	}
 	b.wins = newWinCache()
+	if db != nil {
+		b.evidence = jevid.NewStore(db, []byte("jolteon-evidence"), b.logger)
+	}
 	b.sets = newSets(config, b.chainID)
 	for i, v := range config.Validators {
 		if v == b.address {
@@ -628,7 +634,7 @@ func (b *Backend) begin(head *types.Block, host Host) error {
 	if certs.BLS() && !certs.CanSign() {
 		b.logger.Error("Jolteon: the BLS key of this node is not the one registered for its address: it signs nothing and does not take part", "address", b.address)
 	}
-	c := NewCore(host, Config{BlockPeriod: time.Duration(b.period) * time.Second, RoundTimeout: b.timeout, Relay: b.config.Relay, Certs: certs})
+	c := NewCore(host, Config{BlockPeriod: time.Duration(b.period) * time.Second, RoundTimeout: b.timeout, Relay: b.config.Relay, Certs: certs, Evidence: b.evidence})
 	if err := c.Start(head); err != nil {
 		// not an error of Start: the miner panics on one. The validator does not take part, and says so.
 		b.logger.Error("Jolteon: the core cannot start, this validator does not take part", "err", err)
@@ -658,6 +664,9 @@ func (b *Backend) Stop() error {
 	if done != nil {
 		close(done)
 		b.wg.Wait()
+	}
+	if b.evidence != nil {
+		b.evidence.Close()
 	}
 	return nil
 }

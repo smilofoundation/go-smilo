@@ -181,4 +181,5 @@ func testChainedValidatorVotes(t *testing.T, e chainedBLSEngine, bls bool) {
 		require.NotNil(t, extra.QC)
 		require.Equal(t, header.Hash(), headerOf(t, fifth, number).Hash(), "the node which was voted out follows the chain")
 	}
+	requireNoEvidence(t, e.name, alive) // validators were added and dropped, a validator was down: nobody signed two things
 }

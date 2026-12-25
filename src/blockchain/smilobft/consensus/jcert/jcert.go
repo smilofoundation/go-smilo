@@ -255,6 +255,34 @@ func (c *Certifier) VerifyQC(qc *types.JolteonQC) error {
 	return nil
 }
 
+// QCSigners are the validators which signed a QC, in address order. It checks the QC (VerifyQC) first.
+func (c *Certifier) QCSigners(qc *types.JolteonQC) ([]common.Address, error) {
+	if err := c.VerifyQC(qc); err != nil {
+		return nil, err
+	}
+	var out []common.Address
+	if c.BLS() {
+		idx, err := blscert.Signers(len(c.keys), qc.Signers)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", types.ErrInvalidQC, err)
+		}
+		for _, i := range idx {
+			out = append(out, c.vals[i])
+		}
+	} else {
+		hash := types.JolteonVoteHash(qc.Round, qc.Hash)
+		for _, sig := range qc.Sigs {
+			a, err := types.JolteonRecover(hash, sig)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %v", types.ErrInvalidQC, err)
+			}
+			out = append(out, a)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return bytes.Compare(out[i][:], out[j][:]) < 0 })
+	return out, nil
+}
+
 func (c *Certifier) signed(idx []int) map[common.Address]bool {
 	out := make(map[common.Address]bool, len(idx))
 	for _, i := range idx {

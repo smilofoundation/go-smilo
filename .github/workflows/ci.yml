@@ -42,7 +42,7 @@ jobs:
       - name: Shared genesis config (the race of SetDefaults is seen by the race detector only)
         run: go test -race -count=1 -run 'SharedConfigIsSafe|SharedAutonityGenesisIsSafe' ./src/blockchain/smilobft/params/
       - name: Byzantine validators (the faulty test build)
-        run: go test -tags faulty -timeout 10m ./src/blockchain/smilobft/consensus/sport/smilobftcore/ ./src/blockchain/smilobft/consensus/zbft/core/ ./src/blockchain/smilobft/consensus/hotstuff/core/ ./src/blockchain/smilobft/consensus/chainedhotstuff/
+        run: go test -tags faulty -timeout 10m ./src/blockchain/smilobft/consensus/sport/smilobftcore/ ./src/blockchain/smilobft/consensus/zbft/core/ ./src/blockchain/smilobft/consensus/hotstuff/core/ ./src/blockchain/smilobft/consensus/chainedhotstuff/ ./src/blockchain/smilobft/consensus/jolteon/
       - name: Private transactions with blackbox
         run: |
           TEST_MODE=blackbox go test -count=1 -race -run TestPrivateTransactionBlackbox ./src/blockchain/smilobft/core
@@ -73,8 +73,21 @@ jobs:
         with:
           go-version: "1.26.x"
           cache: false
-      - name: End to end tests (all but ZBFT stage B, the lost vault and the faulty validator)
+      - name: End to end tests (all but ZBFT, the lost vault and the faulty validator)
         run: make test-e2e-main
+
+  # the e2e tests of ZBFT except stage B: a job of their own since the rest of the e2e job came to 104 of the 105 minutes of its timeout
+  e2e-zbft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - name: End to end tests of ZBFT (not stage B)
+        run: make test-e2e-zbft
 
   # the live tests of ZBFT stage B (real Groth16 proofs through running nodes, three terms of a chain): a job of their own, so that the two run
   # at the same time
@@ -103,8 +116,9 @@ jobs:
       - name: End to end test of a lost vault
         run: make test-e2e-vault
 
-  # a validator of hotstuff or chainedhotstuff which is faulty in one way (silent leader, withheld votes, invalid proposal, stale certificate), on
-  # real processes of a geth built with the tag faulty: a network for each engine and fault
+  # a validator of hotstuff or chainedhotstuff which is faulty in one way (silent leader, withheld votes, invalid proposal, stale certificate), and
+  # a leader of jolteon or chainedhotstuff which seals two blocks of one round (the evidence), on real processes of a geth built with the tag faulty:
+  # a network for each engine and fault
   e2e-faulty:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -180,7 +194,7 @@ jobs:
 
   # one check to require in the branch protection of master
   ci:
-    needs: [unit, arm64, e2e, e2e-stageb, e2e-vault, e2e-faulty, consensus, regression]
+    needs: [unit, arm64, e2e, e2e-zbft, e2e-stageb, e2e-vault, e2e-faulty, consensus, regression]
     if: always()
     runs-on: ubuntu-24.04
     steps:
