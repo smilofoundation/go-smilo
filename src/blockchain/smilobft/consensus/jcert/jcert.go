@@ -52,22 +52,17 @@ type Certifier struct {
 }
 
 // Hashes are the functions which give what a vote and a timeout sign, and the signer of an ECDSA signature.
-type Hashes struct {
-	Vote    func(round uint64, hash common.Hash) common.Hash
-	Timeout func(genesis common.Hash, round, highQCRound uint64) common.Hash
-	Recover func(hash common.Hash, sig []byte) (common.Address, error)
-}
+type Hashes = types.CertHashes
 
 // JolteonHashes are the hashes of Jolteon and of chained HotStuff.
-var JolteonHashes = Hashes{Vote: types.JolteonVoteHash, Timeout: types.JolteonTimeoutHash, Recover: types.JolteonRecover}
+var JolteonHashes = types.JolteonCertHashes
 
 // FastHotStuffHashes are the hashes of Fast-HotStuff: its own tags, so that what is signed for it is not a signature for another
 // engine, and what it signed before the BLS certificates is the same.
 var FastHotStuffHashes = Hashes{Vote: types.FastHotStuffVoteHash, Timeout: types.FastHotStuffTimeoutHash, Recover: types.FastHotStuffRecover}
 
 // UseHashes sets the hashes of the certifier, which is for the engine which is not Jolteon or chained HotStuff. Call it right after New
-// (a certifier is not changed once it is in use). The ECDSA form of the certificates (VerifyQC and VerifyTC without keys) is that of
-// Jolteon: an engine with other hashes checks its own certificates with signatures itself, and uses the certifier for the BLS form.
+// (a certifier is not changed once it is in use). They are the hashes of the BLS form and of the form with signatures alike.
 func (c *Certifier) UseHashes(h Hashes) *Certifier {
 	c.hashes = h
 	return c
@@ -267,7 +262,7 @@ func (c *Certifier) IsValidator(a common.Address) bool { _, ok := c.index[a]; re
 // VerifyQC checks a QC of a round above 0, in the form of the chain.
 func (c *Certifier) VerifyQC(qc *types.JolteonQC) error {
 	if !c.BLS() {
-		return qc.VerifyJoint(c.vals, c.minQuorum(), c.holds)
+		return qc.VerifyJointHashed(c.vals, c.minQuorum(), c.holds, c.hashes)
 	}
 	if qc == nil || qc.Round == 0 || len(qc.Sigs) != 0 || qc.Agg == nil || qc.Signers == nil {
 		return fmt.Errorf("%w: %v", types.ErrInvalidQC, ErrForm)
@@ -334,7 +329,7 @@ func (c *Certifier) VerifyTC(tc *types.JolteonTC) error {
 // VerifyTCOnly is VerifyTC without the check of the QC which the TC holds.
 func (c *Certifier) VerifyTCOnly(tc *types.JolteonTC) error {
 	if !c.BLS() {
-		return tc.VerifyJoint(c.vals, c.minQuorum(), c.genesis, c.holds)
+		return tc.VerifyJointHashed(c.vals, c.minQuorum(), c.genesis, c.holds, c.hashes)
 	}
 	if tc == nil || tc.Round == 0 {
 		return types.ErrInvalidTC
