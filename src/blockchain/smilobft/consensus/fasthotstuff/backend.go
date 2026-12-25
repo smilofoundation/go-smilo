@@ -33,6 +33,8 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
+	"go-smilo/src/blockchain/smilobft/consensus/jcert"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	"go-smilo/src/blockchain/smilobft/consensus/safetyfile"
@@ -40,6 +42,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/rpc"
@@ -111,11 +114,20 @@ type Backend struct {
 	wg       sync.WaitGroup
 	memState []byte
 	stateMu  sync.Mutex
+
+	// the chain id and the BLS key of the node, which a chain with "bls-keys" needs (WithBLS)
+	chainID *big.Int
+	blsKey  blst.SecretKey
+	// certs makes and checks the BLS certificates of the chain (nil: the chain has signatures); it is made from the genesis hash
+	// when it is first needed and kept
+	cmu     sync.Mutex
+	certs   *jcert.Certifier
+	certsOf common.Hash
 }
 
 // New creates the engine. dir is the data directory of the safety file ("" keeps it in memory: tests). It refuses a
 // validator which has blocks and lost its safety data.
-func New(config *params.FastHotStuffConfig, key *ecdsa.PrivateKey, db ethdb.Database, dir string) (*Backend, error) {
+func New(config *params.FastHotStuffConfig, key *ecdsa.PrivateKey, db ethdb.Database, dir string, options ...Option) (*Backend, error) {
 	if err := config.Check(); err != nil {
 		return nil, err
 	}
@@ -129,6 +141,22 @@ func New(config *params.FastHotStuffConfig, key *ecdsa.PrivateKey, db ethdb.Data
 	if b.timeout == 0 {
 		b.timeout = DefaultRoundTimeout * time.Millisecond
 	}
+	for _, o := range options {
+		o(b)
+	}
+	if len(config.BLSKeys) > 0 {
+		if b.chainID == nil {
+			return nil, errors.New("fasthotstuff: a chain with bls-keys needs the chain id and the BLS key of the node")
+		}
+		// the keys and their proofs are checked before anything starts: a node which would refuse every certificate of its own
+		// chain says so at once and does not run
+		for _, v := range config.Validators {
+			k := config.BLSKeys[v]
+			if _, err := blscert.CheckKey(b.chainID, v, k.Key, k.Proof); err != nil {
+				return nil, fmt.Errorf("fasthotstuff: bls-keys, %s: %w", v.Hex(), err)
+			}
+		}
+	}
 	for i, v := range config.Validators {
 		if v == b.address {
 			b.index = i
@@ -140,6 +168,75 @@ func New(config *params.FastHotStuffConfig, key *ecdsa.PrivateKey, db ethdb.Data
 		}
 	}
 	return b, nil
+}
+
+// Option is a setting of the engine which is not in the chain config of the engine.
+type Option func(*Backend)
+
+// WithBLS gives the chain id and the BLS key of the node, which a chain with "bls-keys" needs.
+func WithBLS(chainID *big.Int, key blst.SecretKey) Option {
+	return func(b *Backend) { b.chainID, b.blsKey = chainID, key }
+}
+
+// certifier makes and checks the BLS certificates of the chain with this genesis (consensus/jcert), with the hashes of this
+// engine: the keys of the genesis are checked once, with their proofs, and the result is kept. A chain without "bls-keys" has
+// none (nil): its certificates are lists of signatures, which the engine checks itself.
+func (b *Backend) certifier(genesis common.Hash) (*jcert.Certifier, error) {
+	if len(b.config.BLSKeys) == 0 {
+		return nil, nil
+	}
+	b.cmu.Lock()
+	defer b.cmu.Unlock()
+	if b.certs != nil && b.certsOf == genesis {
+		return b.certs, nil
+	}
+	c, err := jcert.New(b.config.Validators, genesis, "fasthotstuff", b.chainID, b.config.BLSKeys, b.address, b.blsKey)
+	if err != nil {
+		return nil, fmt.Errorf("fasthotstuff: %w", err)
+	}
+	c.UseHashes(jcert.FastHotStuffHashes)
+	b.certs, b.certsOf = c, genesis
+	return c, nil
+}
+
+// chainCerts is the certifier of the chain which the reader has (nil: the chain has signatures).
+func (b *Backend) chainCerts(chain consensus.ChainReader) (*jcert.Certifier, error) {
+	if len(b.config.BLSKeys) == 0 {
+		return nil, nil
+	}
+	g := chain.GetHeaderByNumber(0)
+	if g == nil {
+		return nil, errUnknownBlock
+	}
+	return b.certifier(g.Hash())
+}
+
+// verifyQC checks a QC of a round above 0 in the form of the chain.
+func verifyQC(certs *jcert.Certifier, vals []common.Address, qc *types.FastHotStuffQC) error {
+	if certs == nil {
+		return qc.Verify(vals)
+	}
+	if qc == nil {
+		return types.ErrInvalidFastHotStuffQC
+	}
+	if err := certs.VerifyQC(qc.AsJolteon()); err != nil {
+		return fmt.Errorf("%w: %v", types.ErrInvalidFastHotStuffQC, err)
+	}
+	return nil
+}
+
+// verifyTC checks a TC, and the QC which it holds, in the form of the chain.
+func verifyTC(certs *jcert.Certifier, vals []common.Address, genesis common.Hash, tc *types.FastHotStuffTC) error {
+	if certs == nil {
+		return tc.Verify(vals, genesis)
+	}
+	if tc == nil {
+		return types.ErrInvalidFastHotStuffTC
+	}
+	if err := certs.VerifyTC(tc.AsJolteon()); err != nil {
+		return fmt.Errorf("%w: %v", types.ErrInvalidFastHotStuffTC, err)
+	}
+	return nil
 }
 
 // ownerOf is whose safety data the file of this node holds: the chain of the database and the key of the validator. A
@@ -269,8 +366,14 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 		if !qc.IsGenesis(parent.Hash()) {
 			return fmt.Errorf("%w: the first block needs the genesis QC", types.ErrInvalidFastHotStuffQC)
 		}
-	} else if err := qc.Verify(vals); err != nil {
-		return err
+	} else {
+		certs, err := b.chainCerts(chain)
+		if err != nil {
+			return err
+		}
+		if err := verifyQC(certs, vals, qc); err != nil {
+			return err
+		}
 	}
 	// the round: the one after the QC, or the one after the TC, with a QC as high as the ones the TC has seen
 	if extra.TC == nil {
@@ -282,7 +385,11 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 		if genesis == nil {
 			return errUnknownBlock
 		}
-		if err := extra.TC.Verify(vals, genesis.Hash()); err != nil {
+		certs, err := b.chainCerts(chain)
+		if err != nil {
+			return err
+		}
+		if err := verifyTC(certs, vals, genesis.Hash(), extra.TC); err != nil {
 			return err
 		}
 		if extra.Round != extra.TC.Round+1 || qc.Round < extra.TC.MaxHighQCRound() {
@@ -507,7 +614,20 @@ func (b *Backend) startWith(head *types.Block, host Host) error {
 	b.done = make(chan struct{})
 	b.queues = map[common.Address]chan []byte{}
 	b.qmu.Unlock()
-	c := NewCore(host, Config{BlockPeriod: time.Duration(b.period) * time.Second, RoundTimeout: b.timeout, Relay: b.config.Relay})
+	certs, err := b.certifier(host.Genesis())
+	if err != nil {
+		// not an error of Start (the miner panics on one): the validator does not take part, and says so
+		b.logger.Error("FastHotStuff: the certificates cannot be set up, this validator does not take part", "err", err)
+		b.qmu.Lock()
+		close(b.done)
+		b.done = nil
+		b.qmu.Unlock()
+		return nil
+	}
+	if certs != nil && !certs.CanSign() {
+		b.logger.Error("FastHotStuff: the BLS key of this node is not the one registered for its address: it signs nothing and does not take part", "address", b.address)
+	}
+	c := NewCore(host, Config{BlockPeriod: time.Duration(b.period) * time.Second, RoundTimeout: b.timeout, Relay: b.config.Relay, Certs: certs})
 	if err := c.Start(head); err != nil {
 		// not an error of Start: the miner panics on one. The validator does not take part, and says so.
 		b.logger.Error("FastHotStuff: the core cannot start, this validator does not take part", "err", err)

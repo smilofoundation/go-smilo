@@ -22,6 +22,7 @@
 package fasthotstuff
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"sort"
@@ -32,6 +33,7 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
 
+	"go-smilo/src/blockchain/smilobft/consensus/jcert"
 	"go-smilo/src/blockchain/smilobft/consensus/relay"
 	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -66,6 +68,7 @@ var (
 	errStopped    = errors.New("fasthotstuff: the core is stopped")
 	errNotMember  = errors.New("fasthotstuff: the sender is not a validator")
 	errBadMessage = errors.New("fasthotstuff: bad message")
+	errNoBLSKey   = errors.New("fasthotstuff: the BLS key of this node is not the one registered for its address")
 )
 
 // Host is what the core needs of the node.
@@ -109,6 +112,9 @@ type Config struct {
 	// Relay makes the validator pass on what it has checked of the others and send a vote which cannot go to the leader
 	// directly through its peers: for a network whose validators are not all peers of each other (relay.go).
 	Relay bool
+	// Certs makes and checks the BLS certificates of a chain with "bls-keys" (consensus/jcert, with the hashes of this engine). Nil:
+	// the chain has lists of signatures, which the core checks itself, as it has since its first release.
+	Certs *jcert.Certifier
 }
 
 // safety is what is written to disk: what the validator promised.
@@ -128,12 +134,17 @@ type timeoutMsg struct {
 	HighQC *types.FastHotStuffQC
 	TC     *types.FastHotStuffTC `rlp:"nil"`
 	Sig    []byte
+	// Signer names the validator in a chain with BLS keys: a BLS signature cannot be recovered to an address. Zero (and not in
+	// the encoding) otherwise, so a message of a chain without BLS keys is what it always was.
+	Signer common.Address `rlp:"optional"`
 }
 
 type voteMsg struct {
 	Round uint64
 	Hash  common.Hash
 	Sig   []byte
+	// Signer names the validator in a chain with BLS keys, as in timeoutMsg.
+	Signer common.Address `rlp:"optional"`
 }
 
 type envelope struct {
@@ -164,6 +175,7 @@ type Snapshot struct {
 type Core struct {
 	be      Host
 	cfg     Config
+	certs   *jcert.Certifier // the BLS certificates of the chain; nil: lists of signatures
 	addr    common.Address
 	vals    []common.Address
 	n, q    int
@@ -201,8 +213,12 @@ type Core struct {
 // NewCore makes the core of a validator.
 func NewCore(be Host, cfg Config) *Core {
 	vals := be.Validators()
+	certs := cfg.Certs
+	if certs != nil && !certs.BLS() {
+		certs = nil // a certifier of the form with signatures is not used: the core checks those itself
+	}
 	return &Core{
-		be: be, cfg: cfg, addr: be.Address(), vals: vals, n: len(vals), q: types.FastHotStuffQuorum(len(vals)), genesis: be.Genesis(),
+		be: be, cfg: cfg, certs: certs, addr: be.Address(), vals: vals, n: len(vals), q: types.FastHotStuffQuorum(len(vals)), genesis: be.Genesis(),
 		logger: log.New("engine", "fasthotstuff", "validator", be.Address()),
 		votes:  map[voteKey]map[common.Address][]byte{}, voted: map[uint64]map[common.Address]struct{}{}, served: map[servedKey]time.Time{}, timeouts: map[uint64]map[common.Address]*timeoutMsg{},
 		wanted: map[common.Hash]struct{}{}, seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*types.Block{}, asked: map[common.Hash]time.Time{},
@@ -245,7 +261,19 @@ func (c *Core) Start(head *types.Block) error {
 		}
 		c.round, c.lastVote, c.lastTimeout, c.proposed = s.Round, s.LastVote, s.LastTimeout, s.Proposed
 		if s.QCHigh != nil {
+			// what the file holds is checked in the form of the chain: a file of the other form (the chain was changed under it, or
+			// the file is of another chain) is not taken, and the validator does not take part
+			if err := c.verifyQC(s.QCHigh); err != nil {
+				return fmt.Errorf("the QC of the safety data is not valid for this chain: %w", err)
+			}
+			if s.TC != nil {
+				if err := c.verifyTC(s.TC); err != nil {
+					return fmt.Errorf("the TC of the safety data is not valid for this chain: %w", err)
+				}
+			}
 			c.qcHigh = s.QCHigh
+		} else if s.TC != nil {
+			return errors.New("the safety data has a TC and no QC")
 		}
 		c.tcLast = s.TC
 	}
@@ -391,7 +419,7 @@ func (c *Core) verifyQC(qc *types.FastHotStuffQC) error {
 	if _, ok := c.verified[hash]; ok {
 		return nil
 	}
-	if err := qc.Verify(c.vals); err != nil {
+	if err := verifyQC(c.certs, c.vals, qc); err != nil {
 		return err
 	}
 	c.remember(hash)
@@ -403,7 +431,7 @@ func (c *Core) verifyTC(tc *types.FastHotStuffTC) error {
 	if _, ok := c.verified[hash]; ok {
 		return nil
 	}
-	if err := tc.Verify(c.vals, c.genesis); err != nil {
+	if err := verifyTC(c.certs, c.vals, c.genesis, tc); err != nil {
 		return err
 	}
 	if tc.HighQC.Round > 0 {
@@ -450,13 +478,13 @@ func (c *Core) HandleMessage(from common.Address, payload []byte) error {
 		c.onProposalLocked(from, &b)
 	case msgVote:
 		var v voteMsg
-		if err := rlp.DecodeBytes(env.Data, &v); err != nil {
+		if err := rlp.DecodeBytes(env.Data, &v); err != nil || !c.formOf(v.Signer) || !canonicalSigner(env.Data, v.Signer, &v) {
 			return errBadMessage
 		}
 		c.onVoteLocked(from, &v)
 	case msgTimeout:
 		var t timeoutMsg
-		if err := rlp.DecodeBytes(env.Data, &t); err != nil {
+		if err := rlp.DecodeBytes(env.Data, &t); err != nil || !c.formOf(t.Signer) || !canonicalSigner(env.Data, t.Signer, &t) {
 			return errBadMessage
 		}
 		c.onTimeoutLocked(from, &t)
@@ -779,7 +807,7 @@ func (c *Core) handleProposalLocked(from common.Address, b *types.Block, e *type
 		c.logger.Warn("A proposal which does not pass", "round", e.Round, "hash", b.Hash(), "err", err)
 		return
 	}
-	sig, err := c.be.Sign(types.FastHotStuffVoteHash(r, b.Hash()))
+	sig, who, err := c.signVote(r, b.Hash())
 	if err != nil {
 		c.logger.Error("A vote could not be signed", "err", err)
 		return
@@ -789,7 +817,7 @@ func (c *Core) handleProposalLocked(from common.Address, b *types.Block, e *type
 		c.logger.Error("Safety data not saved, no vote", "err", err)
 		return
 	}
-	c.sendLocked(c.leader(r+1), msgVote, &voteMsg{Round: r, Hash: b.Hash(), Sig: sig})
+	c.sendLocked(c.leader(r+1), msgVote, &voteMsg{Round: r, Hash: b.Hash(), Sig: sig, Signer: who})
 }
 
 // onBlockLocked takes a block which was asked for.
@@ -856,7 +884,13 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
 	if v.Round+1 < c.round || v.Round > c.round+maxAhead || v.Round <= c.qcHigh.Round {
 		return
 	}
-	signer, err := types.FastHotStuffRecover(types.FastHotStuffVoteHash(v.Round, v.Hash), v.Sig)
+	// a validator which has voted in the round is not checked again: with BLS keys a check is a pairing
+	if c.certs != nil {
+		if _, dup := c.voted[v.Round][v.Signer]; dup || !c.mayBeAuthor(v.Signer, from) {
+			return
+		}
+	}
+	signer, err := c.voteSigner(v)
 	if err != nil || !c.isAuthor(signer, from) {
 		return
 	}
@@ -878,14 +912,24 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
 	if len(set) < c.q {
 		return
 	}
-	qc := &types.FastHotStuffQC{Round: v.Round, Hash: v.Hash}
-	signers := make([]common.Address, 0, len(set))
-	for a := range set {
-		signers = append(signers, a)
-	}
-	sort.Slice(signers, func(i, j int) bool { return string(signers[i][:]) < string(signers[j][:]) })
-	for _, a := range signers {
-		qc.Sigs = append(qc.Sigs, set[a])
+	var qc *types.FastHotStuffQC
+	if c.certs != nil {
+		jq, err := c.certs.BuildQC(v.Round, v.Hash, set)
+		if err != nil {
+			c.logger.Error("A QC could not be made", "round", v.Round, "err", err)
+			return
+		}
+		qc = types.FastHotStuffQCOf(jq)
+	} else {
+		qc = &types.FastHotStuffQC{Round: v.Round, Hash: v.Hash}
+		signers := make([]common.Address, 0, len(set))
+		for a := range set {
+			signers = append(signers, a)
+		}
+		sort.Slice(signers, func(i, j int) bool { return string(signers[i][:]) < string(signers[j][:]) })
+		for _, a := range signers {
+			qc.Sigs = append(qc.Sigs, set[a])
+		}
 	}
 	delete(c.votes, key)
 	c.remember(rlpHash(qc))
@@ -932,11 +976,12 @@ func (c *Core) timeoutLocked(echo bool) {
 		c.resends++
 		wide = true
 	}
-	sig, err := c.be.Sign(types.FastHotStuffTimeoutHash(c.genesis, r, c.qcHigh.Round))
+	sig, who, err := c.signTimeout(r, c.qcHigh.Round)
 	if err != nil {
+		c.logger.Error("A timeout could not be signed", "err", err)
 		return
 	}
-	t := &timeoutMsg{Round: r, HighQC: c.qcHigh, Sig: sig}
+	t := &timeoutMsg{Round: r, HighQC: c.qcHigh, Sig: sig, Signer: who}
 	if c.tcLast != nil && c.tcLast.Round+1 == r && c.qcHigh.Round != r-1 {
 		t.TC = c.tcLast
 	}
@@ -954,7 +999,10 @@ func (c *Core) onTimeoutLocked(from common.Address, t *timeoutMsg) {
 	if t.Round < c.round || t.HighQC == nil || t.HighQC.Round >= t.Round {
 		return
 	}
-	signer, err := types.FastHotStuffRecover(types.FastHotStuffTimeoutHash(c.genesis, t.Round, t.HighQC.Round), t.Sig)
+	if !c.mayBeAuthor(t.Signer, from) {
+		return
+	}
+	signer, err := c.timeoutSigner(t)
 	if err != nil || !c.isAuthor(signer, from) {
 		return
 	}
@@ -1012,6 +1060,10 @@ func (c *Core) onTimeoutLocked(from common.Address, t *timeoutMsg) {
 }
 
 func (c *Core) formTCLocked(round uint64, set map[common.Address]*timeoutMsg, hint common.Address) {
+	if c.certs != nil {
+		c.formBLSTCLocked(round, set, hint)
+		return
+	}
 	tc := &types.FastHotStuffTC{Round: round}
 	var addrs []common.Address
 	for a := range set {
@@ -1032,4 +1084,90 @@ func (c *Core) formTCLocked(round uint64, set map[common.Address]*timeoutMsg, hi
 		c.remember(rlpHash(high))
 	}
 	c.processTCLocked(tc, hint)
+}
+
+// formBLSTCLocked is formTCLocked for a chain with BLS keys: the timeouts which name the same highest QC are one aggregate (the
+// AggQC of the paper, as groups), the QC of the TC is the highest of the QCs which the timeouts carry.
+func (c *Core) formBLSTCLocked(round uint64, set map[common.Address]*timeoutMsg, hint common.Address) {
+	var high *types.FastHotStuffQC
+	timeouts := make([]jcert.Timeout, 0, len(set))
+	for a, m := range set {
+		timeouts = append(timeouts, jcert.Timeout{Signer: a, HighQCRound: m.HighQC.Round, Sig: m.Sig})
+		if high == nil || m.HighQC.Round > high.Round {
+			high = m.HighQC
+		}
+	}
+	jt, err := c.certs.BuildTC(round, timeouts, high.AsJolteon())
+	if err != nil {
+		c.logger.Error("A TC could not be made", "round", round, "err", err)
+		return
+	}
+	tc := types.FastHotStuffTCOf(jt)
+	tc.HighQC = high
+	c.remember(rlpHash(tc))
+	if high.Round > 0 {
+		c.remember(rlpHash(high))
+	}
+	c.processTCLocked(tc, hint)
+}
+
+// formOf tells whether the Signer of a vote or a timeout is of the form of the chain: it names the validator with BLS keys, and
+// is zero (and not in the encoding) without them.
+func (c *Core) formOf(signer common.Address) bool {
+	return c.certs != nil || signer == (common.Address{})
+}
+
+// signVote signs a vote: with the key of the node in the form with signatures, with the BLS key in a chain which has them (and
+// then the vote names its signer).
+func (c *Core) signVote(round uint64, hash common.Hash) ([]byte, common.Address, error) {
+	if c.certs == nil {
+		sig, err := c.be.Sign(types.FastHotStuffVoteHash(round, hash))
+		return sig, common.Address{}, err
+	}
+	sig := c.certs.SignVote(round, hash)
+	if sig == nil {
+		return nil, common.Address{}, errNoBLSKey
+	}
+	return sig, c.addr, nil
+}
+
+// signTimeout is signVote for a timeout.
+func (c *Core) signTimeout(round, highQCRound uint64) ([]byte, common.Address, error) {
+	if c.certs == nil {
+		sig, err := c.be.Sign(types.FastHotStuffTimeoutHash(c.genesis, round, highQCRound))
+		return sig, common.Address{}, err
+	}
+	sig := c.certs.SignTimeout(round, highQCRound)
+	if sig == nil {
+		return nil, common.Address{}, errNoBLSKey
+	}
+	return sig, c.addr, nil
+}
+
+// voteSigner is the validator which signed the vote: recovered from the signature, or the one the vote names when its BLS
+// signature is of that validator's key.
+func (c *Core) voteSigner(v *voteMsg) (common.Address, error) {
+	if c.certs == nil {
+		return types.FastHotStuffRecover(types.FastHotStuffVoteHash(v.Round, v.Hash), v.Sig)
+	}
+	return c.certs.VoteSigner(v.Round, v.Hash, v.Sig, v.Signer)
+}
+
+// timeoutSigner is voteSigner for a timeout.
+func (c *Core) timeoutSigner(t *timeoutMsg) (common.Address, error) {
+	if c.certs == nil {
+		return types.FastHotStuffRecover(types.FastHotStuffTimeoutHash(c.genesis, t.Round, t.HighQC.Round), t.Sig)
+	}
+	return c.certs.TimeoutSigner(t.Round, t.HighQC.Round, t.Sig, t.Signer)
+}
+
+// canonicalSigner tells whether the encoding of a vote or timeout is the one its fields give. The optional trailing Signer can be
+// written as the zero address, which decodes to the same message and is 21 bytes longer: a peer could make a second payload of
+// any message that way, which the relay would count as another one. Only a zero Signer can be written that way.
+func canonicalSigner(data []byte, signer common.Address, v interface{}) bool {
+	if signer != (common.Address{}) {
+		return true
+	}
+	again, err := rlp.EncodeToBytes(v)
+	return err == nil && bytes.Equal(again, data)
 }
