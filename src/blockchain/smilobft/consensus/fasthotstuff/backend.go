@@ -35,6 +35,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
 	"go-smilo/src/blockchain/smilobft/consensus/jcert"
+	"go-smilo/src/blockchain/smilobft/consensus/jvals"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	"go-smilo/src/blockchain/smilobft/consensus/safetyfile"
@@ -98,9 +99,11 @@ type Backend struct {
 	dir     string // the directory of the safety file, "" keeps the data in memory
 	logger  log.Logger
 
-	mu          sync.RWMutex
-	core        *Core
-	started     bool
+	mu      sync.RWMutex
+	core    *Core
+	started bool
+	host    Host // the host of the core, kept for a node which becomes a validator later
+
 	chain       *core.BlockChain
 	broadcaster consensus.Broadcaster
 	// bmu guards peerFinder, the same broadcaster for the core, which asks for the peers with its lock held while Start holds mu
@@ -123,6 +126,9 @@ type Backend struct {
 	cmu     sync.Mutex
 	certs   *jcert.Certifier
 	certsOf common.Hash
+	// sets is the validator voting of the chain (consensus/jvals), nil when the validators are the ones of the genesis for good
+	sets *jvals.Sets
+	wins *winCache
 }
 
 // New creates the engine. dir is the data directory of the safety file ("" keeps it in memory: tests). It refuses a
@@ -157,6 +163,8 @@ func New(config *params.FastHotStuffConfig, key *ecdsa.PrivateKey, db ethdb.Data
 			}
 		}
 	}
+	b.wins = newWinCache()
+	b.sets = newSets(config, b.chainID)
 	for i, v := range config.Validators {
 		if v == b.address {
 			b.index = i
@@ -178,13 +186,10 @@ func WithBLS(chainID *big.Int, key blst.SecretKey) Option {
 	return func(b *Backend) { b.chainID, b.blsKey = chainID, key }
 }
 
-// certifier makes and checks the BLS certificates of the chain with this genesis (consensus/jcert), with the hashes of this
-// engine: the keys of the genesis are checked once, with their proofs, and the result is kept. A chain without "bls-keys" has
-// none (nil): its certificates are lists of signatures, which the engine checks itself.
+// certifier makes and checks the certificates of the chain with this genesis (consensus/jcert), with the hashes of this engine: in
+// the BLS form the keys of the genesis are checked once, with their proofs, and the result is kept. A chain without "bls-keys" has
+// the form with signatures.
 func (b *Backend) certifier(genesis common.Hash) (*jcert.Certifier, error) {
-	if len(b.config.BLSKeys) == 0 {
-		return nil, nil
-	}
 	b.cmu.Lock()
 	defer b.cmu.Unlock()
 	if b.certs != nil && b.certsOf == genesis {
@@ -199,23 +204,8 @@ func (b *Backend) certifier(genesis common.Hash) (*jcert.Certifier, error) {
 	return c, nil
 }
 
-// chainCerts is the certifier of the chain which the reader has (nil: the chain has signatures).
-func (b *Backend) chainCerts(chain consensus.ChainReader) (*jcert.Certifier, error) {
-	if len(b.config.BLSKeys) == 0 {
-		return nil, nil
-	}
-	g := chain.GetHeaderByNumber(0)
-	if g == nil {
-		return nil, errUnknownBlock
-	}
-	return b.certifier(g.Hash())
-}
-
-// verifyQC checks a QC of a round above 0 in the form of the chain.
-func verifyQC(certs *jcert.Certifier, vals []common.Address, qc *types.FastHotStuffQC) error {
-	if certs == nil {
-		return qc.Verify(vals)
-	}
+// verifyQC checks a QC of a round above 0 in the form of the chain, against the validators of the certifier.
+func verifyQC(certs *jcert.Certifier, qc *types.FastHotStuffQC) error {
 	if qc == nil {
 		return types.ErrInvalidFastHotStuffQC
 	}
@@ -225,11 +215,20 @@ func verifyQC(certs *jcert.Certifier, vals []common.Address, qc *types.FastHotSt
 	return nil
 }
 
-// verifyTC checks a TC, and the QC which it holds, in the form of the chain.
-func verifyTC(certs *jcert.Certifier, vals []common.Address, genesis common.Hash, tc *types.FastHotStuffTC) error {
-	if certs == nil {
-		return tc.Verify(vals, genesis)
+// verifyTCOnly is verifyTC without the check of the QC which the TC holds: with validators which change, the QC is checked against
+// the window of its own block.
+func verifyTCOnly(certs *jcert.Certifier, tc *types.FastHotStuffTC) error {
+	if tc == nil {
+		return types.ErrInvalidFastHotStuffTC
 	}
+	if err := certs.VerifyTCOnly(tc.AsJolteon()); err != nil {
+		return fmt.Errorf("%w: %v", types.ErrInvalidFastHotStuffTC, err)
+	}
+	return nil
+}
+
+// verifyTC checks a TC, and the QC which it holds, in the form of the chain, against the validators of the certifier.
+func verifyTC(certs *jcert.Certifier, tc *types.FastHotStuffTC) error {
 	if tc == nil {
 		return types.ErrInvalidFastHotStuffTC
 	}
@@ -327,7 +326,12 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	if number == 0 {
 		return nil
 	}
-	extra, err := types.ExtractFastHotStuffExtra(header)
+	// the seal hash is made from the decoded fields: a second encoding of one extra would be a second header (a second hash) for one
+	// signature, and the votes for the block would split
+	extra, err := types.CanonicalFastHotStuffExtra(header)
+	if err == nil && b.sets == nil && extra.HasVoteFields() {
+		err = errInvalidExtra // a chain without validator votes has none of their fields
+	}
 	if err != nil || extra.QC == nil {
 		return errInvalidExtra
 	}
@@ -358,6 +362,14 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 		return errInvalidRound
 	}
 	// the QC of the parent
+	genesisHeader := chain.GetHeaderByNumber(0)
+	if genesisHeader == nil {
+		return errUnknownBlock
+	}
+	certs, err := b.certifier(genesisHeader.Hash())
+	if err != nil {
+		return err
+	}
 	qc, vals := extra.QC, b.config.Validators
 	if qc.Hash != header.ParentHash || qc.Round != pr {
 		return fmt.Errorf("%w: the QC is not the parent's", types.ErrInvalidFastHotStuffQC)
@@ -366,12 +378,8 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 		if !qc.IsGenesis(parent.Hash()) {
 			return fmt.Errorf("%w: the first block needs the genesis QC", types.ErrInvalidFastHotStuffQC)
 		}
-	} else {
-		certs, err := b.chainCerts(chain)
-		if err != nil {
-			return err
-		}
-		if err := verifyQC(certs, vals, qc); err != nil {
+	} else if b.sets == nil {
+		if err := verifyQC(certs, qc); err != nil {
 			return err
 		}
 	}
@@ -381,16 +389,10 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 			return fmt.Errorf("%w: round %d after the QC of round %d, and no TC", errInvalidRound, extra.Round, qc.Round)
 		}
 	} else {
-		genesis := chain.GetHeaderByNumber(0)
-		if genesis == nil {
-			return errUnknownBlock
-		}
-		certs, err := b.chainCerts(chain)
-		if err != nil {
-			return err
-		}
-		if err := verifyTC(certs, vals, genesis.Hash(), extra.TC); err != nil {
-			return err
+		if b.sets == nil {
+			if err := verifyTC(certs, extra.TC); err != nil {
+				return err
+			}
 		}
 		if extra.Round != extra.TC.Round+1 || qc.Round < extra.TC.MaxHighQCRound() {
 			return fmt.Errorf("%w: round %d with the TC of round %d and the QC of round %d", errInvalidRound, extra.Round, extra.TC.Round, qc.Round)
@@ -399,9 +401,14 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	if header.Difficulty == nil || header.Difficulty.Cmp(defaultDifficulty) != 0 {
 		return errInvalidDiff
 	}
-	leader := vals[extra.Round%uint64(len(vals))]
-	if header.Coinbase != leader {
-		return errInvalidLeader
+	leader := header.Coinbase
+	if b.sets == nil {
+		leader = vals[extra.Round%uint64(len(vals))]
+		if header.Coinbase != leader {
+			return errInvalidLeader
+		}
+	} else if err := b.verifyVotes(chain, header, parent, parents, genesisHeader.Hash(), extra, pr); err != nil {
+		return err
 	}
 	signer, err := types.FastHotStuffSigner(header)
 	if err != nil {
@@ -413,14 +420,24 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	return nil
 }
 
+var errEarlierHeader = errors.New("an earlier header of the batch does not pass")
+
 // VerifyHeaders verifies a batch of headers.
 func (b *Backend) VerifyHeaders(headerChain consensus.ChainHeaderReader, headers []*types.Header, seals []bool) (chan<- struct{}, <-chan error) {
 	chain := consensus.ToChainReader(headerChain)
 	abort := make(chan struct{})
 	results := make(chan error, len(headers))
 	go func() {
+		var failed error
 		for i, header := range headers {
-			err := b.verifyHeader(chain, header, headers[:i])
+			// the headers after one which does not pass are not checked: they would be checked on the state which that header says
+			err := failed
+			if err == nil {
+				err = b.verifyHeader(chain, header, headers[:i])
+				if err != nil {
+					failed = fmt.Errorf("%w: %w", errEarlierHeader, err)
+				}
+			}
 			select {
 			case <-abort:
 				return
@@ -546,7 +563,9 @@ func (b *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-c
 // proposal puts the round, the QC, the TC and the seal into the header of the block.
 func (b *Backend) proposal(block *types.Block, snap Snapshot) (*types.Block, error) {
 	header := block.Header()
-	if err := types.SetFastHotStuffExtra(header, &types.FastHotStuffExtra{Round: snap.Round, QC: snap.QCHigh, TC: snap.TC}); err != nil {
+	extra := &types.FastHotStuffExtra{Round: snap.Round, QC: snap.QCHigh, TC: snap.TC}
+	extra.Vote, extra.Key, extra.Proof, extra.Checkpoint = b.votesOf(block.ParentHash(), snap.Round)
+	if err := types.SetFastHotStuffExtra(header, extra); err != nil {
 		return nil, err
 	}
 	hash, err := types.FastHotStuffSealHash(header)
@@ -557,7 +576,7 @@ func (b *Backend) proposal(block *types.Block, snap Snapshot) (*types.Block, err
 	if err != nil {
 		return nil, err
 	}
-	extra, _ := types.ExtractFastHotStuffExtra(header)
+	extra, _ = types.ExtractFastHotStuffExtra(header)
 	extra.Seal = sig
 	if err := types.SetFastHotStuffExtra(header, extra); err != nil {
 		return nil, err
@@ -580,7 +599,19 @@ func (b *Backend) SyncSlack() uint64 { return 3 }
 
 // CertifiedByChild implements consensus.CertifiedByChild: a node which is not a validator of the network takes a block as its head
 // when the header of a child certifies it, not before (#302).
-func (b *Backend) CertifiedByChild() bool { return b.index < 0 }
+func (b *Backend) CertifiedByChild() bool {
+	if b.sets == nil {
+		return b.index < 0
+	}
+	b.mu.RLock()
+	bc := b.chain
+	b.mu.RUnlock()
+	if bc == nil {
+		return true
+	}
+	head := bc.CurrentBlock()
+	return head == nil || !b.memberOf(head.Hash())
+}
 
 // Close implements consensus.Engine.
 func (b *Backend) Close() error { return b.Stop() }
@@ -600,21 +631,38 @@ func (b *Backend) Start(_ context.Context, chain consensus.ChainReader, currentB
 		return errors.New("the fasthotstuff engine is already started")
 	}
 	b.chain = bc
-	return b.startWith(currentBlock(), &chainBackend{b})
+	var host Host = &chainBackend{b}
+	if b.sets != nil {
+		host = &dynChain{chainBackend{b}, dynWindows{b}}
+	}
+	return b.startWith(currentBlock(), host)
 }
 
 // startWith starts the core with the head of the chain and the host it runs on. Call with the lock.
 func (b *Backend) startWith(head *types.Block, host Host) error {
 	b.started = true
-	if b.index < 0 {
-		b.logger.Warn("This node is not a validator of the FastHotStuff network of the genesis: it follows the chain, and does not take part")
+	b.host = host
+	return b.begin(head, host)
+}
+
+// begin starts the core when this node is a validator of the chain at the head. A node which is not one follows the chain, and
+// begins when a list which has it is the head's (tryJoin). Call with the lock.
+func (b *Backend) begin(head *types.Block, host Host) error {
+	if !b.memberAt(head) {
+		b.logger.Warn("This node is not a validator of the FastHotStuff network: it follows the chain, and does not take part")
 		return nil
 	}
 	b.qmu.Lock()
 	b.done = make(chan struct{})
 	b.queues = map[common.Address]chan []byte{}
 	b.qmu.Unlock()
-	certs, err := b.certifier(host.Genesis())
+	var certs *jcert.Certifier
+	var err error
+	if b.sets != nil {
+		certs = dynWindows{b}.Head().Certs
+	} else {
+		certs, err = b.certifier(host.Genesis())
+	}
 	if err != nil {
 		// not an error of Start (the miner panics on one): the validator does not take part, and says so
 		b.logger.Error("FastHotStuff: the certificates cannot be set up, this validator does not take part", "err", err)
@@ -624,7 +672,7 @@ func (b *Backend) startWith(head *types.Block, host Host) error {
 		b.qmu.Unlock()
 		return nil
 	}
-	if certs != nil && !certs.CanSign() {
+	if certs.BLS() && !certs.CanSign() {
 		b.logger.Error("FastHotStuff: the BLS key of this node is not the one registered for its address: it signs nothing and does not take part", "address", b.address)
 	}
 	c := NewCore(host, Config{BlockPeriod: time.Duration(b.period) * time.Second, RoundTimeout: b.timeout, Relay: b.config.Relay, Certs: certs})
@@ -667,7 +715,7 @@ func (b *Backend) Stop() error {
 type chainBackend struct{ b *Backend }
 
 func (c *chainBackend) Address() common.Address      { return c.b.address }
-func (c *chainBackend) Validators() []common.Address { return c.b.config.Validators }
+func (c *chainBackend) Validators() []common.Address { return c.b.targets() }
 func (c *chainBackend) Genesis() common.Hash         { return c.b.chain.Genesis().Hash() }
 func (c *chainBackend) Sign(hash common.Hash) ([]byte, error) {
 	return crypto.Sign(hash.Bytes(), c.b.key)
@@ -744,7 +792,7 @@ func (c *chainBackend) Send(to common.Address, payload []byte) error {
 }
 
 func (c *chainBackend) Broadcast(payload []byte) error {
-	for _, v := range c.b.config.Validators {
+	for _, v := range c.b.targets() {
 		if v != c.b.address {
 			_ = c.b.enqueue(v, payload)
 		}
@@ -764,7 +812,7 @@ func (c *chainBackend) Forward(payload []byte, except ...common.Address) error {
 		skip[a] = true
 	}
 	var targets []common.Address
-	for _, v := range c.b.config.Validators {
+	for _, v := range c.b.targets() {
 		if !skip[v] {
 			targets = append(targets, v)
 		}

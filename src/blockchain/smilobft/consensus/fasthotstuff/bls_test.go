@@ -347,47 +347,50 @@ func TestBLSAggQCRules(t *testing.T) {
 	certs := s.certsOf(0)
 
 	good := s.tcBLS(2, qc1, map[int]uint64{1: 1, 2: 0, 3: 0})
-	require.NoError(t, verifyTC(certs, vals, genesis, good))
+	require.NoError(t, verifyTC(certs, good))
 	require.Len(t, good.Groups, 2)
 
 	// the groups name round 1 and the QC of the TC is of round 0: below the group maximum
 	low := s.tcBLS(2, g, map[int]uint64{1: 1, 2: 0, 3: 0})
-	err := verifyTC(certs, vals, genesis, low)
+	err := verifyTC(certs, low)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, types.ErrInvalidFastHotStuffTC))
 	// the other way: a QC above every group
 	high := s.tcBLS(2, qc1, map[int]uint64{1: 0, 2: 0, 3: 0})
-	assert.Error(t, verifyTC(certs, vals, genesis, high), "the QC of the TC is not the highest of the groups")
+	assert.Error(t, verifyTC(certs, high), "the QC of the TC is not the highest of the groups")
 	// two validators are not a quorum of four, even with a valid aggregate for each
 	short := s.tcBLS(2, g, map[int]uint64{1: 0, 2: 0})
-	assert.Error(t, verifyTC(certs, vals, genesis, short))
+	assert.Error(t, verifyTC(certs, short))
 	// a group of another round than the aggregate was signed for
 	moved := s.tcBLS(2, qc1, map[int]uint64{1: 1, 2: 0, 3: 0})
 	moved.Groups[0].HighQCRound, moved.Groups[1].HighQCRound = moved.Groups[1].HighQCRound, moved.Groups[0].HighQCRound
-	assert.Error(t, verifyTC(certs, vals, genesis, moved), "groups out of order")
+	assert.Error(t, verifyTC(certs, moved), "groups out of order")
 	// entries as well as groups: the form of signatures in the form of aggregates
 	mixed := s.tcBLS(2, qc1, map[int]uint64{1: 1, 2: 0, 3: 0})
 	mixed.Entries = []types.FastHotStuffTimeout{{HighQCRound: 0, Sig: make([]byte, 65)}}
-	assert.Error(t, verifyTC(certs, vals, genesis, mixed))
+	assert.Error(t, verifyTC(certs, mixed))
 	// a QC with signatures and an aggregate
 	both := s.qcBLS(b1, 1, 1, 2, 3)
 	both.Sigs = [][]byte{make([]byte, 65)}
-	assert.Error(t, verifyQC(certs, vals, both))
+	assert.Error(t, verifyQC(certs, both))
 	// a QC with signatures on a chain of aggregates, and one with an aggregate on a chain of signatures
 	old := &types.FastHotStuffQC{Round: 1, Hash: b1.Hash()}
 	for _, i := range []int{1, 2, 3} {
 		old.Sigs = append(old.Sigs, mustSign(t, types.FastHotStuffVoteHash(1, b1.Hash()), s.h.hosts[i].key))
 	}
-	assert.Error(t, verifyQC(certs, vals, old))
-	assert.NoError(t, verifyQC(nil, vals, old))
-	assert.Error(t, verifyQC(nil, vals, qc1), "an aggregate on a chain of signatures")
-	assert.Error(t, verifyTC(nil, vals, genesis, good), "groups on a chain of signatures")
+	assert.Error(t, verifyQC(certs, old))
+	plain, err := jcert.New(vals, genesis, "fasthotstuff", testChainID, nil, common.Address{}, nil)
+	require.NoError(t, err)
+	plain.UseHashes(jcert.FastHotStuffHashes)
+	assert.NoError(t, verifyQC(plain, old))
+	assert.Error(t, verifyQC(plain, qc1), "an aggregate on a chain of signatures")
+	assert.Error(t, verifyTC(plain, good), "groups on a chain of signatures")
 
 	// the QC which the TC holds is checked too: the aggregate of the groups holds, the QC of the highest group does not
 	forgedQC := s.qcBLS(b1, 1, 1, 2, 3)
 	forgedQC.Agg = s.qcBLS(b1, 1, 0, 1, 2).Agg // an aggregate of other signers than the bitmap says
 	forged := s.tcBLS(2, forgedQC, map[int]uint64{1: 1, 2: 0, 3: 0})
-	err = verifyTC(certs, vals, genesis, forged)
+	err = verifyTC(certs, forged)
 	require.Error(t, err, "a TC whose QC does not hold")
 	assert.True(t, errors.Is(err, types.ErrInvalidFastHotStuffTC))
 }

@@ -265,12 +265,28 @@ func QuorumOf(set []common.Address) Holder {
 
 // signers checks a list of signatures over one hash: each from a distinct member of the set, and enough of them.
 func signersHold(set []common.Address, hash common.Hash, sigs [][]byte, min int, holds Holder) error {
+	return signersHoldWith(set, hash, sigs, min, holds, JolteonRecover)
+}
+
+// CertHashes are the functions which give what a vote and a timeout sign, and the signer of an ECDSA signature: the ones of the
+// engine whose certificates are checked (the engines of this family sign other hashes, so that a signature of one is not one of
+// another).
+type CertHashes struct {
+	Vote    func(round uint64, hash common.Hash) common.Hash
+	Timeout func(genesis common.Hash, round, highQCRound uint64) common.Hash
+	Recover func(hash common.Hash, sig []byte) (common.Address, error)
+}
+
+// JolteonCertHashes are the hashes of Jolteon and of chained HotStuff.
+var JolteonCertHashes = CertHashes{Vote: JolteonVoteHash, Timeout: JolteonTimeoutHash, Recover: JolteonRecover}
+
+func signersHoldWith(set []common.Address, hash common.Hash, sigs [][]byte, min int, holds Holder, recoverFn func(common.Hash, []byte) (common.Address, error)) error {
 	if len(sigs) < min || len(sigs) > len(set) {
 		return fmt.Errorf("%d signatures for %d validators", len(sigs), len(set))
 	}
 	seen := make(map[common.Address]bool, len(sigs))
 	for _, s := range sigs {
-		a, err := JolteonRecover(hash, s)
+		a, err := recoverFn(hash, s)
 		if err != nil {
 			return err
 		}
@@ -293,10 +309,15 @@ func (qc *JolteonQC) Verify(set []common.Address) error {
 // VerifyJoint is Verify for a set which is the union of the lists of a window, with the Holder of the window; min is the
 // number of signatures which every window needs at least (the smallest quorum), to refuse a short one before any recovery.
 func (qc *JolteonQC) VerifyJoint(set []common.Address, min int, holds Holder) error {
+	return qc.VerifyJointHashed(set, min, holds, JolteonCertHashes)
+}
+
+// VerifyJointHashed is VerifyJoint with the hashes of another engine of the family.
+func (qc *JolteonQC) VerifyJointHashed(set []common.Address, min int, holds Holder, h CertHashes) error {
 	if qc == nil || qc.Round == 0 || qc.Agg != nil || qc.Signers != nil {
 		return ErrInvalidQC
 	}
-	if err := signersHold(set, JolteonVoteHash(qc.Round, qc.Hash), qc.Sigs, min, holds); err != nil {
+	if err := signersHoldWith(set, h.Vote(qc.Round, qc.Hash), qc.Sigs, min, holds, h.Recover); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidQC, err)
 	}
 	return nil
@@ -341,6 +362,11 @@ func (tc *JolteonTC) Verify(set []common.Address, genesis common.Hash) error {
 // VerifyJoint is Verify for a set which is the union of the lists of a window, with the Holder of the window. It does not
 // check the QC which the TC holds (a QC of a block has the window of its block): see consensus/jcert.
 func (tc *JolteonTC) VerifyJoint(set []common.Address, min int, genesis common.Hash, holds Holder) error {
+	return tc.VerifyJointHashed(set, min, genesis, holds, JolteonCertHashes)
+}
+
+// VerifyJointHashed is VerifyJoint with the hashes of another engine of the family.
+func (tc *JolteonTC) VerifyJointHashed(set []common.Address, min int, genesis common.Hash, holds Holder, h CertHashes) error {
 	if tc == nil || tc.Round == 0 || tc.Groups != nil {
 		return ErrInvalidTC
 	}
@@ -352,7 +378,7 @@ func (tc *JolteonTC) VerifyJoint(set []common.Address, min int, genesis common.H
 		if e.HighQCRound >= tc.Round {
 			return fmt.Errorf("%w: a QC of round %d in a timeout of round %d", ErrInvalidTC, e.HighQCRound, tc.Round)
 		}
-		a, err := JolteonRecover(JolteonTimeoutHash(genesis, tc.Round, e.HighQCRound), e.Sig)
+		a, err := h.Recover(h.Timeout(genesis, tc.Round, e.HighQCRound), e.Sig)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalidTC, err)
 		}

@@ -92,6 +92,45 @@ type FastHotStuffExtra struct {
 	QC    *FastHotStuffQC `rlp:"nil"`
 	TC    *FastHotStuffTC `rlp:"nil"`
 	Seal  []byte
+	// The fields below are the validator votes of the chain (consensus/jvals), the same as the ones of the Jolteon extra: trailing
+	// and optional, so a header of a chain without votes encodes as before. They are nil when there is nothing to say: an empty
+	// slice which is not nil encodes as one more byte, and the header would not be canonical (CanonicalFastHotStuffExtra).
+	//
+	// Vote is the vote of the proposer to add or to drop a validator, with the BLS key and its proof of a validator to add on a
+	// chain with BLS certificates. Checkpoint is what the header of a checkpoint block says about the validators.
+	Vote       *ValidatorVote     `rlp:"nil,optional"`
+	Key        []byte             `rlp:"optional"`
+	Proof      []byte             `rlp:"optional"`
+	Checkpoint *JolteonCheckpoint `rlp:"nil,optional"`
+}
+
+// HasVoteFields tells whether the extra says anything about validator votes.
+func (e *FastHotStuffExtra) HasVoteFields() bool {
+	return e.Vote != nil || len(e.Key) != 0 || len(e.Proof) != 0 || e.Checkpoint != nil
+}
+
+// VotesView is the part of the extra which the validator votes read (consensus/jvals), as the extra of the chained engines has it.
+// It shares the slices and pointers of the extra and has no QC, TC or seal.
+func (e *FastHotStuffExtra) VotesView() *JolteonExtra {
+	return &JolteonExtra{Round: e.Round, Vote: e.Vote, Key: e.Key, Proof: e.Proof, Checkpoint: e.Checkpoint}
+}
+
+// CanonicalFastHotStuffExtra decodes the extra data of the header and checks that it is the one encoding of what it says: the seal
+// hash is made from the decoded fields, so a trailing byte which decodes to nothing (an empty string, an empty list) would give a
+// second header hash for the same signature.
+func CanonicalFastHotStuffExtra(h *Header) (*FastHotStuffExtra, error) {
+	extra, err := ExtractFastHotStuffExtra(h)
+	if err != nil {
+		return nil, err
+	}
+	again, err := rlp.EncodeToBytes(extra)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(again, h.Extra[BFTExtraVanity:]) {
+		return nil, ErrInvalidFastHotStuffExtra
+	}
+	return extra, nil
 }
 
 // ExtractFastHotStuffExtra decodes the FastHotStuffExtra of a header.

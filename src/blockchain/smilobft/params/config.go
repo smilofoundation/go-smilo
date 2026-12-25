@@ -1033,6 +1033,11 @@ type FastHotStuffConfig struct {
 	// (the QC and the AggQC) are BLS aggregates and not lists of signatures. A key and its proof for each validator, and no other.
 	// Nil: signatures.
 	BLSKeys map[common.Address]BLSKey `json:"bls-keys,omitempty"`
+	// ValidatorVoteBlock is the first block whose header may carry a validator vote (consensus/jvals), nil: never. With it the
+	// validators change by votes, at the checkpoint of every Epoch blocks, once the checkpoint is committed. Epoch is 0 for the
+	// default (30000), else at least 8.
+	ValidatorVoteBlock *big.Int `json:"validator-vote-block,omitempty"`
+	Epoch              uint64   `json:"epoch,omitempty"`
 }
 
 // Check refuses a config which cannot tolerate a fault (two or three validators) or lists an address twice, and keys of the
@@ -1050,6 +1055,9 @@ func (c *FastHotStuffConfig) Check() error {
 			return fmt.Errorf("fasthotstuff: the validator %s is listed twice", v.Hex())
 		}
 		seen[v] = true
+	}
+	if err := checkChainedVoting("fasthotstuff", len(c.Validators), c.ValidatorVoteBlock, c.Epoch); err != nil {
+		return err
 	}
 	return checkBLSKeys("fasthotstuff", c.Validators, c.BLSKeys)
 }
@@ -2180,7 +2188,7 @@ func checkChainedVoting(engine string, validators int, block *big.Int, epoch uin
 	return nil
 }
 
-// ChainedVoting is the validator voting of a Jolteon or chained HotStuff chain: the first block which may carry a vote (nil:
+// ChainedVoting is the validator voting of a Jolteon, chained HotStuff or Fast-HotStuff chain: the first block which may carry a vote (nil:
 // never) and the epoch (0: the default). It is not ValidatorVoting: the rules of a sealed chain (core/sealed_chain.go) are for
 // engines whose head is final, and the head of a chained engine can move to a sibling block.
 func (c *ChainConfig) ChainedVoting() (block *big.Int, epoch uint64, ok bool) {
@@ -2189,11 +2197,13 @@ func (c *ChainConfig) ChainedVoting() (block *big.Int, epoch uint64, ok bool) {
 		return c.Jolteon.ValidatorVoteBlock, c.Jolteon.Epoch, true
 	case c.ChainedHotStuff != nil:
 		return c.ChainedHotStuff.ValidatorVoteBlock, c.ChainedHotStuff.Epoch, true
+	case c.FastHotStuff != nil:
+		return c.FastHotStuff.ValidatorVoteBlock, c.FastHotStuff.Epoch, true
 	}
 	return nil, 0, false
 }
 
-// CheckChainedVotingChange refuses a change of the validator voting of Jolteon or chained HotStuff once the chain has blocks: the
+// CheckChainedVotingChange refuses a change of the validator voting of Jolteon, chained HotStuff or Fast-HotStuff once the chain has blocks: the
 // lists of the checkpoints come from it. Like the BLS keys it is a plain error: the node does not start.
 func (c *ChainConfig) CheckChainedVotingChange(newcfg *ChainConfig) error {
 	ob, oe, _ := c.ChainedVoting()
