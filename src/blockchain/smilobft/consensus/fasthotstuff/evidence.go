@@ -204,8 +204,17 @@ func (c *Core) sawBadProposalLocked(b *types.Block, cause error) {
 	if err != nil {
 		return
 	}
-	c.reportLocked(&jevid.Evidence{Kind: jevid.KindBadProposal, Round: round, Validators: []common.Address{signer},
-		Hashes: [2]common.Hash{h.Hash(), {}}, Headers: [2]hexutil.Bytes{enc, nil}})
+	ev := &jevid.Evidence{Kind: jevid.KindBadProposal, Round: round, Validators: []common.Address{signer},
+		Hashes: [2]common.Hash{h.Hash(), {}}, Headers: [2]hexutil.Bytes{enc, nil}}
+	// a proposal which was refused for a reason the checker cannot judge (the genesis certificate, a block it does not know) is no
+	// proof and no error: it is not logged as one
+	if err := ev.Check(c.resolver()); err != nil {
+		c.logger.Debug("A proposal was refused, but it is no proof against its leader", "round", round, "leader", signer)
+		return
+	}
+	if c.cfg.Evidence.Add(ev) {
+		c.logger.Error("A leader sealed a proposal whose proof does not hold (getEvidence)", "round", round, "validators", ev.Validators)
+	}
 }
 
 // sawProposalLocked compares a block which a leader sealed with the first one of its round. The block is not checked beyond its
@@ -283,6 +292,15 @@ func (c *Core) sawVoteLocked(from common.Address, v *voteMsg, w *Win) {
 			return
 		}
 	}
+	if c.altChecks[v.Round] >= altBudget {
+		return
+	}
+	c.altChecks[v.Round]++
+	// the signature is checked before a block is asked for: a vote which is not signed (or not by the validator it names) asks for nothing
+	signer, err := w.Certs.VoteSigner(v.Round, v.Hash, v.Sig, v.Signer)
+	if err != nil || !c.isAuthorIn(w, signer, from) {
+		return
+	}
 	// the block is one this node has, of the round the vote says
 	b := c.be.GetBlock(v.Hash)
 	if b == nil {
@@ -291,14 +309,6 @@ func (c *Core) sawVoteLocked(from common.Address, v *voteMsg, w *Win) {
 		return
 	}
 	if r, ok := blockRound(b); !ok || r != v.Round {
-		return
-	}
-	if c.altChecks[v.Round] >= altBudget {
-		return
-	}
-	c.altChecks[v.Round]++
-	signer, err := w.Certs.VoteSigner(v.Round, v.Hash, v.Sig, v.Signer)
-	if err != nil || !c.isAuthorIn(w, signer, from) {
 		return
 	}
 	prev := c.voted[v.Round][signer]

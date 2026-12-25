@@ -895,6 +895,10 @@ func (c *Core) Propose(b *types.Block) error {
 	if e.TC != nil && e.Round != e.TC.Round+1 {
 		return fmt.Errorf("fasthotstuff: the TC (round %d) is not the one of the round before the proposal (%d)", e.TC.Round, e.Round)
 	}
+	if !roundRuleHolds(e) {
+		// a block which the header rules refuse: sealed, it would be a proof against this validator (a bad proposal)
+		return fmt.Errorf("fasthotstuff: the round of the proposal (%d) does not follow from its QC (round %d) and its TC", e.Round, e.QC.Round)
+	}
 	if e.TC != nil && c.qcHigh.Round < e.TC.MaxHighQCRound() {
 		return fmt.Errorf("fasthotstuff: the QC of the leader (%d) is below the highest QC of the TC (%d)", c.qcHigh.Round, e.TC.MaxHighQCRound())
 	}

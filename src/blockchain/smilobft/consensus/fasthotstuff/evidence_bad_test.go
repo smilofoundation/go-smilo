@@ -75,11 +75,14 @@ func TestBadProposalQCOfASiblingOfTheParent(t *testing.T) {
 	s, store, blocks := badScene(t, false)
 	sibling := s.reblock(blocks[1], blocks[1].Time()+1)
 	s.propose(s.block(blocks[1], 3, s.qc(sibling, 2, s.quorum()...), nil))
-	var kinds []string
-	for _, e := range store.All() {
-		kinds = append(kinds, e.Kind)
+	var bad []*jevid.Evidence
+	for _, e := range s.kept(store) {
+		if e.Kind == jevid.KindBadProposal {
+			bad = append(bad, e)
+		}
 	}
-	assert.Contains(t, kinds, jevid.KindBadProposal)
+	require.Len(t, bad, 1)
+	assert.Equal(t, []common.Address{s.h.addrs[3]}, bad[0].Validators)
 }
 
 func TestBadProposalRoundDoesNotFollowTheQC(t *testing.T) {
@@ -370,4 +373,60 @@ func FuzzEvidenceCheck(f *testing.F) {
 			t.Fatalf("junk is evidence: %+v", e)
 		}
 	})
+}
+
+// The rule of the round of a proposal is the one of the header in the core as well: with a TC attached the round follows the TC, not the
+// QC. The header rules are off here, so only the core's own rule keeps the vote back (a proposal which StoreBlock would refuse is not
+// voted for before it is stored either).
+func TestNoVoteWhenTheRoundFollowsTheQCAndATCIsAttached(t *testing.T) {
+	s, _, blocks := badScene(t, false)
+	s.rec.noVerify = true
+	high := s.qc(blocks[1], 2, s.quorum()...)
+	old := s.tc(1, s.qc(s.h.genesis, 0), map[int]uint64{0: 0, 1: 0, 2: 0}) // a TC of round 1: it does not lead to round 3
+	s.propose(s.block(blocks[1], 3, high, old))
+	assert.Equal(t, uint64(2), s.lastVote(), "no vote for round 3 after the QC of round 2, with the TC of round 1")
+	s.propose(s.block(blocks[1], 3, high, nil))
+	assert.Equal(t, uint64(3), s.lastVote(), "the same block without the TC is voted for")
+}
+
+// An honest leader is never made to seal a block of a round which does not follow: Propose refuses it (it would be a proof against it).
+func TestProposeRefusesARoundWhichDoesNotFollow(t *testing.T) {
+	s, _, blocks := badScene(t, false)
+	qc2 := s.qc(blocks[1], 2, s.quorum()...)
+	s.c.mu.Lock()
+	s.c.round = 4 // the core leads round 4, and its highest QC is the one of round 2: no TC, the round does not follow the QC
+	s.c.qcHigh = qc2
+	s.c.mu.Unlock()
+	require.Equal(t, s.h.addrs[0], s.c.leader(4))
+	assert.Error(t, s.c.Propose(s.block(blocks[1], 4, qc2, nil)))
+	assert.Error(t, s.c.Propose(s.block(blocks[1], 3, qc2, nil)), "round 3 would follow, but it is not the round of the core")
+}
+
+// A vote which is not signed asks for no block, and it uses no more than its place in the budget of the round.
+func TestEvidenceUnsignedVoteAsksForNothing(t *testing.T) {
+	s, store := newEvScene(t, 4, false)
+	blocks := s.upTo(2)
+	require.Empty(t, store.All())
+	// validator 0 (the core) leads the rounds after round 3; it needs a vote counted in a round to compare with: the QC of round 2 was
+	// made by the core as the leader of round 3? use the round the core counts
+	s.c.mu.Lock()
+	round := s.c.round
+	s.c.voted[round] = map[common.Address]*ballot{s.h.addrs[1]: {hash: blocks[1].Hash(), sig: []byte{1}}}
+	s.c.mu.Unlock()
+	before := len(s.rec.take(msgGetBlock))
+	_ = before
+	junk := &voteMsg{Round: round, Hash: common.Hash{9}, Sig: make([]byte, 65), Signer: common.Address{}}
+	s.c.mu.Lock()
+	s.c.in = &inbound{from: s.h.addrs[2], payload: []byte{0}}
+	s.c.sawVoteLocked(s.h.addrs[2], junk, mustWin(t, s))
+	s.c.in = nil
+	asked := len(s.c.wanted)
+	s.c.mu.Unlock()
+	assert.Zero(t, asked, "an unsigned vote asked for a block")
+}
+
+func mustWin(t *testing.T, s *scene) *Win {
+	w, ok := s.c.wins.Of(s.h.genesis.Hash())
+	require.True(t, ok)
+	return w
 }
