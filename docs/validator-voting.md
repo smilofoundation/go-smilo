@@ -1,6 +1,6 @@
-# Changing the validators by vote (QBFT, HotStuff, Jolteon and chained HotStuff)
+# Changing the validators by vote (QBFT, HotStuff, Jolteon, chained HotStuff and Fast-HotStuff)
 
-**TLDR:** from the block `validator-vote-block` on, the validators of a `qbft`, `hotstuff`, `jolteon` or `chainedhotstuff` chain add and drop validators by votes in the block headers. More than half of the current validators are needed. Without that key the validators are the ones of the genesis, for ever. [Jolteon and chained HotStuff](#jolteon-and-chained-hotstuff) do it differently (checkpoints, one change an epoch, certificates which need two lists for a while): read that section for them, the rest of this page is for QBFT and HotStuff.
+**TLDR:** from the block `validator-vote-block` on, the validators of a `qbft`, `hotstuff`, `jolteon`, `chainedhotstuff` or `fasthotstuff` chain add and drop validators by votes in the block headers. More than half of the current validators are needed. Without that key the validators are the ones of the genesis, for ever. [Jolteon, chained HotStuff and Fast-HotStuff](#jolteon-and-chained-hotstuff) do it differently (checkpoints, one change an epoch, certificates which need two lists for a while): read that section for them, the rest of this page is for QBFT and HotStuff.
 
 ## Switch it on
 
@@ -61,13 +61,15 @@ From `validator-vote-block` on, a node never drops a block of its chain for a lo
 
 ## Jolteon and chained HotStuff
 
+**Fast-HotStuff (`fasthotstuff`, from `v1.17.11.45`) has the same rules and the same RPC under its own name (`fasthotstuff.propose`, ...) and the same two genesis keys in its `fasthotstuff` section.** Read "Jolteon" below as "Fast-HotStuff" with the 2-chain commit (two blocks of consecutive rounds), and "TC" as its AggQC (the groups of a chain with BLS keys, with their highest QC): it is checked against the list of the block after its highest QC as a TC is. The first timeout of a round goes to the leader of the next round only, the one of the list after the block of the sender's highest QC.
+
 **TLDR:** the same votes and the same RPC (`jolteon.propose`, `chainedhotstuff.propose`, ...), but the list of validators changes at a **checkpoint** header every `epoch` blocks, by at most one validator, and the change counts only once the checkpoint is committed. Until then a certificate needs a quorum of the old list **and** of the new one. It is a rule of the chain: every node of the network has to run a release which has it, and the keys are in the genesis from block 0.
 
 A validator which signed two blocks, or two votes, of a round is shown by `jolteon.getEvidence()` / `chainedhotstuff.getEvidence()` (see [evidence](jolteon.md#evidence-against-faulty-validators)); nothing is done to it by the chain, and these votes are how the others remove it.
 
 ### Switch it on
 
-In the `jolteon` or `chainedhotstuff` section of the genesis of a **new** chain:
+In the `jolteon`, `chainedhotstuff` or `fasthotstuff` section of the genesis of a **new** chain:
 
 ```
 "jolteon": { "validators": [...], "block-period": 1, "round-timeout": 2000, "validator-vote-block": 1, "epoch": 30000 }

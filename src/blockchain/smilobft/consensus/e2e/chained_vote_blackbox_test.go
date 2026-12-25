@@ -19,10 +19,14 @@ import (
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
-// The validators of the chained engines change by votes (validator-vote-block, epoch): Jolteon and chained HotStuff, with signatures
-// and with BLS certificates.
+// votingEngines are the engines whose validators change by votes: the chained ones, and Fast-HotStuff.
+var votingEngines = append(append([]chainedBLSEngine{}, chainedBLSEngines...),
+	chainedBLSEngine{"fasthotstuff", "fasthotstuff", func(v []common.Address, round uint64) common.Address { return v[round%uint64(len(v))] }, writeFastHotStuffGenesis})
+
+// The validators of the chained engines and of Fast-HotStuff change by votes (validator-vote-block, epoch): with signatures and with
+// BLS certificates.
 func TestChainedValidatorVotes(t *testing.T) {
-	for _, e := range chainedBLSEngines {
+	for _, e := range votingEngines {
 		for _, bls := range []bool{false, true} {
 			e, bls := e, bls
 			name := e.name
@@ -104,7 +108,7 @@ func testChainedValidatorVotes(t *testing.T, e chainedBLSEngine, bls bool) {
 		}
 		for number := head - 12; number <= head; number++ {
 			h := headerOf(t, of[0], number)
-			x, err := types.ExtractJolteonExtra(h)
+			x, err := types.ExtractJolteonExtra(h) // the vote fields are the same in the extra of Fast-HotStuff
 			if err != nil {
 				continue
 			}
@@ -181,5 +185,7 @@ func testChainedValidatorVotes(t *testing.T, e chainedBLSEngine, bls bool) {
 		require.NotNil(t, extra.QC)
 		require.Equal(t, header.Hash(), headerOf(t, fifth, number).Hash(), "the node which was voted out follows the chain")
 	}
-	requireNoEvidence(t, e.name, alive) // validators were added and dropped, a validator was down: nobody signed two things
+	if e.name != "fasthotstuff" { // Fast-HotStuff has no evidence yet
+		requireNoEvidence(t, e.name, alive) // validators were added and dropped, a validator was down: nobody signed two things
+	}
 }

@@ -115,7 +115,12 @@ func winOf(t *testing.T, s *scene, lists ...[]int) *Win {
 
 // newWinScene is a network of five with the core of the validator me on the windows of the stub: first, every block has the window w.
 func newWinScene(t *testing.T, me int, w func(s *scene) *Win, opts ...func(*Config)) (*scene, *stubWins) {
-	h := newNetwork(t, 5)
+	return newWinSceneOf(t, 5, me, w, opts...)
+}
+
+// newWinSceneOf is newWinScene on a network of n validators.
+func newWinSceneOf(t *testing.T, n, me int, w func(s *scene) *Win, opts ...func(*Config)) (*scene, *stubWins) {
+	h := newNetwork(t, n)
 	h.hosts[me].noVerify = true // the header rules are not what is tested here
 	rec := &recorder{fakeHost: h.hosts[me]}
 	s := &scene{t: t, h: h, rec: rec, byRound: map[uint64]*types.Block{0: h.genesis}}

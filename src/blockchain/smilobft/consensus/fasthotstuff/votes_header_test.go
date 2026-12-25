@@ -577,3 +577,73 @@ func TestVotesBadCheckpointInABatch(t *testing.T) {
 		}
 	}
 }
+
+// A window of one list (the genesis' validators, before any change) takes what the certifier of the genesis makes, and the other way
+// round: a chain which has votes has the same certificates as one which has not, in the form with signatures and with BLS keys (the
+// label of the BLS domain and the hashes are the engine's in both).
+func TestWindowOfTheGenesisListIsTheCertifierOfTheGenesis(t *testing.T) {
+	for _, bls := range []bool{false, true} {
+		n := newVoteNetOpts(t, true, bls)
+		g := n.genesis.Hash()
+		win, err := n.b.window(g, n.b.sets.Genesis().Window())
+		require.NoError(t, err)
+		keys := n.cfg.FastHotStuff.BLSKeys
+		certOf := func(i int) *jcert.Certifier {
+			c, err := jcert.New(n.vals, g, "fasthotstuff", big.NewInt(1337), keys, n.vals[i], n.secrets[n.vals[i]])
+			require.NoError(t, err)
+			return c.UseHashes(jcert.FastHotStuffHashes)
+		}
+		hash := common.HexToHash("0xabc")
+		// a QC made by the certifier of the genesis is checked by the window
+		votes := map[common.Address][]byte{}
+		for i := 0; i < 3; i++ {
+			c := certOf(i)
+			if bls {
+				votes[n.vals[i]] = c.SignVote(5, hash)
+			} else {
+				sig, err := crypto.Sign(types.FastHotStuffVoteHash(5, hash).Bytes(), n.keys[n.vals[i]])
+				require.NoError(t, err)
+				votes[n.vals[i]] = sig
+			}
+		}
+		qc, err := certOf(0).BuildQC(5, hash, votes)
+		require.NoError(t, err)
+		require.NoError(t, win.Certs.VerifyQC(qc), "bls=%v: a QC of the certifier of the genesis, in the window", bls)
+		// a QC of the window is checked by the certifier of the genesis
+		back, err := win.Certs.BuildQC(5, hash, votes)
+		require.NoError(t, err)
+		require.NoError(t, certOf(0).VerifyQC(back), "bls=%v", bls)
+		// the same for a TC
+		var ts []jcert.Timeout
+		for i := 0; i < 3; i++ {
+			var sig []byte
+			if bls {
+				sig = certOf(i).SignTimeout(9, 0)
+			} else {
+				var err error
+				sig, err = crypto.Sign(types.FastHotStuffTimeoutHash(g, 9, 0).Bytes(), n.keys[n.vals[i]])
+				require.NoError(t, err)
+			}
+			ts = append(ts, jcert.Timeout{Signer: n.vals[i], HighQCRound: 0, Sig: sig})
+		}
+		genesisQC := &types.FastHotStuffQC{Hash: g}
+		tc, err := certOf(0).BuildTC(9, ts, genesisQC.AsJolteon())
+		require.NoError(t, err)
+		require.NoError(t, win.Certs.VerifyTC(tc), "bls=%v: a TC of the certifier of the genesis, in the window", bls)
+		tc2, err := win.Certs.BuildTC(9, ts, genesisQC.AsJolteon())
+		require.NoError(t, err)
+		require.NoError(t, certOf(0).VerifyTC(tc2), "bls=%v", bls)
+		// and what is signed for Jolteon is not accepted by either
+		if !bls {
+			jv := map[common.Address][]byte{}
+			for i := 0; i < 3; i++ {
+				jsig, err := crypto.Sign(types.JolteonVoteHash(5, hash).Bytes(), n.keys[n.vals[i]])
+				require.NoError(t, err)
+				jv[n.vals[i]] = jsig
+			}
+			jq, err := certOf(0).BuildQC(5, hash, jv)
+			require.NoError(t, err)
+			require.Error(t, win.Certs.VerifyQC(jq), "three valid signatures of the other engine's hash")
+		}
+	}
+}
