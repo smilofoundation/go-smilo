@@ -124,10 +124,10 @@ func writePoWGenesisWithID(t *testing.T, dir string, nodes []*node, classic bool
 			"eip3529Block": 5, "eip3541Block": 5, "eip3651Block": 8, "eip3855Block": 8, "eip3860Block": 8,
 		}}
 	}
-	difficulty := "0x400000"
-	if classic {
-		difficulty = "0x40000" // the machine which runs the test may be busy: the blocks must come in seconds
-	}
+	// 0x40000 (the lowest the rules of Ethereum allow is 0x20000): the machine which runs the test may be busy, and the blocks must come in
+	// seconds. With 0x400000 TestPoWNetwork took 44 seconds on a laptop and 84 and 99 seconds on a CI runner, for a wait of 90 seconds for
+	// block 6 (once it failed at block 5, with blocks of 8 to 18 seconds before it); with 0x40000 it takes 13 to 15 seconds on the laptop.
+	difficulty := "0x40000"
 	writeJSON(t, path, map[string]interface{}{
 		"config":     config,
 		"difficulty": difficulty,

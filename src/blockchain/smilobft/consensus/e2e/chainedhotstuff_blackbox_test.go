@@ -88,6 +88,7 @@ func TestChainedHotStuffLivenessAndSafety(t *testing.T) {
 	}
 	before := finalized()
 	waitForBlock(t, alive, head+12)
+	requireNoEvidence(t, "chainedhotstuff", alive) // the rounds of the stopped validator timed out: nobody signed two things
 	require.Greater(t, finalized(), before, "no block is committed with a validator down")
 
 	stopNode(1)
