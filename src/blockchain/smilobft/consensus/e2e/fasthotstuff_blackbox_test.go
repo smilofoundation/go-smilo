@@ -64,6 +64,7 @@ func TestFastHotStuffNetwork(t *testing.T) {
 	require.NoError(t, nodes[0].client.Call(&finalized, "eth_getBlockByNumber", "finalized", false))
 	require.NotNil(t, finalized.Number, "the node has a finalized block")
 	require.Greater(t, finalized.Number.ToInt().Int64(), int64(5))
+	requireNoEvidence(t, "fasthotstuff", nodes) // a healthy chain: nobody signed two things, and every proposal held
 }
 
 // With one validator down (three of four are a quorum) the chain goes on, through the rounds which it would have led.
@@ -79,6 +80,7 @@ func TestFastHotStuffLivenessAndSafety(t *testing.T) {
 	head, err := blockNumber(alive[0].client)
 	require.NoError(t, err)
 	waitForBlock(t, alive, head+5)
+	requireNoEvidence(t, "fasthotstuff", alive) // the rounds of the stopped validator timed out, with AggQCs: nobody signed two things
 
 	stopNode(1)
 	alive = nodes[2:]

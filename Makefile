@@ -49,10 +49,10 @@ test-e2e: ## Run a tendermint network with blackbox, using real processes (all o
 	TEST_MODE=blackbox go test -v -count=1 -timeout 240m ./src/blockchain/smilobft/consensus/e2e/
 
 # the same tests in parts, which CI runs as jobs: the live tests of ZBFT stage B (real proofs, several terms, hours together), the other ZBFT tests
-# (about 40 minutes), the validator which loses its vault on every engine, a faulty validator of the two HotStuff engines, and the rest (it was 104 of
+# (about 40 minutes), the validator which loses its vault on every engine, a faulty validator of the two HotStuff engines and of Jolteon, Chained HotStuff and Fast-HotStuff, and the rest (it was 104 of
 # 105 minutes before the ZBFT tests left it)
 test-e2e-main: ## the e2e tests except those of the targets below
-	TEST_MODE=blackbox go test -v -count=1 -timeout 105m -skip '^(TestZBFT|TestAValidatorWhichLosesItsVault|TestHotStuffFaultyValidator|TestChainedEquivocationEvidence)' ./src/blockchain/smilobft/consensus/e2e/
+	TEST_MODE=blackbox go test -v -count=1 -timeout 105m -skip '^(TestZBFT|TestAValidatorWhichLosesItsVault|TestHotStuffFaultyValidator|TestChainedEquivocationEvidence|TestFastHotStuffBadProposalEvidence)' ./src/blockchain/smilobft/consensus/e2e/
 
 test-e2e-zbft: ## the e2e tests of ZBFT except those of stage B
 	TEST_MODE=blackbox go test -v -count=1 -timeout 90m -run '^TestZBFT' -skip '^TestZBFTStageB' ./src/blockchain/smilobft/consensus/e2e/
@@ -64,7 +64,7 @@ test-e2e-vault: ## the e2e test of a validator which loses its vault, on every e
 	TEST_MODE=blackbox go test -v -count=1 -timeout 45m -run '^TestAValidatorWhichLosesItsVault' ./src/blockchain/smilobft/consensus/e2e/
 
 test-e2e-faulty: ## the e2e tests of a validator of hotstuff, chainedhotstuff or jolteon which is faulty (a geth built with the tag faulty)
-	TEST_MODE=blackbox go test -v -count=1 -timeout 60m -run '^(TestHotStuffFaultyValidator|TestChainedEquivocationEvidence)' ./src/blockchain/smilobft/consensus/e2e/
+	TEST_MODE=blackbox go test -v -count=1 -timeout 60m -run '^(TestHotStuffFaultyValidator|TestChainedEquivocationEvidence|TestFastHotStuffBadProposalEvidence)' ./src/blockchain/smilobft/consensus/e2e/
 
 test-all: clean
 	$(foreach pkg,$(PACKAGES),\
