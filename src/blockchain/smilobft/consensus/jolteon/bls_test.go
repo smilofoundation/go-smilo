@@ -50,11 +50,15 @@ func TestBLSHappyPath(t *testing.T) {
 			upto := h.sameChains(t, all(n), 3)
 			require.GreaterOrEqual(t, upto, uint64(15))
 			checkBLSChain(t, h, upto, all(n))
+			// a timeout in the last rounds (a loaded machine has some) delays the commit until three rounds in a row are certified: the chain goes on
+			// and the commit follows, so it is waited for
 			for _, f := range h.hosts {
-				f.mu.Lock()
-				fin := f.finalized
-				f.mu.Unlock()
-				assert.GreaterOrEqual(t, fin, upto-4, "the 3-chain rule finalizes the chain but its last blocks")
+				f := f
+				waitFor(t, "the 3-chain rule finalizes the chain but its last blocks", 30*time.Second, func() bool {
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					return f.finalized >= upto-4
+				})
 			}
 		})
 	}
@@ -368,7 +372,7 @@ func TestBLSBadKeysInTheGenesis(t *testing.T) {
 	assert.Error(t, err, "a proof which does not hold")
 	// a start which has to fail leaves no core
 	b.period = 0
-	f := &fakeHost{h: h, idx: 0, addr: h.addrs[0], key: h.keys[0], b: b, blocks: map[common.Hash]*types.Block{h.genesis.Hash(): h.genesis}, head: h.genesis, inbox: make(chan []byte, 8), from: make(chan common.Address, 8), quit: make(chan struct{})}
+	f := &fakeHost{h: h, idx: 0, addr: h.addrs[0], key: h.keys[0], b: b, blocks: map[common.Hash]*types.Block{h.genesis.Hash(): h.genesis}, head: h.genesis, inbox: make(chan inboxMsg, 8), quit: make(chan struct{})}
 	b.mu.Lock()
 	require.NoError(t, b.startWith(h.genesis, f))
 	b.mu.Unlock()

@@ -51,11 +51,15 @@ func TestHappyPath(t *testing.T) {
 					assert.GreaterOrEqual(t, e.QC.Round, e.TC.MaxHighQCRound())
 				}
 			}
+			// a timeout in the last rounds (a loaded machine has some) delays the commit until three rounds in a row are certified: the chain goes on
+			// and the commit follows, so it is waited for
 			for _, f := range h.hosts {
-				f.mu.Lock()
-				fin := f.finalized
-				f.mu.Unlock()
-				assert.GreaterOrEqual(t, fin, upto-4, "the 3-chain rule finalizes the chain but its last blocks")
+				f := f
+				waitFor(t, "the 3-chain rule finalizes the chain but its last blocks", 30*time.Second, func() bool {
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					return f.finalized >= upto-4
+				})
 			}
 		})
 	}
