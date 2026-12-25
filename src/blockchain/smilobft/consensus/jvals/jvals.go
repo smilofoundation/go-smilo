@@ -220,6 +220,9 @@ func New(cfg Config) *Sets {
 	return &Sets{cfg: cfg, epoch: epoch, first: first, anchor: anchor, states: states, candidates: map[common.Address]candidate{}}
 }
 
+// Depth is the number of consecutive rounds which commit a checkpoint: 2, or 3 for chained HotStuff.
+func (s *Sets) Depth() int { return s.cfg.Depth }
+
 // Configured tells whether the chain has validator votes.
 func (s *Sets) Configured() bool { return s.cfg.Block != 0 }
 

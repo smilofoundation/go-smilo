@@ -1,6 +1,11 @@
 package fasthotstuff
 
 import (
+	"math/big"
+
+	"github.com/ethereum/go-ethereum/common"
+
+	"go-smilo/src/blockchain/smilobft/params"
 	"time"
 
 	"github.com/ethereum/go-ethereum/rlp"
@@ -180,4 +185,173 @@ func TestWindowTCFallsBackToALowerQC(t *testing.T) {
 	s.c.mu.Unlock()
 	require.NotNil(t, tc)
 	assert.Equal(t, uint64(1), tc.HighQC.Round, "the lower QC")
+}
+
+// A proposal whose parent is on a branch which the final block left is not voted for, though the QC of that parent was taken
+// before the final block moved: the guard of the proposal is its own, the guard of the QC does not stand in for it.
+func TestWindowProposalOnACutBranchIsNotVotedFor(t *testing.T) {
+	s, stub := newWinScene(t, 0, func(s *scene) *Win { return winOf(t, s, oldList) })
+	b1 := s.block(s.h.genesis, 1, s.qc(s.h.genesis, 0), nil)
+	s.propose(b1)
+	s.votes()
+	q1 := s.qc(b1, 1, 1, 2, 3)
+	s.feed(1, msgTimeout, s.timeoutOf(1, 2, q1)) // the QC of b1 is taken
+	require.Equal(t, uint64(1), s.c.Snapshot().QCHigh.Round)
+	require.Equal(t, uint64(2), s.round())
+	stub.mu.Lock()
+	stub.cut[b1.Hash()] = true
+	stub.mu.Unlock()
+	b2 := s.block(b1, 2, q1, nil)
+	s.propose(b2)
+	assert.Empty(t, s.votes(), "no vote for a block of a branch which the final block left")
+}
+
+// The vote for a block goes to the leader of the next round chosen from the validators after that block, not after the block of
+// qc_high: the block here is the first with the new list, so the leader of the round after it is the one of the new list.
+func TestWindowVoteGoesToTheLeaderAfterTheBlockVotedFor(t *testing.T) {
+	var old, fresh *Win
+	s, stub := newWinScene(t, 1, func(s *scene) *Win {
+		old = winOf(t, s, oldList)
+		fresh = winOf(t, s, newList)
+		return old
+	})
+	q := []int{0, 1, 2, 3}
+	b1 := s.block(s.h.genesis, 1, s.qc(s.h.genesis, 0), nil)
+	s.propose(b1)
+	b2 := s.block(b1, 2, s.qc(b1, 1, q...), nil)
+	s.propose(b2)
+	s.rec.take(msgVote)
+	b3 := s.block(b2, 3, s.qc(b2, 2, q...), nil)
+	stub.name(b3.Hash(), old, fresh)
+	s.propose(b3)
+	sent := s.rec.take(msgVote)
+	require.Len(t, sent, 1)
+	assert.Equal(t, s.h.addrs[4], sent[0].to, "round 4 of the new list of five is led by validator 4, of the old list by validator 0")
+}
+
+// A vote is judged by the window of its block, and only the leader of the next round after that block counts it: here the block
+// has the old list of four (three votes are a quorum) and the new list leads after it, so the leader is this validator, which is in
+// the new list only.
+func TestWindowVoteIsCountedByTheLeaderAfterTheBlockAndJudgedByItsWindow(t *testing.T) {
+	var old, fresh *Win
+	s, stub := newWinScene(t, 4, func(s *scene) *Win {
+		old = winOf(t, s, oldList)
+		fresh = winOf(t, s, newList)
+		return old
+	})
+	stub.mu.Lock()
+	stub.head = fresh
+	stub.mu.Unlock()
+	q := []int{0, 1, 2, 3}
+	b1 := s.block(s.h.genesis, 1, s.qc(s.h.genesis, 0), nil)
+	s.propose(b1)
+	b2 := s.block(b1, 2, s.qc(b1, 1, q...), nil)
+	s.propose(b2)
+	b3 := s.block(b2, 3, s.qc(b2, 2, q...), nil)
+	stub.name(b3.Hash(), old, fresh)
+	s.propose(b3)
+	require.Equal(t, s.h.addrs[4], s.c.leaderAfter(b3.Hash(), 4))
+	for _, i := range []int{0, 1, 2} {
+		s.feed(i, msgVote, s.voteOf(i, 3, b3))
+	}
+	assert.Equal(t, uint64(3), s.c.Snapshot().QCHigh.Round, "three votes of the four of the old list make the QC of the block")
+}
+
+// A proposal is checked against the validators after its parent: the leader of round 4 after a block which has the new list is
+// validator 4, though the block before it had the old list (validator 0).
+func TestWindowProposalLeaderComesFromTheWindowAfterTheParent(t *testing.T) {
+	var old, fresh *Win
+	s, stub := newWinScene(t, 2, func(s *scene) *Win {
+		old = winOf(t, s, oldList)
+		fresh = winOf(t, s, newList)
+		return old
+	})
+	q := []int{0, 1, 2, 3}
+	b1 := s.block(s.h.genesis, 1, s.qc(s.h.genesis, 0), nil)
+	s.propose(b1)
+	b2 := s.block(b1, 2, s.qc(b1, 1, q...), nil)
+	s.propose(b2)
+	b3 := s.block(b2, 3, s.qc(b2, 2, q...), nil)
+	stub.name(b3.Hash(), old, fresh)
+	s.propose(b3)
+	s.rec.take(msgVote)
+	stub.mu.Lock()
+	stub.head = fresh // the head has the new list: its leader is a peer
+	stub.mu.Unlock()
+	b4 := s.block(b3, 4, s.qc(b3, 3, q...), nil) // signed by validator 4
+	s.propose(b4)
+	assert.Len(t, s.rec.take(msgVote), 1, "the proposal of the leader of the window after its parent is voted for")
+}
+
+// A vote is judged by the window of its block (the validators which could vote for it), not by the window after it: a block of
+// five which is followed by a list of two needs four votes of the five, and the two of the list after it are not a quorum.
+func TestWindowVoteIsJudgedByTheWindowOfItsBlock(t *testing.T) {
+	var five, two *Win
+	s, stub := newWinScene(t, 0, func(s *scene) *Win {
+		five = winOf(t, s, newList)
+		two = winOf(t, s, []int{0, 1})
+		return five
+	})
+	q := []int{0, 1, 2, 3}
+	b1 := s.block(s.h.genesis, 1, s.qc(s.h.genesis, 0), nil)
+	s.propose(b1)
+	b2 := s.block(b1, 2, s.qc(b1, 1, q...), nil)
+	s.propose(b2)
+	b3 := s.block(b2, 3, s.qc(b2, 2, q...), nil)
+	stub.name(b3.Hash(), five, two) // the leader of round 4 after it is validator 0 (this one): 4 mod 2
+	s.propose(b3)
+	require.Equal(t, s.h.addrs[0], s.c.leaderAfter(b3.Hash(), 4))
+	// this validator's own vote for b3 is handled by a goroutine: wait until it is counted
+	require.Eventually(t, func() bool {
+		s.c.mu.Lock()
+		defer s.c.mu.Unlock()
+		for _, set := range s.c.votes {
+			if _, ok := set[s.h.addrs[0]]; ok {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, time.Millisecond)
+	s.feed(1, msgVote, s.voteOf(1, 3, b3))
+	assert.Equal(t, uint64(2), s.c.Snapshot().QCHigh.Round, "two votes, both of the list after the block, of five: not a quorum")
+	s.feed(2, msgVote, s.voteOf(2, 3, b3))
+	assert.Equal(t, uint64(2), s.c.Snapshot().QCHigh.Round, "three of five")
+	s.feed(3, msgVote, s.voteOf(3, 3, b3))
+	assert.Equal(t, uint64(3), s.c.Snapshot().QCHigh.Round, "four of five are a quorum, one of them not in the list after the block")
+}
+
+// A timeout which names a lower QC counts for the TC of a higher one only if its validator is in the window of that higher QC: a
+// validator of the list before a change (it timed out with the QC of the block before the checkpoint) is not in the TC of the list
+// after it, and a TC which had its entry would be refused by every other node (and the core would have cached it as checked).
+func TestWindowTCHasOnlyTheValidatorsOfItsWindow(t *testing.T) {
+	var five, four *Win
+	s, stub := newWinScene(t, 0, func(s *scene) *Win {
+		five = winOf(t, s, newList)
+		four = winOf(t, s, oldList)
+		return five
+	})
+	q := []int{0, 1, 2, 3}
+	b1 := s.block(s.h.genesis, 1, s.qc(s.h.genesis, 0), nil)
+	s.propose(b1)
+	b2 := s.block(b1, 2, s.qc(b1, 1, q...), nil)
+	stub.name(b2.Hash(), five, four) // the list after b2 is the four: validator 4 is gone
+	s.propose(b2)
+	q1, q2 := s.qc(b1, 1, q...), s.qc(b2, 2, q...)
+	s.feed(4, msgTimeout, s.timeoutOf(4, 3, q1)) // validator 4 timed out with the QC of b1, whose list has it
+	s.feed(1, msgTimeout, s.timeoutOf(1, 3, q2)) // f+1: this validator times out too, with the QC of b2
+	s.feed(2, msgTimeout, s.timeoutOf(2, 3, q2))
+	s.c.mu.Lock()
+	tc := s.c.tcLast
+	s.c.mu.Unlock()
+	require.NotNil(t, tc, "three of the four after b2 timed out")
+	assert.Equal(t, uint64(2), tc.HighQC.Round)
+	assert.NoError(t, verifyTCOnly(four.Certs, tc), "the TC is valid for the list after the block of its highest QC: it has no entry of validator 4")
+}
+
+// Fast-HotStuff commits by the 2-chain rule: a checkpoint is committed by two blocks of consecutive rounds above it (the three of
+// chained HotStuff would let a list stay pending a block longer than the engine commits).
+func TestVotesCheckpointIsCommittedByTwoRounds(t *testing.T) {
+	sets := newSets(&params.FastHotStuffConfig{Validators: make([]common.Address, 4), ValidatorVoteBlock: big.NewInt(1), Epoch: 8}, big.NewInt(1337))
+	require.NotNil(t, sets)
+	assert.Equal(t, 2, sets.Depth())
 }

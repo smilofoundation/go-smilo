@@ -647,3 +647,101 @@ func TestWindowOfTheGenesisListIsTheCertifierOfTheGenesis(t *testing.T) {
 		}
 	}
 }
+
+// A TC in a header on the block which is followed by a change of the list: the timeouts are checked against the list after that
+// block (a drop of validator 3 is committed by its child), its highest QC against the window of the block itself (both lists).
+// Three of the four validators which stay are a TC of the list after, and not a quorum of the five before; a QC of four of the
+// five before, one of them the validator which is dropped, is a QC of the window of the block and not of the list after it.
+func TestVotesTCOnTheBlockBeforeAChangeOfTheList(t *testing.T) {
+	n := newVoteNet(t, true)
+	dropped := n.vals[3]
+	parent, round := n.genesis, uint64(0)
+	next := func(vote *types.ValidatorVote) *types.Block {
+		b := n.block(parent, round, round+1, vote, nil)
+		require.NoError(t, n.insert(b), "block %d", b.NumberU64())
+		parent, round = b, round+1
+		return b
+	}
+	// the fifth validator joins and its list is in effect alone
+	next(nil)
+	for i := 0; i < 6 && n.stateOf(parent).Delta == nil; i++ {
+		next(addVote(n.joiner))
+	}
+	require.NotNil(t, n.stateOf(parent).Delta)
+	for i := 0; i < 60 && !(n.stateOf(parent).Latest().Has(n.joiner) && len(n.stateOf(parent).Window()) == 1); i++ {
+		next(nil)
+	}
+	require.True(t, n.stateOf(parent).Latest().Has(n.joiner) && len(n.stateOf(parent).Window()) == 1, "the list of five is in effect")
+	// the others vote it out, and the blocks go on until the block whose child commits the drop
+	dropVote := &types.ValidatorVote{RecipientAddress: dropped, VoteType: types.QBFTDropVote}
+	var c *types.Block
+	var cRound uint64
+	for i := 0; i < 80 && c == nil; i++ {
+		var vote *types.ValidatorVote
+		if n.leader(parent, round+1) != dropped {
+			vote = dropVote
+		}
+		b := next(vote)
+		st := n.stateOf(b)
+		if len(st.Window()) == 2 && len(n.b.sets.Preview(st, st.Rounds[0]+1).Window()) == 1 {
+			c, cRound = b, round
+		}
+	}
+	require.NotNil(t, c, "a block whose child commits the change of the list")
+	of := n.stateOf(c).Window()
+	after := n.b.sets.Preview(n.stateOf(c), n.stateOf(c).Rounds[0]+1).Window()
+	require.Len(t, jvals.Union(of), 5)
+	require.Len(t, jvals.Union(after), 4)
+	require.NotContains(t, jvals.Union(after), dropped)
+
+	genesis := n.genesis.Hash()
+	afterWin, err := n.b.window(genesis, after)
+	require.NoError(t, err)
+	ofWin, err := n.b.window(genesis, of)
+	require.NoError(t, err)
+	var stay []common.Address
+	for _, a := range jvals.Union(after) {
+		stay = append(stay, a)
+	}
+	qcOf := func(signers []common.Address) *types.FastHotStuffQC {
+		set := map[common.Address][]byte{}
+		for _, a := range signers {
+			sig, err := crypto.Sign(types.FastHotStuffVoteHash(cRound, c.Hash()).Bytes(), n.keys[a])
+			require.NoError(t, err)
+			set[a] = sig
+		}
+		jq, err := ofWin.Certs.BuildQC(cRound, c.Hash(), set)
+		require.NoError(t, err)
+		return types.FastHotStuffQCOf(jq)
+	}
+	tcWith := func(certs *jcert.Certifier, high *types.FastHotStuffQC, signers []common.Address) *types.FastHotStuffTC {
+		var ts []jcert.Timeout
+		for _, a := range signers {
+			sig, err := crypto.Sign(types.FastHotStuffTimeoutHash(genesis, cRound+1, cRound).Bytes(), n.keys[a])
+			require.NoError(t, err)
+			ts = append(ts, jcert.Timeout{Signer: a, HighQCRound: cRound, Sig: sig})
+		}
+		jt, err := certs.BuildTC(cRound+1, ts, high.AsJolteon())
+		require.NoError(t, err)
+		tc := types.FastHotStuffTCOf(jt)
+		tc.HighQC = high
+		return tc
+	}
+	tcOn := func(high *types.FastHotStuffQC, signers []common.Address) *types.FastHotStuffTC {
+		return tcWith(afterWin.Certs, high, signers)
+	}
+	withTC := func(tc *types.FastHotStuffTC) *types.Block {
+		return n.block(c, cRound, cRound+2, nil, func(e *types.FastHotStuffExtra) { e.TC = tc })
+	}
+	// four of the five before sign the QC of the block, the dropped validator among them: a QC of the window of the block
+	high := qcOf(append(append([]common.Address{}, stay[:3]...), dropped))
+	require.NoError(t, verifyQC(ofWin.Certs, high))
+	require.Error(t, verifyQC(afterWin.Certs, high), "the dropped validator is no validator of the list after the block")
+	require.Error(t, verifyTCOnly(ofWin.Certs, tcOn(high, stay[:3])), "three are not a quorum of the five before the change")
+	require.NoError(t, verifyTCOnly(afterWin.Certs, tcOn(high, stay[:3])), "and are one of the four after it")
+
+	require.NoError(t, n.insert(withTC(tcOn(high, stay[:3]))), "a TC of three of the four after the block, on a QC of the window of the block")
+	// the dropped validator's timeout is no timeout of the list after the block, and two are too few
+	require.Error(t, n.insert(withTC(tcOn(high, stay[:2]))), "two of four")
+	require.Error(t, n.insert(withTC(tcWith(ofWin.Certs, high, []common.Address{stay[0], stay[1], dropped}))), "a timeout of the dropped validator")
+}

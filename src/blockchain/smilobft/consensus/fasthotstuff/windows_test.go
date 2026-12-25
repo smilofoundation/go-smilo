@@ -30,7 +30,9 @@ type stubWins struct {
 	cut   map[common.Hash]bool // the blocks which are not the final block or its descendants
 	// what a block stored by the core gets, nil for nothing
 	storedOf, storedAfter *Win
-	clock                 time.Time
+	// the windows of a block which a test names: what the core stores of it gets these, whatever else is stored
+	named map[common.Hash][2]*Win
+	clock time.Time
 }
 
 func (s *stubWins) now() time.Time {
@@ -47,6 +49,16 @@ func (s *stubWins) advance(d time.Duration) {
 
 func newStubWins(genesis common.Hash, w *Win) *stubWins {
 	return &stubWins{of: map[common.Hash]*Win{genesis: w}, after: map[common.Hash]*Win{genesis: w}, head: w, cut: map[common.Hash]bool{}, clock: time.Unix(1_700_000_000, 0)}
+}
+
+// name says what the core learns of the block when it stores it (and only then: the other blocks keep what they have).
+func (s *stubWins) name(hash common.Hash, of, after *Win) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.named == nil {
+		s.named = map[common.Hash][2]*Win{}
+	}
+	s.named[hash] = [2]*Win{of, after}
 }
 
 func (s *stubWins) learn(hash common.Hash, of, after *Win) {
@@ -90,6 +102,9 @@ func (w *winHost) StoreBlock(b *types.Block) error {
 	}
 	w.stubWins.mu.Lock()
 	of, after := w.storedOf, w.storedAfter
+	if n, ok := w.named[b.Hash()]; ok {
+		of, after = n[0], n[1]
+	}
 	w.stubWins.mu.Unlock()
 	if of != nil {
 		w.learn(b.Hash(), of, after)
