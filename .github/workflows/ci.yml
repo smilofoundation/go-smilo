@@ -103,8 +103,9 @@ jobs:
       - name: End to end test of a lost vault
         run: make test-e2e-vault
 
-  # a validator of hotstuff or chainedhotstuff which is faulty in one way (silent leader, withheld votes, invalid proposal, stale certificate), on
-  # real processes of a geth built with the tag faulty: a network for each engine and fault
+  # a validator of hotstuff or chainedhotstuff which is faulty in one way (silent leader, withheld votes, invalid proposal, stale certificate), and
+  # a leader of jolteon or chainedhotstuff which seals two blocks of one round (the evidence), on real processes of a geth built with the tag faulty:
+  # a network for each engine and fault
   e2e-faulty:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
