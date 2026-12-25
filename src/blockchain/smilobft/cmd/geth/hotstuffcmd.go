@@ -25,7 +25,8 @@ var hotstuffBLSKeyCommand = &cli.Command{
 	Flags:     []cli.Flag{hotstuffChainIDFlag},
 	Description: `
 The hotstuffblskey command prints the BLS public key of a validator and the proof that it holds it, for the
-"bls-keys" of the "hotstuff" section of the genesis config (chains with "bls-block") and for hotstuff.propose.
+"bls-keys" of the "jolteon", "chainedhotstuff" or "fasthotstuff" section of the genesis config, for the "hotstuff" section
+(chains with "bls-block") and for hotstuff.propose.
 Give it the keys file of the validator (<datadir>/geth/autonitykeys, "geth genAutonityKeys" makes one) and the
 chain id.
 `,

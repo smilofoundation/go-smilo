@@ -40,17 +40,44 @@ type Certifier struct {
 	// whose validators do not change.
 	lists [][]common.Address
 
+	// hashes are what votes and timeouts sign, and the recovery of an ECDSA signature: the domain of the engine of the chain. The
+	// default is the one of Jolteon and chained HotStuff (they share it, the BLS label tells them apart); Fast-HotStuff has its own
+	// (UseHashes), which an ECDSA chain of it has signed since its release.
+	hashes Hashes
+
 	// the BLS form: nil keys is the form with signatures
 	keys   []blst.PublicKey
 	domain common.Hash
 	secret blst.SecretKey // the key of this node, nil when it is not the one registered for it
 }
 
+// Hashes are the functions which give what a vote and a timeout sign, and the signer of an ECDSA signature.
+type Hashes struct {
+	Vote    func(round uint64, hash common.Hash) common.Hash
+	Timeout func(genesis common.Hash, round, highQCRound uint64) common.Hash
+	Recover func(hash common.Hash, sig []byte) (common.Address, error)
+}
+
+// JolteonHashes are the hashes of Jolteon and of chained HotStuff.
+var JolteonHashes = Hashes{Vote: types.JolteonVoteHash, Timeout: types.JolteonTimeoutHash, Recover: types.JolteonRecover}
+
+// FastHotStuffHashes are the hashes of Fast-HotStuff: its own tags, so that what is signed for it is not a signature for another
+// engine, and what it signed before the BLS certificates is the same.
+var FastHotStuffHashes = Hashes{Vote: types.FastHotStuffVoteHash, Timeout: types.FastHotStuffTimeoutHash, Recover: types.FastHotStuffRecover}
+
+// UseHashes sets the hashes of the certifier, which is for the engine which is not Jolteon or chained HotStuff. Call it right after New
+// (a certifier is not changed once it is in use). The ECDSA form of the certificates (VerifyQC and VerifyTC without keys) is that of
+// Jolteon: an engine with other hashes checks its own certificates with signatures itself, and uses the certifier for the BLS form.
+func (c *Certifier) UseHashes(h Hashes) *Certifier {
+	c.hashes = h
+	return c
+}
+
 // New is the certifier of the validators of the genesis. A nil bls is the form with ECDSA signatures; a bls with a key for
 // every validator (and for no other) is the BLS form. chainID is needed for the keys.
 func New(vals []common.Address, genesis common.Hash, label string, chainID *big.Int, bls map[common.Address]params.BLSKey, self common.Address, own blst.SecretKey) (*Certifier, error) {
 	c := &Certifier{vals: vals, index: make(map[common.Address]int, len(vals)), genesis: genesis, quorum: types.JolteonQuorum(len(vals)),
-		lists: [][]common.Address{vals}}
+		lists: [][]common.Address{vals}, hashes: JolteonHashes}
 	for i, v := range vals {
 		c.index[v] = i
 	}
@@ -104,7 +131,7 @@ func NewWindow(lists [][]common.Address, keyOf func(common.Address) []byte, gene
 			}
 		}
 	}
-	c := &Certifier{vals: vals, index: index, genesis: genesis, quorum: types.JolteonQuorum(len(lists[0])), lists: lists}
+	c := &Certifier{vals: vals, index: index, genesis: genesis, quorum: types.JolteonQuorum(len(lists[0])), lists: lists, hashes: JolteonHashes}
 	if keyOf == nil {
 		return c, nil
 	}
@@ -173,11 +200,11 @@ func (c *Certifier) BLS() bool { return len(c.keys) > 0 }
 func (c *Certifier) CanSign() bool { return c.secret != nil }
 
 func (c *Certifier) voteMessage(round uint64, hash common.Hash) []byte {
-	return blscert.Message(c.domain, types.JolteonVoteHash(round, hash).Bytes())
+	return blscert.Message(c.domain, c.hashes.Vote(round, hash).Bytes())
 }
 
 func (c *Certifier) timeoutMessage(round, highQCRound uint64) []byte {
-	return blscert.Message(c.domain, types.JolteonTimeoutHash(c.genesis, round, highQCRound).Bytes())
+	return blscert.Message(c.domain, c.hashes.Timeout(c.genesis, round, highQCRound).Bytes())
 }
 
 // SignVote is the BLS signature of a vote. It is nil when this node has no key to sign with.
@@ -204,7 +231,7 @@ func (c *Certifier) VoteSigner(round uint64, hash common.Hash, sig []byte, claim
 		if claimed != (common.Address{}) {
 			return common.Address{}, ErrSigner
 		}
-		return types.JolteonRecover(types.JolteonVoteHash(round, hash), sig)
+		return c.hashes.Recover(c.hashes.Vote(round, hash), sig)
 	}
 	i, ok := c.index[claimed]
 	if !ok {
@@ -222,7 +249,7 @@ func (c *Certifier) TimeoutSigner(round, highQCRound uint64, sig []byte, claimed
 		if claimed != (common.Address{}) {
 			return common.Address{}, ErrSigner
 		}
-		return types.JolteonRecover(types.JolteonTimeoutHash(c.genesis, round, highQCRound), sig)
+		return c.hashes.Recover(c.hashes.Timeout(c.genesis, round, highQCRound), sig)
 	}
 	i, ok := c.index[claimed]
 	if !ok {
@@ -270,9 +297,9 @@ func (c *Certifier) QCSigners(qc *types.JolteonQC) ([]common.Address, error) {
 			out = append(out, c.vals[i])
 		}
 	} else {
-		hash := types.JolteonVoteHash(qc.Round, qc.Hash)
+		hash := c.hashes.Vote(qc.Round, qc.Hash)
 		for _, sig := range qc.Sigs {
-			a, err := types.JolteonRecover(hash, sig)
+			a, err := c.hashes.Recover(hash, sig)
 			if err != nil {
 				return nil, fmt.Errorf("%w: %v", types.ErrInvalidQC, err)
 			}

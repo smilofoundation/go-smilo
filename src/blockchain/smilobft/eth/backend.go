@@ -662,7 +662,12 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 		if dir == "" {
 			log.Warn("FastHotStuff: the node has no data directory, so the safety data of the validator (what it voted) is kept in memory only: a restart can make it vote twice")
 		}
-		return fastHSBackend.New(chainConfig.FastHotStuff, stack.GetNodeKey(), db, dir)
+		var options []fastHSBackend.Option
+		if len(chainConfig.FastHotStuff.BLSKeys) > 0 {
+			_, blsKey := stack.Config().AutonityKeys()
+			options = append(options, fastHSBackend.WithBLS(chainConfig.ChainID, blsKey))
+		}
+		return fastHSBackend.New(chainConfig.FastHotStuff, stack.GetNodeKey(), db, dir, options...)
 	}
 	if chainConfig.Jolteon != nil {
 		log.Warn("Jolteon Consensus activated, will set it up", "chainConfig.Jolteon", chainConfig.Jolteon)

@@ -52,6 +52,12 @@ type FastHotStuffQC struct {
 	Round uint64
 	Hash  common.Hash
 	Sigs  [][]byte
+	// Agg and Signers are the certificate of a chain with BLS keys (consensus/jcert): one aggregate signature and a bitmap with
+	// a bit for each validator of the genesis, in its order. They are trailing and optional, so a QC of a chain without BLS keys
+	// encodes as before (golden vectors); a QC has the one form or the other (Sigs empty in the BLS form), and in the form with
+	// signatures they are nil, not only empty: an empty slice which is not nil encodes as one more byte.
+	Agg     []byte `rlp:"optional"`
+	Signers []byte `rlp:"optional"`
 }
 
 // FastHotStuffTimeout is what a validator signed when it timed out in a round: the round of the highest QC it had.
@@ -66,6 +72,18 @@ type FastHotStuffTC struct {
 	Round   uint64
 	Entries []FastHotStuffTimeout
 	HighQC  *FastHotStuffQC `rlp:"nil"`
+	// Groups are the timeouts of a chain with BLS keys: the validators which named the same highest QC round signed the same
+	// message, so each group is one aggregate and a bitmap. The groups are in the order of their rounds, which are all
+	// different. Entries is empty then, and Groups is nil in the form with signatures.
+	Groups []FastHotStuffTimeoutGroup `rlp:"optional"`
+}
+
+// FastHotStuffTimeoutGroup is the timeouts of the validators of Signers (a bitmap over the validators of the genesis) which had
+// the QC of the round HighQCRound as their highest, as one BLS aggregate.
+type FastHotStuffTimeoutGroup struct {
+	HighQCRound uint64
+	Agg         []byte
+	Signers     []byte
 }
 
 // FastHotStuffExtra is what the extra data of a FastHotStuff header holds behind its vanity.
@@ -165,6 +183,9 @@ func (qc *FastHotStuffQC) Verify(set []common.Address) error {
 	if qc == nil || qc.Round == 0 {
 		return ErrInvalidFastHotStuffQC
 	}
+	if qc.Agg != nil || qc.Signers != nil {
+		return fmt.Errorf("%w: the form of a chain with BLS keys", ErrInvalidFastHotStuffQC)
+	}
 	if err := signers(set, FastHotStuffVoteHash(qc.Round, qc.Hash), qc.Sigs); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidFastHotStuffQC, err)
 	}
@@ -173,7 +194,70 @@ func (qc *FastHotStuffQC) Verify(set []common.Address) error {
 
 // IsGenesis tells whether this is the empty certificate of the genesis block.
 func (qc *FastHotStuffQC) IsGenesis(genesis common.Hash) bool {
-	return qc != nil && qc.Round == 0 && len(qc.Sigs) == 0 && qc.Hash == genesis
+	return qc != nil && qc.Round == 0 && len(qc.Sigs) == 0 && qc.Agg == nil && qc.Signers == nil && qc.Hash == genesis
+}
+
+// HasBLS tells whether the QC has the form of a chain with BLS keys.
+func (qc *FastHotStuffQC) HasBLS() bool { return qc != nil && (qc.Agg != nil || qc.Signers != nil) }
+
+// AsJolteon is the QC as the type of consensus/jcert, which checks and makes certificates for the engines of this family. The byte
+// slices are shared, not copied: a copy turns an explicit empty slice into a nil one (or the other way) and the form of the
+// certificate (which is part of its encoding) would change with it.
+func (qc *FastHotStuffQC) AsJolteon() *JolteonQC {
+	if qc == nil {
+		return nil
+	}
+	return &JolteonQC{Round: qc.Round, Hash: qc.Hash, Sigs: qc.Sigs, Agg: qc.Agg, Signers: qc.Signers}
+}
+
+// FastHotStuffQCOf is the QC of consensus/jcert as the type of this engine (AsJolteon the other way).
+func FastHotStuffQCOf(qc *JolteonQC) *FastHotStuffQC {
+	if qc == nil {
+		return nil
+	}
+	return &FastHotStuffQC{Round: qc.Round, Hash: qc.Hash, Sigs: qc.Sigs, Agg: qc.Agg, Signers: qc.Signers}
+}
+
+// AsJolteon is the TC as the type of consensus/jcert (see FastHotStuffQC.AsJolteon: nothing is copied, nil stays nil).
+func (tc *FastHotStuffTC) AsJolteon() *JolteonTC {
+	if tc == nil {
+		return nil
+	}
+	j := &JolteonTC{Round: tc.Round, HighQC: tc.HighQC.AsJolteon()}
+	if tc.Entries != nil {
+		j.Entries = make([]JolteonTimeout, len(tc.Entries))
+		for i, e := range tc.Entries {
+			j.Entries[i] = JolteonTimeout{HighQCRound: e.HighQCRound, Sig: e.Sig}
+		}
+	}
+	if tc.Groups != nil {
+		j.Groups = make([]JolteonTimeoutGroup, len(tc.Groups))
+		for i, g := range tc.Groups {
+			j.Groups[i] = JolteonTimeoutGroup{HighQCRound: g.HighQCRound, Agg: g.Agg, Signers: g.Signers}
+		}
+	}
+	return j
+}
+
+// FastHotStuffTCOf is the TC of consensus/jcert as the type of this engine.
+func FastHotStuffTCOf(tc *JolteonTC) *FastHotStuffTC {
+	if tc == nil {
+		return nil
+	}
+	f := &FastHotStuffTC{Round: tc.Round, HighQC: FastHotStuffQCOf(tc.HighQC)}
+	if tc.Entries != nil {
+		f.Entries = make([]FastHotStuffTimeout, len(tc.Entries))
+		for i, e := range tc.Entries {
+			f.Entries[i] = FastHotStuffTimeout{HighQCRound: e.HighQCRound, Sig: e.Sig}
+		}
+	}
+	if tc.Groups != nil {
+		f.Groups = make([]FastHotStuffTimeoutGroup, len(tc.Groups))
+		for i, g := range tc.Groups {
+			f.Groups[i] = FastHotStuffTimeoutGroup{HighQCRound: g.HighQCRound, Agg: g.Agg, Signers: g.Signers}
+		}
+	}
+	return f
 }
 
 // MaxHighQCRound is the highest QC round which the timeouts of the TC name.
@@ -184,6 +268,11 @@ func (tc *FastHotStuffTC) MaxHighQCRound() uint64 {
 			max = e.HighQCRound
 		}
 	}
+	for _, g := range tc.Groups {
+		if g.HighQCRound > max {
+			max = g.HighQCRound
+		}
+	}
 	return max
 }
 
@@ -192,6 +281,9 @@ func (tc *FastHotStuffTC) MaxHighQCRound() uint64 {
 func (tc *FastHotStuffTC) Verify(set []common.Address, genesis common.Hash) error {
 	if tc == nil || tc.Round == 0 {
 		return ErrInvalidFastHotStuffTC
+	}
+	if tc.Groups != nil {
+		return fmt.Errorf("%w: the form of a chain with BLS keys", ErrInvalidFastHotStuffTC)
 	}
 	if len(tc.Entries) < FastHotStuffQuorum(len(set)) || len(tc.Entries) > len(set) {
 		return fmt.Errorf("%w: %d timeouts for %d validators", ErrInvalidFastHotStuffTC, len(tc.Entries), len(set))

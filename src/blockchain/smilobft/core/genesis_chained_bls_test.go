@@ -27,12 +27,15 @@ func TestSetupGenesisRefusesChangedChainedBLSKeys(t *testing.T) {
 		}
 		return m
 	}
-	for _, engine := range []string{"jolteon", "chainedhotstuff"} {
+	for _, engine := range []string{"jolteon", "chainedhotstuff", "fasthotstuff"} {
 		mk := func(k map[common.Address]params.BLSKey) *Genesis {
 			cfg := &params.ChainConfig{ChainID: big.NewInt(7), HomesteadBlock: big.NewInt(0)}
-			if engine == "jolteon" {
+			switch engine {
+			case "jolteon":
 				cfg.Jolteon = &params.JolteonConfig{Validators: addrs, BLSKeys: k}
-			} else {
+			case "fasthotstuff":
+				cfg.FastHotStuff = &params.FastHotStuffConfig{Validators: addrs, BLSKeys: k}
+			default:
 				cfg.ChainedHotStuff = &params.ChainedHotStuffConfig{Validators: addrs, BLSKeys: k}
 			}
 			return &Genesis{Config: cfg, Difficulty: big.NewInt(1), GasLimit: 0x20000000}
@@ -58,9 +61,12 @@ func TestSetupGenesisRefusesChangedChainedBLSKeys(t *testing.T) {
 			_ = cfg
 			// and the stored config is the old one still
 			stored := rawdb.ReadChainConfig(db, block.Hash())
-			if engine == "jolteon" {
+			switch engine {
+			case "jolteon":
 				assert.Equal(t, keys(1), stored.Jolteon.BLSKeys, "the config of the chain was overwritten")
-			} else {
+			case "fasthotstuff":
+				assert.Equal(t, keys(1), stored.FastHotStuff.BLSKeys, "the config of the chain was overwritten")
+			default:
 				assert.Equal(t, keys(1), stored.ChainedHotStuff.BLSKeys, "the config of the chain was overwritten")
 			}
 		}
