@@ -45,13 +45,17 @@ zbft-stageb-fixtures: ## Regenerate the test fixtures of ZBFT stage B (proof, ke
 test-blackbox: clean ## Run tests
 	TEST_MODE=blackbox  go test -v -race ./src/blockchain/smilobft/core -test.run TestPrivateTransactionBlackbox
 
-test-e2e: ## Run a tendermint network with blackbox, using real processes (all of it: the three targets below together)
+test-e2e: ## Run a tendermint network with blackbox, using real processes (all of it: the four targets below together)
 	TEST_MODE=blackbox go test -v -count=1 -timeout 240m ./src/blockchain/smilobft/consensus/e2e/
 
-# the same tests in three parts, which CI runs as three jobs: the live tests of ZBFT stage B (real proofs, several terms, hours together), the
-# validator which loses its vault on every engine, a faulty validator of the two HotStuff engines, and the rest
-test-e2e-main: ## the e2e tests except those of the two targets below
-	TEST_MODE=blackbox go test -v -count=1 -timeout 105m -skip '^(TestZBFTStageB|TestAValidatorWhichLosesItsVault|TestHotStuffFaultyValidator|TestChainedEquivocationEvidence)' ./src/blockchain/smilobft/consensus/e2e/
+# the same tests in parts, which CI runs as jobs: the live tests of ZBFT stage B (real proofs, several terms, hours together), the other ZBFT tests
+# (about 40 minutes), the validator which loses its vault on every engine, a faulty validator of the two HotStuff engines, and the rest (it was 104 of
+# 105 minutes before the ZBFT tests left it)
+test-e2e-main: ## the e2e tests except those of the targets below
+	TEST_MODE=blackbox go test -v -count=1 -timeout 105m -skip '^(TestZBFT|TestAValidatorWhichLosesItsVault|TestHotStuffFaultyValidator|TestChainedEquivocationEvidence)' ./src/blockchain/smilobft/consensus/e2e/
+
+test-e2e-zbft: ## the e2e tests of ZBFT except those of stage B
+	TEST_MODE=blackbox go test -v -count=1 -timeout 90m -run '^TestZBFT' -skip '^TestZBFTStageB' ./src/blockchain/smilobft/consensus/e2e/
 
 test-e2e-stageb: ## the e2e tests of ZBFT stage B
 	TEST_MODE=blackbox go test -v -count=1 -timeout 120m -run '^TestZBFTStageB' ./src/blockchain/smilobft/consensus/e2e/

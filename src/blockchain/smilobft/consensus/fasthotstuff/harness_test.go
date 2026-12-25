@@ -61,8 +61,7 @@ type fakeHost struct {
 	state     []byte
 	stateErr  error
 
-	inbox chan []byte
-	from  chan common.Address
+	inbox chan inboxMsg // a message and its sender go together: two channels paired them wrongly when two senders were between their two sends
 	quit  chan struct{}
 	wg    sync.WaitGroup
 }
@@ -209,6 +208,12 @@ func (f *fakeHost) headBlock() *types.Block {
 	return f.head
 }
 
+// inboxMsg is a message which a host has been sent, with the validator which sent it.
+type inboxMsg struct {
+	data []byte
+	from common.Address
+}
+
 type hub struct {
 	mu       sync.Mutex
 	hosts    []*fakeHost
@@ -236,8 +241,7 @@ func (h *hub) deliver(from int, to common.Address, payload []byte) error {
 		return errors.New("not delivered")
 	}
 	select {
-	case dst.inbox <- append([]byte{}, payload...):
-		dst.from <- h.hosts[from].addr
+	case dst.inbox <- inboxMsg{data: append([]byte{}, payload...), from: h.hosts[from].addr}:
 	default:
 	}
 	return nil
@@ -267,7 +271,7 @@ func newNetwork(t testing.TB, n int) *hub {
 		require.NoError(t, err)
 		b.period = 0
 		f := &fakeHost{h: h, idx: i, addr: h.addrs[i], key: keys[i], b: b, blocks: map[common.Hash]*types.Block{h.genesis.Hash(): h.genesis},
-			head: h.genesis, inbox: make(chan []byte, 4096), from: make(chan common.Address, 4096), quit: make(chan struct{})}
+			head: h.genesis, inbox: make(chan inboxMsg, 4096), quit: make(chan struct{})}
 		h.hosts = append(h.hosts, f)
 	}
 	t.Cleanup(func() {
@@ -309,13 +313,12 @@ func (f *fakeHost) pump(quit chan struct{}) {
 		select {
 		case <-quit:
 			return
-		case p := <-f.inbox:
-			from := <-f.from
+		case m := <-f.inbox:
 			f.b.mu.RLock()
 			c := f.b.core
 			f.b.mu.RUnlock()
 			if c != nil {
-				_ = c.HandleMessage(from, p)
+				_ = c.HandleMessage(m.from, m.data)
 			}
 		}
 	}
