@@ -34,6 +34,7 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 
 	"go-smilo/src/blockchain/smilobft/consensus/jcert"
+	"go-smilo/src/blockchain/smilobft/consensus/jevid"
 	"go-smilo/src/blockchain/smilobft/consensus/relay"
 	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -118,6 +119,9 @@ type Config struct {
 	// Certs makes and checks the BLS certificates of a chain with "bls-keys" (consensus/jcert, with the hashes of this engine). Nil:
 	// the chain has lists of signatures, which the core checks itself, as it has since its first release.
 	Certs *jcert.Certifier
+	// Evidence keeps what the core finds of validators which signed two things where one is allowed, or sealed a block whose proof does
+	// not hold (consensus/jevid). Nil: none.
+	Evidence *jevid.Store
 }
 
 // safety is what is written to disk: what the validator promised.
@@ -205,7 +209,7 @@ type Core struct {
 	resends     uint
 
 	votes    map[voteKey]map[common.Address][]byte
-	voted    map[uint64]map[common.Address]struct{} // who voted in which round, once each
+	voted    map[uint64]map[common.Address]*ballot // who voted in which round, once each
 	timeouts map[uint64]map[common.Address]*timeoutMsg
 	seen     map[common.Hash]struct{}
 	served   map[servedKey]time.Time
@@ -222,6 +226,21 @@ type Core struct {
 	in        *inbound    // the message which is being handled, for the relay
 	timer     *time.Timer
 	roundCh   chan struct{}
+
+	// faults make the validator faulty in a build with the tag faulty (fault_on.go); in a release build it is empty
+	faults faultKit
+	// evidence (evidence.go): the first proposal of each leader in a round, the first verified QC of a round, and what is already
+	// compared
+	props     map[propKey]*sealedProp
+	qcs       map[uint64]*types.FastHotStuffQC
+	certDone  map[uint64]struct{}
+	altChecks map[uint64]int
+	// lateChecks counts the checks of the votes which come after the QC of the round, which have a budget of their own: the votes of the
+	// validators outside the quorum are all late
+	lateChecks map[uint64]int
+	sawHash    map[common.Hash]struct{}
+	// badChecks counts the proposals of a round which were looked at as a bad proposal
+	badChecks map[uint64]int
 }
 
 // NewCore makes the core of a validator.
@@ -235,7 +254,8 @@ func NewCore(be Host, cfg Config) *Core {
 	c := &Core{certs: cfg.Certs,
 		be: be, cfg: cfg, addr: be.Address(), vals: vals, n: len(vals), q: types.FastHotStuffQuorum(len(vals)), genesis: be.Genesis(),
 		logger: log.New("engine", "fasthotstuff", "validator", be.Address()),
-		votes:  map[voteKey]map[common.Address][]byte{}, voted: map[uint64]map[common.Address]struct{}{}, served: map[servedKey]time.Time{}, timeouts: map[uint64]map[common.Address]*timeoutMsg{},
+		votes:  map[voteKey]map[common.Address][]byte{}, voted: map[uint64]map[common.Address]*ballot{}, props: map[propKey]*sealedProp{}, qcs: map[uint64]*types.FastHotStuffQC{},
+		faults: newFaultKit(), certDone: map[uint64]struct{}{}, altChecks: map[uint64]int{}, lateChecks: map[uint64]int{}, badChecks: map[uint64]int{}, sawHash: map[common.Hash]struct{}{}, served: map[servedKey]time.Time{}, timeouts: map[uint64]map[common.Address]*timeoutMsg{},
 		wanted: map[common.Hash]time.Time{}, seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*types.Block{}, asked: map[common.Hash]time.Time{},
 		verified: map[common.Hash]struct{}{}, gate: relay.New(relayAgain(cfg)), roundCh: make(chan struct{}),
 		early: map[common.Hash][]*earlyVote{}, unchecked: map[common.Hash]*types.Block{},
@@ -597,6 +617,10 @@ func encode(code uint8, v interface{}) []byte {
 }
 
 func (c *Core) sendLocked(to common.Address, code uint8, v interface{}) {
+	var ok bool
+	if v, ok = c.outgoing(code, v); !ok {
+		return
+	}
 	var data []byte
 	switch x := v.(type) {
 	case []byte:
@@ -621,6 +645,10 @@ func (c *Core) sendLocked(to common.Address, code uint8, v interface{}) {
 }
 
 func (c *Core) broadcastLocked(code uint8, v interface{}) {
+	var ok bool
+	if v, ok = c.outgoing(code, v); !ok {
+		return
+	}
 	if err := c.be.Broadcast(encode(code, v)); err != nil {
 		c.logger.Trace("Broadcast failed", "err", err)
 	}
@@ -744,6 +772,7 @@ func (c *Core) advanceLocked(round uint64, tc *types.FastHotStuffTC) {
 			delete(c.voted, r)
 		}
 	}
+	c.pruneEvidenceLocked(round)
 	c.armTimerLocked()
 	c.notifyLocked()
 }
@@ -751,6 +780,7 @@ func (c *Core) advanceLocked(round uint64, tc *types.FastHotStuffTC) {
 // processQCLocked takes a QC which has been verified: it moves qc_high, the head and the commit, and the round.
 // It returns false when the block of the QC is not there (it is asked for, and the QC is kept to be taken again).
 func (c *Core) processQCLocked(qc *types.FastHotStuffQC, hint common.Address) bool {
+	c.sawQCLocked(qc) // the QC was checked by the caller
 	if qc.Round <= c.qcHigh.Round {
 		return true
 	}
@@ -886,13 +916,21 @@ func (c *Core) onProposalLocked(from common.Address, b *types.Block) {
 	if _, ok := c.seen[hash]; ok {
 		return
 	}
-	if e.Round < c.round || e.Round > c.round+maxAhead {
+	if e.Round < c.round {
+		c.sawProposalLocked(b) // too old to vote for: still a second proposal of a leader is evidence
+		return
+	}
+	if e.Round > c.round+maxAhead {
 		return
 	}
 	if signer, err := types.FastHotStuffSigner(b.Header()); err != nil || signer != b.Coinbase() {
 		return
 	}
 	if e.QC.Hash != b.ParentHash() {
+		// a proposal of the leader whose QC is not for its parent: the leader is known when the parent is
+		if w, ok := c.wins.After(b.ParentHash()); ok && b.Coinbase() == w.Leader(e.Round) && (c.cfg.Relay || from == b.Coinbase()) {
+			c.sawBadProposalLocked(b, errQCOfAnotherBlock)
+		}
 		return
 	}
 	w, ok := c.wins.After(b.ParentHash())
@@ -906,7 +944,9 @@ func (c *Core) onProposalLocked(from common.Address, b *types.Block) {
 	if (!c.cfg.Relay && from != leader) || b.Coinbase() != leader {
 		return
 	}
-	if c.verifyQC(e.QC) != nil {
+	c.sawProposalLocked(b)
+	if err := c.verifyQC(e.QC); err != nil {
+		c.sawBadProposalLocked(b, err)
 		return
 	}
 	if e.TC != nil {
@@ -915,9 +955,14 @@ func (c *Core) onProposalLocked(from common.Address, b *types.Block) {
 				// the leader proposes once in its round: the proposal waits for the block of the TC
 				c.parkUncheckedLocked(b)
 				c.wantLocked(from, e.TC.HighQC.Hash)
+			} else {
+				c.sawBadProposalLocked(b, err)
 			}
 			return
 		}
+	}
+	if !roundRuleHolds(e) {
+		c.sawBadProposalLocked(b, errRoundRule) // the certificates hold, the round does not follow from them
 	}
 	if len(c.seen) > 4*verifiedMax {
 		c.seen = map[common.Hash]struct{}{}
@@ -951,12 +996,8 @@ func (c *Core) handleProposalLocked(from common.Address, b *types.Block, e *type
 	if c.qcHigh.Round < e.QC.Round {
 		return // defence in depth (no test reaches it alone: the parent hash of the QC and the header rules refuse the same cases): no vote on a QC this validator did not take
 	}
-	ok := r == e.QC.Round+1
-	if !ok && e.TC != nil {
-		ok = r == e.TC.Round+1 && e.QC.Round >= e.TC.MaxHighQCRound()
-	}
-	if !ok {
-		return
+	if !roundRuleHolds(e) {
+		return // the rule of verifyHeader: StoreBlock would refuse it
 	}
 	// the time of a block is not in the rules of the header (every node must say the same of a block whenever it looks
 	// at it), but a validator does not vote for a block which is far ahead of its clock: it would stop the chain until then
@@ -1016,6 +1057,7 @@ func (c *Core) onBlockLocked(from common.Address, b *types.Block) {
 			return
 		}
 		delete(c.wanted, hash)
+		c.sawProposalLocked(b) // a block which was asked for: the sibling of a block the leader sealed twice
 		c.storedLocked(hash)
 	}
 	c.retryLocked(from)
@@ -1123,7 +1165,12 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
 		c.passVoteLocked(v, w)
 		return
 	}
-	if v.Round+1 < c.round || v.Round > c.round+maxAhead || v.Round <= c.qcHigh.Round {
+	c.sawVoteLocked(from, v, w)
+	if v.Round+1 < c.round || v.Round > c.round+maxAhead {
+		return
+	}
+	if v.Round <= c.qcHigh.Round {
+		c.noteLateVoteLocked(from, v, w) // the round has its QC: the vote is not counted
 		return
 	}
 	// a validator which has voted in the round is not checked again: with BLS keys a check is a pairing
@@ -1144,9 +1191,9 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
 		return
 	}
 	if c.voted[v.Round] == nil {
-		c.voted[v.Round] = map[common.Address]struct{}{}
+		c.voted[v.Round] = map[common.Address]*ballot{}
 	}
-	c.voted[v.Round][signer] = struct{}{}
+	c.voted[v.Round][signer] = &ballot{hash: v.Hash, sig: common.CopyBytes(v.Sig)}
 	key := voteKey{v.Round, v.Hash}
 	set := c.votes[key]
 	if set == nil {
@@ -1340,6 +1387,13 @@ func (c *Core) formTCLocked(round uint64, set map[common.Address]*timeoutMsg, hi
 		}
 		tc := types.FastHotStuffTCOf(jt)
 		tc.HighQC = high
+		// the timeouts were checked one by one, each against the window after its own highest QC; the TC is checked as a whole against
+		// the window after the highest one, as the peers will check it: a leader never proposes (and never caches as checked) a TC which
+		// they would refuse, which would be a bad proposal with its seal on it
+		if err := verifyTCOnly(w.Certs, tc); err != nil {
+			c.logger.Error("A TC which was made does not verify, the next QC down is tried", "round", round, "highQC", high.Round, "err", err)
+			continue
+		}
 		c.remember(vkey(rlpHash(tc), w))
 		if high.Round > 0 {
 			if qw, ok := c.wins.Of(high.Hash); ok {

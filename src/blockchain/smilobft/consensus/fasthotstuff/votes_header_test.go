@@ -14,6 +14,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
 	"go-smilo/src/blockchain/smilobft/consensus/jcert"
+	"go-smilo/src/blockchain/smilobft/consensus/jevid"
 	"go-smilo/src/blockchain/smilobft/consensus/jvals"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
@@ -98,6 +99,40 @@ func newVoteNetOpts(t *testing.T, voting, bls bool) *voteNet {
 		return blocks[0].WithSeal(h)
 	}
 	return n
+}
+
+// resolver is what the evidence check needs: the windows of the blocks of this chain.
+func (n *voteNet) resolver() jevid.Resolver {
+	w := dynWindows{n.b}
+	adapt := func(x *Win) jevid.Window { return jevid.Window{Certs: x.Certs, Has: x.Has, Leader: x.Leader} }
+	return jevid.Resolver{Codec: EvidenceCodec,
+		Of: func(h common.Hash) (jevid.Window, bool) {
+			x, ok := w.Of(h)
+			if !ok {
+				return jevid.Window{}, false
+			}
+			return adapt(x), true
+		},
+		After: func(h common.Hash) (jevid.Window, bool) {
+			x, ok := w.After(h)
+			if !ok {
+				return jevid.Window{}, false
+			}
+			return adapt(x), true
+		}}
+}
+
+// requireNoBadProof: no block of the chain from the head back is a bad proposal, with the windows of the chain, and a proposal of
+// every one of them is no evidence either (an honest leader of a chain whose validators change is never named).
+func (n *voteNet) requireNoBadProof(head *types.Block) {
+	count := 0
+	for h := head.Header(); h != nil && h.Number.Sign() > 0; h = n.chain.GetHeaderByHash(h.ParentHash) {
+		bad, err := badProof(h, n.resolver())
+		require.NoError(n.t, err, "block %d: the windows are known", h.Number)
+		require.False(n.t, bad, "block %d is a good block", h.Number)
+		count++
+	}
+	require.Greater(n.t, count, 8)
 }
 
 // stateOf is the validators after the block.
@@ -248,6 +283,8 @@ func TestVotesAddAValidatorOnARealChain(t *testing.T) {
 		}
 	}
 	require.True(t, led, "the validator which joined proposed a block, accepted by the rules of the others")
+
+	n.requireNoBadProof(parent)
 
 	// a node which starts cold (no cache, as after a restart) computes the same windows for every block of the chain
 	other, _ := crypto.GenerateKey()
@@ -509,6 +546,7 @@ func TestVotesAddAValidatorOnARealChainWithBLSKeys(t *testing.T) {
 		}
 	}
 	require.True(t, led, "the validator which joined proposed a block, signed with its BLS key")
+	n.requireNoBadProof(parent) // the aggregates are judged by the windows with BLS keys: a good block is no bad proposal
 
 	// a vote to add a validator without the key, or with the key of another, is refused
 	m := newVoteNetOpts(t, true, true)
@@ -740,8 +778,23 @@ func TestVotesTCOnTheBlockBeforeAChangeOfTheList(t *testing.T) {
 	require.Error(t, verifyTCOnly(ofWin.Certs, tcOn(high, stay[:3])), "three are not a quorum of the five before the change")
 	require.NoError(t, verifyTCOnly(afterWin.Certs, tcOn(high, stay[:3])), "and are one of the four after it")
 
-	require.NoError(t, n.insert(withTC(tcOn(high, stay[:3]))), "a TC of three of the four after the block, on a QC of the window of the block")
+	good := withTC(tcOn(high, stay[:3]))
+	require.NoError(t, n.insert(good), "a TC of three of the four after the block, on a QC of the window of the block")
 	// the dropped validator's timeout is no timeout of the list after the block, and two are too few
-	require.Error(t, n.insert(withTC(tcOn(high, stay[:2]))), "two of four")
-	require.Error(t, n.insert(withTC(tcWith(ofWin.Certs, high, []common.Address{stay[0], stay[1], dropped}))), "a timeout of the dropped validator")
+	two, droppedTC := withTC(tcOn(high, stay[:2])), withTC(tcWith(ofWin.Certs, high, []common.Address{stay[0], stay[1], dropped}))
+	require.Error(t, n.insert(two), "two of four")
+	require.Error(t, n.insert(droppedTC), "a timeout of the dropped validator")
+
+	// the proof of a bad proposal is judged by the windows of the chain, across the change of the list: the block which holds is not
+	// one, the two which the rules refuse are
+	r := n.resolver()
+	bad, err := badProof(good.Header(), r)
+	require.NoError(t, err)
+	require.False(t, bad, "a TC of the list after the block, across the change")
+	for name, blk := range map[string]*types.Block{"two of four": two, "a timeout of the dropped validator": droppedTC} {
+		bad, err := badProof(blk.Header(), r)
+		require.NoError(t, err, name)
+		require.True(t, bad, name)
+	}
+	n.requireNoBadProof(good)
 }

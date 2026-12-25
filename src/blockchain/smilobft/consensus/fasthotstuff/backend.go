@@ -35,6 +35,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
 	"go-smilo/src/blockchain/smilobft/consensus/jcert"
+	"go-smilo/src/blockchain/smilobft/consensus/jevid"
 	"go-smilo/src/blockchain/smilobft/consensus/jvals"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
@@ -95,9 +96,12 @@ type Backend struct {
 	key     *ecdsa.PrivateKey
 	address common.Address
 	index   int // the place of this node in the validators, -1 if it is not one
-	db      ethdb.Database
-	dir     string // the directory of the safety file, "" keeps the data in memory
-	logger  log.Logger
+	// evidence is what the core found of validators which signed two things where one is allowed or sealed a block whose proof does not
+	// hold, nil without a database
+	evidence *jevid.Store
+	db       ethdb.Database
+	dir      string // the directory of the safety file, "" keeps the data in memory
+	logger   log.Logger
 
 	mu      sync.RWMutex
 	core    *Core
@@ -149,6 +153,9 @@ func New(config *params.FastHotStuffConfig, key *ecdsa.PrivateKey, db ethdb.Data
 	}
 	for _, o := range options {
 		o(b)
+	}
+	if db != nil {
+		b.evidence = jevid.NewStore(db, []byte("fasthotstuff-evidence"), b.logger)
 	}
 	if len(config.BLSKeys) > 0 {
 		if b.chainID == nil {
@@ -675,7 +682,7 @@ func (b *Backend) begin(head *types.Block, host Host) error {
 	if certs.BLS() && !certs.CanSign() {
 		b.logger.Error("FastHotStuff: the BLS key of this node is not the one registered for its address: it signs nothing and does not take part", "address", b.address)
 	}
-	c := NewCore(host, Config{BlockPeriod: time.Duration(b.period) * time.Second, RoundTimeout: b.timeout, Relay: b.config.Relay, Certs: certs})
+	c := NewCore(host, Config{BlockPeriod: time.Duration(b.period) * time.Second, RoundTimeout: b.timeout, Relay: b.config.Relay, Certs: certs, Evidence: b.evidence})
 	if err := c.Start(head); err != nil {
 		// not an error of Start: the miner panics on one. The validator does not take part, and says so.
 		b.logger.Error("FastHotStuff: the core cannot start, this validator does not take part", "err", err)
@@ -705,6 +712,9 @@ func (b *Backend) Stop() error {
 	if done != nil {
 		close(done)
 		b.wg.Wait()
+	}
+	if b.evidence != nil {
+		b.evidence.Close()
 	}
 	return nil
 }
