@@ -1029,9 +1029,14 @@ type FastHotStuffConfig struct {
 	BlockPeriod  uint64           `json:"block-period"`    // The minimum time between two blocks, in seconds
 	RoundTimeout uint64           `json:"round-timeout"`   // The time a round may take on top of the block period, in milliseconds (default 2000)
 	Relay        bool             `json:"relay,omitempty"` // The validators pass on what they have checked: for a network whose validators are not all peers of each other
+	// BLSKeys are the BLS keys of the validators (consensus/jcert): with them, from the genesis on, the certificates of the chain
+	// (the QC and the AggQC) are BLS aggregates and not lists of signatures. A key and its proof for each validator, and no other.
+	// Nil: signatures.
+	BLSKeys map[common.Address]BLSKey `json:"bls-keys,omitempty"`
 }
 
-// Check refuses a config which cannot tolerate a fault (two or three validators) or lists an address twice.
+// Check refuses a config which cannot tolerate a fault (two or three validators) or lists an address twice, and keys of the
+// BLS certificates which are not one for each validator.
 func (c *FastHotStuffConfig) Check() error {
 	if n := len(c.Validators); n != 1 && n < 4 {
 		return fmt.Errorf("fasthotstuff: the network needs one validator or at least four, the genesis has %d", n)
@@ -1046,7 +1051,7 @@ func (c *FastHotStuffConfig) Check() error {
 		}
 		seen[v] = true
 	}
-	return nil
+	return checkBLSKeys("fasthotstuff", c.Validators, c.BLSKeys)
 }
 
 // String implements the stringer interface, returning the consensus engine details.
@@ -2114,30 +2119,35 @@ func checkBLSKeys(engine string, validators []common.Address, keys map[common.Ad
 	return nil
 }
 
-// CheckChainedBLSChange refuses a change of the BLS keys of Jolteon or chained HotStuff once the chain has blocks: they are of the
-// genesis, and a header made for one set does not verify with another (a chain cannot switch the form of its certificates). It is
-// a plain error and not a ConfigCompatError: the node does not start, as a rewind of the chain would not mend it (a compat error
-// with a rewind to block 0 is not even returned by the setup of the genesis, which writes the new config).
+// CheckChainedBLSChange refuses a change of the BLS keys of Jolteon, chained HotStuff or Fast-HotStuff once the chain has blocks:
+// they are of the genesis, and a header made for one set does not verify with another (a chain cannot switch the form of its
+// certificates). It is a plain error and not a ConfigCompatError: the node does not start, as a rewind of the chain would not mend
+// it (a compat error with a rewind to block 0 is not even returned by the setup of the genesis, which writes the new config).
 func (c *ChainConfig) CheckChainedBLSChange(newcfg *ChainConfig) error {
 	same := func(a, b map[common.Address]BLSKey) bool {
 		return maps.EqualFunc(a, b, func(x, y BLSKey) bool { return bytes.Equal(x.Key, y.Key) && bytes.Equal(x.Proof, y.Proof) })
 	}
-	keysOf := func(j *JolteonConfig, h *ChainedHotStuffConfig) (jk, hk map[common.Address]BLSKey) {
-		if j != nil {
-			jk = j.BLSKeys
+	keysOf := func(cfg *ChainConfig) (j, h, f map[common.Address]BLSKey) {
+		if cfg.Jolteon != nil {
+			j = cfg.Jolteon.BLSKeys
 		}
-		if h != nil {
-			hk = h.BLSKeys
+		if cfg.ChainedHotStuff != nil {
+			h = cfg.ChainedHotStuff.BLSKeys
+		}
+		if cfg.FastHotStuff != nil {
+			f = cfg.FastHotStuff.BLSKeys
 		}
 		return
 	}
-	oj, oh := keysOf(c.Jolteon, c.ChainedHotStuff)
-	nj, nh := keysOf(newcfg.Jolteon, newcfg.ChainedHotStuff)
-	if !same(oj, nj) {
-		return fmt.Errorf("the bls-keys of jolteon cannot change on a chain which has blocks (the certificates of its blocks are of the keys of its genesis)")
-	}
-	if !same(oh, nh) {
-		return fmt.Errorf("the bls-keys of chainedhotstuff cannot change on a chain which has blocks (the certificates of its blocks are of the keys of its genesis)")
+	oj, oh, of := keysOf(c)
+	nj, nh, nf := keysOf(newcfg)
+	for _, e := range []struct {
+		name     string
+		old, new map[common.Address]BLSKey
+	}{{"jolteon", oj, nj}, {"chainedhotstuff", oh, nh}, {"fasthotstuff", of, nf}} {
+		if !same(e.old, e.new) {
+			return fmt.Errorf("the bls-keys of %s cannot change on a chain which has blocks (the certificates of its blocks are of the keys of its genesis)", e.name)
+		}
 	}
 	return nil
 }
