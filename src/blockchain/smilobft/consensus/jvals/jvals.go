@@ -173,7 +173,10 @@ type Config struct {
 	Genesis List   // the validators of the genesis, and their keys (nil without BLS certificates)
 	Block   uint64 // the first block which may carry a vote
 	Epoch   uint64 // blocks of an epoch (0: DefaultEpoch)
-	Depth   int    // 2 for Jolteon, 3 for chained HotStuff
+	Depth   int    // 2 for Jolteon and Fast-HotStuff, 3 for chained HotStuff
+	// Extract reads the vote fields of a header (Round, Vote, Key, Proof, Checkpoint of the extra: the QC, the TC and the seal are not
+	// read). Nil: the Jolteon extra, which chained HotStuff has too.
+	Extract func(h *types.Header) (*types.JolteonExtra, error)
 	// Check verifies the proof of the BLS key of a vote to add (nil without BLS certificates).
 	Check func(validator common.Address, key, proof []byte) error
 }
@@ -203,6 +206,9 @@ func New(cfg Config) *Sets {
 	}
 	if cfg.Depth != 3 {
 		cfg.Depth = 2
+	}
+	if cfg.Extract == nil {
+		cfg.Extract = types.ExtractJolteonExtra
 	}
 	block := cfg.Block
 	if block == 0 {
@@ -257,11 +263,11 @@ func listOf(addrs []common.Address, keys []hexutil.Bytes) List {
 }
 
 // roundOf is the round a header says; the genesis has none.
-func roundOf(h *types.Header) (uint64, error) {
+func (s *Sets) roundOf(h *types.Header) (uint64, error) {
 	if h.Number.Sign() == 0 {
 		return 0, nil
 	}
-	e, err := types.ExtractJolteonExtra(h)
+	e, err := s.cfg.Extract(h)
 	if err != nil {
 		return 0, err
 	}
@@ -273,7 +279,7 @@ func (s *Sets) roundsOf(r Reader, h *types.Header, parents []*types.Header) ([3]
 	var out [3]uint64
 	cur := h
 	for i := 0; i < 3; i++ {
-		round, err := roundOf(cur)
+		round, err := s.roundOf(cur)
 		if err != nil {
 			return out, err
 		}
@@ -323,7 +329,7 @@ func (s *Sets) anchorState(r Reader, h *types.Header, parents []*types.Header) (
 	number := h.Number.Uint64()
 	switch {
 	case s.Checkpoint(number):
-		e, err := types.ExtractJolteonExtra(h)
+		e, err := s.cfg.Extract(h)
 		if err != nil {
 			return nil, false, err
 		}
@@ -400,7 +406,7 @@ func (s *Sets) At(r Reader, header *types.Header, parents []*types.Header) (*Sta
 		h = parent
 	}
 	for i := len(pending) - 1; i >= 0; i-- {
-		e, err := types.ExtractJolteonExtra(pending[i])
+		e, err := s.cfg.Extract(pending[i])
 		if err != nil {
 			return nil, err
 		}

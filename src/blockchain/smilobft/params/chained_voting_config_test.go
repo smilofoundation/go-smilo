@@ -12,9 +12,12 @@ import (
 
 func chainedWith(engine string, addrs []common.Address, block *big.Int, epoch uint64) *ChainConfig {
 	c := &ChainConfig{ChainID: big.NewInt(1)}
-	if engine == "jolteon" {
+	switch engine {
+	case "jolteon":
 		c.Jolteon = &JolteonConfig{Validators: addrs, ValidatorVoteBlock: block, Epoch: epoch}
-	} else {
+	case "fasthotstuff":
+		c.FastHotStuff = &FastHotStuffConfig{Validators: addrs, ValidatorVoteBlock: block, Epoch: epoch}
+	default:
 		c.ChainedHotStuff = &ChainedHotStuffConfig{Validators: addrs, ValidatorVoteBlock: block, Epoch: epoch}
 	}
 	return c
@@ -24,13 +27,16 @@ func chainedCheck(c *ChainConfig) error {
 	if c.Jolteon != nil {
 		return c.Jolteon.Check()
 	}
+	if c.FastHotStuff != nil {
+		return c.FastHotStuff.Check()
+	}
 	return c.ChainedHotStuff.Check()
 }
 
-// The settings of the validator votes of Jolteon and chained HotStuff: what Check accepts.
+// The settings of the validator votes of Jolteon, chained HotStuff and Fast-HotStuff: what Check accepts.
 func TestChainedVotingCheck(t *testing.T) {
 	four := []common.Address{{1}, {2}, {3}, {4}}
-	for _, engine := range []string{"jolteon", "chainedhotstuff"} {
+	for _, engine := range []string{"jolteon", "chainedhotstuff", "fasthotstuff"} {
 		assert.NoError(t, chainedCheck(chainedWith(engine, four, nil, 0)), engine)
 		assert.NoError(t, chainedCheck(chainedWith(engine, four[:1], nil, 0)), "%s: one validator without votes stays valid", engine)
 		assert.NoError(t, chainedCheck(chainedWith(engine, four, big.NewInt(1), 0)), engine)
@@ -51,7 +57,7 @@ func TestChainedVotingCheck(t *testing.T) {
 // The setting is of the genesis: with blocks, a node which is given another does not start.
 func TestChainedVotingChange(t *testing.T) {
 	four := []common.Address{{1}, {2}, {3}, {4}}
-	for _, engine := range []string{"jolteon", "chainedhotstuff"} {
+	for _, engine := range []string{"jolteon", "chainedhotstuff", "fasthotstuff"} {
 		stored := chainedWith(engine, four, big.NewInt(10), 0)
 		assert.NoError(t, stored.CheckChainedVotingChange(chainedWith(engine, four, big.NewInt(10), 30000)), "%s: the default epoch written out", engine)
 		assert.Error(t, stored.CheckChainedVotingChange(chainedWith(engine, four, big.NewInt(11), 0)), "%s: the block moved", engine)
@@ -65,7 +71,7 @@ func TestChainedVotingChange(t *testing.T) {
 
 // A chain without votes writes the same config as before, and the engines' ValidatorVoting (sealed-chain rules) does not see them.
 func TestChainedVotingJSON(t *testing.T) {
-	for _, c := range []interface{}{&JolteonConfig{Validators: []common.Address{{1}}}, &ChainedHotStuffConfig{Validators: []common.Address{{1}}}} {
+	for _, c := range []interface{}{&JolteonConfig{Validators: []common.Address{{1}}}, &ChainedHotStuffConfig{Validators: []common.Address{{1}}}, &FastHotStuffConfig{Validators: []common.Address{{1}}}} {
 		data, err := json.Marshal(c)
 		require.NoError(t, err)
 		assert.NotContains(t, string(data), "validator-vote-block")
