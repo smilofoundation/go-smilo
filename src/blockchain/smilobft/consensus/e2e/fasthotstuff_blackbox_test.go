@@ -24,8 +24,13 @@ import (
 
 // startFastHotStuff starts the validators of a FastHotStuff network on real processes and connects them: they have no discovery.
 func startFastHotStuff(t *testing.T) *network {
+	return startFastHotStuffAPI(t, "eth,net,web3,personal,fasthotstuff,admin")
+}
+
+// startFastHotStuffAPI is startFastHotStuff with the RPC APIs the test needs (the restart test adds miner).
+func startFastHotStuffAPI(t *testing.T, rpcAPI string) *network {
 	nw := newNetwork(t)
-	nw.startValidators(writeFastHotStuffGenesis(t, nw.dir, nw.nodes), "eth,net,web3,personal,fasthotstuff,admin")
+	nw.startValidators(writeFastHotStuffGenesis(t, nw.dir, nw.nodes), rpcAPI)
 	for i, n := range nw.nodes {
 		for _, other := range nw.nodes[i+1:] {
 			url := enode.NewV4(&other.key.PublicKey, []byte{127, 0, 0, 1}, other.p2pPort, other.p2pPort).URLv4()
@@ -173,7 +178,7 @@ func writeFastHotStuffGenesis(t *testing.T, dir string, nodes []*node) string {
 // three of four, so no block is made; in a 1 + 3 split the three go on and the one comes back to the chain when it is connected again.
 // Nobody signed two things in all this: no evidence.
 func TestFastHotStuffRestartAndPartition(t *testing.T) {
-	nw := startFastHotStuff(t)
+	nw := startFastHotStuffAPI(t, "eth,net,web3,personal,fasthotstuff,admin,miner")
 	nodes := nw.nodes
 	waitForBlock(t, nodes, 6)
 
@@ -211,7 +216,10 @@ func TestFastHotStuffRestartAndPartition(t *testing.T) {
 						for _, o := range other {
 							for _, p := range peers {
 								if p.ID == enode.PubkeyToIDV4(&o.key.PublicKey).String() {
-									return fmt.Errorf("still a peer of a node of the other side")
+									// a dial which was on its way when the static node was removed can still connect: remove it again
+									var removed bool
+									_ = n.client.Call(&removed, "admin_removePeer", enodeOf(o))
+									return fmt.Errorf("node %s is still a peer of %s of the other side", n.address.Hex(), o.address.Hex())
 								}
 							}
 						}
