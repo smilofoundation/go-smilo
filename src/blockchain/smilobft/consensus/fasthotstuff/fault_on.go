@@ -3,6 +3,7 @@
 package fasthotstuff
 
 import (
+	"math/big"
 	"os"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -18,6 +19,16 @@ const (
 	// FaultBadProposal: the leader sends, in place of its proposal, the same block with a bit of the signature of its QC flipped
 	// and sealed again. The block does not hold: the others refuse it and keep the proof.
 	FaultBadProposal = "badproposal"
+	// FaultSilentLeader: the leader never sends its proposal (it votes, times out and answers for blocks as any validator).
+	FaultSilentLeader = "silent-leader"
+	// FaultForking: the leader proposes on an old QC (the forking attack of the paper): in place of its block it sends one whose parent
+	// is the grandparent, with the QC of the grandparent, in the round it leads. The round does not follow from that QC, so the others
+	// refuse it and keep the proof.
+	FaultForking = "forking"
+	// FaultFakeAggQC: when the round of the leader was entered by an AggQC (the TC), it sends the block with a bit of a signature of the
+	// AggQC flipped (of an aggregate in the BLS form) and sealed again; a block with a QC only is sent as it is. The others refuse it
+	// and keep the proof.
+	FaultFakeAggQC = "fake-aggqc"
 )
 
 type faultKit struct {
@@ -79,9 +90,72 @@ func (c *Core) brokenBlock(block *types.Block) (*types.Block, error) {
 	})
 }
 
+// forkedBlock is the block of this leader moved onto the grandparent: its parent is the block of the QC which its parent carries,
+// and it carries that QC (the old QC) in the round which it was made for. It is not a block which could be executed, and it is
+// not meant to be: the others refuse it before they look at its state.
+func (c *Core) forkedBlock(block *types.Block) (*types.Block, error) {
+	parent := c.be.GetBlock(block.ParentHash())
+	if parent == nil || parent.NumberU64() < 2 {
+		return nil, errBlockUnknown
+	}
+	pe, err := types.ExtractFastHotStuffExtra(parent.Header())
+	if err != nil || pe.QC == nil {
+		return nil, errBlockUnknown
+	}
+	return c.resealed(block, func(h *types.Header, e *types.FastHotStuffExtra) {
+		h.ParentHash = pe.QC.Hash
+		h.Number = new(big.Int).Sub(h.Number, big.NewInt(1))
+		qc := *pe.QC
+		e.QC = &qc
+		e.TC = nil
+	})
+}
+
+// brokenAggQC is the block with a bit of a signature of its AggQC flipped; it is the block as it is when it has none.
+func (c *Core) brokenAggQC(block *types.Block) (*types.Block, bool, error) {
+	extra, err := types.ExtractFastHotStuffExtra(block.Header())
+	if err != nil || extra.TC == nil {
+		return block, false, err
+	}
+	b, err := c.resealed(block, func(_ *types.Header, e *types.FastHotStuffExtra) {
+		tc := *e.TC
+		switch {
+		case len(tc.Groups) > 0:
+			tc.Groups = append([]types.FastHotStuffTimeoutGroup{}, tc.Groups...)
+			tc.Groups[0].Agg = append([]byte{}, tc.Groups[0].Agg...)
+			tc.Groups[0].Agg[len(tc.Groups[0].Agg)/2] ^= 0x01
+		case len(tc.Entries) > 0 && len(tc.Entries[0].Sig) > 10:
+			tc.Entries = append([]types.FastHotStuffTimeout{}, tc.Entries...)
+			tc.Entries[0].Sig = append([]byte{}, tc.Entries[0].Sig...)
+			tc.Entries[0].Sig[10] ^= 0x01
+		}
+		e.TC = &tc
+	})
+	return b, true, err
+}
+
 // outgoing is what this validator sends in place of v; false when it sends nothing.
 func (c *Core) outgoing(code uint8, v interface{}) (interface{}, bool) {
 	switch c.faults.kind {
+	case FaultSilentLeader:
+		if _, ok := v.(*types.Block); ok && code == msgProposal {
+			c.logger.Error("Fast-HotStuff: fault, no proposal")
+			return nil, false
+		}
+	case FaultForking:
+		if x, ok := v.(*types.Block); ok && code == msgProposal {
+			if forked, err := c.forkedBlock(x); err == nil {
+				c.logger.Error("Fast-HotStuff: fault, a proposal on an old QC", "round", x.Number(), "hash", forked.Hash())
+				return forked, true
+			}
+		}
+	case FaultFakeAggQC:
+		if x, ok := v.(*types.Block); ok && code == msgProposal {
+			if bad, done, err := c.brokenAggQC(x); err == nil && done {
+				c.logger.Error("Fast-HotStuff: fault, a proposal with a broken AggQC", "round", x.Number(), "hash", bad.Hash())
+				return bad, true
+			}
+		}
 	case FaultBadProposal:
 		if x, ok := v.(*types.Block); ok && code == msgProposal && x.NumberU64() > 1 {
 			if bad, err := c.brokenBlock(x); err == nil {
