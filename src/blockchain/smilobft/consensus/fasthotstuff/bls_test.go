@@ -490,8 +490,16 @@ func TestBLSKeyNotRegisteredSignsNothing(t *testing.T) {
 	b1 := s.block(h.genesis, 1, s.qcBLS(h.genesis, 0), nil)
 	s.propose(b1)
 	assert.Empty(t, s.votes(), "no vote without the registered key")
+	c.mu.Lock()
+	before := c.timer
+	c.mu.Unlock()
 	c.onTimer(c.round)
 	assert.Empty(t, rec.take(msgTimeout), "no timeout either")
+	// the timer is armed again (round D of #212: it was not, and the validator waited for a message to wake it)
+	c.mu.Lock()
+	after := c.timer
+	c.mu.Unlock()
+	assert.True(t, before != after, "the timer was armed again")
 }
 
 // A genesis with keys which do not hold: the node does not start with them, and refuses a block on them.

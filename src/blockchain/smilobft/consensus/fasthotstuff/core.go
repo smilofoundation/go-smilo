@@ -965,13 +965,16 @@ func (c *Core) onProposalLocked(from common.Address, b *types.Block) {
 			return
 		}
 	}
-	if !roundRuleHolds(e) {
-		c.sawBadProposalLocked(b, errRoundRule) // the certificates hold, the round does not follow from them
-	}
 	if len(c.seen) > 4*verifiedMax {
 		c.seen = map[common.Hash]struct{}{}
 	}
 	c.seen[hash] = struct{}{}
+	if !roundRuleHolds(e) {
+		// the certificates hold, the round does not follow from them: the header rules refuse the block, so nobody votes for it. The proof
+		// is kept; the block is not passed on, and it is marked seen so that a second copy costs nothing
+		c.sawBadProposalLocked(b, errRoundRule)
+		return
+	}
 	c.passOnLocked(leader, msgProposal, e.Round)
 
 	if c.be.GetBlock(b.ParentHash()) == nil {
@@ -1266,6 +1269,7 @@ func (c *Core) timeoutLocked(echo bool) {
 	sig, who, err := c.signTimeout(r, c.qcHigh.Round)
 	if err != nil {
 		c.logger.Error("A timeout could not be signed", "err", err)
+		c.armTimerLocked() // as for a failed write: the timer tries again, the validator does not wait for a message to wake it
 		return
 	}
 	t := &timeoutMsg{Round: r, HighQC: c.qcHigh, Sig: sig, Signer: who}

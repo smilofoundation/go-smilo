@@ -314,3 +314,19 @@ func TestRelayTimeoutsOnALine(t *testing.T) {
 	waitFor(t, "10 more blocks without validator 3", 90*time.Second, func() bool { return h.minHead(rest...) >= before+10 })
 	assert.GreaterOrEqual(t, h.sameChains(t, rest, 3), before)
 }
+
+// A proposal whose certificates hold but whose round does not follow from them is not passed on: the header rules refuse it, no
+// validator votes for it, and the proof against its leader is kept (round D of #212: it was marked seen and relayed once).
+func TestRelayDoesNotPassOnAProposalWhoseRoundDoesNotFollow(t *testing.T) {
+	s := newRelayScene(t, 4, true, 1, 2, 3)
+	qc0 := s.qc(s.h.genesis, 0)
+	// round 3 on the QC of the genesis (round 0), with no TC: it should be round 1
+	bad := s.block(s.h.genesis, 3, qc0, nil)
+	l := s.leaderOtherThanThis(3)
+	require.NoError(t, s.c.HandleMessage(s.h.addrs[l], s.envelope(msgProposal, bad)))
+	assert.Empty(t, s.rec.passedOn(msgProposal), "a block which the header rules refuse is not forwarded")
+	assert.Empty(t, s.votes(), "and not voted for")
+	// the same block again, from another peer: still nothing
+	require.NoError(t, s.c.HandleMessage(s.h.addrs[aPeerOtherThan(4, l)], s.envelope(msgProposal, bad)))
+	assert.Empty(t, s.rec.passedOn(msgProposal))
+}
