@@ -33,6 +33,10 @@ func TestFastHotStuffExtraWithoutVotesEncodesAsBefore(t *testing.T) {
 		{Round: 7, QC: qc, Seal: bytes.Repeat([]byte{1}, 65)},
 		{Round: 7, QC: bls, Seal: bytes.Repeat([]byte{1}, 65)},
 		{Round: 7, QC: qc, TC: &FastHotStuffTC{Round: 6, HighQC: qc}, Seal: []byte{5}},
+		// an AggQC with its timeouts (the form with signatures), and one with groups of an aggregate (the BLS form): nested certificates
+		{Round: 7, QC: qc, TC: &FastHotStuffTC{Round: 6, HighQC: qc, Entries: []FastHotStuffTimeout{{HighQCRound: 3, Sig: []byte{1, 2}}, {HighQCRound: 2, Sig: []byte{3}}}}, Seal: []byte{5}},
+		{Round: 7, QC: &FastHotStuffQC{Round: 3, Hash: common.Hash{1}, Agg: []byte{1, 2}, Signers: []byte{7}}, TC: &FastHotStuffTC{Round: 6,
+			HighQC: &FastHotStuffQC{Round: 3, Hash: common.Hash{1}, Agg: []byte{1}, Signers: []byte{3}}, Groups: []FastHotStuffTimeoutGroup{{HighQCRound: 3, Agg: []byte{1}, Signers: []byte{3}}, {HighQCRound: 2, Agg: []byte{2}, Signers: []byte{4}}}}, Seal: []byte{5}},
 	} {
 		got, err := rlp.EncodeToBytes(e)
 		if err != nil {

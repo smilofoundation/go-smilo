@@ -57,9 +57,10 @@ type fakeHost struct {
 	blocks    map[common.Hash]*types.Block
 	head      *types.Block
 	finalized uint64
-	heads     int  // the number of times the head was set
-	stores    int  // the number of times StoreBlock was called
-	noVerify  bool // StoreBlock does not check the header rules: the core is tested on its own
+	heads     int    // the number of times the head was set
+	stores    int    // the number of times StoreBlock was called
+	noVerify  bool   // StoreBlock does not check the header rules: the core is tested on its own
+	skew      uint64 // seconds added to the time of the blocks this host builds: a twin builds another block than the validator it copies
 	state     []byte
 	stateErr  error
 
@@ -223,28 +224,54 @@ type hub struct {
 	genesis  *types.Block
 	isolated map[int]bool
 	drop     func(from, to int, payload []byte) bool
-	cfg      *params.FastHotStuffConfig
+	// delay, when set, is how long a message takes from one validator to another (delivered in the order of the clocks, not of sending)
+	delay func(from, to int) time.Duration
+	cfg   *params.FastHotStuffConfig
+	keys  []*ecdsa.PrivateKey
 	// links, when set, says which validators are peers of each other: a message goes to a validator which is one only
 	links func(a, b int) bool
 }
 
 func (h *hub) deliver(from int, to common.Address, payload []byte) error {
 	h.mu.Lock()
-	var dst *fakeHost
+	// a twin has the address of another validator: a message for the address goes to both
+	var dsts []*fakeHost
 	for _, x := range h.hosts {
 		if x.addr == to {
-			dst = x
+			dsts = append(dsts, x)
 		}
 	}
-	cut := h.isolated[from] || (dst != nil && h.isolated[dst.idx])
-	drop := h.drop
-	h.mu.Unlock()
-	if dst == nil || cut || (drop != nil && drop(from, dst.idx, payload)) || !h.linked(from, dst.idx) {
-		return errors.New("not delivered")
+	isolated := map[int]bool{}
+	for i, v := range h.isolated {
+		isolated[i] = v
 	}
-	select {
-	case dst.inbox <- inboxMsg{data: append([]byte{}, payload...), from: h.hosts[from].addr}:
-	default:
+	drop, delay := h.drop, h.delay
+	h.mu.Unlock()
+	delivered := false
+	for _, dst := range dsts {
+		if isolated[from] || isolated[dst.idx] || (drop != nil && drop(from, dst.idx, payload)) || !h.linked(from, dst.idx) {
+			continue
+		}
+		push := func(dst *fakeHost, data []byte, sender common.Address) {
+			select {
+			case dst.inbox <- inboxMsg{data: data, from: sender}:
+			default:
+			}
+		}
+		data, sender := append([]byte{}, payload...), h.hosts[from].addr
+		if delay != nil {
+			if d := delay(from, dst.idx); d > 0 {
+				dst := dst
+				time.AfterFunc(d, func() { push(dst, data, sender) })
+				delivered = true
+				continue
+			}
+		}
+		push(dst, data, sender)
+		delivered = true
+	}
+	if !delivered {
+		return errors.New("not delivered")
 	}
 	return nil
 }
@@ -263,12 +290,41 @@ func newNetworkBLS(t testing.TB, n int) *hub { return newNetworkOpts(t, n, true)
 
 var testChainID = big.NewInt(2017)
 
+// fixedKeySeed, when it is not nil, makes the keys of a network (and so its genesis and every block and signature of a scene) the same on every
+// run: the fuzz of the message handler needs the seeds it signs to be valid for the cores it feeds, in the process of the worker too.
+// It is set by fixedKeys only, which holds fixedKeyMu.
+var (
+	fixedKeySeed []byte
+	fixedKeyMu   sync.Mutex
+)
+
+// fixedKeys runs build with the keys of the networks derived from seed.
+func fixedKeys(seed string, build func()) {
+	fixedKeyMu.Lock()
+	defer fixedKeyMu.Unlock()
+	fixedKeySeed = []byte(seed)
+	defer func() { fixedKeySeed = nil }()
+	build()
+}
+
+func keyBytes(kind string, i int) []byte {
+	b := crypto.Keccak256(fixedKeySeed, []byte(kind), []byte{byte(i)})
+	b[0] &= 0x3f // under the order of the curve of BLS (and of secp256k1), whatever the hash is
+	return b
+}
+
 func newNetworkOpts(t testing.TB, n int, bls bool) *hub {
 	t.Helper()
 	h := &hub{isolated: map[int]bool{}, genesis: newGenesis()}
 	var keys []*ecdsa.PrivateKey
 	for i := 0; i < n; i++ {
-		k, err := crypto.GenerateKey()
+		var k *ecdsa.PrivateKey
+		var err error
+		if fixedKeySeed != nil {
+			k, err = crypto.ToECDSA(keyBytes("ecdsa", i))
+		} else {
+			k, err = crypto.GenerateKey()
+		}
 		require.NoError(t, err)
 		keys = append(keys, k)
 		h.addrs = append(h.addrs, crypto.PubkeyToAddress(k.PublicKey))
@@ -278,14 +334,20 @@ func newNetworkOpts(t testing.TB, n int, bls bool) *hub {
 	if bls {
 		cfg.BLSKeys = map[common.Address]params.BLSKey{}
 		for i := 0; i < n; i++ {
-			secret, err := blst.RandKey()
+			var secret blst.SecretKey
+			var err error
+			if fixedKeySeed != nil {
+				secret, err = blst.SecretKeyFromBytes(keyBytes("bls", i))
+			} else {
+				secret, err = blst.RandKey()
+			}
 			require.NoError(t, err)
 			key, proof := blscert.Prove(testChainID, h.addrs[i], secret)
 			cfg.BLSKeys[h.addrs[i]] = params.BLSKey{Key: key, Proof: proof}
 			secrets = append(secrets, secret)
 		}
 	}
-	h.cfg = cfg
+	h.cfg, h.keys = cfg, keys
 	for i := 0; i < n; i++ {
 		var options []Option
 		if bls {
@@ -363,6 +425,7 @@ func (f *fakeHost) mine(quit chan struct{}) {
 			time.Sleep(5 * time.Millisecond)
 			continue
 		}
+		header.Time += f.skew
 		header.UncleHash = nilUncleHash
 		header.TxHash = types.EmptyTxsHash
 		block := types.NewBlockWithHeader(header)
@@ -467,4 +530,19 @@ func all(n int) []int {
 		out[i] = i
 	}
 	return out
+}
+
+// addTwin adds a second node with the key, and so the address, of validator of (a Twins scenario): it is not one of the
+// validators of the set, and the messages for the address of the validator go to both. It returns its index.
+func (h *hub) addTwin(t testing.TB, of int) int {
+	t.Helper()
+	b, err := New(h.cfg, h.keys[of], nil, "")
+	require.NoError(t, err)
+	b.period = 0
+	f := &fakeHost{h: h, idx: len(h.hosts), addr: h.addrs[of], key: h.keys[of], b: b, blocks: map[common.Hash]*types.Block{h.genesis.Hash(): h.genesis},
+		head: h.genesis, inbox: make(chan inboxMsg, 4096), quit: make(chan struct{})}
+	f.skew = 1
+	h.hosts = append(h.hosts, f)
+	t.Cleanup(f.halt)
+	return f.idx
 }

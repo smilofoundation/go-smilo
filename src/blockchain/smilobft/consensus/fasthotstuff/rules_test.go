@@ -121,7 +121,7 @@ func (r *recorder) take(code uint8) []sent {
 
 // scene is a network of n validators which the test plays: validator 0 is the core under test.
 type scene struct {
-	t   *testing.T
+	t   testing.TB
 	h   *hub
 	rec *recorder
 	c   *Core
@@ -129,7 +129,7 @@ type scene struct {
 	byRound map[uint64]*types.Block
 }
 
-func newScene(t *testing.T, n int) *scene {
+func newScene(t testing.TB, n int) *scene {
 	h := newNetwork(t, n)
 	rec := &recorder{fakeHost: h.hosts[0]}
 	c := NewCore(rec, Config{BlockPeriod: 0, RoundTimeout: time.Hour})

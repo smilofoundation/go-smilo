@@ -48,6 +48,7 @@ Seen once or twice in a sweep, never reproduced. Do not retry them blindly. If o
 
 - `rpc` `TestClientNotificationStorm`: its own 10 second budget for 8000 calls. It fails every run under the extreme `GOMAXPROCS=2` stress and has never failed in a real sweep.
 - `rpc` `TestClientBatchRequest_len`: failed once, not reproduced.
+- `consensus/test` `TestTendermintStartStopFPlusOneNodes` (the live consensus tests of the round D gate, 2026-12-26, subtest "f+1 nodes stop for 5 seconds at different blocks", failed after 0.1 s): `testcase_test.go:201: cannot start a node listen tcp 127.0.0.1:38633: bind: address already in use`. The test picks its ports by opening listeners and closing them just before it starts the node (`testcase_test.go`, around line 185), so a port can be taken between the close and the bind; the port was in the range which the kernel gives to outgoing connections, and the machine was running other jobs (load up to 69). Alone, through `consensus-tests.sh`, it passed 3 of 3 (193 s each). Not reproduced under load, so the cause is the likely one, not a proven one; the engines of the round did not run in this test. The same kind of collision is handled in the Docker harness (above) by a retry; this test has none.
 - `eth/downloader` `testFakedSyncProgress`: the same final head assumption as the fixed `les/downloader` test, but it never failed, so it was not changed without a traced failure.
 
 ## Explained and fixed

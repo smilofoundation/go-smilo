@@ -965,14 +965,17 @@ func (c *Core) onProposalLocked(from common.Address, b *types.Block) {
 			return
 		}
 	}
-	if !roundRuleHolds(e) {
-		c.sawBadProposalLocked(b, errRoundRule) // the certificates hold, the round does not follow from them
-	}
 	if len(c.seen) > 4*verifiedMax {
 		c.seen = map[common.Hash]struct{}{}
 	}
 	c.seen[hash] = struct{}{}
-	c.passOnLocked(leader, msgProposal, e.Round)
+	if roundRuleHolds(e) {
+		c.passOnLocked(leader, msgProposal, e.Round)
+	} else {
+		// the certificates hold, the round does not follow from them: the header rules refuse the block, so nobody votes for it. The proof is
+		// kept and the block is not passed on; the node still takes the certificates it carries (they were checked), as for any other proposal
+		c.sawBadProposalLocked(b, errRoundRule)
+	}
 
 	if c.be.GetBlock(b.ParentHash()) == nil {
 		if len(c.pending) < maxPending {
@@ -1266,6 +1269,7 @@ func (c *Core) timeoutLocked(echo bool) {
 	sig, who, err := c.signTimeout(r, c.qcHigh.Round)
 	if err != nil {
 		c.logger.Error("A timeout could not be signed", "err", err)
+		c.armTimerLocked() // as for a failed write: the timer tries again, the validator does not wait for a message to wake it
 		return
 	}
 	t := &timeoutMsg{Round: r, HighQC: c.qcHigh, Sig: sig, Signer: who}
