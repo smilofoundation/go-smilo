@@ -36,6 +36,10 @@ var Modules = map[string]string{
 	"istanbul":         Istanbul_JS,
 	"hotstuff":         votingJs("hotstuff"),
 	"qbft":             votingJs("qbft"),
+	"jolteon":          chainedJs("jolteon", true),
+	"chainedhotstuff":  chainedJs("chainedhotstuff", true),
+	"fasthotstuff":     chainedJs("fasthotstuff", true),
+	"monadbft":         chainedJs("monadbft", false),
 	"sportdao":         SportDAO_JS,
 	"tendermint":       TendermintJs,
 	"quorumPermission": QUORUM_NODE_JS,
@@ -1281,4 +1285,34 @@ web3._extend({
 	]
 });
 `, "ENGINE", engine), "MORE", more)
+}
+
+// chainedJs is the console module of the chained engines (consensus/jolteon, chainedhotstuff, fasthotstuff, monadbft): the state of the
+// engine, the key of a validator for the genesis, and, where the validators change by vote, the calls of the vote. The modules had no
+// console object before: their calls were available over RPC only.
+func chainedJs(engine string, voting bool) string {
+	var more, props string
+	if voting {
+		props = `
+		new web3._extend.Property({name: 'proposals', getter: 'ENGINE_proposals'}),`
+		more = `
+		new web3._extend.Method({name: 'getValidators', call: 'ENGINE_getValidators', params: 1, inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]}),
+		new web3._extend.Method({name: 'getVotes', call: 'ENGINE_getVotes', params: 1, inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]}),
+		new web3._extend.Method({name: 'propose', call: 'ENGINE_propose', params: 2}),
+		new web3._extend.Method({name: 'proposeWithKey', call: 'ENGINE_propose', params: 4}),
+		new web3._extend.Method({name: 'discard', call: 'ENGINE_discard', params: 1}),
+		new web3._extend.Method({name: 'getEvidence', call: 'ENGINE_getEvidence', params: 0}),`
+	}
+	return strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(`
+web3._extend({
+	property: 'ENGINE',
+	methods: [
+		new web3._extend.Method({name: 'status', call: 'ENGINE_status', params: 0}),
+		new web3._extend.Method({name: 'validators', call: 'ENGINE_validators', params: 0}),
+		new web3._extend.Method({name: 'blsKey', call: 'ENGINE_blsKey', params: 0}),MORE
+	],
+	properties: [PROPS
+	]
+});
+`, "MORE", more), "PROPS", props), "ENGINE", engine)
 }

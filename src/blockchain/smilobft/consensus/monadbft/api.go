@@ -63,7 +63,7 @@ func (api *API) Validators() []common.Address { return api.b.config.Validators }
 func (api *API) BlsKey() (map[string]interface{}, error) {
 	b := api.b
 	if b.chainID == nil || b.blsKey == nil {
-		return nil, errors.New("monadbft: this node has no BLS key set up (it is not started with the chain id)")
+		return nil, errors.New("monadbft: this node has no BLS key set up: the genesis of the chain has no bls-keys in its monadbft section")
 	}
 	key, proof := blscert.Prove(b.chainID, b.address, b.blsKey)
 	return map[string]interface{}{"address": b.address, "key": hexutil.Bytes(key), "proof": hexutil.Bytes(proof)}, nil

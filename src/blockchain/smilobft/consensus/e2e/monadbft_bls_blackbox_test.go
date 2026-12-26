@@ -6,8 +6,10 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io/ioutil"
 	"math/big"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -129,6 +131,10 @@ func TestMonadBFTBLSNetwork(t *testing.T) {
 		require.NoError(t, n.client.Call(&status, "monadbft_status"))
 		require.True(t, status.Running)
 	}
+	// the console object of the engine (v1.17.11.48): geth attach, on the first node, the status and the key
+	out, err := exec.Command(nw.geth, "attach", "--exec", "monadbft.blsKey().key + ' ' + monadbft.status().running", fmt.Sprintf("http://127.0.0.1:%d", nodes[0].rpcPort)).CombinedOutput()
+	require.NoError(t, err, string(out))
+	assert.Contains(t, string(out), "0x"+common.Bytes2Hex(bls[nodes[0].address].Key)+" true")
 
 	stopNode := func(i int) { nw.stops[len(nodes)+i]() }
 	stopNode(0)
