@@ -23,6 +23,7 @@
 package monadbft
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"sort"
@@ -33,6 +34,7 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
 
+	"go-smilo/src/blockchain/smilobft/consensus/monadcert"
 	"go-smilo/src/blockchain/smilobft/consensus/relay"
 	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
 	"go-smilo/src/blockchain/smilobft/core/types"
@@ -109,6 +111,9 @@ type Config struct {
 	// Relay makes the validator pass on what it has checked of the others and send what has to reach one validator through its
 	// peers when that validator is not one: for a network whose validators are not all peers of each other (relay.go).
 	Relay bool
+	// Certs makes and checks the BLS certificates of a chain with "bls-keys" (consensus/monadcert). Nil: the chain has lists of
+	// signatures, which the types check themselves, as the engine has since its first release.
+	Certs *monadcert.Certifier
 }
 
 // safety is what is written to disk: what the validator promised.
@@ -135,6 +140,9 @@ type voteMsg struct {
 	View      uint64
 	BlockHash common.Hash
 	Sig       []byte
+	// Signer names the validator in a chain with BLS keys: a BLS signature cannot be recovered to an address. Zero (and not in the
+	// encoding) without them.
+	Signer common.Address `rlp:"optional"`
 }
 
 type timeoutMsg struct {
@@ -145,12 +153,16 @@ type timeoutMsg struct {
 	LastQC  *types.MonadQC `rlp:"nil"`
 	LastTC  *types.MonadTC `rlp:"nil"`
 	Sig     []byte
+	// Signer names the validator in a chain with BLS keys, as in voteMsg. It signs the timeout, and the TipVote, which is a vote.
+	Signer common.Address `rlp:"optional"`
 }
 
 type neMsg struct {
 	View   uint64
 	QCView uint64
 	Sig    []byte
+	// Signer names the validator in a chain with BLS keys, as in voteMsg.
+	Signer common.Address `rlp:"optional"`
 }
 
 type envelope struct {
@@ -242,8 +254,12 @@ type Core struct {
 // NewCore makes the core of a validator.
 func NewCore(be Host, cfg Config) *Core {
 	vals := be.Validators()
+	chain := types.MonadChain{Validators: vals, Genesis: be.Genesis()}
+	if cfg.Certs != nil { // not a typed nil in the interface: the chain without BLS keys has the zero value
+		chain.Certs = cfg.Certs
+	}
 	return &Core{
-		be: be, cfg: cfg, addr: be.Address(), chain: types.MonadChain{Validators: vals, Genesis: be.Genesis()}, n: len(vals),
+		be: be, cfg: cfg, addr: be.Address(), chain: chain, n: len(vals),
 		q: types.JolteonQuorum(len(vals)), genesis: be.Genesis(), logger: log.New("engine", "monadbft", "validator", be.Address()),
 		votes: map[common.Hash]map[common.Address][]byte{}, voteView: map[common.Hash]uint64{}, voters: map[uint64]map[common.Address]struct{}{},
 		timeouts: map[uint64]map[common.Address]*timeoutMsg{}, seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*proposalMsg{},
@@ -263,6 +279,145 @@ func (c *Core) isValidator(a common.Address) bool {
 		}
 	}
 	return false
+}
+
+// bls tells whether the chain has BLS keys: its certificates are aggregates, and its votes, timeouts and no-endorsements name their signer.
+func (c *Core) bls() bool { return c.cfg.Certs != nil }
+
+// formOf tells whether the Signer of a vote, a timeout or a no-endorsement is of the form of the chain: it names the validator with BLS
+// keys (a zero one is refused), and is zero (and not in the encoding) without them.
+func (c *Core) formOf(signer common.Address) bool {
+	return c.bls() == (signer != common.Address{})
+}
+
+// canonicalSigner tells whether the encoding of a vote, a timeout or a no-endorsement is the one its fields give. The optional trailing
+// Signer can be written as the zero address, which decodes to the same message and is 21 bytes longer: a peer could make a second payload
+// of any message that way, which the relay would count as another one. Only a zero Signer can be written that way.
+func canonicalSigner(data []byte, signer common.Address, v interface{}) bool {
+	if signer != (common.Address{}) {
+		return true
+	}
+	again, err := rlp.EncodeToBytes(v)
+	return err == nil && bytes.Equal(again, data)
+}
+
+// mayBeAuthor is the check of isAuthor which needs no signature, for the claim of a message of the BLS form (a pairing is paid only for a
+// message which can be accepted): the signer is a validator, and without a relay it is the peer the message came from.
+func (c *Core) mayBeAuthor(claimed, from common.Address) bool {
+	if !c.bls() {
+		return true
+	}
+	return c.isValidator(claimed) && (c.cfg.Relay || claimed == from)
+}
+
+var errNoBLSKey = errors.New("monadbft: this node has no BLS key to sign with: the one registered for the validator is not the one it holds")
+
+// signVote signs a vote (and the TipVote of a timeout, which is one): with the key of the node without BLS keys, with the BLS key on a
+// chain which has them (and then the message names its signer).
+func (c *Core) signVote(view uint64, hash common.Hash) ([]byte, common.Address, error) {
+	if !c.bls() {
+		sig, err := c.be.Sign(types.MonadVoteHash(view, hash))
+		return sig, common.Address{}, err
+	}
+	sig := c.cfg.Certs.SignVote(view, hash)
+	if sig == nil {
+		return nil, common.Address{}, errNoBLSKey
+	}
+	return sig, c.addr, nil
+}
+
+// signTimeout is signVote for a timeout.
+func (c *Core) signTimeout(view, tipView, qcView uint64) ([]byte, common.Address, error) {
+	if !c.bls() {
+		sig, err := c.be.Sign(types.MonadTimeoutHash(c.genesis, view, tipView, qcView))
+		return sig, common.Address{}, err
+	}
+	sig := c.cfg.Certs.SignTimeout(view, tipView, qcView)
+	if sig == nil {
+		return nil, common.Address{}, errNoBLSKey
+	}
+	return sig, c.addr, nil
+}
+
+// signNE is signVote for a no-endorsement.
+func (c *Core) signNE(view, qcView uint64) ([]byte, common.Address, error) {
+	if !c.bls() {
+		sig, err := c.be.Sign(types.MonadNEHash(c.genesis, view, qcView))
+		return sig, common.Address{}, err
+	}
+	sig := c.cfg.Certs.SignNE(view, qcView)
+	if sig == nil {
+		return nil, common.Address{}, errNoBLSKey
+	}
+	return sig, c.addr, nil
+}
+
+// voteSigner is the validator which signed a vote: the one the signature recovers to, or the one the message names with BLS keys, if its
+// key verifies the signature.
+func (c *Core) voteSigner(view uint64, hash common.Hash, sig []byte, claimed common.Address) (common.Address, error) {
+	if c.bls() {
+		return c.cfg.Certs.VoteSigner(view, hash, sig, claimed)
+	}
+	if claimed != (common.Address{}) {
+		return common.Address{}, monadcert.ErrSigner
+	}
+	return types.JolteonRecover(types.MonadVoteHash(view, hash), sig)
+}
+
+// timeoutSigner is voteSigner for a timeout.
+func (c *Core) timeoutSigner(view, tipView, qcView uint64, sig []byte, claimed common.Address) (common.Address, error) {
+	if c.bls() {
+		return c.cfg.Certs.TimeoutSigner(view, tipView, qcView, sig, claimed)
+	}
+	if claimed != (common.Address{}) {
+		return common.Address{}, monadcert.ErrSigner
+	}
+	return types.JolteonRecover(types.MonadTimeoutHash(c.genesis, view, tipView, qcView), sig)
+}
+
+// neSigner is voteSigner for a no-endorsement.
+func (c *Core) neSigner(view, qcView uint64, sig []byte, claimed common.Address) (common.Address, error) {
+	if c.bls() {
+		return c.cfg.Certs.NESigner(view, qcView, sig, claimed)
+	}
+	if claimed != (common.Address{}) {
+		return common.Address{}, monadcert.ErrSigner
+	}
+	return types.JolteonRecover(types.MonadNEHash(c.genesis, view, qcView), sig)
+}
+
+// buildQC is the QC of the votes (each already checked): the signatures in the order of the addresses, or the aggregate of a chain with
+// BLS keys.
+func (c *Core) buildQC(view uint64, hash common.Hash, votes map[common.Address][]byte) (*types.MonadQC, error) {
+	if c.bls() {
+		return c.cfg.Certs.BuildQC(view, hash, votes)
+	}
+	qc := &types.MonadQC{View: view, BlockHash: hash}
+	for _, a := range sortedAddrs(votes) {
+		qc.Sigs = append(qc.Sigs, votes[a])
+	}
+	return qc, nil
+}
+
+// buildNEC is buildQC for the no-endorsements.
+func (c *Core) buildNEC(view, qcView uint64, nes map[common.Address][]byte) (*types.MonadNEC, error) {
+	if c.bls() {
+		return c.cfg.Certs.BuildNEC(view, qcView, nes)
+	}
+	nec := &types.MonadNEC{View: view, HighTipQCView: qcView}
+	for _, a := range sortedAddrs(nes) {
+		nec.Sigs = append(nec.Sigs, nes[a])
+	}
+	return nec, nil
+}
+
+func sortedAddrs(m map[common.Address][]byte) []common.Address {
+	out := make([]common.Address, 0, len(m))
+	for a := range m {
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool { return string(out[i][:]) < string(out[j][:]) })
+	return out
 }
 
 func (c *Core) now() time.Time {
@@ -299,6 +454,23 @@ func (c *Core) Start(head *types.Block) error {
 		var s safety
 		if err := rlp.DecodeBytes(data, &s); err != nil {
 			return fmt.Errorf("the safety data is not readable: %w", err)
+		}
+		// what the file holds is checked in the form of the chain: a file of the other form (the chain was changed under it, or the file
+		// is another's) would make a validator which signs and sends certificates which every other validator refuses
+		if s.HighQC != nil {
+			if err := c.verifyQC(s.HighQC); err != nil {
+				return fmt.Errorf("the safety data holds a QC which does not hold on this chain: %w", err)
+			}
+		}
+		if s.LocalTip != nil {
+			if err := c.verifyTip(s.LocalTip); err != nil {
+				return fmt.Errorf("the safety data holds a tip which does not hold on this chain: %w", err)
+			}
+		}
+		if s.LastTC != nil {
+			if err := c.verifyTC(s.LastTC); err != nil {
+				return fmt.Errorf("the safety data holds a TC which does not hold on this chain: %w", err)
+			}
 		}
 		c.view, c.highestVoted, c.proposed = s.View, s.HighestVoted, s.Proposed
 		if s.HighQC != nil {
@@ -461,7 +633,7 @@ func (c *Core) verifyQC(qc *types.MonadQC) error {
 	if _, ok := c.verified[h]; ok {
 		return nil
 	}
-	if err := qc.Verify(c.chain.Validators); err != nil {
+	if err := c.chain.VerifyQC(qc); err != nil {
 		return err
 	}
 	c.remember(h)
@@ -527,14 +699,14 @@ func (c *Core) HandleMessage(from common.Address, payload []byte) error {
 		return c.onProposalLocked(from, &p)
 	case msgVote:
 		var v voteMsg
-		if err := decode(&v); err != nil {
-			return err
+		if err := decode(&v); err != nil || !c.formOf(v.Signer) || !canonicalSigner(env.Data, v.Signer, &v) {
+			return errBadMessage
 		}
 		return c.onVoteLocked(from, &v)
 	case msgTimeout:
 		var t timeoutMsg
-		if err := decode(&t); err != nil {
-			return err
+		if err := decode(&t); err != nil || !c.formOf(t.Signer) || !canonicalSigner(env.Data, t.Signer, &t) {
+			return errBadMessage
 		}
 		return c.onTimeoutMsgLocked(from, &t)
 	case msgTC:
@@ -561,8 +733,8 @@ func (c *Core) HandleMessage(from common.Address, payload []byte) error {
 		c.onProposalResponseLocked(from, &b)
 	case msgNE:
 		var ne neMsg
-		if err := decode(&ne); err != nil {
-			return err
+		if err := decode(&ne); err != nil || !c.formOf(ne.Signer) || !canonicalSigner(env.Data, ne.Signer, &ne) {
+			return errBadMessage
 		}
 		c.passNELocked(&ne)
 		return c.onNELocked(from, &ne)
@@ -829,7 +1001,7 @@ func (c *Core) validProposalLocked(p *proposalMsg, e *types.MonadExtra) error {
 		}
 	}
 	if p.NEC != nil {
-		if err := p.NEC.Verify(c.chain.Validators, c.genesis); err != nil {
+		if err := c.chain.VerifyNEC(p.NEC); err != nil {
 			return err
 		}
 	}
@@ -901,8 +1073,9 @@ func (c *Core) handleProposalLocked(from common.Address, p *proposalMsg, e *type
 		return
 	}
 	tip := c.tipForVote(p, e)
-	sig, err := c.be.Sign(types.MonadVoteHash(c.view, tip.Header.Hash()))
+	sig, signer, err := c.signVote(c.view, tip.Header.Hash())
 	if err != nil {
+		c.logger.Warn("No vote: it cannot be signed", "view", c.view, "err", err)
 		return
 	}
 	c.localTip = tip
@@ -912,7 +1085,7 @@ func (c *Core) handleProposalLocked(from common.Address, p *proposalMsg, e *type
 		c.logger.Error("Safety data not saved, no vote", "err", err)
 		return
 	}
-	c.sendVoteLocked(&voteMsg{View: c.view, BlockHash: tip.Header.Hash(), Sig: sig})
+	c.sendVoteLocked(&voteMsg{View: c.view, BlockHash: tip.Header.Hash(), Sig: sig, Signer: signer})
 }
 
 // tipForVote is GetTip: the tip of a fresh proposal, the high tip of the TC of a proposal again.
@@ -983,7 +1156,14 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) error {
 	if v.View < c.view || v.View > c.view+maxAhead || v.View <= c.highQC.View {
 		return nil
 	}
-	signer, err := types.JolteonRecover(types.MonadVoteHash(v.View, v.BlockHash), v.Sig)
+	// the cheap checks first: with BLS keys the check of the signature is a pairing, paid only for a vote which can be counted
+	if !c.mayBeAuthor(v.Signer, from) {
+		return fmt.Errorf("monadbft: a vote which is not the sender's")
+	}
+	if _, dup := c.voters[v.View][v.Signer]; dup && c.bls() {
+		return nil
+	}
+	signer, err := c.voteSigner(v.View, v.BlockHash, v.Sig, v.Signer)
 	if err != nil || !c.isAuthor(signer, from) {
 		return fmt.Errorf("monadbft: a vote which is not the sender's")
 	}
@@ -1005,14 +1185,10 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) error {
 	if len(set) < c.q {
 		return nil
 	}
-	qc := &types.MonadQC{View: v.View, BlockHash: v.BlockHash}
-	signers := make([]common.Address, 0, len(set))
-	for a := range set {
-		signers = append(signers, a)
-	}
-	sort.Slice(signers, func(i, j int) bool { return string(signers[i][:]) < string(signers[j][:]) })
-	for _, a := range signers {
-		qc.Sigs = append(qc.Sigs, set[a])
+	qc, err := c.buildQC(v.View, v.BlockHash, set)
+	if err != nil {
+		c.logger.Error("A QC could not be built", "view", v.View, "err", err)
+		return nil
 	}
 	delete(c.votes, id)
 	delete(c.voteView, id)
@@ -1172,7 +1348,13 @@ func (c *Core) onNELocked(from common.Address, ne *neMsg) error {
 	if r == nil || ne.View != r.tc.View+1 || ne.QCView != tipQCView(r.tc.HighTip) {
 		return nil
 	}
-	signer, err := types.JolteonRecover(types.MonadNEHash(c.genesis, ne.View, ne.QCView), ne.Sig)
+	if !c.mayBeAuthor(ne.Signer, from) {
+		return fmt.Errorf("monadbft: a no-endorsement which is not the sender's")
+	}
+	if _, dup := r.nes[ne.Signer]; dup && c.bls() {
+		return nil
+	}
+	signer, err := c.neSigner(ne.View, ne.QCView, ne.Sig, ne.Signer)
 	if err != nil || !c.isAuthor(signer, from) {
 		return fmt.Errorf("monadbft: a no-endorsement which is not the sender's")
 	}
@@ -1183,14 +1365,10 @@ func (c *Core) onNELocked(from common.Address, ne *neMsg) error {
 	if len(r.nes) < c.q || c.proposed >= c.view {
 		return nil
 	}
-	nec := &types.MonadNEC{View: ne.View, HighTipQCView: ne.QCView}
-	signers := make([]common.Address, 0, len(r.nes))
-	for a := range r.nes {
-		signers = append(signers, a)
-	}
-	sort.Slice(signers, func(i, j int) bool { return string(signers[i][:]) < string(signers[j][:]) })
-	for _, a := range signers {
-		nec.Sigs = append(nec.Sigs, r.nes[a])
+	nec, err := c.buildNEC(ne.View, ne.QCView, r.nes)
+	if err != nil {
+		c.logger.Error("An NEC could not be built", "view", ne.View, "err", err)
+		return nil
 	}
 	tc := r.tc
 	if r.timer != nil {
@@ -1252,8 +1430,9 @@ func (c *Core) makeNELocked(tc *types.MonadTC) *neMsg {
 		}
 	}
 	qcView := tipQCView(tc.HighTip)
-	sig, err := c.be.Sign(types.MonadNEHash(c.genesis, tc.View+1, qcView))
+	sig, signer, err := c.signNE(tc.View+1, qcView)
 	if err != nil {
+		c.logger.Warn("No no-endorsement: it cannot be signed", "view", tc.View+1, "err", err)
 		return nil
 	}
 	c.neSent = append(c.neSent, tc.View+1)
@@ -1262,7 +1441,7 @@ func (c *Core) makeNELocked(tc *types.MonadTC) *neMsg {
 		c.logger.Error("Safety data not saved, no NE", "err", err)
 		return nil
 	}
-	return &neMsg{View: tc.View + 1, QCView: qcView, Sig: sig}
+	return &neMsg{View: tc.View + 1, QCView: qcView, Sig: sig, Signer: signer}
 }
 
 // timeoutLocked stops voting in the view and tells the validators; it is sent again, with the timer doubled, until the view changes.
@@ -1293,15 +1472,17 @@ func (c *Core) timeoutLocked() {
 	var err error
 	if c.localTip == nil || c.localTip.View <= c.highQC.View {
 		m.QC = c.highQC
-		sig, err = c.be.Sign(types.MonadTimeoutHash(c.genesis, view, 0, c.highQC.View))
+		sig, m.Signer, err = c.signTimeout(view, 0, c.highQC.View)
 	} else {
 		m.Tip = c.localTip
-		m.TipVote, err = c.be.Sign(types.MonadVoteHash(view, c.localTip.Header.Hash()))
+		m.TipVote, _, err = c.signVote(view, c.localTip.Header.Hash())
 		if err == nil {
-			sig, err = c.be.Sign(types.MonadTimeoutHash(c.genesis, view, c.localTip.View, tipQCView(c.localTip)))
+			sig, m.Signer, err = c.signTimeout(view, c.localTip.View, tipQCView(c.localTip))
 		}
 	}
 	if err != nil {
+		c.logger.Warn("No timeout: it cannot be signed", "view", view, "err", err)
+		c.armTimerLocked()
 		return
 	}
 	m.Sig = sig
@@ -1312,22 +1493,17 @@ func (c *Core) timeoutLocked() {
 }
 
 // validTimeoutLocked is ValidTimeoutMessage. It gives the validator which signed the timeout: the peer it came from, or with a
-// relay any validator.
+// relay any validator. The order is the cost: the shape of the message, who it claims to be from, the signatures of the sender (a
+// pairing each with BLS keys), and only then the certificates it carries.
 func (c *Core) validTimeoutLocked(from common.Address, m *timeoutMsg) (common.Address, error) {
 	switch {
 	case m.LastQC != nil && m.LastTC == nil:
 		if m.LastQC.View+1 != m.View {
 			return common.Address{}, errors.New("the certificate is not of the view before")
 		}
-		if err := c.verifyQC(m.LastQC); err != nil {
-			return common.Address{}, err
-		}
 	case m.LastTC != nil && m.LastQC == nil:
 		if m.LastTC.View+1 != m.View {
 			return common.Address{}, errors.New("the certificate is not of the view before")
-		}
-		if err := c.verifyTC(m.LastTC); err != nil {
-			return common.Address{}, err
 		}
 	default:
 		return common.Address{}, errors.New("one certificate of the view before")
@@ -1335,33 +1511,62 @@ func (c *Core) validTimeoutLocked(from common.Address, m *timeoutMsg) (common.Ad
 	if (m.Tip == nil) == (m.QC == nil) {
 		return common.Address{}, errors.New("a tip or a QC, one of them")
 	}
+	if m.Tip != nil && m.Tip.View > m.View {
+		return common.Address{}, errors.New("a tip of a later view")
+	}
+	if m.QC != nil && m.QC.View >= m.View {
+		return common.Address{}, errors.New("a QC of a later view")
+	}
+	if !c.mayBeAuthor(m.Signer, from) {
+		return common.Address{}, errors.New("the timeout is not signed by the sender")
+	}
+	var signer common.Address
 	if m.Tip != nil {
-		signer, err := types.JolteonRecover(types.MonadVoteHash(m.View, m.Tip.Header.Hash()), m.TipVote)
-		if err != nil || !c.isAuthor(signer, from) {
-			return common.Address{}, errors.New("the tip vote is not the sender's")
+		qcView, ok := safeTipQCView(m.Tip)
+		if !ok {
+			return common.Address{}, types.ErrInvalidMonadTip
 		}
-		if m.Tip.View > m.View {
-			return common.Address{}, errors.New("a tip of a later view")
+		var err error
+		signer, err = c.timeoutSigner(m.View, m.Tip.View, qcView, m.Sig, m.Signer)
+		if err != nil || !c.isAuthor(signer, from) {
+			return common.Address{}, errors.New("the timeout is not signed by the sender")
+		}
+		if vote, err := c.voteSigner(m.View, m.Tip.Header.Hash(), m.TipVote, m.Signer); err != nil || vote != signer {
+			return common.Address{}, errors.New("the tip vote is not the sender's")
 		}
 		if err := c.verifyTip(m.Tip); err != nil {
 			return common.Address{}, err
 		}
-		if again, err := types.JolteonRecover(types.MonadTimeoutHash(c.genesis, m.View, m.Tip.View, tipQCView(m.Tip)), m.Sig); err != nil || again != signer {
+	} else {
+		var err error
+		signer, err = c.timeoutSigner(m.View, 0, m.QC.View, m.Sig, m.Signer)
+		if err != nil || !c.isAuthor(signer, from) {
 			return common.Address{}, errors.New("the timeout is not signed by the sender")
 		}
-		return signer, nil
+		if err := c.verifyQC(m.QC); err != nil {
+			return common.Address{}, err
+		}
 	}
-	if m.QC.View >= m.View {
-		return common.Address{}, errors.New("a QC of a later view")
-	}
-	if err := c.verifyQC(m.QC); err != nil {
+	if m.LastQC != nil {
+		if err := c.verifyQC(m.LastQC); err != nil {
+			return common.Address{}, err
+		}
+	} else if err := c.verifyTC(m.LastTC); err != nil {
 		return common.Address{}, err
 	}
-	signer, err := types.JolteonRecover(types.MonadTimeoutHash(c.genesis, m.View, 0, m.QC.View), m.Sig)
-	if err != nil || !c.isAuthor(signer, from) {
-		return common.Address{}, errors.New("the timeout is not signed by the sender")
-	}
 	return signer, nil
+}
+
+// safeTipQCView is the view of the QC of the header of a tip which came from a peer: false when the header holds none.
+func safeTipQCView(t *types.MonadTip) (uint64, bool) {
+	if t == nil || t.Header == nil {
+		return 0, false
+	}
+	e, err := types.ExtractMonadExtra(t.Header)
+	if err != nil || e.QC == nil {
+		return 0, false
+	}
+	return e.QC.View, true
 }
 
 func (c *Core) onTimeoutMsgLocked(from common.Address, m *timeoutMsg) error {
@@ -1432,6 +1637,7 @@ func (c *Core) onTimeoutMsgLocked(from common.Address, m *timeoutMsg) error {
 // formTCLocked is HandleTimeout of Algorithm 3: the TC of a quorum of timeouts, with the high tip or the high QC.
 func (c *Core) formTCLocked(view uint64, set map[common.Address]*timeoutMsg, hint common.Address) {
 	tc := &types.MonadTC{View: view}
+	var timeouts []monadcert.Timeout
 	addrs := make([]common.Address, 0, len(set))
 	for a := range set {
 		addrs = append(addrs, a)
@@ -1459,6 +1665,15 @@ func (c *Core) formTCLocked(view uint64, set map[common.Address]*timeoutMsg, hin
 			maxQC = e.QCView
 		}
 		tc.Entries = append(tc.Entries, e)
+		timeouts = append(timeouts, monadcert.Timeout{Signer: a, TipView: e.TipView, QCView: e.QCView, Sig: m.Sig})
+	}
+	if c.bls() {
+		built, err := c.cfg.Certs.BuildTC(view, timeouts)
+		if err != nil {
+			c.logger.Error("A TC could not be built", "view", view, "err", err)
+			return
+		}
+		tc.Entries, tc.Groups = nil, built.Groups
 	}
 	if maxTip > maxQC {
 		tc.HighTip = bestTip

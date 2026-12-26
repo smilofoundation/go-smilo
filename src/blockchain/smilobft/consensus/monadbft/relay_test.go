@@ -11,20 +11,33 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
+	"go-smilo/src/blockchain/smilobft/consensus/monadcert"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 )
 
 // newRelayScene is a scene whose core (validator 0) relays or not, and is a peer of the validators in peers.
 func newRelayScene(t *testing.T, n int, relay bool, peers ...int) *scene {
-	h := newNetwork(t, n)
+	return newRelaySceneOf(t, n, relay, false, peers...)
+}
+
+func newRelaySceneOf(t *testing.T, n int, relay, bls bool, peers ...int) *scene {
+	h := newNetworkOf(t, n, bls)
 	rec := &recorder{fakeHost: h.hosts[0], peers: map[common.Address]bool{}}
 	for _, p := range peers {
 		rec.peers[h.addrs[p]] = true
 	}
-	c := NewCore(rec, Config{RoundTimeout: time.Hour, Relay: relay})
+	cfg := Config{RoundTimeout: time.Hour, Relay: relay}
+	mc := types.MonadChain{Validators: h.addrs, Genesis: h.genesis.Hash()}
+	if bls {
+		cfg.Certs = h.certs[0]
+		mc.Certs = h.certs[0]
+	}
+	c := NewCore(rec, cfg)
 	require.NoError(t, c.Start(h.genesis))
 	t.Cleanup(c.Stop)
-	return &scene{t: t, h: h, rec: rec, c: c, mc: types.MonadChain{Validators: h.addrs, Genesis: h.genesis.Hash()}}
+	return &scene{t: t, h: h, rec: rec, c: c, mc: mc, bls: bls}
 }
 
 func (s *scene) envelope(code uint8, v interface{}) []byte {
@@ -36,15 +49,35 @@ func (s *scene) envelope(code uint8, v interface{}) []byte {
 }
 
 func (s *scene) voteOf(i int, view uint64, b *types.Block) *voteMsg {
-	sig, err := crypto.Sign(types.MonadVoteHash(view, b.Hash()).Bytes(), s.key(i))
+	return s.voteMsg(i, view, b.Hash())
+}
+
+// strangerVote is a vote of a key which is not a validator: in the BLS form it names the validator j (a vote which another key signed) when
+// j >= 0, and the stranger's own address when not.
+func (s *scene) strangerVote(j int, view uint64, hash common.Hash) *voteMsg {
+	k, err := crypto.GenerateKey()
 	require.NoError(s.t, err)
-	return &voteMsg{View: view, BlockHash: b.Hash(), Sig: sig}
+	if !s.bls {
+		sig, err := crypto.Sign(types.MonadVoteHash(view, hash).Bytes(), k)
+		require.NoError(s.t, err)
+		return &voteMsg{View: view, BlockHash: hash, Sig: sig}
+	}
+	secret, err := blst.RandKey()
+	require.NoError(s.t, err)
+	msg := blscert.Message(blscert.DomainFor(monadcert.Label, testChainConfig.ChainID, s.mc.Genesis), types.MonadVoteHash(view, hash).Bytes())
+	who := crypto.PubkeyToAddress(k.PublicKey)
+	if j >= 0 {
+		who = s.h.addrs[j]
+	}
+	return &voteMsg{View: view, BlockHash: hash, Sig: secret.Sign(msg).Marshal(), Signer: who}
 }
 
 // A proposal which was checked is passed on once, to the peers except the one it came from and its leader; a proposal of the
 // leader which another validator delivers is taken, as it is signed; without the key it is refused and nothing is passed on.
-func TestRelayPassesAProposalOn(t *testing.T) {
-	s := newRelayScene(t, 4, true, 1, 2, 3)
+func TestRelayPassesAProposalOn(t *testing.T) { forms(t, testRelayPassesAProposalOn) }
+
+func testRelayPassesAProposalOn(t *testing.T, bls bool) {
+	s := newRelaySceneOf(t, 4, true, bls, 1, 2, 3)
 	hp := s.happy(1)
 	require.NoError(t, s.c.HandleMessage(s.h.addrs[3], s.envelope(msgProposal, hp.props[0]))) // the leader is validator 1
 	assert.NotEmpty(t, s.votes(), "voted for the proposal of the leader which validator 3 delivered")
@@ -54,7 +87,7 @@ func TestRelayPassesAProposalOn(t *testing.T) {
 	require.NoError(t, s.c.HandleMessage(s.h.addrs[2], s.envelope(msgProposal, hp.props[0])))
 	assert.Empty(t, s.rec.passedOn(msgProposal), "once")
 
-	n := newRelayScene(t, 4, false, 1, 2, 3)
+	n := newRelaySceneOf(t, 4, false, bls, 1, 2, 3)
 	hp = n.happy(1)
 	require.NoError(t, n.c.HandleMessage(n.h.addrs[3], n.envelope(msgProposal, hp.props[0])))
 	assert.Empty(t, n.votes())
@@ -63,8 +96,10 @@ func TestRelayPassesAProposalOn(t *testing.T) {
 
 // A vote goes towards the leader of the view after it (which counts it): to it when it is a peer, else to the peers; and a vote
 // of a key which is not a validator goes nowhere.
-func TestRelayPassesAVoteTowardsTheLeader(t *testing.T) {
-	s := newRelayScene(t, 4, true, 1, 2, 3)
+func TestRelayPassesAVoteTowardsTheLeader(t *testing.T) { forms(t, testRelayPassesAVote) }
+
+func testRelayPassesAVote(t *testing.T, bls bool) {
+	s := newRelaySceneOf(t, 4, true, bls, 1, 2, 3)
 	hp := s.happy(1)
 	s.propose(hp.props[0])
 	s.rec.take(msgVote)
@@ -76,7 +111,7 @@ func TestRelayPassesAVoteTowardsTheLeader(t *testing.T) {
 	s.deliver(1, msgVote, v)
 	assert.Empty(t, s.rec.take(msgVote), "once")
 
-	s = newRelayScene(t, 4, true, 1, 3) // validator 2 is not a peer
+	s = newRelaySceneOf(t, 4, true, bls, 1, 3) // validator 2 is not a peer
 	hp = s.happy(1)
 	s.propose(hp.props[0])
 	s.rec.take(msgVote)
@@ -87,17 +122,20 @@ func TestRelayPassesAVoteTowardsTheLeader(t *testing.T) {
 	require.Len(t, f, 1)
 	assert.Equal(t, []common.Address{s.h.addrs[3], s.h.addrs[3]}, f[0].except)
 
-	k, err := crypto.GenerateKey()
-	require.NoError(t, err)
-	sig, err := crypto.Sign(types.MonadVoteHash(1, hp.blocks[1].Hash()).Bytes(), k)
-	require.NoError(t, err)
-	s.deliver(3, msgVote, &voteMsg{View: 1, BlockHash: hp.blocks[1].Hash(), Sig: sig})
+	s.deliver(3, msgVote, s.strangerVote(-1, 1, hp.blocks[1].Hash()))
 	assert.Empty(t, s.rec.passedOn(msgVote))
+	if bls {
+		// a vote which names validator 3 and which another key signed
+		s.deliver(3, msgVote, s.strangerVote(3, 1, hp.blocks[1].Hash()))
+		assert.Empty(t, s.rec.passedOn(msgVote), "a vote of a validator which its key did not sign")
+	}
 }
 
 // This validator's own vote goes to the leader of the next view through the peers when it is not one.
-func TestRelaySendsItsOwnVoteThroughThePeers(t *testing.T) {
-	s := newRelayScene(t, 4, true, 1, 3)
+func TestRelaySendsItsOwnVoteThroughThePeers(t *testing.T) { forms(t, testRelaySendsItsOwnVote) }
+
+func testRelaySendsItsOwnVote(t *testing.T, bls bool) {
+	s := newRelaySceneOf(t, 4, true, bls, 1, 3)
 	hp := s.happy(1)
 	s.propose(hp.props[0])
 	sent := s.rec.take(msgVote)
@@ -110,8 +148,10 @@ func TestRelaySendsItsOwnVoteThroughThePeers(t *testing.T) {
 
 // The votes of validators count for the validator which signed them, whoever delivered them; votes of a key which is not a
 // validator count for nothing: they must never make a QC.
-func TestRelayCountsTheSignerNotThePeer(t *testing.T) {
-	s := newRelayScene(t, 4, true, 1, 2, 3)
+func TestRelayCountsTheSignerNotThePeer(t *testing.T) { forms(t, testRelayCountsTheSigner) }
+
+func testRelayCountsTheSigner(t *testing.T, bls bool) {
+	s := newRelaySceneOf(t, 4, true, bls, 1, 2, 3)
 	// this validator (0) leads view 4: the votes for view 3 come to it
 	hp := s.happy(3)
 	for _, p := range hp.props {
@@ -128,11 +168,10 @@ func TestRelayCountsTheSignerNotThePeer(t *testing.T) {
 	s.deliver(3, msgVote, s.voteOf(1, 3, hp.blocks[3])) // again, by another peer
 	assert.Equal(t, 2, counted(), "validator 1 once")
 	for i := 0; i < 3; i++ {
-		k, err := crypto.GenerateKey()
-		require.NoError(t, err)
-		sig, err := crypto.Sign(types.MonadVoteHash(3, hp.blocks[3].Hash()).Bytes(), k)
-		require.NoError(t, err)
-		assert.Error(t, s.try(1, msgVote, &voteMsg{View: 3, BlockHash: hp.blocks[3].Hash(), Sig: sig}), "not a validator")
+		assert.Error(t, s.try(1, msgVote, s.strangerVote(-1, 3, hp.blocks[3].Hash())), "not a validator")
+		if bls && i < 2 { // validators 2 and 3 have not voted: a vote which names one and another key signed
+			assert.Error(t, s.try(1, msgVote, s.strangerVote(i+2, 3, hp.blocks[3].Hash())), "names a validator and is signed by another key")
+		}
 	}
 	assert.Equal(t, 2, counted())
 	assert.Equal(t, uint64(3), s.view())
@@ -141,8 +180,10 @@ func TestRelayCountsTheSignerNotThePeer(t *testing.T) {
 }
 
 // A timeout of a validator which a peer delivers counts for the validator and is passed on once.
-func TestRelayTimeouts(t *testing.T) {
-	s := newRelayScene(t, 4, true, 1, 2, 3)
+func TestRelayTimeouts(t *testing.T) { forms(t, testRelayTimeouts) }
+
+func testRelayTimeouts(t *testing.T, bls bool) {
+	s := newRelaySceneOf(t, 4, true, bls, 1, 2, 3)
 	m := s.timeout(3, 1, nil, s.genesisQC(), s.genesisQC(), nil)
 	require.NoError(t, s.c.HandleMessage(s.h.addrs[2], s.envelope(msgTimeout, m)))
 	f := s.rec.passedOn(msgTimeout)
@@ -160,30 +201,35 @@ func TestRelayTimeouts(t *testing.T) {
 	k, err := crypto.GenerateKey()
 	require.NoError(t, err)
 	bad := s.timeout(3, 1, nil, s.genesisQC(), s.genesisQC(), nil)
-	bad.Sig, err = crypto.Sign(types.MonadTimeoutHash(s.mc.Genesis, 1, 0, 0).Bytes(), k)
-	require.NoError(t, err)
+	if bls {
+		secret, err := blst.RandKey()
+		require.NoError(t, err)
+		msg := blscert.Message(blscert.DomainFor(monadcert.Label, testChainConfig.ChainID, s.mc.Genesis), types.MonadTimeoutHash(s.mc.Genesis, 1, 0, 0).Bytes())
+		bad.Sig = secret.Sign(msg).Marshal()
+	} else {
+		bad.Sig, err = crypto.Sign(types.MonadTimeoutHash(s.mc.Genesis, 1, 0, 0).Bytes(), k)
+		require.NoError(t, err)
+	}
 	assert.Error(t, s.try(2, msgTimeout, bad))
 	assert.Empty(t, s.rec.passedOn(msgTimeout))
 
 	// without the relay: a timeout of another validator is refused as before
-	n := newRelayScene(t, 4, false, 1, 2, 3)
+	n := newRelaySceneOf(t, 4, false, bls, 1, 2, 3)
 	assert.Error(t, n.try(2, msgTimeout, n.timeout(3, 1, nil, n.genesisQC(), n.genesisQC(), nil)))
 }
 
 func (s *scene) tcOfTheTip(view uint64, tip *types.MonadTip, qcView uint64) *types.MonadTC {
-	tc := &types.MonadTC{View: view, HighTip: tip}
-	for _, i := range []int{1, 2, 3} {
-		sig, err := crypto.Sign(types.MonadTimeoutHash(s.mc.Genesis, view, tip.View, qcView).Bytes(), s.key(i))
-		require.NoError(s.t, err)
-		tc.Entries = append(tc.Entries, types.MonadTimeout{TipView: tip.View, QCView: qcView, Sig: sig})
-	}
+	tc := s.tcOf(view, map[int][2]uint64{1: {tip.View, qcView}, 2: {tip.View, qcView}, 3: {tip.View, qcView}})
+	tc.HighTip = tip
 	require.NoError(s.t, tc.Verify(s.mc))
 	return tc
 }
 
 // A TC proves itself: it is passed on once, whoever delivered it.
-func TestRelayPassesATCOn(t *testing.T) {
-	s := newRelayScene(t, 4, true, 1, 2, 3)
+func TestRelayPassesATCOn(t *testing.T) { forms(t, testRelayPassesATCOn) }
+
+func testRelayPassesATCOn(t *testing.T, bls bool) {
+	s := newRelaySceneOf(t, 4, true, bls, 1, 2, 3)
 	hp := s.happy(2)
 	s.propose(hp.props[0])
 	s.propose(hp.props[1])
@@ -197,8 +243,10 @@ func TestRelayPassesATCOn(t *testing.T) {
 
 // The requests of the recovery which the leader of the next view signs are passed on and answered; the answer goes to the leader
 // through the peers when it is not one; what a validator which is not the leader signs is refused.
-func TestRelaySignedRequests(t *testing.T) {
-	s := newRelayScene(t, 4, true, 1, 2) // the leader of view 3 is validator 3, not a peer
+func TestRelaySignedRequests(t *testing.T) { forms(t, testRelaySignedRequests) }
+
+func testRelaySignedRequests(t *testing.T, bls bool) {
+	s := newRelaySceneOf(t, 4, true, bls, 1, 2) // the leader of view 3 is validator 3, not a peer
 	hp := s.happy(2)
 	s.propose(hp.props[0])
 	require.NoError(t, s.rec.StoreBlock(hp.blocks[2])) // the block of the tip is known, and was not voted for: this validator may give an NE
@@ -231,7 +279,7 @@ func TestRelaySignedRequests(t *testing.T) {
 
 	// the signature holds the TC: the same request with another TC of the view is not the leader's (and is not passed on)
 	other := *tc
-	other.Entries = tc.Entries[:len(tc.Entries)-1]
+	other.Entries, other.Groups = nil, nil
 	swapped := &requestMsg{Kind: msgNERequest, To: s.h.addrs[2], TC: &other, Sig: sign(3, msgNERequest, s.h.addrs[2]).Sig}
 	err := s.c.HandleMessage(s.h.addrs[1], s.envelope(msgSignedRequest, swapped))
 	require.Error(t, err)
@@ -245,13 +293,15 @@ func TestRelaySignedRequests(t *testing.T) {
 	assert.Empty(t, s.rec.passedOn(msgNE))
 
 	// without the key a signed request is a message nobody knows
-	n := newRelayScene(t, 4, false, 1, 2, 3)
+	n := newRelaySceneOf(t, 4, false, bls, 1, 2, 3)
 	assert.Error(t, n.try(1, msgSignedRequest, &requestMsg{Kind: msgNERequest, TC: tc, Sig: []byte{1}}))
 }
 
 // The block which answers a request is passed on by the validators which passed the request on, and by no others.
-func TestRelayPassesTheAnswerOn(t *testing.T) {
-	s := newRelayScene(t, 4, true, 1, 2, 3)
+func TestRelayPassesTheAnswerOn(t *testing.T) { forms(t, testRelayPassesTheAnswerOn) }
+
+func testRelayPassesTheAnswerOn(t *testing.T, bls bool) {
+	s := newRelaySceneOf(t, 4, true, bls, 1, 2, 3)
 	hp := s.happy(2)
 	s.propose(hp.props[0])
 	s.propose(hp.props[1])

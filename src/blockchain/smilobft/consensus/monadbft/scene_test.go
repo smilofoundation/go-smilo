@@ -29,6 +29,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go-smilo/src/blockchain/smilobft/consensus/monadcert"
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
@@ -124,15 +125,109 @@ type scene struct {
 	rec *recorder
 	c   *Core
 	mc  types.MonadChain
+	bls bool // the chain has BLS keys: the helpers make the certificates and the messages of that form
 }
 
-func newScene(t *testing.T, n int) *scene {
-	h := newNetwork(t, n)
+func newScene(t *testing.T, n int) *scene { return newSceneOf(t, n, false) }
+
+// newSceneBLS is newScene on a chain with "bls-keys".
+func newSceneBLS(t *testing.T, n int) *scene { return newSceneOf(t, n, true) }
+
+func newSceneOf(t *testing.T, n int, bls bool) *scene {
+	h := newNetworkOf(t, n, bls)
 	rec := &recorder{fakeHost: h.hosts[0]}
-	c := NewCore(rec, Config{RoundTimeout: time.Hour})
+	cfg := Config{RoundTimeout: time.Hour}
+	mc := types.MonadChain{Validators: h.addrs, Genesis: h.genesis.Hash()}
+	if bls {
+		cfg.Certs = h.certs[0]
+		mc.Certs = h.certs[0]
+	}
+	c := NewCore(rec, cfg)
 	require.NoError(t, c.Start(h.genesis))
 	t.Cleanup(c.Stop)
-	return &scene{t: t, h: h, rec: rec, c: c, mc: types.MonadChain{Validators: h.addrs, Genesis: h.genesis.Hash()}}
+	return &scene{t: t, h: h, rec: rec, c: c, mc: mc, bls: bls}
+}
+
+// forms runs the test on a chain with signatures and on a chain with BLS keys.
+func forms(t *testing.T, f func(t *testing.T, bls bool)) {
+	t.Run("signatures", func(t *testing.T) { f(t, false) })
+	t.Run("bls", func(t *testing.T) { f(t, true) })
+}
+
+func (s *scene) certsOf(i int) *monadcert.Certifier { return s.h.certs[i] }
+
+// voteSig is the signature of the validator i on a vote, and the name it gives (zero on a chain with signatures).
+func (s *scene) voteSig(i int, view uint64, hash common.Hash) ([]byte, common.Address) {
+	if s.bls {
+		return s.certsOf(i).SignVote(view, hash), s.h.addrs[i]
+	}
+	sig, err := crypto.Sign(types.MonadVoteHash(view, hash).Bytes(), s.key(i))
+	require.NoError(s.t, err)
+	return sig, common.Address{}
+}
+
+// timeoutSig is voteSig for a timeout.
+func (s *scene) timeoutSig(i int, view, tipView, qcView uint64) ([]byte, common.Address) {
+	if s.bls {
+		return s.certsOf(i).SignTimeout(view, tipView, qcView), s.h.addrs[i]
+	}
+	sig, err := crypto.Sign(types.MonadTimeoutHash(s.mc.Genesis, view, tipView, qcView).Bytes(), s.key(i))
+	require.NoError(s.t, err)
+	return sig, common.Address{}
+}
+
+// neSig is voteSig for a no-endorsement.
+func (s *scene) neSig(i int, view, qcView uint64) ([]byte, common.Address) {
+	if s.bls {
+		return s.certsOf(i).SignNE(view, qcView), s.h.addrs[i]
+	}
+	sig, err := crypto.Sign(types.MonadNEHash(s.mc.Genesis, view, qcView).Bytes(), s.key(i))
+	require.NoError(s.t, err)
+	return sig, common.Address{}
+}
+
+func (s *scene) voteMsg(i int, view uint64, hash common.Hash) *voteMsg {
+	sig, who := s.voteSig(i, view, hash)
+	return &voteMsg{View: view, BlockHash: hash, Sig: sig, Signer: who}
+}
+
+func (s *scene) neMsg(i int, view, qcView uint64) *neMsg {
+	sig, who := s.neSig(i, view, qcView)
+	return &neMsg{View: view, QCView: qcView, Sig: sig, Signer: who}
+}
+
+// tcOf is the TC of the view with the timeouts of the validators: per[i] is the {tip view, QC view} the validator signed. The caller
+// sets the high tip or the high QC.
+func (s *scene) tcOf(view uint64, per map[int][2]uint64) *types.MonadTC {
+	tc := &types.MonadTC{View: view}
+	var ts []monadcert.Timeout
+	for _, i := range all(len(s.h.addrs)) {
+		v, ok := per[i]
+		if !ok {
+			continue
+		}
+		sig, _ := s.timeoutSig(i, view, v[0], v[1])
+		tc.Entries = append(tc.Entries, types.MonadTimeout{TipView: v[0], QCView: v[1], Sig: sig})
+		ts = append(ts, monadcert.Timeout{Signer: s.h.addrs[i], TipView: v[0], QCView: v[1], Sig: sig})
+	}
+	if s.bls {
+		built, err := s.certsOf(0).BuildTC(view, ts)
+		require.NoError(s.t, err)
+		tc.Entries, tc.Groups = nil, built.Groups
+	}
+	return tc
+}
+
+// necOf is the NEC of the validators.
+func (s *scene) necOf(view, qcView uint64, signers ...int) *types.MonadNEC {
+	nes := map[common.Address][]byte{}
+	for _, i := range signers {
+		sig, _ := s.neSig(i, view, qcView)
+		nes[s.h.addrs[i]] = sig
+	}
+	nec, err := s.c.buildNEC(view, qcView, nes)
+	require.NoError(s.t, err)
+	return nec
 }
 
 func (s *scene) key(i int) *ecdsa.PrivateKey { return s.h.hosts[i].key }
@@ -143,6 +238,15 @@ func (s *scene) genesisQC() *types.MonadQC { return &types.MonadQC{BlockHash: s.
 
 // qc is the certificate of the block in the view, signed by the validators.
 func (s *scene) qc(b *types.Block, view uint64, signers ...int) *types.MonadQC {
+	if s.bls {
+		votes := map[common.Address][]byte{}
+		for _, i := range signers {
+			votes[s.h.addrs[i]] = s.certsOf(i).SignVote(view, b.Hash())
+		}
+		qc, err := s.certsOf(0).BuildQC(view, b.Hash(), votes)
+		require.NoError(s.t, err)
+		return qc
+	}
 	qc := &types.MonadQC{View: view, BlockHash: b.Hash()}
 	for _, i := range signers {
 		sig, err := crypto.Sign(types.MonadVoteHash(view, b.Hash()).Bytes(), s.key(i))
@@ -208,18 +312,14 @@ func (s *scene) view() uint64 { return s.c.Snapshot().View }
 // timeout is the timeout message of validator i in the view, with the tip (or without) and the certificate of the view before.
 func (s *scene) timeout(i int, view uint64, tip *types.MonadTip, qc *types.MonadQC, lastQC *types.MonadQC, lastTC *types.MonadTC) *timeoutMsg {
 	m := &timeoutMsg{View: view, LastQC: lastQC, LastTC: lastTC}
-	var err error
 	if tip != nil {
 		m.Tip = tip
-		m.TipVote, err = crypto.Sign(types.MonadVoteHash(view, tip.Header.Hash()).Bytes(), s.key(i))
-		require.NoError(s.t, err)
-		qcView := tipQCView(tip)
-		m.Sig, err = crypto.Sign(types.MonadTimeoutHash(s.mc.Genesis, view, tip.View, qcView).Bytes(), s.key(i))
+		m.TipVote, _ = s.voteSig(i, view, tip.Header.Hash())
+		m.Sig, m.Signer = s.timeoutSig(i, view, tip.View, tipQCView(tip))
 	} else {
 		m.QC = qc
-		m.Sig, err = crypto.Sign(types.MonadTimeoutHash(s.mc.Genesis, view, 0, qc.View).Bytes(), s.key(i))
+		m.Sig, m.Signer = s.timeoutSig(i, view, 0, qc.View)
 	}
-	require.NoError(s.t, err)
 	return m
 }
 

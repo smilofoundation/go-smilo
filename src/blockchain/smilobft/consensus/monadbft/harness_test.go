@@ -29,7 +29,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
+	"go-smilo/src/blockchain/smilobft/consensus/monadcert"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
@@ -239,6 +242,9 @@ type hub struct {
 	isolated map[int]bool
 	drop     func(from, to int, payload []byte) bool
 	cfg      *params.MonadBFTConfig
+	// the BLS form: the certifier of each validator (it holds its key), nil on a chain with signatures
+	certs   []*monadcert.Certifier
+	secrets []blst.SecretKey
 	// links, when set, says which validators are peers of each other: a message goes to a validator which is one only
 	links func(a, b int) bool
 	// lagCap, when set, stops a host from making a block more than lagCap blocks above the slowest host. The test network has no
@@ -278,7 +284,12 @@ func (h *hub) isolate(i int, on bool) {
 }
 
 // newNetwork makes n validators with short timeouts and no block period.
-func newNetwork(t *testing.T, n int) *hub {
+func newNetwork(t *testing.T, n int) *hub { return newNetworkOf(t, n, false) }
+
+// newNetworkBLS is newNetwork on a chain with "bls-keys": every certificate is an aggregate.
+func newNetworkBLS(t *testing.T, n int) *hub { return newNetworkOf(t, n, true) }
+
+func newNetworkOf(t *testing.T, n int, bls bool) *hub {
 	t.Helper()
 	h := &hub{isolated: map[int]bool{}, genesis: newGenesis()}
 	var keys []*ecdsa.PrivateKey
@@ -289,10 +300,30 @@ func newNetwork(t *testing.T, n int) *hub {
 		h.addrs = append(h.addrs, crypto.PubkeyToAddress(k.PublicKey))
 	}
 	cfg := &params.MonadBFTConfig{Validators: h.addrs, RoundTimeout: 150}
+	if bls {
+		cfg.BLSKeys = map[common.Address]params.BLSKey{}
+		for i := 0; i < n; i++ {
+			secret, err := blst.RandKey()
+			require.NoError(t, err)
+			key, proof := blscert.Prove(testChainConfig.ChainID, h.addrs[i], secret)
+			cfg.BLSKeys[h.addrs[i]] = params.BLSKey{Key: key, Proof: proof}
+			h.secrets = append(h.secrets, secret)
+		}
+	}
 	h.cfg = cfg
 	for i := 0; i < n; i++ {
-		b, err := New(cfg, keys[i], nil, "")
+		var options []Option
+		if bls {
+			options = append(options, WithBLS(testChainConfig.ChainID, h.secrets[i]))
+		}
+		b, err := New(cfg, keys[i], nil, "", options...)
 		require.NoError(t, err)
+		if bls {
+			c, err := b.certifier(h.genesis.Hash())
+			require.NoError(t, err)
+			require.True(t, c.CanSign())
+			h.certs = append(h.certs, c)
+		}
 		b.period = 0
 		f := &fakeHost{h: h, idx: i, addr: h.addrs[i], key: keys[i], b: b, blocks: map[common.Hash]*types.Block{h.genesis.Hash(): h.genesis},
 			head: h.genesis, inbox: make(chan inboxMsg, 4096), quit: make(chan struct{})}

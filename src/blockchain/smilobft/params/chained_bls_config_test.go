@@ -33,6 +33,9 @@ func TestChainedBLSKeysCheck(t *testing.T) {
 		"fasthotstuff": func(k map[common.Address]BLSKey) error {
 			return (&FastHotStuffConfig{Validators: addrs, BLSKeys: k}).Check()
 		},
+		"monadbft": func(k map[common.Address]BLSKey) error {
+			return (&MonadBFTConfig{Validators: addrs, BLSKeys: k}).Check()
+		},
 	}
 	for name, f := range check {
 		assert.NoError(t, f(nil), name)
@@ -59,7 +62,7 @@ func TestChainedBLSKeysCheck(t *testing.T) {
 }
 
 func TestChainedBLSKeysAreNotWrittenWithoutThem(t *testing.T) {
-	for _, c := range []interface{}{&JolteonConfig{Validators: []common.Address{{1}}}, &ChainedHotStuffConfig{Validators: []common.Address{{1}}}, &FastHotStuffConfig{Validators: []common.Address{{1}}}} {
+	for _, c := range []interface{}{&JolteonConfig{Validators: []common.Address{{1}}}, &ChainedHotStuffConfig{Validators: []common.Address{{1}}}, &FastHotStuffConfig{Validators: []common.Address{{1}}}, &MonadBFTConfig{Validators: []common.Address{{1}}}} {
 		data, err := json.Marshal(c)
 		require.NoError(t, err)
 		assert.NotContains(t, string(data), "bls-keys")
@@ -72,7 +75,7 @@ func TestChainedBLSKeysAreNotWrittenWithoutThem(t *testing.T) {
 // The keys are of the genesis: a node which has them changed does not start on a chain which has blocks.
 func TestChainedBLSKeysCannotChange(t *testing.T) {
 	addrs := []common.Address{{1}, {2}, {3}, {4}}
-	for _, engine := range []string{"jolteon", "chained", "fast"} {
+	for _, engine := range []string{"jolteon", "chained", "fast", "monad"} {
 		mk := func(keys map[common.Address]BLSKey) *ChainConfig {
 			c := &ChainConfig{ChainID: big.NewInt(7)}
 			switch engine {
@@ -80,6 +83,8 @@ func TestChainedBLSKeysCannotChange(t *testing.T) {
 				c.Jolteon = &JolteonConfig{Validators: addrs, BLSKeys: keys}
 			case "fast":
 				c.FastHotStuff = &FastHotStuffConfig{Validators: addrs, BLSKeys: keys}
+			case "monad":
+				c.MonadBFT = &MonadBFTConfig{Validators: addrs, BLSKeys: keys}
 			default:
 				c.ChainedHotStuff = &ChainedHotStuffConfig{Validators: addrs, BLSKeys: keys}
 			}

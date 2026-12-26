@@ -120,19 +120,17 @@ func (s *scene) tipTimeouts(view uint64, tip *types.MonadTip, lastQC *types.Mona
 
 // A TC with the high tip is answered by the leader of the next view with the block again (a proposal again), and the validator
 // which votes for it keeps the high tip of the TC as its tip, not the proposal.
-func TestProposalAgainIsVotedAndTheTipIsTheHighTip(t *testing.T) {
-	s := newScene(t, 4)
+func TestProposalAgainIsVotedAndTheTipIsTheHighTip(t *testing.T) { forms(t, testProposalAgain) }
+
+func testProposalAgain(t *testing.T, bls bool) {
+	s := newSceneOf(t, 4, bls)
 	hp := s.happy(1)
 	s.propose(hp.props[0]) // this validator voted for the block of view 1
 	s.votes()
 	tip1 := s.tip(hp.props[0])
 	// the view 1 times out for the others, who all have the tip
-	tc := &types.MonadTC{View: 1, HighTip: tip1}
-	for _, i := range []int{1, 2, 3} {
-		sig, err := crypto.Sign(types.MonadTimeoutHash(s.mc.Genesis, 1, 1, 0).Bytes(), s.key(i))
-		require.NoError(t, err)
-		tc.Entries = append(tc.Entries, types.MonadTimeout{TipView: 1, QCView: 0, Sig: sig})
-	}
+	tc := s.tcOf(1, map[int][2]uint64{1: {1, 0}, 2: {1, 0}, 3: {1, 0}})
+	tc.HighTip = tip1
 	require.NoError(t, tc.Verify(s.mc))
 	// the TC reaches this validator first (it enters view 2), then the proposal again by the leader of view 2
 	s.deliver(2, msgTC, tc)
@@ -150,17 +148,13 @@ func TestProposalAgainIsVotedAndTheTipIsTheHighTip(t *testing.T) {
 	assert.Equal(t, tip1.Sig, tip.Sig)
 
 	// a proposal again of another block than the high tip, or with a TC of another view, is not voted for
-	s2 := newScene(t, 4)
+	s2 := newSceneOf(t, 4, bls)
 	hp2 := s2.happy(2)
 	s2.propose(hp2.props[0])
 	s2.votes()
 	tip1b := s2.tip(hp2.props[0])
-	tc2 := &types.MonadTC{View: 1, HighTip: tip1b}
-	for _, i := range []int{1, 2, 3} {
-		sig, err := crypto.Sign(types.MonadTimeoutHash(s2.mc.Genesis, 1, 1, 0).Bytes(), s2.key(i))
-		require.NoError(t, err)
-		tc2.Entries = append(tc2.Entries, types.MonadTimeout{TipView: 1, QCView: 0, Sig: sig})
-	}
+	tc2 := s2.tcOf(1, map[int][2]uint64{1: {1, 0}, 2: {1, 0}, 3: {1, 0}})
+	tc2.HighTip = tip1b
 	require.NoError(t, tc2.Verify(s2.mc))
 	s2.deliver(2, msgTC, tc2)
 	require.Equal(t, uint64(2), s2.view())
@@ -170,8 +164,10 @@ func TestProposalAgainIsVotedAndTheTipIsTheHighTip(t *testing.T) {
 }
 
 // The leader of the view after the TC proposes the high tip again when it has the block.
-func TestLeaderProposesTheHighTipAgain(t *testing.T) {
-	s := newScene(t, 4) // validator 0 leads view 4
+func TestLeaderProposesTheHighTipAgain(t *testing.T) { forms(t, testLeaderProposesAgain) }
+
+func testLeaderProposesAgain(t *testing.T, bls bool) {
+	s := newSceneOf(t, 4, bls) // validator 0 leads view 4
 	hp := s.happy(3)
 	for i := 0; i < 3; i++ {
 		s.propose(hp.props[i])
@@ -199,8 +195,10 @@ func TestLeaderProposesTheHighTipAgain(t *testing.T) {
 
 // A leader which does not have the block of the high tip asks for it and for the no-endorsements: with a quorum of NEs it makes a fresh block
 // on the QC of the tip, with the TC and the NEC; with the block it proposes the block again.
-func TestMissingHighTipGivesAnNEC(t *testing.T) {
-	s := newScene(t, 4)
+func TestMissingHighTipGivesAnNEC(t *testing.T) { forms(t, testMissingHighTipGivesAnNEC) }
+
+func testMissingHighTipGivesAnNEC(t *testing.T, bls bool) {
+	s := newSceneOf(t, 4, bls)
 	hp := s.happy(3)
 	s.propose(hp.props[0])
 	s.propose(hp.props[1]) // this validator never saw the block of view 3
@@ -211,11 +209,7 @@ func TestMissingHighTipGivesAnNEC(t *testing.T) {
 	assert.NotEmpty(t, s.rec.take(msgNERequest), "the leader asks for the no-endorsements")
 	assert.NotEmpty(t, s.rec.take(msgProposalRequest), "and for the block")
 	assert.Nil(t, s.c.Snapshot().Need, "nothing to make yet")
-	ne := func(i int) *neMsg {
-		sig, err := crypto.Sign(types.MonadNEHash(s.mc.Genesis, 4, 2).Bytes(), s.key(i))
-		require.NoError(t, err)
-		return &neMsg{View: 4, QCView: 2, Sig: sig}
-	}
+	ne := func(i int) *neMsg { return s.neMsg(i, 4, 2) }
 	s.deliver(1, msgNE, ne(1))
 	s.deliver(1, msgNE, ne(1)) // twice
 	assert.Error(t, s.try(2, msgNE, ne(1)), "the NE of 1 sent by 2")
@@ -227,7 +221,8 @@ func TestMissingHighTipGivesAnNEC(t *testing.T) {
 	assert.Equal(t, uint64(4), need.View)
 	assert.Equal(t, hp.qcs[2].BlockHash, need.QC.BlockHash, "on the QC of the tip")
 	require.NotNil(t, need.NEC)
-	assert.NoError(t, need.NEC.Verify(s.mc.Validators, s.mc.Genesis))
+	assert.NoError(t, s.mc.VerifyNEC(need.NEC))
+	assert.Equal(t, bls, need.NEC.HasBLS(), "the NEC is of the form of the chain")
 	// the block is made and proposed with the TC and the NEC
 	b := s.block(hp.blocks[2], 4, need.QC)
 	require.NoError(t, s.c.Propose(b))
@@ -240,7 +235,7 @@ func TestMissingHighTipGivesAnNEC(t *testing.T) {
 	assert.Equal(t, b.Hash(), p.Block.Hash())
 
 	// the other way: the block comes back instead
-	s2 := newScene(t, 4)
+	s2 := newSceneOf(t, 4, bls)
 	hp2 := s2.happy(3)
 	s2.propose(hp2.props[0])
 	s2.propose(hp2.props[1])

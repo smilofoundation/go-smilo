@@ -1141,9 +1141,14 @@ type MonadBFTConfig struct {
 	BlockPeriod  uint64           `json:"block-period"`    // The minimum time between two blocks, in seconds
 	RoundTimeout uint64           `json:"round-timeout"`   // The time a view may take on top of the block period, in milliseconds (default 2000)
 	Relay        bool             `json:"relay,omitempty"` // The validators pass on what they have checked: for a network whose validators are not all peers of each other
+	// BLSKeys are the BLS keys of the validators (consensus/monadcert): with them, from the genesis on, the certificates of the chain
+	// (the QC, the NEC and the TC) are BLS aggregates and not lists of signatures. A key and its proof for each validator, and no
+	// other. Nil: signatures.
+	BLSKeys map[common.Address]BLSKey `json:"bls-keys,omitempty"`
 }
 
-// Check refuses a config which cannot tolerate a fault or lists an address twice.
+// Check refuses a config which cannot tolerate a fault or lists an address twice, and keys of the BLS certificates which are not one
+// for each validator.
 func (c *MonadBFTConfig) Check() error {
 	if len(c.Validators) < 4 {
 		return fmt.Errorf("monadbft: the network needs at least four validators, the genesis has %d", len(c.Validators))
@@ -1158,7 +1163,7 @@ func (c *MonadBFTConfig) Check() error {
 		}
 		seen[v] = true
 	}
-	return nil
+	return checkBLSKeys("monadbft", c.Validators, c.BLSKeys)
 }
 
 // String implements the stringer interface, returning the consensus engine details.
@@ -2127,7 +2132,7 @@ func checkBLSKeys(engine string, validators []common.Address, keys map[common.Ad
 	return nil
 }
 
-// CheckChainedBLSChange refuses a change of the BLS keys of Jolteon, chained HotStuff or Fast-HotStuff once the chain has blocks:
+// CheckChainedBLSChange refuses a change of the BLS keys of Jolteon, chained HotStuff, Fast-HotStuff or MonadBFT once the chain has blocks:
 // they are of the genesis, and a header made for one set does not verify with another (a chain cannot switch the form of its
 // certificates). It is a plain error and not a ConfigCompatError: the node does not start, as a rewind of the chain would not mend
 // it (a compat error with a rewind to block 0 is not even returned by the setup of the genesis, which writes the new config).
@@ -2135,7 +2140,7 @@ func (c *ChainConfig) CheckChainedBLSChange(newcfg *ChainConfig) error {
 	same := func(a, b map[common.Address]BLSKey) bool {
 		return maps.EqualFunc(a, b, func(x, y BLSKey) bool { return bytes.Equal(x.Key, y.Key) && bytes.Equal(x.Proof, y.Proof) })
 	}
-	keysOf := func(cfg *ChainConfig) (j, h, f map[common.Address]BLSKey) {
+	keysOf := func(cfg *ChainConfig) (j, h, f, m map[common.Address]BLSKey) {
 		if cfg.Jolteon != nil {
 			j = cfg.Jolteon.BLSKeys
 		}
@@ -2145,14 +2150,17 @@ func (c *ChainConfig) CheckChainedBLSChange(newcfg *ChainConfig) error {
 		if cfg.FastHotStuff != nil {
 			f = cfg.FastHotStuff.BLSKeys
 		}
+		if cfg.MonadBFT != nil {
+			m = cfg.MonadBFT.BLSKeys
+		}
 		return
 	}
-	oj, oh, of := keysOf(c)
-	nj, nh, nf := keysOf(newcfg)
+	oj, oh, of, om := keysOf(c)
+	nj, nh, nf, nm := keysOf(newcfg)
 	for _, e := range []struct {
 		name     string
 		old, new map[common.Address]BLSKey
-	}{{"jolteon", oj, nj}, {"chainedhotstuff", oh, nh}, {"fasthotstuff", of, nf}} {
+	}{{"jolteon", oj, nj}, {"chainedhotstuff", oh, nh}, {"fasthotstuff", of, nf}, {"monadbft", om, nm}} {
 		if !same(e.old, e.new) {
 			return fmt.Errorf("the bls-keys of %s cannot change on a chain which has blocks (the certificates of its blocks are of the keys of its genesis)", e.name)
 		}
