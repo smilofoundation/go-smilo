@@ -5,9 +5,11 @@ package e2e
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/big"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -164,4 +166,128 @@ func writeFastHotStuffGenesis(t *testing.T, dir string, nodes []*node) string {
 		"alloc":      alloc,
 	})
 	return path
+}
+
+// A validator which is stopped and started again goes on from its safety data, and a partition which leaves no side a quorum stops the chain
+// and, healed, lets it go on (#212, the local network checks of the test plan: restart, partition and heal). In the 2 + 2 split no side has
+// three of four, so no block is made; in a 1 + 3 split the three go on and the one comes back to the chain when it is connected again.
+// Nobody signed two things in all this: no evidence.
+func TestFastHotStuffRestartAndPartition(t *testing.T) {
+	nw := startFastHotStuff(t)
+	nodes := nw.nodes
+	waitForBlock(t, nodes, 6)
+
+	cut := func(a, b *node) {
+		var removed bool
+		require.NoError(t, a.client.Call(&removed, "admin_removePeer", enodeOf(b)))
+		require.NoError(t, b.client.Call(&removed, "admin_removePeer", enodeOf(a)))
+	}
+	join := func(a, b *node) {
+		var added bool
+		require.NoError(t, a.client.Call(&added, "admin_addPeer", enodeOf(b)))
+	}
+	heads := func(of []*node) []uint64 {
+		out := make([]uint64, len(of))
+		for i, n := range of {
+			number, err := blockNumber(n.client)
+			require.NoError(t, err)
+			out[i] = number
+		}
+		return out
+	}
+	waitCut := func(sides [][]*node) {
+		for si, side := range sides {
+			for _, n := range side {
+				n := n
+				eventually(t, 30*time.Second, "the partition", func() error {
+					var peers []struct{ ID string }
+					if err := n.client.Call(&peers, "admin_peers"); err != nil {
+						return err
+					}
+					for oi, other := range sides {
+						if oi == si {
+							continue
+						}
+						for _, o := range other {
+							for _, p := range peers {
+								if p.ID == enode.PubkeyToIDV4(&o.key.PublicKey).String() {
+									return fmt.Errorf("still a peer of a node of the other side")
+								}
+							}
+						}
+					}
+					return nil
+				})
+			}
+		}
+	}
+
+	// 2 + 2: no side has a quorum: the chain stops on every node, and goes on when the sides are joined again
+	sides := [][]*node{nodes[:2], nodes[2:]}
+	for _, a := range sides[0] {
+		for _, b := range sides[1] {
+			cut(a, b)
+		}
+	}
+	waitCut(sides)
+	time.Sleep(6 * time.Second) // what was in flight
+	frozen := heads(nodes)
+	time.Sleep(20 * time.Second)
+	for i, number := range heads(nodes) {
+		require.Equal(t, frozen[i], number, "node %d made a block in a half without a quorum", i)
+	}
+	for _, a := range sides[0] {
+		for _, b := range sides[1] {
+			join(a, b)
+		}
+	}
+	top := frozen[0]
+	for _, f := range frozen {
+		if f > top {
+			top = f
+		}
+	}
+	waitForBlockWithin(t, nodes, top+8, 3*time.Minute)
+
+	// 1 + 3: the three have a quorum and go on; the one alone does not, and catches up when it is connected again
+	alone := nodes[3]
+	for _, other := range nodes[:3] {
+		cut(alone, other)
+	}
+	waitCut([][]*node{{alone}, nodes[:3]})
+	before, err := blockNumber(nodes[0].client)
+	require.NoError(t, err)
+	waitForBlockWithin(t, nodes[:3], before+6, 3*time.Minute)
+	for _, other := range nodes[:3] {
+		join(alone, other)
+	}
+	newHead, err := blockNumber(nodes[0].client)
+	require.NoError(t, err)
+	waitForBlockWithin(t, nodes, newHead+4, 3*time.Minute)
+
+	// a restart of node 0: it goes on from its safety data and takes part again
+	n := nodes[0]
+	nw.nodeGeth, nw.nodeEnv = nil, nil
+	n.gethArgs = slices.DeleteFunc(slices.Clone(n.gethArgs), func(a string) bool { return a == "--mine" })
+	nw.restartGeth(0, nw.genesisFile)
+	for _, other := range nodes[1:] {
+		connectPeer(t, n, other)
+	}
+	eventually(t, 30*time.Second, "node 0 is connected again", func() error {
+		var connected []interface{}
+		if err := n.client.Call(&connected, "admin_peers"); err != nil {
+			return err
+		}
+		if len(connected) < len(nodes)-1 {
+			return errors.New("not yet")
+		}
+		return nil
+	})
+	require.NoError(t, n.client.Call(nil, "miner_start", 1))
+	restartHead, err := blockNumber(nodes[1].client)
+	require.NoError(t, err)
+	waitForBlockWithin(t, nodes, restartHead+8, 3*time.Minute)
+
+	checkFastHotStuffChain(t, nodes, int64(restartHead)+4)
+	requireNoEvidence(t, "fasthotstuff", nodes) // a stop, a partition and a restart are no fault
 }
