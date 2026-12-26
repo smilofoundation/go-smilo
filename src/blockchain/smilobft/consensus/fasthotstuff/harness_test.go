@@ -290,12 +290,41 @@ func newNetworkBLS(t testing.TB, n int) *hub { return newNetworkOpts(t, n, true)
 
 var testChainID = big.NewInt(2017)
 
+// fixedKeySeed, when it is not nil, makes the keys of a network (and so its genesis and every block and signature of a scene) the same on every
+// run: the fuzz of the message handler needs the seeds it signs to be valid for the cores it feeds, in the process of the worker too.
+// It is set by fixedKeys only, which holds fixedKeyMu.
+var (
+	fixedKeySeed []byte
+	fixedKeyMu   sync.Mutex
+)
+
+// fixedKeys runs build with the keys of the networks derived from seed.
+func fixedKeys(seed string, build func()) {
+	fixedKeyMu.Lock()
+	defer fixedKeyMu.Unlock()
+	fixedKeySeed = []byte(seed)
+	defer func() { fixedKeySeed = nil }()
+	build()
+}
+
+func keyBytes(kind string, i int) []byte {
+	b := crypto.Keccak256(fixedKeySeed, []byte(kind), []byte{byte(i)})
+	b[0] &= 0x3f // under the order of the curve of BLS (and of secp256k1), whatever the hash is
+	return b
+}
+
 func newNetworkOpts(t testing.TB, n int, bls bool) *hub {
 	t.Helper()
 	h := &hub{isolated: map[int]bool{}, genesis: newGenesis()}
 	var keys []*ecdsa.PrivateKey
 	for i := 0; i < n; i++ {
-		k, err := crypto.GenerateKey()
+		var k *ecdsa.PrivateKey
+		var err error
+		if fixedKeySeed != nil {
+			k, err = crypto.ToECDSA(keyBytes("ecdsa", i))
+		} else {
+			k, err = crypto.GenerateKey()
+		}
 		require.NoError(t, err)
 		keys = append(keys, k)
 		h.addrs = append(h.addrs, crypto.PubkeyToAddress(k.PublicKey))
@@ -305,7 +334,13 @@ func newNetworkOpts(t testing.TB, n int, bls bool) *hub {
 	if bls {
 		cfg.BLSKeys = map[common.Address]params.BLSKey{}
 		for i := 0; i < n; i++ {
-			secret, err := blst.RandKey()
+			var secret blst.SecretKey
+			var err error
+			if fixedKeySeed != nil {
+				secret, err = blst.SecretKeyFromBytes(keyBytes("bls", i))
+			} else {
+				secret, err = blst.RandKey()
+			}
 			require.NoError(t, err)
 			key, proof := blscert.Prove(testChainID, h.addrs[i], secret)
 			cfg.BLSKeys[h.addrs[i]] = params.BLSKey{Key: key, Proof: proof}

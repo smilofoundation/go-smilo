@@ -167,7 +167,7 @@ func TestBLSSafetyFileOfTheOtherFormIsRefused(t *testing.T) {
 // ---------------------------------------------------------------------------------------------------------------------
 // The rules, one at a time, on a scene whose core has the BLS form.
 
-func newSceneBLS(t *testing.T, n int, relay bool, peers ...int) *scene {
+func newSceneBLS(t testing.TB, n int, relay bool, peers ...int) *scene {
 	h := newNetworkBLS(t, n)
 	rec := &recorder{fakeHost: h.hosts[0], peers: map[common.Address]bool{}}
 	for _, p := range peers {

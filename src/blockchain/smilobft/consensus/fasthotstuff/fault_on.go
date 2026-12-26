@@ -120,7 +120,7 @@ func (c *Core) brokenAggQC(block *types.Block) (*types.Block, bool, error) {
 	b, err := c.resealed(block, func(_ *types.Header, e *types.FastHotStuffExtra) {
 		tc := *e.TC
 		switch {
-		case len(tc.Groups) > 0:
+		case len(tc.Groups) > 0 && len(tc.Groups[0].Agg) > 0:
 			tc.Groups = append([]types.FastHotStuffTimeoutGroup{}, tc.Groups...)
 			tc.Groups[0].Agg = append([]byte{}, tc.Groups[0].Agg...)
 			tc.Groups[0].Agg[len(tc.Groups[0].Agg)/2] ^= 0x01

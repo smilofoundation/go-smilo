@@ -231,7 +231,8 @@ func TestTwinsEnumerated(t *testing.T) {
 }
 
 func runSim(t *testing.T, seed int64, prefix [][]int) {
-	rng := rand.New(rand.NewSource(seed))
+	// the twin is drawn from a generator of its own: with the generator of the schedule, its first draw would be the number of steps too
+	rng := rand.New(rand.NewSource(seed ^ 0x7769)) // "wi"
 	runSimTwin(t, seed, rng.Intn(4), prefix)
 }
 

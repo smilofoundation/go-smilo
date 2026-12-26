@@ -3,45 +3,65 @@ package fasthotstuff
 import (
 	"testing"
 
-	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/rlp"
 
 	"go-smilo/src/blockchain/smilobft/core/types"
 )
 
-// FuzzHandleMessage: whatever a peer sends, the core never panics and its round never goes down. The seeds are real messages with
-// nested certificates (#212: "fuzz decoders, AggQC has nested aggregates"): a proposal which carries an AggQC with a list of timeouts
-// and one with groups of an aggregate (the BLS form), a timeout with an AggQC and a highest QC, a vote, a request for a block, each
-// in the form with signatures and the form with aggregates.
+const fuzzKeys = "fasthotstuff-fuzz-handle-message"
+
+// fuzzScene is a core of four validators, in the form with signatures or with aggregates, whose keys are the same on every call: the messages
+// of the seeds are signed by the validators of the core which reads them, and so they pass its checks of the certificates.
+func fuzzScene(t testing.TB, bls bool) (s *scene) {
+	fixedKeys(fuzzKeys, func() {
+		if bls {
+			s = newSceneBLS(t, 4, false)
+		} else {
+			s = newScene(t, 4)
+		}
+	})
+	return s
+}
+
+// FuzzHandleMessage: whatever a peer sends, the core does not panic and its round never goes down. Every input goes to a core of its own
+// (the same keys and genesis as the one which signed the seeds), from a validator and from a stranger. The seeds are real messages with nested
+// certificates (#212: "fuzz decoders, AggQC has nested aggregates"): a proposal which carries an AggQC with its timeouts, one with groups
+// of an aggregate (the form with BLS keys), a timeout with an AggQC and a highest QC, a vote, a request for a block, each in both forms.
+// The proposal of round 3 has a parent the core has not seen: it is parked and the block is asked for; the proposal of round 1 is
+// verified and voted for.
 func FuzzHandleMessage(f *testing.F) {
 	for _, bls := range []bool{false, true} {
-		bls := bls
-		var s *scene
-		var qc func(b *types.Block, round uint64, signers ...int) *types.FastHotStuffQC
-		var tc func(round uint64, high *types.FastHotStuffQC, entries map[int]uint64) *types.FastHotStuffTC
-		if bls {
-			s = newSceneBLS(&testing.T{}, 4, false)
-			qc, tc = s.qcBLS, s.tcBLS
-		} else {
-			s = newScene(&testing.T{}, 4)
-			qc, tc = s.qc, s.tc
-		}
+		s := fuzzScene(f, bls)
 		g := s.h.genesis
-		q1 := qc(g, 0)
-		b1 := s.block(g, 1, q1, nil)
-		q2 := qc(b1, 1, s.quorum()...)
-		agg := tc(2, q2, map[int]uint64{0: 1, 1: 1, 2: 0})
-		b3 := s.block(b1, 3, q2, agg)
+		var q1, q2 *types.FastHotStuffQC
+		var agg *types.FastHotStuffTC
+		var b1, b3 *types.Block
+		var timeout *timeoutMsg
+		if bls {
+			q1 = s.qcBLS(g, 0)
+			b1 = s.block(g, 1, q1, nil)
+			q2 = s.qcBLS(b1, 1, s.quorum()...)
+			agg = s.tcBLS(2, q2, map[int]uint64{0: 1, 1: 1, 2: 0})
+			timeout = s.timeoutBLS(1, 2, q2)
+		} else {
+			q1 = s.qc(g, 0)
+			b1 = s.block(g, 1, q1, nil)
+			q2 = s.qc(b1, 1, s.quorum()...)
+			agg = s.tc(2, q2, map[int]uint64{0: 1, 1: 1, 2: 0})
+			timeout = s.timeoutOf(1, 2, q2)
+		}
+		b3 = s.block(b1, 3, q2, agg)
+		withTC := &timeoutMsg{Round: timeout.Round, HighQC: q2, TC: agg, Sig: timeout.Sig}
 		seeds := []struct {
 			code uint8
 			v    interface{}
 		}{
-			{msgProposal, b1}, {msgProposal, b3},
-			{msgTimeout, &timeoutMsg{Round: 2, HighQC: q2, TC: agg, Sig: []byte{1, 2, 3}}},
-			{msgTimeout, s.timeoutOf(1, 2, q2)},
-			{msgVote, &voteMsg{Round: 1, Hash: b1.Hash(), Sig: []byte{1, 2, 3}}},
-			{msgGetBlock, b1.Hash()},
-			{msgBlock, b1},
+			{msgProposal, b1}, {msgProposal, b3}, {msgTimeout, timeout}, {msgTimeout, withTC},
+			{msgVote, s.voteOf(1, 1, b1)}, {msgGetBlock, b1.Hash()}, {msgBlock, b1},
+		}
+		if bls {
+			seeds[4].v = s.voteBLS(1, 1, b1.Hash())
 		}
 		for _, seed := range seeds {
 			data, err := rlp.EncodeToBytes(seed.v)
@@ -55,14 +75,13 @@ func FuzzHandleMessage(f *testing.F) {
 			f.Add(env, bls)
 		}
 	}
-	// the cores are made once for each form and fed one message at a time, from a peer which is a validator and from one which is not
-	cores := map[bool]*scene{false: newScene(&testing.T{}, 4), true: newSceneBLS(&testing.T{}, 4, false)}
+	stranger := common.HexToAddress("0x00000000000000000000000000000000000f0221")
 	f.Fuzz(func(t *testing.T, data []byte, bls bool) {
-		s := cores[bls]
-		before := s.c.Snapshot().Round
+		s := fuzzScene(t, bls)
+		before := s.round()
 		_ = s.c.HandleMessage(s.h.addrs[1], data)
-		_ = s.c.HandleMessage(crypto.PubkeyToAddress(s.h.hosts[0].key.PublicKey), data)
-		if after := s.c.Snapshot().Round; after < before {
+		_ = s.c.HandleMessage(stranger, data)
+		if after := s.round(); after < before {
 			t.Fatalf("the round went down: %d to %d", before, after)
 		}
 	})
