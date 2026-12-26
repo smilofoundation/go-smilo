@@ -23,6 +23,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 
 	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
+	"go-smilo/src/blockchain/smilobft/consensus/jevid"
 	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 	"go-smilo/src/blockchain/smilobft/rpc"
 )
@@ -127,6 +128,19 @@ func (api *API) Discard(address common.Address) {
 	if api.b.sets != nil {
 		api.b.sets.Discard(address)
 	}
+}
+
+// GetEvidence is what this node saw of validators which signed two things where one is allowed (two proposals of a round, two
+// votes of a round, two QCs of a round) or sealed a block whose proof does not hold (a QC or an AggQC which does not verify, a round
+// which does not follow), newest last. Nothing is done to the validator: the others can vote it out.
+func (api *API) GetEvidence() []*jevid.Evidence {
+	if api.b.evidence == nil {
+		return []*jevid.Evidence{}
+	}
+	if all := api.b.evidence.All(); all != nil {
+		return all
+	}
+	return []*jevid.Evidence{}
 }
 
 // Proposals are what this node votes for: true to add, false to drop.

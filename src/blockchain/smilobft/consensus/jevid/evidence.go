@@ -8,6 +8,9 @@
 //     seal hash and another header hash are one block in two encodings: not a fault.)
 //   - vote: a validator signed a vote for two blocks in one round.
 //   - certificate: two QCs of one round for two blocks: every validator in both signed two votes.
+//   - badproposal (the engines whose codec has a Fault: fasthotstuff): the leader of a round sealed a block whose proof does not
+//     hold, a QC or a TC (AggQC) which does not verify or a round which does not follow from them. The paper of Fast-HotStuff
+//     says such a proposal "can be used as proof to blacklist the primary"; nothing is blacklisted here, the proof is kept.
 //
 // A timeout is not evidence: a validator sends its timeout again, with its highest QC grown, and the order of two signatures
 // cannot be proven.
@@ -32,6 +35,8 @@ const (
 	KindProposal    = "proposal"
 	KindVote        = "vote"
 	KindCertificate = "certificate"
+	// KindBadProposal is one header: Hashes[1] is empty and so are Headers[1], Sigs and QCs.
+	KindBadProposal = "badproposal"
 )
 
 // ErrNotEvidence is returned by Check for what does not prove what it says.
@@ -48,6 +53,38 @@ type Evidence struct {
 	QCs        [2]hexutil.Bytes `json:"qcs"`        // certificate: the two QCs, encoded
 }
 
+// Codec is what Check needs to know of the engine: how its header names the round and the signer of a proposal, how its QC is
+// encoded, and, for the engines which have the kind badproposal, whether the proof of a header holds. The zero value is the codec of
+// Jolteon (and chainedhotstuff, which has its header).
+type Codec struct {
+	// Sealed is Sealed of the engine: the round, the signer and the seal hash of a header, an error for what is not canonical.
+	Sealed func(h *types.Header) (round uint64, signer common.Address, seal common.Hash, err error)
+	// DecodeQC decodes an encoded QC of the engine as the type of jcert.
+	DecodeQC func(b []byte) (*types.JolteonQC, error)
+	// Fault tells whether the proof of the header (sealed by its leader) is bad: true is a proof which does not hold, false with a nil
+	// error is a header which holds, and an error means that the checker cannot say (a window it does not have). Nil: the engine has
+	// no bad-proposal kind.
+	Fault func(h *types.Header, r Resolver) (bool, error)
+}
+
+func (c *Codec) sealed(h *types.Header) (uint64, common.Address, common.Hash, error) {
+	if c == nil || c.Sealed == nil {
+		return Sealed(h)
+	}
+	return c.Sealed(h)
+}
+
+func (c *Codec) decodeQC(b []byte) (*types.JolteonQC, error) {
+	if c == nil || c.DecodeQC == nil {
+		qc := new(types.JolteonQC)
+		if err := rlp.DecodeBytes(b, qc); err != nil {
+			return nil, err
+		}
+		return qc, nil
+	}
+	return c.DecodeQC(b)
+}
+
 // Window is what Check needs of the validators of a block.
 type Window struct {
 	Certs  *jcert.Certifier
@@ -58,6 +95,8 @@ type Window struct {
 // Resolver finds the windows by the hash of a block: Of is the one which certifies the block (its votes, its QC), After the one
 // of its children (their leader). ok is false when the node has not the block.
 type Resolver struct {
+	// Codec is the engine; nil is Jolteon.
+	Codec *Codec
 	Of    func(hash common.Hash) (Window, bool)
 	After func(hash common.Hash) (Window, bool)
 }
@@ -83,7 +122,13 @@ func Sealed(h *types.Header) (round uint64, signer common.Address, seal common.H
 
 // Check is nil when the evidence proves what it says, with the windows of the blocks.
 func (e *Evidence) Check(r Resolver) error {
-	if e.Hashes[0] == e.Hashes[1] || e.Round == 0 || len(e.Validators) == 0 {
+	if e.Round == 0 || len(e.Validators) == 0 {
+		return ErrNotEvidence
+	}
+	if e.Kind == KindBadProposal {
+		return e.checkBadProposal(r)
+	}
+	if e.Hashes[0] == e.Hashes[1] {
 		return ErrNotEvidence
 	}
 	switch e.Kind {
@@ -107,7 +152,7 @@ func (e *Evidence) checkProposal(r Resolver) error {
 		if err := rlp.DecodeBytes(e.Headers[i], h); err != nil || h.Hash() != e.Hashes[i] {
 			return ErrNotEvidence
 		}
-		round, signer, seal, err := Sealed(h)
+		round, signer, seal, err := r.Codec.sealed(h)
 		if err != nil || round != e.Round || signer != e.Validators[0] {
 			return ErrNotEvidence
 		}
@@ -119,6 +164,30 @@ func (e *Evidence) checkProposal(r Resolver) error {
 		seals[i] = seal
 	}
 	if seals[0] == seals[1] {
+		return ErrNotEvidence
+	}
+	return nil
+}
+
+// checkBadProposal: one header, sealed by the leader of its round among the validators after its parent, whose proof does not hold.
+func (e *Evidence) checkBadProposal(r Resolver) error {
+	if r.Codec == nil || r.Codec.Fault == nil || r.After == nil || len(e.Validators) != 1 || e.Hashes[1] != (common.Hash{}) ||
+		len(e.Headers[1]) != 0 || len(e.Sigs[0]) != 0 || len(e.Sigs[1]) != 0 || len(e.QCs[0]) != 0 || len(e.QCs[1]) != 0 {
+		return ErrNotEvidence
+	}
+	h := new(types.Header)
+	if err := rlp.DecodeBytes(e.Headers[0], h); err != nil || h.Hash() != e.Hashes[0] {
+		return ErrNotEvidence
+	}
+	round, signer, _, err := r.Codec.sealed(h)
+	if err != nil || round != e.Round || signer != e.Validators[0] || signer != h.Coinbase {
+		return ErrNotEvidence
+	}
+	w, ok := r.After(h.ParentHash)
+	if !ok || w.Leader == nil || w.Leader(round) != signer {
+		return ErrNotEvidence
+	}
+	if bad, err := r.Codec.Fault(h, r); err != nil || !bad {
 		return ErrNotEvidence
 	}
 	return nil
@@ -151,15 +220,14 @@ func (e *Evidence) checkCertificate(r Resolver) error {
 	}
 	var signers [2][]common.Address
 	for i := range e.QCs {
-		qc := new(types.JolteonQC)
-		if err := rlp.DecodeBytes(e.QCs[i], qc); err != nil || qc.Round != e.Round || qc.Hash != e.Hashes[i] {
+		qc, err := r.Codec.decodeQC(e.QCs[i])
+		if err != nil || qc.Round != e.Round || qc.Hash != e.Hashes[i] {
 			return ErrNotEvidence
 		}
 		w, ok := r.Of(qc.Hash)
 		if !ok || w.Certs == nil {
 			return ErrNotEvidence
 		}
-		var err error
 		if signers[i], err = w.Certs.QCSigners(qc); err != nil {
 			return fmt.Errorf("%w: %v", ErrNotEvidence, err)
 		}
