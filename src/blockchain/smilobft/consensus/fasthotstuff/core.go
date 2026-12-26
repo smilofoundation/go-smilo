@@ -969,13 +969,13 @@ func (c *Core) onProposalLocked(from common.Address, b *types.Block) {
 		c.seen = map[common.Hash]struct{}{}
 	}
 	c.seen[hash] = struct{}{}
-	if !roundRuleHolds(e) {
-		// the certificates hold, the round does not follow from them: the header rules refuse the block, so nobody votes for it. The proof
-		// is kept; the block is not passed on, and it is marked seen so that a second copy costs nothing
+	if roundRuleHolds(e) {
+		c.passOnLocked(leader, msgProposal, e.Round)
+	} else {
+		// the certificates hold, the round does not follow from them: the header rules refuse the block, so nobody votes for it. The proof is
+		// kept and the block is not passed on; the node still takes the certificates it carries (they were checked), as for any other proposal
 		c.sawBadProposalLocked(b, errRoundRule)
-		return
 	}
-	c.passOnLocked(leader, msgProposal, e.Round)
 
 	if c.be.GetBlock(b.ParentHash()) == nil {
 		if len(c.pending) < maxPending {
