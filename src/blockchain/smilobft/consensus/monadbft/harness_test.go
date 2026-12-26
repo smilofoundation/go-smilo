@@ -284,17 +284,44 @@ func (h *hub) isolate(i int, on bool) {
 }
 
 // newNetwork makes n validators with short timeouts and no block period.
-func newNetwork(t *testing.T, n int) *hub { return newNetworkOf(t, n, false) }
+func newNetwork(t testing.TB, n int) *hub { return newNetworkOf(t, n, false) }
 
 // newNetworkBLS is newNetwork on a chain with "bls-keys": every certificate is an aggregate.
-func newNetworkBLS(t *testing.T, n int) *hub { return newNetworkOf(t, n, true) }
+func newNetworkBLS(t testing.TB, n int) *hub { return newNetworkOf(t, n, true) }
 
-func newNetworkOf(t *testing.T, n int, bls bool) *hub {
+// fixedKeySeed, when set, makes the keys of the networks made meanwhile the same every time (the fuzz tests: a corpus made of messages
+// signed by them is of use in the next run). fixedKeys sets it for one call.
+var (
+	fixedKeyMu   sync.Mutex
+	fixedKeySeed []byte
+)
+
+func fixedKeys(seed string, build func()) {
+	fixedKeyMu.Lock()
+	defer fixedKeyMu.Unlock()
+	fixedKeySeed = []byte(seed)
+	defer func() { fixedKeySeed = nil }()
+	build()
+}
+
+func keyBytes(kind string, i int) []byte {
+	b := crypto.Keccak256(fixedKeySeed, []byte(kind), []byte{byte(i)})
+	b[0] &= 0x3f // under the order of the curve of BLS (and of secp256k1), whatever the hash is
+	return b
+}
+
+func newNetworkOf(t testing.TB, n int, bls bool) *hub {
 	t.Helper()
 	h := &hub{isolated: map[int]bool{}, genesis: newGenesis()}
 	var keys []*ecdsa.PrivateKey
 	for i := 0; i < n; i++ {
-		k, err := crypto.GenerateKey()
+		var k *ecdsa.PrivateKey
+		var err error
+		if fixedKeySeed != nil {
+			k, err = crypto.ToECDSA(keyBytes("ecdsa", i))
+		} else {
+			k, err = crypto.GenerateKey()
+		}
 		require.NoError(t, err)
 		keys = append(keys, k)
 		h.addrs = append(h.addrs, crypto.PubkeyToAddress(k.PublicKey))
@@ -303,7 +330,13 @@ func newNetworkOf(t *testing.T, n int, bls bool) *hub {
 	if bls {
 		cfg.BLSKeys = map[common.Address]params.BLSKey{}
 		for i := 0; i < n; i++ {
-			secret, err := blst.RandKey()
+			var secret blst.SecretKey
+			var err error
+			if fixedKeySeed != nil {
+				secret, err = blst.SecretKeyFromBytes(keyBytes("bls", i))
+			} else {
+				secret, err = blst.RandKey()
+			}
 			require.NoError(t, err)
 			key, proof := blscert.Prove(testChainConfig.ChainID, h.addrs[i], secret)
 			cfg.BLSKeys[h.addrs[i]] = params.BLSKey{Key: key, Proof: proof}

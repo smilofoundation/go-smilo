@@ -120,7 +120,7 @@ func (r *recorder) take(code uint8) []sent {
 }
 
 type scene struct {
-	t   *testing.T
+	t   testing.TB
 	h   *hub
 	rec *recorder
 	c   *Core
@@ -133,7 +133,7 @@ func newScene(t *testing.T, n int) *scene { return newSceneOf(t, n, false) }
 // newSceneBLS is newScene on a chain with "bls-keys".
 func newSceneBLS(t *testing.T, n int) *scene { return newSceneOf(t, n, true) }
 
-func newSceneOf(t *testing.T, n int, bls bool) *scene {
+func newSceneOf(t testing.TB, n int, bls bool) *scene {
 	h := newNetworkOf(t, n, bls)
 	rec := &recorder{fakeHost: h.hosts[0]}
 	cfg := Config{RoundTimeout: time.Hour}
