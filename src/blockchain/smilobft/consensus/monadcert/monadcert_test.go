@@ -314,13 +314,17 @@ func TestSignersAreChecked(t *testing.T) {
 
 // A signature of the engines of the same family is not one of MonadBFT: the label of the domain tells them apart.
 func TestOtherLabelDoesNotVerify(t *testing.T) {
+	// the label is part of what every validator of a chain signs: changing it would split every chain with BLS keys
+	assert.Equal(t, "monadbft", Label)
 	g := newNet(t, 4)
 	hash := common.HexToHash("0xabc")
-	domain := blscert.DomainFor("jolteon", chainID, g.genesis)
-	msg := blscert.Message(domain, types.MonadVoteHash(5, hash).Bytes())
-	sig := g.secrets[1].Sign(msg).Marshal()
-	_, err := g.certifier(t, 0).VoteSigner(5, hash, sig, g.vals[1])
-	assert.True(t, errors.Is(err, ErrSigner))
+	for _, label := range []string{"hotstuff", "jolteon", "chainedhotstuff", "fasthotstuff", "qbft", "zbft", ""} {
+		domain := blscert.DomainFor(label, chainID, g.genesis)
+		msg := blscert.Message(domain, types.MonadVoteHash(5, hash).Bytes())
+		sig := g.secrets[1].Sign(msg).Marshal()
+		_, err := g.certifier(t, 0).VoteSigner(5, hash, sig, g.vals[1])
+		assert.True(t, errors.Is(err, ErrSigner), "label %q", label)
+	}
 }
 
 func TestTCGroups(t *testing.T) {
@@ -373,6 +377,16 @@ func TestTCGroups(t *testing.T) {
 	dupPair := *tc
 	dupPair.Groups = []types.MonadTimeoutGroup{tc.Groups[0], tc.Groups[0]}
 	assert.Error(t, dupPair.Verify(chain), "a pair twice")
+	// the same pair in two groups with signers which do not overlap: each group verifies, and the pair has two encodings
+	one := g.tcOf(t, 8, map[int][2]uint64{0: {0, 7}, 1: {0, 7}})
+	other := g.tcOf(t, 8, map[int][2]uint64{2: {0, 7}})
+	samePair := *tc
+	samePair.Groups = []types.MonadTimeoutGroup{one.Groups[0], other.Groups[0]}
+	samePair.HighQC = qc7
+	assert.Error(t, samePair.Verify(chain), "a pair in two groups")
+	merged := g.tcOf(t, 8, map[int][2]uint64{0: {0, 7}, 1: {0, 7}, 2: {0, 7}})
+	merged.HighQC = qc7
+	assert.NoError(t, merged.Verify(chain), "the same signers in one group")
 	empty := *tc
 	empty.Groups = append([]types.MonadTimeoutGroup{}, tc.Groups...)
 	empty.Groups[0].Signers = []byte{0}

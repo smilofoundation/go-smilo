@@ -23,9 +23,9 @@
 package monadbft
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"sync"
 	"time"
@@ -290,15 +290,24 @@ func (c *Core) formOf(signer common.Address) bool {
 	return c.bls() == (signer != common.Address{})
 }
 
-// canonicalSigner tells whether the encoding of a vote, a timeout or a no-endorsement is the one its fields give. The optional trailing
-// Signer can be written as the zero address, which decodes to the same message and is 21 bytes longer: a peer could make a second payload
-// of any message that way, which the relay would count as another one. Only a zero Signer can be written that way.
+// canonicalSigner tells whether the encoding of a vote, a timeout or a no-endorsement leaves out the optional trailing Signer when it is the
+// zero address. The Signer can be written as the zero address, which decodes to the same message and is 21 bytes longer: a peer could
+// make a second payload of any message that way, which the relay would count as another one. It is a count of the items of the list
+// (the Signer is the last field of the struct), not an encoding of the message again: on a chain without BLS keys it costs nothing, and
+// it adds no rule about any other part of the message (before the Signer existed an item more than the fields was a decode error).
 func canonicalSigner(data []byte, signer common.Address, v interface{}) bool {
 	if signer != (common.Address{}) {
 		return true
 	}
-	again, err := rlp.EncodeToBytes(v)
-	return err == nil && bytes.Equal(again, data)
+	content, _, err := rlp.SplitList(data)
+	if err != nil {
+		return false
+	}
+	items, err := rlp.CountValues(content)
+	if err != nil {
+		return false
+	}
+	return items == reflect.TypeOf(v).Elem().NumField()-1
 }
 
 // mayBeAuthor is the check of isAuthor which needs no signature, for the claim of a message of the BLS form (a pairing is paid only for a

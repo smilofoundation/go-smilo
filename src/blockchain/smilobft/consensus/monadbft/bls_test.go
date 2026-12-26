@@ -156,6 +156,46 @@ func TestSafetyDataOfTheOtherFormIsRefused(t *testing.T) {
 	t.Run("BLS to signatures", func(t *testing.T) { run(t, true, false) })
 }
 
+// Each certificate of the safety data is checked at the start, not only the first: a file whose QC holds and whose tip, or last TC, is of
+// the other form is refused, and says which one.
+func TestSafetyDataChecksEachCertificate(t *testing.T) {
+	plain := newScene(t, 4)
+	hp := plain.happy(3)
+	tip := plain.tip(hp.props[2])
+	tc := plain.tcOf(4, map[int][2]uint64{1: {0, 2}, 2: {0, 2}, 3: {0, 2}})
+	tc.HighQC = hp.qcs[2]
+	plain.c.Stop()
+	for name, c := range map[string]struct {
+		s    safety
+		want string
+	}{
+		"tip": {safety{View: 4, LocalTip: tip}, "a tip which does not hold"},
+		"TC":  {safety{View: 5, LastTC: tc}, "a TC which does not hold"},
+		"QC":  {safety{View: 4, HighQC: hp.qcs[2]}, "a QC which does not hold"},
+	} {
+		c := c
+		t.Run(name, func(t *testing.T) {
+			b := newSceneBLS(t, 4)
+			b.c.Stop()
+			c.s.HighQC = nonNilQC(c.s.HighQC, b.h.genesis.Hash())
+			data, err := rlp.EncodeToBytes(&c.s)
+			require.NoError(t, err)
+			b.rec.state = data
+			core := NewCore(b.rec, Config{RoundTimeout: time.Hour, Certs: b.c.cfg.Certs})
+			err = core.Start(b.h.genesis)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), c.want)
+		})
+	}
+}
+
+func nonNilQC(qc *types.MonadQC, genesis common.Hash) *types.MonadQC {
+	if qc != nil {
+		return qc
+	}
+	return &types.MonadQC{View: 0, BlockHash: genesis}
+}
+
 // A node whose BLS key is not the one registered for its address does not take part: the votes it signed would count for nobody.
 func TestTheKeyOfAnotherValidatorDoesNotSign(t *testing.T) {
 	h := newNetworkBLS(t, 4)
@@ -262,6 +302,54 @@ func TestMessageFormOfTheChain(t *testing.T) {
 			assert.Equal(t, uint64(3), s.view(), "nothing of it counted")
 		})
 	}
+}
+
+// On a chain without BLS keys a vote, a timeout and a no-endorsement are refused when they write the optional Signer as the zero address
+// (the same message, 21 bytes more: a second payload which the relay would count as another one), and are not refused for that reason
+// when they leave it out. The refusal is errBadMessage, so that it is told apart from any other.
+func TestZeroSignerWrittenOutIsRefused(t *testing.T) {
+	s := newScene(t, 4)
+	hp := s.happy(3)
+	for _, p := range hp.props {
+		s.propose(p)
+	}
+	s.votes()
+	hash := hp.blocks[3].Hash()
+	zero := common.Address{}
+
+	vote := s.voteMsg(1, 3, hash)
+	type longVote struct {
+		View      uint64
+		BlockHash common.Hash
+		Sig       []byte
+		Signer    common.Address
+	}
+	assert.True(t, errors.Is(s.try(1, msgVote, &longVote{View: 3, BlockHash: hash, Sig: vote.Sig, Signer: zero}), errBadMessage), "vote")
+	assert.False(t, errors.Is(s.try(1, msgVote, vote), errBadMessage), "the same vote without the item")
+
+	ne := s.neMsg(1, 4, 2)
+	type longNE struct {
+		View   uint64
+		QCView uint64
+		Sig    []byte
+		Signer common.Address
+	}
+	assert.True(t, errors.Is(s.try(1, msgNE, &longNE{View: ne.View, QCView: ne.QCView, Sig: ne.Sig, Signer: zero}), errBadMessage), "no-endorsement")
+	assert.False(t, errors.Is(s.try(1, msgNE, ne), errBadMessage), "the same no-endorsement without the item")
+
+	to := s.timeout(1, 3, nil, hp.qcs[2], hp.qcs[2], nil)
+	type longTimeout struct {
+		View    uint64
+		Tip     *types.MonadTip `rlp:"nil"`
+		TipVote []byte
+		QC      *types.MonadQC `rlp:"nil"`
+		LastQC  *types.MonadQC `rlp:"nil"`
+		LastTC  *types.MonadTC `rlp:"nil"`
+		Sig     []byte
+		Signer  common.Address
+	}
+	assert.True(t, errors.Is(s.try(1, msgTimeout, &longTimeout{View: to.View, Tip: to.Tip, TipVote: to.TipVote, QC: to.QC, LastQC: to.LastQC, LastTC: to.LastTC, Sig: to.Sig, Signer: zero}), errBadMessage), "timeout")
+	assert.False(t, errors.Is(s.try(1, msgTimeout, to), errBadMessage), "the same timeout without the item")
 }
 
 // A vote counts for the validator which signed it, once, and a vote of a validator which names another is refused before its signature is
@@ -384,7 +472,7 @@ func TestHeaderOfTheOtherForm(t *testing.T) {
 	h2 := types.CopyHeader(h)
 	h2.Extra = append(append([]byte{}, h.Extra...), 0x80)
 	err := bb.verifyHeader(chainB, h2, nil)
-	assert.True(t, errors.Is(err, errInvalidExtra) || err != nil)
+	assert.True(t, errors.Is(err, errInvalidExtra), "a trailing item in the extra data: %v", err)
 }
 
 // BLS keys with the relay on a ring of seven: the votes, the timeouts and the signed requests of the recovery go through the peers.

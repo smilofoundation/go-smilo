@@ -320,9 +320,6 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	if err != nil {
 		return err
 	}
-	if err := mc.VerifyHeaderQC(header); err != nil {
-		return err
-	}
 	var parentView uint64
 	if number > 1 {
 		pe, err := types.ExtractMonadExtra(parent)
@@ -348,7 +345,8 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	if signer != leader {
 		return errInvalidLeader
 	}
-	return nil
+	// the QC last: with BLS keys it costs a pairing, the checks above cost none
+	return mc.VerifyHeaderQC(header)
 }
 
 // VerifyHeaders verifies a batch of headers.

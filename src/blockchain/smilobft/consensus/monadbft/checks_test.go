@@ -73,7 +73,7 @@ func TestHeaderRules(t *testing.T) {
 		"leader":                            {mk(2, qc1, func(h *types.Header) { h.Coinbase = s.h.addrs[3] }), errInvalidLeader},
 		"unknown parent":                    {mk(2, qc1, func(h *types.Header) { h.ParentHash = common.Hash{9} }), consensus.ErrUnknownAncestor},
 		"view not after the QC":             {s.block(b1, 1, qc1).Header(), errInvalidView},
-		"a QC below the view of the parent": {s.block(b1, 3, &types.MonadQC{View: 0, BlockHash: b1.Hash()}).Header(), types.ErrInvalidMonadQC},
+		"a QC below the view of the parent": {s.block(b1, 3, &types.MonadQC{View: 0, BlockHash: b1.Hash()}).Header(), errInvalidView}, // (the QC is not valid either: the view rule comes first, the pairing of a QC last)
 	}
 	for name, tc := range cases {
 		err := b.verifyHeader(chain, tc.h, nil)
