@@ -15,11 +15,11 @@ import (
 	"go-smilo/src/blockchain/smilobft/triedb"
 )
 
-// The validator votes of Jolteon, chained HotStuff and Fast-HotStuff are of the genesis: a node which has blocks and is given another
+// The validator votes of Jolteon, chained HotStuff, Fast-HotStuff and MonadBFT are of the genesis: a node which has blocks and is given another
 // vote block or epoch, or none, does not start (a plain error: the new config is not written, and the chain is not rewound).
 func TestSetupGenesisRefusesChangedChainedVoting(t *testing.T) {
 	addrs := []common.Address{{1}, {2}, {3}, {4}}
-	for _, engine := range []string{"jolteon", "chainedhotstuff", "fasthotstuff"} {
+	for _, engine := range []string{"jolteon", "chainedhotstuff", "fasthotstuff", "monadbft"} {
 		mk := func(block *big.Int, epoch uint64) *Genesis {
 			cfg := &params.ChainConfig{ChainID: big.NewInt(7), HomesteadBlock: big.NewInt(0)}
 			switch engine {
@@ -27,6 +27,8 @@ func TestSetupGenesisRefusesChangedChainedVoting(t *testing.T) {
 				cfg.Jolteon = &params.JolteonConfig{Validators: addrs, ValidatorVoteBlock: block, Epoch: epoch}
 			case "fasthotstuff":
 				cfg.FastHotStuff = &params.FastHotStuffConfig{Validators: addrs, ValidatorVoteBlock: block, Epoch: epoch}
+			case "monadbft":
+				cfg.MonadBFT = &params.MonadBFTConfig{Validators: addrs, ValidatorVoteBlock: block, Epoch: epoch}
 			default:
 				cfg.ChainedHotStuff = &params.ChainedHotStuffConfig{Validators: addrs, ValidatorVoteBlock: block, Epoch: epoch}
 			}

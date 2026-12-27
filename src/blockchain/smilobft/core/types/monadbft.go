@@ -90,10 +90,16 @@ func (qc *MonadQC) IsGenesis(genesis common.Hash) bool {
 
 // Verify checks the QC against the validators (the genesis QC is for the caller to accept).
 func (qc *MonadQC) Verify(set []common.Address) error {
+	return qc.VerifyJoint(set, JolteonQuorum(len(set)), QuorumOf(set))
+}
+
+// VerifyJoint is Verify for a set which is the union of the lists of a window (consensus/jvals), with the Holder of the window; min is
+// the number of signatures every window needs at least (the smallest quorum), to refuse a short one before any recovery.
+func (qc *MonadQC) VerifyJoint(set []common.Address, min int, holds Holder) error {
 	if qc == nil || qc.View == 0 || qc.HasBLS() {
 		return ErrInvalidMonadQC
 	}
-	if err := signers(set, MonadVoteHash(qc.View, qc.BlockHash), qc.Sigs); err != nil {
+	if err := signersHold(set, MonadVoteHash(qc.View, qc.BlockHash), qc.Sigs, min, holds); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidMonadQC, err)
 	}
 	return nil
@@ -104,37 +110,73 @@ type MonadExtra struct {
 	BlockView uint64
 	QC        *MonadQC `rlp:"nil"`
 	Seal      []byte
+	// The fields below are the validator votes of the chain (consensus/jvals), as in the extra of Jolteon and Fast-HotStuff: trailing
+	// and optional, so a header of a chain without votes encodes as before. They are nil when there is nothing to say: an empty slice
+	// which is not nil encodes as one more byte, and the header would not be canonical (CanonicalMonadExtra).
+	//
+	// Vote is the vote of the proposer to add or to drop a validator, with the BLS key and its proof of a validator to add on a chain
+	// with BLS certificates. Checkpoint is what the header of a checkpoint block says about the validators.
+	Vote       *ValidatorVote     `rlp:"nil,optional"`
+	Key        []byte             `rlp:"optional"`
+	Proof      []byte             `rlp:"optional"`
+	Checkpoint *JolteonCheckpoint `rlp:"nil,optional"`
 }
 
-// ExtractMonadExtra decodes the MonadExtra of a header.
+// HasVoteFields tells whether the extra says anything about validator votes.
+func (e *MonadExtra) HasVoteFields() bool {
+	return e.Vote != nil || e.Key != nil || e.Proof != nil || e.Checkpoint != nil
+}
+
+// VotesView is the part of the extra which the validator votes read (consensus/jvals), as the extra of the chained engines has it. Its
+// Round is the view of the QC the header carries, not the view of the block: a block which is proposed again is certified in a later
+// view than its own, and the commit rule of the engine (a QC of the view of its block, one above the view of the QC it carries) is the
+// rule "the QC views of two blocks in a row are consecutive". It shares the slices and pointers of the extra and has no QC or seal.
+func (e *MonadExtra) VotesView() *JolteonExtra {
+	var round uint64
+	if e.QC != nil {
+		round = e.QC.View
+	}
+	return &JolteonExtra{Round: round, Vote: e.Vote, Key: e.Key, Proof: e.Proof, Checkpoint: e.Checkpoint}
+}
+
+// ExtractMonadExtra decodes the MonadExtra of a header, and checks that the extra data is the one encoding of what it says: the seal hash is
+// made from the decoded fields, so a trailing item which decodes to nothing (an empty string, an empty list in a certificate) would give a
+// second header hash for the same signature. Before the vote fields the decoder refused every item after the seal; now they are optional, and
+// this check is what keeps the one encoding. It costs an encoding only when the extra has an item after the seal.
 func ExtractMonadExtra(h *Header) (*MonadExtra, error) {
 	if len(h.Extra) < BFTExtraVanity {
 		return nil, ErrInvalidMonadExtra
 	}
+	payload := h.Extra[BFTExtraVanity:]
 	extra := new(MonadExtra)
-	if err := rlp.DecodeBytes(h.Extra[BFTExtraVanity:], extra); err != nil {
+	if err := rlp.DecodeBytes(payload, extra); err != nil {
 		return nil, err
+	}
+	content, _, err := rlp.SplitList(payload)
+	if err != nil {
+		return nil, err
+	}
+	items, err := rlp.CountValues(content)
+	if err != nil {
+		return nil, err
+	}
+	if items > monadExtraFixedItems {
+		again, err := rlp.EncodeToBytes(extra)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(again, payload) {
+			return nil, ErrInvalidMonadExtra
+		}
 	}
 	return extra, nil
 }
 
-// CanonicalMonadExtra decodes the extra data of the header and checks that it is the one encoding of what it says: the seal hash is made
-// from the decoded fields, so a trailing item which decodes to nothing (an empty string, an empty list in a certificate) would give a second
-// header hash for the same signature.
-func CanonicalMonadExtra(h *Header) (*MonadExtra, error) {
-	extra, err := ExtractMonadExtra(h)
-	if err != nil {
-		return nil, err
-	}
-	again, err := rlp.EncodeToBytes(extra)
-	if err != nil {
-		return nil, err
-	}
-	if !bytes.Equal(again, h.Extra[BFTExtraVanity:]) {
-		return nil, ErrInvalidMonadExtra
-	}
-	return extra, nil
-}
+// monadExtraFixedItems are the items of the extra data which are not optional (the view of the block, the QC and the seal).
+const monadExtraFixedItems = 3
+
+// CanonicalMonadExtra is ExtractMonadExtra: every extraction is canonical.
+func CanonicalMonadExtra(h *Header) (*MonadExtra, error) { return ExtractMonadExtra(h) }
 
 // SetMonadExtra writes the vanity (kept, zero padded) and the MonadExtra into the extra data.
 func SetMonadExtra(h *Header, extra *MonadExtra) error {
@@ -190,13 +232,18 @@ func (n *MonadNEC) HasBLS() bool { return n.Agg != nil || n.Signers != nil }
 
 // Verify checks the NEC: the QC view of the tip is below the view before the NEC's, and a quorum signed.
 func (n *MonadNEC) Verify(set []common.Address, genesis common.Hash) error {
+	return n.VerifyJoint(set, genesis, JolteonQuorum(len(set)), QuorumOf(set))
+}
+
+// VerifyJoint is Verify for a set which is the union of the lists of a window, as MonadQC.VerifyJoint.
+func (n *MonadNEC) VerifyJoint(set []common.Address, genesis common.Hash, min int, holds Holder) error {
 	if err := n.checkShape(); err != nil {
 		return err
 	}
 	if n.HasBLS() {
 		return fmt.Errorf("%w: a certificate of the BLS form on a chain without BLS keys", ErrInvalidMonadNEC)
 	}
-	if err := signers(set, MonadNEHash(genesis, n.View, n.HighTipQCView), n.Sigs); err != nil {
+	if err := signersHold(set, MonadNEHash(genesis, n.View, n.HighTipQCView), n.Sigs, min, holds); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidMonadNEC, err)
 	}
 	return nil
@@ -255,39 +302,140 @@ type MonadCerts interface {
 	VerifyTimeouts(tc *MonadTC) ([]MonadTimeoutKind, error)
 }
 
+// ErrMonadBlockUnknown is returned for a certificate whose block is not known to the chain which checks it: it says nothing of the certificate,
+// and the caller may ask for the block and try again.
+var ErrMonadBlockUnknown = errors.New("the block of the certificate is not known")
+
+// MonadWindows gives the chain which judges the certificates around a block, on a chain whose validators change (consensus/jvals): the
+// lists of its window, the one in effect for the leaders, and the certifier of the window. What it gives has no Windows of its own.
+type MonadWindows interface {
+	// Of is the chain whose quorums certify the block with this hash: a QC for it, and the votes for it.
+	Of(hash common.Hash) (MonadChain, bool)
+	// After is the chain of a block which extends the block with this hash, and which carries a QC of the view qcView for it (its leader and
+	// the quorums of a TC or an NEC which name it): the view matters, because a QC of the view of the block commits the parent of the block
+	// and a QC of a later view (a block proposed again) does not, and a list which becomes effective with that commit is not the same.
+	After(hash common.Hash, qcView uint64) (MonadChain, bool)
+}
+
 // MonadChain is what the certificates are checked against. Certs is the verifier of a chain with BLS keys; without it the
 // certificates are lists of ECDSA signatures of the Validators.
+//
+// On a chain whose validators change it is the chain of one window: Validators is the list in effect (the leaders come from it), Lists the
+// lists of the window (a certificate needs a quorum in each; nil: Validators is the only one), and Certs the certifier of the window.
+// Windows, when it is set, is how the chain finds the window of the block a certificate is for: the checks which name a block ask it, and
+// what it gives is checked as a flat chain. A chain without Windows judges everything by Validators and Lists, as it always has.
 type MonadChain struct {
 	Validators []common.Address
 	Genesis    common.Hash
 	Certs      MonadCerts
+	Lists      [][]common.Address
+	Windows    MonadWindows
+}
+
+// Union are the validators of all the lists of the window.
+func (c MonadChain) Union() []common.Address {
+	if len(c.Lists) <= 1 {
+		return c.Validators
+	}
+	var out []common.Address
+	for _, l := range c.Lists {
+		for _, a := range l {
+			if !inSet(out, a) {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
+}
+
+// ListsHolder is the Holder of a window: a quorum in every list.
+func ListsHolder(lists [][]common.Address) Holder {
+	return func(signed map[common.Address]bool) bool {
+		for _, l := range lists {
+			n := 0
+			for _, a := range l {
+				if signed[a] {
+					n++
+				}
+			}
+			if n < JolteonQuorum(len(l)) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+// minQuorum is the fewest signers a certificate of the window has: the smallest quorum of its lists.
+func minQuorum(lists [][]common.Address) int {
+	min := JolteonQuorum(len(lists[0]))
+	for _, l := range lists[1:] {
+		if q := JolteonQuorum(len(l)); q < min {
+			min = q
+		}
+	}
+	return min
 }
 
 func (c MonadChain) certs() MonadCerts {
 	if c.Certs != nil {
 		return c.Certs
 	}
-	return ecdsaMonadCerts{c.Validators, c.Genesis}
+	if len(c.Lists) > 1 {
+		return ecdsaMonadCerts{c.Union(), c.Genesis, minQuorum(c.Lists), ListsHolder(c.Lists)}
+	}
+	return ecdsaMonadCerts{c.Validators, c.Genesis, JolteonQuorum(len(c.Validators)), QuorumOf(c.Validators)}
 }
 
-// ecdsaMonadCerts is the form with signatures.
+// of is the chain which judges a certificate for the block: this one, or the window of the block.
+func (c MonadChain) of(hash common.Hash) (MonadChain, error) {
+	if c.Windows == nil {
+		return c, nil
+	}
+	w, ok := c.Windows.Of(hash)
+	if !ok {
+		return MonadChain{}, ErrMonadBlockUnknown
+	}
+	return w, nil
+}
+
+// After is the chain of a block which extends the block with this hash and carries a QC of this view for it.
+func (c MonadChain) After(hash common.Hash, qcView uint64) (MonadChain, error) {
+	if c.Windows == nil {
+		return c, nil
+	}
+	w, ok := c.Windows.After(hash, qcView)
+	if !ok {
+		return MonadChain{}, ErrMonadBlockUnknown
+	}
+	return w, nil
+}
+
+// ecdsaMonadCerts is the form with signatures: validators are the union of the lists of the window, min the fewest signatures a certificate
+// has (the smallest quorum) and holds tells whether the signers are enough.
 type ecdsaMonadCerts struct {
 	validators []common.Address
 	genesis    common.Hash
+	min        int
+	holds      Holder
 }
 
 func (ecdsaMonadCerts) BLS() bool { return false }
 
-func (e ecdsaMonadCerts) VerifyQC(qc *MonadQC) error { return qc.Verify(e.validators) }
+func (e ecdsaMonadCerts) VerifyQC(qc *MonadQC) error {
+	return qc.VerifyJoint(e.validators, e.min, e.holds)
+}
 
-func (e ecdsaMonadCerts) VerifyNEC(n *MonadNEC) error { return n.Verify(e.validators, e.genesis) }
+func (e ecdsaMonadCerts) VerifyNEC(n *MonadNEC) error {
+	return n.VerifyJoint(e.validators, e.genesis, e.min, e.holds)
+}
 
 func (e ecdsaMonadCerts) VerifyTimeouts(tc *MonadTC) ([]MonadTimeoutKind, error) {
 	if len(tc.Groups) != 0 || tc.Groups != nil {
 		return nil, fmt.Errorf("%w: groups of aggregates on a chain without BLS keys", ErrInvalidMonadTC)
 	}
 	n := len(e.validators)
-	if len(tc.Entries) < JolteonQuorum(n) || len(tc.Entries) > n {
+	if len(tc.Entries) < e.min || len(tc.Entries) > n {
 		return nil, fmt.Errorf("%w: %d timeouts for %d validators", ErrInvalidMonadTC, len(tc.Entries), n)
 	}
 	seen := make(map[common.Address]bool, len(tc.Entries))
@@ -303,15 +451,27 @@ func (e ecdsaMonadCerts) VerifyTimeouts(tc *MonadTC) ([]MonadTimeoutKind, error)
 		seen[a] = true
 		kinds = append(kinds, MonadTimeoutKind{TipView: en.TipView, QCView: en.QCView, Count: 1})
 	}
+	if !e.holds(seen) {
+		return nil, fmt.Errorf("%w: %d timeouts are not enough for %d validators", ErrInvalidMonadTC, len(tc.Entries), n)
+	}
 	return kinds, nil
 }
 
-// Leader is the leader of the view: the validator view mod N.
+// Leader is the leader of the view: the validator view mod N of the list in effect.
 func (c MonadChain) Leader(view uint64) common.Address {
 	return c.Validators[view%uint64(len(c.Validators))]
 }
 
-// VerifyQC checks a QC, the genesis one included.
+// LeaderAfter is the leader of the view for a block which extends the block with this hash and carries a QC of the view qcView for it.
+func (c MonadChain) LeaderAfter(view uint64, hash common.Hash, qcView uint64) (common.Address, error) {
+	w, err := c.After(hash, qcView)
+	if err != nil {
+		return common.Address{}, err
+	}
+	return w.Leader(view), nil
+}
+
+// VerifyQC checks a QC, the genesis one included, by the window of its block.
 func (c MonadChain) VerifyQC(qc *MonadQC) error {
 	if qc == nil {
 		return ErrInvalidMonadQC
@@ -322,15 +482,33 @@ func (c MonadChain) VerifyQC(qc *MonadQC) error {
 		}
 		return nil
 	}
-	return c.certs().VerifyQC(qc)
+	w, err := c.of(qc.BlockHash)
+	if err != nil {
+		return err
+	}
+	return w.certs().VerifyQC(qc)
 }
 
-// VerifyNEC checks an NEC: what it says, and its signatures in the form of the chain.
+// VerifyNEC checks an NEC: what it says, and its signatures in the form of the chain. On a chain with windows this chain is the one of the
+// NEC (VerifyNECAfter finds it).
 func (c MonadChain) VerifyNEC(n *MonadNEC) error {
 	if err := n.checkShape(); err != nil {
 		return err
 	}
 	return c.certs().VerifyNEC(n)
+}
+
+// VerifyNECAfter checks an NEC which lets a block extend the block with this hash: it is judged by the window of the children of that
+// block, whose QC is of the view the NEC names (the view of the QC of the high tip).
+func (c MonadChain) VerifyNECAfter(n *MonadNEC, parent common.Hash) error {
+	if err := n.checkShape(); err != nil {
+		return err
+	}
+	w, err := c.After(parent, n.HighTipQCView)
+	if err != nil {
+		return err
+	}
+	return w.certs().VerifyNEC(n)
 }
 
 // VerifyHeaderQC checks the QC of a header against the header: it is for the parent, and the genesis QC is for the block
@@ -361,7 +539,11 @@ func (c MonadChain) VerifyFreshTip(t *MonadTip) error {
 	if err := c.VerifyHeaderQC(t.Header); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidMonadTip, err)
 	}
-	leader := c.Leader(t.View)
+	// the leader of the view is the one of the list after the parent of the block, in the view of the QC the block carries
+	leader, err := c.LeaderAfter(t.View, t.Header.ParentHash, extra.QC.View)
+	if err != nil {
+		return err
+	}
 	if signer, err := JolteonRecover(t.ProposalID(), t.Sig); err != nil || signer != leader {
 		return fmt.Errorf("%w: the proposal is not signed by the leader of its view", ErrInvalidMonadTip)
 	}
@@ -378,7 +560,7 @@ func (c MonadChain) VerifyFreshTip(t *MonadTip) error {
 		if t.TC != nil {
 			return fmt.Errorf("%w: a tip with an NEC has no TC (tips do not nest)", ErrInvalidMonadTip)
 		}
-		if err := c.VerifyNEC(t.NEC); err != nil {
+		if err := c.VerifyNECAfter(t.NEC, t.Header.ParentHash); err != nil {
 			return err
 		}
 		if t.View != t.NEC.View || extra.QC.View != t.NEC.HighTipQCView {
@@ -429,7 +611,28 @@ func (tc *MonadTC) Verify(c MonadChain) error {
 	if (tc.HighTip == nil) == (tc.HighQC == nil) {
 		return fmt.Errorf("%w: a high tip or a high QC, one of them", ErrInvalidMonadTC)
 	}
-	certs := c.certs()
+	// the timeouts are judged by the window of the block the proposal after the TC extends: the one of the high QC, or the parent of the
+	// block of the high tip (a proposal again of the tip has that parent, and so has the block made with an NEC)
+	w := c
+	if c.Windows != nil {
+		var err error
+		if tc.HighQC != nil {
+			w, err = c.After(tc.HighQC.BlockHash, tc.HighQC.View)
+		} else {
+			if tc.HighTip.Header == nil || tc.HighTip.Header.Number == nil {
+				return ErrInvalidMonadTip
+			}
+			te, eerr := ExtractMonadExtra(tc.HighTip.Header)
+			if eerr != nil || te.QC == nil {
+				return ErrInvalidMonadTip
+			}
+			w, err = c.After(tc.HighTip.Header.ParentHash, te.QC.View)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	certs := w.certs()
 	if certs.BLS() != tc.HasBLS() || (certs.BLS() && len(tc.Entries) != 0) {
 		return fmt.Errorf("%w: a certificate of the other form than the chain has", ErrInvalidMonadTC)
 	}

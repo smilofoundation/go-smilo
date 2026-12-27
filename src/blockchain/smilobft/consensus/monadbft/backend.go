@@ -34,6 +34,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
+	"go-smilo/src/blockchain/smilobft/consensus/jvals"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
 	"go-smilo/src/blockchain/smilobft/consensus/monadcert"
@@ -104,6 +105,11 @@ type Backend struct {
 	cmu     sync.Mutex
 	certs   *monadcert.Certifier
 	certsOf common.Hash
+	counter *monadcert.Certifier // the first window certifier: the windows of the node count their pairings in its counter
+	// sets and wins are the validators which change by votes (dynamic.go): nil sets is a chain whose validators are the ones of the genesis
+	sets *jvals.Sets
+	wins *winCache
+	host Host // the host the core runs on, kept for a node which becomes a validator (tryJoin)
 
 	mu          sync.RWMutex
 	core        *Core
@@ -155,6 +161,8 @@ func New(config *params.MonadBFTConfig, key *ecdsa.PrivateKey, db ethdb.Database
 			}
 		}
 	}
+	b.sets = newSets(config, b.chainID)
+	b.wins = newWinCache()
 	for i, v := range config.Validators {
 		if v == b.address {
 			b.index = i
@@ -237,15 +245,6 @@ func checkSafety(db ethdb.Database, dir string, address common.Address) error {
 	return ErrLostSafety
 }
 
-func (b *Backend) isValidator(a common.Address) bool {
-	for _, v := range b.config.Validators {
-		if v == a {
-			return true
-		}
-	}
-	return false
-}
-
 // Address is the address of the key of the node.
 func (b *Backend) Address() common.Address { return b.address }
 
@@ -288,6 +287,9 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 		return nil
 	}
 	extra, err := types.CanonicalMonadExtra(header)
+	if err == nil && b.sets == nil && extra.HasVoteFields() {
+		err = errInvalidExtra // a chain without validator votes has none of their fields
+	}
 	if err != nil || extra.QC == nil {
 		return errInvalidExtra
 	}
@@ -320,6 +322,10 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	if err != nil {
 		return err
 	}
+	if b.sets != nil {
+		// the QC of the header is judged by the window of its parent, which may be a header of this batch
+		mc.Windows = chainWindows{resolver{b: b, chain: chain, genesis: genesis.Hash(), batch: parents, tip: header.ParentHash}}
+	}
 	var parentView uint64
 	if number > 1 {
 		pe, err := types.ExtractMonadExtra(parent)
@@ -334,19 +340,38 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	if number == 1 && !extra.QC.IsGenesis(parent.Hash()) {
 		return fmt.Errorf("%w: the first block needs the genesis QC", types.ErrInvalidMonadQC)
 	}
-	leader := mc.Leader(extra.BlockView)
-	if header.Coinbase != leader {
-		return errInvalidLeader
-	}
+	// the seal first (a recovery of a key, no more): a header which is not signed by its own coinbase costs nothing of the fold of the votes
+	// below, which reads the headers back to the last checkpoint
 	signer, err := types.MonadSigner(header)
 	if err != nil {
 		return err
+	}
+	if header.Coinbase != signer {
+		return errInvalidLeader
+	}
+	leader := mc.Leader(extra.BlockView)
+	if b.sets != nil {
+		if err := b.verifyVotes(chain, header, parent, parents, genesis.Hash(), extra); err != nil {
+			return err
+		}
+		if leader, err = mc.LeaderAfter(extra.BlockView, header.ParentHash, extra.QC.View); err != nil {
+			return mapUnknown(err)
+		}
 	}
 	if signer != leader {
 		return errInvalidLeader
 	}
 	// the QC last: with BLS keys it costs a pairing, the checks above cost none
-	return mc.VerifyHeaderQC(header)
+	return mapUnknown(mc.VerifyHeaderQC(header))
+}
+
+// mapUnknown turns a certificate whose block this node does not have into an unknown ancestor: it says nothing of the header, which is
+// taken again when the block is there.
+func mapUnknown(err error) error {
+	if errors.Is(err, types.ErrMonadBlockUnknown) {
+		return consensus.ErrUnknownAncestor
+	}
+	return err
 }
 
 // VerifyHeaders verifies a batch of headers.
@@ -481,7 +506,8 @@ func (b *Backend) Seal(chain consensus.ChainReader, block *types.Block, stop <-c
 // proposal puts the view, the QC and the seal into the header of the block (the TC and the NEC travel with the proposal).
 func (b *Backend) proposal(block *types.Block, n *Need) (*types.Block, error) {
 	header := block.Header()
-	if err := types.SetMonadExtra(header, &types.MonadExtra{BlockView: n.View, QC: n.QC}); err != nil {
+	vote, key, proof, cp := b.votesOf(header.ParentHash, n.QC.View)
+	if err := types.SetMonadExtra(header, &types.MonadExtra{BlockView: n.View, QC: n.QC, Vote: vote, Key: key, Proof: proof, Checkpoint: cp}); err != nil {
 		return nil, err
 	}
 	hash, err := types.MonadSealHash(header)
@@ -492,7 +518,7 @@ func (b *Backend) proposal(block *types.Block, n *Need) (*types.Block, error) {
 	if err != nil {
 		return nil, err
 	}
-	extra, _ := types.ExtractMonadExtra(header)
+	extra, _ := types.CanonicalMonadExtra(header)
 	extra.Seal = sig
 	if err := types.SetMonadExtra(header, extra); err != nil {
 		return nil, err
@@ -515,7 +541,19 @@ func (b *Backend) SyncSlack() uint64 { return 3 }
 
 // CertifiedByChild implements consensus.CertifiedByChild: a node which is not a validator of the network takes a block as its head
 // when the header of a child certifies it, not before (#302).
-func (b *Backend) CertifiedByChild() bool { return b.index < 0 }
+func (b *Backend) CertifiedByChild() bool {
+	if b.sets == nil {
+		return b.index < 0
+	}
+	b.mu.RLock()
+	bc := b.chain
+	b.mu.RUnlock()
+	if bc == nil {
+		return true
+	}
+	head := bc.CurrentBlock()
+	return head == nil || !b.memberOf(head.Hash())
+}
 
 // Close implements consensus.Engine.
 func (b *Backend) Close() error { return b.Stop() }
@@ -535,14 +573,25 @@ func (b *Backend) Start(_ context.Context, chain consensus.ChainReader, currentB
 		return errors.New("the monadbft engine is already started")
 	}
 	b.chain = bc
-	return b.startWith(currentBlock(), &chainBackend{b})
+	var host Host = &chainBackend{b}
+	if b.sets != nil {
+		host = &dynChain{chainBackend{b}, dynWindows{b}}
+	}
+	return b.startWith(currentBlock(), host)
 }
 
 // startWith starts the core with the head of the chain and the host it runs on. Call with the lock.
 func (b *Backend) startWith(head *types.Block, host Host) error {
 	b.started = true
-	if b.index < 0 {
-		b.logger.Warn("This node is not a validator of the MonadBFT network of the genesis: it follows the chain, and does not take part")
+	b.host = host
+	return b.begin(head, host)
+}
+
+// begin starts the core when this node is a validator of the chain at the head. A node which is not one follows the chain, and begins
+// when a list which has it is the head's (tryJoin). Call with the lock.
+func (b *Backend) begin(head *types.Block, host Host) error {
+	if !b.memberAt(head) {
+		b.logger.Warn("This node is not a validator of the MonadBFT network: it follows the chain, and does not take part")
 		return nil
 	}
 	b.qmu.Lock()
@@ -551,7 +600,14 @@ func (b *Backend) startWith(head *types.Block, host Host) error {
 	b.qmu.Unlock()
 	cfg := Config{BlockPeriod: time.Duration(b.period) * time.Second, RoundTimeout: b.timeout, Relay: b.config.Relay}
 	if len(b.config.BLSKeys) > 0 {
-		certs, err := b.certifier(host.Genesis())
+		var certs *monadcert.Certifier
+		var err error
+		if b.sets != nil {
+			// the window of the head, for the key of a validator which was voted in
+			certs = host.(Windows).Head().Certs
+		} else {
+			certs, err = b.certifier(host.Genesis())
+		}
 		if err == nil && !certs.CanSign() {
 			err = errNoBLSKey
 		}
@@ -607,7 +663,7 @@ func (b *Backend) Stop() error {
 type chainBackend struct{ b *Backend }
 
 func (c *chainBackend) Address() common.Address      { return c.b.address }
-func (c *chainBackend) Validators() []common.Address { return c.b.config.Validators }
+func (c *chainBackend) Validators() []common.Address { return c.b.targets() }
 func (c *chainBackend) Genesis() common.Hash         { return c.b.chain.Genesis().Hash() }
 func (c *chainBackend) Sign(hash common.Hash) ([]byte, error) {
 	return crypto.Sign(hash.Bytes(), c.b.key)
@@ -689,7 +745,7 @@ func (c *chainBackend) Send(to common.Address, payload []byte) error {
 }
 
 func (c *chainBackend) Broadcast(payload []byte) error {
-	for _, v := range c.b.config.Validators {
+	for _, v := range c.b.targets() {
 		if v != c.b.address {
 			_ = c.b.enqueue(v, payload)
 		}
@@ -709,7 +765,7 @@ func (c *chainBackend) Forward(payload []byte, except ...common.Address) error {
 		skip[a] = true
 	}
 	var targets []common.Address
-	for _, v := range c.b.config.Validators {
+	for _, v := range c.b.targets() {
 		if !skip[v] {
 			targets = append(targets, v)
 		}

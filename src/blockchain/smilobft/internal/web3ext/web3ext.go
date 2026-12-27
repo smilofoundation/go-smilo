@@ -36,10 +36,10 @@ var Modules = map[string]string{
 	"istanbul":         Istanbul_JS,
 	"hotstuff":         votingJs("hotstuff"),
 	"qbft":             votingJs("qbft"),
-	"jolteon":          chainedJs("jolteon", true),
-	"chainedhotstuff":  chainedJs("chainedhotstuff", true),
-	"fasthotstuff":     chainedJs("fasthotstuff", true),
-	"monadbft":         chainedJs("monadbft", false),
+	"jolteon":          chainedJs("jolteon", true, true),
+	"chainedhotstuff":  chainedJs("chainedhotstuff", true, true),
+	"fasthotstuff":     chainedJs("fasthotstuff", true, true),
+	"monadbft":         chainedJs("monadbft", true, false),
 	"sportdao":         SportDAO_JS,
 	"tendermint":       TendermintJs,
 	"quorumPermission": QUORUM_NODE_JS,
@@ -1288,9 +1288,10 @@ web3._extend({
 }
 
 // chainedJs is the console module of the chained engines (consensus/jolteon, chainedhotstuff, fasthotstuff, monadbft): the state of the
-// engine, the key of a validator for the genesis, and, where the validators change by vote, the calls of the vote. The modules had no
+// engine, the key of a validator for the genesis, and, where the validators change by vote, the calls of the vote (and the evidence, where the
+// engine keeps it). The modules had no
 // console object before: their calls were available over RPC only.
-func chainedJs(engine string, voting bool) string {
+func chainedJs(engine string, voting, evidence bool) string {
 	var more, props string
 	if voting {
 		props = `
@@ -1300,7 +1301,10 @@ func chainedJs(engine string, voting bool) string {
 		new web3._extend.Method({name: 'getVotes', call: 'ENGINE_getVotes', params: 1, inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]}),
 		new web3._extend.Method({name: 'propose', call: 'ENGINE_propose', params: 2}),
 		new web3._extend.Method({name: 'proposeWithKey', call: 'ENGINE_propose', params: 4}),
-		new web3._extend.Method({name: 'discard', call: 'ENGINE_discard', params: 1}),
+		new web3._extend.Method({name: 'discard', call: 'ENGINE_discard', params: 1}),`
+	}
+	if evidence {
+		more += `
 		new web3._extend.Method({name: 'getEvidence', call: 'ENGINE_getEvidence', params: 0}),`
 	}
 	return strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(`

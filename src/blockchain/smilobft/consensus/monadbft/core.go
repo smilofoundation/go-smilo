@@ -23,6 +23,7 @@
 package monadbft
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"reflect"
@@ -165,6 +166,18 @@ type neMsg struct {
 	Signer common.Address `rlp:"optional"`
 }
 
+// earlyVote is a vote which came before the block it is for.
+type earlyVote struct {
+	from common.Address
+	v    *voteMsg
+}
+
+// earlyMax bounds the votes which wait for a block; a validator has its share.
+const (
+	earlyMax   = 8 * maxPending
+	earlyShare = 2 * maxAhead
+)
+
 type envelope struct {
 	Code uint8
 	Data []byte
@@ -210,6 +223,8 @@ type Core struct {
 	cfg     Config
 	addr    common.Address
 	chain   types.MonadChain
+	wins    Windows // the validators of a block: the host's when the validators change by votes, else the ones of the genesis for every block
+	dyn     bool    // the validators change by votes (the host has windows)
 	n, q    int
 	genesis common.Hash
 	logger  log.Logger
@@ -238,6 +253,9 @@ type Core struct {
 	timeouts map[uint64]map[common.Address]*timeoutMsg
 	seen     map[common.Hash]struct{}
 	pending  map[common.Hash]*proposalMsg
+	early    map[common.Hash][]earlyVote // the votes for a block this node does not have yet (a chain with votes: the voters are the validators of the window of the block)
+	earlyN   int
+	pendFrom map[common.Hash]common.Address // the validator a proposal which waits for its parent came from (a chain with votes: it is checked when the parent is there)
 	asked    map[common.Hash]time.Time
 	served   map[servedKey]time.Time
 	reqs     map[reqKey]struct{}
@@ -258,27 +276,110 @@ func NewCore(be Host, cfg Config) *Core {
 	if cfg.Certs != nil { // not a typed nil in the interface: the chain without BLS keys has the zero value
 		chain.Certs = cfg.Certs
 	}
-	return &Core{
-		be: be, cfg: cfg, addr: be.Address(), chain: chain, n: len(vals),
+	c := &Core{
+		be: be, cfg: cfg, addr: be.Address(), chain: chain, n: len(vals), wins: fixedWindows{&Win{Chain: chain, Certs: cfg.Certs}},
 		q: types.JolteonQuorum(len(vals)), genesis: be.Genesis(), logger: log.New("engine", "monadbft", "validator", be.Address()),
 		votes: map[common.Hash]map[common.Address][]byte{}, voteView: map[common.Hash]uint64{}, voters: map[uint64]map[common.Address]struct{}{},
 		timeouts: map[uint64]map[common.Address]*timeoutMsg{}, seen: map[common.Hash]struct{}{}, pending: map[common.Hash]*proposalMsg{},
 		asked: map[common.Hash]time.Time{}, served: map[servedKey]time.Time{}, reqs: map[reqKey]struct{}{}, wanted: map[common.Hash]struct{}{},
 		verified: map[common.Hash]struct{}{}, changed: make(chan struct{}),
-		gate: relay.New(relayAgain(cfg)), expected: map[common.Hash]uint64{},
+		gate: relay.New(relayAgain(cfg)), expected: map[common.Hash]uint64{}, pendFrom: map[common.Hash]common.Address{}, early: map[common.Hash][]earlyVote{},
 	}
+	if w, ok := be.(Windows); ok {
+		c.wins, c.dyn = w, true
+		c.chain.Windows = winAdapter{w}
+	}
+	return c
 }
 
-func (c *Core) leader(view uint64) common.Address { return c.chain.Leader(view) }
-func (c *Core) f() int                            { return (c.n - 1) / 3 }
+// head is the validators this node talks to: the lists in effect and pending after the head of the chain (the ones of the genesis, on a chain
+// whose validators are fixed).
+func (c *Core) head() *Win { return c.wins.Head() }
 
-func (c *Core) isValidator(a common.Address) bool {
-	for _, v := range c.chain.Validators {
-		if v == a {
-			return true
+func (c *Core) f() int                            { return c.head().F() }
+func (c *Core) size() int                         { return len(c.head().Union()) }
+func (c *Core) minQuorum() int                    { return c.head().MinQuorum() }
+func (c *Core) isValidator(a common.Address) bool { return c.head().Has(a) }
+
+// leaderAfter is the leader of the view among the validators of a block which extends the block with this hash and carries a QC of the
+// view qcView for it, false when the block is not known. The leader of a view is not a function of the view: a checkpoint which a QC
+// commits changes the list in effect for the blocks which carry that QC, and not for the ones which carry an older one (a view which follows
+// a TC).
+func (c *Core) leaderAfter(hash common.Hash, qcView, view uint64) (common.Address, bool) {
+	w, ok := c.wins.After(hash, qcView)
+	if !ok {
+		return common.Address{}, false
+	}
+	return w.Leader(view), true
+}
+
+// leader is the leader of the view as the high QC says: for the view after the QC it is the one of the block which extends it, for a later one
+// the best this node knows before the TC is. Where the certificate of the view is known (a proposal, a vote, a TC, a need) the exact one is
+// asked for: leaderAfter, tcLeader.
+func (c *Core) leader(view uint64) common.Address {
+	l, _ := c.leaderAfter(c.highQC.BlockHash, c.highQC.View, view)
+	return l
+}
+
+// tcWindow is the window of the block which the proposal after the TC extends: the one of the high QC, or the one of the parent of the block
+// of the high tip (a proposal again of the tip has that parent, and so has the block made with an NEC).
+func (c *Core) tcWindow(tc *types.MonadTC) (*Win, bool) {
+	switch {
+	case tc.HighQC != nil:
+		return c.wins.After(tc.HighQC.BlockHash, tc.HighQC.View)
+	case tc.HighTip != nil && tc.HighTip.Header != nil:
+		qv, ok := safeTipQCView(tc.HighTip)
+		if !ok {
+			return nil, false
+		}
+		return c.wins.After(tc.HighTip.Header.ParentHash, qv)
+	}
+	return nil, false
+}
+
+// tcLeader is the leader of the view after the TC, zero when its window is not known.
+func (c *Core) tcLeader(tc *types.MonadTC) common.Address {
+	if w, ok := c.tcWindow(tc); ok {
+		return w.Leader(tc.View + 1)
+	}
+	return common.Address{}
+}
+
+// anchorHashes are the blocks which the window of a certificate depends on.
+func anchorHashes(qc *types.MonadQC, tc *types.MonadTC, tip *types.MonadTip) []common.Hash {
+	var out []common.Hash
+	if qc != nil {
+		out = append(out, qc.BlockHash)
+	}
+	if tc != nil {
+		if tc.HighQC != nil {
+			out = append(out, tc.HighQC.BlockHash)
+		}
+		if tc.HighTip != nil && tc.HighTip.Header != nil {
+			out = append(out, tc.HighTip.Header.ParentHash)
 		}
 	}
-	return false
+	if tip != nil && tip.Header != nil {
+		out = append(out, tip.Header.ParentHash)
+	}
+	return out
+}
+
+// askUnknown asks the validator which sent a certificate for the block it could not be judged by, when that was the reason: the window of a
+// block is known only with the block. The certificate is not kept (it has not been checked): it comes again, with the timer.
+func (c *Core) askUnknown(err error, hashes []common.Hash) {
+	if !c.dyn || !errors.Is(err, types.ErrMonadBlockUnknown) { // a chain without votes has no window which waits for a block
+		return
+	}
+	from := c.addr
+	if c.in != nil {
+		from = c.in.from
+	}
+	for _, h := range hashes {
+		if h != (common.Hash{}) && c.be.GetBlock(h) == nil {
+			c.wantLocked(from, h)
+		}
+	}
 }
 
 // bls tells whether the chain has BLS keys: its certificates are aggregates, and its votes, timeouts and no-endorsements name their signer.
@@ -363,9 +464,9 @@ func (c *Core) signNE(view, qcView uint64) ([]byte, common.Address, error) {
 
 // voteSigner is the validator which signed a vote: the one the signature recovers to, or the one the message names with BLS keys, if its
 // key verifies the signature.
-func (c *Core) voteSigner(view uint64, hash common.Hash, sig []byte, claimed common.Address) (common.Address, error) {
+func (c *Core) voteSigner(w *Win, view uint64, hash common.Hash, sig []byte, claimed common.Address) (common.Address, error) {
 	if c.bls() {
-		return c.cfg.Certs.VoteSigner(view, hash, sig, claimed)
+		return w.Certs.VoteSigner(view, hash, sig, claimed)
 	}
 	if claimed != (common.Address{}) {
 		return common.Address{}, monadcert.ErrSigner
@@ -374,9 +475,9 @@ func (c *Core) voteSigner(view uint64, hash common.Hash, sig []byte, claimed com
 }
 
 // timeoutSigner is voteSigner for a timeout.
-func (c *Core) timeoutSigner(view, tipView, qcView uint64, sig []byte, claimed common.Address) (common.Address, error) {
+func (c *Core) timeoutSigner(w *Win, view, tipView, qcView uint64, sig []byte, claimed common.Address) (common.Address, error) {
 	if c.bls() {
-		return c.cfg.Certs.TimeoutSigner(view, tipView, qcView, sig, claimed)
+		return w.Certs.TimeoutSigner(view, tipView, qcView, sig, claimed)
 	}
 	if claimed != (common.Address{}) {
 		return common.Address{}, monadcert.ErrSigner
@@ -385,9 +486,9 @@ func (c *Core) timeoutSigner(view, tipView, qcView uint64, sig []byte, claimed c
 }
 
 // neSigner is voteSigner for a no-endorsement.
-func (c *Core) neSigner(view, qcView uint64, sig []byte, claimed common.Address) (common.Address, error) {
+func (c *Core) neSigner(w *Win, view, qcView uint64, sig []byte, claimed common.Address) (common.Address, error) {
 	if c.bls() {
-		return c.cfg.Certs.NESigner(view, qcView, sig, claimed)
+		return w.Certs.NESigner(view, qcView, sig, claimed)
 	}
 	if claimed != (common.Address{}) {
 		return common.Address{}, monadcert.ErrSigner
@@ -397,9 +498,9 @@ func (c *Core) neSigner(view, qcView uint64, sig []byte, claimed common.Address)
 
 // buildQC is the QC of the votes (each already checked): the signatures in the order of the addresses, or the aggregate of a chain with
 // BLS keys.
-func (c *Core) buildQC(view uint64, hash common.Hash, votes map[common.Address][]byte) (*types.MonadQC, error) {
+func (c *Core) buildQC(w *Win, view uint64, hash common.Hash, votes map[common.Address][]byte) (*types.MonadQC, error) {
 	if c.bls() {
-		return c.cfg.Certs.BuildQC(view, hash, votes)
+		return w.Certs.BuildQC(view, hash, votes)
 	}
 	qc := &types.MonadQC{View: view, BlockHash: hash}
 	for _, a := range sortedAddrs(votes) {
@@ -409,9 +510,9 @@ func (c *Core) buildQC(view uint64, hash common.Hash, votes map[common.Address][
 }
 
 // buildNEC is buildQC for the no-endorsements.
-func (c *Core) buildNEC(view, qcView uint64, nes map[common.Address][]byte) (*types.MonadNEC, error) {
+func (c *Core) buildNEC(w *Win, view, qcView uint64, nes map[common.Address][]byte) (*types.MonadNEC, error) {
 	if c.bls() {
-		return c.cfg.Certs.BuildNEC(view, qcView, nes)
+		return w.Certs.BuildNEC(view, qcView, nes)
 	}
 	nec := &types.MonadNEC{View: view, HighTipQCView: qcView}
 	for _, a := range sortedAddrs(nes) {
@@ -467,17 +568,19 @@ func (c *Core) Start(head *types.Block) error {
 		// what the file holds is checked in the form of the chain: a file of the other form (the chain was changed under it, or the file
 		// is another's) would make a validator which signs and sends certificates which every other validator refuses
 		if s.HighQC != nil {
-			if err := c.verifyQC(s.HighQC); err != nil {
+			// a certificate of a block this node does not have (yet) cannot be judged: the file is this validator's own, and it
+			// was checked before it was written
+			if err := c.verifyQC(s.HighQC); err != nil && !errors.Is(err, types.ErrMonadBlockUnknown) {
 				return fmt.Errorf("the safety data holds a QC which does not hold on this chain: %w", err)
 			}
 		}
 		if s.LocalTip != nil {
-			if err := c.verifyTip(s.LocalTip); err != nil {
+			if err := c.verifyTip(s.LocalTip); err != nil && !errors.Is(err, types.ErrMonadBlockUnknown) {
 				return fmt.Errorf("the safety data holds a tip which does not hold on this chain: %w", err)
 			}
 		}
 		if s.LastTC != nil {
-			if err := c.verifyTC(s.LastTC); err != nil {
+			if err := c.verifyTC(s.LastTC); err != nil && !errors.Is(err, types.ErrMonadBlockUnknown) {
 				return fmt.Errorf("the safety data holds a TC which does not hold on this chain: %w", err)
 			}
 		}
@@ -527,6 +630,10 @@ func (c *Core) Snapshot() Snapshot {
 	if c.need != nil && c.need.View == c.view && c.proposed < c.view {
 		n := *c.need
 		s.Need = &n
+		// the leader of the view which has a need is the one of the window of the QC the block carries
+		if l, ok := c.leaderAfter(n.QC.BlockHash, n.QC.View, n.View); ok {
+			s.Leader = l
+		}
 	}
 	return s
 }
@@ -578,7 +685,7 @@ func (c *Core) timerLocked() time.Duration {
 	// A view which needs a little more than the timer would else time out every other time, while certificates are made and
 	// no views in a row are certified: so the timer also grows while nothing is committed.
 	if c.view > c.commitRound {
-		shift += uint((c.view - c.commitRound) / uint64(commitStall*c.n))
+		shift += uint((c.view - c.commitRound) / uint64(commitStall*c.size()))
 	}
 	if shift > maxTimerShift {
 		shift = maxTimerShift
@@ -643,6 +750,7 @@ func (c *Core) verifyQC(qc *types.MonadQC) error {
 		return nil
 	}
 	if err := c.chain.VerifyQC(qc); err != nil {
+		c.askUnknown(err, anchorHashes(qc, nil, nil))
 		return err
 	}
 	c.remember(h)
@@ -655,6 +763,7 @@ func (c *Core) verifyTC(tc *types.MonadTC) error {
 		return nil
 	}
 	if err := tc.Verify(c.chain); err != nil {
+		c.askUnknown(err, anchorHashes(nil, tc, nil))
 		return err
 	}
 	c.remember(h)
@@ -671,6 +780,7 @@ func (c *Core) verifyTip(t *types.MonadTip) error {
 		return nil
 	}
 	if err := c.chain.VerifyFreshTip(t); err != nil {
+		c.askUnknown(err, anchorHashes(nil, nil, t))
 		return err
 	}
 	c.remember(h)
@@ -869,6 +979,7 @@ func (c *Core) incrementLocked(certView uint64, tc *types.MonadTC) {
 	for id, p := range c.pending {
 		if p.View < c.view {
 			delete(c.pending, id)
+			delete(c.pendFrom, id)
 		}
 	}
 	for k := range c.reqs {
@@ -882,6 +993,12 @@ func (c *Core) incrementLocked(certView uint64, tc *types.MonadTC) {
 
 // processQCLocked takes a QC which has been verified: it moves the high QC, the head, the commits and the view.
 func (c *Core) processQCLocked(qc *types.MonadQC, hint common.Address) {
+	// the validators of a block are the ones its own branch says: a quorum of validators which were voted out of the final chain can certify a
+	// block of a branch which forked before the vote, and it must not become the high QC
+	if c.dyn && qc.View > 0 && !c.wins.Descends(qc.BlockHash) {
+		c.logger.Warn("A QC for a block of a branch which the final block is not on", "qc", qc.View)
+		return
+	}
 	if qc.View > c.highQC.View {
 		c.highQC = qc
 		if err := c.persistLocked(); err != nil {
@@ -990,9 +1107,9 @@ func tipOf(p *proposalMsg) *types.MonadTip {
 }
 
 // validProposalLocked is ValidProposal, without the execution of the block.
-func (c *Core) validProposalLocked(p *proposalMsg, e *types.MonadExtra) error {
+func (c *Core) validProposalLocked(p *proposalMsg, e *types.MonadExtra, lead common.Address) error {
 	hash := p.Block.Hash()
-	if signer, err := types.JolteonRecover(types.MonadProposalID(hash, p.View), p.Sig); err != nil || signer != c.leader(p.View) {
+	if signer, err := types.JolteonRecover(types.MonadProposalID(hash, p.View), p.Sig); err != nil || signer != lead {
 		return errors.New("not signed by the leader of its view")
 	}
 	if p.View < e.BlockView || p.View <= e.QC.View {
@@ -1010,7 +1127,9 @@ func (c *Core) validProposalLocked(p *proposalMsg, e *types.MonadExtra) error {
 		}
 	}
 	if p.NEC != nil {
-		if err := c.chain.VerifyNEC(p.NEC); err != nil {
+		// the block of a proposal with an NEC extends the parent of the tip, and carries the QC of the tip: the window of the NEC
+		if err := c.chain.VerifyNECAfter(p.NEC, p.Block.ParentHash()); err != nil {
+			c.askUnknown(err, []common.Hash{p.Block.ParentHash()})
 			return err
 		}
 	}
@@ -1030,18 +1149,33 @@ func (c *Core) validProposalLocked(p *proposalMsg, e *types.MonadExtra) error {
 }
 
 func (c *Core) onProposalLocked(from common.Address, p *proposalMsg) error {
-	if p.View < c.view || p.View > c.view+maxAhead || (!c.cfg.Relay && from != c.leader(p.View)) {
+	if p.View < c.view || p.View > c.view+maxAhead {
 		return nil
 	}
 	_, e, ok := blockView(p.Block)
-	if !ok || e == nil || p.Block.NumberU64() == 0 || p.Block.Coinbase() != c.leader(e.BlockView) {
+	if !ok || e == nil || p.Block.NumberU64() == 0 {
 		return nil
 	}
 	id := types.MonadProposalID(p.Block.Hash(), p.View)
 	if _, dup := c.seen[id]; dup {
 		return nil
 	}
-	if err := c.validProposalLocked(p, e); err != nil {
+	if c.dyn && c.be.GetBlock(p.Block.ParentHash()) == nil {
+		// the leader of the view, and the validators whose quorums the QC needs, are the ones of the window of the parent: it cannot be
+		// judged before the parent is here. It waits (and is checked then), within bounds.
+		c.parkLocked(from, id, p)
+		return nil
+	}
+	// the leader of the view, and the one of the block, among the validators of the window of the block: the parent which it extends and the
+	// QC it carries
+	lead, known := c.leaderAfter(p.Block.ParentHash(), e.QC.View, p.View)
+	if !known || (!c.cfg.Relay && from != lead) {
+		return nil
+	}
+	if bl, _ := c.leaderAfter(p.Block.ParentHash(), e.QC.View, e.BlockView); p.Block.Coinbase() != bl {
+		return nil
+	}
+	if err := c.validProposalLocked(p, e, lead); err != nil {
 		c.logger.Debug("A proposal which is not valid", "view", p.View, "err", err)
 		return fmt.Errorf("monadbft: a proposal which is not valid: %w", err)
 	}
@@ -1049,7 +1183,7 @@ func (c *Core) onProposalLocked(from common.Address, p *proposalMsg) error {
 		c.seen = map[common.Hash]struct{}{}
 	}
 	c.seen[id] = struct{}{}
-	c.passOnLocked(c.leader(p.View), msgProposal, p.View)
+	c.passOnLocked(lead, msgProposal, p.View)
 	if c.be.GetBlock(p.Block.ParentHash()) == nil {
 		if len(c.pending) < maxPending {
 			c.pending[id] = p
@@ -1059,6 +1193,31 @@ func (c *Core) onProposalLocked(from common.Address, p *proposalMsg) error {
 	}
 	c.handleProposalLocked(from, p, e)
 	return nil
+}
+
+// parkLocked keeps a proposal which waits for its parent, and asks for the parent. Nothing of it has been checked: the table is bounded, and
+// no validator takes more than its share of it, so that one which sends proposals for blocks which do not exist cannot push the others'
+// out. A coalition of more validators than the share allows can fill it: the proposals which were pushed out come again with the timer.
+func (c *Core) parkLocked(from common.Address, id common.Hash, p *proposalMsg) {
+	if _, dup := c.pending[id]; dup {
+		return
+	}
+	share := maxPending / (c.f() + 1)
+	if share < 2 {
+		share = 2
+	}
+	held := 0
+	for pid := range c.pending {
+		if c.pendFrom[pid] == from {
+			held++
+		}
+	}
+	if len(c.pending) >= maxPending || held >= share {
+		return // no room for this sender: nothing is kept and nothing is asked for (junk proposals would make requests for made up parents)
+	}
+	c.pending[id] = p
+	c.pendFrom[id] = from
+	c.wantLocked(from, p.Block.ParentHash())
 }
 
 func (c *Core) handleProposalLocked(from common.Address, p *proposalMsg, e *types.MonadExtra) {
@@ -1073,6 +1232,9 @@ func (c *Core) handleProposalLocked(from common.Address, p *proposalMsg, e *type
 	if p.View != c.view || p.View <= c.highestVoted {
 		return
 	}
+	if !c.wins.Descends(p.Block.ParentHash()) {
+		return // a branch which the final block is not on
+	}
 	if drift := c.maxDrift(); p.Block.Time() > uint64(c.now().Add(drift).Unix()) {
 		c.logger.Warn("A proposal from the future, not voted for", "view", p.View, "time", p.Block.Time())
 		return
@@ -1081,6 +1243,7 @@ func (c *Core) handleProposalLocked(from common.Address, p *proposalMsg, e *type
 		c.logger.Warn("A proposal which does not pass", "view", p.View, "hash", p.Block.Hash(), "err", err)
 		return
 	}
+	defer c.replayEarlyLocked() // the votes which waited for this block, after this validator's own vote (they can move the view)
 	tip := c.tipForVote(p, e)
 	sig, signer, err := c.signVote(c.view, tip.Header.Hash())
 	if err != nil {
@@ -1133,6 +1296,7 @@ func (c *Core) onBlockLocked(from common.Address, b *types.Block) {
 }
 
 func (c *Core) retryLocked(from common.Address) {
+	defer c.replayEarlyLocked()
 	if w := c.wantQC; w != nil {
 		if c.be.GetBlock(w.BlockHash) != nil {
 			c.wantQC = nil
@@ -1147,6 +1311,13 @@ func (c *Core) retryLocked(from common.Address) {
 	for id, p := range c.pending {
 		if c.be.GetBlock(p.Block.ParentHash()) != nil {
 			delete(c.pending, id)
+			from := c.pendFrom[id]
+			delete(c.pendFrom, id)
+			if c.dyn {
+				// parked before it was checked: the whole check now
+				_ = c.onProposalLocked(from, p)
+				continue
+			}
 			if _, e, ok := blockView(p.Block); ok && e != nil {
 				c.handleProposalLocked(c.leader(p.View), p, e)
 			}
@@ -1158,7 +1329,18 @@ func (c *Core) retryLocked(from common.Address) {
 // Votes, timeouts, certificates.
 
 func (c *Core) onVoteLocked(from common.Address, v *voteMsg) error {
-	if c.leader(v.View+1) != c.addr {
+	// the leader of the next view is the one of the window of a block which extends the voted block, with the QC these votes make; the voters
+	// are the ones of the window of the voted block, and a QC needs a quorum of each of its lists
+	next, known := c.leaderAfter(v.BlockHash, v.View, v.View+1)
+	w, wok := c.wins.Of(v.BlockHash)
+	if !known || !wok {
+		if c.dyn && c.be.GetBlock(v.BlockHash) == nil {
+			c.parkVoteLocked(from, v) // before the block: counted when it is here
+		}
+		c.passVoteLocked(v)
+		return nil
+	}
+	if next != c.addr {
 		c.passVoteLocked(v)
 		return nil
 	}
@@ -1172,8 +1354,11 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) error {
 	if _, dup := c.voters[v.View][v.Signer]; dup && c.bls() {
 		return nil
 	}
-	signer, err := c.voteSigner(v.View, v.BlockHash, v.Sig, v.Signer)
-	if err != nil || !c.isAuthor(signer, from) {
+	if c.bls() && !w.Has(v.Signer) {
+		return fmt.Errorf("monadbft: a vote of a validator which is not in the window of the block")
+	}
+	signer, err := c.voteSigner(w, v.View, v.BlockHash, v.Sig, v.Signer)
+	if err != nil || !c.isAuthor(signer, from) || !w.Has(signer) {
 		return fmt.Errorf("monadbft: a vote which is not the sender's")
 	}
 	if _, dup := c.voters[v.View][signer]; dup {
@@ -1191,10 +1376,10 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) error {
 		c.voteView[id] = v.View
 	}
 	set[signer] = v.Sig
-	if len(set) < c.q {
+	if !holdsOf(w, set) {
 		return nil
 	}
-	qc, err := c.buildQC(v.View, v.BlockHash, set)
+	qc, err := c.buildQC(w, v.View, v.BlockHash, set)
 	if err != nil {
 		c.logger.Error("A QC could not be built", "view", v.View, "err", err)
 		return nil
@@ -1207,9 +1392,78 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) error {
 	return nil
 }
 
+// parkVoteLocked keeps a vote for a block this node does not have: the validators it needs to count for, and the leader which counts it, are
+// the ones of the window of the block. Nothing of it has been checked, so the table is bounded and a validator has its share; the block is asked
+// for from the validator which sent the vote.
+func (c *Core) parkVoteLocked(from common.Address, v *voteMsg) {
+	if v.View < c.view || v.View > c.view+maxAhead || v.View <= c.highQC.View {
+		return
+	}
+	held := 0
+	for _, l := range c.early {
+		for _, e := range l {
+			if e.from == from {
+				held++
+			}
+		}
+	}
+	if c.earlyN >= earlyMax || held >= earlyShare {
+		return
+	}
+	for _, e := range c.early[v.BlockHash] {
+		// the same vote again: the signature is the same (the signer field is empty on a chain without BLS keys, and the votes of several
+		// validators come through one peer with a relay)
+		if e.from == from && e.v.View == v.View && e.v.Signer == v.Signer && bytes.Equal(e.v.Sig, v.Sig) {
+			return
+		}
+	}
+	c.early[v.BlockHash] = append(c.early[v.BlockHash], earlyVote{from, v})
+	c.earlyN++
+	c.wantLocked(from, v.BlockHash)
+}
+
+// replayEarlyLocked counts the votes which waited for a block, for the blocks which are known now, and drops the ones of views which are gone.
+func (c *Core) replayEarlyLocked() {
+	if c.earlyN == 0 {
+		return
+	}
+	var ready []common.Hash
+	for h, l := range c.early {
+		if c.be.GetBlock(h) != nil {
+			ready = append(ready, h)
+			continue
+		}
+		kept := l[:0]
+		for _, e := range l {
+			if e.v.View >= c.view {
+				kept = append(kept, e)
+			}
+		}
+		c.earlyN -= len(l) - len(kept)
+		if len(kept) == 0 {
+			delete(c.early, h)
+		} else {
+			c.early[h] = kept
+		}
+	}
+	for _, h := range ready {
+		l := c.early[h]
+		delete(c.early, h)
+		c.earlyN -= len(l)
+		// a vote which waited is not the message in hand: the proposal or the block which made it ready is c.in, and a vote which is not for
+		// this node to count must not be passed on as if it were that message
+		in := c.in
+		c.in = nil
+		for _, e := range l {
+			_ = c.onVoteLocked(e.from, e.v)
+		}
+		c.in = in
+	}
+}
+
 // proposeOnQCLocked is CreateProposalBasedOnQC: this validator leads the view after the QC, and needs a block which extends it.
 func (c *Core) proposeOnQCLocked(qc *types.MonadQC) {
-	if c.leader(qc.View+1) != c.addr || c.view != qc.View+1 || c.proposed >= c.view {
+	if lead, _ := c.leaderAfter(qc.BlockHash, qc.View, qc.View+1); lead != c.addr || c.view != qc.View+1 || c.proposed >= c.view {
 		return
 	}
 	c.setNeedLocked(&Need{View: c.view, QC: qc})
@@ -1234,7 +1488,11 @@ func (c *Core) Propose(b *types.Block) error {
 		return errStopped
 	}
 	n := c.need
-	if n == nil || n.View != c.view || c.leader(c.view) != c.addr || c.proposed >= c.view {
+	lead := common.Address{}
+	if n != nil {
+		lead, _ = c.leaderAfter(n.QC.BlockHash, n.QC.View, n.View)
+	}
+	if n == nil || n.View != c.view || lead != c.addr || c.proposed >= c.view {
 		return fmt.Errorf("monadbft: no block to make in view %d", c.view)
 	}
 	_, e, ok := blockView(b)
@@ -1263,7 +1521,7 @@ func (c *Core) broadcastProposalLocked(b *types.Block, tc *types.MonadTC, nec *t
 
 // createProposalOnTCLocked is CreateProposalBasedOnTC.
 func (c *Core) createProposalOnTCLocked(tc *types.MonadTC) {
-	if c.leader(tc.View+1) != c.addr || c.view != tc.View+1 || c.proposed >= c.view {
+	if c.tcLeader(tc) != c.addr || c.view != tc.View+1 || c.proposed >= c.view {
 		return
 	}
 	if tc.HighQC != nil {
@@ -1301,8 +1559,13 @@ func (c *Core) requestBatchLocked() {
 		return
 	}
 	asked := 0
+	// the validators of the window of the block the proposal extends: the ones which have the high tip, and those which no-endorse it
+	win, ok := c.tcWindow(r.tc)
+	if !ok {
+		win = c.head()
+	}
 	for pass := 0; pass < 2 && asked < c.f()+1; pass++ {
-		for _, v := range c.chain.Validators {
+		for _, v := range win.Union() {
 			if v == c.addr || r.requested[v] || asked >= c.f()+1 {
 				continue
 			}
@@ -1357,24 +1620,32 @@ func (c *Core) onNELocked(from common.Address, ne *neMsg) error {
 	if r == nil || ne.View != r.tc.View+1 || ne.QCView != tipQCView(r.tc.HighTip) {
 		return nil
 	}
+	// the no-endorsers are the validators of the window of the NEC: the one of a block which extends the parent of the high tip
+	w, ok := c.wins.After(r.tc.HighTip.Header.ParentHash, ne.QCView)
+	if !ok {
+		return nil
+	}
 	if !c.mayBeAuthor(ne.Signer, from) {
 		return fmt.Errorf("monadbft: a no-endorsement which is not the sender's")
 	}
 	if _, dup := r.nes[ne.Signer]; dup && c.bls() {
 		return nil
 	}
-	signer, err := c.neSigner(ne.View, ne.QCView, ne.Sig, ne.Signer)
-	if err != nil || !c.isAuthor(signer, from) {
+	if c.bls() && !w.Has(ne.Signer) {
+		return fmt.Errorf("monadbft: a no-endorsement of a validator which is not in the window of the NEC")
+	}
+	signer, err := c.neSigner(w, ne.View, ne.QCView, ne.Sig, ne.Signer)
+	if err != nil || !c.isAuthor(signer, from) || !w.Has(signer) {
 		return fmt.Errorf("monadbft: a no-endorsement which is not the sender's")
 	}
 	if _, dup := r.nes[signer]; dup {
 		return nil
 	}
 	r.nes[signer] = ne.Sig
-	if len(r.nes) < c.q || c.proposed >= c.view {
+	if !holdsOf(w, r.nes) || c.proposed >= c.view {
 		return nil
 	}
-	nec, err := c.buildNEC(ne.View, ne.QCView, r.nes)
+	nec, err := c.buildNEC(w, ne.View, ne.QCView, r.nes)
 	if err != nil {
 		c.logger.Error("An NEC could not be built", "view", ne.View, "err", err)
 		return nil
@@ -1399,7 +1670,13 @@ func tipQCView(t *types.MonadTip) uint64 { return tipQC(t).View }
 
 // onRequestLocked is a ProposalRequest or an NERequest: from the leader of the view after the TC, with a TC which has a high tip.
 func (c *Core) onRequestLocked(from common.Address, code uint8, tc *types.MonadTC) error {
-	if tc.View+1 < c.view || tc.View > c.view+maxAhead || from != c.leader(tc.View+1) || tc.HighTip == nil {
+	if tc.View+1 < c.view || tc.View > c.view+maxAhead || tc.HighTip == nil {
+		return nil
+	}
+	if lead := c.tcLeader(tc); from != lead {
+		if lead == (common.Address{}) {
+			c.askUnknown(types.ErrMonadBlockUnknown, anchorHashes(nil, tc, nil)) // no leader for a window which is not known
+		}
 		return nil
 	}
 	key := reqKey{from, tc.View*16 + uint64(code)}
@@ -1536,11 +1813,11 @@ func (c *Core) validTimeoutLocked(from common.Address, m *timeoutMsg) (common.Ad
 			return common.Address{}, types.ErrInvalidMonadTip
 		}
 		var err error
-		signer, err = c.timeoutSigner(m.View, m.Tip.View, qcView, m.Sig, m.Signer)
+		signer, err = c.timeoutSigner(c.head(), m.View, m.Tip.View, qcView, m.Sig, m.Signer)
 		if err != nil || !c.isAuthor(signer, from) {
 			return common.Address{}, errors.New("the timeout is not signed by the sender")
 		}
-		if vote, err := c.voteSigner(m.View, m.Tip.Header.Hash(), m.TipVote, m.Signer); err != nil || vote != signer {
+		if vote, err := c.voteSigner(c.head(), m.View, m.Tip.Header.Hash(), m.TipVote, m.Signer); err != nil || vote != signer {
 			return common.Address{}, errors.New("the tip vote is not the sender's")
 		}
 		if err := c.verifyTip(m.Tip); err != nil {
@@ -1548,7 +1825,7 @@ func (c *Core) validTimeoutLocked(from common.Address, m *timeoutMsg) (common.Ad
 		}
 	} else {
 		var err error
-		signer, err = c.timeoutSigner(m.View, 0, m.QC.View, m.Sig, m.Signer)
+		signer, err = c.timeoutSigner(c.head(), m.View, 0, m.QC.View, m.Sig, m.Signer)
 		if err != nil || !c.isAuthor(signer, from) {
 			return common.Address{}, errors.New("the timeout is not signed by the sender")
 		}
@@ -1637,74 +1914,196 @@ func (c *Core) onTimeoutMsgLocked(from common.Address, m *timeoutMsg) error {
 			c.timeoutLocked()
 		}
 	}
-	if set := c.timeouts[m.View]; len(set) >= c.q && m.View >= c.view {
+	if set := c.timeouts[m.View]; len(set) >= c.minQuorum() && m.View >= c.view {
 		c.formTCLocked(m.View, set, from)
 	}
 	return nil
 }
 
+// tcAttempt is one way to make a TC of the timeouts: the TC of a high tip, or the one of a high QC of a view. Which of the two the paper's TC is
+// depends on the timeouts which are in it, and the window which judges them depends on the high tip or the high QC: with validators which
+// change, the highest of all the timeouts may be judged by a window which some of the signers are not in, and then the TC is made of the
+// others (the highest of those).
+type tcAttempt struct {
+	tip    *types.MonadTip // the high tip, nil for a high QC
+	qcView uint64          // the view of the high QC, or of the QC of the high tip
+}
+
+// tcAttemptsLocked are the attempts, the natural one (the highest of all the timeouts) first, then the others from the highest down.
+func tcAttempts(set map[common.Address]*timeoutMsg, addrs []common.Address) []tcAttempt {
+	var maxTip, maxQC, bestTipQC uint64
+	var bestTip *types.MonadTip
+	for _, a := range addrs {
+		m := set[a]
+		var qv uint64
+		if m.Tip != nil {
+			qv = tipQCView(m.Tip)
+			if m.Tip.View > maxTip || (m.Tip.View == maxTip && qv > bestTipQC) {
+				maxTip, bestTip, bestTipQC = m.Tip.View, m.Tip, qv
+			}
+		} else {
+			qv = m.QC.View
+		}
+		if qv > maxQC {
+			maxQC = qv
+		}
+	}
+	var out []tcAttempt
+	if maxTip > maxQC {
+		out = append(out, tcAttempt{tip: bestTip, qcView: bestTipQC})
+	} else {
+		out = append(out, tcAttempt{qcView: maxQC})
+	}
+	// the others: every tip, then every QC view, from the highest
+	var rest []tcAttempt
+	seenTip := map[common.Hash]bool{}
+	seenQC := map[uint64]bool{}
+	for _, a := range addrs {
+		m := set[a]
+		if m.Tip != nil {
+			if h := m.Tip.Header.Hash(); !seenTip[h] {
+				seenTip[h] = true
+				rest = append(rest, tcAttempt{tip: m.Tip, qcView: tipQCView(m.Tip)})
+			}
+			if qv := tipQCView(m.Tip); !seenQC[qv] {
+				seenQC[qv] = true
+				rest = append(rest, tcAttempt{qcView: qv})
+			}
+		} else if !seenQC[m.QC.View] {
+			seenQC[m.QC.View] = true
+			rest = append(rest, tcAttempt{qcView: m.QC.View})
+		}
+	}
+	sort.SliceStable(rest, func(i, j int) bool {
+		vi, vj := attemptKey(rest[i]), attemptKey(rest[j])
+		return vi > vj
+	})
+	for _, r := range rest {
+		if r.tip != nil && len(out) > 0 && out[0].tip != nil && r.tip.Header.Hash() == out[0].tip.Header.Hash() {
+			continue
+		}
+		if r.tip == nil && out[0].tip == nil && r.qcView == out[0].qcView {
+			continue
+		}
+		out = append(out, r)
+		if len(out) >= maxTCAttempts {
+			break
+		}
+	}
+	return out
+}
+
+// maxTCAttempts bounds the work of one set of timeouts.
+const maxTCAttempts = 8
+
+// attemptKey orders the attempts: a tip by its view, a QC by its view (a tip above a QC of the same view).
+func attemptKey(a tcAttempt) uint64 {
+	if a.tip != nil {
+		return a.tip.View*2 + 1
+	}
+	return a.qcView * 2
+}
+
 // formTCLocked is HandleTimeout of Algorithm 3: the TC of a quorum of timeouts, with the high tip or the high QC.
 func (c *Core) formTCLocked(view uint64, set map[common.Address]*timeoutMsg, hint common.Address) {
-	tc := &types.MonadTC{View: view}
-	var timeouts []monadcert.Timeout
 	addrs := make([]common.Address, 0, len(set))
 	for a := range set {
 		addrs = append(addrs, a)
 	}
 	sort.Slice(addrs, func(i, j int) bool { return string(addrs[i][:]) < string(addrs[j][:]) })
+	for _, at := range tcAttempts(set, addrs) {
+		tc, ok := c.tcOfLocked(view, set, addrs, at)
+		if !ok {
+			continue
+		}
+		c.remember(rlpHash(tc))
+		if tc.HighQC != nil && tc.HighQC.View > 0 {
+			c.remember(rlpHash(tc.HighQC))
+		}
+		c.acceptTCLocked(tc, hint)
+		return
+	}
+}
+
+// tcOfLocked is the TC of an attempt: the timeouts of the validators of the window of its anchor which the high tip or the high QC does not
+// contradict (none above it), when they hold a quorum of every list of the window.
+func (c *Core) tcOfLocked(view uint64, set map[common.Address]*timeoutMsg, addrs []common.Address, at tcAttempt) (*types.MonadTC, bool) {
+	var anchor common.Hash
+	var highQC *types.MonadQC
+	if at.tip != nil {
+		anchor = at.tip.Header.ParentHash
+	} else {
+		// the QC of the view: the one of a timeout (of a tip, or of its own)
+		for _, a := range addrs {
+			if m := set[a]; m.QC != nil && m.QC.View == at.qcView {
+				highQC = m.QC
+			} else if m.Tip != nil && highQC == nil && tipQCView(m.Tip) == at.qcView {
+				highQC = tipQC(m.Tip)
+			}
+		}
+		if highQC == nil {
+			return nil, false
+		}
+		anchor = highQC.BlockHash
+	}
+	w, ok := c.wins.After(anchor, at.qcView)
+	if !ok {
+		return nil, false
+	}
+	tc := &types.MonadTC{View: view}
+	var timeouts []monadcert.Timeout
+	signed := map[common.Address]bool{}
 	var maxTip, maxQC uint64
-	var bestTip *types.MonadTip
-	var bestTipQC uint64
-	var bestQC *types.MonadQC
 	for _, a := range addrs {
 		m := set[a]
+		if !w.Has(a) {
+			continue
+		}
 		e := types.MonadTimeout{Sig: m.Sig}
 		if m.Tip != nil {
 			e.TipView, e.QCView = m.Tip.View, tipQCView(m.Tip)
-			if m.Tip.View > maxTip || (m.Tip.View == maxTip && e.QCView > bestTipQC) {
-				maxTip, bestTip, bestTipQC = m.Tip.View, m.Tip, e.QCView
-			}
 		} else {
 			e.QCView = m.QC.View
-			if bestQC == nil || m.QC.View > bestQC.View {
-				bestQC = m.QC
+		}
+		// what the high element contradicts: a high QC has no tip and no QC above it, a high tip has no tip above it, no QC at or above it, and no
+		// tip of its view with a higher QC
+		if at.tip != nil {
+			if e.TipView > at.tip.View || e.QCView >= at.tip.View || (e.TipView == at.tip.View && e.QCView > at.qcView) {
+				continue
 			}
+		} else if e.TipView > at.qcView || e.QCView > at.qcView {
+			continue
+		}
+		if e.TipView > maxTip {
+			maxTip = e.TipView
 		}
 		if e.QCView > maxQC {
 			maxQC = e.QCView
 		}
+		signed[a] = true
 		tc.Entries = append(tc.Entries, e)
 		timeouts = append(timeouts, monadcert.Timeout{Signer: a, TipView: e.TipView, QCView: e.QCView, Sig: m.Sig})
 	}
+	if at.tip != nil && maxTip != at.tip.View || at.tip == nil && maxQC != at.qcView {
+		return nil, false // the timeout which names the high element is not one of the window
+	}
+	if !w.Holds(signed) {
+		return nil, false
+	}
 	if c.bls() {
-		built, err := c.cfg.Certs.BuildTC(view, timeouts)
+		built, err := w.Certs.BuildTC(view, timeouts)
 		if err != nil {
 			c.logger.Error("A TC could not be built", "view", view, "err", err)
-			return
+			return nil, false
 		}
 		tc.Entries, tc.Groups = nil, built.Groups
 	}
-	if maxTip > maxQC {
-		tc.HighTip = bestTip
+	if at.tip != nil {
+		tc.HighTip = at.tip
 	} else {
-		// the highest QC of the timeouts: a QC of a QC-timeout, or the QC of the header of a tip (the one the timeout names)
-		for _, a := range addrs {
-			m := set[a]
-			if m.QC != nil && m.QC.View == maxQC {
-				tc.HighQC = m.QC
-			} else if m.Tip != nil && tipQCView(m.Tip) == maxQC && tc.HighQC == nil {
-				tc.HighQC = tipQC(m.Tip)
-			}
-		}
-		if tc.HighQC == nil {
-			return
-		}
+		tc.HighQC = highQC
 	}
-	c.remember(rlpHash(tc))
-	if tc.HighQC != nil && tc.HighQC.View > 0 {
-		c.remember(rlpHash(tc.HighQC))
-	}
-	c.acceptTCLocked(tc, hint)
+	return tc, true
 }
 
 func (c *Core) onTCLocked(from common.Address, tc *types.MonadTC) error {

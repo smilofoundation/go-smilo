@@ -88,12 +88,38 @@ func FuzzMonadExtra(f *testing.F) {
 		for _, b := range hp.blocks[1:] {
 			f.Add(b.Header().Extra)
 		}
+		// the headers of a chain with votes: a vote, the key and its proof of a validator to add, the checkpoint
+		n := newVoteNetOpts(f, true, bls)
+		parent, view := n.genesis, uint64(0)
+		for i := 0; i < 10; i++ {
+			var vote *types.ValidatorVote
+			if i < 5 {
+				vote = addVote(n.joiner)
+			}
+			b := n.block(parent, view, view+1, vote, nil)
+			if err := n.insert(b); err != nil {
+				f.Fatal(err)
+			}
+			f.Add(b.Header().Extra)
+			parent, view = b, view+1
+		}
 	}
 	f.Fuzz(func(t *testing.T, extra []byte) {
 		h := &types.Header{Extra: extra}
 		e, err := types.CanonicalMonadExtra(h)
 		if err != nil {
 			return
+		}
+		// what is canonical encodes to the very bytes it came from: one encoding for one header
+		again := &types.Header{Extra: make([]byte, types.BFTExtraVanity)}
+		if len(extra) >= types.BFTExtraVanity {
+			copy(again.Extra, extra[:types.BFTExtraVanity])
+		}
+		if err := types.SetMonadExtra(again, e); err != nil {
+			t.Fatalf("a canonical extra which does not encode: %v", err)
+		}
+		if string(again.Extra) != string(extra) {
+			t.Fatalf("a canonical extra which is not the encoding of what it says")
 		}
 		if e.QC == nil {
 			return

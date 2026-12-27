@@ -678,6 +678,9 @@ func TestProposeTimeout(t *testing.T) {
 
 		// propose timer should be started
 		e.core.proposeTimeout.ScheduleTimeout(5*time.Second, e.core.Round(), e.core.Height(), e.core.onTimeoutPropose)
+		// the timer must not outlive the test: it would call the mock of a finished controller and panic in a package which runs on
+		// for more than 5 seconds (a loaded machine)
+		defer func() { _ = e.core.proposeTimeout.StopTimer() }()
 		assert.True(t, e.core.proposeTimeout.TimerStarted())
 		err := e.core.handleMsg(context.Background(), proposal)
 		wg.Wait()

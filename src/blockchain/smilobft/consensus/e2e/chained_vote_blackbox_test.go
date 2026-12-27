@@ -19,9 +19,28 @@ import (
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
-// votingEngines are the engines whose validators change by votes: the chained ones, and Fast-HotStuff.
+// votingEngines are the engines whose validators change by votes: the chained ones, Fast-HotStuff and MonadBFT.
 var votingEngines = append(append([]chainedBLSEngine{}, chainedBLSEngines...),
-	chainedBLSEngine{"fasthotstuff", "fasthotstuff", func(v []common.Address, round uint64) common.Address { return v[round%uint64(len(v))] }, writeFastHotStuffGenesis})
+	chainedBLSEngine{"fasthotstuff", "fasthotstuff", func(v []common.Address, round uint64) common.Address { return v[round%uint64(len(v))] }, writeFastHotStuffGenesis},
+	chainedBLSEngine{"monadbft", "monadbft", func(v []common.Address, view uint64) common.Address { return v[view%uint64(len(v))] }, writeMonadGenesis})
+
+// votesOfHeader is the part of the extra data of a header which the validator votes use: the round (the view of the QC in MonadBFT), the
+// vote, the checkpoint, and whether the header has a QC.
+func votesOfHeader(engine string, h *types.Header) (round uint64, vote *types.ValidatorVote, checkpoint *types.JolteonCheckpoint, hasQC bool, err error) {
+	if engine == "monadbft" {
+		e, err := types.ExtractMonadExtra(h)
+		if err != nil {
+			return 0, nil, nil, false, err
+		}
+		v := e.VotesView()
+		return v.Round, v.Vote, v.Checkpoint, e.QC != nil, nil
+	}
+	e, err := types.ExtractJolteonExtra(h) // the vote fields are the same in the extra of Fast-HotStuff
+	if err != nil {
+		return 0, nil, nil, false, err
+	}
+	return e.Round, e.Vote, e.Checkpoint, e.QC != nil, nil
+}
 
 // The validators of the chained engines and of Fast-HotStuff change by votes (validator-vote-block, epoch): with signatures and with
 // BLS certificates.
@@ -108,11 +127,11 @@ func testChainedValidatorVotes(t *testing.T, e chainedBLSEngine, bls bool) {
 		}
 		for number := head - 12; number <= head; number++ {
 			h := headerOf(t, of[0], number)
-			x, err := types.ExtractJolteonExtra(h) // the vote fields are the same in the extra of Fast-HotStuff
+			round, vote, checkpoint, _, err := votesOfHeader(e.name, h)
 			if err != nil {
 				continue
 			}
-			t.Logf("block %d: round %d by %s vote %+v checkpoint %+v", number, x.Round, h.Coinbase.Hex()[:8], x.Vote, x.Checkpoint)
+			t.Logf("block %d: round %d by %s vote %+v checkpoint %+v", number, round, h.Coinbase.Hex()[:8], vote, checkpoint)
 		}
 	}
 	view := first[0] // the node which is asked
@@ -162,13 +181,26 @@ func testChainedValidatorVotes(t *testing.T, e chainedBLSEngine, bls bool) {
 		require.ElementsMatch(t, validatorsOf(first[0]), validatorsOf(n), "every node has the same validators")
 	}
 
-	// four of five: with one of the first stopped the new validator is needed for every certificate
-	nw.stops[len(nodes)]() // after the vaults, in the order of the nodes
-	view = first[1]
-	alive := []*node{first[1], first[2], first[3], fifth}
+	// four of five: with one of the first stopped the new validator is needed for every certificate. In MonadBFT the validator after the
+	// stopped one never makes a block (its view comes after the TC of the stopped one's, and a quorum of four of five is every validator
+	// which is up: the same with the five validators of the genesis, see TestSilentValidatorOfFive), so the stopped one is the one before the
+	// fifth, which has no vote to put in a block.
+	stopped := 0
+	if e.name == "monadbft" {
+		stopped = 3
+	}
+	nw.stops[len(nodes)+stopped]() // after the vaults, in the order of the nodes
+	var running []*node
+	for i, n := range first {
+		if i != stopped {
+			running = append(running, n)
+		}
+	}
+	view = running[0]
+	alive := append(append([]*node{}, running...), fifth)
 	waitForBlockAfter(t, alive, 12)
 
-	propose([]*node{first[1], first[2], first[3]}, false)
+	propose(running, false)
 	setSize(4)
 	head, err = blockNumber(view.client)
 	require.NoError(t, err)
@@ -180,10 +212,12 @@ func testChainedValidatorVotes(t *testing.T, e chainedBLSEngine, bls bool) {
 	for number := head + 20; number <= last; number++ {
 		header := headerOf(t, view, number)
 		require.NotEqual(t, fifth.address, header.Coinbase, "block %d of a validator which was voted out", number)
-		extra, err := types.ExtractJolteonExtra(header)
+		_, _, _, hasQC, err := votesOfHeader(e.name, header)
 		require.NoError(t, err)
-		require.NotNil(t, extra.QC)
+		require.True(t, hasQC)
 		require.Equal(t, header.Hash(), headerOf(t, fifth, number).Hash(), "the node which was voted out follows the chain")
 	}
-	requireNoEvidence(t, e.name, alive) // validators were added and dropped, a validator was down: nobody signed two things
+	if e.name != "monadbft" { // MonadBFT keeps no evidence yet
+		requireNoEvidence(t, e.name, alive) // validators were added and dropped, a validator was down: nobody signed two things
+	}
 }

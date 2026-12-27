@@ -1145,6 +1145,11 @@ type MonadBFTConfig struct {
 	// (the QC, the NEC and the TC) are BLS aggregates and not lists of signatures. A key and its proof for each validator, and no
 	// other. Nil: signatures.
 	BLSKeys map[common.Address]BLSKey `json:"bls-keys,omitempty"`
+	// ValidatorVoteBlock is the first block whose header may carry a validator vote (consensus/jvals), nil: never. With it the
+	// validators change by votes, at the checkpoint of every Epoch blocks, once the checkpoint is committed. Epoch is 0 for the
+	// default (30000), else at least 8.
+	ValidatorVoteBlock *big.Int `json:"validator-vote-block,omitempty"`
+	Epoch              uint64   `json:"epoch,omitempty"`
 }
 
 // Check refuses a config which cannot tolerate a fault or lists an address twice, and keys of the BLS certificates which are not one
@@ -1162,6 +1167,9 @@ func (c *MonadBFTConfig) Check() error {
 			return fmt.Errorf("monadbft: the validator %s is listed twice", v.Hex())
 		}
 		seen[v] = true
+	}
+	if err := checkChainedVoting("monadbft", len(c.Validators), c.ValidatorVoteBlock, c.Epoch); err != nil {
+		return err
 	}
 	return checkBLSKeys("monadbft", c.Validators, c.BLSKeys)
 }
@@ -2196,7 +2204,7 @@ func checkChainedVoting(engine string, validators int, block *big.Int, epoch uin
 	return nil
 }
 
-// ChainedVoting is the validator voting of a Jolteon, chained HotStuff or Fast-HotStuff chain: the first block which may carry a vote (nil:
+// ChainedVoting is the validator voting of a Jolteon, chained HotStuff, Fast-HotStuff or MonadBFT chain: the first block which may carry a vote (nil:
 // never) and the epoch (0: the default). It is not ValidatorVoting: the rules of a sealed chain (core/sealed_chain.go) are for
 // engines whose head is final, and the head of a chained engine can move to a sibling block.
 func (c *ChainConfig) ChainedVoting() (block *big.Int, epoch uint64, ok bool) {
@@ -2207,11 +2215,13 @@ func (c *ChainConfig) ChainedVoting() (block *big.Int, epoch uint64, ok bool) {
 		return c.ChainedHotStuff.ValidatorVoteBlock, c.ChainedHotStuff.Epoch, true
 	case c.FastHotStuff != nil:
 		return c.FastHotStuff.ValidatorVoteBlock, c.FastHotStuff.Epoch, true
+	case c.MonadBFT != nil:
+		return c.MonadBFT.ValidatorVoteBlock, c.MonadBFT.Epoch, true
 	}
 	return nil, 0, false
 }
 
-// CheckChainedVotingChange refuses a change of the validator voting of Jolteon, chained HotStuff or Fast-HotStuff once the chain has blocks: the
+// CheckChainedVotingChange refuses a change of the validator voting of Jolteon, chained HotStuff, Fast-HotStuff or MonadBFT once the chain has blocks: the
 // lists of the checkpoints come from it. Like the BLS keys it is a plain error: the node does not start.
 func (c *ChainConfig) CheckChainedVotingChange(newcfg *ChainConfig) error {
 	ob, oe, _ := c.ChainedVoting()
