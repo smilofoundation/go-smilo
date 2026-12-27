@@ -132,6 +132,8 @@ func testValidatorVote(t *testing.T, engine string,
 	waitForBlockAfter(t, alive, 9)
 	last, err := blockNumber(first[0].client)
 	require.NoError(t, err)
+	// the first node can be a block ahead of the one which was voted out by now: wait until every node has the last block
+	waitForBlockWithin(t, alive, last, 2*time.Minute)
 	for number := head + 2; number <= last; number++ {
 		header := headerOf(t, first[0], number)
 		require.NotEqual(t, fifth.address, header.Coinbase, "block %d of a validator which was voted out", number)
