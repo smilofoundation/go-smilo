@@ -73,7 +73,7 @@ jobs:
         with:
           go-version: "1.26.x"
           cache: false
-      - name: End to end tests (all but ZBFT, the lost vault and the faulty validator)
+      - name: End to end tests (all but ZBFT, the validator votes, the lost vault and the faulty validator)
         run: make test-e2e-main
 
   # the e2e tests of ZBFT except stage B: a job of their own since the rest of the e2e job came to 104 of the 105 minutes of its timeout
@@ -102,6 +102,20 @@ jobs:
           cache: false
       - name: End to end tests of ZBFT stage B
         run: make test-e2e-stageb
+
+  # the validator votes of jolteon, chainedhotstuff, fasthotstuff and monadbft, signatures and BLS: eight networks of five real processes, about 35
+  # minutes, which took the e2e job to its timeout when monadbft got its two
+  e2e-votes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - name: End to end test of the validator votes
+        run: make test-e2e-votes
 
   # a validator which loses its private transaction manager, on a network of every engine: a network per engine, too long for the e2e job
   e2e-vault:
@@ -194,7 +208,7 @@ jobs:
 
   # one check to require in the branch protection of master
   ci:
-    needs: [unit, arm64, e2e, e2e-zbft, e2e-stageb, e2e-vault, e2e-faulty, consensus, regression]
+    needs: [unit, arm64, e2e, e2e-zbft, e2e-stageb, e2e-votes, e2e-vault, e2e-faulty, consensus, regression]
     if: always()
     runs-on: ubuntu-24.04
     steps:

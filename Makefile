@@ -45,20 +45,23 @@ zbft-stageb-fixtures: ## Regenerate the test fixtures of ZBFT stage B (proof, ke
 test-blackbox: clean ## Run tests
 	TEST_MODE=blackbox  go test -v -race ./src/blockchain/smilobft/core -test.run TestPrivateTransactionBlackbox
 
-test-e2e: ## Run a tendermint network with blackbox, using real processes (all of it: the four targets below together)
+test-e2e: ## Run a tendermint network with blackbox, using real processes (all of it: the targets below together)
 	TEST_MODE=blackbox go test -v -count=1 -timeout 240m ./src/blockchain/smilobft/consensus/e2e/
 
 # the same tests in parts, which CI runs as jobs: the live tests of ZBFT stage B (real proofs, several terms, hours together), the other ZBFT tests
-# (about 40 minutes), the validator which loses its vault on every engine, a faulty validator of the two HotStuff engines and of Jolteon, Chained HotStuff and Fast-HotStuff, and the rest (it was 104 of
-# 105 minutes before the ZBFT tests left it)
+# (about 40 minutes), the validator which loses its vault on every engine, a faulty validator of the two HotStuff engines and of Jolteon, Chained HotStuff and Fast-HotStuff, the validator votes of the
+# chained engines (eight networks, about 35 minutes: with the two of monadbft the rest came to 105 minutes of its 105), and the rest (it was 104 of 105 minutes before the ZBFT tests left it)
 test-e2e-main: ## the e2e tests except those of the targets below
-	TEST_MODE=blackbox go test -v -count=1 -timeout 105m -skip '^(TestZBFT|TestAValidatorWhichLosesItsVault|TestHotStuffFaultyValidator|TestChainedEquivocationEvidence|TestFastHotStuffBadProposalEvidence|TestFastHotStuffFaultyValidator)' ./src/blockchain/smilobft/consensus/e2e/
+	TEST_MODE=blackbox go test -v -count=1 -timeout 105m -skip '^(TestZBFT|TestChainedValidatorVotes|TestAValidatorWhichLosesItsVault|TestHotStuffFaultyValidator|TestChainedEquivocationEvidence|TestFastHotStuffBadProposalEvidence|TestFastHotStuffFaultyValidator)' ./src/blockchain/smilobft/consensus/e2e/
 
 test-e2e-zbft: ## the e2e tests of ZBFT except those of stage B
 	TEST_MODE=blackbox go test -v -count=1 -timeout 90m -run '^TestZBFT' -skip '^TestZBFTStageB' ./src/blockchain/smilobft/consensus/e2e/
 
 test-e2e-stageb: ## the e2e tests of ZBFT stage B
 	TEST_MODE=blackbox go test -v -count=1 -timeout 120m -run '^TestZBFTStageB' ./src/blockchain/smilobft/consensus/e2e/
+
+test-e2e-votes: ## the e2e test of the validator votes of jolteon, chainedhotstuff, fasthotstuff and monadbft (a network for each engine and form)
+	TEST_MODE=blackbox go test -v -count=1 -timeout 75m -run '^TestChainedValidatorVotes$$' ./src/blockchain/smilobft/consensus/e2e/
 
 test-e2e-vault: ## the e2e test of a validator which loses its vault, on every engine
 	TEST_MODE=blackbox go test -v -count=1 -timeout 45m -run '^TestAValidatorWhichLosesItsVault' ./src/blockchain/smilobft/consensus/e2e/
