@@ -173,7 +173,12 @@ type Config struct {
 	Genesis List   // the validators of the genesis, and their keys (nil without BLS certificates)
 	Block   uint64 // the first block which may carry a vote
 	Epoch   uint64 // blocks of an epoch (0: DefaultEpoch)
-	Depth   int    // 2 for Jolteon and Fast-HotStuff, 3 for chained HotStuff
+	Depth   int    // 2 for Jolteon, Fast-HotStuff and MonadBFT, 3 for chained HotStuff
+	// OwnRound is for an engine whose Round (the one Extract gives) is the round of the QC a header carries for its parent, and not the
+	// round of the block (MonadBFT: a block proposed again is certified in a later view than its own). C of a block is then computed
+	// with the round of the block itself against the round of its parent: the QC it carries is for the parent, and two QC rounds in a
+	// row make the grandparent committed. Depth 2 only. False: the rounds of the parent and the grandparent (Jolteon).
+	OwnRound bool
 	// Extract reads the vote fields of a header (Round, Vote, Key, Proof, Checkpoint of the extra: the QC, the TC and the seal are not
 	// read). Nil: the Jolteon extra, which chained HotStuff has too.
 	Extract func(h *types.Header) (*types.JolteonExtra, error)
@@ -204,7 +209,7 @@ func New(cfg Config) *Sets {
 	if epoch == 0 {
 		epoch = DefaultEpoch
 	}
-	if cfg.Depth != 3 {
+	if cfg.Depth != 3 || cfg.OwnRound {
 		cfg.Depth = 2
 	}
 	if cfg.Extract == nil {
@@ -420,9 +425,16 @@ func (s *Sets) At(r Reader, header *types.Header, parents []*types.Header) (*Sta
 	return state, nil
 }
 
-// committedAfter is C of a block whose parent has this state, with the rounds the parent's chain has.
-func (s *Sets) committedAfter(parent *State) uint64 {
+// committedAfter is C of a block whose parent has this state, with the rounds the parent's chain has (with OwnRound: and the round of
+// the block, which is the round of the QC it carries for the parent).
+func (s *Sets) committedAfter(parent *State, round uint64) uint64 {
 	c := parent.Committed
+	if s.cfg.OwnRound {
+		if p := parent.Number; p >= 2 && round == parent.Rounds[0]+1 && p-1 > c {
+			c = p - 1
+		}
+		return c
+	}
 	switch s.cfg.Depth {
 	case 3:
 		if p := parent.Number; p >= 3 && parent.Rounds[0] == parent.Rounds[1]+1 && parent.Rounds[1] == parent.Rounds[2]+1 && p-2 > c {
@@ -438,7 +450,7 @@ func (s *Sets) committedAfter(parent *State) uint64 {
 
 // step is the state of the block with this number, round and proposer, with this vote, after the state of its parent.
 func (s *Sets) step(parent *State, number, round uint64, proposer common.Address, vote *types.ValidatorVote, key []byte) *State {
-	st := &State{Number: number, Rounds: [3]uint64{round, parent.Rounds[0], parent.Rounds[1]}, Committed: s.committedAfter(parent),
+	st := &State{Number: number, Rounds: [3]uint64{round, parent.Rounds[0], parent.Rounds[1]}, Committed: s.committedAfter(parent, round),
 		Eff: parent.Eff, Pend: parent.Pend, Tally: parent.Tally, Delta: parent.Delta}
 	if st.Pend != nil && st.Pend.At <= st.Committed {
 		st.Eff, st.Pend = st.Pend.List, nil

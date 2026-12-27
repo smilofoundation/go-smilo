@@ -39,21 +39,30 @@ var (
 
 // Certifier makes and checks certificates for the validators of one chain. It implements types.MonadCerts.
 type Certifier struct {
-	vals    []common.Address // the index space of the bitmaps: the validators of the genesis, in their order
+	vals    []common.Address // the index space of the bitmaps: the validators of the genesis, in their order (of a window: the union of its lists)
 	index   map[common.Address]int
 	genesis common.Hash
 	quorum  int
+	// lists are the lists of the window: a certificate needs a quorum in each (consensus/jvals). One list, vals, for a chain whose
+	// validators do not change.
+	lists [][]common.Address
 
 	keys   []blst.PublicKey
 	domain common.Hash
 	secret blst.SecretKey // the key of this node, nil when it is not the one registered for it
 
-	pairings atomic.Uint64 // the checks of a signature which cost a pairing, counted: a test of "the cheap checks come first" reads it
+	pairings *atomic.Uint64 // the checks of a signature which cost a pairing, counted: a test of "the cheap checks come first" reads it
 }
 
 // Pairings is how many signatures this certifier has checked (each one a pairing): the cost of the messages it was given. The tests use it
 // to show that a message which can be refused without a pairing is refused without one.
 func (c *Certifier) Pairings() uint64 { return c.pairings.Load() }
+
+// ShareCount makes this certifier count in the counter of the other one: the certifiers of the windows of a node are one count.
+func (c *Certifier) ShareCount(o *Certifier) *Certifier {
+	c.pairings = o.pairings
+	return c
+}
 
 func (c *Certifier) verifyOne(key blst.PublicKey, msg, sig []byte) error {
 	c.pairings.Add(1)
@@ -81,7 +90,8 @@ func New(vals []common.Address, genesis common.Hash, chainID *big.Int, bls map[c
 		return nil, fmt.Errorf("bls-keys: %d keys for %d validators", len(bls), len(vals))
 	}
 	c := &Certifier{vals: vals, index: make(map[common.Address]int, len(vals)), genesis: genesis, quorum: types.JolteonQuorum(len(vals)),
-		domain: blscert.DomainFor(Label, chainID, genesis), keys: make([]blst.PublicKey, len(vals))}
+		domain: blscert.DomainFor(Label, chainID, genesis), keys: make([]blst.PublicKey, len(vals)), lists: [][]common.Address{vals},
+		pairings: new(atomic.Uint64)}
 	used := make(map[string]common.Address, len(vals))
 	for i, v := range vals {
 		if _, dup := c.index[v]; dup {
@@ -108,6 +118,87 @@ func New(vals []common.Address, genesis common.Hash, chainID *big.Int, bls map[c
 		c.secret = own
 	}
 	return c, nil
+}
+
+// NewWindow is the certifier of a window of lists of validators (consensus/jvals): a QC, an NEC or the timeouts of a TC need a quorum in
+// every list, and the bitmaps are over the union, the first list in its order and then the others' own members (as in consensus/jcert).
+// keyOf gives the BLS key of a validator; the keys are already checked (the config, or the vote which put the validator in), so nothing
+// is proved again. A key which is missing is an error.
+func NewWindow(lists [][]common.Address, keyOf func(common.Address) []byte, genesis common.Hash, chainID *big.Int, self common.Address, own blst.SecretKey) (*Certifier, error) {
+	if len(lists) == 0 || len(lists[0]) == 0 {
+		return nil, errors.New("monadcert: a window without a list")
+	}
+	if keyOf == nil {
+		return nil, errors.New("monadcert: no bls keys")
+	}
+	if chainID == nil {
+		return nil, errors.New("bls-keys need the chain id")
+	}
+	var vals []common.Address
+	index := map[common.Address]int{}
+	for _, l := range lists {
+		for _, a := range l {
+			if _, ok := index[a]; !ok {
+				index[a] = len(vals)
+				vals = append(vals, a)
+			}
+		}
+	}
+	c := &Certifier{vals: vals, index: index, genesis: genesis, quorum: types.JolteonQuorum(len(lists[0])), lists: lists,
+		domain: blscert.DomainFor(Label, chainID, genesis), keys: make([]blst.PublicKey, len(vals)), pairings: new(atomic.Uint64)}
+	for i, v := range vals {
+		k := keyOf(v)
+		if len(k) == 0 {
+			return nil, fmt.Errorf("no BLS key for the validator %s", v)
+		}
+		public, err := blst.PublicKeyFromBytes(k)
+		if err != nil {
+			return nil, fmt.Errorf("the BLS key of %s: %w", v, err)
+		}
+		c.keys[i] = public
+	}
+	if k := keyOf(self); k != nil && own != nil && bytes.Equal(own.PublicKey().Marshal(), k) {
+		c.secret = own
+	}
+	return c, nil
+}
+
+// Lists are the lists of the window.
+func (c *Certifier) Lists() [][]common.Address { return c.lists }
+
+// Union are the validators of all the lists of the window, in the order of the bitmaps.
+func (c *Certifier) Union() []common.Address { return c.vals }
+
+// holds tells whether the signers (indexes into the union) hold a quorum in every list of the window.
+func (c *Certifier) holds(idx []int) bool {
+	if len(c.lists) == 1 {
+		return len(idx) >= c.quorum
+	}
+	signed := make(map[common.Address]bool, len(idx))
+	for _, i := range idx {
+		signed[c.vals[i]] = true
+	}
+	return types.ListsHolder(c.lists)(signed)
+}
+
+// minQuorum is the fewest signers a certificate of the window has: the smallest quorum of its lists.
+func (c *Certifier) minQuorum() int {
+	min := types.JolteonQuorum(len(c.lists[0]))
+	for _, l := range c.lists[1:] {
+		if q := types.JolteonQuorum(len(l)); q < min {
+			min = q
+		}
+	}
+	return min
+}
+
+// verifySigners is the check of an aggregate of one message: the bitmap and the quorum in every list are checked before the pairing.
+func (c *Certifier) verifySigners(msg, agg, bitmap []byte) error {
+	idx, err := blscert.Signers(len(c.vals), bitmap)
+	if err != nil || !c.holds(idx) {
+		return blscert.ErrCertificate
+	}
+	return c.verifyAggregate(msg, agg, bitmap, c.minQuorum())
 }
 
 // BLS is true: this is the certifier of the BLS form.
@@ -183,7 +274,7 @@ func (c *Certifier) VerifyQC(qc *types.MonadQC) error {
 	if qc == nil || qc.View == 0 || len(qc.Sigs) != 0 || qc.Agg == nil || qc.Signers == nil {
 		return fmt.Errorf("%w: %v", types.ErrInvalidMonadQC, ErrForm)
 	}
-	if err := c.verifyAggregate(c.voteMessage(qc.View, qc.BlockHash), qc.Agg, qc.Signers, c.quorum); err != nil {
+	if err := c.verifySigners(c.voteMessage(qc.View, qc.BlockHash), qc.Agg, qc.Signers); err != nil {
 		return fmt.Errorf("%w: %v", types.ErrInvalidMonadQC, err)
 	}
 	return nil
@@ -194,7 +285,7 @@ func (c *Certifier) VerifyNEC(n *types.MonadNEC) error {
 	if n == nil || len(n.Sigs) != 0 || n.Agg == nil || n.Signers == nil {
 		return fmt.Errorf("%w: %v", types.ErrInvalidMonadNEC, ErrForm)
 	}
-	if err := c.verifyAggregate(c.neMessage(n.View, n.HighTipQCView), n.Agg, n.Signers, c.quorum); err != nil {
+	if err := c.verifySigners(c.neMessage(n.View, n.HighTipQCView), n.Agg, n.Signers); err != nil {
 		return fmt.Errorf("%w: %v", types.ErrInvalidMonadNEC, err)
 	}
 	return nil
@@ -231,7 +322,11 @@ func (c *Certifier) VerifyTimeouts(tc *types.MonadTC) ([]types.MonadTimeoutKind,
 		}
 		counts[i] = len(signers)
 	}
-	if len(seen) < c.quorum {
+	all := make([]int, 0, len(seen))
+	for i := range seen {
+		all = append(all, i)
+	}
+	if !c.holds(all) {
 		return nil, fmt.Errorf("%w: %d timeouts for %d validators", types.ErrInvalidMonadTC, len(seen), len(c.vals))
 	}
 	kinds := make([]types.MonadTimeoutKind, len(tc.Groups))
