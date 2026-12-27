@@ -33,13 +33,16 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
+	"go-smilo/src/blockchain/smilobft/consensus/monadcert"
 	"go-smilo/src/blockchain/smilobft/consensus/safetyfile"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
 	"go-smilo/src/blockchain/smilobft/core/state"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/ethdb"
 	"go-smilo/src/blockchain/smilobft/params"
 	"go-smilo/src/blockchain/smilobft/rpc"
@@ -94,6 +97,13 @@ type Backend struct {
 	db      ethdb.Database
 	dir     string // the directory of the safety file, "" keeps the data in memory
 	logger  log.Logger
+	// chainID and blsKey are the chain id and the BLS key of the node, which a chain with "bls-keys" needs (WithBLS).
+	chainID *big.Int
+	blsKey  blst.SecretKey
+	// the certifier of the chain, made once for the genesis (cmu guards it)
+	cmu     sync.Mutex
+	certs   *monadcert.Certifier
+	certsOf common.Hash
 
 	mu          sync.RWMutex
 	core        *Core
@@ -115,7 +125,7 @@ type Backend struct {
 
 // New creates the engine. dir is the data directory of the safety file ("" keeps it in memory: tests). It refuses a
 // validator which has blocks and lost its safety data.
-func New(config *params.MonadBFTConfig, key *ecdsa.PrivateKey, db ethdb.Database, dir string) (*Backend, error) {
+func New(config *params.MonadBFTConfig, key *ecdsa.PrivateKey, db ethdb.Database, dir string, options ...Option) (*Backend, error) {
 	if err := config.Check(); err != nil {
 		return nil, err
 	}
@@ -129,6 +139,22 @@ func New(config *params.MonadBFTConfig, key *ecdsa.PrivateKey, db ethdb.Database
 	if b.timeout == 0 {
 		b.timeout = DefaultRoundTimeout * time.Millisecond
 	}
+	for _, o := range options {
+		o(b)
+	}
+	if len(config.BLSKeys) > 0 {
+		if b.chainID == nil {
+			return nil, errors.New("monadbft: a chain with bls-keys needs the chain id and the BLS key of the node")
+		}
+		// the keys and their proofs are checked before anything starts: a node which would refuse every certificate of its own
+		// chain says so at once and does not run
+		for _, v := range config.Validators {
+			k := config.BLSKeys[v]
+			if _, err := blscert.CheckKey(b.chainID, v, k.Key, k.Proof); err != nil {
+				return nil, fmt.Errorf("monadbft: bls-keys, %s: %w", v.Hex(), err)
+			}
+		}
+	}
 	for i, v := range config.Validators {
 		if v == b.address {
 			b.index = i
@@ -140,6 +166,46 @@ func New(config *params.MonadBFTConfig, key *ecdsa.PrivateKey, db ethdb.Database
 		}
 	}
 	return b, nil
+}
+
+// Option is a setting of the engine which is not in the chain config of the engine.
+type Option func(*Backend)
+
+// WithBLS gives the chain id and the BLS key of the node, which a chain with "bls-keys" needs.
+func WithBLS(chainID *big.Int, key blst.SecretKey) Option {
+	return func(b *Backend) { b.chainID, b.blsKey = chainID, key }
+}
+
+// certifier makes and checks the certificates of the chain with this genesis (consensus/monadcert): the keys of the genesis are checked
+// once, with their proofs, and the result is kept. It is nil for a chain without "bls-keys": the form with signatures.
+func (b *Backend) certifier(genesis common.Hash) (*monadcert.Certifier, error) {
+	if len(b.config.BLSKeys) == 0 {
+		return nil, nil
+	}
+	b.cmu.Lock()
+	defer b.cmu.Unlock()
+	if b.certs != nil && b.certsOf == genesis {
+		return b.certs, nil
+	}
+	c, err := monadcert.New(b.config.Validators, genesis, b.chainID, b.config.BLSKeys, b.address, b.blsKey)
+	if err != nil {
+		return nil, fmt.Errorf("monadbft: %w", err)
+	}
+	b.certs, b.certsOf = c, genesis
+	return c, nil
+}
+
+// monadChain is what the certificates of the chain with this genesis are checked against.
+func (b *Backend) monadChain(genesis common.Hash) (types.MonadChain, error) {
+	mc := types.MonadChain{Validators: b.config.Validators, Genesis: genesis}
+	certs, err := b.certifier(genesis)
+	if err != nil {
+		return mc, err
+	}
+	if certs != nil { // not a typed nil in the interface: the chain without BLS keys has the zero value
+		mc.Certs = certs
+	}
+	return mc, nil
 }
 
 // ownerOf is whose safety data the file of this node holds: the chain of the database and the key of the validator. A
@@ -221,7 +287,7 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	if number == 0 {
 		return nil
 	}
-	extra, err := types.ExtractMonadExtra(header)
+	extra, err := types.CanonicalMonadExtra(header)
 	if err != nil || extra.QC == nil {
 		return errInvalidExtra
 	}
@@ -250,8 +316,8 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	if genesis == nil {
 		return errUnknownBlock
 	}
-	mc := types.MonadChain{Validators: b.config.Validators, Genesis: genesis.Hash()}
-	if err := mc.VerifyHeaderQC(header); err != nil {
+	mc, err := b.monadChain(genesis.Hash())
+	if err != nil {
 		return err
 	}
 	var parentView uint64
@@ -279,7 +345,8 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	if signer != leader {
 		return errInvalidLeader
 	}
-	return nil
+	// the QC last: with BLS keys it costs a pairing, the checks above cost none
+	return mc.VerifyHeaderQC(header)
 }
 
 // VerifyHeaders verifies a batch of headers.
@@ -482,7 +549,25 @@ func (b *Backend) startWith(head *types.Block, host Host) error {
 	b.done = make(chan struct{})
 	b.queues = map[common.Address]chan []byte{}
 	b.qmu.Unlock()
-	c := NewCore(host, Config{BlockPeriod: time.Duration(b.period) * time.Second, RoundTimeout: b.timeout, Relay: b.config.Relay})
+	cfg := Config{BlockPeriod: time.Duration(b.period) * time.Second, RoundTimeout: b.timeout, Relay: b.config.Relay}
+	if len(b.config.BLSKeys) > 0 {
+		certs, err := b.certifier(host.Genesis())
+		if err == nil && !certs.CanSign() {
+			err = errNoBLSKey
+		}
+		if err != nil {
+			// the key of the node is not the one registered for the validator: it could not sign a vote which counts. It does not take
+			// part, and says so.
+			b.logger.Error("MonadBFT: this validator does not take part", "err", err)
+			b.qmu.Lock()
+			close(b.done)
+			b.done = nil
+			b.qmu.Unlock()
+			return nil
+		}
+		cfg.Certs = certs
+	}
+	c := NewCore(host, cfg)
 	if err := c.Start(head); err != nil {
 		// not an error of Start: the miner panics on one. The validator does not take part, and says so.
 		b.logger.Error("MonadBFT: the core cannot start, this validator does not take part", "err", err)

@@ -1,8 +1,17 @@
 package web3ext
 
 import (
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/dop251/goja"
+
+	"go-smilo/src/blockchain/smilobft/consensus/chainedhotstuff"
+	"go-smilo/src/blockchain/smilobft/consensus/fasthotstuff"
+	"go-smilo/src/blockchain/smilobft/consensus/jolteon"
+	"go-smilo/src/blockchain/smilobft/consensus/monadbft"
 )
 
 // go-ethereum 1.10.5 removes the shh module of the console with whisper. go-smilo ships its own
@@ -37,5 +46,61 @@ func TestVotingModules(t *testing.T) {
 func TestEvidenceInTheConsole(t *testing.T) {
 	if !strings.Contains(Modules["hotstuff"], "call: 'hotstuff_getEvidence'") || strings.Contains(Modules["qbft"], "getEvidence") {
 		t.Fatal("getEvidence is a method of the hotstuff module")
+	}
+}
+
+// The console objects of the chained engines (jolteon, chainedhotstuff, fasthotstuff, monadbft) compile, hold no placeholder, and every
+// call they name is a method which the RPC API of the engine has (a call to a method which is not there fails only when it is made).
+func TestChainedEngineModules(t *testing.T) {
+	apis := map[string]reflect.Type{
+		"jolteon":         reflect.TypeOf(&jolteon.API{}),
+		"chainedhotstuff": reflect.TypeOf(&chainedhotstuff.API{}),
+		"fasthotstuff":    reflect.TypeOf(&fasthotstuff.API{}),
+		"monadbft":        reflect.TypeOf(&monadbft.API{}),
+	}
+	call := regexp.MustCompile(`(?:call|getter): '([a-zA-Z]+)_([a-zA-Z]+)'`)
+	for engine, api := range apis {
+		js, ok := Modules[engine]
+		if !ok {
+			t.Errorf("the console has no module %q", engine)
+			continue
+		}
+		if _, err := goja.Compile(engine+".js", js, false); err != nil {
+			t.Errorf("module %q does not compile: %v", engine, err)
+		}
+		for _, placeholder := range []string{"ENGINE", "MORE", "PROPS"} {
+			if strings.Contains(js, placeholder) {
+				t.Errorf("module %q holds %s", engine, placeholder)
+			}
+		}
+		if !strings.Contains(js, "property: '"+engine+"'") {
+			t.Errorf("module %q does not define its property", engine)
+		}
+		names := call.FindAllStringSubmatch(js, -1)
+		if len(names) == 0 {
+			t.Errorf("module %q has no call", engine)
+		}
+		for _, m := range names {
+			if m[1] != engine {
+				t.Errorf("module %q calls %s_%s", engine, m[1], m[2])
+				continue
+			}
+			method := strings.ToUpper(m[2][:1]) + m[2][1:]
+			if _, ok := api.MethodByName(method); !ok {
+				t.Errorf("module %q calls %s_%s: the API has no method %s", engine, m[1], m[2], method)
+			}
+		}
+		for _, m := range []string{"status", "validators", "blsKey"} {
+			if !strings.Contains(js, "call: '"+engine+"_"+m+"'") {
+				t.Errorf("module %q has no %s", engine, m)
+			}
+		}
+		// the votes and the evidence are the ones of the engines which have them
+		voting := engine != "monadbft"
+		for _, m := range []string{"propose", "discard", "getVotes", "getValidators", "getEvidence", "proposals"} {
+			if has := strings.Contains(js, engine+"_"+m+"'"); has != voting {
+				t.Errorf("module %q, %s: %v", engine, m, has)
+			}
+		}
 	}
 }

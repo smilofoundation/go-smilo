@@ -79,7 +79,11 @@ func (c *Core) passVoteLocked(v *voteMsg) {
 	if !c.cfg.Relay || in == nil || in.from == c.addr {
 		return
 	}
-	signer, err := types.JolteonRecover(types.MonadVoteHash(v.View, v.BlockHash), v.Sig)
+	// the cheap checks first: with BLS keys the check of the signature is a pairing
+	if !c.mayBeAuthor(v.Signer, in.from) || !c.gate.InWindow(v.View, c.view) {
+		return
+	}
+	signer, err := c.voteSigner(v.View, v.BlockHash, v.Sig, v.Signer)
 	if err != nil || !c.isValidator(signer) || signer == c.addr {
 		return
 	}
@@ -128,7 +132,10 @@ func (c *Core) passNELocked(ne *neMsg) {
 	if !c.cfg.Relay || in == nil || in.from == c.addr {
 		return
 	}
-	signer, err := types.JolteonRecover(types.MonadNEHash(c.genesis, ne.View, ne.QCView), ne.Sig)
+	if !c.mayBeAuthor(ne.Signer, in.from) || !c.gate.InWindow(ne.View, c.view) {
+		return
+	}
+	signer, err := c.neSigner(ne.View, ne.QCView, ne.Sig, ne.Signer)
 	if err != nil || !c.isValidator(signer) {
 		return
 	}

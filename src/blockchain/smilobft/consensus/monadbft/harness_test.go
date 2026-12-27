@@ -29,7 +29,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
+	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
+	"go-smilo/src/blockchain/smilobft/consensus/monadcert"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/crypto/blst"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
@@ -239,6 +242,9 @@ type hub struct {
 	isolated map[int]bool
 	drop     func(from, to int, payload []byte) bool
 	cfg      *params.MonadBFTConfig
+	// the BLS form: the certifier of each validator (it holds its key), nil on a chain with signatures
+	certs   []*monadcert.Certifier
+	secrets []blst.SecretKey
 	// links, when set, says which validators are peers of each other: a message goes to a validator which is one only
 	links func(a, b int) bool
 	// lagCap, when set, stops a host from making a block more than lagCap blocks above the slowest host. The test network has no
@@ -278,21 +284,79 @@ func (h *hub) isolate(i int, on bool) {
 }
 
 // newNetwork makes n validators with short timeouts and no block period.
-func newNetwork(t *testing.T, n int) *hub {
+func newNetwork(t testing.TB, n int) *hub { return newNetworkOf(t, n, false) }
+
+// newNetworkBLS is newNetwork on a chain with "bls-keys": every certificate is an aggregate.
+func newNetworkBLS(t testing.TB, n int) *hub { return newNetworkOf(t, n, true) }
+
+// fixedKeySeed, when set, makes the keys of the networks made meanwhile the same every time (the fuzz tests: a corpus made of messages
+// signed by them is of use in the next run). fixedKeys sets it for one call.
+var (
+	fixedKeyMu   sync.Mutex
+	fixedKeySeed []byte
+)
+
+func fixedKeys(seed string, build func()) {
+	fixedKeyMu.Lock()
+	defer fixedKeyMu.Unlock()
+	fixedKeySeed = []byte(seed)
+	defer func() { fixedKeySeed = nil }()
+	build()
+}
+
+func keyBytes(kind string, i int) []byte {
+	b := crypto.Keccak256(fixedKeySeed, []byte(kind), []byte{byte(i)})
+	b[0] &= 0x3f // under the order of the curve of BLS (and of secp256k1), whatever the hash is
+	return b
+}
+
+func newNetworkOf(t testing.TB, n int, bls bool) *hub {
 	t.Helper()
 	h := &hub{isolated: map[int]bool{}, genesis: newGenesis()}
 	var keys []*ecdsa.PrivateKey
 	for i := 0; i < n; i++ {
-		k, err := crypto.GenerateKey()
+		var k *ecdsa.PrivateKey
+		var err error
+		if fixedKeySeed != nil {
+			k, err = crypto.ToECDSA(keyBytes("ecdsa", i))
+		} else {
+			k, err = crypto.GenerateKey()
+		}
 		require.NoError(t, err)
 		keys = append(keys, k)
 		h.addrs = append(h.addrs, crypto.PubkeyToAddress(k.PublicKey))
 	}
 	cfg := &params.MonadBFTConfig{Validators: h.addrs, RoundTimeout: 150}
+	if bls {
+		cfg.BLSKeys = map[common.Address]params.BLSKey{}
+		for i := 0; i < n; i++ {
+			var secret blst.SecretKey
+			var err error
+			if fixedKeySeed != nil {
+				secret, err = blst.SecretKeyFromBytes(keyBytes("bls", i))
+			} else {
+				secret, err = blst.RandKey()
+			}
+			require.NoError(t, err)
+			key, proof := blscert.Prove(testChainConfig.ChainID, h.addrs[i], secret)
+			cfg.BLSKeys[h.addrs[i]] = params.BLSKey{Key: key, Proof: proof}
+			h.secrets = append(h.secrets, secret)
+		}
+	}
 	h.cfg = cfg
 	for i := 0; i < n; i++ {
-		b, err := New(cfg, keys[i], nil, "")
+		var options []Option
+		if bls {
+			options = append(options, WithBLS(testChainConfig.ChainID, h.secrets[i]))
+		}
+		b, err := New(cfg, keys[i], nil, "", options...)
 		require.NoError(t, err)
+		if bls {
+			c, err := b.certifier(h.genesis.Hash())
+			require.NoError(t, err)
+			require.True(t, c.CanSign())
+			h.certs = append(h.certs, c)
+		}
 		b.period = 0
 		f := &fakeHost{h: h, idx: i, addr: h.addrs[i], key: keys[i], b: b, blocks: map[common.Hash]*types.Block{h.genesis.Hash(): h.genesis},
 			head: h.genesis, inbox: make(chan inboxMsg, 4096), quit: make(chan struct{})}

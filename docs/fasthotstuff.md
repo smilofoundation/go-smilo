@@ -77,7 +77,7 @@ NEW-VIEW   a replica whose round took too long stops voting in it and sends (r, 
 
 **To make a chain with it:**
 
-1. On each validator: `geth hotstuffblskey --chainid <id> <datadir>/geth/autonitykeys` prints its entry (`fasthotstuff.blsKey()` on the console gives the same, but only on a node of a chain which has `bls-keys` already).
+1. On each validator: `geth hotstuffblskey --chainid <id> <datadir>/geth/autonitykeys` prints its entry (`fasthotstuff.blsKey()` on the console, or the RPC method `fasthotstuff_blsKey`, gives the same, but only on a node of a chain which has `bls-keys` already; the console object of the chained engines exists from `v1.17.11.48`, before it only the RPC method did).
 2. Put the entries of **all** the validators into `bls-keys`: exactly one for each validator, no more, no key twice. The genesis is refused otherwise, and a node whose keys do not hold (a proof which is not of the key, the chain id, the address) does not start.
 3. Every validator starts with `--mine`, as before. The key is the BLS key in `<datadir>/geth/autonitykeys`. A node whose BLS key is not the registered one signs nothing and logs `the BLS key of this node is not the one registered for its address`: it is as a validator which is down.
 

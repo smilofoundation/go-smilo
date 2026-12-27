@@ -654,7 +654,12 @@ func CreateConsensusEngine(stack *node.Node, chainConfig *params.ChainConfig, co
 		if dir == "" {
 			log.Warn("MonadBFT: the node has no data directory, so the safety data of the validator (what it voted) is kept in memory only: a restart can make it vote twice")
 		}
-		return monadBackend.New(chainConfig.MonadBFT, stack.GetNodeKey(), db, dir)
+		var options []monadBackend.Option
+		if len(chainConfig.MonadBFT.BLSKeys) > 0 {
+			_, blsKey := stack.Config().AutonityKeys()
+			options = append(options, monadBackend.WithBLS(chainConfig.ChainID, blsKey))
+		}
+		return monadBackend.New(chainConfig.MonadBFT, stack.GetNodeKey(), db, dir, options...)
 	}
 	if chainConfig.FastHotStuff != nil {
 		log.Warn("FastHotStuff Consensus activated, will set it up", "chainConfig.FastHotStuff", chainConfig.FastHotStuff)
