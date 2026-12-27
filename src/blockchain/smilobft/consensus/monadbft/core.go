@@ -1415,7 +1415,7 @@ func (c *Core) parkVoteLocked(from common.Address, v *voteMsg) {
 	}
 	c.early[v.BlockHash] = append(c.early[v.BlockHash], earlyVote{from, v})
 	c.earlyN++
-	c.requestLocked(from, v.BlockHash)
+	c.wantLocked(from, v.BlockHash)
 }
 
 // replayEarlyLocked counts the votes which waited for a block, for the blocks which are known now, and drops the ones of views which are gone.

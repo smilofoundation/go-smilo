@@ -2,10 +2,13 @@ package types
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // oldMonadExtra is MonadExtra before the vote fields: a chain without votes must encode as it did.
@@ -172,5 +175,34 @@ func TestMonadSealHashCoversTheVote(t *testing.T) {
 			t.Fatalf("%s and %s have one seal hash", name, other)
 		}
 		seen[s] = name
+	}
+}
+
+// Golden bytes of the vote fields of the extra data, made when the fields were added and before the engine used them: a vote, a vote with a key
+// and its proof, a checkpoint. The layout (a nil vote is an empty list, an absent key and proof are empty strings, only when a later field is
+// there) is what every node reads: a change of it is a change of the hash of a block.
+func TestMonadExtraVoteFieldsGolden(t *testing.T) {
+	qc := &MonadQC{View: 4, BlockHash: common.HexToHash("0xabcdef"), Sigs: [][]byte{{1, 2, 3}}}
+	a := common.HexToAddress("0x1111111111111111111111111111111111111111")
+	b := common.HexToAddress("0x2222222222222222222222222222222222222222")
+	for name, c := range map[string]struct {
+		extra *MonadExtra
+		want  string
+	}{
+		"vote": {&MonadExtra{BlockView: 5, QC: qc, Seal: []byte{9, 9}, Vote: &ValidatorVote{RecipientAddress: a, VoteType: QBFTAuthVote}},
+			"f84405e704a00000000000000000000000000000000000000000000000000000000000abcdefc483010203820909d794111111111111111111111111111111111111111181ff"},
+		"vote with a key": {&MonadExtra{BlockView: 5, QC: qc, Seal: []byte{9, 9}, Vote: &ValidatorVote{RecipientAddress: a, VoteType: QBFTAuthVote}, Key: []byte{7, 7}, Proof: []byte{8}},
+			"f84805e704a00000000000000000000000000000000000000000000000000000000000abcdefc483010203820909d794111111111111111111111111111111111111111181ff82070708"},
+		"checkpoint": {&MonadExtra{BlockView: 5, QC: qc, Seal: []byte{9, 9}, Checkpoint: &JolteonCheckpoint{Validators: []common.Address{a, b}, Committed: 3}},
+			"f86005e704a00000000000000000000000000000000000000000000000000000000000abcdefc483010203820909c08080f0ea941111111111111111111111111111111111111111942222222222222222222222222222222222222222c0c0c08003"},
+	} {
+		enc, err := rlp.EncodeToBytes(c.extra)
+		require.NoError(t, err, name)
+		assert.Equal(t, c.want, fmt.Sprintf("%x", enc), name)
+		var back MonadExtra
+		require.NoError(t, rlp.DecodeBytes(enc, &back), name)
+		again, err := rlp.EncodeToBytes(&back)
+		require.NoError(t, err, name)
+		assert.Equal(t, enc, again, name)
 	}
 }

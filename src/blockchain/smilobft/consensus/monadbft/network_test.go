@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -131,4 +133,26 @@ func TestRestart(t *testing.T) {
 	waitFor(t, "it is level again", 90*time.Second, func() bool { return f.headBlock().NumberU64() >= at+6 })
 	waitFor(t, "5 more blocks on all", 90*time.Second, func() bool { return h.minHead() >= at+11 })
 	h.sameChains(t, all(4), 3)
+}
+
+// With five validators one of which is silent a quorum is every validator which is up. Then the validator after the silent one makes no
+// block of its own: the blocks of the chain are the ones of the others (the view of the validator after the silent one follows the TC of the
+// silent one's view, and the validator before the silent one is the one whose block its view takes up: the votes for that block go to the
+// silent leader of the next view, so no QC of it is made there). The e2e test of the validator votes depends on it (it stops the validator
+// before the one which has to be free of votes), and so does any reader of a chain of this size.
+func TestSilentValidatorOfFive(t *testing.T) {
+	h := newNetwork(t, 5)
+	h.isolate(0, true)
+	h.startAll(t)
+	alive := []int{1, 2, 3, 4}
+	waitFor(t, "25 blocks", 120*time.Second, func() bool { return h.minHead(alive...) >= 25 })
+	authors := map[common.Address]int{}
+	for _, b := range h.hosts[1].chainOf()[1:] {
+		authors[b.Coinbase()]++
+	}
+	assert.Zero(t, authors[h.addrs[0]], "the silent validator made no block")
+	assert.Zero(t, authors[h.addrs[1]], "nor did the one after it")
+	for _, i := range []int{2, 3, 4} {
+		assert.NotZero(t, authors[h.addrs[i]], "validator %d made blocks", i)
+	}
 }
