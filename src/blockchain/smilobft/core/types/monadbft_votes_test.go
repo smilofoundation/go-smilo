@@ -101,39 +101,57 @@ func TestMonadExtraVoteFieldsRoundTrip(t *testing.T) {
 	}
 }
 
-// A trailing item which decodes to nothing must not make a second header for one signature. With the vote fields optional the decoder
-// takes it now (it is an empty Vote), so the canonical check is the only thing which refuses it.
-func TestCanonicalMonadExtraRefusesTrailingEmpty(t *testing.T) {
+// A trailing item which decodes to something which encodes differently (an empty list for the vote) is a second encoding of one extra: the
+// seal hash is made from the decoded fields, so it would be a second header hash for one signature. The plain RLP decoder takes such an
+// item now that the vote fields are optional (before them it refused every item after the seal), so the extractor is what keeps the one
+// encoding: it refuses an extra which does not encode back to itself, and so do the seal hash and the signer which are made from it.
+func TestExtractMonadExtraRefusesWhatEncodesDifferently(t *testing.T) {
 	qc := &MonadQC{View: 4, BlockHash: common.Hash{1}, Sigs: [][]byte{{1}}}
 	plain := monadVoteHeader(t, &MonadExtra{BlockView: 5, QC: qc, Seal: []byte{1, 2}})
-	if _, err := CanonicalMonadExtra(plain); err != nil {
+	if _, err := ExtractMonadExtra(plain); err != nil {
 		t.Fatal(err)
 	}
-	payload := plain.Extra[BFTExtraVanity:]
-	refused := 0
-	for name, tail := range map[string][]byte{"empty string": {0x80}, "empty list": {0xc0}} {
-		content, _, err := rlp.SplitList(payload)
+	content, _, err := rlp.SplitList(plain.Extra[BFTExtraVanity:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := 0
+	for name, tail := range map[string][]byte{
+		"empty string":                       {0x80},
+		"empty list":                         {0xc0},
+		"empty vote, empty key":              {0xc0, 0x80},
+		"empty vote, key, proof":             {0xc0, 0x80, 0x80},
+		"empty vote, key, proof, checkpoint": {0xc0, 0x80, 0x80, 0xc0},
+	} {
+		payload := listOf(append(append([]byte{}, content...), tail...))
+		h := &Header{Extra: append(append([]byte{}, plain.Extra[:BFTExtraVanity]...), payload...)}
+		decoded := new(MonadExtra)
+		if rlp.DecodeBytes(payload, decoded) != nil {
+			continue // not even decoded: nothing to refuse
+		}
+		again, err := rlp.EncodeToBytes(decoded)
 		if err != nil {
 			t.Fatal(err)
 		}
-		inner := append(append([]byte{}, content...), tail...)
-		h := &Header{Extra: append(append([]byte{}, plain.Extra[:BFTExtraVanity]...), listOf(inner)...)}
-		if _, err := ExtractMonadExtra(h); err != nil {
-			t.Logf("%s: not even decoded (%v): fine", name, err)
+		if bytes.Equal(again, payload) {
+			if _, err := ExtractMonadExtra(h); err != nil {
+				t.Fatalf("%s: the one encoding of an extra was refused: %v", name, err)
+			}
 			continue
 		}
+		second++
+		if _, err := ExtractMonadExtra(h); err == nil {
+			t.Fatalf("%s: a second encoding of an extra was accepted", name)
+		}
 		if _, err := CanonicalMonadExtra(h); err == nil {
-			t.Fatalf("%s: a second encoding of the same extra was accepted", name)
+			t.Fatalf("%s: a second encoding of an extra was accepted by the canonical extractor", name)
 		}
-		a, _ := MonadSealHash(plain)
-		b, _ := MonadSealHash(h)
-		if a != b {
-			t.Fatalf("%s: the seal hash differs, so this test does not show the problem", name)
+		if _, err := MonadSealHash(h); err == nil {
+			t.Fatalf("%s: a seal hash was made of a second encoding", name)
 		}
-		refused++
 	}
-	if refused == 0 {
-		t.Fatal("the decoder refuses a trailing empty item by itself: the canonical check is not what this test shows")
+	if second == 0 {
+		t.Fatal("the rlp decoder takes no second encoding: this test does not show what the extractor is for")
 	}
 }
 

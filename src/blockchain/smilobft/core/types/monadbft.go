@@ -139,35 +139,44 @@ func (e *MonadExtra) VotesView() *JolteonExtra {
 	return &JolteonExtra{Round: round, Vote: e.Vote, Key: e.Key, Proof: e.Proof, Checkpoint: e.Checkpoint}
 }
 
-// ExtractMonadExtra decodes the MonadExtra of a header.
+// ExtractMonadExtra decodes the MonadExtra of a header, and checks that the extra data is the one encoding of what it says: the seal hash is
+// made from the decoded fields, so a trailing item which decodes to nothing (an empty string, an empty list in a certificate) would give a
+// second header hash for the same signature. Before the vote fields the decoder refused every item after the seal; now they are optional, and
+// this check is what keeps the one encoding. It costs an encoding only when the extra has an item after the seal.
 func ExtractMonadExtra(h *Header) (*MonadExtra, error) {
 	if len(h.Extra) < BFTExtraVanity {
 		return nil, ErrInvalidMonadExtra
 	}
+	payload := h.Extra[BFTExtraVanity:]
 	extra := new(MonadExtra)
-	if err := rlp.DecodeBytes(h.Extra[BFTExtraVanity:], extra); err != nil {
+	if err := rlp.DecodeBytes(payload, extra); err != nil {
 		return nil, err
+	}
+	content, _, err := rlp.SplitList(payload)
+	if err != nil {
+		return nil, err
+	}
+	items, err := rlp.CountValues(content)
+	if err != nil {
+		return nil, err
+	}
+	if items > monadExtraFixedItems {
+		again, err := rlp.EncodeToBytes(extra)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(again, payload) {
+			return nil, ErrInvalidMonadExtra
+		}
 	}
 	return extra, nil
 }
 
-// CanonicalMonadExtra decodes the extra data of the header and checks that it is the one encoding of what it says: the seal hash is made
-// from the decoded fields, so a trailing item which decodes to nothing (an empty string, an empty list in a certificate) would give a second
-// header hash for the same signature.
-func CanonicalMonadExtra(h *Header) (*MonadExtra, error) {
-	extra, err := ExtractMonadExtra(h)
-	if err != nil {
-		return nil, err
-	}
-	again, err := rlp.EncodeToBytes(extra)
-	if err != nil {
-		return nil, err
-	}
-	if !bytes.Equal(again, h.Extra[BFTExtraVanity:]) {
-		return nil, ErrInvalidMonadExtra
-	}
-	return extra, nil
-}
+// monadExtraFixedItems are the items of the extra data which are not optional (the view of the block, the QC and the seal).
+const monadExtraFixedItems = 3
+
+// CanonicalMonadExtra is ExtractMonadExtra: every extraction is canonical.
+func CanonicalMonadExtra(h *Header) (*MonadExtra, error) { return ExtractMonadExtra(h) }
 
 // SetMonadExtra writes the vanity (kept, zero padded) and the MonadExtra into the extra data.
 func SetMonadExtra(h *Header, extra *MonadExtra) error {

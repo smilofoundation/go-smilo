@@ -96,11 +96,14 @@ func TestChainedEngineModules(t *testing.T) {
 			}
 		}
 		// the votes and the evidence are the ones of the engines which have them
-		voting := engine != "monadbft"
-		for _, m := range []string{"propose", "discard", "getVotes", "getValidators", "getEvidence", "proposals"} {
-			if has := strings.Contains(js, engine+"_"+m+"'"); has != voting {
-				t.Errorf("module %q, %s: %v", engine, m, has)
+		for _, m := range []string{"propose", "discard", "getVotes", "getValidators", "proposals"} {
+			if !strings.Contains(js, engine+"_"+m+"'") {
+				t.Errorf("module %q has no %s", engine, m)
 			}
+		}
+		// the evidence is the one of the engines which keep it (not MonadBFT yet)
+		if has, want := strings.Contains(js, engine+"_getEvidence'"), engine != "monadbft"; has != want {
+			t.Errorf("module %q, getEvidence: %v", engine, has)
 		}
 	}
 }

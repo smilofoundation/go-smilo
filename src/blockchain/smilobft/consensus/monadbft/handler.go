@@ -68,8 +68,12 @@ func (b *Backend) SetEnqueuer(consensus.Enqueuer) {}
 // when something else moved it (a block of a peer which was imported by the sync).
 func (b *Backend) NewChainHead() error {
 	b.mu.RLock()
-	c, bc := b.core, b.chain
+	c, bc, started := b.core, b.chain, b.started
 	b.mu.RUnlock()
+	if c == nil && started && b.sets != nil && bc != nil {
+		b.tryJoin() // a node which was voted in begins when a list which has it is the head's
+		return nil
+	}
 	if c == nil || bc == nil {
 		return nil
 	}

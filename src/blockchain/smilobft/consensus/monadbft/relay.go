@@ -83,14 +83,19 @@ func (c *Core) passVoteLocked(v *voteMsg) {
 	if !c.mayBeAuthor(v.Signer, in.from) || !c.gate.InWindow(v.View, c.view) {
 		return
 	}
-	signer, err := c.voteSigner(v.View, v.BlockHash, v.Sig, v.Signer)
-	if err != nil || !c.isValidator(signer) || signer == c.addr {
+	// the window of the voted block, or the superset this node talks to when the block is not known
+	w, ok := c.wins.Of(v.BlockHash)
+	if !ok {
+		w = c.head()
+	}
+	signer, err := c.voteSigner(w, v.View, v.BlockHash, v.Sig, v.Signer)
+	if err != nil || !w.Has(signer) || signer == c.addr {
 		return
 	}
 	if !c.gate.Allow(signer, msgVote, v.View, c.view, len(in.payload), hashOf(in.payload), c.now()) {
 		return
 	}
-	if leader := c.leader(v.View + 1); c.be.IsPeer(leader) {
+	if leader, known := c.leaderAfter(v.BlockHash, v.View, v.View+1); known && c.be.IsPeer(leader) {
 		if err := c.be.Send(leader, in.payload); err != nil {
 			c.logger.Trace("Vote not passed on", "err", err)
 		}
@@ -104,7 +109,19 @@ func (c *Core) passVoteLocked(v *voteMsg) {
 // sendVoteLocked sends the vote of this validator to the leader of its view and to the one of the next, which counts it. With a
 // relay the leader of the next view gets it through the peers when it is not one.
 func (c *Core) sendVoteLocked(v *voteMsg) {
+	// the leader of the view of the vote is the one of the block which is voted for, the leader of the next view the one of a block which
+	// extends it with the QC of the votes
 	cur, next := c.leader(v.View), c.leader(v.View+1)
+	if b := c.be.GetBlock(v.BlockHash); b != nil {
+		if _, e, ok := blockView(b); ok && e != nil {
+			if l, known := c.leaderAfter(b.ParentHash(), e.QC.View, v.View); known {
+				cur = l
+			}
+		}
+		if l, known := c.leaderAfter(v.BlockHash, v.View, v.View+1); known {
+			next = l
+		}
+	}
 	if !c.cfg.Relay {
 		c.sendLocked(cur, msgVote, v)
 		if next != cur {
@@ -135,7 +152,7 @@ func (c *Core) passNELocked(ne *neMsg) {
 	if !c.mayBeAuthor(ne.Signer, in.from) || !c.gate.InWindow(ne.View, c.view) {
 		return
 	}
-	signer, err := c.neSigner(ne.View, ne.QCView, ne.Sig, ne.Signer)
+	signer, err := c.neSigner(c.head(), ne.View, ne.QCView, ne.Sig, ne.Signer)
 	if err != nil || !c.isValidator(signer) {
 		return
 	}
@@ -199,7 +216,7 @@ func (c *Core) onSignedRequestLocked(from common.Address, rm *requestMsg) error 
 		return nil
 	}
 	signer, err := types.JolteonRecover(c.requestHash(rm.Kind, rm.To, tc), rm.Sig)
-	if err != nil || signer != c.leader(tc.View+1) {
+	if err != nil || signer != c.tcLeader(tc) {
 		return fmt.Errorf("monadbft: a request which the leader of the view did not sign")
 	}
 	if err := c.verifyTC(tc); err != nil {

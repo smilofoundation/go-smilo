@@ -225,7 +225,7 @@ func (s *scene) necOf(view, qcView uint64, signers ...int) *types.MonadNEC {
 		sig, _ := s.neSig(i, view, qcView)
 		nes[s.h.addrs[i]] = sig
 	}
-	nec, err := s.c.buildNEC(view, qcView, nes)
+	nec, err := s.c.buildNEC(s.c.head(), view, qcView, nes)
 	require.NoError(s.t, err)
 	return nec
 }
