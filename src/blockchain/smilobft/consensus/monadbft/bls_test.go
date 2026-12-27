@@ -557,3 +557,31 @@ func TestBLSCheapChecksCostNoPairing(t *testing.T) {
 	assert.True(t, got >= 2, "a timeout which holds costs at least its signature and its tip vote: %d", got)
 	assert.Equal(t, uint64(0), cost2(1, to), "the same timeout again (no relay)")
 }
+
+// The same for the no-endorsements which a leader collects (it is the leader of view 4 and lacks the block of the high tip).
+func TestBLSNEsCostNoPairing(t *testing.T) {
+	s := newSceneBLS(t, 4)
+	hp := s.happy(3)
+	s.propose(hp.props[0])
+	s.propose(hp.props[1])
+	s.votes()
+	tip3 := s.tip(hp.props[2])
+	s.tipTimeouts(3, tip3, hp.qcs[2], 1, 2, 3)
+	require.Equal(t, uint64(4), s.view())
+	certs := s.c.cfg.Certs
+	cost := func(from int, m *neMsg) uint64 {
+		time.Sleep(20 * time.Millisecond)
+		before := certs.Pairings()
+		_ = s.try(from, msgNE, m)
+		time.Sleep(20 * time.Millisecond)
+		return certs.Pairings() - before
+	}
+	ne := s.neMsg(1, 4, 2)
+	named := *ne
+	named.Signer = common.Address{9, 9}
+	assert.Equal(t, uint64(0), cost(1, &named), "an NE which names a signer which is no validator")
+	named.Signer = s.h.addrs[2]
+	assert.Equal(t, uint64(0), cost(1, &named), "an NE which names another validator than the peer")
+	assert.Equal(t, uint64(1), cost(1, ne), "an NE which holds")
+	assert.Equal(t, uint64(0), cost(1, ne), "the same NE again")
+}

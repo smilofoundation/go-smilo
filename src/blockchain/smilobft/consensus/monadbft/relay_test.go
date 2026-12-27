@@ -412,3 +412,30 @@ func TestRelayRecoveryOnARing(t *testing.T) {
 	assert.Greater(t, requests, 0, "the leader of the next view asked for the block and the no-endorsements")
 	assert.Greater(t, answers, 0, "and got them")
 }
+
+// With the relay on, the cheap checks still come first: a vote which names no validator, or a view outside the window, costs no pairing
+// (the vote is not passed on either), and a vote of a validator which holds costs one for the count and none to pass it on again.
+func TestRelayBLSCheapChecksCostNoPairing(t *testing.T) {
+	s := newRelaySceneOf(t, 4, true, true, 1, 2, 3)
+	hp := s.happy(3)
+	for _, p := range hp.props {
+		s.propose(p)
+	}
+	s.votes()
+	certs := s.c.cfg.Certs
+	cost := func(from int, m *voteMsg) uint64 {
+		time.Sleep(20 * time.Millisecond)
+		before := certs.Pairings()
+		_ = s.try(from, msgVote, m)
+		time.Sleep(20 * time.Millisecond)
+		return certs.Pairings() - before
+	}
+	hash := hp.blocks[3].Hash()
+	assert.Equal(t, uint64(0), cost(2, s.strangerVote(-1, 3, hash)), "a vote which names no validator")
+	far := s.voteMsg(1, 40, hash)
+	assert.Equal(t, uint64(0), cost(2, far), "a vote of a view far outside the window")
+	good := s.voteMsg(1, 3, hash)
+	got := cost(2, good)
+	assert.True(t, got >= 1, "a vote of a validator, delivered by another peer, is checked: %d", got)
+	assert.Equal(t, uint64(0), cost(3, good), "the same vote again, by another peer")
+}
