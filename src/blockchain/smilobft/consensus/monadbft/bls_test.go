@@ -485,3 +485,75 @@ func TestBLSRelayRing(t *testing.T) {
 	waitFor(t, "12 blocks", 120*time.Second, func() bool { return h.minHead() >= 12 })
 	assert.GreaterOrEqual(t, h.sameChains(t, all(n), 3), uint64(8))
 }
+
+// The order of the checks in the BLS path is the cost of a hostile message: what can be refused from the shape, the claimed signer, the
+// peer or a signer which has been counted already is refused without a pairing (the certifier counts them), and a message which holds
+// costs the pairings of its signatures (a vote or a no-endorsement one, a timeout two: the timeout and its tip vote).
+func TestBLSCheapChecksCostNoPairing(t *testing.T) {
+	s := newSceneBLS(t, 4)
+	hp := s.happy(3)
+	for _, p := range hp.props {
+		s.propose(p)
+	}
+	s.votes()
+	hash := hp.blocks[3].Hash()
+	certs := s.c.cfg.Certs
+	stranger := common.Address{9, 9}
+	// every message below is delivered by a validator which is not this one; a delivery costs what the certifier counted
+	cost := func(from int, code uint8, m interface{}) uint64 {
+		time.Sleep(20 * time.Millisecond) // the goroutines of the core (its own vote) have done their checks
+		before := certs.Pairings()
+		_ = s.try(from, code, m)
+		time.Sleep(20 * time.Millisecond)
+		return certs.Pairings() - before
+	}
+
+	// votes
+	good := s.voteMsg(1, 3, hash)
+	named := *good
+	named.Signer = stranger
+	assert.Equal(t, uint64(0), cost(1, msgVote, &named), "a vote which names a signer which is no validator")
+	named.Signer = s.h.addrs[2]
+	assert.Equal(t, uint64(0), cost(1, msgVote, &named), "a vote which names another validator than the peer (no relay)")
+	assert.Equal(t, uint64(1), cost(1, msgVote, good), "a vote which holds")
+	assert.Equal(t, uint64(0), cost(1, msgVote, good), "the same vote again")
+	bad := s.voteMsg(2, 3, hash)
+	bad.Sig = append([]byte{}, bad.Sig...)
+	bad.Sig[0] ^= 0xff
+	assert.Equal(t, uint64(1), cost(2, msgVote, bad), "a vote of a wrong signature is checked (and does not mark its signer)")
+	assert.Equal(t, uint64(1), cost(2, msgVote, bad), "... and again: the limit of this cost is the window and the link, as the docs say")
+	assert.Equal(t, uint64(1), cost(2, msgVote, s.voteMsg(2, 3, hash)), "the vote of the same validator which holds is still counted")
+
+	// no-endorsements
+	ne := s.neMsg(1, 4, 2)
+	namedNE := *ne
+	namedNE.Signer = stranger
+	assert.Equal(t, uint64(0), cost(1, msgNE, &namedNE), "an NE which names a signer which is no validator")
+	namedNE.Signer = s.h.addrs[3]
+	assert.Equal(t, uint64(0), cost(1, msgNE, &namedNE), "an NE which names another validator than the peer")
+
+	// timeouts, on a scene where a timeout of view 3 with a tip holds
+	s2 := newSceneBLS(t, 4)
+	hp2 := s2.happy(2)
+	s2.propose(hp2.props[0])
+	s2.propose(hp2.props[1])
+	s2.votes()
+	tip2 := s2.tip(hp2.props[1])
+	certs2 := s2.c.cfg.Certs
+	cost2 := func(from int, m interface{}) uint64 {
+		time.Sleep(20 * time.Millisecond)
+		before := certs2.Pairings()
+		_ = s2.try(from, msgTimeout, m)
+		time.Sleep(20 * time.Millisecond)
+		return certs2.Pairings() - before
+	}
+	to := s2.timeout(1, 3, tip2, nil, hp2.qcs[2], nil)
+	namedTO := *to
+	namedTO.Signer = stranger
+	assert.Equal(t, uint64(0), cost2(1, &namedTO), "a timeout which names a signer which is no validator")
+	namedTO.Signer = s2.h.addrs[2]
+	assert.Equal(t, uint64(0), cost2(1, &namedTO), "a timeout which names another validator than the peer")
+	got := cost2(1, to)
+	assert.True(t, got >= 2, "a timeout which holds costs at least its signature and its tip vote: %d", got)
+	assert.Equal(t, uint64(0), cost2(1, to), "the same timeout again (no relay)")
+}

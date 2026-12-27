@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"math/big"
 	"sort"
+	"sync/atomic"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -46,6 +47,23 @@ type Certifier struct {
 	keys   []blst.PublicKey
 	domain common.Hash
 	secret blst.SecretKey // the key of this node, nil when it is not the one registered for it
+
+	pairings atomic.Uint64 // the checks of a signature which cost a pairing, counted: a test of "the cheap checks come first" reads it
+}
+
+// Pairings is how many signatures this certifier has checked (each one a pairing): the cost of the messages it was given. The tests use it
+// to show that a message which can be refused without a pairing is refused without one.
+func (c *Certifier) Pairings() uint64 { return c.pairings.Load() }
+
+func (c *Certifier) verifyOne(key blst.PublicKey, msg, sig []byte) error {
+	c.pairings.Add(1)
+	return blscert.Verify(key, msg, sig)
+}
+
+func (c *Certifier) verifyAggregate(msg, agg, signers []byte, quorum int) error {
+	c.pairings.Add(1)
+	_, err := blscert.VerifyAggregate(c.keys, msg, agg, signers, quorum)
+	return err
 }
 
 var _ types.MonadCerts = (*Certifier)(nil)
@@ -139,7 +157,7 @@ func (c *Certifier) signer(claimed common.Address, msg, sig []byte) (common.Addr
 	if !ok {
 		return common.Address{}, ErrSigner
 	}
-	if err := blscert.Verify(c.keys[i], msg, sig); err != nil {
+	if err := c.verifyOne(c.keys[i], msg, sig); err != nil {
 		return common.Address{}, ErrSigner
 	}
 	return claimed, nil
@@ -165,7 +183,7 @@ func (c *Certifier) VerifyQC(qc *types.MonadQC) error {
 	if qc == nil || qc.View == 0 || len(qc.Sigs) != 0 || qc.Agg == nil || qc.Signers == nil {
 		return fmt.Errorf("%w: %v", types.ErrInvalidMonadQC, ErrForm)
 	}
-	if _, err := blscert.VerifyAggregate(c.keys, c.voteMessage(qc.View, qc.BlockHash), qc.Agg, qc.Signers, c.quorum); err != nil {
+	if err := c.verifyAggregate(c.voteMessage(qc.View, qc.BlockHash), qc.Agg, qc.Signers, c.quorum); err != nil {
 		return fmt.Errorf("%w: %v", types.ErrInvalidMonadQC, err)
 	}
 	return nil
@@ -176,7 +194,7 @@ func (c *Certifier) VerifyNEC(n *types.MonadNEC) error {
 	if n == nil || len(n.Sigs) != 0 || n.Agg == nil || n.Signers == nil {
 		return fmt.Errorf("%w: %v", types.ErrInvalidMonadNEC, ErrForm)
 	}
-	if _, err := blscert.VerifyAggregate(c.keys, c.neMessage(n.View, n.HighTipQCView), n.Agg, n.Signers, c.quorum); err != nil {
+	if err := c.verifyAggregate(c.neMessage(n.View, n.HighTipQCView), n.Agg, n.Signers, c.quorum); err != nil {
 		return fmt.Errorf("%w: %v", types.ErrInvalidMonadNEC, err)
 	}
 	return nil
@@ -218,7 +236,7 @@ func (c *Certifier) VerifyTimeouts(tc *types.MonadTC) ([]types.MonadTimeoutKind,
 	}
 	kinds := make([]types.MonadTimeoutKind, len(tc.Groups))
 	for i, g := range tc.Groups {
-		if _, err := blscert.VerifyAggregate(c.keys, c.timeoutMessage(tc.View, g.TipView, g.QCView), g.Agg, g.Signers, 1); err != nil {
+		if err := c.verifyAggregate(c.timeoutMessage(tc.View, g.TipView, g.QCView), g.Agg, g.Signers, 1); err != nil {
 			return nil, fmt.Errorf("%w: %v", types.ErrInvalidMonadTC, err)
 		}
 		kinds[i] = types.MonadTimeoutKind{TipView: g.TipView, QCView: g.QCView, Count: counts[i]}

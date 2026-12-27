@@ -530,3 +530,62 @@ func TestBuiltCertificatesRoundTrip(t *testing.T) {
 	require.NoError(t, rlp.DecodeBytes(b, &tcBack))
 	assert.NoError(t, tcBack.Verify(chain))
 }
+
+// What can be refused without a pairing is refused without one (the certifier counts the signatures it checks), and a certificate which
+// holds costs one pairing for each aggregate: a QC or an NEC one, a TC one for each group.
+func TestCheapChecksCostNoPairing(t *testing.T) {
+	g := newNet(t, 4)
+	c := g.certifier(t, 0)
+	hash := common.HexToHash("0xaa")
+	qc7 := g.qc(t, 7, hash, 0, 1, 2)
+	cost := func(f func()) uint64 { before := c.Pairings(); f(); return c.Pairings() - before }
+
+	assert.Equal(t, uint64(1), cost(func() { assert.NoError(t, c.VerifyQC(qc7)) }), "a QC")
+	nec := g.nec(t, 9, 6, 0, 1, 2)
+	assert.Equal(t, uint64(1), cost(func() { assert.NoError(t, c.VerifyNEC(nec)) }), "an NEC")
+	tc := g.tcOf(t, 8, map[int][2]uint64{0: {0, 7}, 1: {0, 7}, 2: {0, 6}})
+	require.Len(t, tc.Groups, 2)
+	assert.Equal(t, uint64(2), cost(func() { _, err := c.VerifyTimeouts(tc); assert.NoError(t, err) }), "a TC of two groups")
+
+	// the signature of a vote: a stranger, or an address which is not a validator, costs nothing; a validator costs one
+	sig := c.SignVote(5, hash)
+	assert.Equal(t, uint64(0), cost(func() { _, err := c.VoteSigner(5, hash, sig, common.Address{9}); assert.Error(t, err) }), "a signer which is no validator")
+	assert.Equal(t, uint64(0), cost(func() { _, err := c.VoteSigner(5, hash, sig, common.Address{}); assert.Error(t, err) }), "the zero signer")
+	assert.Equal(t, uint64(1), cost(func() { _, err := c.VoteSigner(5, hash, sig, g.vals[1]); assert.Error(t, err) }), "a validator which did not sign")
+
+	// a certificate which is refused for its shape: no pairing
+	noPairing := func(name string, f func() error) {
+		before := c.Pairings()
+		assert.Error(t, f(), name)
+		assert.Equal(t, before, c.Pairings(), "%s costs a pairing", name)
+	}
+	other := *qc7
+	other.Agg = nil
+	noPairing("a QC without the aggregate", func() error { return c.VerifyQC(&other) })
+	withSigs := *qc7
+	withSigs.Sigs = [][]byte{{1}}
+	noPairing("a QC of both forms", func() error { return c.VerifyQC(&withSigs) })
+	short := *qc7
+	short.Signers = []byte{0}
+	assert.Error(t, c.VerifyQC(&short)) // a bitmap of no signer is refused by the check of the quorum, after the form
+	rev := *tc
+	rev.Groups = []types.MonadTimeoutGroup{tc.Groups[1], tc.Groups[0]}
+	noPairing("groups out of order", func() error { _, err := c.VerifyTimeouts(&rev); return err })
+	samePair := *tc
+	one := g.tcOf(t, 8, map[int][2]uint64{0: {0, 7}, 1: {0, 7}})
+	two := g.tcOf(t, 8, map[int][2]uint64{2: {0, 7}})
+	samePair.Groups = []types.MonadTimeoutGroup{one.Groups[0], two.Groups[0]}
+	noPairing("a pair in two groups", func() error { _, err := c.VerifyTimeouts(&samePair); return err })
+	overlap := *tc
+	extra := g.tcOf(t, 8, map[int][2]uint64{0: {0, 6}, 2: {0, 6}})
+	overlap.Groups = []types.MonadTimeoutGroup{extra.Groups[0], tc.Groups[1]}
+	noPairing("a validator in two groups", func() error { _, err := c.VerifyTimeouts(&overlap); return err })
+	empty := *tc
+	empty.Groups = append([]types.MonadTimeoutGroup{}, tc.Groups...)
+	empty.Groups[0].Signers = []byte{0}
+	noPairing("a group without signers", func() error { _, err := c.VerifyTimeouts(&empty); return err })
+	many := *tc
+	many.Groups = make([]types.MonadTimeoutGroup, len(g.vals)+1)
+	noPairing("more groups than validators", func() error { _, err := c.VerifyTimeouts(&many); return err })
+	noPairing("no groups", func() error { _, err := c.VerifyTimeouts(&types.MonadTC{View: 8}); return err })
+}
