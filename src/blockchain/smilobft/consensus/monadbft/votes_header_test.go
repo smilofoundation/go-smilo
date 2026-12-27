@@ -306,6 +306,12 @@ func TestVotesFieldsRefusedWithoutVoting(t *testing.T) {
 	require.Error(t, n.insert(b))
 	require.NoError(t, n.insert(n.block(n.genesis, 0, 1, nil, nil)))
 
+	// an empty vote and an empty key are the same extra as none in another encoding: refused (a node of the release before refuses them)
+	b = n.block(n.genesis, 0, 1, nil, func(e *types.MonadExtra) { e.Key = []byte{} })
+	require.Error(t, n.insert(b), "an empty key which is not nil, on a chain without votes")
+	b = n.block(n.genesis, 0, 1, nil, func(e *types.MonadExtra) { e.Proof = []byte{} })
+	require.Error(t, n.insert(b), "an empty proof which is not nil, on a chain without votes")
+
 	// a second encoding of the same extra is another hash for one signature: the votes for the block would split
 	b = n.block(n.genesis, 0, 1, nil, nil)
 	h := b.Header()
@@ -326,6 +332,9 @@ func TestVotesHeaderRules(t *testing.T) {
 	h2 := b.Header()
 	h2.Extra = append(append([]byte{}, h2.Extra[:types.BFTExtraVanity]...), growListWith(enc, 0xc0)...)
 	require.Error(t, n.insert(b.WithSeal(h2)), "a trailing empty vote")
+
+	// an empty key which is not nil, without a vote: one more encoding of "no vote"
+	require.Error(t, n.insert(n.block(n.genesis, 0, 1, nil, func(e *types.MonadExtra) { e.Key = []byte{} })), "a key without a vote")
 
 	// a vote which changes nothing (an Auth for a member) is no fault of the header, as in QBFT: the tally ignores it
 	idle := n.block(n.genesis, 0, 1, addVote(n.vals[1]), nil)
@@ -375,5 +384,77 @@ func TestVotesLeaderOfTheHeader(t *testing.T) {
 		require.NoError(t, types.SetMonadExtra(h, extra))
 	})
 	assert.Error(t, n.insert(b), "a block of the view 1 by a validator which does not lead it")
+	// the right coinbase, signed by another key
+	forged := n.gen(n.genesis, func(h *types.Header) {
+		h.Coinbase = n.vals[1]
+		extra := &types.MonadExtra{BlockView: 1, QC: n.qc(n.genesis, 0)}
+		require.NoError(t, types.SetMonadExtra(h, extra))
+		hash, err := types.MonadSealHash(h)
+		require.NoError(t, err)
+		extra.Seal, _ = crypto.Sign(hash.Bytes(), n.keys[n.vals[2]])
+		require.NoError(t, types.SetMonadExtra(h, extra))
+	})
+	assert.Error(t, n.insert(forged), "a block of the leader signed by another validator")
 	assert.NoError(t, n.insert(n.block(n.genesis, 0, 1, nil, nil)))
+}
+
+// follower is a second node on the same genesis with an empty chain: it takes the blocks of this one in whatever batches.
+func (n *voteNet) follower() *voteNet {
+	f := &voteNet{t: n.t, cfg: n.cfg, keys: n.keys, vals: n.vals, joiner: n.joiner, secrets: n.secrets}
+	gspec := core.Genesis{Config: n.cfg, GasLimit: 30_000_000, Difficulty: big.NewInt(1), Mixhash: types.MonadDigest, ExtraData: make([]byte, types.BFTExtraVanity), Timestamp: 1}
+	db := rawdb.NewMemoryDatabase()
+	f.genesis = gspec.MustCommit(db, triedb.NewDatabase(db, triedb.HashDefaults))
+	require.Equal(n.t, n.genesis.Hash(), f.genesis.Hash())
+	other, _ := crypto.GenerateKey()
+	var opts []Option
+	if len(n.secrets) > 0 {
+		observer, err := blst.RandKey()
+		require.NoError(n.t, err)
+		opts = append(opts, WithBLS(big.NewInt(1337), observer))
+	}
+	b, err := New(n.b.config, other, db, "", opts...)
+	require.NoError(n.t, err)
+	b.period = 0
+	f.b = b
+	f.chain, err = core.NewBlockChain(db, nil, n.cfg, b, vm.Config{}, nil, nil, nil, nil)
+	require.NoError(n.t, err)
+	b.chain = f.chain
+	n.t.Cleanup(f.chain.Stop)
+	return f
+}
+
+// A node which syncs gets batches of any cut: the headers are checked against the windows of the blocks of the batch which are not in its
+// chain yet, as they are one at a time. The chain has the vote, the checkpoint (block 8), the pending list and the new validator leading.
+func TestVotesChainInABatch(t *testing.T) {
+	forms(t, func(t *testing.T, bls bool) {
+		n := newVoteNetOpts(t, true, bls)
+		parent, view := n.genesis, uint64(0)
+		var blocks []*types.Block
+		for i := 0; i < 30; i++ {
+			var vote *types.ValidatorVote
+			if i < 6 {
+				vote = addVote(n.joiner)
+			}
+			b := n.block(parent, view, view+1, vote, nil)
+			require.NoError(t, n.insert(b))
+			blocks = append(blocks, b)
+			parent, view = b, view+1
+		}
+		require.True(t, n.stateOf(parent).Latest().Has(n.joiner), "the chain has the new validator")
+
+		require.NoError(t, n.follower().insert(blocks...), "the whole chain in one batch")
+		for _, cut := range []int{1, 7, 8, 9, 15} {
+			f := n.follower()
+			require.NoError(t, f.insert(blocks[:cut]...))
+			require.NoError(t, f.insert(blocks[cut:]...), "a batch which starts at %d, the windows of the chain before it and of its own headers", cut)
+		}
+		// a batch whose first block has no parent here is an unknown ancestor and no verdict
+		require.Error(t, n.follower().insert(blocks[9:]...))
+		// and a header in the middle of a batch which is wrong stops it there
+		bad := append([]*types.Block{}, blocks[:12]...)
+		bad[10] = n.block(blocks[9], 10, 11, nil, func(e *types.MonadExtra) { e.QC = n.qcBy(blocks[9], 10, n.vals[:1]) })
+		g := n.follower()
+		require.Error(t, g.insert(bad...))
+		require.Less(t, g.chain.CurrentBlock().Number.Uint64(), uint64(11), "the wrong block and what follows it are not in")
+	})
 }

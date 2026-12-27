@@ -324,7 +324,7 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	}
 	if b.sets != nil {
 		// the QC of the header is judged by the window of its parent, which may be a header of this batch
-		mc.Windows = chainWindows{resolver{b: b, chain: chain, genesis: genesis.Hash(), batch: parents}}
+		mc.Windows = chainWindows{resolver{b: b, chain: chain, genesis: genesis.Hash(), batch: parents, tip: header.ParentHash}}
 	}
 	var parentView uint64
 	if number > 1 {
@@ -340,6 +340,15 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	if number == 1 && !extra.QC.IsGenesis(parent.Hash()) {
 		return fmt.Errorf("%w: the first block needs the genesis QC", types.ErrInvalidMonadQC)
 	}
+	// the seal first (a recovery of a key, no more): a header which is not signed by its own coinbase costs nothing of the fold of the votes
+	// below, which reads the headers back to the last checkpoint
+	signer, err := types.MonadSigner(header)
+	if err != nil {
+		return err
+	}
+	if header.Coinbase != signer {
+		return errInvalidLeader
+	}
 	leader := mc.Leader(extra.BlockView)
 	if b.sets != nil {
 		if err := b.verifyVotes(chain, header, parent, parents, genesis.Hash(), extra); err != nil {
@@ -348,13 +357,6 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 		if leader, err = mc.LeaderAfter(extra.BlockView, header.ParentHash, extra.QC.View); err != nil {
 			return mapUnknown(err)
 		}
-	}
-	if header.Coinbase != leader {
-		return errInvalidLeader
-	}
-	signer, err := types.MonadSigner(header)
-	if err != nil {
-		return err
 	}
 	if signer != leader {
 		return errInvalidLeader

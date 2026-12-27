@@ -134,7 +134,7 @@ type JolteonCheckpoint struct {
 
 // HasVoteFields tells whether the extra says anything about validator votes.
 func (e *JolteonExtra) HasVoteFields() bool {
-	return e.Vote != nil || len(e.Key) != 0 || len(e.Proof) != 0 || e.Checkpoint != nil
+	return e.Vote != nil || e.Key != nil || e.Proof != nil || e.Checkpoint != nil
 }
 
 // CanonicalJolteonExtra decodes the extra data of the header and checks that it is the one encoding of what it says: the

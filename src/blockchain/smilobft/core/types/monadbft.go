@@ -124,7 +124,7 @@ type MonadExtra struct {
 
 // HasVoteFields tells whether the extra says anything about validator votes.
 func (e *MonadExtra) HasVoteFields() bool {
-	return e.Vote != nil || len(e.Key) != 0 || len(e.Proof) != 0 || e.Checkpoint != nil
+	return e.Vote != nil || e.Key != nil || e.Proof != nil || e.Checkpoint != nil
 }
 
 // VotesView is the part of the extra which the validator votes read (consensus/jvals), as the extra of the chained engines has it. Its

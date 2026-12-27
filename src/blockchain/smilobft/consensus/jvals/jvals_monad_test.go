@@ -44,7 +44,8 @@ func (c *chain) nextMonad(blockView, qcView uint64, proposer common.Address, vot
 
 // C of a header is what the core finalizes (consensus/monadbft commitLocked), never more and, on a chain of QCs which are of the view of
 // their block or later (a block proposed again), exactly it: the core commits the parent of a block B when a QC for B is of the view of B
-// and one above the view of the QC B carries; the header of the child of B carries that QC.
+// and one above the view of the QC B carries; the header of the child of B carries that QC. The test plays a model of that rule (it does not
+// run the core: the networks of consensus/monadbft and the processes of consensus/e2e check the engine against the rule of the checkpoint).
 func TestOwnRoundCommitsWhatTheMonadCoreFinalizes(t *testing.T) {
 	rng := rand.New(rand.NewSource(7))
 	for run := 0; run < 300; run++ {

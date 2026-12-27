@@ -285,14 +285,22 @@ func TestWindowJunkProposalsHaveAShare(t *testing.T) {
 		qc := &types.MonadQC{View: 1, BlockHash: parent.Hash(), Sigs: [][]byte{{1}}}
 		return s.proposal(s.block(parent, 2, qc), 2, nil, nil)
 	}
-	for i := 0; i < 3*maxPending; i++ {
-		s.deliver(2, msgProposal, junk(i))
-	}
 	share := maxPending / (s.c.f() + 1)
 	if share < 2 {
 		share = 2
 	}
+	s.rec.take(msgGetBlock)
+	for i := 0; i < share; i++ {
+		s.deliver(2, msgProposal, junk(i))
+	}
+	assert.Equal(t, share, len(s.c.pending))
+	asked := len(s.rec.take(msgGetBlock))
+	assert.Equal(t, share, asked, "a block is asked for each proposal which is kept")
+	for i := share; i < 3*maxPending; i++ {
+		s.deliver(2, msgProposal, junk(i))
+	}
 	assert.Equal(t, share, len(s.c.pending), "one validator fills its share and no more")
+	assert.Empty(t, s.rec.take(msgGetBlock), "a proposal which is not kept makes no request: junk would cost a message each")
 	s.deliver(3, msgProposal, junk(1000))
 	assert.Equal(t, share+1, len(s.c.pending), "the share of one validator is not the room of the others")
 }
@@ -457,5 +465,29 @@ func TestWindowNECIsMadeByTheWindowAfterTheParentOfTheTip(t *testing.T) {
 		assert.NoError(t, s.c.chain.VerifyNECAfter(need.NEC, hp.blocks[2].Hash()), "the NEC holds by the window after the parent of the tip")
 		b := s.blockBy(0, hp.blocks[2], 4, need.QC)
 		assert.NoError(t, s.c.verifyTip(tipOf(s.proposalBy(0, b, 4, need.TC, need.NEC))), "and the tip made with it")
+	})
+}
+
+// With a relay the votes of several validators come through one peer. Without BLS keys a vote does not name its signer, so the votes which
+// wait for their block are told apart by their signature, and all of them count when the block is there; and a vote which waited is not
+// passed on as if it were the proposal which made it ready.
+func TestWindowRelayedVotesBeforeTheBlockAreAllCounted(t *testing.T) {
+	forms(t, func(t *testing.T, bls bool) {
+		s, stub := newWinScene(t, 5, bls, func(s *scene) *Win { return winOf(t, s, newList) })
+		s.c.cfg.Relay = true
+		hp := s.happy(4)
+		for _, p := range hp.props[:3] {
+			s.propose(p)
+		}
+		b4 := hp.blocks[4]
+		stub.unknown(b4.Hash(), true)
+		for _, i := range []int{1, 2, 3, 4} {
+			s.deliver(1, msgVote, s.voteMsg(i, 4, b4.Hash())) // all of them through the validator 1
+		}
+		assert.Equal(t, 4, s.c.earlyN, "four votes wait, each with its own signature")
+		stub.unknown(b4.Hash(), false)
+		s.rec.passedOn(msgVote)
+		s.propose(hp.props[3])
+		assert.Equal(t, uint64(4), s.c.Snapshot().HighQC.View, "the four votes made the QC of the block")
 	})
 }

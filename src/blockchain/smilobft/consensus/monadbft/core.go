@@ -23,6 +23,7 @@
 package monadbft
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"reflect"
@@ -367,7 +368,7 @@ func anchorHashes(qc *types.MonadQC, tc *types.MonadTC, tip *types.MonadTip) []c
 // askUnknown asks the validator which sent a certificate for the block it could not be judged by, when that was the reason: the window of a
 // block is known only with the block. The certificate is not kept (it has not been checked): it comes again, with the timer.
 func (c *Core) askUnknown(err error, hashes []common.Hash) {
-	if !errors.Is(err, types.ErrMonadBlockUnknown) {
+	if !c.dyn || !errors.Is(err, types.ErrMonadBlockUnknown) { // a chain without votes has no window which waits for a block
 		return
 	}
 	from := c.addr
@@ -1211,10 +1212,11 @@ func (c *Core) parkLocked(from common.Address, id common.Hash, p *proposalMsg) {
 			held++
 		}
 	}
-	if len(c.pending) < maxPending && held < share {
-		c.pending[id] = p
-		c.pendFrom[id] = from
+	if len(c.pending) >= maxPending || held >= share {
+		return // no room for this sender: nothing is kept and nothing is asked for (junk proposals would make requests for made up parents)
 	}
+	c.pending[id] = p
+	c.pendFrom[id] = from
 	c.wantLocked(from, p.Block.ParentHash())
 }
 
@@ -1409,7 +1411,9 @@ func (c *Core) parkVoteLocked(from common.Address, v *voteMsg) {
 		return
 	}
 	for _, e := range c.early[v.BlockHash] {
-		if e.from == from && e.v.View == v.View && e.v.Signer == v.Signer {
+		// the same vote again: the signature is the same (the signer field is empty on a chain without BLS keys, and the votes of several
+		// validators come through one peer with a relay)
+		if e.from == from && e.v.View == v.View && e.v.Signer == v.Signer && bytes.Equal(e.v.Sig, v.Sig) {
 			return
 		}
 	}
@@ -1446,9 +1450,14 @@ func (c *Core) replayEarlyLocked() {
 		l := c.early[h]
 		delete(c.early, h)
 		c.earlyN -= len(l)
+		// a vote which waited is not the message in hand: the proposal or the block which made it ready is c.in, and a vote which is not for
+		// this node to count must not be passed on as if it were that message
+		in := c.in
+		c.in = nil
 		for _, e := range l {
 			_ = c.onVoteLocked(e.from, e.v)
 		}
+		c.in = in
 	}
 }
 
@@ -1665,7 +1674,9 @@ func (c *Core) onRequestLocked(from common.Address, code uint8, tc *types.MonadT
 		return nil
 	}
 	if lead := c.tcLeader(tc); from != lead {
-		c.askUnknown(types.ErrMonadBlockUnknown, anchorHashes(nil, tc, nil)) // no leader for a window which is not known
+		if lead == (common.Address{}) {
+			c.askUnknown(types.ErrMonadBlockUnknown, anchorHashes(nil, tc, nil)) // no leader for a window which is not known
+		}
 		return nil
 	}
 	key := reqKey{from, tc.View*16 + uint64(code)}

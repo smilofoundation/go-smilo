@@ -156,7 +156,8 @@ type resolver struct {
 	b       *Backend
 	chain   reader
 	genesis common.Hash
-	batch   []*types.Header
+	batch   []*types.Header // the headers before the one which is checked, in a batch of a sync (in order, each the parent of the next)
+	tip     common.Hash     // the parent hash of the header which is checked: the hash of the last of the batch
 }
 
 // stateOf is the validators after the block with this hash. A block which is neither in the batch nor in the chain is unknown.
@@ -166,9 +167,17 @@ func (r resolver) stateOf(hash common.Hash) (*jvals.State, error) {
 	}
 	var h *types.Header
 	var before []*types.Header
-	for i, x := range r.batch {
-		if x.Hash() == hash {
-			h, before = x, r.batch[:i]
+	// the hash of a header of the batch is the parent hash of the next one (the last: of the header which is checked): no header is hashed
+	// again for each lookup, which a batch of thousands of headers would pay as many times as it has headers. A batch which is not a chain
+	// is refused by the check of the parent hash of its header, before anything of it counts.
+	for i := len(r.batch) - 1; i >= 0; i-- {
+		next := r.tip
+		if i+1 < len(r.batch) {
+			next = r.batch[i+1].ParentHash
+		}
+		if next == hash {
+			h, before = r.batch[i], r.batch[:i]
+			break
 		}
 	}
 	if h == nil {
