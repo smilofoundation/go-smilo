@@ -485,14 +485,14 @@ func (c *Core) noteVoteLocked(signer common.Address, view uint64, hash common.Ha
 // secondVoteLocked looks at a vote which is not counted (the validator has voted in the view, or the view has its QC): its signature
 // is checked, within a budget, and it is compared with the first one. With BLS keys the check is a pairing, so the first vote of the
 // claimed validator is looked up before it is paid.
-func (c *Core) secondVoteLocked(from common.Address, v *voteMsg, w *Win, late bool) {
+func (c *Core) secondVoteLocked(from common.Address, v *voteMsg, w *Win, late bool) (common.Address, bool) {
 	if !c.evidenceOn() || v.View == 0 || v.View+evidenceViews < c.view || v.View > c.view+maxAhead || !c.mayBeAuthor(v.Signer, from) {
-		return
+		return common.Address{}, false
 	}
 	if c.bls() {
 		prev := c.ballots[v.View][v.Signer]
 		if (prev != nil && prev.hash == v.BlockHash) || (!late && prev == nil) || !w.Has(v.Signer) {
-			return // nothing to compare, or nothing which a pairing would add
+			return common.Address{}, false // nothing to compare, or nothing which a pairing would add
 		}
 	}
 	budget, limit := c.altChecks, altBudget
@@ -501,14 +501,15 @@ func (c *Core) secondVoteLocked(from common.Address, v *voteMsg, w *Win, late bo
 	}
 	key := checkKey{v.View, from}
 	if budget[key] >= limit {
-		return
+		return common.Address{}, false
 	}
 	budget[key]++
 	signer, err := c.voteSigner(w, v.View, v.BlockHash, v.Sig, v.Signer)
 	if err != nil || !c.isAuthor(signer, from) || !w.Has(signer) {
-		return
+		return common.Address{}, false
 	}
 	c.noteVoteLocked(signer, v.View, v.BlockHash, v.Sig)
+	return signer, true // the signature was checked: the caller does not check it again to pass the vote on
 }
 
 // sawQCLocked compares a QC which was checked with the first one of its view: two QCs of one view for two blocks mean that every

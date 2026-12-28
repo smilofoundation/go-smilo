@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -336,4 +337,67 @@ func TestMonadBFTBadProposalEvidence(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestMonadBFTTailFork: a validator which is the leader after a QC makes its block on the QC before (it drops the tail: the block of the view
+// of the QC) and sends it with no TC, as a leader which means to fork the last block off the chain does. The four nodes are real processes, the
+// first built with the tag faulty and the fault "taildrop". The others refuse every such proposal and time out the view (the backup QC and the QC
+// of the tip votes make this cost one timeout), the block which was to be dropped stays in the chain and the chain goes on with the same blocks
+// on every node. No evidence is kept: a proposal with no TC and no NEC may have been stripped of them.
+func TestMonadBFTTailFork(t *testing.T) {
+	nw := newNetwork(t)
+	faulty := filepath.Join(nw.dir, "geth-faulty")
+	cmd := exec.Command("go", "build", "-tags", "faulty", "-o", faulty, "./src/blockchain/smilobft/cmd/geth")
+	cmd.Dir = nw.root
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	nw.nodeGeth = func(i int) string {
+		if i == 0 {
+			return faulty
+		}
+		return ""
+	}
+	nw.nodeEnv = func(i int) []string {
+		if i == 0 {
+			return []string{"MONADBFT_FAULT=taildrop"}
+		}
+		return nil
+	}
+	nw.startValidators(writeMonadGenesis(t, nw.dir, nw.nodes), "eth,net,web3,personal,monadbft,admin")
+	for i, n := range nw.nodes {
+		for _, other := range nw.nodes[i+1:] {
+			connectPeer(t, n, other)
+		}
+	}
+	honest := nw.nodes[1:]
+	logOf := func(n *node) string {
+		data, err := os.ReadFile(filepath.Join(n.dir, "geth.log"))
+		require.NoError(t, err)
+		return string(data)
+	}
+	eventually(t, 3*time.Minute, "the faulty node dropped a tail", func() error {
+		if !strings.Contains(logOf(nw.nodes[0]), "MonadBFT: fault, tail dropped") {
+			return fmt.Errorf("not yet")
+		}
+		return nil
+	})
+	head, err := blockNumber(honest[0].client)
+	require.NoError(t, err)
+	waitForBlockWithin(t, honest, head+12, 3*time.Minute)
+	top := head + 12
+
+	// the same chain on every honest node, and no block of the faulty one after the first views: every one of its proposals dropped the tail
+	for number := uint64(1); number <= top; number++ {
+		want := headerOf(t, honest[0], number)
+		for i, n := range honest[1:] {
+			require.Equal(t, want.Hash(), headerOf(t, n, number).Hash(), "block %d of node %d", number, i+2)
+		}
+		if number > 3 {
+			require.NotEqual(t, nw.nodes[0].address, want.Coinbase, "block %d is the faulty node's: its proposal which drops the tail was taken", number)
+		}
+	}
+	for _, n := range honest {
+		require.NotContains(t, logOf(n), ": fault, ", "an honest node ran a fault")
+	}
+	requireNoEvidence(t, "monadbft", honest)
 }

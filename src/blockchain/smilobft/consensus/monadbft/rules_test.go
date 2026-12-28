@@ -111,8 +111,11 @@ func (c *Core) validTimeoutLockedForTest(from common.Address, m *timeoutMsg) err
 	return err
 }
 
-// timeoutsOf are the timeout messages of the validators for the view, each with the tip.
+// timeoutsOf are the timeout messages of the validators for the view, each with the tip. The tests which use it are of the recovery after a TC
+// with a high tip, which is made when the tips are not a quorum for one block: with 2f+1 tips of one block the fast recovery makes a QC of
+// them (fastrecovery.go) and there is no TC, so these tests run without it (fastrecovery_test.go has the ones with it).
 func (s *scene) tipTimeouts(view uint64, tip *types.MonadTip, lastQC *types.MonadQC, who ...int) {
+	s.c.noFastRecovery = true
 	for _, i := range who {
 		s.deliver(i, msgTimeout, s.timeout(i, view, tip, nil, lastQC, nil))
 	}

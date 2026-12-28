@@ -57,6 +57,9 @@ const (
 	// msgSignedRequest is a request of the leader of the next view which is signed, for a network with a relay (Config.Relay): the
 	// request which a validator passes on has to say who made it
 	msgSignedRequest = 11
+	// msgQC is a QC which a validator sends: the backup QC which the leader of its view makes of the votes sent to it, or the QC of a
+	// proposal or a timeout which a validator sends to the leader of its view (fastrecovery.go)
+	msgQC = 12
 )
 
 const (
@@ -289,6 +292,15 @@ type Core struct {
 	propChecks map[checkKey]int
 	badChecks  map[checkKey]int
 	faults     faultKit // the faults of a validator for the live tests (fault_on.go), nothing in a release build
+
+	// fast recovery (fastrecovery.go): what was done with a QC (sent, broadcast, passed on) so that it is done once, the QCs of each sender which
+	// were verified in a view, and the tip votes of the timeouts of a view
+	qcSent         map[qcDuty]struct{}
+	qcChecks       map[checkKey]int
+	tipVotes       map[common.Hash]map[common.Address][]byte
+	tipView        map[common.Hash]uint64
+	propSeen       map[uint64]struct{} // the views of which a valid proposal came (the backup QC is not sent to a leader which proposed)
+	noFastRecovery bool                // the engine without the backup QC and the QC of tip votes, for the tests which show what they are for
 }
 
 // NewCore makes the core of a validator.
@@ -309,6 +321,7 @@ func NewCore(be Host, cfg Config) *Core {
 		props: map[propKey]*firstProp{}, ballots: map[uint64]map[common.Address]*ballot{}, qcs: map[uint64]*types.MonadQC{}, certDone: map[uint64]struct{}{},
 		sawID: map[common.Hash]struct{}{}, altChecks: map[checkKey]int{}, lateChecks: map[checkKey]int{}, propChecks: map[checkKey]int{}, badChecks: map[checkKey]int{},
 		faults: newFaultKit(),
+		qcSent: map[qcDuty]struct{}{}, qcChecks: map[checkKey]int{}, tipVotes: map[common.Hash]map[common.Address][]byte{}, tipView: map[common.Hash]uint64{}, propSeen: map[uint64]struct{}{},
 	}
 	if w, ok := be.(Windows); ok {
 		c.wins, c.dyn = w, true
@@ -884,6 +897,12 @@ func (c *Core) HandleMessage(from common.Address, payload []byte) error {
 		}
 		c.passNELocked(&ne)
 		return c.onNELocked(from, &ne)
+	case msgQC:
+		var qc types.MonadQC
+		if err := decode(&qc); err != nil {
+			return errBadMessage
+		}
+		return c.onQCMsgLocked(from, &qc)
 	case msgSignedRequest:
 		var rm requestMsg
 		if !c.cfg.Relay || decode(&rm) != nil {
@@ -1018,6 +1037,7 @@ func (c *Core) incrementLocked(certView uint64, tc *types.MonadTC) {
 			delete(c.reqs, k)
 		}
 	}
+	c.pruneFastRecoveryLocked()
 	c.pruneEvidenceLocked(c.view)
 	c.armTimerLocked()
 	c.notifyLocked()
@@ -1170,6 +1190,11 @@ func (c *Core) onProposalLocked(from common.Address, p *proposalMsg) error {
 	// sender may not be the leader (the signature is)
 	c.sawProposalLocked(from, p, e)
 	if p.View < c.view {
+		// the view went on by the QC (the backup QC, a QC of tip votes) before the proposal came: its block is the one the QC certifies, if the
+		// hash says so, and then there is no need to ask for it
+		if _, wanted := c.wanted[p.Block.Hash()]; wanted {
+			c.onBlockLocked(from, p.Block)
+		}
 		return nil
 	}
 	id := types.MonadProposalID(p.Block.Hash(), p.View)
@@ -1203,6 +1228,7 @@ func (c *Core) onProposalLocked(from common.Address, p *proposalMsg) error {
 		c.seen = map[common.Hash]struct{}{}
 	}
 	c.seen[id] = struct{}{}
+	c.propSeen[p.View] = struct{}{}
 	c.passOnLocked(lead, msgProposal, p.View)
 	if c.be.GetBlock(p.Block.ParentHash()) == nil {
 		if len(c.pending) < maxPending {
@@ -1249,6 +1275,10 @@ func (c *Core) handleProposalLocked(from common.Address, p *proposalMsg, e *type
 		c.incrementLocked(p.TC.View, p.TC)
 	}
 	c.processQCLocked(e.QC, from)
+	if p.TC == nil && p.NEC == nil && e.QC.View+1 == p.View {
+		// the proposal after a QC: the leader of its view broadcasts it, the others send it to that leader; after the vote, which is first in the queues
+		defer c.qcDutiesLocked(e.QC, false)
+	}
 	if p.View != c.view || p.View <= c.highestVoted {
 		return
 	}
@@ -1364,15 +1394,32 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) error {
 		c.passVoteLocked(v)
 		return nil
 	}
-	if next != c.addr {
+	// the leader of the view of the vote counts it too (the backup QC, fastrecovery.go); the vote goes on towards the leader of the next view
+	cur, curKnown := c.voteLeader(v)
+	counts := next == c.addr || (!c.noFastRecovery && curKnown && cur == c.addr)
+	if !counts {
 		c.passVoteLocked(v)
 		return nil
 	}
+	stale := v.View < c.view || v.View > c.view+maxAhead || v.View <= c.highQC.View
 	if v.View <= c.highQC.View {
 		// the view has its QC: a vote which is not counted any more is compared with the first one of its validator
-		c.secondVoteLocked(from, v, w, true)
+		signer, checked := c.secondVoteLocked(from, v, w, true)
+		if stale && next != c.addr {
+			if checked {
+				c.passCheckedVoteLocked(v, signer) // its signature was checked above: once
+			} else {
+				c.passVoteLocked(v)
+			}
+		}
+		if stale {
+			return nil
+		}
 	}
-	if v.View < c.view || v.View > c.view+maxAhead || v.View <= c.highQC.View {
+	if stale {
+		if next != c.addr {
+			c.passVoteLocked(v)
+		}
 		return nil
 	}
 	// the cheap checks first: with BLS keys the check of the signature is a pairing, paid only for a vote which can be counted
@@ -1390,6 +1437,7 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) error {
 	if err != nil || !c.isAuthor(signer, from) || !w.Has(signer) {
 		return fmt.Errorf("monadbft: a vote which is not the sender's")
 	}
+	c.passCheckedVoteLocked(v, signer)                   // towards the leader which does not count it here (relay only: nothing without it); the gate lets it by once
 	c.noteVoteLocked(signer, v.View, v.BlockHash, v.Sig) // the first vote of the validator in the view, or a second one for another block
 	if _, dup := c.voters[v.View][signer]; dup {
 		return nil
@@ -1418,6 +1466,9 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) error {
 	delete(c.voteView, id)
 	c.remember(rlpHash(qc))
 	c.processQCLocked(qc, c.addr)
+	if cur == c.addr && curKnown {
+		c.broadcastQCLocked(qc) // the backup QC: the leader of the view makes it, whoever leads the next view
+	}
 	c.proposeOnQCLocked(qc)
 	return nil
 }
@@ -1496,7 +1547,10 @@ func (c *Core) proposeOnQCLocked(qc *types.MonadQC) {
 	if lead, _ := c.leaderAfter(qc.BlockHash, qc.View, qc.View+1); lead != c.addr || c.view != qc.View+1 || c.proposed >= c.view {
 		return
 	}
-	c.setNeedLocked(&Need{View: c.view, QC: qc})
+	if n := c.need; n != nil && n.View == c.view && n.TC == nil && n.NEC == nil && n.QC.View == qc.View && n.QC.BlockHash == qc.BlockHash {
+		return // the QC came by another way too (the votes, the backup QC, the tip votes)
+	}
+	c.setNeedLocked(&Need{View: c.view, QC: c.faultQC(qc)}) // the QC itself in a release build
 }
 
 // setNeedLocked puts the head on the block the next block extends, and tells Seal.
@@ -1931,11 +1985,17 @@ func (c *Core) onTimeoutMsgLocked(from common.Address, m *timeoutMsg) error {
 	if m.LastQC != nil && m.LastQC.View > 0 {
 		c.processQCLocked(m.LastQC, from)
 		c.proposeOnQCLocked(m.LastQC)
+		c.qcDutiesLocked(m.LastQC, true)
 	}
 	if m.QC != nil && m.QC.View > 0 {
 		c.processQCLocked(m.QC, from)
 	}
 	if m.View < c.view || m.View > c.view+maxAhead {
+		return nil
+	}
+	// 2f+1 tip votes for one block are a QC of this view (fastrecovery.go), and it comes before the TC of the timeouts: the TC is not made
+	// when the QC moved the view
+	if c.tipVoteLocked(signer, from, m) {
 		return nil
 	}
 	if c.timeouts[m.View] == nil {

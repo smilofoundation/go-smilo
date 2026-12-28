@@ -89,16 +89,45 @@ func (c *Core) passVoteLocked(v *voteMsg) {
 		w = c.head()
 	}
 	signer, err := c.voteSigner(w, v.View, v.BlockHash, v.Sig, v.Signer)
-	if err != nil || !w.Has(signer) || signer == c.addr {
+	if err != nil || !w.Has(signer) {
+		return
+	}
+	c.passCheckedVoteLocked(v, signer)
+}
+
+// passCheckedVoteLocked passes on a vote whose signer is checked (by passVoteLocked, or by the count of the vote which did it already: the
+// signature is checked once, a pairing with BLS keys).
+func (c *Core) passCheckedVoteLocked(v *voteMsg, signer common.Address) {
+	in := c.in
+	if !c.cfg.Relay || in == nil || in.from == c.addr || signer == c.addr {
 		return
 	}
 	if !c.gate.Allow(signer, msgVote, v.View, c.view, len(in.payload), hashOf(in.payload), c.now()) {
 		return
 	}
-	if leader, known := c.leaderAfter(v.BlockHash, v.View, v.View+1); known && c.be.IsPeer(leader) {
-		if err := c.be.Send(leader, in.payload); err != nil {
-			c.logger.Trace("Vote not passed on", "err", err)
+	// the leaders which count the vote: the one of the next view, and the one of the view of the vote (the backup QC). Each which is a peer
+	// gets it; when one is not, the peers do.
+	next, known := c.leaderAfter(v.BlockHash, v.View, v.View+1)
+	targets := []common.Address{}
+	if known {
+		targets = append(targets, next)
+	}
+	if cur, ok := c.voteLeader(v); ok && !c.noFastRecovery && (!known || cur != next) {
+		targets = append(targets, cur)
+	}
+	far := len(targets) == 0
+	for _, to := range targets {
+		switch {
+		case to == c.addr:
+		case c.be.IsPeer(to):
+			if err := c.be.Send(to, in.payload); err != nil {
+				c.logger.Trace("Vote not passed on", "err", err)
+			}
+		default:
+			far = true
 		}
+	}
+	if !far {
 		return
 	}
 	if err := c.be.Forward(in.payload, in.from, signer); err != nil {
@@ -137,7 +166,7 @@ func (c *Core) sendVoteLocked(v *voteMsg) {
 	if next != cur && reach(next) {
 		c.sendLocked(next, msgVote, v)
 	}
-	if !reach(next) {
+	if !reach(next) || (!reach(cur) && !c.noFastRecovery) {
 		if err := c.be.Forward(encode(msgVote, v)); err != nil {
 			c.logger.Trace("Vote not passed on", "err", err)
 		}

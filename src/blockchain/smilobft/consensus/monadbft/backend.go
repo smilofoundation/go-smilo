@@ -90,15 +90,17 @@ var (
 
 // Backend is the MonadBFT engine of a node: consensus.Engine for the blockchain, the Backend of the core.
 type Backend struct {
-	config  *params.MonadBFTConfig
-	period  uint64
-	timeout time.Duration
-	key     *ecdsa.PrivateKey
-	address common.Address
-	index   int // the place of this node in the validators, -1 if it is not one
-	db      ethdb.Database
-	dir     string // the directory of the safety file, "" keeps the data in memory
-	logger  log.Logger
+	// noFastRecovery is set by the tests which show what the backup QC and the QC of tip votes are for (fastrecovery.go): nothing sets it in a node
+	noFastRecovery bool
+	config         *params.MonadBFTConfig
+	period         uint64
+	timeout        time.Duration
+	key            *ecdsa.PrivateKey
+	address        common.Address
+	index          int // the place of this node in the validators, -1 if it is not one
+	db             ethdb.Database
+	dir            string // the directory of the safety file, "" keeps the data in memory
+	logger         log.Logger
 	// evidence is what the core found of validators which signed two things where one is allowed or signed a proposal which does not
 	// hold (evidence.go); nil without a database.
 	evidence *jevid.Store
@@ -631,6 +633,7 @@ func (b *Backend) begin(head *types.Block, host Host) error {
 		cfg.Certs = certs
 	}
 	c := NewCore(host, cfg)
+	c.noFastRecovery = b.noFastRecovery
 	if err := c.Start(head); err != nil {
 		// not an error of Start: the miner panics on one. The validator does not take part, and says so.
 		b.logger.Error("MonadBFT: the core cannot start, this validator does not take part", "err", err)

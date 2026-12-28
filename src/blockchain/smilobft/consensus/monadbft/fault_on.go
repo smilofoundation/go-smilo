@@ -21,6 +21,11 @@ const (
 	FaultBadTC = "badtc"
 	// FaultBadNEC: as FaultBadTC with an NEC whose shape is wrong.
 	FaultBadNEC = "badnec"
+	// FaultTailDrop: the leader of the view after a QC makes its block on the QC of the parent of the QC's block (the grandparent), dropping the tail
+	// (the block of the view before) as in a tail fork attempt, and sends it with no TC: a proposal after a QC of the view before is the only
+	// one without a TC, and this one is after a QC of two views before. The others refuse it, and no proof of it is kept (a proposal with no TC
+	// and no NEC cannot be proved wrong: it may have been stripped of one).
+	FaultTailDrop = "taildrop"
 )
 
 type faultKit struct {
@@ -128,4 +133,21 @@ func (c *Core) extraVoteLocked(v *voteMsg) {
 	}
 	c.logger.Error("MonadBFT: fault, second vote", "view", v.View, "second", second)
 	_ = c.be.Broadcast(encode(msgVote, &voteMsg{View: v.View, BlockHash: second, Sig: sig, Signer: signer}))
+}
+
+// faultQC is the QC which the leader makes its block on: with FaultTailDrop the one of the parent of the block of the QC it got.
+func (c *Core) faultQC(qc *types.MonadQC) *types.MonadQC {
+	if c.faults.kind != FaultTailDrop || qc.View < 2 {
+		return qc
+	}
+	b := c.be.GetBlock(qc.BlockHash)
+	if b == nil {
+		return qc
+	}
+	_, e, ok := blockView(b)
+	if !ok || e == nil || e.QC == nil || e.QC.View == 0 {
+		return qc
+	}
+	c.logger.Error("MonadBFT: fault, tail dropped", "view", c.view, "qc", qc.View, "instead", e.QC.View)
+	return e.QC
 }
