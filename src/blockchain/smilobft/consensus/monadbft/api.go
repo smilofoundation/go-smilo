@@ -23,6 +23,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 
 	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
+	"go-smilo/src/blockchain/smilobft/consensus/jevid"
 	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 	"go-smilo/src/blockchain/smilobft/rpc"
 )
@@ -61,6 +62,20 @@ func (api *API) Status() Status {
 	s.Running, s.View, s.Leader, s.HighQCView, s.HighQCHash = true, snap.View, snap.Leader, snap.HighQC.View, snap.HighQC.BlockHash
 	s.Committed = c.Committed()
 	return s
+}
+
+// GetEvidence is what this node saw of validators which signed two things where one is allowed (two proposals of a view, two votes of
+// a view, two QCs of a view) or signed a proposal which does not hold (a QC, a TC or an NEC which does not verify, or a view which does
+// not follow from them), newest last. Nothing is done to the validator: the others can vote it out. An entry checks without this node:
+// monadbft.CheckEvidence.
+func (api *API) GetEvidence() []*jevid.Evidence {
+	if api.b.evidence == nil {
+		return []*jevid.Evidence{}
+	}
+	if all := api.b.evidence.All(); all != nil {
+		return all
+	}
+	return []*jevid.Evidence{}
 }
 
 // Validators are the validators of the network: at the head when they change by votes.

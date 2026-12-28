@@ -55,7 +55,7 @@ func FuzzHandleMessage(f *testing.F) {
 		s.rec.mu.Lock()
 		s.rec.state = nil
 		s.rec.mu.Unlock()
-		cfg := Config{RoundTimeout: time.Hour}
+		cfg := Config{RoundTimeout: time.Hour, Evidence: newStore()}
 		if bls {
 			cfg.Certs = s.h.certs[0]
 		}

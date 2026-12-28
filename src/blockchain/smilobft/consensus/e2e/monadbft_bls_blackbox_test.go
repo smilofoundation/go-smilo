@@ -143,6 +143,7 @@ func TestMonadBFTBLSNetwork(t *testing.T) {
 	require.NoError(t, err)
 	waitForBlock(t, alive, head+12)
 	checkMonadBLSChain(t, nodes, alive, bls, int64(head)+1, int64(head)+12)
+	requireNoEvidence(t, "monadbft", alive) // TCs of groups of aggregates, and every proposal held: nobody is named
 
 	stopNode(1)
 	alive = nodes[2:]

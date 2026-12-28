@@ -52,7 +52,7 @@ test-e2e: ## Run a tendermint network with blackbox, using real processes (all o
 # (about 40 minutes), the validator which loses its vault on every engine, a faulty validator of the two HotStuff engines and of Jolteon, Chained HotStuff and Fast-HotStuff, the validator votes of the
 # chained engines (eight networks, about 35 minutes: with the two of monadbft the rest came to 105 minutes of its 105), and the rest (it was 104 of 105 minutes before the ZBFT tests left it)
 test-e2e-main: ## the e2e tests except those of the targets below
-	TEST_MODE=blackbox go test -v -count=1 -timeout 105m -skip '^(TestZBFT|TestChainedValidatorVotes|TestAValidatorWhichLosesItsVault|TestHotStuffFaultyValidator|TestChainedEquivocationEvidence|TestFastHotStuffBadProposalEvidence|TestFastHotStuffFaultyValidator)' ./src/blockchain/smilobft/consensus/e2e/
+	TEST_MODE=blackbox go test -v -count=1 -timeout 105m -skip '^(TestZBFT|TestChainedValidatorVotes|TestAValidatorWhichLosesItsVault|TestHotStuffFaultyValidator|TestChainedEquivocationEvidence|TestFastHotStuffBadProposalEvidence|TestFastHotStuffFaultyValidator|TestMonadBFTBadProposalEvidence)' ./src/blockchain/smilobft/consensus/e2e/
 
 test-e2e-zbft: ## the e2e tests of ZBFT except those of stage B
 	TEST_MODE=blackbox go test -v -count=1 -timeout 90m -run '^TestZBFT' -skip '^TestZBFTStageB' ./src/blockchain/smilobft/consensus/e2e/
@@ -66,8 +66,8 @@ test-e2e-votes: ## the e2e test of the validator votes of jolteon, chainedhotstu
 test-e2e-vault: ## the e2e test of a validator which loses its vault, on every engine
 	TEST_MODE=blackbox go test -v -count=1 -timeout 45m -run '^TestAValidatorWhichLosesItsVault' ./src/blockchain/smilobft/consensus/e2e/
 
-test-e2e-faulty: ## the e2e tests of a validator of hotstuff, chainedhotstuff, jolteon or fasthotstuff which is faulty (a geth built with the tag faulty)
-	TEST_MODE=blackbox go test -v -count=1 -timeout 60m -run '^(TestHotStuffFaultyValidator|TestChainedEquivocationEvidence|TestFastHotStuffBadProposalEvidence|TestFastHotStuffFaultyValidator)' ./src/blockchain/smilobft/consensus/e2e/
+test-e2e-faulty: ## the e2e tests of a validator of hotstuff, chainedhotstuff, jolteon, fasthotstuff or monadbft which is faulty (a geth built with the tag faulty)
+	TEST_MODE=blackbox go test -v -count=1 -timeout 85m -run '^(TestHotStuffFaultyValidator|TestChainedEquivocationEvidence|TestFastHotStuffBadProposalEvidence|TestFastHotStuffFaultyValidator|TestMonadBFTBadProposalEvidence)' ./src/blockchain/smilobft/consensus/e2e/
 
 test-all: clean
 	$(foreach pkg,$(PACKAGES),\

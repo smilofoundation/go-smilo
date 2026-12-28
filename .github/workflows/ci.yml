@@ -42,7 +42,7 @@ jobs:
       - name: Shared genesis config (the race of SetDefaults is seen by the race detector only)
         run: go test -race -count=1 -run 'SharedConfigIsSafe|SharedAutonityGenesisIsSafe' ./src/blockchain/smilobft/params/
       - name: Byzantine validators (the faulty test build)
-        run: go test -tags faulty -timeout 20m ./src/blockchain/smilobft/consensus/sport/smilobftcore/ ./src/blockchain/smilobft/consensus/zbft/core/ ./src/blockchain/smilobft/consensus/hotstuff/core/ ./src/blockchain/smilobft/consensus/chainedhotstuff/ ./src/blockchain/smilobft/consensus/jolteon/ ./src/blockchain/smilobft/consensus/fasthotstuff/
+        run: go test -tags faulty -timeout 20m ./src/blockchain/smilobft/consensus/sport/smilobftcore/ ./src/blockchain/smilobft/consensus/zbft/core/ ./src/blockchain/smilobft/consensus/hotstuff/core/ ./src/blockchain/smilobft/consensus/chainedhotstuff/ ./src/blockchain/smilobft/consensus/jolteon/ ./src/blockchain/smilobft/consensus/fasthotstuff/ ./src/blockchain/smilobft/consensus/monadbft/
       - name: Private transactions with blackbox
         run: |
           TEST_MODE=blackbox go test -count=1 -race -run TestPrivateTransactionBlackbox ./src/blockchain/smilobft/core
@@ -131,11 +131,11 @@ jobs:
         run: make test-e2e-vault
 
   # a validator of hotstuff or chainedhotstuff which is faulty in one way (silent leader, withheld votes, invalid proposal, stale certificate), and
-  # a leader of jolteon, chainedhotstuff or fasthotstuff which seals two blocks of one round, or the leader of fasthotstuff which seals a proposal with a broken QC (the evidence), or which is silent, proposes on an old QC or sends a broken AggQC, on real processes of a geth built with the tag faulty:
+  # a leader of jolteon, chainedhotstuff, fasthotstuff or monadbft which seals two blocks (monadbft: signs two proposals) of one round, or the leader of fasthotstuff which seals a proposal with a broken QC, or the leader of monadbft which binds a TC or an NEC which does not hold (the evidence), or which is silent, proposes on an old QC or sends a broken AggQC, on real processes of a geth built with the tag faulty:
   # a network for each engine and fault
   e2e-faulty:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

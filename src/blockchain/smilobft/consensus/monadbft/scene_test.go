@@ -274,10 +274,7 @@ func (s *scene) block(parent *types.Block, view uint64, qc *types.MonadQC) *type
 
 // proposal is what the leader of the view sends.
 func (s *scene) proposal(b *types.Block, view uint64, tc *types.MonadTC, nec *types.MonadNEC) *proposalMsg {
-	leader := int(view % uint64(len(s.h.hosts)))
-	sig, err := crypto.Sign(types.MonadProposalID(b.Hash(), view).Bytes(), s.key(leader))
-	require.NoError(s.t, err)
-	return &proposalMsg{View: view, Block: b, Sig: sig, TC: tc, NEC: nec}
+	return s.proposalBy(int(view%uint64(len(s.h.hosts))), b, view, tc, nec)
 }
 
 func (s *scene) tip(p *proposalMsg) *types.MonadTip { return tipOf(p) }

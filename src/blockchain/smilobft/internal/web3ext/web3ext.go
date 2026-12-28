@@ -39,7 +39,7 @@ var Modules = map[string]string{
 	"jolteon":          chainedJs("jolteon", true, true),
 	"chainedhotstuff":  chainedJs("chainedhotstuff", true, true),
 	"fasthotstuff":     chainedJs("fasthotstuff", true, true),
-	"monadbft":         chainedJs("monadbft", true, false),
+	"monadbft":         chainedJs("monadbft", true, true),
 	"sportdao":         SportDAO_JS,
 	"tendermint":       TendermintJs,
 	"quorumPermission": QUORUM_NODE_JS,

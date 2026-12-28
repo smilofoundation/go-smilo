@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/rlp"
@@ -46,6 +47,24 @@ var (
 // MonadProposalID is the id of a proposal: the hash of the block and the view of the proposal.
 func MonadProposalID(blockHash common.Hash, view uint64) common.Hash {
 	return rlpHash([]interface{}{"monad/proposal/1", blockHash, view})
+}
+
+// MonadBindHash is what the leader signs over the TC and the NEC of a proposal which has one (the proposal signature is over the id only,
+// and a certificate which is not signed by the leader proves nothing against it): the id, and the hash of each certificate, zero for none.
+func MonadBindHash(id, tc, nec common.Hash) common.Hash {
+	return rlpHash([]interface{}{"monad/bind/1", id, tc, nec})
+}
+
+// MonadAttachmentHashes are the hashes of the TC and the NEC of a proposal, as MonadBindHash takes them (zero for none).
+func MonadAttachmentHashes(tc *MonadTC, nec *MonadNEC) (common.Hash, common.Hash) {
+	var h, n common.Hash
+	if tc != nil {
+		h = rlpHash(tc)
+	}
+	if nec != nil {
+		n = rlpHash(nec)
+	}
+	return h, n
 }
 
 // MonadVoteHash is what a vote signs: the view, the block and the proposal id.
@@ -489,6 +508,41 @@ func (c MonadChain) VerifyQC(qc *MonadQC) error {
 	return w.certs().VerifyQC(qc)
 }
 
+// QCSigners are the validators which signed a QC of a view above 0, in address order, after the QC is checked (VerifyQC) by the window of its
+// block: the signers of a certificate of the BLS form are its bitmap, of the form with signatures the ones the signatures recover to.
+func (c MonadChain) QCSigners(qc *MonadQC) ([]common.Address, error) {
+	if qc == nil || qc.View == 0 {
+		return nil, ErrInvalidMonadQC
+	}
+	if err := c.VerifyQC(qc); err != nil {
+		return nil, err
+	}
+	w, err := c.of(qc.BlockHash)
+	if err != nil {
+		return nil, err
+	}
+	certs := w.certs()
+	var out []common.Address
+	if s, ok := certs.(interface {
+		QCSigners(*MonadQC) ([]common.Address, error)
+	}); ok {
+		if out, err = s.QCSigners(qc); err != nil {
+			return nil, err
+		}
+	} else {
+		hash := MonadVoteHash(qc.View, qc.BlockHash)
+		for _, sig := range qc.Sigs {
+			a, err := JolteonRecover(hash, sig)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %v", ErrInvalidMonadQC, err)
+			}
+			out = append(out, a)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return bytes.Compare(out[i][:], out[j][:]) < 0 })
+	return out, nil
+}
+
 // VerifyNEC checks an NEC: what it says, and its signatures in the form of the chain. On a chain with windows this chain is the one of the
 // NEC (VerifyNECAfter finds it).
 func (c MonadChain) VerifyNEC(n *MonadNEC) error {
@@ -537,7 +591,8 @@ func (c MonadChain) VerifyFreshTip(t *MonadTip) error {
 		return fmt.Errorf("%w: mix digest", ErrInvalidMonadTip)
 	}
 	if err := c.VerifyHeaderQC(t.Header); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidMonadTip, err)
+		// both errors stay in the chain: a block which is not known is not a block which is bad (a checker of evidence must tell them apart)
+		return fmt.Errorf("%w: %w", ErrInvalidMonadTip, err)
 	}
 	// the leader of the view is the one of the list after the parent of the block, in the view of the QC the block carries
 	leader, err := c.LeaderAfter(t.View, t.Header.ParentHash, extra.QC.View)

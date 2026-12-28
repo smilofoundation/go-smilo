@@ -68,6 +68,7 @@ func TestMonadBFTNetwork(t *testing.T) {
 	require.NoError(t, nodes[0].client.Call(&safe, "eth_getBlockByNumber", "safe", false))
 	require.NotNil(t, safe.Number, "the node has a safe (speculatively committed) block")
 	require.GreaterOrEqual(t, safe.Number.ToInt().Int64(), finalized.Number.ToInt().Int64())
+	requireNoEvidence(t, "monadbft", nodes) // a healthy chain: nobody signed two things, and every proposal held
 }
 
 // With one validator down (three of four are a quorum) the chain goes on, through the rounds which it would have led.
@@ -83,6 +84,7 @@ func TestMonadBFTLivenessAndSafety(t *testing.T) {
 	head, err := blockNumber(alive[0].client)
 	require.NoError(t, err)
 	waitForBlock(t, alive, head+5)
+	requireNoEvidence(t, "monadbft", alive) // the views of the stopped validator timed out, with TCs: nobody signed two things
 
 	stopNode(1)
 	alive = nodes[2:]
