@@ -4,6 +4,7 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/ioutil"
@@ -16,6 +17,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
 	"go-smilo/src/blockchain/smilobft/core/types"
+	"go-smilo/src/blockchain/smilobft/ethclient"
 	"go-smilo/src/blockchain/smilobft/params"
 )
 
@@ -215,7 +217,21 @@ func testChainedValidatorVotes(t *testing.T, e chainedBLSEngine, bls bool) {
 		_, _, _, hasQC, err := votesOfHeader(e.name, header)
 		require.NoError(t, err)
 		require.True(t, hasQC)
-		require.Equal(t, header.Hash(), headerOf(t, fifth, number).Hash(), "the node which was voted out follows the chain")
+		// The node which was voted out is a follower: its sync imports a batch of blocks up to the tip, and the engine sets the head back
+		// to the block of the highest QC a few milliseconds later (the log of the node says "Shorten chain" every batch). A block of the
+		// last two may be canonical on its node for that time only, so it is read until it stays, as on the nodes of the validators.
+		eventually(t, 2*time.Minute, fmt.Sprintf("block %d on the node which was voted out", number), func() error {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			theirs, err := ethclient.NewClient(fifth.client).HeaderByNumber(ctx, new(big.Int).SetUint64(number))
+			if err != nil {
+				return err
+			}
+			if theirs.Hash() != header.Hash() {
+				return fmt.Errorf("block %d is %s on the node which was voted out and %s on the others", number, theirs.Hash().Hex(), header.Hash().Hex())
+			}
+			return nil
+		})
 	}
 	requireNoEvidence(t, e.name, alive) // validators were added and dropped, a validator was down: nobody signed two things
 }
