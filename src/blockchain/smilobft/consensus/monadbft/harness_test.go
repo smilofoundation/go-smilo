@@ -30,6 +30,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
+	"go-smilo/src/blockchain/smilobft/consensus/jevid"
 	"go-smilo/src/blockchain/smilobft/consensus/monadcert"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/crypto/blst"
@@ -254,6 +255,10 @@ type hub struct {
 	// hashes), did not close it in the 40 seconds of the test. A real node has a block period and the eth downloader. Used by the
 	// tests which wait for all hosts, with no isolated host.
 	lagCap uint64
+	// stores are the evidence of each validator. A test of honest validators (every test which does not set evidenceOK) fails when one
+	// of them keeps any: the silent validators, the timeouts, the TCs, the proposals again and the restarts of these tests accuse nobody.
+	stores     []*jevid.Store
+	evidenceOK bool
 }
 
 func (h *hub) deliver(from int, to common.Address, payload []byte) error {
@@ -358,6 +363,8 @@ func newNetworkOf(t testing.TB, n int, bls bool) *hub {
 			h.certs = append(h.certs, c)
 		}
 		b.period = 0
+		b.evidence = newStore()
+		h.stores = append(h.stores, b.evidence)
 		f := &fakeHost{h: h, idx: i, addr: h.addrs[i], key: keys[i], b: b, blocks: map[common.Hash]*types.Block{h.genesis.Hash(): h.genesis},
 			head: h.genesis, inbox: make(chan inboxMsg, 4096), quit: make(chan struct{})}
 		h.hosts = append(h.hosts, f)
@@ -365,6 +372,13 @@ func newNetworkOf(t testing.TB, n int, bls bool) *hub {
 	t.Cleanup(func() {
 		for _, f := range h.hosts {
 			f.halt()
+		}
+		if !h.evidenceOK {
+			for i, st := range h.stores {
+				for _, e := range st.All() {
+					t.Errorf("validator %d keeps evidence on a network of honest validators: %s of view %d against %v", i, e.Kind, e.Round, e.Validators)
+				}
+			}
 		}
 	})
 	return h

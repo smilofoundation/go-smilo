@@ -64,17 +64,19 @@ func TestGoldenMessages(t *testing.T) {
 
 	c := &Core{genesis: genesis}
 	got := map[string]string{
-		"vote":             digestOf(t, &voteMsg{View: 7, BlockHash: blockHash, Sig: sign(types.MonadVoteHash(7, blockHash), 1)}),
-		"timeout-qc":       digestOf(t, &timeoutMsg{View: 8, QC: qc, LastQC: qc, Sig: sign(types.MonadTimeoutHash(genesis, 8, 0, 7), 1)}),
-		"timeout-tip":      digestOf(t, &timeoutMsg{View: 9, Tip: tip, TipVote: []byte{3}, LastTC: tc, Sig: sign(types.MonadTimeoutHash(genesis, 9, 9, 7), 1)}),
-		"ne":               digestOf(t, &neMsg{View: 9, QCView: 6, Sig: sign(types.MonadNEHash(genesis, 9, 6), 1)}),
-		"proposal-fresh":   digestOf(t, &proposalMsg{View: 9, Block: block, Sig: []byte{4}}),
-		"proposal-tc":      digestOf(t, &proposalMsg{View: 10, Block: block, Sig: []byte{4}, TC: tc}),
-		"proposal-nec":     digestOf(t, &proposalMsg{View: 10, Block: block, Sig: []byte{4}, NEC: nec}),
-		"request":          digestOf(t, &requestMsg{Kind: msgNERequest, To: common.Address{1}, TC: tc, Sig: []byte{5}}),
-		"request-hash":     c.requestHash(msgNERequest, common.Address{1}, tc).Hex(),
-		"safety":           digestOf(t, &safety{View: 9, HighestVoted: 8, Proposed: 7, HighQC: qc, LocalTip: tip, LastTC: tc, Voted: []common.Hash{blockHash}, NESent: []uint64{9}}),
-		"safety-no-tip-tc": digestOf(t, &safety{View: 9, HighestVoted: 8, Proposed: 7, HighQC: qc}),
+		"vote":              digestOf(t, &voteMsg{View: 7, BlockHash: blockHash, Sig: sign(types.MonadVoteHash(7, blockHash), 1)}),
+		"timeout-qc":        digestOf(t, &timeoutMsg{View: 8, QC: qc, LastQC: qc, Sig: sign(types.MonadTimeoutHash(genesis, 8, 0, 7), 1)}),
+		"timeout-tip":       digestOf(t, &timeoutMsg{View: 9, Tip: tip, TipVote: []byte{3}, LastTC: tc, Sig: sign(types.MonadTimeoutHash(genesis, 9, 9, 7), 1)}),
+		"ne":                digestOf(t, &neMsg{View: 9, QCView: 6, Sig: sign(types.MonadNEHash(genesis, 9, 6), 1)}),
+		"proposal-fresh":    digestOf(t, &proposalMsg{View: 9, Block: block, Sig: []byte{4}}),
+		"proposal-tc":       digestOf(t, &proposalMsg{View: 10, Block: block, Sig: []byte{4}, TC: tc}),
+		"proposal-nec":      digestOf(t, &proposalMsg{View: 10, Block: block, Sig: []byte{4}, NEC: nec}),
+		"proposal-bind-tc":  digestOf(t, &proposalMsg{View: 10, Block: block, Sig: []byte{4}, TC: tc, Bind: []byte{6}}),
+		"proposal-bind-nec": digestOf(t, &proposalMsg{View: 10, Block: block, Sig: []byte{4}, NEC: nec, Bind: []byte{6}}),
+		"request":           digestOf(t, &requestMsg{Kind: msgNERequest, To: common.Address{1}, TC: tc, Sig: []byte{5}}),
+		"request-hash":      c.requestHash(msgNERequest, common.Address{1}, tc).Hex(),
+		"safety":            digestOf(t, &safety{View: 9, HighestVoted: 8, Proposed: 7, HighQC: qc, LocalTip: tip, LastTC: tc, Voted: []common.Hash{blockHash}, NESent: []uint64{9}}),
+		"safety-no-tip-tc":  digestOf(t, &safety{View: 9, HighestVoted: 8, Proposed: 7, HighQC: qc}),
 	}
 	for k, v := range got {
 		want, ok := golden[k]
@@ -92,15 +94,17 @@ func TestGoldenMessages(t *testing.T) {
 }
 
 var golden = map[string]string{
-	"ne":               "len=71 keccak=0x72338226f0b5e1627a39409bc1db46265b4d0f01bbc9a1345ce1328d46421ce1",
-	"proposal-fresh":   "len=793 keccak=0x8948415145660ef27925dcf2f18d8d08ec8a35b6f94403236ad80e16368693fd",
-	"proposal-nec":     "len=999 keccak=0xe75f215a38ffa55eb74b757c38a8f9e696bd4e754c675b04c9a4f0924a0dabf3",
-	"proposal-tc":      "len=1251 keccak=0xc1d393529604ea3f4ebde41a4ca24c42daa8dff7a69f68fc146d6ecb5e7f3519",
-	"request":          "len=485 keccak=0x1441de89b54e0622952a73307eb88f700e053551db0369099d6d15e713d43cb0",
-	"request-hash":     "0xa990851dbd5f2a8acba39421439fd59f21ab8e7c639bb1dcbdb2df91f7bc54d0",
-	"safety":           "len=1734 keccak=0x06e31172cd513f8163781c36e69bcdcdbeb8bf932cb676207e25eb17c2d6595a",
-	"safety-no-tip-tc": "len=248 keccak=0x08394c7d8a86846e4c4657f12ae109cac7651f590e021cedf1b7afd717792c0c",
-	"timeout-qc":       "len=552 keccak=0xd12c0b6c97104e1b4b9f95fa9cd51e4089a8b0a7fb9730a032ea8f235fbb3b27",
-	"timeout-tip":      "len=1527 keccak=0xdd28fa2a70bee8dad8e5466f29a9e3f548d37b0fac1089d228986f55c4aa5c00",
-	"vote":             "len=103 keccak=0x365e1e9484a8c3b7b0463f4c4247efe7cb1422b8819e562b4ee61e64b11b2812",
+	"proposal-bind-nec": "len=1000 keccak=0x873a98645f45414b575fce5ef6f00271beccd2f12e68a77ba819de35ac78a35c",
+	"proposal-bind-tc":  "len=1252 keccak=0x6fdcc27c73bb43453f1b768ef57d8fb52a9948e9c3f729d7b340ca14b8d03ddb",
+	"ne":                "len=71 keccak=0x72338226f0b5e1627a39409bc1db46265b4d0f01bbc9a1345ce1328d46421ce1",
+	"proposal-fresh":    "len=793 keccak=0x8948415145660ef27925dcf2f18d8d08ec8a35b6f94403236ad80e16368693fd",
+	"proposal-nec":      "len=999 keccak=0xe75f215a38ffa55eb74b757c38a8f9e696bd4e754c675b04c9a4f0924a0dabf3",
+	"proposal-tc":       "len=1251 keccak=0xc1d393529604ea3f4ebde41a4ca24c42daa8dff7a69f68fc146d6ecb5e7f3519",
+	"request":           "len=485 keccak=0x1441de89b54e0622952a73307eb88f700e053551db0369099d6d15e713d43cb0",
+	"request-hash":      "0xa990851dbd5f2a8acba39421439fd59f21ab8e7c639bb1dcbdb2df91f7bc54d0",
+	"safety":            "len=1734 keccak=0x06e31172cd513f8163781c36e69bcdcdbeb8bf932cb676207e25eb17c2d6595a",
+	"safety-no-tip-tc":  "len=248 keccak=0x08394c7d8a86846e4c4657f12ae109cac7651f590e021cedf1b7afd717792c0c",
+	"timeout-qc":        "len=552 keccak=0xd12c0b6c97104e1b4b9f95fa9cd51e4089a8b0a7fb9730a032ea8f235fbb3b27",
+	"timeout-tip":       "len=1527 keccak=0xdd28fa2a70bee8dad8e5466f29a9e3f548d37b0fac1089d228986f55c4aa5c00",
+	"vote":              "len=103 keccak=0x365e1e9484a8c3b7b0463f4c4247efe7cb1422b8819e562b4ee61e64b11b2812",
 }

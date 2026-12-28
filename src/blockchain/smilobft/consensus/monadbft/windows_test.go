@@ -169,9 +169,16 @@ func (s *scene) blockBy(leader int, parent *types.Block, view uint64, qc *types.
 }
 
 func (s *scene) proposalBy(leader int, b *types.Block, view uint64, tc *types.MonadTC, nec *types.MonadNEC) *proposalMsg {
-	sig, err := crypto.Sign(types.MonadProposalID(b.Hash(), view).Bytes(), s.key(leader))
+	id := types.MonadProposalID(b.Hash(), view)
+	sig, err := crypto.Sign(id.Bytes(), s.key(leader))
 	require.NoError(s.t, err)
-	return &proposalMsg{View: view, Block: b, Sig: sig, TC: tc, NEC: nec}
+	p := &proposalMsg{View: view, Block: b, Sig: sig, TC: tc, NEC: nec}
+	if tc != nil || nec != nil { // the leader binds what it attaches
+		th, nh := types.MonadAttachmentHashes(tc, nec)
+		p.Bind, err = crypto.Sign(types.MonadBindHash(id, th, nh).Bytes(), s.key(leader))
+		require.NoError(s.t, err)
+	}
+	return p
 }
 
 func (s *scene) voteMsgs(view uint64, hash common.Hash, from ...int) []*voteMsg {

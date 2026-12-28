@@ -35,6 +35,7 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rlp"
 
+	"go-smilo/src/blockchain/smilobft/consensus/jevid"
 	"go-smilo/src/blockchain/smilobft/consensus/monadcert"
 	"go-smilo/src/blockchain/smilobft/consensus/relay"
 	"go-smilo/src/blockchain/smilobft/consensus/reproposal"
@@ -115,6 +116,9 @@ type Config struct {
 	// Certs makes and checks the BLS certificates of a chain with "bls-keys" (consensus/monadcert). Nil: the chain has lists of
 	// signatures, which the types check themselves, as the engine has since its first release.
 	Certs *monadcert.Certifier
+	// Evidence keeps what the core finds of validators which signed two things where one is allowed, or signed a proposal which does not
+	// hold (evidence.go). Nil: nothing is kept.
+	Evidence *jevid.Store
 }
 
 // safety is what is written to disk: what the validator promised.
@@ -135,6 +139,11 @@ type proposalMsg struct {
 	Sig   []byte
 	TC    *types.MonadTC  `rlp:"nil"`
 	NEC   *types.MonadNEC `rlp:"nil"`
+	// Bind is the signature of the leader over the proposal id and the hashes of the TC and the NEC (types.MonadBindHash): the signature of
+	// the proposal covers the id only, and a TC or an NEC which the leader did not sign proves nothing against it. A proposal which has
+	// one of them carries it, and one which has neither does not (nil, not empty). Trailing and optional, so a proposal without a TC and an NEC
+	// encodes as before.
+	Bind []byte `rlp:"optional"`
 }
 
 type voteMsg struct {
@@ -267,6 +276,19 @@ type Core struct {
 	expected map[common.Hash]uint64 // the blocks which a request which was passed on asks for, with the view of its TC
 	timer    *time.Timer
 	changed  chan struct{}
+
+	// evidence (evidence.go): the first proposal of each leader in a view, the first vote of each validator, the first QC of a view, the ids
+	// which were looked at, and the budgets of what is verified for them
+	props      map[propKey]*firstProp
+	ballots    map[uint64]map[common.Address]*ballot
+	qcs        map[uint64]*types.MonadQC
+	certDone   map[uint64]struct{}
+	sawID      map[common.Hash]struct{}
+	altChecks  map[checkKey]int
+	lateChecks map[checkKey]int
+	propChecks map[checkKey]int
+	badChecks  map[checkKey]int
+	faults     faultKit // the faults of a validator for the live tests (fault_on.go), nothing in a release build
 }
 
 // NewCore makes the core of a validator.
@@ -284,6 +306,9 @@ func NewCore(be Host, cfg Config) *Core {
 		asked: map[common.Hash]time.Time{}, served: map[servedKey]time.Time{}, reqs: map[reqKey]struct{}{}, wanted: map[common.Hash]struct{}{},
 		verified: map[common.Hash]struct{}{}, changed: make(chan struct{}),
 		gate: relay.New(relayAgain(cfg)), expected: map[common.Hash]uint64{}, pendFrom: map[common.Hash]common.Address{}, early: map[common.Hash][]earlyVote{},
+		props: map[propKey]*firstProp{}, ballots: map[uint64]map[common.Address]*ballot{}, qcs: map[uint64]*types.MonadQC{}, certDone: map[uint64]struct{}{},
+		sawID: map[common.Hash]struct{}{}, altChecks: map[checkKey]int{}, lateChecks: map[checkKey]int{}, propChecks: map[checkKey]int{}, badChecks: map[checkKey]int{},
+		faults: newFaultKit(),
 	}
 	if w, ok := be.(Windows); ok {
 		c.wins, c.dyn = w, true
@@ -767,6 +792,7 @@ func (c *Core) verifyTC(tc *types.MonadTC) error {
 		return err
 	}
 	c.remember(h)
+	c.noteTipLocked(tc.HighTip) // checked with the TC: its signature is its leader's
 	return nil
 }
 
@@ -784,6 +810,7 @@ func (c *Core) verifyTip(t *types.MonadTip) error {
 		return err
 	}
 	c.remember(h)
+	c.noteTipLocked(t)
 	return nil
 }
 
@@ -912,6 +939,10 @@ func (c *Core) sendLocked(to common.Address, code uint8, v interface{}) {
 }
 
 func (c *Core) broadcastLocked(code uint8, v interface{}) {
+	var ok bool
+	if v, ok = c.outgoing(code, v); !ok {
+		return
+	}
 	if err := c.be.Broadcast(encode(code, v)); err != nil {
 		c.logger.Trace("Broadcast failed", "err", err)
 	}
@@ -987,12 +1018,14 @@ func (c *Core) incrementLocked(certView uint64, tc *types.MonadTC) {
 			delete(c.reqs, k)
 		}
 	}
+	c.pruneEvidenceLocked(c.view)
 	c.armTimerLocked()
 	c.notifyLocked()
 }
 
 // processQCLocked takes a QC which has been verified: it moves the high QC, the head, the commits and the view.
 func (c *Core) processQCLocked(qc *types.MonadQC, hint common.Address) {
+	c.sawQCLocked(qc) // before the branch is judged: a QC of a branch which was left is the very one to compare
 	// the validators of a block are the ones its own branch says: a quorum of validators which were voted out of the final chain can certify a
 	// block of a branch which forked before the vote, and it must not become the high QC
 	if c.dyn && qc.View > 0 && !c.wins.Descends(qc.BlockHash) {
@@ -1090,70 +1123,53 @@ func (c *Core) OnHead(head *types.Block) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Proposals.
 
-func isFresh(p *proposalMsg, e *types.MonadExtra) bool {
-	return e.QC.View+1 == p.View || p.NEC != nil || (p.TC != nil && p.TC.HighQC != nil)
-}
+func isFresh(p *proposalMsg, e *types.MonadExtra) bool { return freshShape(e, p.View, p.TC, p.NEC) }
 
 // tipOf is the tip of a fresh proposal: without the TC when it has an NEC, with a TC which has a high QC otherwise.
 func tipOf(p *proposalMsg) *types.MonadTip {
-	t := &types.MonadTip{Header: p.Block.Header(), View: p.View, Sig: p.Sig}
-	switch {
-	case p.NEC != nil:
-		t.NEC = p.NEC
-	case p.TC != nil && p.TC.HighQC != nil:
-		t.TC = p.TC
-	}
-	return t
+	return freshTip(p.Block.Header(), p.View, p.Sig, p.TC, p.NEC)
 }
 
-// validProposalLocked is ValidProposal, without the execution of the block.
+// validProposalLocked is ValidProposal, without the execution of the block: the signature of the leader, the Bind of a proposal which has a
+// TC or an NEC, and then the rules of proposalRules. The error of a rule is the second return value: a proposal which was signed and bound
+// by its leader and does not hold is what evidence is made of.
 func (c *Core) validProposalLocked(p *proposalMsg, e *types.MonadExtra, lead common.Address) error {
 	hash := p.Block.Hash()
-	if signer, err := types.JolteonRecover(types.MonadProposalID(hash, p.View), p.Sig); err != nil || signer != lead {
+	id := types.MonadProposalID(hash, p.View)
+	if signer, err := types.JolteonRecover(id, p.Sig); err != nil || signer != lead {
 		return errors.New("not signed by the leader of its view")
 	}
-	if p.View < e.BlockView || p.View <= e.QC.View {
-		return errors.New("view below the block view or the QC view")
-	}
-	if e.QC.BlockHash != p.Block.ParentHash() {
-		return errors.New("the QC is not the parent's")
-	}
-	if err := c.verifyQC(e.QC); err != nil {
-		return err
-	}
-	if p.TC != nil {
-		if err := c.verifyTC(p.TC); err != nil {
-			return err
+	if p.TC != nil || p.NEC != nil {
+		th, nh := types.MonadAttachmentHashes(p.TC, p.NEC)
+		if signer, err := types.JolteonRecover(types.MonadBindHash(id, th, nh), p.Bind); err != nil || signer != lead {
+			return errors.New("the TC and the NEC of the proposal are not bound by its leader")
 		}
+	} else if p.Bind != nil {
+		return errors.New("a Bind on a proposal which has no TC and no NEC")
 	}
-	if p.NEC != nil {
-		// the block of a proposal with an NEC extends the parent of the tip, and carries the QC of the tip: the window of the NEC
-		if err := c.chain.VerifyNECAfter(p.NEC, p.Block.ParentHash()); err != nil {
-			c.askUnknown(err, []common.Hash{p.Block.ParentHash()})
-			return err
-		}
-	}
-	if e.QC.View+1 == p.View && (p.TC != nil || p.NEC != nil) {
-		return errors.New("a proposal after the QC of the view before has no TC and no NEC")
-	}
-	if isFresh(p, e) {
-		return c.verifyTip(tipOf(p))
-	}
-	if p.View <= e.BlockView || p.TC == nil || p.View != p.TC.View+1 || p.TC.HighTip == nil {
-		return errors.New("a proposal again which does not follow a TC with a high tip")
-	}
-	if p.TC.HighTip.Header.Hash() != hash {
-		return errors.New("not the block of the high tip")
+	if err := proposalRules(c, p.Block.Header(), p.View, p.Sig, e, p.TC, p.NEC); err != nil {
+		return ruleError{err}
 	}
 	return nil
 }
 
+// ruleError is a rule of a proposal which does not hold, for a proposal whose leader signed it (and its Bind): the evidence of a bad proposal.
+type ruleError struct{ error }
+
+func (r ruleError) Unwrap() error { return r.error }
+
 func (c *Core) onProposalLocked(from common.Address, p *proposalMsg) error {
-	if p.View < c.view || p.View > c.view+maxAhead {
+	if p.View+evidenceViews < c.view || p.View > c.view+maxAhead {
 		return nil
 	}
 	_, e, ok := blockView(p.Block)
 	if !ok || e == nil || p.Block.NumberU64() == 0 {
+		return nil
+	}
+	// a second proposal of a view is compared before the checks which drop it: the view may have moved, the parent may not be known yet, the
+	// sender may not be the leader (the signature is)
+	c.sawProposalLocked(from, p, e)
+	if p.View < c.view {
 		return nil
 	}
 	id := types.MonadProposalID(p.Block.Hash(), p.View)
@@ -1176,6 +1192,10 @@ func (c *Core) onProposalLocked(from common.Address, p *proposalMsg) error {
 		return nil
 	}
 	if err := c.validProposalLocked(p, e, lead); err != nil {
+		var rule ruleError
+		if errors.As(err, &rule) {
+			c.sawBadProposalLocked(from, p, lead, rule.error)
+		}
 		c.logger.Debug("A proposal which is not valid", "view", p.View, "err", err)
 		return fmt.Errorf("monadbft: a proposal which is not valid: %w", err)
 	}
@@ -1250,10 +1270,14 @@ func (c *Core) handleProposalLocked(from common.Address, p *proposalMsg, e *type
 		c.logger.Warn("No vote: it cannot be signed", "view", c.view, "err", err)
 		return
 	}
+	prevTip, prevVoted, prevList := c.localTip, c.highestVoted, c.voted
 	c.localTip = tip
 	c.highestVoted = c.view
-	c.voted = append(c.voted, types.MonadProposalID(tip.Header.Hash(), c.view))
+	c.voted = append(c.voted[:len(c.voted):len(c.voted)], types.MonadProposalID(tip.Header.Hash(), c.view))
 	if err := c.persistLocked(); err != nil {
+		// what was not saved is not kept: the timeout of this view would sign a vote for this tip (its TipVote) from memory, and after a
+		// restart the validator, which has no record of it, could vote for another block of the view: two votes, which are evidence
+		c.localTip, c.highestVoted, c.voted = prevTip, prevVoted, prevList
 		c.logger.Error("Safety data not saved, no vote", "err", err)
 		return
 	}
@@ -1344,6 +1368,10 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) error {
 		c.passVoteLocked(v)
 		return nil
 	}
+	if v.View <= c.highQC.View {
+		// the view has its QC: a vote which is not counted any more is compared with the first one of its validator
+		c.secondVoteLocked(from, v, w, true)
+	}
 	if v.View < c.view || v.View > c.view+maxAhead || v.View <= c.highQC.View {
 		return nil
 	}
@@ -1352,6 +1380,7 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) error {
 		return fmt.Errorf("monadbft: a vote which is not the sender's")
 	}
 	if _, dup := c.voters[v.View][v.Signer]; dup && c.bls() {
+		c.secondVoteLocked(from, v, w, false) // the vote of this validator was counted: a vote for another block is the fault
 		return nil
 	}
 	if c.bls() && !w.Has(v.Signer) {
@@ -1361,6 +1390,7 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) error {
 	if err != nil || !c.isAuthor(signer, from) || !w.Has(signer) {
 		return fmt.Errorf("monadbft: a vote which is not the sender's")
 	}
+	c.noteVoteLocked(signer, v.View, v.BlockHash, v.Sig) // the first vote of the validator in the view, or a second one for another block
 	if _, dup := c.voters[v.View][signer]; dup {
 		return nil
 	}
@@ -1503,11 +1533,19 @@ func (c *Core) Propose(b *types.Block) error {
 }
 
 func (c *Core) broadcastProposalLocked(b *types.Block, tc *types.MonadTC, nec *types.MonadNEC) error {
-	sig, err := c.be.Sign(types.MonadProposalID(b.Hash(), c.view))
+	id := types.MonadProposalID(b.Hash(), c.view)
+	sig, err := c.be.Sign(id)
 	if err != nil {
 		return err
 	}
 	p := &proposalMsg{View: c.view, Block: b, Sig: sig, TC: tc, NEC: nec}
+	if tc != nil || nec != nil {
+		// both signatures are made before the proposal is written to disk: a proposal is not sent without the Bind which makes the TC and the NEC its own
+		th, nh := types.MonadAttachmentHashes(tc, nec)
+		if p.Bind, err = c.be.Sign(types.MonadBindHash(id, th, nh)); err != nil {
+			return err
+		}
+	}
 	c.proposed = c.view
 	c.need = nil
 	if err := c.persistLocked(); err != nil {
@@ -1868,6 +1906,10 @@ func (c *Core) onTimeoutMsgLocked(from common.Address, m *timeoutMsg) error {
 		return err
 	}
 	c.passOnLocked(signer, msgTimeout, m.View)
+	if m.Tip != nil {
+		// the TipVote is a vote in the view of the timeout, which validTimeoutLocked checked: it is compared with the vote the validator gave
+		c.noteVoteLocked(signer, m.View, m.Tip.Header.Hash(), m.TipVote)
+	}
 	if old := c.timeouts[m.View][signer]; old != nil {
 		return nil // with a relay the signer is known only now
 	}

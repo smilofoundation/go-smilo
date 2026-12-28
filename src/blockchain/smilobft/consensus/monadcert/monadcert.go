@@ -280,6 +280,19 @@ func (c *Certifier) VerifyQC(qc *types.MonadQC) error {
 	return nil
 }
 
+// QCSigners are the validators of the bitmap of a QC which VerifyQC accepted (it does not check the signature again).
+func (c *Certifier) QCSigners(qc *types.MonadQC) ([]common.Address, error) {
+	idx, err := blscert.Signers(len(c.vals), qc.Signers)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", types.ErrInvalidMonadQC, err)
+	}
+	out := make([]common.Address, 0, len(idx))
+	for _, i := range idx {
+		out = append(out, c.vals[i])
+	}
+	return out, nil
+}
+
 // VerifyNEC checks the signatures of an NEC, in the BLS form.
 func (c *Certifier) VerifyNEC(n *types.MonadNEC) error {
 	if n == nil || len(n.Sigs) != 0 || n.Agg == nil || n.Signers == nil {

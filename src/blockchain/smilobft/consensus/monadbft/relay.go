@@ -109,6 +109,7 @@ func (c *Core) passVoteLocked(v *voteMsg) {
 // sendVoteLocked sends the vote of this validator to the leader of its view and to the one of the next, which counts it. With a
 // relay the leader of the next view gets it through the peers when it is not one.
 func (c *Core) sendVoteLocked(v *voteMsg) {
+	c.extraVoteLocked(v)
 	// the leader of the view of the vote is the one of the block which is voted for, the leader of the next view the one of a block which
 	// extends it with the QC of the votes
 	cur, next := c.leader(v.View), c.leader(v.View+1)

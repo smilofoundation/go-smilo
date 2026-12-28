@@ -101,9 +101,9 @@ func TestChainedEngineModules(t *testing.T) {
 				t.Errorf("module %q has no %s", engine, m)
 			}
 		}
-		// the evidence is the one of the engines which keep it (not MonadBFT yet)
-		if has, want := strings.Contains(js, engine+"_getEvidence'"), engine != "monadbft"; has != want {
-			t.Errorf("module %q, getEvidence: %v", engine, has)
+		// every engine of this family keeps evidence
+		if !strings.Contains(js, engine+"_getEvidence'") {
+			t.Errorf("module %q, getEvidence: none", engine)
 		}
 	}
 }

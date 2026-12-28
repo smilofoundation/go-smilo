@@ -34,6 +34,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/hotstuff/blscert"
+	"go-smilo/src/blockchain/smilobft/consensus/jevid"
 	"go-smilo/src/blockchain/smilobft/consensus/jvals"
 	"go-smilo/src/blockchain/smilobft/consensus/misc"
 	"go-smilo/src/blockchain/smilobft/consensus/misc/eip1559"
@@ -98,6 +99,9 @@ type Backend struct {
 	db      ethdb.Database
 	dir     string // the directory of the safety file, "" keeps the data in memory
 	logger  log.Logger
+	// evidence is what the core found of validators which signed two things where one is allowed or signed a proposal which does not
+	// hold (evidence.go); nil without a database.
+	evidence *jevid.Store
 	// chainID and blsKey are the chain id and the BLS key of the node, which a chain with "bls-keys" needs (WithBLS).
 	chainID *big.Int
 	blsKey  blst.SecretKey
@@ -147,6 +151,9 @@ func New(config *params.MonadBFTConfig, key *ecdsa.PrivateKey, db ethdb.Database
 	}
 	for _, o := range options {
 		o(b)
+	}
+	if db != nil {
+		b.evidence = jevid.NewStore(db, []byte("monadbft-evidence"), b.logger)
 	}
 	if len(config.BLSKeys) > 0 {
 		if b.chainID == nil {
@@ -598,7 +605,7 @@ func (b *Backend) begin(head *types.Block, host Host) error {
 	b.done = make(chan struct{})
 	b.queues = map[common.Address]chan []byte{}
 	b.qmu.Unlock()
-	cfg := Config{BlockPeriod: time.Duration(b.period) * time.Second, RoundTimeout: b.timeout, Relay: b.config.Relay}
+	cfg := Config{BlockPeriod: time.Duration(b.period) * time.Second, RoundTimeout: b.timeout, Relay: b.config.Relay, Evidence: b.evidence}
 	if len(b.config.BLSKeys) > 0 {
 		var certs *monadcert.Certifier
 		var err error
@@ -653,6 +660,9 @@ func (b *Backend) Stop() error {
 	if done != nil {
 		close(done)
 		b.wg.Wait()
+	}
+	if b.evidence != nil {
+		b.evidence.Close()
 	}
 	return nil
 }

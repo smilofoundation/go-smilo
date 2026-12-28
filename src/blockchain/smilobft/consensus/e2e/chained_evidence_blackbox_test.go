@@ -35,6 +35,8 @@ func TestChainedEquivocationEvidence(t *testing.T) {
 		{"jolteon", "JOLTEON_FAULT=equivocate", writeJolteonGenesis, "Jolteon: fault, second proposal", jevid.Sealed},
 		{"chainedhotstuff", "HOTSTUFF_FAULT=equivocate", writeChainedHotStuffGenesis, "Chained HotStuff: fault, second proposal", jevid.Sealed},
 		{"fasthotstuff", "FASTHOTSTUFF_FAULT=equivocate", writeFastHotStuffGenesis, "Fast-HotStuff: fault, second proposal", fastSealed},
+		// MonadBFT: the proof is the signature on the proposal id (the seal does not tell a proposal from a block which was only sealed)
+		{"monadbft", "MONADBFT_FAULT=equivocate", writeMonadGenesis, "MonadBFT: fault, second proposal", nil},
 	}
 	for _, e := range engines {
 		e := e
@@ -94,6 +96,10 @@ func TestChainedEquivocationEvidence(t *testing.T) {
 					if ev.Kind != jevid.KindProposal {
 						continue
 					}
+					if e.sealed == nil {
+						requireMonadProposalProof(t, ev, nw.nodes[0].address)
+						continue
+					}
 					// the proof stands on its own: two headers of one round, each sealed by node 0, with different seals
 					var seals [2]string
 					for k := 0; k < 2; k++ {
@@ -118,6 +124,21 @@ func TestChainedEquivocationEvidence(t *testing.T) {
 				require.NotContains(t, string(other), ": fault, ", "an honest node ran a fault")
 			}
 		})
+	}
+}
+
+// requireMonadProposalProof: the proof of a second proposal of MonadBFT stands on its own: two headers, each with a signature of node 0 on
+// the proposal id (the hash of the block and the view) of the evidence, and the two blocks differ.
+func requireMonadProposalProof(t *testing.T, ev *jevid.Evidence, who common.Address) {
+	t.Helper()
+	require.NotEqual(t, ev.Hashes[0], ev.Hashes[1])
+	for k := 0; k < 2; k++ {
+		var h types.Header
+		require.NoError(t, rlp.DecodeBytes(ev.Headers[k], &h))
+		require.Equal(t, ev.Hashes[k], h.Hash())
+		signer, err := types.JolteonRecover(types.MonadProposalID(h.Hash(), ev.Round), ev.Sigs[k])
+		require.NoError(t, err)
+		assert.Equal(t, who, signer)
 	}
 }
 
@@ -231,5 +252,88 @@ func requireNoEvidence(t *testing.T, engine string, nodes []*node) {
 		var all []*jevid.Evidence
 		require.NoError(t, n.client.Call(&all, engine+"_getEvidence"))
 		require.Empty(t, all, "node %d keeps evidence on a chain where nobody is faulty", i)
+	}
+}
+
+// Node 0 runs a geth (tag faulty) whose leader sends, in place of its proposal, the same block with a TC (or an NEC) which does not hold,
+// and binds it with its signature. The three others refuse the proposal, keep the proof of a bad proposal, show it over RPC, name only node
+// 0, and the chain goes on by the timeouts and the other leaders (every fourth view is node 0's).
+func TestMonadBFTBadProposalEvidence(t *testing.T) {
+	for _, fault := range []string{"badtc", "badnec"} {
+		fault := fault
+		t.Run(fault, func(t *testing.T) {
+			nw := newNetwork(t)
+			faulty := filepath.Join(nw.dir, "geth-faulty")
+			cmd := exec.Command("go", "build", "-tags", "faulty", "-o", faulty, "./src/blockchain/smilobft/cmd/geth")
+			cmd.Dir = nw.root
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, string(out))
+			nw.nodeGeth = func(i int) string {
+				if i == 0 {
+					return faulty
+				}
+				return ""
+			}
+			nw.nodeEnv = func(i int) []string {
+				if i == 0 {
+					return []string{"MONADBFT_FAULT=" + fault}
+				}
+				return nil
+			}
+			nw.startValidators(writeMonadGenesis(t, nw.dir, nw.nodes), "eth,net,web3,personal,monadbft,admin")
+			for i, n := range nw.nodes {
+				for _, other := range nw.nodes[i+1:] {
+					connectPeer(t, n, other)
+				}
+			}
+			honest := nw.nodes[1:]
+			eventually(t, 3*time.Minute, "every honest node keeps a proof of a bad proposal", func() error {
+				for i, n := range honest {
+					var all []*jevid.Evidence
+					if err := n.client.Call(&all, "monadbft_getEvidence"); err != nil {
+						return err
+					}
+					found := false
+					for _, ev := range all {
+						found = found || ev.Kind == jevid.KindBadProposal
+					}
+					if !found {
+						return fmt.Errorf("node %d has %d pieces and no bad proposal", i+1, len(all))
+					}
+				}
+				return nil
+			})
+			head, err := blockNumber(honest[0].client)
+			require.NoError(t, err)
+			waitForBlockWithin(t, honest, head+8, 3*time.Minute)
+
+			for i, n := range honest {
+				var all []*jevid.Evidence
+				require.NoError(t, n.client.Call(&all, "monadbft_getEvidence"))
+				require.NotEmpty(t, all)
+				for _, ev := range all {
+					require.Equal(t, []string{nw.nodes[0].address.Hex()}, hexes(ev.Validators), "node %d: %s of view %d names an honest validator", i+1, ev.Kind, ev.Round)
+					require.Equal(t, jevid.KindBadProposal, ev.Kind, "node %d: the only fault is a bad proposal", i+1)
+					// the proof is one header of the view, with the signature of node 0 on its proposal id and its Bind over what it carries
+					var h types.Header
+					require.NoError(t, rlp.DecodeBytes(ev.Headers[0], &h))
+					require.Equal(t, ev.Hashes[0], h.Hash())
+					signer, err := types.JolteonRecover(types.MonadProposalID(h.Hash(), ev.Round), ev.Sigs[0])
+					require.NoError(t, err)
+					assert.Equal(t, nw.nodes[0].address, signer)
+					assert.NotEmpty(t, ev.Sigs[1], "the Bind")
+					assert.True(t, len(ev.QCs[0]) > 0 || len(ev.QCs[1]) > 0, "the TC or the NEC which does not hold")
+				}
+			}
+			log, err := os.ReadFile(filepath.Join(nw.nodes[0].dir, "geth.log"))
+			require.NoError(t, err)
+			want := map[string]string{"badtc": "a proposal with a TC which does not hold", "badnec": "a proposal with an NEC which does not hold"}[fault]
+			require.Contains(t, string(log), "MonadBFT: fault, "+want, "the fault did nothing")
+			for _, n := range honest {
+				other, err := os.ReadFile(filepath.Join(n.dir, "geth.log"))
+				require.NoError(t, err)
+				require.NotContains(t, string(other), ": fault, ", "an honest node ran a fault")
+			}
+		})
 	}
 }
