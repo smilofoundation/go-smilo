@@ -490,28 +490,35 @@ func TestReputationEvidenceOfTheDrawnLeader(t *testing.T) {
 	store := newStore()
 	s.c.cfg.Evidence = store
 	s.h.hosts[0].noVerify = true
-	g := s.qc(s.h.genesis, 0)
-	var drawn, other int
-	for r := uint64(1); r < 100; r++ {
-		a, _ := s.rec.LeaderAfter(s.h.genesis.Hash(), 1)
-		drawn = s.index(a)
-		break
+	// after four blocks of validator 1 it weighs 10 and the others 1: a round where the drawn leader is not the rotation's (the schedule
+	// and the rotation are the same on the genesis, so a test there says nothing of the leader of the evidence)
+	tip := s.chainBy(1, 4)
+	qc := s.qc(tip, 4, 0, 1, 2)
+	var round uint64
+	var drawn, rotation int
+	for r := uint64(5); r < 200; r++ {
+		a, ok := s.rec.LeaderAfter(tip.Hash(), r)
+		require.True(t, ok)
+		if d := s.index(a); d != 0 && d != int((r/2)%4) && int((r/2)%4) != 0 {
+			round, drawn, rotation = r, d, int((r/2)%4)
+			break
+		}
 	}
-	other = (drawn + 1) % 4
-	if other == 0 {
-		other = (drawn + 2) % 4
+	require.NotZero(t, round)
+	var tc *types.JolteonTC // the round after the QC needs none, a later one needs the TC of the round before
+	if round > 5 {
+		tc = s.tc(round-1, qc, map[int]uint64{0: 4, 1: 4, 2: 4, 3: 4})
 	}
-	// round 1 on the genesis: no TC needed
-	s.send(s.h.addrs[drawn], msgProposal, s.blockBy(drawn, s.h.genesis, 1, g, nil))
-	s.send(s.h.addrs[drawn], msgProposal, s.blockBy(drawn, s.h.genesis, 1, g, nil, 1))
+	s.send(s.h.addrs[drawn], msgProposal, s.blockBy(drawn, tip, round, qc, tc))
+	s.send(s.h.addrs[drawn], msgProposal, s.blockBy(drawn, tip, round, qc, tc, 1))
 	all := s.kept(store)
 	require.Len(t, all, 1, "two proposals of the drawn leader")
 	assert.Equal(t, []common.Address{s.h.addrs[drawn]}, all[0].Validators)
-	// a validator which is not the drawn leader of round 1: nothing is kept
+	// the rotation leader of that round is not the leader: two proposals of it are nobody's fault
 	store2 := newStore()
 	s.c.cfg.Evidence = store2
-	s.send(s.h.addrs[other], msgProposal, s.blockBy(other, s.h.genesis, 1, g, nil, 5))
-	s.send(s.h.addrs[other], msgProposal, s.blockBy(other, s.h.genesis, 1, g, nil, 6))
+	s.send(s.h.addrs[rotation], msgProposal, s.blockBy(rotation, tip, round, qc, tc, 5))
+	s.send(s.h.addrs[rotation], msgProposal, s.blockBy(rotation, tip, round, qc, tc, 6))
 	assert.Empty(t, store2.All())
 }
 
