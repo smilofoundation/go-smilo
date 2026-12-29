@@ -15,6 +15,7 @@ import (
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/jcert"
+	"go-smilo/src/blockchain/smilobft/consensus/jevid"
 	"go-smilo/src/blockchain/smilobft/consensus/jvals"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/params"
@@ -135,32 +136,31 @@ func TestReputationFixedChainHeaders(t *testing.T) {
 // A header which is checked with its predecessors in a batch, before they are in the chain, gets the leader the chain gives: the
 // walk of the window reads the batch first.
 func TestReputationBatchOfHeadersAgrees(t *testing.T) {
-	n := newVoteNetWith(t, false, false, repOf(12))
-	attachModel(n, 12)
-	dead := map[common.Address]bool{n.vals[3]: true}
-	parent, round := n.genesis, uint64(0)
-	var headers []*types.Header
-	for i := 0; i < 50; i++ {
-		b := n.nextBlock(t, parent, round, dead)
-		require.NoError(t, n.insert(b))
-		headers = append(headers, b.Header())
-		parent, round = b, roundOfBlock(t, b)
-	}
-	for i := 12; i < len(headers); i++ {
-		batch := headers[i-12 : i] // the 12 before it: all of the window that is not an old header of the chain
-		hide := map[common.Hash]bool{}
-		for _, h := range batch {
-			hide[h.Hash()] = true
+	for _, voting := range []bool{false, true} {
+		n := newVoteNetWith(t, voting, false, repOf(12))
+		attachModel(n, 12)
+		dead := map[common.Address]bool{n.vals[3]: true}
+		parent, round := n.genesis, uint64(0)
+		var headers []*types.Header
+		for i := 0; i < 50; i++ {
+			b := n.nextBlock(t, parent, round, dead)
+			require.NoError(t, n.insert(b))
+			headers = append(headers, b.Header())
+			parent, round = b, roundOfBlock(t, b)
 		}
-		// the engine of another node which has none of them in the database but the genesis and what is before the batch
-		fresh := &hidingChain{ChainReader: n.chain, hide: hide}
-		fresh.b = n.b
-		b := n.b
-		b.repOnce, b.rep = sync.Once{}, nil // a reader which has read nothing
-		err := b.verifyHeader(fresh, headers[i], batch)
-		if i >= 12 && headers[i].Number.Uint64() > 12 {
+		for i := 12; i < len(headers); i++ {
+			batch := headers[i-12 : i] // the 12 before it: all of the window that is not an old header of the chain
+			hide := map[common.Hash]bool{}
+			for _, h := range batch {
+				hide[h.Hash()] = true
+			}
+			// the engine of another node which has none of them in the database but the genesis and what is before the batch
+			fresh := &hidingChain{ChainReader: n.chain, hide: hide}
+			fresh.b = n.b
+			b := n.b
+			b.repOnce, b.rep = sync.Once{}, nil // a reader which has read nothing
 			// the walk goes back to the anchor and 12 more: the headers before the batch are in the chain, those of the batch are given
-			require.NoError(t, err, "header %d", headers[i].Number)
+			require.NoError(t, b.verifyHeader(fresh, headers[i], batch), "voting %v, header %d", voting, headers[i].Number)
 		}
 	}
 }
@@ -469,28 +469,36 @@ func TestReputationEvidenceOfTheDrawnLeader(t *testing.T) {
 	store := newStore()
 	s.c.cfg.Evidence = store
 	s.h.hosts[0].noVerify = true
-	g := s.qc(s.h.genesis, 0)
-	var drawn, other int
-	for r := uint64(1); r < 100; r++ {
-		a, _ := s.rec.LeaderAfter(s.h.genesis.Hash(), 1)
-		drawn = s.index(a)
-		break
+	// after four blocks of validator 1 it weighs 10 and the others 1: a round where the drawn leader is not the rotation's (the schedule
+	// and the rotation are the same on the genesis, so a test there says nothing of the leader of the evidence)
+	tip := s.chainBy(1, 4)
+	qc := s.qc(tip, 4, 0, 1, 2)
+	var round uint64
+	var drawn int
+	for r := uint64(5); r < 200; r++ {
+		a, ok := s.rec.LeaderAfter(tip.Hash(), r)
+		require.True(t, ok)
+		if d := s.index(a); d != 0 && d != int(r%4) && int(r%4) != 0 {
+			round, drawn = r, d
+			break
+		}
 	}
-	other = (drawn + 1) % 4
-	if other == 0 {
-		other = (drawn + 2) % 4
+	require.NotZero(t, round)
+	rotation := int(round % 4)
+	var tc *types.FastHotStuffTC // the round after the QC needs none, a later one needs the TC of the round before
+	if round > 5 {
+		tc = s.tc(round-1, qc, map[int]uint64{0: 4, 1: 4, 2: 4, 3: 4})
 	}
-	// round 1 on the genesis: no TC needed
-	s.send(s.h.addrs[drawn], msgProposal, s.blockBy(drawn, s.h.genesis, 1, g, nil))
-	s.send(s.h.addrs[drawn], msgProposal, s.blockBy(drawn, s.h.genesis, 1, g, nil, 1))
+	s.send(s.h.addrs[drawn], msgProposal, s.blockBy(drawn, tip, round, qc, tc))
+	s.send(s.h.addrs[drawn], msgProposal, s.blockBy(drawn, tip, round, qc, tc, 1))
 	all := s.kept(store)
 	require.Len(t, all, 1, "two proposals of the drawn leader")
 	assert.Equal(t, []common.Address{s.h.addrs[drawn]}, all[0].Validators)
-	// a validator which is not the drawn leader of round 1: nothing is kept
+	// the rotation leader of that round is not the leader: two proposals of it are nobody's fault
 	store2 := newStore()
 	s.c.cfg.Evidence = store2
-	s.send(s.h.addrs[other], msgProposal, s.blockBy(other, s.h.genesis, 1, g, nil, 5))
-	s.send(s.h.addrs[other], msgProposal, s.blockBy(other, s.h.genesis, 1, g, nil, 6))
+	s.send(s.h.addrs[rotation], msgProposal, s.blockBy(rotation, tip, round, qc, tc, 5))
+	s.send(s.h.addrs[rotation], msgProposal, s.blockBy(rotation, tip, round, qc, tc, 6))
 	assert.Empty(t, store2.All())
 }
 
@@ -600,4 +608,94 @@ func TestReputationJunkDoesNotWait(t *testing.T) {
 	s.c.mu.Unlock()
 	assert.Zero(t, unchecked, "no proposal of a key which is no validator waits")
 	assert.Zero(t, early, "no vote which is not a validator's waits")
+}
+
+// The first timeout of a round goes to the leader of the next round which the schedule gives after the block of the high QC, not to the
+// rotation's. Blocks by validator 1 make it the validator with the weight 10; a chain length whose next leader is not the rotation's (and
+// not this validator) is looked for, and the round is the one right after the QC (a later one goes to all).
+func TestReputationFirstTimeoutGoesToTheScheduledLeader(t *testing.T) {
+	for n := 4; n < 40; n++ {
+		s := newSceneRep(t, 4, 12)
+		tip := s.chainBy(1, n)
+		round := uint64(n) + 1
+		want, ok := s.rec.LeaderAfter(tip.Hash(), round+1)
+		require.True(t, ok)
+		if d := s.index(want); d == 0 || d == int((round+1)%4) {
+			continue
+		}
+		s.c.mu.Lock()
+		s.c.qcHigh = s.qc(tip, uint64(n), 0, 1, 2)
+		s.c.round = round
+		s.c.mu.Unlock()
+		s.c.onTimer(round)
+		first := s.rec.take(msgTimeout)
+		require.Len(t, first, 1)
+		assert.Equal(t, want, first[0].to, "the first timeout goes to the leader the schedule gives for the next round")
+		return
+	}
+	t.Fatal("no chain length gives a next leader which is not the rotation's")
+}
+
+// A proposal whose QC is not the one of its parent is a bad proposal, and the evidence names the drawn leader (the rotation leader of the
+// round is not the one, and the evidence is the same function of the parent's headers as the rule of the header).
+func TestReputationBadProposalNamesTheDrawnLeader(t *testing.T) {
+	s := newSceneRep(t, 4, 12)
+	store := newStore()
+	s.c.cfg.Evidence = store
+	s.h.hosts[0].noVerify = true
+	tip := s.chainBy(1, 4)
+	older := s.h.hosts[0].GetBlock(tip.ParentHash()) // the block 3
+	var round uint64
+	var drawn int
+	for r := uint64(6); r < 200; r++ {
+		x, ok := s.rec.LeaderAfter(tip.Hash(), r)
+		require.True(t, ok)
+		if i := s.index(x); i != 0 && i != int(r%4) && int(r%4) != 0 {
+			round, drawn = r, i
+			break
+		}
+	}
+	require.NotZero(t, round)
+	s.c.mu.Lock()
+	s.c.round = round
+	s.c.mu.Unlock()
+	// the QC is the one of the block 3, the parent is the block 4
+	s.send(s.h.addrs[drawn], msgProposal, s.blockBy(drawn, tip, round, s.qc(older, 3, 0, 1, 2), nil))
+	all := s.kept(store)
+	require.Len(t, all, 1)
+	assert.Equal(t, jevid.KindBadProposal, all[0].Kind)
+	assert.Equal(t, []common.Address{s.h.addrs[drawn]}, all[0].Validators)
+	// the rotation leader of the round is no leader: the same proposal of it is nobody's fault
+	store2 := newStore()
+	s.c.cfg.Evidence = store2
+	rotation := int(round % 4)
+	s.send(s.h.addrs[rotation], msgProposal, s.blockBy(rotation, tip, round, s.qc(older, 3, 0, 1, 2), nil))
+	assert.Empty(t, store2.All())
+}
+
+// The reputation with BLS aggregate certificates, and with the relay, on networks of four: every block is by the leader of the model.
+func TestReputationNetworkWithBLSAndRelay(t *testing.T) {
+	for _, form := range []string{"bls", "relay"} {
+		form := form
+		t.Run(form, func(t *testing.T) {
+			h := newNetworkWith(t, 4, form == "bls", func(c *params.FastHotStuffConfig) {
+				repOf(12)(c)
+				c.Relay = form == "relay"
+			})
+			for _, f := range h.hosts {
+				f.start(t)
+			}
+			waitFor(t, "25 blocks", 90*time.Second, func() bool { return h.hosts[0].FinalizedNumber() >= 25 })
+			f := h.hosts[0]
+			byNumber := map[uint64]*types.Block{}
+			for b := f.headBlock(); b.NumberU64() > 0; b = f.GetBlock(b.ParentHash()) {
+				byNumber[b.NumberU64()] = b
+			}
+			for i := uint64(1); i <= 25; i++ {
+				b := byNumber[i]
+				want := modelLeader(func(k uint64) *types.Header { return byNumber[k].Header() }, 12, i-1, h.addrs, roundOfBlock(t, b))
+				assert.Equal(t, want, b.Coinbase(), "block %d", i)
+			}
+		})
+	}
 }
