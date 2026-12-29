@@ -97,6 +97,19 @@ func (s stubChain) GetHeaderByNumber(number uint64) *types.Header {
 	return nil
 }
 
+// ReputationOn and LeaderAfter are the Leaders of the host: the leader reputation of its engine, over the blocks it has.
+func (f *fakeHost) ReputationOn() bool { return f.b.repCfg != nil }
+
+func (f *fakeHost) LeaderAfter(parent common.Hash, round uint64) (common.Address, bool) {
+	f.mu.Lock()
+	blk := f.blocks[parent]
+	f.mu.Unlock()
+	if blk == nil {
+		return common.Address{}, false
+	}
+	return f.b.repLeader(stubChain{h: f}, blk.Header(), f.b.fixedID, f.h.addrs, round, nil)
+}
+
 func (f *fakeHost) Address() common.Address      { return f.addr }
 func (f *fakeHost) Validators() []common.Address { return f.h.addrs }
 func (f *fakeHost) Genesis() common.Hash         { return f.h.genesis.Hash() }
@@ -305,6 +318,11 @@ func newNetworkBLS(t testing.TB, n int) *hub {
 var testChainID = big.NewInt(2017)
 
 func newNetworkOpts(t testing.TB, n int, keyOf func(i int) *ecdsa.PrivateKey, bls bool) *hub {
+	return newNetworkWith(t, n, keyOf, bls, nil)
+}
+
+// newNetworkWith is newNetworkOpts with a change of the config of the genesis before the engines are made.
+func newNetworkWith(t testing.TB, n int, keyOf func(i int) *ecdsa.PrivateKey, bls bool, mutate func(*params.ChainedHotStuffConfig)) *hub {
 	t.Helper()
 	h := &hub{isolated: map[int]bool{}, genesis: newGenesis()}
 	var keys []*ecdsa.PrivateKey
@@ -331,6 +349,9 @@ func newNetworkOpts(t testing.TB, n int, keyOf func(i int) *ecdsa.PrivateKey, bl
 			cfg.BLSKeys[h.addrs[i]] = params.BLSKey{Key: key, Proof: proof}
 			secrets = append(secrets, secret)
 		}
+	}
+	if mutate != nil {
+		mutate(cfg)
 	}
 	h.cfg, h.keys = cfg, keys
 	for i := 0; i < n; i++ {

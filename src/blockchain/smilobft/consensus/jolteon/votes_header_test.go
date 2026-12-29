@@ -37,12 +37,19 @@ type voteNet struct {
 	chain   *core.BlockChain
 	gen     func(parent *types.Block, header func(*types.Header)) *types.Block
 	secrets map[common.Address]blst.SecretKey // the BLS keys, for a chain with bls-keys
+	// leaderFn, when set, is the leader of the round after the parent (a model of the leader reputation)
+	leaderFn func(parent *types.Block, round uint64) common.Address
 }
 
 func newVoteNet(t *testing.T, voting bool) *voteNet { return newVoteNetOpts(t, voting, false) }
 
 // newVoteNetOpts is newVoteNet for a chain with the BLS keys of the four validators in its genesis, and the key of the fifth to be put in a vote.
 func newVoteNetOpts(t *testing.T, voting, bls bool) *voteNet {
+	return newVoteNetWith(t, voting, bls, nil)
+}
+
+// newVoteNetWith is newVoteNetOpts with a change of the config before the chain is made.
+func newVoteNetWith(t *testing.T, voting, bls bool, mutate func(*params.JolteonConfig)) *voteNet {
 	n := &voteNet{t: t, keys: map[common.Address]*ecdsa.PrivateKey{}, secrets: map[common.Address]blst.SecretKey{}}
 	for i := 0; i < 5; i++ {
 		key, _ := crypto.GenerateKey()
@@ -69,6 +76,9 @@ func newVoteNetOpts(t *testing.T, voting, bls bool) *voteNet {
 				jc.BLSKeys[a] = params.BLSKey{Key: key, Proof: proof}
 			}
 		}
+	}
+	if mutate != nil {
+		mutate(jc)
 	}
 	n.cfg = &params.ChainConfig{ChainID: big.NewInt(1337), NoSmiloPay: true, Jolteon: jc}
 	gspec := core.Genesis{Config: n.cfg, GasLimit: 30_000_000, Difficulty: big.NewInt(1), Mixhash: types.JolteonDigest, ExtraData: make([]byte, types.BFTExtraVanity), Timestamp: 1}
@@ -158,6 +168,9 @@ func (n *voteNet) certsOf(a common.Address, parent *types.Block) *jcert.Certifie
 
 // leader is the leader of the round after the parent: from the list in effect.
 func (n *voteNet) leader(parent *types.Block, round uint64) common.Address {
+	if n.leaderFn != nil {
+		return n.leaderFn(parent, round)
+	}
 	if n.b.sets == nil {
 		return n.vals[round%uint64(len(n.vals))]
 	}

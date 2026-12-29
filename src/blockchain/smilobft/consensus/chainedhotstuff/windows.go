@@ -15,11 +15,14 @@ type Win struct {
 	Certs *jcert.Certifier
 	Eff   []common.Address
 	ID    common.Hash // of the lists and their keys: what a cache of verified certificates is keyed by
+	// RepOn says the chain has a leader reputation: the leader is not a function of the window alone (Leaders), and Leader gives nobody
+	RepOn bool
 }
 
-// Leader is the leader of the round among the validators in effect.
+// Leader is the leader of the round among the validators in effect: the rotation (two rounds each). On a chain with a leader reputation the
+// leader comes from the ancestors of the block (Leaders) and this gives the zero address, so a place which was missed shows as nobody leading.
 func (w *Win) Leader(round uint64) common.Address {
-	if len(w.Eff) == 0 {
+	if len(w.Eff) == 0 || w.RepOn {
 		return common.Address{}
 	}
 	return types.ChainedHotStuffLeader(w.Eff, round)
