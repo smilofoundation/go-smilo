@@ -3,6 +3,7 @@ package eth
 import (
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
@@ -10,6 +11,7 @@ import (
 	"go-smilo/src/blockchain/smilobft/consensus/ethash"
 	"go-smilo/src/blockchain/smilobft/core"
 	"go-smilo/src/blockchain/smilobft/core/rawdb"
+	"go-smilo/src/blockchain/smilobft/core/txpool"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/core/vm"
 	"go-smilo/src/blockchain/smilobft/eth/downloader"
@@ -38,6 +40,14 @@ func TestHandlerLimitsAnonymousOperationsOfAStageBChain(t *testing.T) {
 			pool := newTestTxPool()
 			h, err := newHandler(&handlerConfig{Database: db, Chain: chain, TxPool: pool, Network: 1, Sync: downloader.SnapSync, BloomCache: 1})
 			require.NoError(t, err)
+			if stageB {
+				// the bucket refills with time (twice a block of both lanes each second): on a loaded machine the 400 operations take long enough
+				// to get a token back and the pool holds 257 (found by the local gate). The test keeps the clock still.
+				b := cfg.ZBFT.StageB
+				frozen := time.Now()
+				h.anonLimit = txpool.NewAnonLimiter(txpool.AnonPolicyOf(b.AnonRegistersOrDefault(), b.AnonOtherOrDefault()), func() time.Time { return frozen })
+				h.txFetcher.SetAnonLimit(func(tx *types.Transaction) bool { return vm.IsAnonymousTx(h.chain.Config(), tx) }, h.anonLimit, nil)
+			}
 			h.Start(1000)
 			defer h.Stop()
 
