@@ -160,11 +160,14 @@ func serveTestnet(test *udpTest, testnet *preminedTestnet) {
 			n, key := testnet.nodeByAddr(to)
 			switch p.(type) {
 			case *v4wire.Ping:
-				test.packetInFrom(nil, key, to, &v4wire.Pong{Expiration: futureExp, ReplyTok: hash})
+				// A reply is unsolicited when its request is gone: a node pinged twice within a few milliseconds (the lookup and
+				// the revalidation of the table) answers twice, and on a loaded machine the answer comes after the timeout of the
+				// request. The test looks at the lookup, not at that (a machine with a load of 60 shows both).
+				test.packetInFromMayBeUnsolicited(key, to, &v4wire.Pong{Expiration: futureExp, ReplyTok: hash})
 			case *v4wire.Findnode:
 				dist := enode.LogDist(n.ID(), testnet.target.ID())
 				nodes := testnet.nodesAtDistance(dist - 1)
-				test.packetInFrom(nil, key, to, &v4wire.Neighbors{Expiration: futureExp, Nodes: nodes})
+				test.packetInFromMayBeUnsolicited(key, to, &v4wire.Neighbors{Expiration: futureExp, Nodes: nodes})
 			}
 		})
 	}

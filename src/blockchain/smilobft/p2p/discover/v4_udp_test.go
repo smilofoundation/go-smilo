@@ -109,6 +109,20 @@ func (test *udpTest) packetInFrom(wantError error, key *ecdsa.PrivateKey, addr n
 	}
 }
 
+// packetInFromMayBeUnsolicited is packetInFrom for a reply which may find its request gone (answered already, or timed out).
+func (test *udpTest) packetInFromMayBeUnsolicited(key *ecdsa.PrivateKey, addr netip.AddrPort, data v4wire.Packet) {
+	test.t.Helper()
+
+	enc, _, err := v4wire.Encode(key, data)
+	if err != nil {
+		test.t.Errorf("%s encode error: %v", data.Name(), err)
+	}
+	test.sent = append(test.sent, enc)
+	if err = test.udp.handlePacket(addr, enc); err != nil && err != errUnsolicitedReply {
+		test.t.Errorf("error mismatch: got %q, want nil or an unsolicited reply", err)
+	}
+}
+
 // waits for a packet to be sent by the transport.
 // validate should have type func(X, netip.AddrPort, []byte), where X is a packet type.
 func (test *udpTest) waitPacketOut(validate interface{}) (closed bool) {
