@@ -436,7 +436,7 @@ func anchorHashes(qc *types.MonadQC, tc *types.MonadTC, tip *types.MonadTip) []c
 // askUnknown asks the validator which sent a certificate for the block it could not be judged by, when that was the reason: the window of a
 // block is known only with the block. The certificate is not kept (it has not been checked): it comes again, with the timer.
 func (c *Core) askUnknown(err error, hashes []common.Hash) {
-	if !c.dyn || !errors.Is(err, types.ErrMonadBlockUnknown) { // a chain without votes has no window which waits for a block
+	if !c.waits || !errors.Is(err, types.ErrMonadBlockUnknown) { // a chain without votes and without a leader reputation has no window which waits for a block
 		return
 	}
 	from := c.addr
@@ -858,7 +858,7 @@ func (c *Core) verifyTip(t *types.MonadTip) error {
 }
 
 // HandleMessage handles a message of the validator from.
-func (c *Core) HandleMessage(from common.Address, payload []byte) error {
+func (c *Core) HandleMessage(from common.Address, payload []byte) (err error) {
 	var env envelope
 	if err := rlp.DecodeBytes(payload, &env); err != nil {
 		return errBadMessage
@@ -873,6 +873,15 @@ func (c *Core) HandleMessage(from common.Address, payload []byte) error {
 	}
 	c.in = &inbound{from: from, payload: payload}
 	defer func() { c.in = nil }()
+	if c.leaders != nil {
+		// with a leader reputation the leader of a view is read from the headers of the ancestors of a block: a certificate for a block whose
+		// headers are not here is not judged, the block is asked for (askUnknown) and the certificate comes again; the peer is not at fault
+		defer func() {
+			if errors.Is(err, types.ErrMonadBlockUnknown) {
+				err = nil
+			}
+		}()
+	}
 	decode := func(v interface{}) error {
 		if err := rlp.DecodeBytes(env.Data, v); err != nil {
 			return errBadMessage
@@ -1381,6 +1390,12 @@ func (c *Core) onBlockLocked(from common.Address, b *types.Block) {
 
 func (c *Core) retryLocked(from common.Address) {
 	defer c.replayEarlyLocked()
+	defer func() {
+		// the leader of the view after a TC could not be told before the block of the TC was here
+		if c.leaders != nil && c.lastTC != nil && c.lastTC.View+1 == c.view && (c.need == nil || c.need.View != c.view) {
+			c.createProposalOnTCLocked(c.lastTC)
+		}
+	}()
 	if w := c.wantQC; w != nil {
 		if c.be.GetBlock(w.BlockHash) != nil {
 			c.wantQC = nil
@@ -1643,7 +1658,14 @@ func (c *Core) broadcastProposalLocked(b *types.Block, tc *types.MonadTC, nec *t
 
 // createProposalOnTCLocked is CreateProposalBasedOnTC.
 func (c *Core) createProposalOnTCLocked(tc *types.MonadTC) {
-	if c.tcLeader(tc) != c.addr || c.view != tc.View+1 || c.proposed >= c.view {
+	lead := c.tcLeader(tc)
+	if lead == (common.Address{}) && c.leaders != nil && c.view == tc.View+1 && c.proposed < c.view {
+		// with a leader reputation nobody leads while the block of the TC (or the headers of its window) is not here: it is asked for, and the
+		// proposal is made when it comes (retryLocked)
+		c.askUnknown(types.ErrMonadBlockUnknown, anchorHashes(nil, tc, nil))
+		return
+	}
+	if lead != c.addr || c.view != tc.View+1 || c.proposed >= c.view {
 		return
 	}
 	if tc.HighQC != nil {

@@ -593,3 +593,159 @@ func TestReputationParkedProposalFromAnotherSenderIsRefused(t *testing.T) {
 	assert.Empty(t, s.c.pending, "the parent is here")
 	assert.Empty(t, s.rec.take(msgVote), "a proposal which the leader did not send is not voted for")
 }
+
+// sibling is another block of the same view and leader as b (the time differs), sealed by the validator i.
+func (s *scene) sibling(b *types.Block, i int, time uint64) *types.Block {
+	h := b.Header()
+	e, err := types.ExtractMonadExtra(h)
+	require.NoError(s.t, err)
+	h.Time = time
+	e.Seal = nil
+	require.NoError(s.t, types.SetMonadExtra(h, e))
+	hash, err := types.MonadSealHash(h)
+	require.NoError(s.t, err)
+	e.Seal, err = crypto.Sign(hash.Bytes(), s.key(i))
+	require.NoError(s.t, err)
+	require.NoError(s.t, types.SetMonadExtra(h, e))
+	return b.WithSeal(h)
+}
+
+// A certificate for a block whose headers are not here is not judged and not held against the peer which sent it: with a leader reputation
+// the leader of the next view is read from the ancestors of the block. The block is asked for, and the certificate comes again.
+func TestReputationTCWithATipOfAnUnknownBlockIsAskedFor(t *testing.T) {
+	s := newSceneRep(t, 4, 12)
+	blocks, qcs, _ := s.repChain(3)
+	a, ok := s.rec.LeaderAfter(blocks[3].Hash(), 3, 4)
+	require.True(t, ok)
+	l := s.index(a)
+	b := s.blockBy(l, blocks[3], 4, qcs[3])
+	tip := s.tip(s.proposalBy(l, b, 4, nil, nil))
+	tc := s.tcOf(4, map[int][2]uint64{1: {4, 3}, 2: {4, 3}, 3: {4, 3}})
+	tc.HighTip = tip
+	s.rec.fakeHost.mu.Lock()
+	delete(s.rec.fakeHost.blocks, blocks[3].Hash())
+	s.rec.fakeHost.mu.Unlock()
+	assert.NoError(t, s.try(2, msgTC, tc), "the block of the tip's parent is not here: no verdict, and the peer is not at fault")
+	s.c.mu.Lock()
+	_, asked := s.c.wanted[blocks[3].Hash()]
+	s.c.mu.Unlock()
+	assert.True(t, asked, "the block is asked for")
+	// and a timeout which carries the tip
+	m := s.timeout(1, 4, tip, nil, qcs[3], nil)
+	assert.NoError(t, s.try(1, msgTimeout, m))
+}
+
+// The validator which leads the view after a TC proposes when the block of the TC's high QC is not here at first: it asks for the block, and
+// the proposal is made when the block comes.
+func TestReputationLeaderOfTheViewAfterATCProposesWhenTheBlockComes(t *testing.T) {
+	s := newSceneRep(t, 4, 12)
+	blocks, qcs, _ := s.repChain(3)
+	var view uint64
+	for v := uint64(4); v < 40; v++ {
+		a, ok := s.rec.LeaderAfter(blocks[3].Hash(), 3, v+1)
+		require.True(t, ok)
+		if a == s.h.addrs[0] {
+			view = v
+			break
+		}
+	}
+	require.NotZero(t, view, "validator 0 leads some view after the block of the view 3")
+	s.rec.fakeHost.mu.Lock()
+	delete(s.rec.fakeHost.blocks, blocks[3].Hash())
+	s.rec.fakeHost.mu.Unlock()
+	tc := s.tcOf(view, map[int][2]uint64{1: {0, 3}, 2: {0, 3}, 3: {0, 3}})
+	tc.HighQC = qcs[3]
+	s.deliver(1, msgTC, tc)
+	s.c.mu.Lock()
+	require.Equal(t, view+1, s.c.view, "the TC moved the view")
+	assert.Nil(t, s.c.need, "no leader is known before the block: nothing to propose yet")
+	s.c.mu.Unlock()
+	s.rec.fakeHost.mu.Lock()
+	s.rec.fakeHost.blocks[blocks[3].Hash()] = blocks[3]
+	s.rec.fakeHost.mu.Unlock()
+	s.deliver(1, msgBlock, blocks[3])
+	s.c.mu.Lock()
+	need := s.c.need
+	s.c.mu.Unlock()
+	require.NotNil(t, need, "the block is here: the proposal of the view is asked of the miner")
+	assert.Equal(t, view+1, need.View)
+}
+
+// A vote goes to the leader of its view and to the leader of the next one, which are the scheduled ones: after the block of the view 3 the
+// leader of the view 4 is validator 2 in the schedule and validator 0 (this one) in the rotation.
+func TestReputationVoteGoesToTheScheduledLeaders(t *testing.T) {
+	s := newSceneRep(t, 4, 12)
+	blocks, _, leaders := s.repChain(3)
+	for v := 1; v <= 3; v++ {
+		s.deliver(leaders[v-1], msgProposal, s.proposalBy(leaders[v-1], blocks[v], uint64(v), nil, nil))
+		if v < 3 {
+			s.rec.take(msgVote)
+		}
+	}
+	votes := s.rec.take(msgVote)
+	next, ok := s.rec.LeaderAfter(blocks[3].Hash(), 3, 4)
+	require.True(t, ok)
+	require.Equal(t, s.h.addrs[2], next)
+	var to []common.Address
+	for _, v := range votes {
+		to = append(to, v.to)
+	}
+	assert.ElementsMatch(t, []common.Address{s.h.addrs[leaders[2]], next}, to, "to the leader of the view 3 and to the one of the view 4")
+}
+
+// Two proposals of a view by its scheduled leader are evidence against it (the rotation names another validator for the view 5), and two by
+// the rotation's leader are not.
+func TestReputationEvidenceOfTwoProposals(t *testing.T) {
+	s := newSceneRep(t, 4, 12)
+	store := newStore()
+	s.c.cfg.Evidence = store
+	blocks, qcs, leaders := s.repChain(4)
+	_ = leaders
+	next, _ := s.rec.LeaderAfter(blocks[4].Hash(), 4, 5)
+	d := s.index(next)
+	require.NotEqual(t, 5%4, d)
+	b5 := s.blockBy(d, blocks[4], 5, qcs[4])
+	b5x := s.sibling(b5, d, b5.Time()+1)
+	s.deliver(d, msgProposal, s.proposalBy(d, b5, 5, nil, nil))
+	assert.Empty(t, store.All())
+	s.deliver(d, msgProposal, s.proposalBy(d, b5x, 5, nil, nil))
+	all := s.kept(store)
+	require.Len(t, all, 1)
+	assert.Equal(t, []common.Address{s.h.addrs[d]}, all[0].Validators)
+	// the rotation's leader of the view 5
+	store2 := newStore()
+	s.c.cfg.Evidence = store2
+	r := 5 % 4
+	r5 := s.blockBy(r, blocks[4], 5, qcs[4])
+	s.deliver(r, msgProposal, s.proposalBy(r, r5, 5, nil, nil))
+	s.deliver(r, msgProposal, s.proposalBy(r, s.sibling(r5, r, r5.Time()+1), 5, nil, nil))
+	assert.Empty(t, store2.All(), "the validator which the rotation names does not lead the view")
+}
+
+// The leader of the view after a TC whose high element is a tip is the one of the schedule after the parent of the tip's block, with the QC
+// view of the tip: a view on which the rotation and the schedule differ.
+func TestReputationTCLeaderOfAHighTip(t *testing.T) {
+	s := newSceneRep(t, 4, 12)
+	// the block 9 is the first by validator 0: the weights after the block 8 (anchor 6) and after the block 9 (anchor 9) differ
+	blocks, qcs, _ := s.repChain(9)
+	parentTells, slotTells := 0, 0
+	for view := uint64(10); view < 70; view++ {
+		want, ok := s.rec.LeaderAfter(blocks[8].Hash(), 8, view+1)
+		require.True(t, ok)
+		wrongParent, _ := s.rec.LeaderAfter(blocks[9].Hash(), 9, view+1)
+		wrongSlot, _ := s.rec.LeaderAfter(blocks[8].Hash(), 8, view)
+		if want != wrongParent {
+			parentTells++
+		}
+		if want != wrongSlot {
+			slotTells++
+		}
+		l := s.index(want)
+		b := s.blockBy(l, blocks[8], 9, qcs[8]) // a tip of the view 9 on the block of the view 8
+		tip := s.tip(s.proposalBy(l, b, 9, nil, nil))
+		tc := &types.MonadTC{View: view, HighTip: tip}
+		assert.Equal(t, want, s.c.tcLeader(tc), "view %d", view)
+	}
+	assert.Greater(t, parentTells, 5, "the views tell the parent of the tip's block from the tip's block")
+	assert.Greater(t, slotTells, 5, "and the view after the TC from the TC's own")
+}
