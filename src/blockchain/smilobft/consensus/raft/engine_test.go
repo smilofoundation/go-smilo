@@ -251,6 +251,8 @@ func TestHandleMsgChecksTheSender(t *testing.T) {
 	// the real one
 	send(addr2, hb(2, 1, raftpb.MsgHeartbeat, 7))
 	waitFor(t, "member 2 is the leader", 5*time.Second, func() bool { return lead() == 2 })
+	// the term is stored after the write of the log (the leader is stored before it): wait for it, or the check below reads the old one
+	waitFor(t, "the term 7 is stored", 10*time.Second, func() bool { return m.b.nd.term.Load() == 7 })
 	// an order to campaign at once (a transfer of the leadership) would make this follower stand for election: it is not a message of the wire
 	send(addr2, hb(2, 1, raftpb.MsgTimeoutNow, 0))
 	time.Sleep(100 * time.Millisecond)
