@@ -349,6 +349,10 @@ type MonadChain struct {
 	Certs      MonadCerts
 	Lists      [][]common.Address
 	Windows    MonadWindows
+	// Leaders, when set, is the leader of the view for a block which extends the block with this hash and carries a QC of the view qcView:
+	// the leader reputation of the chain (consensus/monadbft), which reads the headers of the ancestors of the block and not the window
+	// alone. false when the block, or a header of its window, is not known. Nil: the rotation.
+	Leaders func(parent common.Hash, qcView, view uint64) (common.Address, bool)
 }
 
 // Union are the validators of all the lists of the window.
@@ -483,6 +487,13 @@ func (c MonadChain) Leader(view uint64) common.Address {
 
 // LeaderAfter is the leader of the view for a block which extends the block with this hash and carries a QC of the view qcView for it.
 func (c MonadChain) LeaderAfter(view uint64, hash common.Hash, qcView uint64) (common.Address, error) {
+	if c.Leaders != nil {
+		a, ok := c.Leaders(hash, qcView, view)
+		if !ok {
+			return common.Address{}, ErrMonadBlockUnknown
+		}
+		return a, nil
+	}
 	w, err := c.After(hash, qcView)
 	if err != nil {
 		return common.Address{}, err

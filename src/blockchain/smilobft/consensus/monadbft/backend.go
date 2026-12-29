@@ -114,8 +114,14 @@ type Backend struct {
 	counter *monadcert.Certifier // the first window certifier: the windows of the node count their pairings in its counter
 	// sets and wins are the validators which change by votes (dynamic.go): nil sets is a chain whose validators are the ones of the genesis
 	sets *jvals.Sets
-	wins *winCache
-	host Host // the host the core runs on, kept for a node which becomes a validator (tryJoin)
+	// repCfg is the leader reputation of the genesis (nil: the rotation), rep its reader of the chain, made on first use; fixedID names
+	// the list of a chain of fixed validators in the cache of the weights
+	repCfg  *jvals.Reputation
+	rep     *jvals.RepReader
+	repOnce sync.Once
+	fixedID common.Hash
+	wins    *winCache
+	host    Host // the host the core runs on, kept for a node which becomes a validator (tryJoin)
 
 	mu          sync.RWMutex
 	core        *Core
@@ -171,6 +177,9 @@ func New(config *params.MonadBFTConfig, key *ecdsa.PrivateKey, db ethdb.Database
 		}
 	}
 	b.sets = newSets(config, b.chainID)
+	if b.repCfg = jvals.ReputationOf(config.LeaderReputation); b.repCfg != nil {
+		b.fixedID = windowID([]jvals.List{{Addrs: config.Validators}})
+	}
 	b.wins = newWinCache()
 	for i, v := range config.Validators {
 		if v == b.address {
@@ -359,11 +368,21 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 		return errInvalidLeader
 	}
 	leader := mc.Leader(extra.BlockView)
+	if b.repCfg != nil && b.sets == nil {
+		// a leader reputation: the leader is read from the ancestors of the parent (a header which is missing is no verdict)
+		var ok bool
+		if leader, ok = b.repLeader(chain, parent, b.fixedID, b.config.Validators, extra.BlockView, parents); !ok {
+			return consensus.ErrUnknownAncestor
+		}
+	}
 	if b.sets != nil {
 		if err := b.verifyVotes(chain, header, parent, parents, genesis.Hash(), extra); err != nil {
 			return err
 		}
-		if leader, err = mc.LeaderAfter(extra.BlockView, header.ParentHash, extra.QC.View); err != nil {
+		if b.repCfg != nil {
+			// verifyVotes judged the coinbase against the leader of the view (the list after the parent with the QC view, and the reputation)
+			leader = signer
+		} else if leader, err = mc.LeaderAfter(extra.BlockView, header.ParentHash, extra.QC.View); err != nil {
 			return mapUnknown(err)
 		}
 	}

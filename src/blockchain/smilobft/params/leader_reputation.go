@@ -2,7 +2,7 @@ package params
 
 import "fmt"
 
-// Leader reputation of Jolteon, chained HotStuff and Fast-HotStuff (consensus/jvals, docs/jolteon.md): the leaders of the rounds follow a schedule
+// Leader reputation of Jolteon, chained HotStuff, Fast-HotStuff and MonadBFT (consensus/jvals, docs/jolteon.md): the leaders of the rounds follow a schedule
 // in which each validator has as many places as its weight, which depends on whether the validator authored a block in the last Window
 // blocks (read at a checkpoint of the chain). A validator which is down has the small weight and leads rarely. With equal weights the
 // schedule is the rotation.
@@ -67,7 +67,7 @@ func (r *LeaderReputation) Check(engine string, n int) error {
 	return nil
 }
 
-// ChainedReputation is the leader reputation of a Jolteon, chained HotStuff or Fast-HotStuff chain: nil for the rotation.
+// ChainedReputation is the leader reputation of a Jolteon, chained HotStuff, Fast-HotStuff or MonadBFT chain: nil for the rotation.
 func (c *ChainConfig) ChainedReputation() *LeaderReputation {
 	var r *LeaderReputation
 	switch {
@@ -77,6 +77,8 @@ func (c *ChainConfig) ChainedReputation() *LeaderReputation {
 		r = c.ChainedHotStuff.LeaderReputation
 	case c.FastHotStuff != nil:
 		r = c.FastHotStuff.LeaderReputation
+	case c.MonadBFT != nil:
+		r = c.MonadBFT.LeaderReputation
 	}
 	if r == nil || r.Window == 0 {
 		return nil

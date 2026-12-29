@@ -301,6 +301,10 @@ type Core struct {
 	tipView        map[common.Hash]uint64
 	propSeen       map[uint64]struct{} // the views of which a valid proposal came (the backup QC is not sent to a leader which proposed)
 	noFastRecovery bool                // the engine without the backup QC and the QC of tip votes, for the tests which show what they are for
+	// leaders is the host's leader reputation (reputation.go), nil for the rotation; waits says that the leader of a view needs blocks which
+	// may not be here yet (a chain whose validators change, or with a reputation)
+	leaders Leaders
+	waits   bool
 }
 
 // NewCore makes the core of a validator.
@@ -323,10 +327,16 @@ func NewCore(be Host, cfg Config) *Core {
 		faults: newFaultKit(),
 		qcSent: map[qcDuty]struct{}{}, qcChecks: map[checkKey]int{}, tipVotes: map[common.Hash]map[common.Address][]byte{}, tipView: map[common.Hash]uint64{}, propSeen: map[uint64]struct{}{},
 	}
+	if l, ok := be.(Leaders); ok && l.ReputationOn() {
+		c.leaders = l
+		c.chain.Leaders = l.LeaderAfter
+		c.wins = fixedWindows{&Win{Chain: chain, Certs: cfg.Certs, RepOn: true}}
+	}
 	if w, ok := be.(Windows); ok {
 		c.wins, c.dyn = w, true
 		c.chain.Windows = winAdapter{w}
 	}
+	c.waits = c.dyn || c.leaders != nil
 	return c
 }
 
@@ -344,6 +354,10 @@ func (c *Core) isValidator(a common.Address) bool { return c.head().Has(a) }
 // commits changes the list in effect for the blocks which carry that QC, and not for the ones which carry an older one (a view which follows
 // a TC).
 func (c *Core) leaderAfter(hash common.Hash, qcView, view uint64) (common.Address, bool) {
+	if c.leaders != nil {
+		// with a leader reputation the leader comes from the ancestors of the block too: false until their headers are here
+		return c.leaders.LeaderAfter(hash, qcView, view)
+	}
 	w, ok := c.wins.After(hash, qcView)
 	if !ok {
 		return common.Address{}, false
@@ -377,6 +391,22 @@ func (c *Core) tcWindow(tc *types.MonadTC) (*Win, bool) {
 
 // tcLeader is the leader of the view after the TC, zero when its window is not known.
 func (c *Core) tcLeader(tc *types.MonadTC) common.Address {
+	if c.leaders != nil {
+		// the block which the proposal after the TC extends, and the QC view it carries (tcWindow)
+		switch {
+		case tc.HighQC != nil:
+			l, _ := c.leaderAfter(tc.HighQC.BlockHash, tc.HighQC.View, tc.View+1)
+			return l
+		case tc.HighTip != nil && tc.HighTip.Header != nil:
+			qv, ok := safeTipQCView(tc.HighTip)
+			if !ok {
+				return common.Address{}
+			}
+			l, _ := c.leaderAfter(tc.HighTip.Header.ParentHash, qv, tc.View+1)
+			return l
+		}
+		return common.Address{}
+	}
 	if w, ok := c.tcWindow(tc); ok {
 		return w.Leader(tc.View + 1)
 	}
@@ -1201,7 +1231,7 @@ func (c *Core) onProposalLocked(from common.Address, p *proposalMsg) error {
 	if _, dup := c.seen[id]; dup {
 		return nil
 	}
-	if c.dyn && c.be.GetBlock(p.Block.ParentHash()) == nil {
+	if c.waits && c.be.GetBlock(p.Block.ParentHash()) == nil {
 		// the leader of the view, and the validators whose quorums the QC needs, are the ones of the window of the parent: it cannot be
 		// judged before the parent is here. It waits (and is checked then), within bounds.
 		c.parkLocked(from, id, p)
@@ -1367,7 +1397,7 @@ func (c *Core) retryLocked(from common.Address) {
 			delete(c.pending, id)
 			from := c.pendFrom[id]
 			delete(c.pendFrom, id)
-			if c.dyn {
+			if c.waits {
 				// parked before it was checked: the whole check now
 				_ = c.onProposalLocked(from, p)
 				continue
@@ -1388,7 +1418,7 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) error {
 	next, known := c.leaderAfter(v.BlockHash, v.View, v.View+1)
 	w, wok := c.wins.Of(v.BlockHash)
 	if !known || !wok {
-		if c.dyn && c.be.GetBlock(v.BlockHash) == nil {
+		if c.waits && c.be.GetBlock(v.BlockHash) == nil {
 			c.parkVoteLocked(from, v) // before the block: counted when it is here
 		}
 		c.passVoteLocked(v)

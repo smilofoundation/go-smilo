@@ -44,7 +44,7 @@ func (c *Core) qcLeaders(qc *types.MonadQC) (lead, next common.Address, ok bool)
 		next, k2 = c.leaderAfter(qc.BlockHash, qc.View, qc.View+1)
 		return lead, next, k1 && k2
 	}
-	if c.dyn {
+	if c.waits {
 		return lead, next, false
 	}
 	return c.leader(qc.View), c.leader(qc.View + 1), true

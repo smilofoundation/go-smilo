@@ -15,6 +15,10 @@ type Win struct {
 	Chain types.MonadChain     // the chain of the window: Validators are the list in effect, Lists the window, Certs the BLS certifier of it
 	Certs *monadcert.Certifier // nil on a chain without BLS keys
 	ID    common.Hash          // of the lists and their keys
+	// RepOn says the chain has a leader reputation: the leader is not a function of the window alone (Leaders), and Leader gives nobody
+	// unless LeaderFn is set (a window which a resolver made for a block, for the evidence)
+	RepOn    bool
+	LeaderFn func(view uint64) common.Address
 }
 
 // Eff is the list in effect: the leaders come from it.
@@ -23,8 +27,17 @@ func (w *Win) Eff() []common.Address { return w.Chain.Validators }
 // Union are the validators of every list of the window.
 func (w *Win) Union() []common.Address { return w.Chain.Union() }
 
-// Leader is the leader of the view among the validators in effect.
-func (w *Win) Leader(view uint64) common.Address { return w.Chain.Leader(view) }
+// Leader is the leader of the view among the validators in effect: the rotation. On a chain with a leader reputation the leader comes from
+// the ancestors of the block (Leaders) and this gives the zero address, so a place which was missed shows as nobody leading.
+func (w *Win) Leader(view uint64) common.Address {
+	if w.LeaderFn != nil {
+		return w.LeaderFn(view)
+	}
+	if w.RepOn {
+		return common.Address{}
+	}
+	return w.Chain.Leader(view)
+}
 
 // Has tells whether the validator is in a list of the window.
 func (w *Win) Has(a common.Address) bool {

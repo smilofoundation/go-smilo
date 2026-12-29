@@ -39,10 +39,12 @@ func TestLeaderReputationInTheEngineConfigs(t *testing.T) {
 	assert.NoError(t, (&JolteonConfig{Validators: addrs, LeaderReputation: rep}).Check())
 	assert.NoError(t, (&ChainedHotStuffConfig{Validators: addrs, LeaderReputation: rep}).Check())
 	assert.NoError(t, (&FastHotStuffConfig{Validators: addrs, LeaderReputation: rep}).Check())
+	assert.NoError(t, (&MonadBFTConfig{Validators: addrs, LeaderReputation: rep}).Check())
 	short := &LeaderReputation{Window: 8}
 	assert.Error(t, (&JolteonConfig{Validators: addrs, LeaderReputation: short}).Check())
 	assert.Error(t, (&ChainedHotStuffConfig{Validators: addrs, LeaderReputation: short}).Check())
 	assert.Error(t, (&FastHotStuffConfig{Validators: addrs, LeaderReputation: short}).Check())
+	assert.Error(t, (&MonadBFTConfig{Validators: addrs, LeaderReputation: short}).Check())
 	assert.Error(t, (&FastHotStuffConfig{Validators: addrs[:1], LeaderReputation: rep}).Check())
 	// one validator
 	assert.Error(t, (&JolteonConfig{Validators: addrs[:1], LeaderReputation: rep}).Check())
@@ -66,7 +68,7 @@ func TestLeaderReputationJSON(t *testing.T) {
 
 func TestLeaderReputationCannotChange(t *testing.T) {
 	addrs := []common.Address{{1}, {2}, {3}, {4}}
-	for _, engine := range []string{"jolteon", "chained", "fast", "other"} {
+	for _, engine := range []string{"jolteon", "chained", "fast", "monad", "other"} {
 		mk := func(r *LeaderReputation) *ChainConfig {
 			c := &ChainConfig{ChainID: big.NewInt(7)}
 			switch engine {
@@ -76,6 +78,8 @@ func TestLeaderReputationCannotChange(t *testing.T) {
 				c.ChainedHotStuff = &ChainedHotStuffConfig{Validators: addrs, LeaderReputation: r}
 			case "fast":
 				c.FastHotStuff = &FastHotStuffConfig{Validators: addrs, LeaderReputation: r}
+			case "monad":
+				c.MonadBFT = &MonadBFTConfig{Validators: addrs, LeaderReputation: r}
 			default:
 				c.Raft = &RaftConfig{}
 			}
