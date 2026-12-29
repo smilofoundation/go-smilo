@@ -73,6 +73,7 @@ func TestGoldenMessages(t *testing.T) {
 		"proposal-nec":      digestOf(t, &proposalMsg{View: 10, Block: block, Sig: []byte{4}, NEC: nec}),
 		"proposal-bind-tc":  digestOf(t, &proposalMsg{View: 10, Block: block, Sig: []byte{4}, TC: tc, Bind: []byte{6}}),
 		"proposal-bind-nec": digestOf(t, &proposalMsg{View: 10, Block: block, Sig: []byte{4}, NEC: nec, Bind: []byte{6}}),
+		"qc-message":        fmt.Sprintf("%x", crypto.Keccak256(encode(msgQC, qc))),
 		"request":           digestOf(t, &requestMsg{Kind: msgNERequest, To: common.Address{1}, TC: tc, Sig: []byte{5}}),
 		"request-hash":      c.requestHash(msgNERequest, common.Address{1}, tc).Hex(),
 		"safety":            digestOf(t, &safety{View: 9, HighestVoted: 8, Proposed: 7, HighQC: qc, LocalTip: tip, LastTC: tc, Voted: []common.Hash{blockHash}, NESent: []uint64{9}}),
@@ -96,6 +97,7 @@ func TestGoldenMessages(t *testing.T) {
 var golden = map[string]string{
 	"proposal-bind-nec": "len=1000 keccak=0x873a98645f45414b575fce5ef6f00271beccd2f12e68a77ba819de35ac78a35c",
 	"proposal-bind-tc":  "len=1252 keccak=0x6fdcc27c73bb43453f1b768ef57d8fb52a9948e9c3f729d7b340ca14b8d03ddb",
+	"qc-message":        "8b39efb94bc5fce8c868e3b16d13300928072586057463f2da7a4c1b1144fb6b",
 	"ne":                "len=71 keccak=0x72338226f0b5e1627a39409bc1db46265b4d0f01bbc9a1345ce1328d46421ce1",
 	"proposal-fresh":    "len=793 keccak=0x8948415145660ef27925dcf2f18d8d08ec8a35b6f94403236ad80e16368693fd",
 	"proposal-nec":      "len=999 keccak=0xe75f215a38ffa55eb74b757c38a8f9e696bd4e754c675b04c9a4f0924a0dabf3",

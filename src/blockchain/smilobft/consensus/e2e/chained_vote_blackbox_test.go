@@ -183,14 +183,11 @@ func testChainedValidatorVotes(t *testing.T, e chainedBLSEngine, bls bool) {
 		require.ElementsMatch(t, validatorsOf(first[0]), validatorsOf(n), "every node has the same validators")
 	}
 
-	// four of five: with one of the first stopped the new validator is needed for every certificate. In MonadBFT the validator after the
-	// stopped one never makes a block (its view comes after the TC of the stopped one's, and a quorum of four of five is every validator
-	// which is up: the same with the five validators of the genesis, see TestSilentValidatorOfFive), so the stopped one is the one before the
-	// fifth, which has no vote to put in a block.
+	// four of five: with one of the first stopped the new validator is needed for every certificate. (In MonadBFT before the backup QC the
+	// validator after the stopped one never made a block, and the stopped one had to be the one before the fifth, which has no vote to put in a
+	// block; now the leader of the view before the stopped one's makes the QC of its own view, and the validator after the stopped one makes
+	// blocks like the others, see TestSilentValidatorOfFive.)
 	stopped := 0
-	if e.name == "monadbft" {
-		stopped = 3
-	}
 	nw.stops[len(nodes)+stopped]() // after the vaults, in the order of the nodes
 	var running []*node
 	for i, n := range first {

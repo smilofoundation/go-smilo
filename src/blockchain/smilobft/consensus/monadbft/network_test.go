@@ -135,13 +135,33 @@ func TestRestart(t *testing.T) {
 	h.sameChains(t, all(4), 3)
 }
 
-// With five validators one of which is silent a quorum is every validator which is up. Then the validator after the silent one makes no
-// block of its own: the blocks of the chain are the ones of the others (the view of the validator after the silent one follows the TC of the
-// silent one's view, and the validator before the silent one is the one whose block its view takes up: the votes for that block go to the
-// silent leader of the next view, so no QC of it is made there). The e2e test of the validator votes depends on it (it stops the validator
-// before the one which has to be free of votes), and so does any reader of a chain of this size.
+// With five validators one of which is silent a quorum is every validator which is up. The validator before the silent one is the leader of
+// the view whose votes also go to the silent leader of the next view; it counts them itself and broadcasts the QC (the backup QC,
+// fastrecovery.go), so the view of the silent one times out with that QC, and the validator after the silent one makes a block of its own
+// on it. Without the backup QC (noFastRecovery, TestSilentValidatorOfFiveWithoutTheBackupQC) no QC of that view is made, the TC carries its
+// block as the high tip, and the validator after the silent one proposes that block again and makes none of its own.
 func TestSilentValidatorOfFive(t *testing.T) {
 	h := newNetwork(t, 5)
+	h.isolate(0, true)
+	h.startAll(t)
+	alive := []int{1, 2, 3, 4}
+	waitFor(t, "25 blocks", 120*time.Second, func() bool { return h.minHead(alive...) >= 25 })
+	authors := map[common.Address]int{}
+	for _, b := range h.hosts[1].chainOf()[1:] {
+		authors[b.Coinbase()]++
+	}
+	assert.Zero(t, authors[h.addrs[0]], "the silent validator made no block")
+	for _, i := range []int{1, 2, 3, 4} {
+		assert.NotZero(t, authors[h.addrs[i]], "validator %d made blocks", i)
+	}
+}
+
+// The same without the backup QC and the QC of the tip votes: the validator after the silent one never makes a block.
+func TestSilentValidatorOfFiveWithoutTheBackupQC(t *testing.T) {
+	h := newNetwork(t, 5)
+	for _, f := range h.hosts {
+		f.b.noFastRecovery = true // before the core starts
+	}
 	h.isolate(0, true)
 	h.startAll(t)
 	alive := []int{1, 2, 3, 4}

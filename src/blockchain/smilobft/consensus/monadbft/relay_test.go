@@ -94,8 +94,8 @@ func testRelayPassesAProposalOn(t *testing.T, bls bool) {
 	assert.Empty(t, n.rec.passedOn(msgProposal))
 }
 
-// A vote goes towards the leader of the view after it (which counts it): to it when it is a peer, else to the peers; and a vote
-// of a key which is not a validator goes nowhere.
+// A vote goes towards the leaders which count it, the one of the view of the vote (the backup QC) and the one of the view after it: to each when
+// it is a peer, and to the peers when one is not; and a vote of a key which is not a validator goes nowhere.
 func TestRelayPassesAVoteTowardsTheLeader(t *testing.T) { forms(t, testRelayPassesAVote) }
 
 func testRelayPassesAVote(t *testing.T, bls bool) {
@@ -106,8 +106,8 @@ func testRelayPassesAVote(t *testing.T, bls bool) {
 	v := s.voteOf(3, 1, hp.blocks[1]) // the leader of view 2 is validator 2
 	s.deliver(3, msgVote, v)
 	sent := s.rec.take(msgVote)
-	require.Len(t, sent, 1)
-	assert.Equal(t, s.h.addrs[2], sent[0].to)
+	require.Len(t, sent, 2, "to the leader of the view of the vote (validator 1: it makes the backup QC) and to the one of the next view")
+	assert.Equal(t, []common.Address{s.h.addrs[2], s.h.addrs[1]}, []common.Address{sent[0].to, sent[1].to})
 	s.deliver(1, msgVote, v)
 	assert.Empty(t, s.rec.take(msgVote), "once")
 
@@ -117,7 +117,9 @@ func testRelayPassesAVote(t *testing.T, bls bool) {
 	s.rec.take(msgVote)
 	s.rec.passedOn(msgVote)
 	s.deliver(3, msgVote, s.voteOf(3, 1, hp.blocks[1]))
-	assert.Empty(t, s.rec.take(msgVote))
+	sent = s.rec.take(msgVote)
+	require.Len(t, sent, 1, "to the leader of the view of the vote, which is a peer")
+	assert.Equal(t, s.h.addrs[1], sent[0].to)
 	f := s.rec.passedOn(msgVote)
 	require.Len(t, f, 1)
 	assert.Equal(t, []common.Address{s.h.addrs[3], s.h.addrs[3]}, f[0].except)
@@ -343,13 +345,16 @@ func TestRelayPartialMesh(t *testing.T) {
 	}
 }
 
-// Without the relay a line does not decide: the key is what makes the difference.
+// Without the relay a ring of seven, which each validator joins to two others, does not decide: the key is what makes the difference. (A
+// line of four does move a little without it since the backup QC: a validator in the middle has two peers and itself, which is a quorum of
+// three, makes the QC of its view and broadcasts it. Nothing of a line goes on for long, and a quorum which no leader holds is the case of the ring.)
 func TestPartialMeshWithoutRelayStops(t *testing.T) {
-	h := newNetwork(t, 4)
-	h.links = func(a, b int) bool { return a-b == 1 || b-a == 1 }
+	n := 7
+	h := newNetwork(t, n)
+	h.links = func(a, b int) bool { d := (a - b + n) % n; return d == 1 || d == n-1 }
 	h.startAll(t)
 	time.Sleep(4 * time.Second)
-	assert.Less(t, h.minHead(), uint64(3), "a line of four validators without the relay")
+	assert.Less(t, h.minHead(), uint64(3), "a ring of seven validators without the relay")
 }
 
 // A proposal is lost on its way to everybody but its leader, which voted for it, and two other validators are silent in the view:
@@ -438,4 +443,44 @@ func TestRelayBLSCheapChecksCostNoPairing(t *testing.T) {
 	got := cost(2, good)
 	assert.True(t, got >= 1, "a vote of a validator, delivered by another peer, is checked: %d", got)
 	assert.Equal(t, uint64(0), cost(3, good), "the same vote again, by another peer")
+}
+
+// The leader of the next view counts a vote and passes it on towards the leader of the view of the vote, which makes the backup QC (the line
+// of the relay does not reach it by the voter): validator 0 leads the view 4, validator 3 the view 3.
+func TestRelayNextLeaderPassesTheVoteToTheLeaderOfTheView(t *testing.T) {
+	forms(t, func(t *testing.T, bls bool) {
+		s := newRelaySceneOf(t, 4, true, bls, 1, 3)
+		hp := s.happy(3)
+		for v := 1; v <= 3; v++ {
+			s.propose(hp.props[v-1])
+		}
+		s.rec.take(msgVote)
+		s.rec.passedOn(msgVote)
+		s.deliver(1, msgVote, s.voteOf(1, 3, hp.blocks[3]))
+		sent := s.rec.take(msgVote)
+		require.Len(t, sent, 1)
+		assert.Equal(t, s.h.addrs[3], sent[0].to, "towards the leader of the view 3, which is a peer")
+		assert.Empty(t, s.rec.passedOn(msgVote), "no need of the peers")
+	})
+}
+
+// The leader of a view which is not the leader of the next one counts the votes of its view, and a vote which comes after the QC is looked at
+// (the evidence) and passed on: its signature is checked once, a pairing with BLS keys, not twice.
+func TestRelayLateVoteIsCheckedOnce(t *testing.T) {
+	s := newRelaySceneOf(t, 4, true, true, 1, 2, 3)
+	s.c.cfg.Evidence = newStore() // the late vote is looked at only with the evidence on
+	hp := s.happy(4)
+	for v := 1; v <= 4; v++ {
+		s.propose(hp.props[v-1])
+	}
+	// validator 0 leads the view 4 and votes for it itself: with the votes of 1 and 2 that is the QC
+	s.deliver(1, msgVote, s.voteOf(1, 4, hp.blocks[4]))
+	s.deliver(2, msgVote, s.voteOf(2, 4, hp.blocks[4]))
+	require.Equal(t, uint64(4), s.c.Snapshot().HighQC.View, "the QC of the view 4 was made here")
+	time.Sleep(20 * time.Millisecond)
+	certs := s.c.cfg.Certs
+	before := certs.Pairings()
+	s.deliver(3, msgVote, s.voteOf(3, 4, hp.blocks[4]))
+	time.Sleep(20 * time.Millisecond)
+	assert.Equal(t, uint64(1), certs.Pairings()-before, "one pairing for the late vote, whatever is done with it")
 }
