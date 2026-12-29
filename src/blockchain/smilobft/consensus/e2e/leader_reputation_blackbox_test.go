@@ -25,11 +25,30 @@ type reputationEngine struct {
 	name  string
 	slot  func(round uint64) uint64
 	write func(t *testing.T, dir string, nodes []*node) string
+	// round is the round of a header and whether it carries a TC
+	round func(h *types.Header) (uint64, bool, error)
+}
+
+func jolteonRound(h *types.Header) (uint64, bool, error) {
+	e, err := types.ExtractJolteonExtra(h)
+	if err != nil {
+		return 0, false, err
+	}
+	return e.Round, e.TC != nil, nil
+}
+
+func fastHotStuffRound(h *types.Header) (uint64, bool, error) {
+	e, err := types.ExtractFastHotStuffExtra(h)
+	if err != nil {
+		return 0, false, err
+	}
+	return e.Round, e.TC != nil, nil
 }
 
 var reputationEngines = []reputationEngine{
-	{"jolteon", func(r uint64) uint64 { return r }, writeJolteonGenesis},
-	{"chainedhotstuff", func(r uint64) uint64 { return r / 2 }, writeChainedHotStuffGenesis},
+	{"jolteon", func(r uint64) uint64 { return r }, writeJolteonGenesis, jolteonRound},
+	{"chainedhotstuff", func(r uint64) uint64 { return r / 2 }, writeChainedHotStuffGenesis, jolteonRound},
+	{"fasthotstuff", func(r uint64) uint64 { return r }, writeFastHotStuffGenesis, fastHotStuffRound},
 }
 
 // reputationWindow is the window of the leader reputation of the tests: three blocks for each of the four validators.
@@ -87,16 +106,16 @@ func checkReputationChain(t *testing.T, n *node, e reputationEngine, validators 
 	authors = map[common.Address]int{}
 	for number := int64(1); number <= blocks; number++ {
 		h := list[number]
-		extra, err := types.ExtractJolteonExtra(h)
+		round, hasTC, err := e.round(h)
 		require.NoError(t, err)
-		require.Greater(t, extra.Round, last, "the rounds go up")
-		last = extra.Round
-		if extra.TC != nil {
+		require.Greater(t, round, last, "the rounds go up")
+		last = round
+		if hasTC {
 			tcs++
 		}
-		want, ok := reader.Leader(list[number-1], common.Hash{1}, validators, e.slot(extra.Round), get)
+		want, ok := reader.Leader(list[number-1], common.Hash{1}, validators, e.slot(round), get)
 		require.True(t, ok)
-		require.Equal(t, want, h.Coinbase, "block %d: the leader of round %d", number, extra.Round)
+		require.Equal(t, want, h.Coinbase, "block %d: the leader of round %d", number, round)
 		authors[h.Coinbase]++
 	}
 	return float64(tcs) / float64(blocks), authors

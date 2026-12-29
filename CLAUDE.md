@@ -38,6 +38,7 @@ make test-regression                                 # Docker specs
   - A new config key needs a line in `cmd/geth/testdata/config-keys.txt` (on purpose: `TestConfigKeys` refuses a config which the release before could not read).
   - `eth` `TestGraphDiamter` builds a 1000 node network and takes about 200 seconds alone (the `eth` package 320): the default timeout of 10 minutes of `go test` is too short when the sweep loads the machine, so always give the sweep `-timeout 30m` (CI has 20m, `make test` 30m). It is not a hang.
   - Flakes: [Test flakes: log](docs/flakes.md) has the method to reproduce one under load, the two which are still unexplained, and every one explained and fixed, with its cause. A flake which reproduces under load has a cause: find it, do not rerun it. If a test fails in your sweep, run it alone three times, read the log, and say in the pull request whether it is a known one. A new flake goes in the log, not here.
+  - The end to end tests leave directories `/tmp/tm*` (and a killed run its `geth` processes): clean your own with `.github/scripts/clean-test-dirs.sh <list written before the run>` and stop your own processes by pid; see the done gate of the runbook.
   - The Go build cache grows to hundreds of GB: `go clean -cache` when `df -h /` shows under 40G free.
 
 ## Working rules

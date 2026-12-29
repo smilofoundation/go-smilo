@@ -110,7 +110,7 @@ func (b *Backend) window(genesis common.Hash, lists []jvals.List) (*Win, error) 
 		return nil, fmt.Errorf("fasthotstuff: %w", err)
 	}
 	certs.UseHashes(jcert.FastHotStuffHashes)
-	w := &Win{Certs: certs, Eff: lists[0].Addrs, ID: id}
+	w := &Win{Certs: certs, Eff: lists[0].Addrs, ID: id, RepOn: b.repCfg != nil}
 	b.wins.wins.Add(id, w)
 	return w, nil
 }
@@ -326,7 +326,14 @@ func (b *Backend) verifyVotes(chain consensus.ChainReader, header, parent *types
 			}
 		}
 	}
-	if header.Coinbase != cw.Leader(extra.Round) {
+	leader := cw.Leader(extra.Round)
+	if b.repCfg != nil {
+		var ok bool
+		if leader, ok = b.repLeader(chain, parent, cw.ID, cw.Eff, extra.Round, parents); !ok {
+			return consensus.ErrUnknownAncestor
+		}
+	}
+	if header.Coinbase != leader {
 		return errInvalidLeader
 	}
 	return nil

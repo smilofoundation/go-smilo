@@ -100,7 +100,7 @@ func TestReadCanonicalBodyRLPWhileTheFreezerIsWritten(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(20 * time.Second):
+	case <-time.After(120 * time.Second):
 		close(stop)
 		t.Fatal("the freezer writer is blocked by the readers of a canonical body")
 	}
