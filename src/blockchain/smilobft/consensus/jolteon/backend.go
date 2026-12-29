@@ -101,8 +101,14 @@ type Backend struct {
 	blsKey  blst.SecretKey
 	cmu     sync.Mutex
 	// sets is the validator voting of the chain (consensus/jvals), nil when the validators are the ones of the genesis for good
-	sets    *jvals.Sets
-	wins    *winCache
+	sets *jvals.Sets
+	wins *winCache
+	// repCfg is the leader reputation of the genesis (nil: the rotation), rep its reader of the chain, made on first use; fixedID names
+	// the list of a chain of fixed validators in the cache of the weights
+	repCfg  *jvals.Reputation
+	rep     *jvals.RepReader
+	repOnce sync.Once
+	fixedID common.Hash
 	certs   *jcert.Certifier
 	certsOf common.Hash
 	// evidence is what the core found of validators which signed two things where one is allowed, nil without a database
@@ -158,6 +164,9 @@ func New(config *params.JolteonConfig, key *ecdsa.PrivateKey, db ethdb.Database,
 		b.evidence = jevid.NewStore(db, []byte("jolteon-evidence"), b.logger)
 	}
 	b.sets = newSets(config, b.chainID)
+	if b.repCfg = jvals.ReputationOf(config.LeaderReputation); b.repCfg != nil {
+		b.fixedID = windowID([]jvals.List{{Addrs: config.Validators}})
+	}
 	for i, v := range config.Validators {
 		if v == b.address {
 			b.index = i
@@ -362,7 +371,14 @@ func (b *Backend) verifyHeader(chain consensus.ChainReader, header *types.Header
 	}
 	leader := header.Coinbase
 	if b.sets == nil {
-		leader = vals[extra.Round%uint64(len(vals))]
+		if b.repCfg != nil {
+			var ok bool
+			if leader, ok = b.repLeader(chain, parent, b.fixedID, vals, extra.Round, parents); !ok {
+				return consensus.ErrUnknownAncestor // a header of the window is not there: no verdict, the header is taken again
+			}
+		} else {
+			leader = vals[extra.Round%uint64(len(vals))]
+		}
 		if header.Coinbase != leader {
 			return errInvalidLeader
 		}

@@ -935,7 +935,7 @@ func (c *RaftConfig) String() string {
 }
 
 // JolteonConfig is the consensus engine config for Jolteon (consensus/jolteon). The quorum is ceil(2N/3). The validators are
-// fixed by the genesis; the leader of the round r is the validator r mod N.
+// fixed by the genesis (or change by votes); the leader of the round r is the validator r mod N, or the draw of the leader reputation.
 type JolteonConfig struct {
 	Validators   []common.Address `json:"validators"`      // the addresses of the node keys of the validators, at least 4 (or exactly 1)
 	BlockPeriod  uint64           `json:"block-period"`    // The minimum time between two blocks, in seconds
@@ -949,6 +949,8 @@ type JolteonConfig struct {
 	// default (30000), else at least 8.
 	ValidatorVoteBlock *big.Int `json:"validator-vote-block,omitempty"`
 	Epoch              uint64   `json:"epoch,omitempty"`
+	// LeaderReputation turns the rotation of the leaders into a draw weighted by who authored a block lately (LeaderReputation). Nil: the rotation.
+	LeaderReputation *LeaderReputation `json:"leader-reputation,omitempty"`
 }
 
 // Check refuses a config which cannot tolerate a fault (two or three validators) or lists an address twice, and keys of the
@@ -970,6 +972,9 @@ func (c *JolteonConfig) Check() error {
 	if err := checkChainedVoting("jolteon", len(c.Validators), c.ValidatorVoteBlock, c.Epoch); err != nil {
 		return err
 	}
+	if err := c.LeaderReputation.Check("jolteon", len(c.Validators)); err != nil {
+		return err
+	}
 	return checkBLSKeys("jolteon", c.Validators, c.BLSKeys)
 }
 
@@ -979,7 +984,7 @@ func (c *JolteonConfig) String() string {
 }
 
 // ChainedHotStuffConfig is the consensus engine config for chained HotStuff (consensus/chainedhotstuff). The quorum is
-// ceil(2N/3). The validators are fixed by the genesis; the leader of the round r is the validator (r/2) mod N.
+// ceil(2N/3). The validators are fixed by the genesis (or change by votes); the leader of the round r is the validator (r/2) mod N, or the draw of the leader reputation over r/2.
 type ChainedHotStuffConfig struct {
 	Validators   []common.Address `json:"validators"`      // the addresses of the node keys of the validators, at least 4 (or exactly 1)
 	BlockPeriod  uint64           `json:"block-period"`    // The minimum time between two blocks, in seconds
@@ -993,6 +998,8 @@ type ChainedHotStuffConfig struct {
 	// default (30000), else at least 8.
 	ValidatorVoteBlock *big.Int `json:"validator-vote-block,omitempty"`
 	Epoch              uint64   `json:"epoch,omitempty"`
+	// LeaderReputation draws the leaders by who authored a block lately (LeaderReputation); a validator leads two rounds in a row as before. Nil: the rotation.
+	LeaderReputation *LeaderReputation `json:"leader-reputation,omitempty"`
 }
 
 // Check refuses a config which cannot tolerate a fault (two or three validators) or lists an address twice, and keys of the
@@ -1012,6 +1019,9 @@ func (c *ChainedHotStuffConfig) Check() error {
 		seen[v] = true
 	}
 	if err := checkChainedVoting("chained hotstuff", len(c.Validators), c.ValidatorVoteBlock, c.Epoch); err != nil {
+		return err
+	}
+	if err := c.LeaderReputation.Check("chained hotstuff", len(c.Validators)); err != nil {
 		return err
 	}
 	return checkBLSKeys("chained hotstuff", c.Validators, c.BLSKeys)

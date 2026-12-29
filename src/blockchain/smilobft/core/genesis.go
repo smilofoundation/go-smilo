@@ -401,6 +401,10 @@ func SetupGenesisBlockWithOverride(db ethdb.Database, triedb *triedb.Database, g
 		if err := storedcfg.CheckChainedVotingChange(newcfg); err != nil {
 			return newcfg, stored, err
 		}
+		// and the leader reputation
+		if err := storedcfg.CheckLeaderReputationChange(newcfg); err != nil {
+			return newcfg, stored, err
+		}
 	}
 	compatErr := storedcfg.CheckCompatible(newcfg, height, head.Time, GetIsSmiloEIP155Activated(db))
 	if compatErr != nil && ((height != 0 && compatErr.RewindToBlock != 0) || (head.Time != 0 && compatErr.RewindToTime != 0)) {
