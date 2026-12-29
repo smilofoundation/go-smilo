@@ -152,10 +152,15 @@ func (c *Core) resolver() jevid.Resolver {
 		},
 		After: func(h common.Hash) (jevid.Window, bool) {
 			w, ok := c.wins.After(h)
-			if !ok {
+			if !ok || !c.leaderKnown(h) {
 				return jevid.Window{}, false
 			}
-			return adapt(w), true
+			jw := adapt(w)
+			if c.leaders != nil {
+				// the leader of a block with a reputation is its parent's draw, not the rotation of the window
+				jw.Leader = func(round uint64) common.Address { return c.leaderAfter(h, round) }
+			}
+			return jw, true
 		},
 	}
 }
@@ -233,8 +238,8 @@ func (c *Core) sawProposalLocked(b *types.Block) {
 		return
 	}
 	// the leader of the round is the coinbase, before the seal is recovered (that is a signature check)
-	w, ok := c.wins.After(h.ParentHash)
-	if !ok || w.Leader(e.Round) != h.Coinbase {
+	leader, ok := c.leaderOf(h.ParentHash, e.Round)
+	if !ok || leader != h.Coinbase {
 		return
 	}
 	round, signer, seal, err := EvidenceCodec.Sealed(h)

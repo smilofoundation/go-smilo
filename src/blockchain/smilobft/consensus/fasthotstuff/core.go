@@ -241,6 +241,8 @@ type Core struct {
 	sawHash    map[common.Hash]struct{}
 	// badChecks counts the proposals of a round which were looked at as a bad proposal
 	badChecks map[uint64]int
+	// leaders is the host's leader reputation (reputation.go), nil for the rotation
+	leaders Leaders
 }
 
 // NewCore makes the core of a validator.
@@ -260,12 +262,29 @@ func NewCore(be Host, cfg Config) *Core {
 		verified: map[common.Hash]struct{}{}, gate: relay.New(relayAgain(cfg)), roundCh: make(chan struct{}),
 		early: map[common.Hash][]*earlyVote{}, unchecked: map[common.Hash]*types.Block{},
 	}
+	if l, ok := be.(Leaders); ok && l.ReputationOn() {
+		c.leaders = l
+	}
 	if w, ok := be.(Windows); ok {
 		c.wins = w
 	} else {
-		c.wins = fixedWindows{&Win{Certs: cfg.Certs, Eff: vals}}
+		c.wins = fixedWindows{&Win{Certs: cfg.Certs, Eff: vals, RepOn: c.leaders != nil}}
 	}
 	return c
+}
+
+// mayBeMember is false for an address which cannot be a validator of any block of a chain whose validators are the ones of the genesis
+// (the lists of a chain with votes change, so for it everything may be): a message of it waits for nothing.
+func (c *Core) mayBeMember(a common.Address) bool {
+	if _, fixed := c.wins.(fixedWindows); !fixed {
+		return true
+	}
+	for _, v := range c.vals {
+		if v == a {
+			return true
+		}
+	}
+	return false
 }
 
 // leader is the leader of the round: of the block which proposals extend now, the one of qc_high.
@@ -277,12 +296,28 @@ func (c *Core) leader(round uint64) common.Address {
 }
 
 // leaderAfter is the leader of the round for a block which extends the block with this hash: it comes from the validators in
-// effect after that block. The zero address when the block is not known: nobody leads.
+// effect after that block (and from its ancestors, with a leader reputation). The zero address when the block is not known: nobody leads.
 func (c *Core) leaderAfter(parent common.Hash, round uint64) common.Address {
-	if w, ok := c.wins.After(parent); ok {
-		return w.Leader(round)
+	a, _ := c.leaderOf(parent, round)
+	return a
+}
+
+// leaderOf is leaderAfter with the answer of whether it could be decided: false when the block, or a header the leader needs, is not there.
+func (c *Core) leaderOf(parent common.Hash, round uint64) (common.Address, bool) {
+	if c.leaders != nil {
+		return c.leaders.LeaderAfter(parent, round)
 	}
-	return common.Address{}
+	if w, ok := c.wins.After(parent); ok {
+		return w.Leader(round), true
+	}
+	return common.Address{}, false
+}
+
+// leaderKnown tells whether the leaders of the children of the block can be decided: the block is known, and with a leader reputation
+// so are the headers of its window.
+func (c *Core) leaderKnown(parent common.Hash) bool {
+	_, ok := c.leaderOf(parent, 0)
+	return ok
 }
 
 // isValidator tells whether the validator is one this node talks to: of the lists in effect or pending at its head.
@@ -932,19 +967,21 @@ func (c *Core) onProposalLocked(from common.Address, b *types.Block) {
 	}
 	if e.QC.Hash != b.ParentHash() {
 		// a proposal of the leader whose QC is not for its parent: the leader is known when the parent is
-		if w, ok := c.wins.After(b.ParentHash()); ok && b.Coinbase() == w.Leader(e.Round) && (c.cfg.Relay || from == b.Coinbase()) {
+		if l, ok := c.leaderOf(b.ParentHash(), e.Round); ok && b.Coinbase() == l && (c.cfg.Relay || from == b.Coinbase()) {
 			c.sawBadProposalLocked(b, errQCOfAnotherBlock)
 		}
 		return
 	}
-	w, ok := c.wins.After(b.ParentHash())
-	if !ok {
+	if !c.cfg.Relay && from != b.Coinbase() || !c.mayBeMember(b.Coinbase()) {
+		return // only the leader proposes, and it is a validator: nothing which cannot be right waits for a block
+	}
+	leader, ok := c.leaderOf(b.ParentHash(), e.Round)
+	if _, known := c.wins.After(b.ParentHash()); !ok || !known {
 		// the validators of the block are the ones after its parent: they are known when the parent is
 		c.parkUncheckedLocked(b)
 		c.wantLocked(from, b.ParentHash())
 		return
 	}
-	leader := w.Leader(e.Round)
 	if (!c.cfg.Relay && from != leader) || b.Coinbase() != leader {
 		return
 	}
@@ -1095,7 +1132,7 @@ func (c *Core) retryLocked(from common.Address) {
 		}
 	}
 	for ph, p := range c.unchecked {
-		if _, ok := c.wins.After(p.ParentHash()); !ok {
+		if _, ok := c.wins.After(p.ParentHash()); !ok || !c.leaderKnown(p.ParentHash()) {
 			continue
 		}
 		e, err := types.ExtractFastHotStuffExtra(p.Header())
@@ -1164,7 +1201,19 @@ func (c *Core) onVoteLocked(from common.Address, v *voteMsg) {
 		return // before the window of the block is looked up: it is a fold of the chain
 	}
 	w, ok := c.wins.Of(v.Hash)
+	if ok && c.leaders != nil && !c.leaderKnown(v.Hash) {
+		ok = false // the leader of the next round is drawn from the ancestors of the block: until they are here the vote waits
+	}
 	if !ok {
+		if _, fixed := c.wins.(fixedWindows); fixed && w != nil {
+			// the validators are the ones of the genesis, so the vote is checked before it waits: junk does not fill the table
+			if !c.mayBeAuthor(v.Signer, from) {
+				return
+			}
+			if signer, err := w.Certs.VoteSigner(v.Round, v.Hash, v.Sig, v.Signer); err != nil || !c.mayBeMember(signer) {
+				return
+			}
+		}
 		c.parkVoteLocked(from, v)
 		return
 	}

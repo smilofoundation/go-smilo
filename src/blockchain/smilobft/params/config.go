@@ -1048,6 +1048,8 @@ type FastHotStuffConfig struct {
 	// default (30000), else at least 8.
 	ValidatorVoteBlock *big.Int `json:"validator-vote-block,omitempty"`
 	Epoch              uint64   `json:"epoch,omitempty"`
+	// LeaderReputation turns the rotation of the leaders into a schedule weighted by who authored a block lately (LeaderReputation). Nil: the rotation.
+	LeaderReputation *LeaderReputation `json:"leader-reputation,omitempty"`
 }
 
 // Check refuses a config which cannot tolerate a fault (two or three validators) or lists an address twice, and keys of the
@@ -1067,6 +1069,9 @@ func (c *FastHotStuffConfig) Check() error {
 		seen[v] = true
 	}
 	if err := checkChainedVoting("fasthotstuff", len(c.Validators), c.ValidatorVoteBlock, c.Epoch); err != nil {
+		return err
+	}
+	if err := c.LeaderReputation.Check("fasthotstuff", len(c.Validators)); err != nil {
 		return err
 	}
 	return checkBLSKeys("fasthotstuff", c.Validators, c.BLSKeys)
