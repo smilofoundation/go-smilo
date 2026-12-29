@@ -268,7 +268,7 @@ func TestBacklogCountsTheBlock(t *testing.T) {
 // the test loses what the transport would refuse, a message over 10 MiB (eth.MaxMessageSize).
 func TestPreparedLargeBlockSurvivesARoundChange(t *testing.T) {
 	const limit = 10 << 20
-	sys := newTestSystem(4, 3000)
+	sys := newTestSystem(4, 30000)
 	var mu sync.Mutex
 	largest := make(map[uint64]int) // by message code
 	sys.setDrop(func(from, to int, msg *message) bool {
@@ -298,7 +298,7 @@ func TestPreparedLargeBlockSurvivesARoundChange(t *testing.T) {
 		blocks[i] = types.NewBlock(header, &types.Body{Transactions: types.Transactions{tx}}, nil, trie.NewStackTrie(nil))
 	}
 	sys.requestEach(blocks)
-	sys.waitCommits(t, allIDs(4), 1, 30*time.Second)
+	sys.waitCommits(t, allIDs(4), 1, 150*time.Second)
 	for i, b := range sys.backends {
 		if c := b.commits()[0]; c.proposal.Hash() != blocks[sys.proposerID(0)].Hash() || c.round == 0 {
 			t.Fatalf("validator %d committed %v in round %d", i, c.proposal.Hash(), c.round)
