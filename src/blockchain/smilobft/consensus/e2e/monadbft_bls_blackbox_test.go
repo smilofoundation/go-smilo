@@ -141,7 +141,9 @@ func TestMonadBFTBLSNetwork(t *testing.T) {
 	alive := nodes[1:]
 	head, err := blockNumber(alive[0].client)
 	require.NoError(t, err)
+	started := time.Now()
 	waitForBlock(t, alive, head+12)
+	t.Logf("12 blocks with one validator down took %v", time.Since(started).Round(time.Second))
 	checkMonadBLSChain(t, nodes, alive, bls, int64(head)+1, int64(head)+12)
 	requireNoEvidence(t, "monadbft", alive) // TCs of groups of aggregates, and every proposal held: nobody is named
 
