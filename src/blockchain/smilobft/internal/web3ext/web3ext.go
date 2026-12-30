@@ -1270,6 +1270,13 @@ func votingJs(engine string) string {
 		new web3._extend.Method({name: 'blsKey', call: 'hotstuff_blsKey', params: 0}),
 		new web3._extend.Method({name: 'getEvidence', call: 'hotstuff_getEvidence', params: 0}),`
 	}
+	// QBFT keeps evidence on every chain (consensus/qbft/backend/evidence.go)
+	if engine == "qbft" {
+		more = `
+		new web3._extend.Method({name: 'getEvidence', call: 'qbft_getEvidence', params: 0}),
+		new web3._extend.Method({name: 'getEvidenceById', call: 'qbft_getEvidenceById', params: 1}),
+		new web3._extend.Method({name: 'checkEvidence', call: 'qbft_checkEvidence', params: 1}),`
+	}
 	return strings.ReplaceAll(strings.ReplaceAll(`
 web3._extend({
 	property: 'ENGINE',

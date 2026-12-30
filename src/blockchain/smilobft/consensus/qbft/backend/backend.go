@@ -117,8 +117,15 @@ type Backend struct {
 	proposedBlockHash common.Hash
 	proposedMu        sync.Mutex // proposedBlockHash and commitCh, see engine.go
 	sealMu            sync.Mutex
-	coreStarted       bool
-	coreMu            sync.RWMutex
+	evidenceMu        sync.Mutex // the evidence in the database (evidence.go)
+	// what the core found and waits to be checked and written (evidence.go)
+	evidenceQueueMu    sync.Mutex
+	evidenceQueue      []*qbftCore.Evidence
+	evidenceQueueBytes int
+	evidenceWorking    bool
+	evidenceWork       sync.WaitGroup // one for each record queued: a test waits for it
+	coreStarted        bool
+	coreMu             sync.RWMutex
 
 	broadcaster consensus.Broadcaster
 	enqueuer    consensus.Enqueuer
