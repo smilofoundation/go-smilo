@@ -45,10 +45,20 @@ func fastHotStuffRound(h *types.Header) (uint64, bool, error) {
 	return e.Round, e.TC != nil, nil
 }
 
+// monadView is the view of a MonadBFT header, and whether views were skipped before it (it is not the view after the one of its QC: a TC).
+func monadView(h *types.Header) (uint64, bool, error) {
+	e, err := types.ExtractMonadExtra(h)
+	if err != nil {
+		return 0, false, err
+	}
+	return e.BlockView, e.QC == nil || e.BlockView != e.QC.View+1, nil
+}
+
 var reputationEngines = []reputationEngine{
 	{"jolteon", func(r uint64) uint64 { return r }, writeJolteonGenesis, jolteonRound},
 	{"chainedhotstuff", func(r uint64) uint64 { return r / 2 }, writeChainedHotStuffGenesis, jolteonRound},
 	{"fasthotstuff", func(r uint64) uint64 { return r }, writeFastHotStuffGenesis, fastHotStuffRound},
+	{"monadbft", func(r uint64) uint64 { return r }, writeMonadGenesis, monadView},
 }
 
 // reputationWindow is the window of the leader reputation of the tests: three blocks for each of the four validators.

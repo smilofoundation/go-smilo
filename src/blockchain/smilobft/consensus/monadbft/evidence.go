@@ -361,7 +361,34 @@ func checkBadProposal(e *jevid.Evidence, r Resolver) error {
 
 func (c *Core) evidenceOn() bool { return c.cfg.Evidence != nil }
 
-func (c *Core) resolver() Resolver { return Resolver{Chain: c.chain, Wins: c.wins} }
+func (c *Core) resolver() Resolver {
+	if c.leaders != nil {
+		return Resolver{Chain: c.chain, Wins: repWins{c}}
+	}
+	return Resolver{Chain: c.chain, Wins: c.wins}
+}
+
+// repWins is the windows of the core for the checker of the evidence on a chain with a leader reputation: the leader of a view of a window
+// is the one of the schedule of its block, not the rotation of the window, and a block whose window headers are not here has no window.
+type repWins struct{ c *Core }
+
+func (r repWins) Of(h common.Hash) (*Win, bool) { return r.c.wins.Of(h) }
+func (r repWins) After(h common.Hash, qcView uint64) (*Win, bool) {
+	w, ok := r.c.wins.After(h, qcView)
+	if !ok {
+		return nil, false
+	}
+	if _, known := r.c.leaderAfter(h, qcView, 0); !known {
+		return nil, false
+	}
+	jw := *w
+	jw.LeaderFn = func(view uint64) common.Address {
+		return func() common.Address { l, _ := r.c.leaderAfter(h, qcView, view); return l }()
+	}
+	return &jw, true
+}
+func (r repWins) Head() *Win                  { return r.c.wins.Head() }
+func (r repWins) Descends(h common.Hash) bool { return r.c.wins.Descends(h) }
 
 // necAfter is VerifyNECAfter, asking for the block of the window when that is why it could not be judged.
 func (c *Core) necAfter(nec *types.MonadNEC, parent common.Hash) error {

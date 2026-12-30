@@ -112,7 +112,7 @@ func (b *Backend) window(genesis common.Hash, lists []jvals.List) (*Win, error) 
 	if len(plain) > 1 {
 		chain.Lists = plain
 	}
-	w := &Win{Chain: chain, ID: id}
+	w := &Win{Chain: chain, ID: id, RepOn: b.repCfg != nil}
 	if lists[0].Keys != nil {
 		certs, err := monadcert.NewWindow(plain, func(a common.Address) []byte { return keys[a] }, genesis, b.chainID, b.address, b.blsKey)
 		if err != nil {
@@ -407,7 +407,14 @@ func (b *Backend) verifyVotes(chain consensus.ChainReader, header, parent *types
 	if err != nil {
 		return err
 	}
-	if header.Coinbase != cw.Leader(extra.BlockView) {
+	leader := cw.Leader(extra.BlockView)
+	if b.repCfg != nil {
+		var ok bool
+		if leader, ok = b.repLeader(chain, parent, cw.ID, cw.Eff(), extra.BlockView, parents); !ok {
+			return consensus.ErrUnknownAncestor
+		}
+	}
+	if header.Coinbase != leader {
 		return errInvalidLeader
 	}
 	return nil

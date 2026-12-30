@@ -36,12 +36,19 @@ type voteNet struct {
 	chain   *core.BlockChain
 	gen     func(parent *types.Block, header func(*types.Header)) *types.Block
 	secrets map[common.Address]blst.SecretKey // the BLS keys, for a chain with bls-keys
+	// leaderFn, when set, is the leader of the view after the parent (a model of the leader reputation)
+	leaderFn func(parent *types.Block, qcView, view uint64) common.Address
 }
 
 func newVoteNet(t testing.TB, voting bool) *voteNet { return newVoteNetOpts(t, voting, false) }
 
 // newVoteNetOpts is newVoteNet for a chain with the BLS keys of the four validators in its genesis, and the key of the fifth to be put in a vote.
 func newVoteNetOpts(t testing.TB, voting, bls bool) *voteNet {
+	return newVoteNetWith(t, voting, bls, nil)
+}
+
+// newVoteNetWith is newVoteNetOpts with a change of the config before the chain is made.
+func newVoteNetWith(t testing.TB, voting, bls bool, mutate func(*params.MonadBFTConfig)) *voteNet {
 	n := &voteNet{t: t, keys: map[common.Address]*ecdsa.PrivateKey{}, secrets: map[common.Address]blst.SecretKey{}}
 	for i := 0; i < 5; i++ {
 		key, _ := crypto.GenerateKey()
@@ -68,6 +75,9 @@ func newVoteNetOpts(t testing.TB, voting, bls bool) *voteNet {
 				mc.BLSKeys[a] = params.BLSKey{Key: key, Proof: proof}
 			}
 		}
+	}
+	if mutate != nil {
+		mutate(mc)
 	}
 	n.cfg = &params.ChainConfig{ChainID: big.NewInt(1337), NoSmiloPay: true, MonadBFT: mc}
 	gspec := core.Genesis{Config: n.cfg, GasLimit: 30_000_000, Difficulty: big.NewInt(1), Mixhash: types.MonadDigest, ExtraData: make([]byte, types.BFTExtraVanity), Timestamp: 1}
@@ -158,6 +168,9 @@ func (n *voteNet) qcBy(parent *types.Block, view uint64, window []common.Address
 
 // leader is the leader of the view of a block on the parent with the QC of qcView: from the list in effect after that parent.
 func (n *voteNet) leader(parent *types.Block, qcView, view uint64) common.Address {
+	if n.leaderFn != nil {
+		return n.leaderFn(parent, qcView, view)
+	}
 	if n.b.sets == nil {
 		return n.vals[view%uint64(len(n.vals))]
 	}

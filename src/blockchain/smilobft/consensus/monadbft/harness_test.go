@@ -102,6 +102,19 @@ func (s stubChain) GetHeaderByNumber(number uint64) *types.Header {
 	return nil
 }
 
+// ReputationOn and LeaderAfter are the Leaders of the host: the leader reputation of its engine, over the blocks it has.
+func (f *fakeHost) ReputationOn() bool { return f.b.repCfg != nil }
+
+func (f *fakeHost) LeaderAfter(parent common.Hash, qcView, view uint64) (common.Address, bool) {
+	f.mu.Lock()
+	blk := f.blocks[parent]
+	f.mu.Unlock()
+	if blk == nil {
+		return common.Address{}, false
+	}
+	return f.b.repLeader(stubChain{h: f}, blk.Header(), f.b.fixedID, f.h.addrs, view, nil)
+}
+
 func (f *fakeHost) Address() common.Address      { return f.addr }
 func (f *fakeHost) Validators() []common.Address { return f.h.addrs }
 func (f *fakeHost) Genesis() common.Hash         { return f.h.genesis.Hash() }
@@ -315,7 +328,10 @@ func keyBytes(kind string, i int) []byte {
 	return b
 }
 
-func newNetworkOf(t testing.TB, n int, bls bool) *hub {
+func newNetworkOf(t testing.TB, n int, bls bool) *hub { return newNetworkWith(t, n, bls, nil) }
+
+// newNetworkWith is newNetworkOf with a change of the config of the genesis before the engines are made.
+func newNetworkWith(t testing.TB, n int, bls bool, mutate func(*params.MonadBFTConfig)) *hub {
 	t.Helper()
 	h := &hub{isolated: map[int]bool{}, genesis: newGenesis()}
 	var keys []*ecdsa.PrivateKey
@@ -347,6 +363,9 @@ func newNetworkOf(t testing.TB, n int, bls bool) *hub {
 			cfg.BLSKeys[h.addrs[i]] = params.BLSKey{Key: key, Proof: proof}
 			h.secrets = append(h.secrets, secret)
 		}
+	}
+	if mutate != nil {
+		mutate(cfg)
 	}
 	h.cfg = cfg
 	for i := 0; i < n; i++ {
