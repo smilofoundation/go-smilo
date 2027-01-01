@@ -2,6 +2,7 @@ package backend
 
 import (
 	"math/big"
+	"sync"
 	"testing"
 	"time"
 
@@ -97,13 +98,24 @@ func (m *ModifyCommitteeEngine) FinalizeAndAssemble(chain consensus.ChainReader,
 type Changes struct {
 	added   map[common.Address]struct{}
 	removed map[common.Address]struct{}
+	// mu guards the two maps above and those of the blocks which markMalicious fills: the miner and the core of the byzantine
+	// node write them, and the test reads them while the node still runs
+	mu *sync.Mutex
 }
 
 func NewChanges() Changes {
 	return Changes{
 		added:   make(map[common.Address]struct{}),
 		removed: make(map[common.Address]struct{}),
+		mu:      new(sync.Mutex),
 	}
+}
+
+// Read calls f while no node writes down a byzantine block.
+func (c Changes) Read(f func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f()
 }
 
 type changeValidator struct {
@@ -130,6 +142,8 @@ func (o changeValidator) markMalicious(block *types.Block) {
 	for _, member := range epoch.Committee.Members {
 		committee[member.Address] = struct{}{}
 	}
+	o.brokenValidators.mu.Lock()
+	defer o.brokenValidators.mu.Unlock()
 	for address := range o.brokenValidators.added {
 		if _, ok := committee[address]; ok {
 			o.blocksFromAdded[block.Hash()] = block.Number().Uint64()
@@ -172,7 +186,9 @@ func NewAddValidator(t *testing.T, engine consensus.Engine, changedValidators Ch
 
 func (p addValidator) ModifyHeader(header *types.Header) *types.Header {
 	additionalValidator := newMember()
+	p.mu.Lock()
 	p.added[additionalValidator.Address] = struct{}{}
+	p.mu.Unlock()
 	header.Epoch.Committee.Members = append(header.Epoch.Committee.Members, additionalValidator)
 	return header
 }
@@ -194,7 +210,9 @@ func NewRemoveValidator(t *testing.T, engine consensus.Engine, changedValidators
 
 func (p removeValidator) ModifyHeader(header *types.Header) *types.Header {
 	members := header.Epoch.Committee.Members
+	p.mu.Lock()
 	p.removed[members[0].Address] = struct{}{}
+	p.mu.Unlock()
 	header.Epoch.Committee.Members = members[1:]
 	return header
 }
@@ -216,7 +234,9 @@ func NewReplaceValidator(t *testing.T, engine consensus.Engine, changedValidator
 
 func (p replaceValidator) ModifyHeader(header *types.Header) *types.Header {
 	maliciousValidator := newMember()
+	p.mu.Lock()
 	p.added[maliciousValidator.Address] = struct{}{}
+	p.mu.Unlock()
 	header.Epoch.Committee.Members[0] = maliciousValidator
 	return header
 }
