@@ -187,6 +187,15 @@ func (c *core) handleCheckedMsg(msg *message, src istanbul.Validator) error {
 		return err
 	}
 
+	// before the handlers: a message which does not fit our proposal is refused by them, and two messages of one sender
+	// which do not agree are what the evidence is made of
+	if msg.Code == msgPrepare || msg.Code == msgCommit {
+		var sub *istanbul.Subject
+		if err := msg.Decode(&sub); err == nil {
+			c.watchVote(msg, sub)
+		}
+	}
+
 	switch msg.Code {
 	case msgPreprepare:
 		return testBacklog(c.handlePreprepare(msg, src))

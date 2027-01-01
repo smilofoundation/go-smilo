@@ -17,10 +17,13 @@
 package backend
 
 import (
+	"errors"
+
 	"github.com/ethereum/go-ethereum/common"
 
 	"go-smilo/src/blockchain/smilobft/consensus"
 	"go-smilo/src/blockchain/smilobft/consensus/istanbul"
+	qbftCore "go-smilo/src/blockchain/smilobft/consensus/qbft/core"
 	"go-smilo/src/blockchain/smilobft/consensus/valvote"
 	"go-smilo/src/blockchain/smilobft/rpc"
 )
@@ -91,4 +94,39 @@ func (api *API) GetVotes(number *rpc.BlockNumber) (valvote.State, error) {
 		return valvote.State{}, errUnknownBlock
 	}
 	return api.qbft.voting.At(api.chain, header, nil)
+}
+
+// GetEvidence is what this node saw of validators which signed two messages where one is allowed (a PRE-PREPARE, a
+// PREPARE or a COMMIT, twice in one round of a height, about two blocks), newest last. getEvidenceById gives the
+// messages of one record.
+func (api *API) GetEvidence() ([]EvidenceSummary, error) {
+	api.qbft.evidenceMu.Lock()
+	defer api.qbft.evidenceMu.Unlock()
+	index, err := api.qbft.readEvidenceIndex()
+	if index == nil {
+		index = []EvidenceSummary{}
+	}
+	return index, err
+}
+
+// GetEvidenceById is the record with the id which getEvidence lists, with the two signed messages.
+func (api *API) GetEvidenceById(id string) (*qbftCore.Evidence, error) {
+	api.qbft.evidenceMu.Lock()
+	defer api.qbft.evidenceMu.Unlock()
+	index, err := api.qbft.readEvidenceIndex()
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range index {
+		if s.ID == id {
+			return api.qbft.readEvidence(id)
+		}
+	}
+	return nil, errors.New("no such evidence")
+}
+
+// CheckEvidence says whether a record proves that its validator signed two messages where one is allowed: nil when it
+// does. The record is not kept. A height above the next block of this chain is refused (its validators are not known).
+func (api *API) CheckEvidence(e *qbftCore.Evidence) error {
+	return api.qbft.checkEvidence(e)
 }

@@ -78,13 +78,50 @@ ROUND-CHANGE  the round timed out: ask for round r+1, and say which block was pr
 - **The whole data directory is removed**, or restored from an old copy: the node cannot see that.
 - **Upgrade from a release without the file** (up to `v1.17.11.22`): nothing to do, the node writes it at the first start.
 
+## Evidence against faulty validators
+
+**TLDR:** a node keeps the proof when it sees a validator sign two things where an honest one signs one, and shows it over RPC. Nothing is done to the validator: no penalty, no automatic removal. The others can [vote it out](validator-voting.md). It works on every QBFT chain, with no setting and no change of any message or rule.
+
+```
+qbft.getEvidence()               // the list, newest last: id, kind, height, round, validator, the two digests, size
+qbft.getEvidenceById(id)         // one record, with the two signed messages
+qbft.checkEvidence(record)       // null when the record proves what it says; the record is not kept
+```
+
+(On the console of `geth` these are the methods of the `qbft` object; over RPC `qbft_getEvidence`, `qbft_getEvidenceById`, `qbft_checkEvidence`. `checkEvidence` decodes up to two messages of 10 MiB and recovers two signatures for each call: like the rest of the `qbft` namespace, do not expose it.)
+
+What an honest validator signs once in a round of a height (the safety file keeps it from signing again after a restart), and what is evidence when there are two about two blocks:
+
+- `proposal`: two PRE-PREPARE messages of the proposer of the round. Only a proposal whose parent is the last block of this chain counts.
+- `prepare`: two PREPARE messages of one validator.
+- `commit`: two COMMIT messages of one validator.
+
+Not evidence: a ROUND-CHANGE (a validator which restarts or learns more asks again), and messages of two rounds or two heights (the rules allow them).
+
+How it works:
+
+- The core keeps the first signed message of each (sender, kind, round) of the height, and when a second one comes about another block it gives the pair to the backend. The check is made before the handlers, which refuse the second message: it does not fit the proposal (PREPARE and COMMIT), or the round has its PRE-PREPARE (proposal). A PREPARE inside the proof of a ROUND-CHANGE counts too.
+- Rounds: a vote is kept from 16 rounds below the round of the core to 8 above. A proposal holds a block (up to 10 MiB), so only the one of the round the core is in is kept, and only from the proposer of that round: one slot, which nobody else can fill. (The handler refuses a PRE-PREPARE of a lower round before it is compared, and follows a justified one of a higher round to that round first, so a proposer is found in the round it is followed to.) At most 2 records of a kind are given for a validator at one height, whatever the rounds.
+- The core checks the pair before it gives it (`Evidence.Check`); if it is not evidence, the second message takes the place of the first. A first message of a proposer which is no proposal of this height (the block has another number or another parent) is not kept at all, so it cannot hide a proposer which then says two things.
+- The backend, in a goroutine of its own (the core does not wait for the disk; what waits is at most 64 MiB, and a record which does not fit is dropped and logged), checks the pair again (`Evidence.Check`: both messages decode, are signed by that validator of the height, are of that kind, height and round, and are about two different blocks; a signature written the other way, which is no other message, is refused) and keeps it in the chain database. The check needs only the two messages and the validators of the height, so it proves the fault to a node which did not see it.
+- Storage: each record under its own key, an index of at most 128 PREPARE and 128 COMMIT records (8 for a validator) and 8 PRE-PREPARE records (2 for a validator, 64 MiB). The index is written before the records which left it are removed; an index which cannot be read is started again and the records it named are removed. When a kind is full the oldest record of the validator with the most records of it goes, so a validator which signs a lot does not push out the evidence against the others. `getEvidence` gives the index, not the messages.
+
+What it does not catch, and what it does not prove:
+
+- **Only what reaches this node.** A second PREPARE or COMMIT does not fit the proposal and is not passed on by the nodes which saw it, so two messages meet only at a node which got both from the validator directly (a validator sends to all). A message of the height before, which comes after the next height started, is not compared.
+- **A QBFT message names no chain.** A PREPARE or a COMMIT signed on another chain which used the same key, at the same height and round, looks the same here: such a record says that the key signed two blocks at this height and round, here or on that chain. A proposal is tied to this chain by its parent block.
+- A validator which ran two nodes with one key, or started again with `qbft-rejoin` after it lost its safety file, can produce true evidence against itself. It did sign both. A node also records the evidence against itself when its own second message comes back to it.
+- A vote of a round more than 16 below the round of the core or more than 8 above is not compared, and a proposal only in the round the core is in. A pair of which a record was found at a height more than twice for one validator and kind is not recorded either.
+- The node can drop a record only by the rules of its store (above): validators which together sign more than their shares in a short time can push older records out.
+- Nobody reviewed the checks as a cryptographer would; the messages are the ones the core always signs.
+
 ## What is not done
 
 - **Contract selection of the validators** (the second mode of QBFT in Besu and GoQuorum) and the **transitions** list of the genesis.
 - **The order of the backlog loses precision above about 16 million blocks** (a `float32` priority, inherited from IBFT). Not seen to matter.
 - **The header does not check the gas limit or the base fee**, as `istanbul` does not.
 - **No interoperability with Besu or GoQuorum.** The header and the messages are not theirs.
-- **Accountability.** The messages are signed and kept in the justifications, so evidence can be built, but nothing does.
+- **A penalty for a validator which signed two things.** The evidence is kept and shown; nothing slashes or removes the validator, there is no stake in the contract-less engine. The others can [vote it out](validator-voting.md).
 - Speed is the one of `istanbul` and Tendermint: one block at a time, `O(N^2)` messages.
 
 ## Tests
@@ -93,3 +130,6 @@ ROUND-CHANGE  the round timed out: ask for round r+1, and say which block was pr
 - `consensus/qbft/backend`: the refusal of a validator which lost its safety data, the proposal is executed, and the header rules on a real blockchain (the quorum for 1, 4, 5 and 7 validators, a seal of another round, a stranger, a validator twice, every field of the header) and a chain of blocks committed in different rounds.
 - `core/types`: the header type and the hash.
 - `consensus/e2e` (`make test-e2e`): four `geth` processes with a private transaction manager: blocks, public and private transactions, the same chain on all nodes, the seals of every block, one validator down (the chain goes on), two down (the chain stops). A proposer which is killed after it saved its proposal and before it sent it, and a validator which is killed after it saved its COMMIT with one other validator down (a `geth` built with the tag `faulty`, `QBFT_CRASH`): the height is decided in a later round, in the second case with the prepared block.
+- `consensus/qbft/core` `evidence_test.go`: two PREPARE and two COMMIT messages, two proposals (also when the justification of the second is bad, when the core followed the first to its round, and when a proof of a ROUND-CHANGE carries one of the messages); none from honest messages (other round, other height, other validators, a PREPARE and a COMMIT, a non validator, a forged signature, a proposal of a validator which is not the proposer, a proposal of another chain, a round above the window, a vote written with another signature); the window and the clean up; every field of a record changed one by one (`Check` refuses it); the JSON of a record; honest networks of 4 validators with a silent proposer (no evidence anywhere) and a network where one validator signs a second PREPARE (all four record it); a fuzz test of `Check`. Each line of the detection and of the store was removed by hand to see that a test fails; some lines stay equal in effect because another line does the same (the size guard before the decoder, the early return for a repeated digest, the height check of a vote and the block number check of a proposal, which the check of the pair in `found` makes too, the second check of the height in the backend, and the lock of the read calls).
+- `consensus/qbft/backend` `evidence_test.go`: a record is checked against the chain (validators of its height, the parent of a proposal, a height which is not yet known), kept once, served by id, read again after a restart, the budgets (a validator's share, a kind full, a flood, big records do not push out small ones) and what leaves the index leaves the database.
+- `consensus/e2e` (`make test-e2e-faulty`): four `geth` processes, the first a build with the tag `faulty` which sends a second PRE-PREPARE, PREPARE and COMMIT in every round (`QBFT_EQUIVOCATE`): the three others keep a record of each kind, naming only the first validator, every record checks on every node over RPC, one with another name does not, and the chain goes on.

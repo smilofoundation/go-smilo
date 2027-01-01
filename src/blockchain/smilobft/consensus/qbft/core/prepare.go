@@ -33,6 +33,7 @@ func (c *core) sendPrepare() {
 		return
 	}
 	c.broadcast(&message{Code: msgPrepare, Msg: encodedSubject})
+	c.equivocate(msgPrepare, nil)
 }
 
 func (c *core) handlePrepare(msg *message, src istanbul.Validator) error {

@@ -45,6 +45,9 @@ func makeSaltedBlock(number int64, salt uint64) *types.Block {
 // makeBlockBy is a block of the height made by the validator with the address: its coinbase.
 func makeBlockBy(number int64, salt uint64, coinbase common.Address) *types.Block {
 	h := &types.Header{TxHash: types.EmptyTxsHash, Number: big.NewInt(number), Difficulty: big.NewInt(1), MixDigest: types.QBFTDigest, Time: uint64(number), GasLimit: salt, Coinbase: coinbase}
+	if number == 1 { // the block of height one extends the genesis block of the test network (LastProposal)
+		h.ParentHash = makeBlock(0).Hash()
+	}
 	if err := types.SetQBFTExtra(h, &types.QBFTExtra{Validators: []common.Address{}}); err != nil {
 		panic(err)
 	}
@@ -73,6 +76,8 @@ type testBackend struct {
 	saves    int
 	failSave bool
 	loadFrom []byte // what a restarted validator finds on disk
+
+	evidence []*Evidence
 }
 
 func (b *testBackend) SaveState(data []byte) error {
@@ -188,6 +193,7 @@ type testSystem struct {
 	// setOf is nil when the validators never change; else the set of each height
 	setOf func(number uint64) istanbul.ValidatorSet
 	quit  chan struct{}
+	sent  map[uint64]map[int]bool // by the code of the message: the validators which sent one
 }
 
 // newTestSystem makes n validators with the given timeout of a round.
@@ -219,6 +225,13 @@ func (s *testSystem) deliver(from int, payload []byte) {
 	_ = rlpDecode(payload, msg)
 	s.mu.Lock()
 	drop := s.drop
+	if s.sent == nil {
+		s.sent = map[uint64]map[int]bool{}
+	}
+	if s.sent[msg.Code] == nil {
+		s.sent[msg.Code] = map[int]bool{}
+	}
+	s.sent[msg.Code][from] = true
 	s.mu.Unlock()
 	for to, b := range s.backends {
 		if drop != nil && drop(from, to, msg) {
@@ -226,6 +239,13 @@ func (s *testSystem) deliver(from int, payload []byte) {
 		}
 		go func(b *testBackend) { _ = b.events.Post(istanbul.MessageEvent{Payload: payload}) }(b)
 	}
+}
+
+// sentBy tells whether validators of a number sent a message of the code (before the drop function).
+func (s *testSystem) sentBy(code uint64, validators int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.sent[code]) >= validators
 }
 
 func (s *testSystem) setDrop(f func(from, to int, msg *message) bool) {
@@ -349,3 +369,16 @@ func newTestValidatorSet(n int) istanbul.ValidatorSet {
 }
 
 func (b *testBackend) Joining(number uint64, address common.Address) bool { return b.joining[address] }
+
+// Evidence keeps what the core found.
+func (b *testBackend) Evidence(e *Evidence) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.evidence = append(b.evidence, e)
+}
+
+func (b *testBackend) foundEvidence() []*Evidence {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]*Evidence(nil), b.evidence...)
+}

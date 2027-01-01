@@ -72,6 +72,10 @@ type Backend interface {
 	LoadState() ([]byte, error)
 	// Joining is true when the address is not a validator of the height but has an open vote to be added
 	Joining(number uint64, address common.Address) bool
+	// Evidence is given two signed messages which a validator of the height signed where it may sign one (evidence.go).
+	// The backend checks and keeps it, in another goroutine: it is called from the goroutine of the core and must not
+	// wait for the disk.
+	Evidence(e *Evidence)
 }
 
 // New creates a QBFT consensus core
@@ -160,6 +164,9 @@ type core struct {
 	consensusTimer     *metrics.Timer
 
 	sentPreprepare bool
+
+	// what the core saw of the height, to find a validator which signed two things (evidence.go)
+	watch *watch
 
 	// Read by the p2p goroutines (IsProposer, IsCurrentProposal) while the core goroutine changes the round.
 	proposer        atomic.Bool
@@ -364,6 +371,7 @@ func (c *core) startNewRound(round *big.Int) {
 			c.announce = true
 		}
 		c.verified = make(map[common.Hash]common.Address)
+		c.watch = newWatch(newView.Sequence.Uint64(), lastProposal.Hash())
 	} else {
 		newView = &istanbul.View{Sequence: new(big.Int).Set(c.current.Sequence()), Round: new(big.Int).Set(round)}
 		pending = c.current.pendingRequest
@@ -372,6 +380,7 @@ func (c *core) startNewRound(round *big.Int) {
 	}
 
 	c.current = newRoundState(newView, c.valSet, pending)
+	c.pruneWatch()
 	c.valSet.CalcProposer(lastProposer, newView.Round.Uint64())
 	c.proposer.Store(c.isProposer())
 	if newHeight {

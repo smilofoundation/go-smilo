@@ -425,24 +425,27 @@ func isExternalUser(index string) bool {
 // maliciousTest fails when the byzantine validator made no block with a changed committee (the
 // test would prove nothing), or when an honest validator kept one of them.
 func maliciousTest(t *testing.T, test *testCase, validators map[string]*testNode) {
-	made := len(test.addedValidatorsBlocks) + len(test.removedValidatorsBlocks)
-	t.Logf("blocks the byzantine validator made with a changed committee: added %d, removed %d", len(test.addedValidatorsBlocks), len(test.removedValidatorsBlocks))
-	if made == 0 {
-		t.Error("the byzantine validator made no block with a changed committee: nothing was tested")
-	}
-	for index, validator := range validators {
-		if _, ok := test.maliciousPeers[index]; ok {
-			continue
+	// the nodes still run: the byzantine one goes on making blocks and writing them down
+	test.changedValidators.Read(func() {
+		made := len(test.addedValidatorsBlocks) + len(test.removedValidatorsBlocks)
+		t.Logf("blocks the byzantine validator made with a changed committee: added %d, removed %d", len(test.addedValidatorsBlocks), len(test.removedValidatorsBlocks))
+		if made == 0 {
+			t.Error("the byzantine validator made no block with a changed committee: nothing was tested")
 		}
-		for number, block := range validator.blocks {
-			if n, ok := test.addedValidatorsBlocks[block.hash]; ok {
-				t.Errorf("a block with an added validator (%d) was kept by %s as block %d", n, index, number)
+		for index, validator := range validators {
+			if _, ok := test.maliciousPeers[index]; ok {
+				continue
 			}
-			if n, ok := test.removedValidatorsBlocks[block.hash]; ok {
-				t.Errorf("a block with a removed validator (%d) was kept by %s as block %d", n, index, number)
+			for number, block := range validator.blocks {
+				if n, ok := test.addedValidatorsBlocks[block.hash]; ok {
+					t.Errorf("a block with an added validator (%d) was kept by %s as block %d", n, index, number)
+				}
+				if n, ok := test.removedValidatorsBlocks[block.hash]; ok {
+					t.Errorf("a block with a removed validator (%d) was kept by %s as block %d", n, index, number)
+				}
 			}
 		}
-	}
+	})
 }
 
 // setTokenTotals sets what the genesis sequence checks the contract against (Autonity 1.1.1): the validators are

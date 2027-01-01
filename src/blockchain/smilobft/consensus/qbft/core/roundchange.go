@@ -101,6 +101,8 @@ func (c *core) checkPreparedProof(rc *roundChangeMsg) error {
 			return errInvalidJustification
 		}
 		senders[m.Address] = struct{}{}
+		// a PREPARE which a ROUND-CHANGE carries is one more message of that sender in that round
+		c.watchVote(m, sub)
 	}
 	if len(senders) < c.quorum() {
 		return errInvalidJustification

@@ -132,6 +132,7 @@ jobs:
 
   # a validator of hotstuff or chainedhotstuff which is faulty in one way (silent leader, withheld votes, invalid proposal, stale certificate), and
   # a leader of jolteon, chainedhotstuff, fasthotstuff or monadbft which seals two blocks (monadbft: signs two proposals) of one round, or the leader of fasthotstuff which seals a proposal with a broken QC, or the leader of monadbft which binds a TC or an NEC which does not hold (the evidence), or which is silent, proposes on an old QC or sends a broken AggQC, on real processes of a geth built with the tag faulty:
+  # and the validator of qbft which signs a second PRE-PREPARE, PREPARE and COMMIT in every round (the evidence)
   # a network for each engine and fault
   e2e-faulty:
     runs-on: ubuntu-24.04

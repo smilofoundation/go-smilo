@@ -30,6 +30,7 @@ func (c *core) sendCommit() {
 		return
 	}
 	c.broadcast(&message{Code: msgCommit, Msg: encodedSubject})
+	c.equivocate(msgCommit, nil)
 }
 
 func (c *core) handleCommit(msg *message, src istanbul.Validator) error {

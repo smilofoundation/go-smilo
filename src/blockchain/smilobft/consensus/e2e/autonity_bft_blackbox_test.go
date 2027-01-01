@@ -23,6 +23,7 @@ import (
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/stretchr/testify/require"
 
+	"go-smilo/src/blockchain/smilobft"
 	"go-smilo/src/blockchain/smilobft/core/types"
 	"go-smilo/src/blockchain/smilobft/ethclient"
 	"go-smilo/src/blockchain/smilobft/p2p/enode"
@@ -233,11 +234,13 @@ func checkEveryNodeProposes(t *testing.T, nodes []*node, blocks uint64) {
 }
 
 // checkSameBlocks checks that every node has the same block at each height up to the lowest head.
+//
+// The sync of a node which catches up imports blocks up to the tip, and an engine whose head is the block of the highest QC
+// (Jolteon and the engines made from it) sets the head back a few milliseconds later, so a height which was read as the
+// head can have no block for a moment. Such a block is waited for; another block at a height fails at once.
 func checkSameBlocks(t *testing.T, nodes []*node) {
 	t.Helper()
 	checkNoBadBlocks(t, nodes)
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
 
 	lowest := ^uint64(0)
 	for _, n := range nodes {
@@ -248,8 +251,17 @@ func checkSameBlocks(t *testing.T, nodes []*node) {
 	for number := uint64(1); number <= lowest; number++ {
 		var reference common.Hash
 		for i, n := range nodes {
-			header, err := ethclient.NewClient(n.client).HeaderByNumber(ctx, new(big.Int).SetUint64(number))
-			require.NoError(t, err)
+			var header *types.Header
+			eventually(t, 2*time.Minute, fmt.Sprintf("block %d on node %d", number, i), func() error {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				var err error
+				header, err = ethclient.NewClient(n.client).HeaderByNumber(ctx, new(big.Int).SetUint64(number))
+				if !errors.Is(err, smilobft.NotFound) {
+					require.NoError(t, err)
+				}
+				return err
+			})
 			if i == 0 {
 				reference = header.Hash()
 			}

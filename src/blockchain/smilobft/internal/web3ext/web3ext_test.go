@@ -44,8 +44,18 @@ func TestVotingModules(t *testing.T) {
 }
 
 func TestEvidenceInTheConsole(t *testing.T) {
-	if !strings.Contains(Modules["hotstuff"], "call: 'hotstuff_getEvidence'") || strings.Contains(Modules["qbft"], "getEvidence") {
+	if !strings.Contains(Modules["hotstuff"], "call: 'hotstuff_getEvidence'") || strings.Contains(Modules["hotstuff"], "qbft_") {
 		t.Fatal("getEvidence is a method of the hotstuff module")
+	}
+	for _, call := range []string{"qbft_getEvidence", "qbft_getEvidenceById", "qbft_checkEvidence"} {
+		if !strings.Contains(Modules["qbft"], "call: '"+call+"'") {
+			t.Fatalf("the qbft module has no %s", call)
+		}
+	}
+	for _, other := range []string{"istanbul", "sport", "sportdao"} {
+		if strings.Contains(Modules[other], "Evidence") {
+			t.Fatalf("%s has evidence in the console", other)
+		}
 	}
 }
 

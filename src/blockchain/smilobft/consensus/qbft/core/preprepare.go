@@ -87,6 +87,7 @@ func (c *core) sendPreprepare(proposal istanbul.Proposal, roundChanges [][]byte)
 	}
 	c.sentPreprepare = true
 	c.broadcast(&message{Code: msgPreprepare, Msg: payload})
+	c.equivocate(msgPreprepare, proposal)
 }
 
 func (c *core) handlePreprepare(msg *message, src istanbul.Validator) error {
@@ -120,11 +121,13 @@ func (c *core) handlePreprepare(msg *message, src istanbul.Validator) error {
 		if c.current.Round().Cmp(round) != 0 {
 			return errIgnored
 		}
+		c.watchPreprepare(msg, preprepare)
 	} else {
 		if !c.valSet.IsProposer(src.Address()) {
 			logger.Warn("Ignore preprepare messages from non-proposer")
 			return errNotFromProposer
 		}
+		c.watchPreprepare(msg, preprepare)
 		if c.state != StateAcceptRequest {
 			// one PRE-PREPARE per round: another one is the proposer saying two things
 			return errIgnored

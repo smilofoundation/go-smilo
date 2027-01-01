@@ -150,7 +150,11 @@ func TestChainedBLSNetwork(t *testing.T) {
 			alive := nodes[1:]
 			head, err := blockNumber(alive[0].client)
 			require.NoError(t, err)
-			waitForBlock(t, alive, head+12)
+			started := time.Now()
+			// the rounds of the validator which is down wait for their timers, one after the other: 76 s (fasthotstuff) and 48-60 s (jolteon,
+			// chainedhotstuff) on a quiet machine, so the 90 s of waitForBlock were not enough on a loaded one (docs/flakes.md)
+			waitForBlockWithin(t, alive, head+12, 5*time.Minute)
+			t.Logf("12 blocks with one validator down took %v", time.Since(started).Round(time.Second))
 			withTC := checkChainedBLSChain(t, e, nodes, alive, bls, int64(head)+1, int64(head)+12)
 			require.Greater(t, withTC, 0, "the rounds of the validator which is down went by a TC")
 			requireNoEvidence(t, e.name, alive)
